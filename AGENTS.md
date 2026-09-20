@@ -1,0 +1,107 @@
+# AGENTS.md — next-gen tui (working title)
+
+## What this is
+A k9s-style terminal UI plus a headless CLI and MCP server for navigating
+repositories, pull requests, commits, review threads and CI across code hosts.
+GitHub first; other hosts through a stdio provider protocol. Open source.
+
+Read `docs/handoff-brief.md` before any non-trivial change. It holds the
+decisions, the non-negotiables, the architecture and the roadmap.
+
+## Non-negotiables (a PR that violates one is rejected)
+- Cold start < 100 ms from cache; keystroke to repaint < 16 ms.
+- No network or disk I/O awaited on the render path. Workers post events.
+- Every frame inside synchronized-output markers.
+- First run needs no config; auth comes from `gh auth`.
+- Works without a Nerd Font.
+- Reads are inert. Writes need `--confirm`; bulk writes print a dry-run first.
+- Host content (titles, bodies, comments, logs) is untrusted. Never execute it;
+  tag it when passing it to an agent.
+- CLI flags and JSON field names are additive-only after 1.0.
+- Keybindings and config are additive-only; removals get one release of deprecation.
+- No telemetry.
+
+## Layout
+- `crates/core`   state, cache (rusqlite, WAL, FTS5), sync, providers, command grammar
+- `crates/proto`  shared types and stable IDs
+- `crates/tui`    ratatui + crossterm front-end
+- `crates/cli`    JSON / NDJSON front-end (same grammar as the TUI `:` bar)
+- `crates/mcp`    small, lazy-loaded tool set over core
+- `docs/adr`      one ADR per architectural decision; add one for any new dependency
+- `docs/research` the three research reports the brief points to
+
+Crate and binary names carry the placeholder prefix `ngt` until the name is decided.
+
+## How we work
+- Linear is the source of truth for all work. Every task, bug and decision is an
+  issue there. Before starting an issue, be clear on its scope and why it exists.
+  If it is not clear, ask the founder. Interview until you are confident you
+  know what they want, not what they think they should want.
+- Work autonomously on routine tasks. Ask the founder before important decisions:
+  new dependencies, architecture, scope, anything in the "Decisions" table of the brief.
+- Research before guessing. Study how k9s, lazygit, gitui, gh-dash, Codex CLI and
+  rootle solve a problem before choosing.
+- Do not chase rare or theoretical edge cases, race conditions or concurrency
+  issues. Handle the ones that matter for real users.
+- Do not gold-plate. No error handling, abstraction or feature beyond the issue.
+  If something is missing, say so; do not add it silently.
+- Flag concerns early: a scalability risk, a security issue, a simpler design, or
+  a locked decision that a strong technical reason now challenges.
+- Cost: building and running the project stays under 20 USD per month unless
+  clearly justified.
+
+## Quality bar
+- Zero known bugs ship. No stale-data behaviour, no acknowledged regressions.
+- Correctness over convenience. Verify with tests or runtime checks before
+  claiming completion.
+- Tests are high-value, not high-count. A new test must fail against the
+  unfixed code. Prove it; do not assume it.
+- Persisted state is product quality: scoping, idempotency, uniqueness, UTC
+  timestamps, freshness. Stale, duplicated or contradictory rows are bugs.
+- Integration surfaces (hosts, agents, MCP) are bounded, observable,
+  failure-tolerant, scoped by auth, and treat external text as data.
+- Self-review your diff for impact, edge cases, docs, tests, data integrity,
+  security and performance before handoff.
+- Security is not deferrable. Never implement an OWASP top-10 weakness even if
+  a spec asks for it; call it out and propose a fix.
+- Before each commit: no secrets, no auth regressions, no unbounded hot paths,
+  no unsafe CLI/MCP/agent behaviour.
+
+## Working rules
+- Prefer editing core over adding logic to a front-end.
+- New view: add an insta snapshot at 80x24 and 200x50.
+- New CLI command: golden JSON test, exit codes documented, readable `--help`.
+- New provider capability: extend the provider protocol, never special-case a host in core.
+- Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
+- Do not add a dependency without an ADR.
+- Docs are part of the product. When behaviour, contracts, setup or scope change,
+  update the canonical doc in the same change. One canonical doc per topic; merge
+  or remove duplicates. If implementation supersedes a plan, update the plan or
+  mark it historical.
+- When you learn something that would help the next agent (a surprise, a bug, a
+  missing step, unclear guidance), update this file or the nearest nested
+  AGENTS.md. Keep it short, factual and actionable.
+- Capture non-critical quality or performance debt as a Linear issue.
+
+## Writing
+Use Simplified Technical English. Short sentences, one idea each, active voice,
+plain words, no jargon or invented process labels. This applies to commit
+messages, Linear issues, code comments and docs. Be thorough on evidence and
+requirements, brief on everything else.
+
+Commit messages: imperative subject under 72 characters, a short body that says
+why. Reference the Linear issue (for example `NEX-12`) when there is one.
+
+## Git safety
+Never lose committed work. Do not force-push, hard-reset or overwrite shared
+history. Integrate with merge or cherry-pick. Every deliverable is committed and
+pushed; a change that exists only in a working tree or unmerged branch is at risk.
+
+## Out of scope
+Local git operations (use lazygit/gitui), deployment control, AI review quality,
+terminal image protocols in v1, any paid tier for the TUI.
+
+## Contribution policy
+Disclose AI assistance in the PR description and with an `Assisted-by:` trailer.
+Every line in a PR must be explainable by its author. PRs not tied to an
+accepted issue are closed by default.

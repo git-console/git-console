@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Work tracking
+    url: https://linear.app/next-gen-tui
+    about: All work is tracked in Linear. GitHub issues are for external reports once the project is public.
