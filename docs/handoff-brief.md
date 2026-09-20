@@ -47,7 +47,7 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 
 These hold for every feature, every release and every contributor. A change that violates one is rejected regardless of what it adds.
 
-**Speed.** Cold start to first painted screen under 100 ms from cache. Keystroke to repaint under 16 ms for navigation and filtering. Zero network calls on the render path; all I/O runs in background tasks and posts events. Lists are virtualized; diffs are highlighted lazily for the visible viewport only. Every frame is wrapped in synchronized output (DEC mode 2026) to prevent flicker.
+**Speed.** Cold start to first painted screen under 100 ms from cache. Keystroke to repaint under 16 ms for navigation and filtering. Zero network calls on the render path; all I/O runs in background tasks and posts events. Lists are virtualized; diffs are highlighted lazily for the visible viewport only. Every frame is wrapped in synchronized output (DEC mode 2026) to prevent flicker. ratatui does not do this itself; we wrap each draw (confirmed 2026-09-20).
 
 **Setup.** The first run works with no config file, reusing the token from `gh auth` (later `glab auth`). Tokens live in the OS keychain or the host CLI's store, never in plain-text config. Rendering degrades to plain Unicode or ASCII when Nerd Font glyphs are unavailable.
 
@@ -89,7 +89,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 | Schema | hosts, repos, pull\_requests, commits, review\_threads, review\_comments, ci\_runs, ci\_jobs, notifications, sync\_state | Every row carries a host discriminator and a stable ID |
 | Sync | Background worker per (host, org) context; REST with `If-None-Match`; GraphQL only for initial hydrate and detail views; cursors and `updated_at` watermarks per section; token bucket per host; backoff on 403/429 honoring `Retry-After` | GitHub 304s with auth do not count against the primary limit; GraphQL has no ETags; GitLab.com allows about 2,000 req/min |
 | Diffs | syntect first, tree-sitter later for semantic diffs; highlight only visible hunks; cache spans by blob SHA | Large agent PRs must stay smooth |
-| Terminal | Kitty keyboard protocol with fallback; mouse optional; test matrix tmux, Ghostty, WezTerm, Alacritty, kitty, Windows Terminal, VS Code terminal | tmux below 3.6 lacks synchronized output; VS Code terminal is the slowest renderer |
+| Terminal | Kitty keyboard protocol with fallback; mouse optional; test matrix tmux, Ghostty, WezTerm, Alacritty, kitty, Windows Terminal, VS Code terminal | tmux below 3.7 lacks synchronized output (corrected 2026-09-20, was 3.6); VS Code terminal is the slowest renderer |
 | Providers | GitHub in-tree; others as child processes speaking NDJSON-RPC over stdio | Out-of-tree hosts without touching core |
 | Testing | ratatui TestBackend + insta snapshots for views; golden JSON for CLI; schema drift check for MCP and JSON output; VHS tapes for demos | Same approach as Codex CLI |
 | Distribution | cargo-dist producing static binaries, Homebrew tap, winget, shell installer; crates.io for cargo-binstall; Nix flake | One-line install on every platform |
