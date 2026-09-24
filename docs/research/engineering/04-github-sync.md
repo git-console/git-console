@@ -2,6 +2,10 @@
 
 Date: 2026-09-20. For NEX-11.
 
+> Corrected 2026-09-24: the Search API sends no ETag, even authenticated, and
+> finished CI does not change a PR's `updated_at`. Conclusions 2, 3 and 5 are
+> superseded by `07-polling.md` (ADR 0007) and `08-http-client.md` (ADR 0008).
+
 ## 1. Token from `gh`
 
 - `gh auth token` prints the token (`--hostname`, `--user`). https://cli.github.com/manual/gh_auth_token

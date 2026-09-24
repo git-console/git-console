@@ -39,11 +39,15 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Multi-host as core wedge vs later delighter | Open | Design for it, ship GitHub only | Validate demand before investing in a second provider |
 | Config format | Default until changed | TOML | YAML acceptable if it eases k9s-style skins |
 | Telemetry | Default until changed | None by default, opt-in only | No-telemetry is a selling point in this category |
-| Polling vs webhooks | Default until changed | Conditional polling with ETags | Webhooks need a public endpoint a local tool does not have |
+| Polling vs webhooks | Decided 2026-09-24 | Adaptive polling per data kind; ETags where the endpoint sends them | ADR 0007. Search has no ETag; CI does not change `updated_at`. Webhooks need a public endpoint
 | Provider extensibility | Default until changed | Built-in GitHub, others as stdio provider processes (NDJSON-RPC) | rootle's pattern; no Lua or WASM plugins in v1 |
 | Writes | Default until changed | Read-only by default, writes opt-in and confirmed | Bulk writes always show a dry-run first |
 | Timestamps | Decided 2026-09-24 | INTEGER Unix milliseconds, UTC, in STRICT tables; host timestamp string kept verbatim for sync watermarks | ADR 0004. Hosts give second precision; nanoseconds add nothing |
 | Glyphs | Decided 2026-09-24 | Unicode by default; `icons = "nerd"` opt-in; `icons = "ascii"` fallback | ADR 0005. No tool detects Nerd Fonts reliably; broken glyphs are the top anti-pattern |
+| Stable IDs | Decided 2026-09-24 | `pr:gh:<repo_db_id>:<number>` frozen; readable `ref` shown and accepted everywhere | ADR 0006 |
+| GitHub client | Decided 2026-09-24 | Own client on reqwest + rustls/ring in `crates/github` | ADR 0008. octocrab hides the headers we need |
+| Release and CI | Decided 2026-09-24 | dist, SHA-pinned actions, cargo-deny, gitleaks, zizmor, one PR per Linear issue | ADR 0009 |
+| GitHub Pro for rulesets while private | Open | Not bought | About 4 USD/month; else rules by discipline until public |
 
 ## Non-negotiables
 
@@ -83,7 +87,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 
 | Concern | Choice | Why |
 | --- | --- | --- |
-| Workspace | `core`, `proto`, `tui`, `cli`, `mcp` crates | Shared types in `proto`; front-ends stay thin and testable |
+| Workspace | `core`, `proto`, `github`, `tui`, `cli`, `mcp` crates (`github` added by ADR 0008) | Shared types in `proto`; front-ends stay thin and testable |
 | Runtime | tokio multi-thread; main thread renders; `tokio::select!` over crossterm events, worker results and a render tick | Never block the render loop on I/O |
 | UI | ratatui 0.30+, crossterm backend, small internal component trait | Immediate mode with an Elm-style state store; mitigates the known composability pain |
 | Widgets | tui-tree-widget, ratatui-textarea (gitui fork; tui-textarea is stuck on ratatui 0.29), tui-input, tui-scrollview, tui-markdown, throbber-widgets-tui | Cover xray trees, comment editing, command bar, long lists, PR bodies |
@@ -94,7 +98,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 | Terminal | Kitty keyboard protocol with fallback; mouse optional; test matrix tmux, Ghostty, WezTerm, Alacritty, kitty, Windows Terminal, VS Code terminal | tmux below 3.7 lacks synchronized output (corrected 2026-09-20, was 3.6); VS Code terminal is the slowest renderer |
 | Providers | GitHub in-tree; others as child processes speaking NDJSON-RPC over stdio | Out-of-tree hosts without touching core |
 | Testing | ratatui TestBackend + insta snapshots for views; golden JSON for CLI; schema drift check for MCP and JSON output; VHS tapes for demos | Same approach as Codex CLI |
-| Distribution | cargo-dist producing static binaries, Homebrew tap, winget, shell installer; crates.io for cargo-binstall; Nix flake | One-line install on every platform |
+| Distribution | dist 0.33 (ADR 0009) producing static binaries, Homebrew tap, winget, shell installer; crates.io for cargo-binstall; Nix flake | One-line install on every platform |
 | Updates and crashes | Checksum-verified self-update; panic hook restores the terminal then writes a local log; uploads opt-in | Never leave a broken terminal |
 
 ## Command grammar

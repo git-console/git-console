@@ -16,3 +16,7 @@ path = "src/main.rs"
 
 [lints]
 workspace = true
+
+# The workspace sets `publish = false`. dist skips such crates unless told.
+[package.metadata.dist]
+dist = true

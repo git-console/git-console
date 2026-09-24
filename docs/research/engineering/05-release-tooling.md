@@ -2,6 +2,8 @@
 
 Date: 2026-09-20. For NEX-6.
 
+> Verified and corrected on 2026-09-24 in `09-release-ci-and-repo-hygiene.md`. Where they differ, 09 wins.
+
 ## 1. dist (formerly cargo-dist)
 
 - Renamed to `dist` in October 2024; repo is still `axodotdev/cargo-dist`. https://blog.axo.dev/2024/10/new-name

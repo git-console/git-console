@@ -1,0 +1,17 @@
+# Accepted findings. Each one is scoped to the dist-generated release.yml
+# and has a reason. Review again at open-sourcing (see NEX-6).
+rules:
+  template-injection:
+    ignore:
+      # Inputs are the tag name and dist's own plan output. Only accounts
+      # with push access can create tags, so no outside input reaches the shell.
+      - release.yml
+  excessive-permissions:
+    ignore:
+      # dist needs `contents: write` to create the GitHub release. PRs only
+      # run `dist plan`, and fork PRs get a read-only token anyway.
+      - release.yml
+  unpinned-images:
+    ignore:
+      # False positive: no job in our build matrix uses a container.
+      - release.yml

@@ -26,5 +26,6 @@ place when it opens.
 - Repeat low-quality submissions are blocked.
 
 ## Commit messages
-Imperative subject under 72 characters. A short body that says why. Reference
-the Linear issue when there is one. Use plain, simple English.
+`type(scope): imperative description`, under 72 characters, for example
+`fix(sync): honour retry-after on 429 (NEX-20)`. A short body that says why.
+Use plain, simple English. See the change workflow in `AGENTS.md`.

@@ -1,0 +1,58 @@
+# 0008. Own GitHub client on reqwest, with ring
+
+Date: 2026-09-24
+Status: Accepted
+
+## Context
+The sync design depends on raw response headers: ETags, rate-limit headers,
+`retry-after`, `Link`. octocrab's typed API hides them. We need two REST
+calls and a few GraphQL queries.
+
+## Decision
+- Write our own small client in a new crate `crates/github`. The host-neutral
+  `Provider` trait lives in `crates/core`; `crates/github` implements it.
+- Dependencies: `reqwest` 0.13 (`default-features = false`, features
+  `rustls-no-provider`, `http2`, `gzip`, `json`, `system-proxy`), `rustls`
+  with the `ring` provider, `serde`, `serde_json`, `secrecy`. Test only:
+  `wiremock`.
+- GraphQL queries are hand-written `const` strings with serde structs. A test
+  validates each query against a vendored copy of GitHub's schema.
+- One pipeline for every request:
+  1. Allow only https URLs on the configured host and API path.
+  2. Headers: `User-Agent`, `Accept: application/vnd.github+json`,
+     `X-GitHub-Api-Version` per host (`2026-03-10` for github.com,
+     `2022-11-28` for GHES), `X-Github-Next-Global-ID: 1` on GraphQL,
+     `Authorization` from a `SecretString`, marked sensitive.
+  3. `If-None-Match` when the cache has an ETag for the exact URL.
+  4. Wait for the per-host token bucket (serial, one in flight) and
+     `next_allowed_at`.
+  5. Timeouts: 5 s connect, 15 s read, 30 s total.
+  6. Read the body with a cap (8 MiB REST, 1 MiB GraphQL); parse only the
+     fields we need.
+  7. Classify: 304 fresh; 401 re-read token once; 403/429 per ADR 0007;
+     5xx and network errors retried up to 3 times with backoff; GraphQL
+     `errors` never overwrite good cached rows.
+
+## Why
+- reqwest is the common choice (Codex CLI, atuin, rootle) and gives us h2,
+  pooling, gzip and safe cross-host redirect handling.
+- ring over aws-lc-rs, measured on the founder's Mac: 3.90 MB vs 5.34 MB
+  binary, 15 s vs 25 s clean build. aws-lc-rs has a history of zigbuild and
+  musl cross-build failures, and dist uses zigbuild. TLS speed does not
+  matter at one request per second.
+- GitHub sends gzip but not brotli (measured), so only `gzip` is enabled.
+- Deserializing only needed fields takes 0.33 ms for 100 PRs (measured).
+  No faster JSON crate is needed.
+- A separate crate keeps `core` free of host code and tests the trait
+  boundary from day one.
+- Codegen GraphQL crates add compile cost for a 1.55 MB schema; we have
+  one to three queries.
+
+Details: `docs/research/engineering/08-http-client.md`.
+
+## Consequences
+- The layout in the brief and AGENTS.md gains `crates/github`.
+- Logs contain only method, host, path, status and duration. Never headers,
+  bodies, query strings or raw reqwest error text.
+- `cargo deny` in CI watches rustls, h2 and friends for advisories.
+- Switching to aws-lc-rs later is a feature flag change if ever needed.

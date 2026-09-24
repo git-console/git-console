@@ -24,11 +24,12 @@ decisions, the non-negotiables, the architecture and the roadmap.
 ## Layout
 - `crates/core`   state, cache (rusqlite, WAL, FTS5), sync, providers, command grammar
 - `crates/proto`  shared types and stable IDs
+- `crates/github` GitHub provider: our own HTTP client (ADR 0008)
 - `crates/tui`    ratatui + crossterm front-end
 - `crates/cli`    JSON / NDJSON front-end (same grammar as the TUI `:` bar)
 - `crates/mcp`    small, lazy-loaded tool set over core
 - `docs/adr`      one ADR per architectural decision; add one for any new dependency
-- `docs/research` the three research reports the brief points to
+- `docs/research/engineering` research per topic; a number that is missing was a private note
 
 Crate and binary names carry the placeholder prefix `ngt` until the name is decided.
 
@@ -89,8 +90,24 @@ plain words, no jargon or invented process labels. This applies to commit
 messages, Linear issues, code comments and docs. Be thorough on evidence and
 requirements, brief on everything else.
 
-Commit messages: imperative subject under 72 characters, a short body that says
-why. Reference the Linear issue (for example `NEX-12`) when there is one.
+Commit messages and PR titles: `type(scope): imperative description`, subject
+under 72 characters, a short body that says why. Types: feat, fix, docs,
+refactor, test, perf, build, ci, chore. Reference the Linear issue.
+
+## Change workflow (ADR 0009)
+1. Take a Linear issue. Use Linear's branch name (for example
+   `torbenlabs97/nex-12-speed-gate-tests-in-ci`).
+2. One PR per issue. Title `feat(tui): add PR list view (NEX-12)`. The body
+   starts with `Fixes NEX-12`.
+3. Add a line under `## Unreleased` in `CHANGELOG.md` when behaviour changes.
+4. CI must be green. Squash merge. Linear moves the issue to Done on merge.
+5. Direct pushes to `main` only for typo-sized doc fixes, with `Refs NEX-n`.
+- CI builds with `--locked`. Update `Cargo.lock` in the same PR as a
+  dependency change.
+- The toolchain is pinned in `rust-toolchain.toml`. Keep `rust-version` in
+  `Cargo.toml` equal to it.
+- Every action in `.github/workflows` is pinned by commit SHA. `release.yml`
+  is generated: edit `dist-workspace.toml`, then run `dist generate`.
 
 ## Git safety
 Never lose committed work. Do not force-push, hard-reset or overwrite shared

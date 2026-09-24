@@ -1,0 +1,56 @@
+# 0009. Release tooling, CI baseline and change workflow
+
+Date: 2026-09-24
+Status: Accepted
+
+## Context
+We need release builds for five targets, a CI baseline that protects the
+supply chain, and a change workflow that keeps Linear in sync with code. The
+repo is private on GitHub's Free plan and stays within 20 USD per month.
+
+## Decision
+Release:
+- dist 0.33.0, config in `dist-workspace.toml`, version pinned. Only
+  `crates/tui` (binary `ngt`) is distributed (`dist = true`).
+- Targets: `aarch64-apple-darwin`, `x86_64-apple-darwin`,
+  `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`,
+  `x86_64-pc-windows-msvc`. Shell and PowerShell installers.
+- `pr-run-mode = "plan"`, `.tar.gz` archives, `cargo-auditable = true`,
+  sha256 checksums, all actions pinned by SHA. Releases only on `v*` tags.
+- Release notes from `CHANGELOG.md` (Keep a Changelog, `Unreleased` section).
+
+CI (`ci.yml`, Linux only, `contents: read`, cancel superseded runs, `--locked`):
+fmt, clippy, test; cargo-deny; gitleaks; zizmor. `weekly.yml`: advisories and
+cargo-machete. Dependabot for actions, cargo and the toolchain.
+
+Toolchain: exact `1.98.1` in `rust-toolchain.toml`; `rust-version = "1.98"`.
+
+Workflow: one branch and one PR per Linear issue. Branch name from Linear.
+PR title `type(scope): description (NEX-n)`. PR body starts with
+`Fixes NEX-n`. Squash merge. CI green before merge.
+
+## Why
+- dist gives installers, checksums and pinned workflows from one file; uv,
+  ruff and atuin use it. The hand-rolled alternative is 150–400 lines of
+  YAML we would own. Risk: one main maintainer; mitigated by pinning.
+- SHA pinning after the tj-actions incident (CVE-2025-30066).
+- Secret scanning and code scanning are public-only on Free; gitleaks
+  covers secrets until then.
+- An exact toolchain makes builds reproducible and stops a new clippy lint
+  from breaking CI without notice.
+- Linear links and moves issues automatically from PRs, not from plain commits.
+- Conventional prefixes are free text after the colon, so they fit
+  Simplified Technical English and allow a generated changelog later.
+
+Details: `docs/research/engineering/09-release-ci-and-repo-hygiene.md`.
+
+## Consequences
+- zizmor findings in the generated `release.yml` are accepted with reasons
+  in `.github/zizmor.yml`. Review at open-sourcing.
+- Rules on `main` are kept by discipline while private: rulesets need GitHub
+  Pro or a public repo. Open decision: pay about 4 USD/month for Pro now.
+- At open-sourcing: ruleset on `main`, secret scanning, push protection,
+  CodeQL, Scorecard, private vulnerability reporting, attestations,
+  immutable releases, Homebrew tap once named.
+- Not doing: release-plz, cargo-udeps, feature powerset, MSRV job, sccache,
+  signed commits, Renovate, macOS or Windows on PRs.

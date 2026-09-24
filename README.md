@@ -25,6 +25,7 @@ terminal image protocols in v1, a paid tier for the TUI.
 ```
 crates/core   state, cache (SQLite WAL + FTS5), sync, providers, command grammar
 crates/proto  shared types and stable IDs
+crates/github GitHub provider and HTTP client
 crates/tui    ratatui + crossterm front-end
 crates/cli    JSON / NDJSON front-end, same grammar as the TUI `:` bar
 crates/mcp    small MCP tool set over core
