@@ -1,5 +1,5 @@
 //! Tests for the cache. Each one guards a data-accuracy rule from the spec
-//! (`docs/specs/cache-schema.md`) or AGENTS.md.
+//! (`docs/specs/cache-schema.md`), AGENTS.md or NEX-25.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -64,11 +64,21 @@ fn pr(repo: u64, number: u64, title: &str, updated: i64) -> PrRecord {
     }
 }
 
+fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>) -> PrRecord {
+    p.details = Some(PrDetails {
+        review_decision: review,
+        ci_state: ci,
+        head_sha: Some("sha".into()),
+    });
+    p
+}
+
 fn fetch(key: &str, started: i64, complete: bool, prs: Vec<PrRecord>) -> SectionFetch {
     SectionFetch {
         section_key: key.into(),
         started_ms: started,
         complete,
+        total: prs.len() as u64,
         prs,
     }
 }
@@ -83,26 +93,35 @@ fn id(repo: u64, number: u64) -> PrId {
 
 async fn keys(cache: &Cache, section: &str) -> Vec<(u64, u64)> {
     cache
-        .list_section(section.into(), 100)
+        .section(section.into(), 100)
         .await
         .unwrap()
+        .prs
         .into_iter()
         .map(|s| (s.id.repo_db_id, s.id.number))
         .collect()
+}
+
+async fn summary(cache: &Cache, repo: u64, number: u64) -> PrSummary {
+    cache
+        .get_pr(id(repo, number))
+        .await
+        .unwrap()
+        .unwrap()
+        .summary
 }
 
 #[tokio::test]
 async fn stores_and_reads_back_exactly() {
     let dir = Dir::new("roundtrip");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-    let mut record = pr(10, 7, "Fix flaky test", 5_000);
-    record.details = Some(PrDetails {
-        review_decision: Some(ReviewDecision::ChangesRequested),
-        ci_state: Some(CiState::Failure),
-        head_sha: Some("abc123".into()),
-    });
+    let record = with_ci(
+        pr(10, 7, "Fix flaky test", 5_000),
+        Some(CiState::Failure),
+        Some(ReviewDecision::ChangesRequested),
+    );
     cache
-        .record_section_fetch(fetch("s", 100, true, vec![record.clone()]), 200)
+        .record_section_fetch(fetch("s", 100, true, vec![record.clone()]))
         .await
         .unwrap();
 
@@ -116,14 +135,15 @@ async fn stores_and_reads_back_exactly() {
     assert_eq!(s.state, PrState::Open);
     assert_eq!(s.labels, record.labels);
     assert_eq!(s.comments_count, 2);
+    // Every time is the fetch's start, not the write time.
     assert_eq!(
         (s.created_at_ms, s.updated_at_ms, s.fetched_at_ms),
-        (1_000, 5_000, 200)
+        (1_000, 5_000, 100)
     );
     let d = s.details.as_ref().unwrap();
     assert_eq!(d.review_decision, Some(ReviewDecision::ChangesRequested));
     assert_eq!(d.ci_state, Some(CiState::Failure));
-    assert_eq!(d.fetched_at_ms, 200);
+    assert_eq!(d.fetched_at_ms, 100);
 }
 
 #[tokio::test]
@@ -133,64 +153,42 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
 
     // Never fetched: no details, not "none".
     cache
-        .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "a", 10)]), 100)
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
         .await
         .unwrap();
-    assert_eq!(
-        cache
-            .get_pr(id(1, 1))
-            .await
-            .unwrap()
-            .unwrap()
-            .summary
-            .details,
-        None
-    );
+    assert_eq!(summary(&cache, 1, 1).await.details, None);
 
     // Fetched: a dated answer.
-    let mut with = pr(1, 1, "a", 10);
-    with.details = Some(PrDetails {
-        review_decision: Some(ReviewDecision::Approved),
-        ci_state: Some(CiState::Success),
-        head_sha: Some("s1".into()),
-    });
+    let a = with_ci(
+        pr(1, 1, "a", 10),
+        Some(CiState::Success),
+        Some(ReviewDecision::Approved),
+    );
     cache
-        .record_section_fetch(fetch("s", 150, true, vec![with]), 200)
+        .record_section_fetch(fetch("s", 200, true, vec![a]))
         .await
         .unwrap();
 
     // A later response without details keeps the old answer and its old time.
     cache
-        .record_section_fetch(fetch("s", 250, true, vec![pr(1, 1, "a", 20)]), 300)
+        .record_section_fetch(fetch("s", 300, true, vec![pr(1, 1, "a", 20)]))
         .await
         .unwrap();
-    let s = cache.get_pr(id(1, 1)).await.unwrap().unwrap().summary;
+    let s = summary(&cache, 1, 1).await;
     assert_eq!(s.fetched_at_ms, 300);
     let d = s.details.unwrap();
     assert_eq!(d.review_decision, Some(ReviewDecision::Approved));
     assert_eq!(d.ci_state, Some(CiState::Success));
-    assert_eq!(d.head_sha.as_deref(), Some("s1"));
+    assert_eq!(d.head_sha.as_deref(), Some("sha"));
     assert_eq!(d.fetched_at_ms, 200);
 
     // "No checks" is a real answer, different from unknown.
-    let mut none = pr(1, 1, "a", 30);
-    none.details = Some(PrDetails {
-        review_decision: None,
-        ci_state: None,
-        head_sha: Some("s2".into()),
-    });
+    let none = with_ci(pr(1, 1, "a", 30), None, None);
     cache
-        .record_section_fetch(fetch("s", 350, true, vec![none]), 400)
+        .record_section_fetch(fetch("s", 400, true, vec![none]))
         .await
         .unwrap();
-    let d = cache
-        .get_pr(id(1, 1))
-        .await
-        .unwrap()
-        .unwrap()
-        .summary
-        .details
-        .unwrap();
+    let d = summary(&cache, 1, 1).await.details.unwrap();
     assert_eq!(
         (d.ci_state, d.review_decision, d.fetched_at_ms),
         (None, None, 400)
@@ -198,25 +196,67 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
 }
 
 #[tokio::test]
-async fn an_older_response_never_overwrites_newer_data() {
+async fn an_older_response_never_overwrites_newer_fields() {
     let dir = Dir::new("older");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     cache
-        .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "new title", 2_000)]), 100)
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "new title", 2_000)]))
         .await
         .unwrap();
     let r = cache
-        .record_section_fetch(
-            fetch("s", 100, true, vec![pr(1, 1, "old title", 1_000)]),
-            200,
-        )
+        .record_section_fetch(fetch("s", 200, true, vec![pr(1, 1, "old title", 1_000)]))
         .await
         .unwrap();
     assert_eq!(r.skipped_older, 1);
-    let s = cache.get_pr(id(1, 1)).await.unwrap().unwrap().summary;
-    assert_eq!((s.title.as_str(), s.updated_at_ms), ("new title", 2_000));
+    let s = summary(&cache, 1, 1).await;
+    assert_eq!(
+        (s.title.as_str(), s.updated_at_ms, s.fetched_at_ms),
+        ("new title", 2_000, 100)
+    );
     // It is still a member: the host still lists it.
     assert_eq!(keys(&cache, "s").await, vec![(1, 1)]);
+}
+
+/// NEX-25 finding 1: CI does not move `updatedAt`, so details must be ordered
+/// by fetch start. An earlier-started fetch written later must not win.
+#[tokio::test]
+async fn an_older_fetch_never_overwrites_newer_details() {
+    let dir = Dir::new("detail-order");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    // Section B started at 200 and saw CI succeed; it is written first.
+    let newer = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+    cache
+        .record_section_fetch(fetch("b", 200, true, vec![newer]))
+        .await
+        .unwrap();
+    // Section A started earlier (100), saw CI pending, and is written later.
+    let older = with_ci(pr(1, 1, "a", 10), Some(CiState::Pending), None);
+    cache
+        .record_section_fetch(fetch("a", 100, true, vec![older]))
+        .await
+        .unwrap();
+
+    let d = summary(&cache, 1, 1).await.details.unwrap();
+    assert_eq!((d.ci_state, d.fetched_at_ms), (Some(CiState::Success), 200));
+    // Both sections still list it.
+    assert_eq!(keys(&cache, "a").await, vec![(1, 1)]);
+    assert_eq!(keys(&cache, "b").await, vec![(1, 1)]);
+}
+
+/// With equal `updatedAt` (one-second resolution), the later-started fetch wins.
+#[tokio::test]
+async fn equal_update_times_go_to_the_later_fetch() {
+    let dir = Dir::new("tie");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 200, true, vec![pr(1, 1, "later", 10)]))
+        .await
+        .unwrap();
+    cache
+        .record_section_fetch(fetch("t", 100, true, vec![pr(1, 1, "earlier", 10)]))
+        .await
+        .unwrap();
+    assert_eq!(summary(&cache, 1, 1).await.title, "later");
 }
 
 #[tokio::test]
@@ -224,16 +264,18 @@ async fn a_partial_fetch_never_removes_members() {
     let dir = Dir::new("partial");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     cache
-        .record_section_fetch(
-            fetch("s", 0, true, vec![pr(1, 1, "a", 10), pr(1, 2, "b", 20)]),
+        .record_section_fetch(fetch(
+            "s",
             100,
-        )
+            true,
+            vec![pr(1, 1, "a", 10), pr(1, 2, "b", 20)],
+        ))
         .await
         .unwrap();
 
     // Page one only: #2 is missing but must stay.
     let r = cache
-        .record_section_fetch(fetch("s", 150, false, vec![pr(1, 1, "a", 10)]), 200)
+        .record_section_fetch(fetch("s", 200, false, vec![pr(1, 1, "a", 10)]))
         .await
         .unwrap();
     assert_eq!(r.members_removed, 0);
@@ -241,7 +283,7 @@ async fn a_partial_fetch_never_removes_members() {
 
     // A complete fetch without #2 removes it from the section, not the PR row.
     let r = cache
-        .record_section_fetch(fetch("s", 250, true, vec![pr(1, 1, "a", 10)]), 300)
+        .record_section_fetch(fetch("s", 300, true, vec![pr(1, 1, "a", 10)]))
         .await
         .unwrap();
     assert_eq!(r.members_removed, 1);
@@ -249,16 +291,145 @@ async fn a_partial_fetch_never_removes_members() {
     assert!(cache.get_pr(id(1, 2)).await.unwrap().is_some());
 }
 
+/// NEX-25 finding 2: membership never depends on comparing wall clocks, so a
+/// clock step backwards cannot empty a section.
+#[tokio::test]
+async fn a_clock_step_backwards_keeps_members() {
+    let dir = Dir::new("clock");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    // A fetch whose start time is later than the clock at write time is fine:
+    // the members it saw stay.
+    let r = cache
+        .record_section_fetch(fetch(
+            "s",
+            5_000,
+            true,
+            vec![pr(1, 1, "a", 10), pr(1, 2, "b", 20)],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(r.members_removed, 0);
+    assert_eq!(keys(&cache, "s").await.len(), 2);
+}
+
+/// NEX-25 finding 7: a fetch that started before the last successful one is
+/// older news and must not undo its membership changes.
+#[tokio::test]
+async fn an_outdated_fetch_changes_no_membership() {
+    let dir = Dir::new("outdated");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    // The newer fetch (started 200) says only #2 is waiting.
+    cache
+        .record_section_fetch(fetch("s", 200, true, vec![pr(1, 2, "b", 20)]))
+        .await
+        .unwrap();
+    // An older fetch (started 100) that still lists #1 arrives later.
+    let r = cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    assert!(r.outdated);
+    assert_eq!(keys(&cache, "s").await, vec![(1, 2)]);
+    let sync = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
+    assert_eq!(sync.last_synced_at_ms, Some(200));
+}
+
+/// NEX-25 finding 3: freshness is visible, including for an empty section,
+/// and a failure keeps the last good data and its time.
+#[tokio::test]
+async fn section_freshness_and_failures_are_recorded() {
+    let dir = Dir::new("freshness");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(
+        cache.section("s".into(), 10).await.unwrap().sync,
+        None,
+        "never attempted"
+    );
+
+    // An empty, complete result is a real answer.
+    let mut empty = fetch("s", 100, true, vec![]);
+    empty.total = 0;
+    cache.record_section_fetch(empty).await.unwrap();
+    let view = cache.section("s".into(), 10).await.unwrap();
+    let sync = view.sync.unwrap();
+    assert!(view.prs.is_empty());
+    assert_eq!(
+        (
+            sync.last_synced_at_ms,
+            sync.last_attempt_at_ms,
+            sync.complete,
+            sync.total
+        ),
+        (Some(100), 100, Some(true), Some(0))
+    );
+    assert_eq!(sync.last_error, None);
+
+    // A later failure: data and its time stay, the error shows.
+    let err = crate::Error::RateLimited {
+        host: "github.com".into(),
+        retry_after_secs: 60,
+    };
+    cache
+        .record_section_failure("s".into(), 200, &err)
+        .await
+        .unwrap();
+    let sync = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
+    assert_eq!(
+        (sync.last_synced_at_ms, sync.last_attempt_at_ms),
+        (Some(100), 200)
+    );
+    assert_eq!(sync.last_error.as_ref().unwrap().code, "rate_limited");
+
+    // A failure older than the last success is ignored.
+    cache
+        .record_section_fetch(fetch("s", 300, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    cache
+        .record_section_failure("s".into(), 250, &err)
+        .await
+        .unwrap();
+    let sync = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
+    assert_eq!((sync.last_synced_at_ms, sync.last_error), (Some(300), None));
+
+    // An incomplete result says so, with the host's total.
+    let mut capped = fetch("s", 400, false, vec![pr(1, 1, "a", 10)]);
+    capped.total = 1_500;
+    cache.record_section_fetch(capped).await.unwrap();
+    let sync = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
+    assert_eq!((sync.complete, sync.total), (Some(false), Some(1_500)));
+}
+
+/// NEX-25 finding 6: the stable key is (repo, number); a changed node ID
+/// (older GHES formats) updates the row instead of failing the fetch.
+#[tokio::test]
+async fn a_changed_node_id_updates_the_same_row() {
+    let dir = Dir::new("nodeid");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    let mut renamed = pr(1, 1, "a", 20);
+    renamed.node_id = "MDExOlB1bGxSZXF1ZXN0MQ==".into();
+    let r = cache
+        .record_section_fetch(fetch("s", 200, true, vec![renamed]))
+        .await
+        .unwrap();
+    assert_eq!((r.inserted, r.updated), (0, 1));
+    assert_eq!(keys(&cache, "s").await, vec![(1, 1)]);
+}
+
 #[tokio::test]
 async fn sections_are_independent() {
     let dir = Dir::new("sections");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     cache
-        .record_section_fetch(fetch("a", 0, true, vec![pr(1, 1, "x", 10)]), 100)
+        .record_section_fetch(fetch("a", 100, true, vec![pr(1, 1, "x", 10)]))
         .await
         .unwrap();
     cache
-        .record_section_fetch(fetch("b", 0, true, vec![]), 100)
+        .record_section_fetch(fetch("b", 100, true, vec![]))
         .await
         .unwrap();
     assert_eq!(keys(&cache, "a").await, vec![(1, 1)]);
@@ -270,23 +441,25 @@ async fn a_failed_write_changes_nothing() {
     let dir = Dir::new("atomic");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     cache
-        .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "a", 10)]), 100)
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
         .await
         .unwrap();
 
     // The second record breaks a schema rule (number must be positive), so
-    // the whole fetch is rejected, including the first, valid record and the
-    // member removal.
+    // the whole fetch is rejected: no new row, no member removal, no new
+    // sync time.
     let bad = fetch(
         "s",
-        150,
+        200,
         true,
         vec![pr(1, 3, "c", 30), pr(1, 0, "zero", 40)],
     );
-    let err = cache.record_section_fetch(bad, 200).await.unwrap_err();
+    let err = cache.record_section_fetch(bad).await.unwrap_err();
     assert_eq!(err.code(), crate::ErrorCode::Cache);
     assert_eq!(keys(&cache, "s").await, vec![(1, 1)]);
     assert!(cache.get_pr(id(1, 3)).await.unwrap().is_none());
+    let sync = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
+    assert_eq!(sync.last_synced_at_ms, Some(100));
 }
 
 #[tokio::test]
@@ -294,7 +467,7 @@ async fn full_text_index_follows_title_changes_only() {
     let dir = Dir::new("fts");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     cache
-        .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "flaky login", 10)]), 100)
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "flaky login", 10)]))
         .await
         .unwrap();
     let count = |q: &'static str| {
@@ -318,15 +491,13 @@ async fn full_text_index_follows_title_changes_only() {
     };
     assert_eq!(count("flaky").await, 1);
     assert_eq!(count("fla*").await, 1);
-    // Same title, newer update: index stays consistent.
     cache
-        .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "flaky login", 20)]), 100)
+        .record_section_fetch(fetch("s", 200, true, vec![pr(1, 1, "flaky login", 20)]))
         .await
         .unwrap();
     assert_eq!(count("flaky").await, 1);
-    // New title: old words gone, new words found.
     cache
-        .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "login race", 30)]), 100)
+        .record_section_fetch(fetch("s", 300, true, vec![pr(1, 1, "login race", 30)]))
         .await
         .unwrap();
     assert_eq!(count("flaky").await, 0);
@@ -338,21 +509,17 @@ async fn retention_keeps_members_and_recently_opened() {
     let dir = Dir::new("retention");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     let day = 24 * 60 * 60 * 1000;
-    // Three PRs fetched at day 0; the section then keeps only #1.
     cache
-        .record_section_fetch(
-            fetch(
-                "s",
-                0,
-                true,
-                vec![pr(1, 1, "a", 1), pr(1, 2, "b", 2), pr(1, 3, "c", 3)],
-            ),
+        .record_section_fetch(fetch(
+            "s",
             0,
-        )
+            true,
+            vec![pr(1, 1, "a", 1), pr(1, 2, "b", 2), pr(1, 3, "c", 3)],
+        ))
         .await
         .unwrap();
     cache
-        .record_section_fetch(fetch("s", 1, true, vec![pr(1, 1, "a", 1)]), 1)
+        .record_section_fetch(fetch("s", 1, true, vec![pr(1, 1, "a", 1)]))
         .await
         .unwrap();
     cache.mark_opened(id(1, 2), 20 * day).await.unwrap();
@@ -380,7 +547,7 @@ async fn accounts_never_see_each_other() {
     let work = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     let home = Cache::open(&dir.0, &owner(2, "repo")).unwrap();
     assert_ne!(work.path(), home.path());
-    work.record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "private", 10)]), 100)
+    work.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "private", 10)]))
         .await
         .unwrap();
     assert!(keys(&home, "s").await.is_empty());
@@ -392,7 +559,7 @@ async fn a_scope_change_clears_the_cache_and_a_login_rename_does_not() {
     let dir = Dir::new("scopes");
     {
         let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-        c.record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "a", 10)]), 100)
+        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
             .await
             .unwrap();
     }
@@ -407,6 +574,11 @@ async fn a_scope_change_clears_the_cache_and_a_login_rename_does_not() {
         keys(&c, "s").await.is_empty(),
         "new scopes see different data"
     );
+    assert_eq!(
+        c.section("s".into(), 1).await.unwrap().sync,
+        None,
+        "freshness cleared too"
+    );
 }
 
 #[tokio::test]
@@ -414,12 +586,11 @@ async fn an_incompatible_cache_is_rebuilt() {
     let dir = Dir::new("rebuild");
     let path = {
         let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-        c.record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "a", 10)]), 100)
+        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
             .await
             .unwrap();
         c.path().to_owned()
     };
-    // Simulate a cache written by another version.
     let conn = Connection::open(&path).unwrap();
     conn.execute(
         "UPDATE meta SET value = 'other' WHERE key = 'cache_version'",
@@ -429,7 +600,6 @@ async fn an_incompatible_cache_is_rebuilt() {
     drop(conn);
     let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     assert!(keys(&c, "s").await.is_empty());
-    // A future schema (more steps than we know) is rebuilt too.
     drop(c);
     let conn = Connection::open(&path).unwrap();
     conn.pragma_update(None, "user_version", 99).unwrap();
@@ -444,7 +614,7 @@ async fn database_files_are_private() {
     let dir = Dir::new("perm");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     cache
-        .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "a", 10)]), 100)
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
         .await
         .unwrap();
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
@@ -467,7 +637,7 @@ async fn opening_and_listing_two_thousand_prs_is_fast() {
             .map(|n| pr(1 + n % 40, n, "title", n as i64))
             .collect();
         cache
-            .record_section_fetch(fetch("s", 0, true, prs), 100)
+            .record_section_fetch(fetch("s", 100, true, prs))
             .await
             .unwrap();
     }
@@ -475,10 +645,10 @@ async fn opening_and_listing_two_thousand_prs_is_fast() {
     for _ in 0..5 {
         let start = Instant::now();
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-        let rows = cache.list_section("s".into(), 50).await.unwrap();
+        let view = cache.section("s".into(), 50).await.unwrap();
         times.push(start.elapsed());
-        assert_eq!(rows.len(), 50);
-        assert_eq!(rows[0].id.number, 2_000, "newest update first");
+        assert_eq!(view.prs.len(), 50);
+        assert_eq!(view.prs[0].id.number, 2_000, "newest update first");
     }
     times.sort();
     let median = times[2];

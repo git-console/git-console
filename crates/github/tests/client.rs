@@ -50,7 +50,7 @@ fn pr_node(number: u64, overrides: Value) -> Value {
         "comments": { "totalCount": 3 },
         "reviewDecision": "REVIEW_REQUIRED",
         "headRefOid": "abc123",
-        "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": "FAILURE" } } } ] }
+        "commits": { "nodes": [ { "commit": { "oid": "abc123", "statusCheckRollup": { "state": "FAILURE" } } } ] }
     });
     if let (Some(n), Some(o)) = (node.as_object_mut(), overrides.as_object()) {
         for (k, v) in o {
@@ -76,7 +76,7 @@ async fn maps_a_search_answer_exactly() {
         pr_node(
             2,
             json!({ "author": null, "state": "MERGED", "reviewDecision": null,
-                           "commits": { "nodes": [ { "commit": { "statusCheckRollup": null } } ] } }),
+                           "commits": { "nodes": [ { "commit": { "oid": "abc123", "statusCheckRollup": null } } ] } }),
         ),
         pr_node(
             3,
@@ -489,4 +489,33 @@ async fn a_page_of_long_bot_bodies_fits() {
         .mount(&server)
         .await;
     assert_eq!(gh.search_prs("q").await.unwrap().prs.len(), 100);
+}
+
+#[tokio::test]
+async fn ci_of_a_commit_other_than_the_head_is_unknown() {
+    let (server, gh) = setup().await;
+    let nodes = vec![pr_node(
+        1,
+        json!({
+            "headRefOid": "new-head",
+            "commits": { "nodes": [ { "commit": { "oid": "old-commit", "statusCheckRollup": { "state": "SUCCESS" } } } ] }
+        }),
+    )];
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(1, nodes, None)))
+        .mount(&server)
+        .await;
+    assert_eq!(gh.search_prs("q").await.unwrap().prs[0].details, None);
+}
+
+#[tokio::test]
+async fn a_missing_comment_count_fails_instead_of_reading_zero() {
+    let (server, gh) = setup().await;
+    let nodes = vec![pr_node(1, json!({ "comments": null }))];
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(1, nodes, None)))
+        .mount(&server)
+        .await;
+    let err = gh.search_prs("q").await.unwrap_err();
+    assert!(err.to_string().contains("comment count"), "{err}");
 }

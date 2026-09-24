@@ -175,24 +175,33 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
 
 1. One section fetch is one transaction (`Cache::record_section_fetch`). A
    failed or rejected record rolls back the whole fetch, including member
-   removal.
-2. A response older than the stored row (`updated_at_ms` lower) never
-   overwrites it. The PR stays a member of the section.
-3. Review and CI details are stored with `detail_fetched_at_ms`. A record
-   without details keeps the old details and their old time. Readers get
-   `None` for never-fetched details and show "unknown", never a state.
-
+   removal and the sync time.
+2. Every row a fetch writes carries the fetch's start time (`time::now_ms`
+   once, before the first request), never the write time (NEX-25).
+3. PR fields: an older `updatedAt` never overwrites newer fields; on a tie
+   the later-started fetch wins. Review and CI details are ordered by fetch
+   start alone, because finished CI does not change `updatedAt`. A record
+   without details keeps the old details and their time. Never-fetched
+   details read as unknown. CI of a commit other than the head is unknown.
 4. Write rows only with `INSERT … ON CONFLICT DO UPDATE`. Never `INSERT OR REPLACE`:
    external-content FTS does not support REPLACE.
 5. A PR leaves a section by losing its `section_members` row. The PR row stays.
-6. Prune a section's members only after a complete fetch (every page loaded,
-   `incomplete_results` false):
-   `DELETE FROM section_members WHERE section_key = ? AND last_seen_ms < :fetch_started_ms`.
+6. Prune a section's members only after a complete fetch, by set difference:
+   members this fetch did not see. Never by comparing clocks (NEX-25).
+   A fetch that started before the section's last successful fetch changes
+   no membership and no freshness.
 7. Retention, once a day: delete PRs that are in no section and were neither
    fetched nor opened in the last 30 days. Then delete repos no PR references.
 8. A PR shown outside any section shows its fetch age and refreshes on open.
 9. The stable ID `pr:gh:<repo_db_id>:<number>` and the `ref` are built in `proto`
    from these columns. `pk` never leaves the database.
+
+10. Every attempt is recorded in `sync_state` (`section:<key>`): the start of
+    the last attempt and of the last success, completeness, the host's total,
+    and the last error. A failure keeps the last good data and its time; a
+    failure older than the last success is ignored. Reads return a section's
+    PRs together with this status (`Cache::section`).
+11. The PR row's key is `(repo_db_id, number)`; `node_id` is data.
 
 ## Tests the implementation must have
 
@@ -206,5 +215,7 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
 - A record without details keeps old details and their age; never-fetched
   details read as unknown.
 - A rejected record rolls back the whole fetch.
+- An earlier-started fetch written later never overwrites newer details.
+- An outdated fetch changes no membership; a failure keeps data and age.
 - Opening a 2,000-PR cache and listing 50 rows: median 2.75 ms (measured
   2026-09-24, M3 Pro); the test asserts under 10 ms.

@@ -30,7 +30,7 @@ pub const QUERY: &str = r#"query ($q: String!, $after: String) {
         comments { totalCount }
         reviewDecision
         headRefOid
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
       }
     }
   }
@@ -119,6 +119,7 @@ struct CommitNode {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Commit {
+    oid: String,
     status_check_rollup: Option<Rollup>,
 }
 
@@ -193,7 +194,9 @@ fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
                     .collect()
             })
             .unwrap_or_default(),
-        comments_count: n.comments.map_or(0, |c| c.total_count),
+        // Conversation comments only (not review threads). Required: an
+        // unknown count is not 0.
+        comments_count: n.comments.ok_or_else(|| bad("comment count"))?.total_count,
         created_at_ms,
         updated_at_ms,
         host_updated_at: updated_raw,
@@ -217,9 +220,16 @@ fn details(
             return None;
         }
     };
-    let rollup = commits
-        .and_then(|c| c.nodes.into_iter().flatten().next())
-        .and_then(|c| c.commit.status_check_rollup);
+    let last = commits.and_then(|c| c.nodes.into_iter().flatten().next());
+    // The CI state must belong to the head commit. The last listed commit is
+    // normally the head; if not (for example mid force-push), we do not know.
+    if let (Some(last), Some(head)) = (&last, &head_sha)
+        && &last.commit.oid != head
+    {
+        tracing::warn!("last listed commit is not the head commit; details stay unknown");
+        return None;
+    }
+    let rollup = last.and_then(|c| c.commit.status_check_rollup);
     let ci_state = match rollup.as_ref().map(|r| r.state.as_str()) {
         None => None,
         Some("SUCCESS") => Some(CiState::Success),

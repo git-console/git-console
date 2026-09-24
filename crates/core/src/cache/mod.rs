@@ -11,7 +11,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-pub use read::{PrDetailsView, PrSummary, PrView};
+pub use read::{PrDetailsView, PrSummary, PrView, SectionView, SyncError, SyncStatus};
 pub use write::{FetchResult, Label, PrDetails, PrRecord, RepoRecord, SectionFetch};
 
 use std::path::{Path, PathBuf};
@@ -110,21 +110,32 @@ impl Cache {
             .map_err(|_| Error::Internal("cache thread dropped a request".into()))?
     }
 
-    /// Store one section fetch. See [`write::record_section_fetch`].
-    pub async fn record_section_fetch(
-        &self,
-        fetch: SectionFetch,
-        now_ms: i64,
-    ) -> Result<FetchResult> {
+    /// Store one successful section fetch. See [`write::record_section_fetch`].
+    pub async fn record_section_fetch(&self, fetch: SectionFetch) -> Result<FetchResult> {
         let host = self.account.host.clone();
-        self.call(move |conn| write::record_section_fetch(conn, &host, &fetch, now_ms))
+        self.call(move |conn| write::record_section_fetch(conn, &host, &fetch))
             .await
     }
 
-    /// PRs in a section, newest update first.
-    pub async fn list_section(&self, section_key: String, limit: usize) -> Result<Vec<PrSummary>> {
+    /// Record a failed fetch of a section. Its data stays, with its age.
+    pub async fn record_section_failure(
+        &self,
+        section_key: String,
+        started_ms: i64,
+        error: &Error,
+    ) -> Result<()> {
+        let code = error.code().as_str();
+        let message = error.to_string();
+        self.call(move |conn| {
+            write::record_section_failure(conn, &section_key, started_ms, code, &message)
+        })
+        .await
+    }
+
+    /// A section's PRs (newest update first) together with its freshness.
+    pub async fn section(&self, section_key: String, limit: usize) -> Result<SectionView> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::list_section(conn, &host, &section_key, limit))
+        self.call(move |conn| read::section(conn, &host, &section_key, limit))
             .await
     }
 

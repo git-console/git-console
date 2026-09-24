@@ -12,7 +12,8 @@ use crate::{Error, Result};
 /// different version deletes it.
 pub const CACHE_VERSION: &str = "1";
 
-pub const STEPS: &[&str] = &[r#"
+pub const STEPS: &[&str] = &[
+    r#"
 CREATE TABLE meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -103,7 +104,17 @@ CREATE TRIGGER pr_au AFTER UPDATE OF title, body ON pull_requests
   INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
   INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
 END;
-"#];
+"#,
+    // Step 2 (NEX-25): per-section freshness. `last_synced_at_ms` is the start
+    // of the last successful fetch; `last_attempt_at_ms` the start of the
+    // last attempt, successful or not.
+    r#"
+ALTER TABLE sync_state ADD COLUMN last_attempt_at_ms INTEGER;
+ALTER TABLE sync_state ADD COLUMN last_complete INTEGER CHECK (last_complete IN (0, 1));
+ALTER TABLE sync_state ADD COLUMN last_total INTEGER CHECK (last_total >= 0);
+ALTER TABLE sync_state ADD COLUMN last_error_code TEXT;
+"#,
+];
 
 /// Outcome of looking at an existing file's version.
 #[derive(Debug, PartialEq, Eq)]

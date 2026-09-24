@@ -1,12 +1,21 @@
 //! Writes. Every public function is one transaction: readers never see half
 //! an update, and a failed write changes nothing.
 //!
-//! Data rules (AGENTS.md, "Correctness and data accuracy"):
-//! - A response older than the stored row never overwrites it.
-//! - Review and CI details are stored with their fetch time. A record without
-//!   details keeps the old details and their old time, so their age stays
-//!   visible; it never turns them into "none".
-//! - Section members are removed only after a complete fetch.
+//! Data rules (AGENTS.md, "Correctness and data accuracy"; NEX-25):
+//! - Every row a fetch writes is stamped with the fetch's start time, never
+//!   the write time, so a stored time says when the host was asked.
+//! - PR fields: a response with an older `updatedAt` never overwrites newer
+//!   fields. With an equal `updatedAt`, the later-started fetch wins.
+//! - Review and CI details: finished CI does not change `updatedAt`, so
+//!   details are ordered by fetch start alone. A fetch that started before the
+//!   stored details were fetched never overwrites them. A record without
+//!   details keeps the old details and their old time.
+//! - Section members are removed only by a complete fetch, by set
+//!   difference (members this fetch did not see), never by comparing clocks.
+//! - A fetch that started before the section's last successful fetch changes
+//!   no membership and no freshness: it is older news.
+//! - Every attempt, successful or failed, is recorded in `sync_state`, so the
+//!   UI can say how fresh a section is and whether the last attempt failed.
 
 use ngt_proto::{CiState, Host, PrId, PrState, ReviewDecision};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -64,16 +73,19 @@ pub struct PrDetails {
     pub head_sha: Option<String>,
 }
 
-/// One fetch of a saved section.
+/// One successful fetch of a saved section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionFetch {
     /// Stable key of the section's normalized query.
     pub section_key: String,
-    /// When the fetch started. Members not seen since then are stale.
+    /// When the fetch started (`time::now_ms` once, before the first
+    /// request). Every row this fetch writes carries this time.
     pub started_ms: i64,
     /// True only if every page loaded and the host said the result is
     /// complete. Only a complete fetch may remove members.
     pub complete: bool,
+    /// Matches the host reported; can exceed `prs.len()`.
+    pub total: u64,
     pub prs: Vec<PrRecord>,
 }
 
@@ -81,46 +93,121 @@ pub struct SectionFetch {
 pub struct FetchResult {
     pub inserted: usize,
     pub updated: usize,
-    /// Rows kept because the stored row was newer than the response.
+    /// PR rows whose fields were kept because the stored row was newer.
     pub skipped_older: usize,
     pub members_removed: usize,
+    /// True if this fetch started before the section's last successful
+    /// fetch, so membership and freshness were left alone.
+    pub outdated: bool,
 }
 
 pub(super) fn record_section_fetch(
     conn: &mut Connection,
     host: &Host,
     fetch: &SectionFetch,
-    now_ms: i64,
 ) -> Result<FetchResult> {
+    let started = fetch.started_ms;
+    let scope = section_scope(&fetch.section_key);
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
-    let mut result = FetchResult::default();
+
+    let last_synced: Option<i64> = tx
+        .query_row(
+            "SELECT last_synced_at_ms FROM sync_state WHERE scope = ?1",
+            [&scope],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read section state", e))?
+        .flatten();
+    let outdated = last_synced.is_some_and(|last| started < last);
+
+    let mut result = FetchResult {
+        outdated,
+        ..FetchResult::default()
+    };
+    let mut seen = Vec::with_capacity(fetch.prs.len());
     for pr in &fetch.prs {
-        let outcome = upsert_pr(&tx, host, pr, now_ms)?;
+        let outcome = upsert_pr(&tx, host, pr, started)?;
         match outcome.change {
             Change::Inserted => result.inserted += 1,
             Change::Updated => result.updated += 1,
             Change::SkippedOlder => result.skipped_older += 1,
         }
-        tx.execute(
-            "INSERT INTO section_members (section_key, pr_pk, first_seen_ms, last_seen_ms)
-             VALUES (?1, ?2, ?3, ?3)
-             ON CONFLICT (section_key, pr_pk) DO UPDATE SET last_seen_ms = excluded.last_seen_ms",
-            params![fetch.section_key, outcome.pk, now_ms],
-        )
-        .map_err(|e| Error::cache("record section member", e))?;
+        seen.push(outcome.pk);
     }
-    if fetch.complete {
-        result.members_removed = tx
-            .execute(
-                "DELETE FROM section_members WHERE section_key = ?1 AND last_seen_ms < ?2",
-                params![fetch.section_key, fetch.started_ms],
+
+    if !outdated {
+        for pk in &seen {
+            tx.execute(
+                "INSERT INTO section_members (section_key, pr_pk, first_seen_ms, last_seen_ms)
+                 VALUES (?1, ?2, ?3, ?3)
+                 ON CONFLICT (section_key, pr_pk) DO UPDATE SET
+                   last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)",
+                params![fetch.section_key, pk, started],
             )
-            .map_err(|e| Error::cache("remove stale section members", e))?;
+            .map_err(|e| Error::cache("record section member", e))?;
+        }
+        if fetch.complete {
+            let seen_json = serde_json::to_string(&seen).expect("integers serialize");
+            result.members_removed = tx
+                .execute(
+                    "DELETE FROM section_members
+                     WHERE section_key = ?1
+                       AND pr_pk NOT IN (SELECT value FROM json_each(?2))",
+                    params![fetch.section_key, seen_json],
+                )
+                .map_err(|e| Error::cache("remove section members", e))?;
+        }
+        tx.execute(
+            "INSERT INTO sync_state (scope, last_synced_at_ms, last_attempt_at_ms,
+                                     last_complete, last_total, last_error, last_error_code)
+             VALUES (?1, ?2, ?2, ?3, ?4, NULL, NULL)
+             ON CONFLICT (scope) DO UPDATE SET
+               last_synced_at_ms = excluded.last_synced_at_ms,
+               last_attempt_at_ms = max(coalesce(last_attempt_at_ms, 0), excluded.last_attempt_at_ms),
+               last_complete = excluded.last_complete,
+               last_total = excluded.last_total,
+               last_error = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
+                                 THEN NULL ELSE last_error END,
+               last_error_code = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
+                                      THEN NULL ELSE last_error_code END",
+            params![scope, started, fetch.complete, to_i64(fetch.total, "total")?],
+        )
+        .map_err(|e| Error::cache("record section state", e))?;
     }
     tx.commit().map_err(|e| Error::cache("commit write", e))?;
     Ok(result)
+}
+
+/// Record a failed fetch. Keeps the last good data and its time; the UI shows
+/// both the age of that data and the failure. An attempt older than the last
+/// success is ignored: that news is already superseded.
+pub(super) fn record_section_failure(
+    conn: &Connection,
+    section_key: &str,
+    started_ms: i64,
+    code: &str,
+    message: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sync_state (scope, last_attempt_at_ms, last_error, last_error_code)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (scope) DO UPDATE SET
+           last_attempt_at_ms = excluded.last_attempt_at_ms,
+           last_error = excluded.last_error,
+           last_error_code = excluded.last_error_code
+         WHERE excluded.last_attempt_at_ms >= coalesce(sync_state.last_synced_at_ms, 0)
+           AND excluded.last_attempt_at_ms >= coalesce(sync_state.last_attempt_at_ms, 0)",
+        params![section_scope(section_key), started_ms, message, code],
+    )
+    .map_err(|e| Error::cache("record section failure", e))?;
+    Ok(())
+}
+
+pub(super) fn section_scope(section_key: &str) -> String {
+    format!("section:{section_key}")
 }
 
 enum Change {
@@ -134,7 +221,7 @@ struct Outcome {
     change: Change,
 }
 
-fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, now_ms: i64) -> Result<Outcome> {
+fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Result<Outcome> {
     let repo_id = to_i64(pr.repo.db_id, "repo ID")?;
     let number = to_i64(pr.number, "PR number")?;
     let what = || format!("{}/{}#{}", host, pr.repo.full_name, pr.number);
@@ -144,126 +231,150 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, now_ms: i64) -> Result
          VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (repo_db_id) DO UPDATE SET
            node_id = excluded.node_id, full_name = excluded.full_name,
-           is_private = excluded.is_private, fetched_at_ms = excluded.fetched_at_ms",
+           is_private = excluded.is_private, fetched_at_ms = excluded.fetched_at_ms
+         WHERE excluded.fetched_at_ms >= repos.fetched_at_ms",
         params![
             repo_id,
             pr.repo.node_id,
             pr.repo.full_name,
             pr.repo.is_private,
-            now_ms
+            started
         ],
     )
     .map_err(|e| Error::cache(format!("store repo of {}", what()), e))?;
     tx.execute(
         "INSERT INTO repo_names (full_name, repo_db_id, first_seen_ms, last_seen_ms)
          VALUES (?1, ?2, ?3, ?3)
-         ON CONFLICT (full_name, repo_db_id) DO UPDATE SET last_seen_ms = excluded.last_seen_ms",
-        params![pr.repo.full_name, repo_id, now_ms],
+         ON CONFLICT (full_name, repo_db_id) DO UPDATE SET
+           first_seen_ms = min(first_seen_ms, excluded.first_seen_ms),
+           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)",
+        params![pr.repo.full_name, repo_id, started],
     )
     .map_err(|e| Error::cache(format!("store repo name of {}", what()), e))?;
 
-    let existing: Option<(i64, i64)> = tx
+    // The stable key is (repo, number); the node ID is data (NEX-25).
+    let existing: Option<(i64, i64, i64, Option<i64>)> = tx
         .query_row(
-            "SELECT pk, updated_at_ms FROM pull_requests WHERE node_id = ?1",
-            [&pr.node_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            "SELECT pk, updated_at_ms, fetched_at_ms, detail_fetched_at_ms
+             FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
+            params![repo_id, number],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .map_err(|e| Error::cache(format!("look up {}", what()), e))?;
 
     let labels = labels_json(&pr.labels);
-    let (review, ci, sha, detail_at) = match &pr.details {
+    let comments = to_i64(pr.comments_count, "comment count")?;
+
+    let Some((pk, stored_updated, stored_fetched, stored_detail)) = existing else {
+        let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
+        tx.execute(
+            "INSERT INTO pull_requests (
+               repo_db_id, number, node_id, title, body, author_login, author_is_bot,
+               state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
+               host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
+               detail_fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                     ?16, ?17, ?18, ?19)",
+            params![
+                repo_id,
+                number,
+                pr.node_id,
+                pr.title,
+                pr.body,
+                pr.author_login,
+                pr.author_is_bot,
+                pr.state.as_str(),
+                pr.is_draft,
+                labels,
+                comments,
+                pr.created_at_ms,
+                pr.updated_at_ms,
+                pr.host_updated_at,
+                started,
+                review,
+                ci,
+                sha,
+                detail_at,
+            ],
+        )
+        .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
+        return Ok(Outcome {
+            pk: tx.last_insert_rowid(),
+            change: Change::Inserted,
+        });
+    };
+
+    // PR fields: newer `updatedAt` wins; on a tie, the later-started fetch.
+    let fields_newer = pr.updated_at_ms > stored_updated
+        || (pr.updated_at_ms == stored_updated && started >= stored_fetched);
+    if fields_newer {
+        tx.execute(
+            "UPDATE pull_requests SET
+               node_id = ?2, title = ?3, body = ?4, author_login = ?5, author_is_bot = ?6,
+               state = ?7, is_draft = ?8, labels_json = ?9, comments_count = ?10,
+               created_at_ms = ?11, updated_at_ms = ?12, host_updated_at = ?13,
+               fetched_at_ms = ?14
+             WHERE pk = ?1",
+            params![
+                pk,
+                pr.node_id,
+                pr.title,
+                pr.body,
+                pr.author_login,
+                pr.author_is_bot,
+                pr.state.as_str(),
+                pr.is_draft,
+                labels,
+                comments,
+                pr.created_at_ms,
+                pr.updated_at_ms,
+                pr.host_updated_at,
+                started,
+            ],
+        )
+        .map_err(|e| Error::cache(format!("update {}", what()), e))?;
+    }
+
+    // Details: ordered by fetch start only; `updatedAt` does not move for CI.
+    let details_newer = stored_detail.is_none_or(|at| started >= at);
+    if pr.details.is_some() && details_newer {
+        let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
+        tx.execute(
+            "UPDATE pull_requests SET review_decision = ?2, ci_state = ?3, head_sha = ?4,
+               detail_fetched_at_ms = ?5
+             WHERE pk = ?1",
+            params![pk, review, ci, sha, detail_at],
+        )
+        .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
+    }
+
+    Ok(Outcome {
+        pk,
+        change: if fields_newer {
+            Change::Updated
+        } else {
+            Change::SkippedOlder
+        },
+    })
+}
+
+type DetailParams<'a> = (
+    Option<&'static str>,
+    Option<&'static str>,
+    Option<&'a str>,
+    Option<i64>,
+);
+
+fn details_params(details: Option<&PrDetails>, started: i64) -> DetailParams<'_> {
+    match details {
         Some(d) => (
             d.review_decision.map(ReviewDecision::as_str),
             d.ci_state.map(CiState::as_str),
             d.head_sha.as_deref(),
-            Some(now_ms),
+            Some(started),
         ),
         None => (None, None, None, None),
-    };
-
-    match existing {
-        Some((pk, stored_updated)) if stored_updated > pr.updated_at_ms => Ok(Outcome {
-            pk,
-            change: Change::SkippedOlder,
-        }),
-        Some((pk, _)) => {
-            tx.execute(
-                "UPDATE pull_requests SET
-                   repo_db_id = ?2, number = ?3, title = ?4, body = ?5, author_login = ?6,
-                   author_is_bot = ?7, state = ?8, is_draft = ?9, labels_json = ?10,
-                   comments_count = ?11, created_at_ms = ?12, updated_at_ms = ?13,
-                   host_updated_at = ?14, fetched_at_ms = ?15,
-                   review_decision      = CASE WHEN ?16 IS NULL THEN review_decision ELSE ?17 END,
-                   ci_state             = CASE WHEN ?16 IS NULL THEN ci_state ELSE ?18 END,
-                   head_sha             = CASE WHEN ?16 IS NULL THEN head_sha ELSE ?19 END,
-                   detail_fetched_at_ms = COALESCE(?16, detail_fetched_at_ms)
-                 WHERE pk = ?1",
-                params![
-                    pk,
-                    repo_id,
-                    number,
-                    pr.title,
-                    pr.body,
-                    pr.author_login,
-                    pr.author_is_bot,
-                    pr.state.as_str(),
-                    pr.is_draft,
-                    labels,
-                    to_i64(pr.comments_count, "comment count")?,
-                    pr.created_at_ms,
-                    pr.updated_at_ms,
-                    pr.host_updated_at,
-                    now_ms,
-                    detail_at,
-                    review,
-                    ci,
-                    sha,
-                ],
-            )
-            .map_err(|e| Error::cache(format!("update {}", what()), e))?;
-            Ok(Outcome {
-                pk,
-                change: Change::Updated,
-            })
-        }
-        None => {
-            tx.execute(
-                "INSERT INTO pull_requests (
-                   repo_db_id, number, node_id, title, body, author_login, author_is_bot,
-                   state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
-                   host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
-                   detail_fetched_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                         ?16, ?17, ?18, ?19)",
-                params![
-                    repo_id,
-                    number,
-                    pr.node_id,
-                    pr.title,
-                    pr.body,
-                    pr.author_login,
-                    pr.author_is_bot,
-                    pr.state.as_str(),
-                    pr.is_draft,
-                    labels,
-                    to_i64(pr.comments_count, "comment count")?,
-                    pr.created_at_ms,
-                    pr.updated_at_ms,
-                    pr.host_updated_at,
-                    now_ms,
-                    review,
-                    ci,
-                    sha,
-                    detail_at,
-                ],
-            )
-            .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
-            Ok(Outcome {
-                pk: tx.last_insert_rowid(),
-                change: Change::Inserted,
-            })
-        }
     }
 }
 

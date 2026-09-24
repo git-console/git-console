@@ -35,6 +35,37 @@ pub struct PrSummary {
     pub details: Option<PrDetailsView>,
 }
 
+/// How fresh a section is. `None` from [`section`] means never attempted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncStatus {
+    /// Start of the last attempt, successful or not.
+    pub last_attempt_at_ms: i64,
+    /// Start of the last successful fetch. `None`: never succeeded.
+    pub last_synced_at_ms: Option<i64>,
+    /// Whether the last successful fetch saw every match.
+    pub complete: Option<bool>,
+    /// Matches the host reported in the last successful fetch.
+    pub total: Option<u64>,
+    /// Set when the last attempt failed. The list still shows the last good
+    /// data, with its age.
+    pub last_error: Option<SyncError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncError {
+    /// An `ErrorCode` name, for example `rate_limited`.
+    pub code: String,
+    pub message: String,
+}
+
+/// A section's PRs together with its freshness. Read in one go on the cache
+/// thread, so the list and its status always match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionView {
+    pub sync: Option<SyncStatus>,
+    pub prs: Vec<PrSummary>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrView {
     pub summary: PrSummary,
@@ -46,7 +77,58 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
     p.head_sha, p.detail_fetched_at_ms, p.body";
 
-pub(super) fn list_section(
+pub(super) fn section(
+    conn: &Connection,
+    host: &Host,
+    section_key: &str,
+    limit: usize,
+) -> Result<SectionView> {
+    Ok(SectionView {
+        sync: sync_status(conn, section_key)?,
+        prs: list_section(conn, host, section_key, limit)?,
+    })
+}
+
+fn sync_status(conn: &Connection, section_key: &str) -> Result<Option<SyncStatus>> {
+    let row = conn
+        .query_row(
+            "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
+                    last_error_code, last_error
+             FROM sync_state WHERE scope = ?1",
+            [super::write::section_scope(section_key)],
+            |r| {
+                Ok((
+                    r.get::<_, Option<i64>>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<bool>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read section state", e))?;
+    let Some((attempt, synced, complete, total, code, message)) = row else {
+        return Ok(None);
+    };
+    let attempt = attempt.ok_or_else(|| corrupt("section state", "no attempt time"))?;
+    Ok(Some(SyncStatus {
+        last_attempt_at_ms: attempt,
+        last_synced_at_ms: synced,
+        complete,
+        total: total
+            .map(|t| u64::try_from(t).map_err(|_| corrupt("section total", &t.to_string())))
+            .transpose()?,
+        last_error: match (code, message) {
+            (Some(code), Some(message)) => Some(SyncError { code, message }),
+            (None, None) => None,
+            _ => return Err(corrupt("section error", "code without message")),
+        },
+    }))
+}
+
+fn list_section(
     conn: &Connection,
     host: &Host,
     section_key: &str,

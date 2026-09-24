@@ -10,5 +10,6 @@ pub mod error;
 pub mod grammar;
 pub mod paths;
 pub mod provider;
+pub mod time;
 
 pub use error::{Error, ErrorCode, Result};
