@@ -1,0 +1,27 @@
+# 0005. Unicode glyphs by default, Nerd Font opt-in
+
+Date: 2026-09-24
+Status: Accepted
+
+## Context
+The brief requires the tool to work without a Nerd Font. Broken glyphs are
+the top-ranked anti-pattern in report 3. Terminals give no reliable way to
+detect which font is installed.
+
+## Decision
+Ship three icon sets: `unicode` (default, symbols such as ✓ ✗ ● ▶), `nerd`
+(opt-in through `icons = "nerd"`), and `ascii` (for limited consoles and
+ssh sessions).
+
+## Why
+- gh-dash requires a Nerd Font and users complain. k9s (`noIcons`), yazi
+  and rootle (`nerd_font = false` by default) all use a config flag. None
+  auto-detects fonts.
+- Plain Unicode symbols render in every modern terminal font.
+
+Details: `docs/research/engineering/02-tui-architecture.md`, section 7.
+
+## Consequences
+- Every glyph comes from the icon set in `theme.rs`, never a literal in a view.
+- At least one snapshot test per view runs with the `ascii` set, so layout
+  never depends on glyph width.

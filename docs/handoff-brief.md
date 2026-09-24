@@ -42,6 +42,8 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Polling vs webhooks | Default until changed | Conditional polling with ETags | Webhooks need a public endpoint a local tool does not have |
 | Provider extensibility | Default until changed | Built-in GitHub, others as stdio provider processes (NDJSON-RPC) | rootle's pattern; no Lua or WASM plugins in v1 |
 | Writes | Default until changed | Read-only by default, writes opt-in and confirmed | Bulk writes always show a dry-run first |
+| Timestamps | Decided 2026-09-24 | INTEGER Unix milliseconds, UTC, in STRICT tables; host timestamp string kept verbatim for sync watermarks | ADR 0004. Hosts give second precision; nanoseconds add nothing |
+| Glyphs | Decided 2026-09-24 | Unicode by default; `icons = "nerd"` opt-in; `icons = "ascii"` fallback | ADR 0005. No tool detects Nerd Fonts reliably; broken glyphs are the top anti-pattern |
 
 ## Non-negotiables
 
@@ -84,7 +86,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 | Workspace | `core`, `proto`, `tui`, `cli`, `mcp` crates | Shared types in `proto`; front-ends stay thin and testable |
 | Runtime | tokio multi-thread; main thread renders; `tokio::select!` over crossterm events, worker results and a render tick | Never block the render loop on I/O |
 | UI | ratatui 0.30+, crossterm backend, small internal component trait | Immediate mode with an Elm-style state store; mitigates the known composability pain |
-| Widgets | tui-tree-widget, tui-textarea, tui-input, tui-scrollview, tui-markdown, throbber-widgets-tui | Cover xray trees, comment editing, command bar, long lists, PR bodies |
+| Widgets | tui-tree-widget, ratatui-textarea (gitui fork; tui-textarea is stuck on ratatui 0.29), tui-input, tui-scrollview, tui-markdown, throbber-widgets-tui | Cover xray trees, comment editing, command bar, long lists, PR bodies |
 | Storage | rusqlite bundled, WAL, FTS5 contentless table via triggers, unicode61 tokenizer, BM25 | Instant offline search; DB work on `spawn_blocking` |
 | Schema | hosts, repos, pull\_requests, commits, review\_threads, review\_comments, ci\_runs, ci\_jobs, notifications, sync\_state | Every row carries a host discriminator and a stable ID |
 | Sync | Background worker per (host, org) context; REST with `If-None-Match`; GraphQL only for initial hydrate and detail views; cursors and `updated_at` watermarks per section; token bucket per host; backoff on 403/429 honoring `Retry-After` | GitHub 304s with auth do not count against the primary limit; GraphQL has no ETags; GitLab.com allows about 2,000 req/min |
