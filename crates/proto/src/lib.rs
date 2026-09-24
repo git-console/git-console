@@ -1,4 +1,11 @@
 //! Shared types and stable IDs used by core and all front-ends.
 //!
-//! Every record carries a host discriminator and a stable ID that survives
-//! host migrations and renames. See `docs/handoff-brief.md`.
+//! IDs follow ADR 0006: a frozen, typed, host-scoped `id` that survives repo
+//! renames and transfers, and a readable `ref` for display. IDs name objects,
+//! never viewers, so they carry no account (ADR 0010).
+
+pub mod id;
+pub mod state;
+
+pub use id::{AccountId, Host, IdError, PrId, PrRef};
+pub use state::{CiState, PrState, ReviewDecision};

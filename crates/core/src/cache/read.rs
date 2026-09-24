@@ -1,0 +1,230 @@
+//! Reads. Stored strings are parsed strictly: a value the schema should have
+//! rejected is reported as a cache error, never shown as a guess.
+
+use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use super::write::{Label, to_i64};
+use crate::{Error, Result};
+
+/// Review and CI state with the time it was fetched. `PrSummary::details` is
+/// `None` when it was never fetched: show "unknown", not a state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrDetailsView {
+    pub review_decision: Option<ReviewDecision>,
+    pub ci_state: Option<CiState>,
+    pub head_sha: Option<String>,
+    pub fetched_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrSummary {
+    pub id: PrId,
+    pub pr_ref: PrRef,
+    pub title: String,
+    pub author_login: Option<String>,
+    pub author_is_bot: bool,
+    pub state: PrState,
+    pub is_draft: bool,
+    pub labels: Vec<Label>,
+    pub comments_count: u64,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    /// When this row was last confirmed by the host.
+    pub fetched_at_ms: i64,
+    pub details: Option<PrDetailsView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrView {
+    pub summary: PrSummary,
+    pub body: String,
+}
+
+const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
+    p.author_is_bot, p.state, p.is_draft, p.labels_json, p.comments_count,
+    p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
+    p.head_sha, p.detail_fetched_at_ms, p.body";
+
+pub(super) fn list_section(
+    conn: &Connection,
+    host: &Host,
+    section_key: &str,
+    limit: usize,
+) -> Result<Vec<PrSummary>> {
+    // `pk` breaks ties so the order is the same on every read.
+    let sql = format!(
+        "SELECT {COLUMNS} FROM section_members m
+         JOIN pull_requests p ON p.pk = m.pr_pk
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         WHERE m.section_key = ?1
+         ORDER BY p.updated_at_ms DESC, p.pk DESC
+         LIMIT ?2"
+    );
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|e| Error::cache("prepare section list", e))?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = stmt
+        .query_map(params![section_key, limit], |row| Ok(raw(row)))
+        .map_err(|e| Error::cache("read section", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let raw = row.map_err(|e| Error::cache("read section row", e))??;
+        out.push(raw.into_summary(host)?.0);
+    }
+    Ok(out)
+}
+
+pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {
+    if &id.host != host {
+        return Ok(None);
+    }
+    let sql = format!(
+        "SELECT {COLUMNS} FROM pull_requests p
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         WHERE p.repo_db_id = ?1 AND p.number = ?2"
+    );
+    let raw = conn
+        .query_row(
+            &sql,
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ],
+            |row| Ok(raw(row)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read pull request", e))?;
+    match raw {
+        None => Ok(None),
+        Some(raw) => {
+            let (summary, body) = raw?.into_summary(host)?;
+            Ok(Some(PrView { summary, body }))
+        }
+    }
+}
+
+struct Raw {
+    repo_db_id: i64,
+    number: i64,
+    full_name: String,
+    title: String,
+    author_login: Option<String>,
+    author_is_bot: bool,
+    state: String,
+    is_draft: bool,
+    labels_json: String,
+    comments_count: i64,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+    fetched_at_ms: i64,
+    review_decision: Option<String>,
+    ci_state: Option<String>,
+    head_sha: Option<String>,
+    detail_fetched_at_ms: Option<i64>,
+    body: String,
+}
+
+fn raw(row: &Row<'_>) -> Result<Raw> {
+    let e = |e| Error::cache("read column", e);
+    Ok(Raw {
+        repo_db_id: row.get(0).map_err(e)?,
+        number: row.get(1).map_err(e)?,
+        full_name: row.get(2).map_err(e)?,
+        title: row.get(3).map_err(e)?,
+        author_login: row.get(4).map_err(e)?,
+        author_is_bot: row.get(5).map_err(e)?,
+        state: row.get(6).map_err(e)?,
+        is_draft: row.get(7).map_err(e)?,
+        labels_json: row.get(8).map_err(e)?,
+        comments_count: row.get(9).map_err(e)?,
+        created_at_ms: row.get(10).map_err(e)?,
+        updated_at_ms: row.get(11).map_err(e)?,
+        fetched_at_ms: row.get(12).map_err(e)?,
+        review_decision: row.get(13).map_err(e)?,
+        ci_state: row.get(14).map_err(e)?,
+        head_sha: row.get(15).map_err(e)?,
+        detail_fetched_at_ms: row.get(16).map_err(e)?,
+        body: row.get(17).map_err(e)?,
+    })
+}
+
+fn corrupt(what: &str, value: &str) -> Error {
+    Error::Internal(format!("cache holds an invalid {what}: `{value}`"))
+}
+
+fn positive(v: i64, what: &str) -> Result<u64> {
+    u64::try_from(v)
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| corrupt(what, &v.to_string()))
+}
+
+impl Raw {
+    fn into_summary(self, host: &Host) -> Result<(PrSummary, String)> {
+        let repo_db_id = positive(self.repo_db_id, "repo ID")?;
+        let number = positive(self.number, "PR number")?;
+        let state = PrState::parse(&self.state).ok_or_else(|| corrupt("state", &self.state))?;
+        let details = match self.detail_fetched_at_ms {
+            None => None,
+            Some(fetched_at_ms) => Some(PrDetailsView {
+                review_decision: self
+                    .review_decision
+                    .map(|v| {
+                        ReviewDecision::parse(&v).ok_or_else(|| corrupt("review decision", &v))
+                    })
+                    .transpose()?,
+                ci_state: self
+                    .ci_state
+                    .map(|v| CiState::parse(&v).ok_or_else(|| corrupt("CI state", &v)))
+                    .transpose()?,
+                head_sha: self.head_sha,
+                fetched_at_ms,
+            }),
+        };
+        let summary = PrSummary {
+            id: PrId {
+                host: host.clone(),
+                repo_db_id,
+                number,
+            },
+            pr_ref: PrRef {
+                host: host.clone(),
+                full_name: self.full_name,
+                number,
+            },
+            title: self.title,
+            author_login: self.author_login,
+            author_is_bot: self.author_is_bot,
+            state,
+            is_draft: self.is_draft,
+            labels: parse_labels(&self.labels_json)?,
+            comments_count: u64::try_from(self.comments_count)
+                .map_err(|_| corrupt("comment count", &self.comments_count.to_string()))?,
+            created_at_ms: self.created_at_ms,
+            updated_at_ms: self.updated_at_ms,
+            fetched_at_ms: self.fetched_at_ms,
+            details,
+        };
+        Ok((summary, self.body))
+    }
+}
+
+fn parse_labels(json: &str) -> Result<Vec<Label>> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|_| corrupt("label list", json))?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| corrupt("label list", json))?;
+    items
+        .iter()
+        .map(|item| {
+            let field = |k: &str| item.get(k).and_then(|v| v.as_str()).map(str::to_owned);
+            Ok(Label {
+                name: field("name").ok_or_else(|| corrupt("label", json))?,
+                color: field("color").ok_or_else(|| corrupt("label", json))?,
+            })
+        })
+        .collect()
+}

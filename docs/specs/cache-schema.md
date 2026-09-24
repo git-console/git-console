@@ -74,6 +74,12 @@ Design rules that keep the later step open:
 
 ## Tables
 
+The DDL below is the design. The exact, tested DDL is `STEPS` in
+`crates/core/src/cache/schema.rs`; it adds CHECK constraints (positive IDs
+and numbers, `owner/name` shape, label JSON is an array, and review and CI
+values only together with `detail_fetched_at_ms`). If the two differ, the
+code wins and this file must be fixed in the same change.
+
 ```sql
 CREATE TABLE meta (
   key   TEXT PRIMARY KEY,           -- host, user_db_id, login, token_scopes_fingerprint, cache_version
@@ -167,16 +173,25 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
 
 ## Rules
 
-1. Write rows only with `INSERT … ON CONFLICT DO UPDATE`. Never `INSERT OR REPLACE`:
+1. One section fetch is one transaction (`Cache::record_section_fetch`). A
+   failed or rejected record rolls back the whole fetch, including member
+   removal.
+2. A response older than the stored row (`updated_at_ms` lower) never
+   overwrites it. The PR stays a member of the section.
+3. Review and CI details are stored with `detail_fetched_at_ms`. A record
+   without details keeps the old details and their old time. Readers get
+   `None` for never-fetched details and show "unknown", never a state.
+
+4. Write rows only with `INSERT … ON CONFLICT DO UPDATE`. Never `INSERT OR REPLACE`:
    external-content FTS does not support REPLACE.
-2. A PR leaves a section by losing its `section_members` row. The PR row stays.
-3. Prune a section's members only after a complete fetch (every page loaded,
+5. A PR leaves a section by losing its `section_members` row. The PR row stays.
+6. Prune a section's members only after a complete fetch (every page loaded,
    `incomplete_results` false):
    `DELETE FROM section_members WHERE section_key = ? AND last_seen_ms < :fetch_started_ms`.
-4. Retention, once a day: delete PRs that are in no section and were neither
+7. Retention, once a day: delete PRs that are in no section and were neither
    fetched nor opened in the last 30 days. Then delete repos no PR references.
-5. A PR shown outside any section shows its fetch age and refreshes on open.
-6. The stable ID `pr:gh:<repo_db_id>:<number>` and the `ref` are built in `proto`
+8. A PR shown outside any section shows its fetch age and refreshes on open.
+9. The stable ID `pr:gh:<repo_db_id>:<number>` and the `ref` are built in `proto`
    from these columns. `pk` never leaves the database.
 
 ## Tests the implementation must have
@@ -187,3 +202,9 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
 - Two account directories never see each other's rows.
 - DB, WAL and SHM files are 0600 on Unix.
 - Every exported ID round-trips through the parser.
+- An older response does not overwrite newer data.
+- A record without details keeps old details and their age; never-fetched
+  details read as unknown.
+- A rejected record rolls back the whole fetch.
+- Opening a 2,000-PR cache and listing 50 rows: median 2.75 ms (measured
+  2026-09-24, M3 Pro); the test asserts under 10 ms.

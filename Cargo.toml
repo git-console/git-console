@@ -22,6 +22,7 @@ publish = false
 # cargo-shear fails CI on any unused entry.
 [workspace.dependencies]
 ngt-core = { path = "crates/core" }
+ngt-proto = { path = "crates/proto" }
 ngt-cli = { path = "crates/cli" }
 ngt-tui = { path = "crates/tui" }
 
@@ -32,6 +33,7 @@ toml = { version = "1.1.6", default-features = false, features = ["std", "serde"
 serde_ignored = "0.1.14"
 thiserror = "2.0.21"
 serde_json = "1.0"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
 tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "registry"] }  # >= 0.3.20: RUSTSEC-2025-0055
@@ -44,6 +46,11 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# SQLite is C code; build it optimized in dev and test too, so local timings
+# and the cache performance test reflect release behaviour.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

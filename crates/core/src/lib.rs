@@ -4,6 +4,7 @@
 //! only code that talks to a host. See `docs/handoff-brief.md`.
 
 pub mod account;
+pub mod cache;
 pub mod config;
 pub mod error;
 pub mod grammar;

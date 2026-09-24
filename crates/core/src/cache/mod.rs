@@ -1,0 +1,280 @@
+//! The local cache: one SQLite file per account (ADR 0010).
+//!
+//! One thread owns the connection. Callers send closures and await the reply,
+//! so writes never race and the render thread never touches the disk.
+//! Spec: `docs/specs/cache-schema.md`.
+
+mod read;
+mod schema;
+mod write;
+
+#[cfg(test)]
+mod tests;
+
+pub use read::{PrDetailsView, PrSummary, PrView};
+pub use write::{FetchResult, Label, PrDetails, PrRecord, RepoRecord, SectionFetch};
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+use ngt_proto::{AccountId, PrId};
+use rusqlite::Connection;
+
+use crate::{Error, Result, paths};
+
+type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+
+/// Who the cache belongs to and what the token can see. A change of scopes
+/// clears the cache: the same account can see different data with another
+/// token (SAML SSO authorization).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    pub account: AccountId,
+    pub login: String,
+    /// Normalized token scopes, for example `read:org,repo`.
+    pub scopes: String,
+}
+
+/// Handle to an open cache. Cheap to clone; the thread ends with the last clone.
+#[derive(Clone)]
+pub struct Cache {
+    tx: mpsc::Sender<Job>,
+    path: PathBuf,
+    account: AccountId,
+}
+
+impl Cache {
+    /// The file for `account` under `cache_root` (`Dirs::cache`).
+    pub fn file_path(cache_root: &Path, account: &AccountId) -> PathBuf {
+        // `:` (a port) is not valid in Windows file names.
+        let host = account.host.domain().replace(':', "_");
+        cache_root
+            .join(host)
+            .join(account.user_db_id.to_string())
+            .join("cache.db")
+    }
+
+    /// Open or create the cache. Blocks on disk I/O: call it from a worker.
+    pub fn open(cache_root: &Path, owner: &Owner) -> Result<Self> {
+        let path = Self::file_path(cache_root, &owner.account);
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (tx, rx) = mpsc::channel::<Job>();
+        let thread_path = path.clone();
+        let thread_owner = owner.clone();
+        std::thread::Builder::new()
+            .name("ngt-cache".into())
+            .spawn(move || match open_connection(&thread_path, &thread_owner) {
+                Ok(mut conn) => {
+                    let _ = ready_tx.send(Ok(()));
+                    while let Ok(job) = rx.recv() {
+                        job(&mut conn);
+                    }
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                }
+            })
+            .map_err(|e| Error::io("cannot start the cache thread", e))?;
+        ready_rx
+            .recv()
+            .map_err(|_| Error::Internal("cache thread stopped while opening".into()))??;
+        Ok(Self {
+            tx,
+            path,
+            account: owner.account.clone(),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn account(&self) -> &AccountId {
+        &self.account
+    }
+
+    /// Run `f` on the cache thread and wait for its result.
+    pub async fn call<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(Box::new(move |conn| {
+                let _ = reply.send(f(conn));
+            }))
+            .map_err(|_| Error::Internal("cache thread stopped".into()))?;
+        answer
+            .await
+            .map_err(|_| Error::Internal("cache thread dropped a request".into()))?
+    }
+
+    /// Store one section fetch. See [`write::record_section_fetch`].
+    pub async fn record_section_fetch(
+        &self,
+        fetch: SectionFetch,
+        now_ms: i64,
+    ) -> Result<FetchResult> {
+        let host = self.account.host.clone();
+        self.call(move |conn| write::record_section_fetch(conn, &host, &fetch, now_ms))
+            .await
+    }
+
+    /// PRs in a section, newest update first.
+    pub async fn list_section(&self, section_key: String, limit: usize) -> Result<Vec<PrSummary>> {
+        let host = self.account.host.clone();
+        self.call(move |conn| read::list_section(conn, &host, &section_key, limit))
+            .await
+    }
+
+    /// One PR by stable ID, or `None` if it is not cached.
+    pub async fn get_pr(&self, id: PrId) -> Result<Option<PrView>> {
+        let host = self.account.host.clone();
+        self.call(move |conn| read::get_pr(conn, &host, &id)).await
+    }
+
+    /// Record that the user opened a PR; retention keeps it longer.
+    pub async fn mark_opened(&self, id: PrId, now_ms: i64) -> Result<()> {
+        let host = self.account.host.clone();
+        self.call(move |conn| write::mark_opened(conn, &host, &id, now_ms))
+            .await
+    }
+
+    /// Delete PRs that are in no section and were not fetched or opened
+    /// within the retention window. Returns the number of PRs deleted.
+    pub async fn prune(&self, now_ms: i64) -> Result<usize> {
+        self.call(move |conn| write::prune(conn, now_ms)).await
+    }
+}
+
+/// Open, check fit and owner, rebuild if needed, migrate, record the owner.
+fn open_connection(path: &Path, owner: &Owner) -> Result<Connection> {
+    let dir = path.parent().expect("cache path has a parent");
+    paths::ensure_private_dir(dir)?;
+    let mut conn = connect(path)?;
+    let rebuild =
+        schema::check_fit(&conn)? == schema::Fit::Rebuild || !owner_matches(&conn, owner)?;
+    if rebuild {
+        tracing::info!(path = %path.display(), "rebuilding cache");
+        drop(conn);
+        delete_files(path)?;
+        conn = connect(path)?;
+    }
+    schema::migrate(&mut conn)?;
+    write_owner(&conn, owner)?;
+    // SQLite gives its WAL and SHM files the main file's mode (0600); the
+    // `database_files_are_private` test guards this.
+    Ok(conn)
+}
+
+fn connect(path: &Path) -> Result<Connection> {
+    create_private_file(path)?;
+    let conn = Connection::open(path).map_err(|e| Error::cache("open", e))?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA busy_timeout = 5000;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA optimize = 0x10002;",
+    )
+    .map_err(|e| Error::cache("set pragmas", e))?;
+    Ok(conn)
+}
+
+/// Create the file with mode 0600 before SQLite opens it, so SQLite's own
+/// files inherit the mode. An existing file is set to 0600.
+fn create_private_file(path: &Path) -> Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+        .map_err(|e| Error::io(format!("cannot create {}", path.display()), e))?;
+    make_private(path)
+}
+
+fn make_private(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .map_err(|e| Error::io(format!("cannot read {}", path.display()), e))?
+            .permissions()
+            .mode();
+        if mode & 0o777 != 0o600 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| Error::io(format!("cannot protect {}", path.display()), e))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+fn owner_matches(conn: &Connection, owner: &Owner) -> Result<bool> {
+    if !has_meta(conn)? {
+        return Ok(true); // a new, empty file
+    }
+    let get = |key: &str| -> Result<Option<String>> {
+        conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .or_else(schema::none_if_missing)
+            .map_err(|e| Error::cache("read owner", e))
+    };
+    Ok(get("host")?.as_deref() == Some(owner.account.host.domain())
+        && get("user_db_id")?.as_deref() == Some(owner.account.user_db_id.to_string().as_str())
+        && get("scopes")?.as_deref() == Some(owner.scopes.as_str()))
+}
+
+fn has_meta(conn: &Connection) -> Result<bool> {
+    conn.query_row(
+        "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'meta'",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| n > 0)
+    .map_err(|e| Error::cache("inspect schema", e))
+}
+
+fn write_owner(conn: &Connection, owner: &Owner) -> Result<()> {
+    let user_db_id = owner.account.user_db_id.to_string();
+    for (key, value) in [
+        ("host", owner.account.host.domain()),
+        ("user_db_id", user_db_id.as_str()),
+        ("login", owner.login.as_str()),
+        ("scopes", owner.scopes.as_str()),
+    ] {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )
+        .map_err(|e| Error::cache("write owner", e))?;
+    }
+    Ok(())
+}
+
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn delete_files(path: &Path) -> Result<()> {
+    for p in [
+        path.to_owned(),
+        sidecar(path, "-wal"),
+        sidecar(path, "-shm"),
+    ] {
+        match std::fs::remove_file(&p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Error::io(format!("cannot delete {}", p.display()), e)),
+        }
+    }
+    Ok(())
+}

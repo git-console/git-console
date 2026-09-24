@@ -120,6 +120,18 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   AGENTS.md. Keep it short, factual and actionable.
 - Capture non-critical quality or performance debt as a Linear issue.
 
+## Learned so far
+- SQLite gives its `-wal` and `-shm` files the main file's mode. Create the
+  DB file 0600 before opening it and the side files follow.
+- `libsqlite3-sys` is built with `opt-level = 3` in dev and test
+  (`[profile.dev.package.libsqlite3-sys]`), so local timings match release.
+- REST Search items carry no repository ID, only `repository_url`. PR rows need
+  the repo's numeric ID from GraphQL (see NEX-14).
+- `.claude/` holds agent worktrees and local settings and is git-ignored.
+  Check `git status` before committing; never commit a nested repository.
+- A test that passes on the first run proves nothing. Break the code on
+  purpose and watch the test fail before you trust it.
+
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,
 plain words, no jargon or invented process labels. This applies to commit

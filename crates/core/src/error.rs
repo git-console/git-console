@@ -18,6 +18,7 @@ pub enum ErrorCode {
     Interrupted,
     Config,
     Io,
+    Cache,
     NotImplemented,
     Internal,
 }
@@ -34,6 +35,7 @@ impl ErrorCode {
             Self::Interrupted => "interrupted",
             Self::Config => "config",
             Self::Io => "io",
+            Self::Cache => "cache",
             Self::NotImplemented => "not_implemented",
             Self::Internal => "internal",
         }
@@ -48,7 +50,7 @@ impl ErrorCode {
             Self::RateLimited => 5,
             Self::RefusedWrite => 6,
             Self::Interrupted => 130,
-            Self::Config | Self::Io | Self::NotImplemented | Self::Internal => 1,
+            Self::Config | Self::Io | Self::Cache | Self::NotImplemented | Self::Internal => 1,
         }
     }
 }
@@ -68,6 +70,13 @@ pub enum Error {
         source: std::io::Error,
     },
 
+    #[error("cache error: {context}: {source}")]
+    Cache {
+        context: String,
+        #[source]
+        source: rusqlite::Error,
+    },
+
     #[error("`{0}` is not implemented yet")]
     NotImplemented(&'static str),
 
@@ -81,6 +90,7 @@ impl Error {
             Self::Usage(_) => ErrorCode::Usage,
             Self::Config { .. } => ErrorCode::Config,
             Self::Io { .. } => ErrorCode::Io,
+            Self::Cache { .. } => ErrorCode::Cache,
             Self::NotImplemented(_) => ErrorCode::NotImplemented,
             Self::Internal(_) => ErrorCode::Internal,
         }
@@ -94,7 +104,17 @@ impl Error {
                 "Fix the file, or move it away to use defaults: {}",
                 path.display()
             )),
+            Self::Cache { .. } => Some(
+                "The local cache can be rebuilt: close ngt and delete the cache directory.".into(),
+            ),
             Self::Io { .. } | Self::NotImplemented(_) | Self::Internal(_) => None,
+        }
+    }
+
+    pub fn cache(context: impl Into<String>, source: rusqlite::Error) -> Self {
+        Self::Cache {
+            context: context.into(),
+            source,
         }
     }
 
@@ -122,6 +142,7 @@ mod tests {
             (ErrorCode::Interrupted, "interrupted", 130),
             (ErrorCode::Config, "config", 1),
             (ErrorCode::Io, "io", 1),
+            (ErrorCode::Cache, "cache", 1),
             (ErrorCode::NotImplemented, "not_implemented", 1),
             (ErrorCode::Internal, "internal", 1),
         ];
