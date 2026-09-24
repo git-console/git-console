@@ -8,7 +8,10 @@ tool copies the matching section into the GitHub release notes.
 
 ### Added
 - Project skeleton: Cargo workspace, CI, docs and ADRs.
-- One `ngt` binary: headless commands, or the TUI on a terminal (TUI not built yet).
+- One `ngt` binary: headless commands, or the TUI on a terminal.
+- TUI app shell: a placeholder list view, Enter to open, Esc to go back, `q` or
+  Ctrl-C to quit. The header shows the active keys. `icons = "ascii"` also
+  draws ASCII borders. SIGTERM, SIGHUP and SIGINT quit and restore the terminal.
 - JSON errors with stable codes and exit statuses; XDG paths; `config.toml` with
   unknown-key warnings; daily log files; crash handling that points to the log.
 - Local cache per account (SQLite): stable PR IDs, section membership, review

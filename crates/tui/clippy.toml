@@ -1,0 +1,14 @@
+# The TUI never blocks on I/O: workers do the I/O and post events
+# (AGENTS.md, "Non-negotiables"). These bans keep blocking calls out of this
+# crate. Clippy reads the nearest clippy.toml, so this file applies only here.
+disallowed-methods = [
+    { path = "tokio::runtime::Runtime::block_on", reason = "blocks the render thread; await or post an event instead" },
+    { path = "tokio::runtime::Handle::block_on", reason = "blocks the render thread; await or post an event instead" },
+    { path = "tokio::task::block_in_place", reason = "blocks the render thread; move the work to a worker" },
+    { path = "std::fs::read", reason = "disk I/O on the render path; a worker reads and posts an event" },
+    { path = "std::fs::read_to_string", reason = "disk I/O on the render path; a worker reads and posts an event" },
+    { path = "std::fs::write", reason = "disk I/O on the render path; a worker writes" },
+    { path = "std::fs::File::open", reason = "disk I/O on the render path; a worker reads and posts an event" },
+    { path = "std::fs::File::create", reason = "disk I/O on the render path; a worker writes" },
+    { path = "rusqlite::Connection::open", reason = "the cache belongs to the DB thread in core (ADR 0011)", allow-invalid = true },
+]

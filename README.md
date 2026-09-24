@@ -43,7 +43,8 @@ Files live in XDG directories (`~/.config/ngt`, `~/.cache/ngt`,
 override them. Logs are in the state directory; `NGT_LOG=debug` raises the level.
 
 Exit codes: 0 ok, 1 other error, 2 usage, 3 auth, 4 not found, 5 rate limited,
-6 refused write, 101 crash, 130 interrupted. Errors go to stderr, as JSON when
+6 refused write, 101 crash, 128 + signal number when stopped by a signal
+(129 SIGHUP, 130 SIGINT, 143 SIGTERM). Errors go to stderr, as JSON when
 stdout is not a terminal or with `--json`.
 Requires stable Rust 1.89 or newer.
 

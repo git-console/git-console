@@ -100,7 +100,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 
 ## Working rules
 - Prefer editing core over adding logic to a front-end.
-- New view: add an insta snapshot at 80x24 and 200x50.
+- New view: add an insta snapshot at 80x24 and 200x50 (helpers in
+  `crates/tui/tests/render.rs`), and one with the ascii icon set. Take glyphs
+  and borders from `Theme`, never literals (ADR 0005).
+- `crates/tui/clippy.toml` bans blocking calls in the TUI. Cargo does not
+  notice a changed `clippy.toml`: touch a source file before rerunning clippy.
+  `#[tokio::test]` expands to `block_on`, so a TUI test module needs
+  `#[allow(clippy::disallowed_methods)]`.
+- The TUI draws only through `terminal::draw_synced`, which wraps each frame in
+  synchronized output markers. ratatui does not send them.
 - New CLI command: golden JSON test, exit codes documented, readable `--help`.
 - End-to-end tests run the real binary (`CARGO_BIN_EXE_ngt`) with a cleared
   environment and temporary `NGT_*_DIR`s; see `crates/ngt/tests/cli.rs`.

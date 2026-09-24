@@ -53,12 +53,14 @@ fn main() -> ExitCode {
     };
 
     match run(&cli, stdin_tty, stdout_tty) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => ExitCode::from(status),
         Err(err) => fail(&err, out),
     }
 }
 
-fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<()> {
+/// Returns the exit status on success: 0, or 128 + signal number when a
+/// signal stopped the TUI.
+fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<u8> {
     let env_account = std::env::var("NGT_ACCOUNT").ok();
     let _account = Selector::from_flag_or_env(cli.account.as_deref(), env_account.as_deref())?;
 
@@ -78,8 +80,14 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<()> {
         launch_mode(cli.command.is_some(), stdin_tty, stdout_tty),
         &cli.command,
     ) {
-        (Mode::Cli, Some(command)) => runtime(false)?.block_on(ngt_cli::run(command)),
-        (Mode::Tui, _) => runtime(true)?.block_on(ngt_tui::run()),
+        (Mode::Cli, Some(command)) => runtime(false)?.block_on(ngt_cli::run(command)).map(|()| 0),
+        (Mode::Tui, _) => match runtime(true)?.block_on(ngt_tui::run(loaded.config.ui.icons))? {
+            ngt_tui::Exit::Quit => Ok(0),
+            ngt_tui::Exit::Signal(status) => {
+                tracing::info!(status, "stopped by a signal");
+                Ok(status)
+            }
+        },
         _ => Err(Error::Usage(
             "no command given and no terminal attached; the TUI needs a terminal".into(),
         )),

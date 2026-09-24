@@ -9,8 +9,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+crossterm.workspace = true
+futures-core.workspace = true
 ngt-core.workspace = true
+ratatui.workspace = true
+tokio.workspace = true
 
+[dev-dependencies]
+insta.workspace = true
 
 [lints]
 workspace = true
