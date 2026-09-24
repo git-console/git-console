@@ -13,8 +13,8 @@ the founder are tracked in Linear, not here.
 | `04-github-sync.md` | Token, "needs my review" query, ETags, fields, HTTP crate | NEX-11 |
 | `05-release-tooling.md` | dist, installers, Homebrew, binstall, CI budget, branch rules (first pass) | NEX-6 |
 | `06-human-readable-ids.md` | Readable refs next to stable IDs | NEX-10 |
-| `07-polling.md` | Poll intervals, focus, multi-process coordination | NEX-11, P0 sync worker |
-| `08-http-client.md` | Our own GitHub client on reqwest | NEX-11 |
+| `07-polling.md` | Poll intervals, focus, multi-process coordination | NEX-11, NEX-15 |
+| `08-http-client.md` | Our own GitHub client on reqwest | NEX-14 |
 | `09-release-ci-and-repo-hygiene.md` | Release, CI and security baseline (second pass, wins over 05) | NEX-6 |
 
 ## Corrections to the handoff brief found by this research

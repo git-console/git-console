@@ -47,7 +47,8 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Stable IDs | Decided 2026-09-24 | `pr:gh:<repo_db_id>:<number>` frozen; readable `ref` shown and accepted everywhere | ADR 0006 |
 | GitHub client | Decided 2026-09-24 | Own client on reqwest + rustls/ring in `crates/github` | ADR 0008. octocrab hides the headers we need |
 | Release and CI | Decided 2026-09-24 | dist, SHA-pinned actions, cargo-deny, gitleaks, zizmor, one PR per Linear issue | ADR 0009 |
-| GitHub Pro for rulesets while private | Open | Not bought | About 4 USD/month; else rules by discipline until public |
+| GitHub Pro for rulesets while private | Open (NEX-17) | Not bought | About 4 USD/month; else rules by discipline until public |
+| One binary for TUI and CLI | Open (NEX-16) | Two placeholder binaries today | Recommendation: one binary; no subcommand opens the TUI |
 
 ## Non-negotiables
 
