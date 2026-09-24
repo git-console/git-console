@@ -4,7 +4,7 @@
 //! subcommand. Both parse into [`Command`]. Output flags such as `--json`
 //! belong to the CLI wrapper, not to this grammar.
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 
 use crate::{Error, Result};
 
@@ -60,13 +60,46 @@ pub fn parse_bar(line: &str) -> Result<BarOutcome> {
     if words.is_empty() {
         return Err(Error::Usage("empty command".into()));
     }
-    match Bar::try_parse_from(words) {
+    match Bar::try_parse_from(&words) {
         Ok(bar) => Ok(BarOutcome::Run(bar.command)),
         Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => {
             Ok(BarOutcome::Help(e.render().to_string()))
         }
+        Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            Err(Error::Usage(missing_subcommand(&Bar::command(), &words)))
+        }
         Err(e) => Err(Error::Usage(first_line(&e.render().to_string()))),
     }
+}
+
+/// A clear message for input such as `pr` that stops before a required
+/// subcommand: "`pr` needs a subcommand: list, show".
+pub fn missing_subcommand<S: AsRef<std::ffi::OsStr>>(root: &clap::Command, words: &[S]) -> String {
+    let mut cmd = root;
+    let mut path = Vec::new();
+    for word in words {
+        let Some(word) = word.as_ref().to_str() else {
+            break;
+        };
+        match cmd.find_subcommand(word) {
+            Some(sub) => {
+                path.push(sub.get_name().to_owned());
+                cmd = sub;
+            }
+            None => continue,
+        }
+    }
+    let names: Vec<&str> = cmd
+        .get_subcommands()
+        .filter(|c| !c.is_hide_set())
+        .map(|c| c.get_name())
+        .collect();
+    let what = if path.is_empty() {
+        "the command".to_owned()
+    } else {
+        format!("`{}`", path.join(" "))
+    };
+    format!("{what} needs a subcommand: {}", names.join(", "))
 }
 
 fn first_line(text: &str) -> String {
@@ -109,5 +142,11 @@ mod tests {
         assert!(err.contains("lst"), "{err}");
         assert!(parse_bar("pr show \"open").is_err());
         assert!(parse_bar("   ").is_err());
+    }
+
+    #[test]
+    fn missing_subcommand_names_the_choices() {
+        let err = parse_bar("pr").unwrap_err().to_string();
+        assert_eq!(err, "`pr` needs a subcommand: list, show");
     }
 }

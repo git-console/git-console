@@ -58,6 +58,8 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 
 These hold for every feature, every release and every contributor. A change that violates one is rejected regardless of what it adds.
 
+**Data accuracy.** What the tool shows is true, or clearly marked unknown or stale, with its age visible. A failed, partial or rate-limited fetch never overwrites or removes good cached data. Invariants live in the schema, not only in code. Wrong data is worse than no data, because reviewers act on it.
+
 **Speed.** Cold start to first painted screen under 100 ms from cache. Keystroke to repaint under 16 ms for navigation and filtering. Zero network calls on the render path; all I/O runs in background tasks and posts events. Lists are virtualized; diffs are highlighted lazily for the visible viewport only. Every frame is wrapped in synchronized output (DEC mode 2026) to prevent flicker. ratatui does not do this itself; we wrap each draw (confirmed 2026-09-20).
 
 **Setup.** The first run works with no config file, reusing the token from `gh auth` (later `glab auth`). Tokens live in the OS keychain or the host CLI's store, never in plain-text config. Rendering degrades to plain Unicode or ASCII when Nerd Font glyphs are unavailable.

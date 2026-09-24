@@ -158,3 +158,34 @@ fn state_directory_is_private() {
         assert_eq!(mode(&entry.unwrap().path()), 0o600);
     }
 }
+
+#[test]
+fn missing_subcommand_names_the_choices() {
+    let sb = Sandbox::new("missing-sub");
+    let out = sb.run(&["pr"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        json_error(&out)["error"]["message"],
+        "`pr` needs a subcommand: list, show"
+    );
+}
+
+#[test]
+fn failed_commands_are_in_the_log() {
+    let sb = Sandbox::new("errlog");
+    sb.run(&["pr", "list"], &[]);
+    assert!(
+        sb.log_text().contains("not_implemented"),
+        "{}",
+        sb.log_text()
+    );
+
+    // An early failure (bad config) must reach the log too.
+    std::fs::write(sb.root.join("config/config.toml"), "[ui]\nicons = 7\n").unwrap();
+    sb.run(&["pr", "list"], &[]);
+    assert!(
+        sb.log_text().contains("invalid config file"),
+        "{}",
+        sb.log_text()
+    );
+}

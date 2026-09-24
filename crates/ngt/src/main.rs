@@ -9,13 +9,13 @@ use std::io::IsTerminal;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::Parser;
 use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser};
 use ngt_cli::Cli;
 use ngt_cli::output::{self, OutputMode};
 use ngt_core::account::Selector;
 use ngt_core::paths::{self, Dirs};
-use ngt_core::{Error, Result, config};
+use ngt_core::{Error, Result, config, grammar};
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -33,6 +33,12 @@ fn main() -> ExitCode {
 
     let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
+        Err(e) if e.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            // `ngt pr`: clap's text starts with the help title, which is no
+            // error message. Name the missing part instead.
+            let err = Error::Usage(grammar::missing_subcommand(&Cli::command(), &args[1..]));
+            return fail(&err, out);
+        }
         Err(e) if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) => {
             // A closed pipe (`ngt --help | head -1`) is not an error.
             let _ = e.print();
@@ -57,7 +63,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<()> {
     let _account = Selector::from_flag_or_env(cli.account.as_deref(), env_account.as_deref())?;
 
     let dirs = Dirs::from_env()?;
-    let log = start_logging(&dirs)?;
+    start_logging(&dirs)?;
     debug_panic_switch();
 
     let loaded = config::load(&dirs.config_file())?;
@@ -68,7 +74,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<()> {
         );
     }
 
-    let result = match (
+    match (
         launch_mode(cli.command.is_some(), stdin_tty, stdout_tty),
         &cli.command,
     ) {
@@ -77,9 +83,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<()> {
         _ => Err(Error::Usage(
             "no command given and no terminal attached; the TUI needs a terminal".into(),
         )),
-    };
-    log.flush(Duration::from_millis(500));
-    result
+    }
 }
 
 /// Multi-thread for the TUI, so workers never share the render thread;
@@ -100,7 +104,7 @@ fn runtime(tui: bool) -> Result<tokio::runtime::Runtime> {
 
 /// Logs go to a file in the state directory, never to the terminal.
 /// `NGT_LOG` sets the level, for example `debug` or `ngt_core=trace,info`.
-fn start_logging(dirs: &Dirs) -> Result<LogHandle> {
+fn start_logging(dirs: &Dirs) -> Result<()> {
     let log_dir = dirs.state.join("logs");
     paths::ensure_private_dir(&log_dir)?;
     let log = LogHandle::start(log_dir.clone())
@@ -117,8 +121,8 @@ fn start_logging(dirs: &Dirs) -> Result<LogHandle> {
         )
         .with(filter)
         .init();
-    panic::attach_log(log.clone(), log_dir);
-    Ok(log)
+    crate::log::install_global(log, log_dir);
+    Ok(())
 }
 
 /// Development-only way to test the crash path end to end.
@@ -128,8 +132,10 @@ fn debug_panic_switch() {
     }
 }
 
+/// Log the error, make sure it reaches the file, then report it.
 fn fail(err: &Error, out: OutputMode) -> ExitCode {
     tracing::error!(code = err.code().as_str(), "{err}");
+    crate::log::flush_global(Duration::from_millis(500));
     output::print_error(err, out);
     ExitCode::from(err.code().exit_status())
 }

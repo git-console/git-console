@@ -9,6 +9,8 @@ Read `docs/handoff-brief.md` before any non-trivial change. It holds the
 decisions, the non-negotiables, the architecture and the roadmap.
 
 ## Non-negotiables (a PR that violates one is rejected)
+- Data shown is accurate or clearly marked unknown or stale. A failed fetch
+  never corrupts or removes good cached data.
 - Cold start < 100 ms from cache; keystroke to repaint < 16 ms.
 - No network or disk I/O awaited on the render path. Workers post events.
 - Every frame inside synchronized-output markers.
@@ -51,6 +53,30 @@ Crate and binary names carry the placeholder prefix `ngt` until the name is deci
   a locked decision that a strong technical reason now challenges.
 - Cost: building and running the project stays under 20 USD per month unless
   clearly justified.
+
+## Correctness and data accuracy (highest priority)
+The tool is only useful if what it shows is true. A reviewer acts on it:
+approves, merges, skips a PR. Wrong or stale data is worse than no data.
+- Show what the host said, or say that you do not know. Never fill a gap with
+  a plausible default: unknown CI is "unknown", not "passing"; an unknown count
+  is not 0. Every view shows how old its data is.
+- A failed, partial or rate-limited fetch never overwrites good cached rows,
+  and never removes rows. Prune only after a complete, successful fetch.
+- One logical change is one transaction. A reader never sees half an update.
+- Writes are idempotent upserts keyed on stable IDs. Never key on names,
+  titles, logins or positions; they change.
+- Put invariants in the schema (NOT NULL, CHECK, UNIQUE, FOREIGN KEY), not only
+  in code. The database must reject a row the code should never write.
+- Times are UTC. Keep host timestamps verbatim for sync watermarks.
+- Keep accounts apart: one cache per account; no query crosses accounts.
+- Do not swallow errors on data paths. Surface them in the status line or the
+  JSON error, and log them. Silent fallbacks hide data loss.
+- Test data paths with realistic fixtures cut from real responses (tokens and
+  private text removed). Test the failure paths too: partial page, 403, 429,
+  timeout, malformed JSON. Assert the cache is unchanged after each.
+- Numbers and states shown to users come from stored data, never from guesses.
+- Before you claim a data path works, prove it: run it, read the rows, compare
+  with the host.
 
 ## Quality bar
 - Zero known bugs ship. No stale-data behaviour, no acknowledged regressions.

@@ -5,13 +5,7 @@
 //! details are. The process then exits with Rust's panic status, 101.
 
 use std::backtrace::Backtrace;
-use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::time::Duration;
-
-use crate::log::LogHandle;
-
-static LOG: OnceLock<(LogHandle, PathBuf)> = OnceLock::new();
 
 /// Install before anything else can panic.
 pub fn install() {
@@ -19,11 +13,8 @@ pub fn install() {
     std::panic::set_hook(Box::new(move |info| {
         ngt_tui::terminal::restore_if_active();
         tracing::error!(target: "panic", "{info}\n{}", Backtrace::force_capture());
-        match LOG.get() {
-            Some((log, dir)) => {
-                log.flush(Duration::from_millis(500));
-                eprintln!("ngt crashed. Details are in the log in {}", dir.display());
-            }
+        match crate::log::flush_global(Duration::from_millis(500)) {
+            Some(dir) => eprintln!("ngt crashed. Details are in the log in {}", dir.display()),
             None => eprintln!("ngt crashed: {info}"),
         }
         // Keep the standard message and backtrace in development builds.
@@ -31,9 +22,4 @@ pub fn install() {
             previous(info);
         }
     }));
-}
-
-/// Let the hook flush the log and name its directory.
-pub fn attach_log(log: LogHandle, dir: PathBuf) {
-    let _ = LOG.set((log, dir));
 }

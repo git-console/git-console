@@ -8,10 +8,10 @@
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -41,13 +41,42 @@ impl LogHandle {
         Ok(Self { tx, dropped })
     }
 
-    /// Wait until queued lines are on disk, at most `timeout`.
+    /// Wait until queued lines are on disk, at most `timeout`. When the
+    /// queue is full, keep trying to enqueue the request until the deadline:
+    /// a full queue is exactly when a flush matters most (a crash after a burst).
     pub fn flush(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
         let (ack, done) = mpsc::channel();
-        if self.tx.try_send(Msg::Flush(ack)).is_ok() {
-            let _ = done.recv_timeout(timeout);
+        let mut msg = Msg::Flush(ack);
+        loop {
+            match self.tx.try_send(msg) {
+                Ok(()) => break,
+                Err(TrySendError::Disconnected(_)) => return,
+                Err(TrySendError::Full(back)) => {
+                    if Instant::now() >= deadline {
+                        return;
+                    }
+                    msg = back;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
         }
+        let _ = done.recv_timeout(deadline.saturating_duration_since(Instant::now()));
     }
+}
+
+static GLOBAL: OnceLock<(LogHandle, PathBuf)> = OnceLock::new();
+
+/// Make the handle reachable from `fail()` and the panic hook.
+pub fn install_global(log: LogHandle, dir: PathBuf) {
+    let _ = GLOBAL.set((log, dir));
+}
+
+/// Flush the global log, if logging started. Returns the log directory.
+pub fn flush_global(timeout: Duration) -> Option<&'static Path> {
+    let (log, dir) = GLOBAL.get()?;
+    log.flush(timeout);
+    Some(dir)
 }
 
 pub struct QueueWriter {
@@ -251,5 +280,34 @@ mod tests {
         let count = std::fs::read_to_string(&file).unwrap().lines().count();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(count, 1000);
+    }
+
+    #[test]
+    fn flush_waits_when_the_queue_is_full() {
+        use std::sync::atomic::AtomicBool;
+        // A queue of one slot, already full, and a slow writer.
+        let (tx, rx) = mpsc::sync_channel(1);
+        tx.send(Msg::Line(b"x\n".to_vec())).unwrap();
+        let handle = LogHandle {
+            tx,
+            dropped: Arc::new(AtomicU64::new(0)),
+        };
+        let written = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&written);
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            let _line = rx.recv().unwrap();
+            let Msg::Flush(ack) = rx.recv().unwrap() else {
+                panic!("expected a flush request");
+            };
+            flag.store(true, Ordering::SeqCst);
+            ack.send(()).unwrap();
+        });
+        handle.flush(Duration::from_secs(2));
+        assert!(
+            written.load(Ordering::SeqCst),
+            "flush returned before the writer acknowledged"
+        );
+        writer.join().unwrap();
     }
 }
