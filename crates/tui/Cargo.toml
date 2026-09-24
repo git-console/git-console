@@ -12,11 +12,14 @@ publish.workspace = true
 crossterm.workspace = true
 futures-core.workspace = true
 ngt-core.workspace = true
+ngt-proto.workspace = true
+tracing.workspace = true
 ratatui.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
 
 [lints]
 workspace = true

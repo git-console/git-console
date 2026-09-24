@@ -1,0 +1,16 @@
+---
+source: crates/tui/tests/render.rs
+expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
+---
+" ngt · torben@github.com   <enter> open  <j/k> move  <r> sync  <q> quit         "
+" Needs my review ── sort: updated ↓ ────────────────────────────────────────────"
+"                                                                                "
+"   Could not load the list: cannot reach github.com: timed out                  "
+"   Press r to retry.                                                            "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+" ✗ sync failed 1m ago: cannot reach github.com: timed out · no data yet         "

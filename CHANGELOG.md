@@ -19,3 +19,9 @@ tool copies the matching section into the GitHub release notes.
 - GitHub client: token from GH_TOKEN or the gh CLI, one GraphQL search per
   section page with review and CI state, strict mapping, rate-limit waits,
   retries on server errors, never follows redirects.
+- The review queue: `ngt` on a terminal lists the pull requests that request
+  your review, with CI and review state, ages and sync freshness. Enter opens
+  one, Esc goes back, r syncs. The cached list paints before any network call;
+  a failed sync keeps the data on screen, marked stale, with its age.
+- The review queue syncs every 60 s while the TUI runs. `r` also retries a
+  failed connect. Presses of `r` during a sync add only one more sync.

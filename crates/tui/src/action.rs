@@ -1,6 +1,9 @@
 //! What a key press asks the app to do. Components return an `Action`.
 //! Only `App::handle_action` changes the drill stack.
 
+use ngt_core::cache::PrSummary;
+use ngt_core::session::Command;
+
 use crate::components::Component;
 
 /// The names follow the command grammar in `docs/handoff-brief.md`.
@@ -13,6 +16,10 @@ pub enum Action {
     Push(Box<dyn Component>),
     /// Back out to the previous view. Does nothing on the root view.
     Back,
+    /// Open one PR: show its detail view and load its body.
+    Open(Box<PrSummary>),
+    /// Ask the session to do something, for example sync now.
+    Send(Command),
 }
 
 impl std::fmt::Debug for Action {
@@ -22,6 +29,8 @@ impl std::fmt::Debug for Action {
             Self::Quit => "Quit",
             Self::Push(_) => "Push",
             Self::Back => "Back",
+            Self::Open(_) => "Open",
+            Self::Send(_) => "Send",
         })
     }
 }

@@ -11,9 +11,12 @@ use futures_core::Stream;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-/// Results that workers post to the UI. Workers arrive in later issues.
-#[derive(Debug)]
-pub enum AppEvent {}
+/// Results that workers post to the UI: the session's updates (NEX-11).
+pub type AppEvent = ngt_core::session::Update;
+
+/// Ages on screen change as time passes. A frame every 30 s keeps them true;
+/// nothing else moves (healthy state stays static).
+pub const AGE_REFRESH: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 pub enum Event {
@@ -25,6 +28,8 @@ pub enum Event {
     App(AppEvent),
     /// A frame is due.
     Draw,
+    /// Time passed: redraw so ages stay true.
+    Tick,
     /// Terminal input ended.
     Quit,
     /// A signal asked us to stop. The value is the conventional exit
@@ -44,12 +49,12 @@ pub struct FrameScheduler {
 }
 
 impl FrameScheduler {
-    /// Ask for a frame. A request while a frame is pending adds nothing.
-    pub fn request(&mut self, now: Instant) {
-        if self.due.is_none() {
-            let earliest = self.last_draw.map_or(now, |last| last + MIN_FRAME_INTERVAL);
-            self.due = Some(now.max(earliest));
-        }
+    /// Ask for a frame at `at`. Requests join: a pending frame is only ever
+    /// moved earlier, never later, and never closer than the frame limit.
+    pub fn request(&mut self, at: Instant) {
+        let earliest = self.last_draw.map_or(at, |last| last + MIN_FRAME_INTERVAL);
+        let wanted = at.max(earliest);
+        self.due = Some(self.due.map_or(wanted, |due| due.min(wanted)));
     }
 
     /// When the pending frame is due, if one is pending.
@@ -71,6 +76,7 @@ pub struct Events<S> {
     workers: mpsc::Receiver<AppEvent>,
     frames: FrameScheduler,
     signals: Signals,
+    ticks: tokio::time::Interval,
 }
 
 impl<S> Events<S>
@@ -83,11 +89,22 @@ where
             workers,
             frames: FrameScheduler::default(),
             signals: Signals::new()?,
+            ticks: {
+                let mut t = tokio::time::interval_at(Instant::now() + AGE_REFRESH, AGE_REFRESH);
+                t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                t
+            },
         })
     }
 
     pub fn request_frame(&mut self) {
         self.frames.request(Instant::now());
+    }
+
+    /// Ask for a frame no later than `delay` from now. An earlier request
+    /// (for example when data arrives) draws sooner.
+    pub fn request_frame_within(&mut self, delay: Duration) {
+        self.frames.request(Instant::now() + delay);
     }
 
     /// Wait for the next event.
@@ -97,6 +114,7 @@ where
             workers,
             frames,
             signals,
+            ticks,
         } = self;
         loop {
             let due = frames.due();
@@ -118,6 +136,7 @@ where
                     return Ok(Event::Draw);
                 }
                 status = signals.recv() => return Ok(Event::Signal(status)),
+                _ = ticks.tick() => return Ok(Event::Tick),
             }
         }
     }
@@ -199,6 +218,17 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEventState, KeyModifiers};
 
     use super::*;
+
+    #[test]
+    fn an_earlier_request_pulls_a_pending_frame_forward() {
+        let t0 = Instant::now();
+        let mut f = FrameScheduler::default();
+        f.request(t0 + Duration::from_millis(50));
+        f.request(t0 + Duration::from_millis(5));
+        assert_eq!(f.due(), Some(t0 + Duration::from_millis(5)));
+        f.request(t0 + Duration::from_millis(40));
+        assert_eq!(f.due(), Some(t0 + Duration::from_millis(5)), "never later");
+    }
 
     #[test]
     fn requests_join_and_frames_keep_the_minimum_interval() {

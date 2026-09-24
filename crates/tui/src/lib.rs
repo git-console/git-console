@@ -9,6 +9,7 @@ pub mod action;
 pub mod app;
 pub mod components;
 pub mod event;
+pub mod format;
 pub mod terminal;
 pub mod theme;
 
@@ -20,7 +21,9 @@ use ngt_core::{Error, Result};
 use tokio::sync::mpsc;
 
 use crate::app::App;
-use crate::event::{Event, Events};
+use ngt_core::session::Command;
+
+use crate::event::{AppEvent, Event, Events};
 use crate::terminal::Tui;
 use crate::theme::Theme;
 
@@ -37,20 +40,42 @@ pub enum Exit {
     Signal(u8),
 }
 
+/// The longest the first frame waits for the session's first update.
+const FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Room for commands to the session. Keys never wait for the session.
+const COMMAND_QUEUE: usize = 16;
+
 /// Run the TUI until the user quits or a signal asks us to stop.
-pub async fn run(icons: IconSet) -> Result<Exit> {
+///
+/// `title` names the root section. `start` starts the session worker: it gets
+/// the sender for updates to the UI and the receiver for commands from it.
+pub async fn run(
+    icons: IconSet,
+    color: bool,
+    title: &str,
+    start: impl FnOnce(mpsc::Sender<AppEvent>, mpsc::Receiver<Command>),
+) -> Result<Exit> {
+    let (updates_tx, updates_rx) = mpsc::channel(WORKER_QUEUE);
+    let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
+    let app = App::new(Theme::new(icons, color), title, commands_tx);
+    start(updates_tx, commands_rx);
     let mut tui = terminal::init().map_err(|e| Error::io("cannot set up the terminal", e))?;
-    let result = main_loop(&mut tui, Theme::new(icons)).await;
+    let result = main_loop(&mut tui, app, updates_rx).await;
     terminal::restore_if_active();
     result.map_err(|e| Error::io("terminal input or output failed", e))
 }
 
-async fn main_loop(tui: &mut Tui, theme: Theme) -> io::Result<Exit> {
-    // Workers get clones of this sender. It lives as long as the loop.
-    let (_workers, worker_rx) = mpsc::channel(WORKER_QUEUE);
-    let mut events = Events::new(EventStream::new(), worker_rx)?;
-    let mut app = App::new(theme);
-    events.request_frame();
+async fn main_loop(
+    tui: &mut Tui,
+    mut app: App,
+    updates: mpsc::Receiver<AppEvent>,
+) -> io::Result<Exit> {
+    let mut events = Events::new(EventStream::new(), updates)?;
+    // The session usually posts cached data within a few ms. Waiting briefly
+    // for it avoids a flash of "Fetching…" before the cached list; 50 ms keeps
+    // the first frame inside the 100 ms cold-start budget.
+    events.request_frame_within(FIRST_FRAME_WAIT);
 
     while !app.should_quit() {
         match events.next().await? {
@@ -65,7 +90,11 @@ async fn main_loop(tui: &mut Tui, theme: Theme) -> io::Result<Exit> {
             }
             // Unused until polling slows down when the user is away (ADR 0007).
             Event::FocusGained | Event::FocusLost => {}
-            Event::Draw => terminal::draw_synced(tui, |frame| app.render(frame))?,
+            Event::Tick => events.request_frame(),
+            Event::Draw => {
+                app.set_now(ngt_core::time::now_ms());
+                terminal::draw_synced(tui, |frame| app.render(frame))?;
+            }
             Event::Quit => break,
             Event::Signal(status) => return Ok(Exit::Signal(status)),
         }

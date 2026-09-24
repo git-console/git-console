@@ -3,6 +3,7 @@
 mod log;
 mod mode;
 mod panic;
+mod session;
 
 use std::ffi::OsString;
 use std::io::IsTerminal;
@@ -62,7 +63,7 @@ fn main() -> ExitCode {
 /// signal stopped the TUI.
 fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<u8> {
     let env_account = std::env::var("NGT_ACCOUNT").ok();
-    let _account = Selector::from_flag_or_env(cli.account.as_deref(), env_account.as_deref())?;
+    let account = Selector::from_flag_or_env(cli.account.as_deref(), env_account.as_deref())?;
 
     let dirs = Dirs::from_env()?;
     start_logging(&dirs)?;
@@ -81,13 +82,26 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<u8> {
         &cli.command,
     ) {
         (Mode::Cli, Some(command)) => runtime(false)?.block_on(ngt_cli::run(command)).map(|()| 0),
-        (Mode::Tui, _) => match runtime(true)?.block_on(ngt_tui::run(loaded.config.ui.icons))? {
-            ngt_tui::Exit::Quit => Ok(0),
-            ngt_tui::Exit::Signal(status) => {
-                tracing::info!(status, "stopped by a signal");
-                Ok(status)
+        (Mode::Tui, _) => {
+            let rt = runtime(true)?;
+            let exit = rt.block_on(ngt_tui::run(
+                loaded.config.ui.icons,
+                // https://no-color.org: set and not empty means no colour.
+                std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+                &ngt_core::session::Section::review_queue().title,
+                session::start(dirs.clone(), account),
+            ));
+            // A dropped runtime waits for its blocking tasks. A hung `gh`
+            // must not keep the process alive after the user quit.
+            rt.shutdown_timeout(std::time::Duration::from_millis(500));
+            match exit? {
+                ngt_tui::Exit::Quit => Ok(0),
+                ngt_tui::Exit::Signal(status) => {
+                    tracing::info!(status, "stopped by a signal");
+                    Ok(status)
+                }
             }
-        },
+        }
         _ => Err(Error::Usage(
             "no command given and no terminal attached; the TUI needs a terminal".into(),
         )),

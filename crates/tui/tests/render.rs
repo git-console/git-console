@@ -1,73 +1,393 @@
 //! Frame tests. Views are drawn into a `TestBackend` and compared with insta
 //! snapshots. Every view gets a snapshot at 80x24 and at 200x50, and at least
-//! one with the ascii icon set (ADR 0005).
+//! one with the ascii icon set (ADR 0005). All times are fixed, so every
+//! age on screen is exact.
 
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::rc::Rc;
 
 use crossterm::event::{KeyCode, KeyEvent};
+use ngt_core::cache::{
+    Label, PrDetailsView, PrSummary, PrView, SectionView, SyncError, SyncStatus,
+};
 use ngt_core::config::IconSet;
+use ngt_core::session::{Command, Update};
+use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
 use ngt_tui::app::App;
 use ngt_tui::terminal::draw_synced;
 use ngt_tui::theme::Theme;
 use ratatui::backend::{CrosstermBackend, TestBackend};
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
+use tokio::sync::mpsc;
 
-fn app(icons: IconSet) -> App {
-    App::new(Theme::new(icons))
+const MIN: i64 = 60_000;
+const HOUR: i64 = 60 * MIN;
+const DAY: i64 = 24 * HOUR;
+/// The time every frame shows.
+const NOW: i64 = 1_790_244_672_000; // 2026-09-24T10:11:12Z
+
+fn pr(
+    repo: &str,
+    number: u64,
+    title: &str,
+    author: Option<&str>,
+    updated_ago: i64,
+    details: Option<(Option<CiState>, Option<ReviewDecision>)>,
+) -> PrSummary {
+    PrSummary {
+        id: PrId {
+            host: Host::github_com(),
+            repo_db_id: 100 + number,
+            number,
+        },
+        pr_ref: PrRef {
+            host: Host::github_com(),
+            full_name: repo.into(),
+            number,
+        },
+        title: title.into(),
+        author_login: author.map(str::to_owned),
+        author_is_bot: false,
+        state: PrState::Open,
+        is_draft: false,
+        labels: vec![],
+        comments_count: 3,
+        created_at_ms: NOW - 5 * DAY,
+        updated_at_ms: NOW - updated_ago,
+        fetched_at_ms: NOW - 2 * MIN,
+        details: details.map(|(ci, review)| PrDetailsView {
+            review_decision: review,
+            ci_state: ci,
+            head_sha: Some("abc".into()),
+            fetched_at_ms: NOW - 2 * MIN,
+        }),
+    }
 }
 
-fn press(app: &mut App, code: KeyCode) {
-    app.handle_key(KeyEvent::from(code));
+fn queue() -> Vec<PrSummary> {
+    use CiState::*;
+    use ReviewDecision::*;
+    let mut draft = pr(
+        "org/web-app",
+        9921,
+        "Migrate settings page to the new router",
+        Some("lena-s"),
+        HOUR,
+        Some((Some(Pending), Some(ReviewRequired))),
+    );
+    draft.is_draft = true;
+    let mut bot = pr(
+        "org/infra-terraform-modules",
+        311,
+        "Bump aws provider to 6.14",
+        Some("renovate"),
+        5 * HOUR,
+        Some((Some(Success), Some(ReviewRequired))),
+    );
+    bot.author_is_bot = true;
+    bot.labels = vec![Label {
+        name: "dependencies".into(),
+        color: "0366d6".into(),
+    }];
+    vec![
+        pr(
+            "org/api-gateway",
+            4812,
+            "Fix token refresh race in session middleware",
+            Some("mkoenig"),
+            12 * MIN,
+            Some((Some(Failure), Some(ReviewRequired))),
+        ),
+        draft,
+        pr(
+            "org/api-gateway",
+            4807,
+            "Add rate-limit headers to public endpoints",
+            Some("jdoe"),
+            3 * HOUR,
+            Some((Some(Success), Some(Approved))),
+        ),
+        bot,
+        pr(
+            "org/billing",
+            1204,
+            "Handle Stripe webhook retries idempotently",
+            Some("akira"),
+            23 * HOUR,
+            Some((Some(Error), Some(ReviewRequired))),
+        ),
+        pr(
+            "org/dotfiles-shared",
+            57,
+            "Document the new zsh prompt setup",
+            None,
+            4 * DAY,
+            Some((None, None)),
+        ),
+        pr(
+            "org/mobile-ios",
+            2210,
+            "Cache avatar images on disk",
+            Some("nina"),
+            14 * DAY,
+            None,
+        ),
+    ]
 }
 
-/// The screen as text after one frame.
-fn screen(app: &App, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|frame| app.render(frame)).unwrap();
-    terminal.backend().to_string()
+fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
+    SyncStatus {
+        last_attempt_at_ms: NOW - if error.is_some() { 3 * MIN } else { ago },
+        last_synced_at_ms: Some(NOW - ago),
+        complete: Some(true),
+        total: None,
+        last_error: error.map(|m| SyncError {
+            code: "rate_limited".into(),
+            message: m.into(),
+        }),
+    }
 }
 
-fn screen_80x24(app: &App) -> String {
-    screen(app, 80, 24)
+struct Harness {
+    app: App,
+    commands: mpsc::Receiver<Command>,
 }
 
-fn screen_200x50(app: &App) -> String {
-    screen(app, 200, 50)
+impl Harness {
+    fn new(icons: IconSet) -> Self {
+        let (tx, commands) = mpsc::channel(8);
+        let mut app = App::new(Theme::new(icons, false), "Needs my review", tx);
+        app.set_now(NOW);
+        app.update(&Update::Account {
+            label: "torben@github.com".into(),
+            previous: None,
+        });
+        Self { app, commands }
+    }
+
+    fn with(mut self, view: SectionView) -> Self {
+        self.app.update(&Update::Section(view));
+        self
+    }
+
+    fn press(&mut self, code: KeyCode) {
+        self.app.handle_key(KeyEvent::from(code));
+    }
+
+    fn screen(&self, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| self.app.render(frame)).unwrap();
+        terminal.backend().to_string()
+    }
+}
+
+fn normal() -> SectionView {
+    SectionView {
+        sync: Some(synced(MIN, None)),
+        prs: queue(),
+    }
 }
 
 #[test]
-fn root_80x24() {
-    insta::assert_snapshot!(screen_80x24(&app(IconSet::Unicode)));
+fn list_80x24() {
+    insta::assert_snapshot!(Harness::new(IconSet::Unicode).with(normal()).screen(80, 24));
 }
 
 #[test]
-fn root_200x50() {
-    insta::assert_snapshot!(screen_200x50(&app(IconSet::Unicode)));
+fn list_200x50() {
+    insta::assert_snapshot!(
+        Harness::new(IconSet::Unicode)
+            .with(normal())
+            .screen(200, 50)
+    );
 }
 
 #[test]
-fn root_ascii_80x24() {
-    let mut app = app(IconSet::Ascii);
-    press(&mut app, KeyCode::Down);
-    insta::assert_snapshot!(screen_80x24(&app));
+fn list_ascii_80x24() {
+    let mut h = Harness::new(IconSet::Ascii).with(normal());
+    h.press(KeyCode::Down);
+    insta::assert_snapshot!(h.screen(80, 24));
 }
 
 #[test]
-fn detail_80x24() {
-    let mut app = app(IconSet::Unicode);
-    press(&mut app, KeyCode::Down);
-    press(&mut app, KeyCode::Enter);
-    insta::assert_snapshot!(screen_80x24(&app));
+fn list_first_run_is_fetching_not_empty() {
+    insta::assert_snapshot!(Harness::new(IconSet::Unicode).screen(80, 12));
 }
 
 #[test]
-fn detail_200x50() {
-    let mut app = app(IconSet::Unicode);
-    press(&mut app, KeyCode::Enter);
-    insta::assert_snapshot!(screen_200x50(&app));
+fn list_empty_after_a_successful_sync() {
+    let view = SectionView {
+        sync: Some(synced(MIN, None)),
+        prs: vec![],
+    };
+    insta::assert_snapshot!(Harness::new(IconSet::Unicode).with(view).screen(80, 12));
+}
+
+#[test]
+fn list_failed_sync_keeps_stale_data_with_its_age() {
+    let view = SectionView {
+        sync: Some(synced(
+            47 * MIN,
+            Some("rate limited by github.com; retry in 60 s"),
+        )),
+        prs: queue(),
+    };
+    insta::assert_snapshot!(Harness::new(IconSet::Unicode).with(view).screen(80, 24));
+}
+
+#[test]
+fn list_never_synced_and_failed_says_so() {
+    let view = SectionView {
+        sync: Some(SyncStatus {
+            last_attempt_at_ms: NOW - MIN,
+            last_synced_at_ms: None,
+            complete: None,
+            total: None,
+            last_error: Some(SyncError {
+                code: "network".into(),
+                message: "cannot reach github.com: timed out".into(),
+            }),
+        }),
+        prs: vec![],
+    };
+    insta::assert_snapshot!(Harness::new(IconSet::Unicode).with(view).screen(80, 12));
+}
+
+#[test]
+fn list_blocked_without_data() {
+    let mut h = Harness::new(IconSet::Unicode);
+    h.app.update(&Update::Blocked {
+        code: "auth",
+        message: "gh is not logged in to github.com".into(),
+        remediation: Some("Run `gh auth login`, or set GH_TOKEN.".into()),
+    });
+    insta::assert_snapshot!(h.screen(80, 12));
+}
+
+#[test]
+fn list_incomplete_result_says_how_many() {
+    let mut sync = synced(MIN, None);
+    sync.complete = Some(false);
+    sync.total = Some(1_500);
+    let view = SectionView {
+        sync: Some(sync),
+        prs: queue()[..2].to_vec(),
+    };
+    let screen = Harness::new(IconSet::Unicode).with(view).screen(80, 8);
+    assert!(screen.contains("(2 of 1500)"), "{screen}");
+    assert!(screen.contains("incomplete: 2 of 1500 shown"), "{screen}");
+}
+
+#[test]
+fn list_marks_data_stale_after_two_missed_polls() {
+    let fresh = Harness::new(IconSet::Unicode)
+        .with(SectionView {
+            sync: Some(synced(2 * MIN, None)),
+            prs: queue(),
+        })
+        .screen(80, 6);
+    assert!(!fresh.contains("STALE"), "{fresh}");
+    let old = Harness::new(IconSet::Unicode)
+        .with(SectionView {
+            sync: Some(synced(2 * MIN + 1_000, None)),
+            prs: queue(),
+        })
+        .screen(80, 6);
+    assert!(old.contains("STALE: data from 2m ago"), "{old}");
+    // Fresh data, but the last attempt failed: stale all the same.
+    let failed = Harness::new(IconSet::Unicode)
+        .with(SectionView {
+            sync: Some(synced(MIN, Some("timed out"))),
+            prs: queue(),
+        })
+        .screen(80, 6);
+    assert!(failed.contains("STALE: data from 1m ago"), "{failed}");
+}
+
+#[test]
+fn an_empty_list_after_a_failed_sync_never_claims_nothing_is_waiting() {
+    let view = SectionView {
+        sync: Some(synced(47 * MIN, Some("timed out"))),
+        prs: vec![],
+    };
+    let screen = Harness::new(IconSet::Unicode).with(view).screen(80, 12);
+    assert!(!screen.contains("are waiting"), "{screen}");
+    assert!(
+        screen.contains("were waiting at the last successful check, 47m ago"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_new_list_keeps_the_same_pr_selected() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Down); // #4807
+    // A sync moves #4807 to the top.
+    let mut prs = queue();
+    let moved = prs.remove(2);
+    prs.insert(0, moved);
+    h.app.update(&Update::Section(SectionView {
+        sync: Some(synced(0, None)),
+        prs,
+    }));
+    h.press(KeyCode::Enter);
+    let Ok(Command::Open(id)) = h.commands.try_recv() else {
+        panic!("no open")
+    };
+    assert_eq!(id.number, 4807);
+}
+
+fn opened() -> Harness {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Enter);
+    h
+}
+
+#[test]
+fn detail_80x24_before_the_body_loads() {
+    insta::assert_snapshot!(opened().screen(80, 24));
+}
+
+#[test]
+fn detail_80x24_with_body() {
+    let mut h = opened();
+    let summary = queue()[0].clone();
+    h.app.update(&Update::Pr(Box::new(PrView {
+        summary,
+        body: "The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test".into(),
+    })));
+    insta::assert_snapshot!(h.screen(80, 24));
+}
+
+#[test]
+fn detail_200x50_unknown_details() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::End); // mobile-ios: never fetched details
+    h.press(KeyCode::Enter);
+    let screen = h.screen(200, 50);
+    assert!(
+        screen.contains("Review ? unknown") && screen.contains("CI     ? unknown"),
+        "{screen}"
+    );
+    insta::assert_snapshot!(screen);
+}
+
+#[test]
+fn escape_sequences_in_titles_never_reach_the_terminal() {
+    let mut evil = queue();
+    evil[0].title = "fix\u{1b}[2J\u{1b}]52;c;cHduZWQ=\u{7} bug".into();
+    let h = Harness::new(IconSet::Unicode).with(SectionView {
+        sync: Some(synced(0, None)),
+        prs: evil,
+    });
+    let screen = h.screen(80, 8);
+    assert!(
+        !screen.contains('\u{1b}') && !screen.contains('\u{7}'),
+        "{screen:?}"
+    );
 }
 
 /// A writer the test can read after the terminal has written to it.
@@ -115,15 +435,93 @@ fn every_frame_is_inside_synchronized_output_markers() {
     };
     let mut terminal =
         Terminal::with_options(CrosstermBackend::new(capture.clone()), options).unwrap();
-    let mut app = app(IconSet::Unicode);
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
 
-    draw_synced(&mut terminal, |frame| app.render(frame)).unwrap();
-    press(&mut app, KeyCode::Enter);
-    draw_synced(&mut terminal, |frame| app.render(frame)).unwrap();
+    draw_synced(&mut terminal, |frame| h.app.render(frame)).unwrap();
+    h.press(KeyCode::Enter);
+    draw_synced(&mut terminal, |frame| h.app.render(frame)).unwrap();
 
     let out = capture.0.borrow();
     let frames = frames(&out);
     assert_eq!(frames.len(), 2);
-    assert!(find(frames[0], b"Resources").is_some());
-    assert!(find(frames[1], b"placeholder").is_some());
+    assert!(find(frames[0], b"api-gateway").is_some());
+    assert!(find(frames[1], b"Loading the description").is_some());
+}
+
+/// Review finding 6: a host total below the rows shown never reads "3 of 2".
+#[test]
+fn an_incomplete_list_with_a_lagging_total_says_more_may_exist() {
+    let mut sync = synced(MIN, None);
+    sync.complete = Some(false);
+    sync.total = Some(1);
+    let view = SectionView {
+        sync: Some(sync),
+        prs: queue()[..3].to_vec(),
+    };
+    let screen = Harness::new(IconSet::Unicode).with(view).screen(80, 8);
+    assert!(screen.contains("(3+)"), "{screen}");
+    assert!(!screen.contains("of 1"), "{screen}");
+}
+
+/// Review finding 5: an empty list from old data or while blocked never
+/// says "no pull requests are waiting".
+#[test]
+fn an_empty_list_from_old_data_or_while_blocked_speaks_in_the_past() {
+    let old = Harness::new(IconSet::Unicode)
+        .with(SectionView {
+            sync: Some(synced(10 * MIN, None)),
+            prs: vec![],
+        })
+        .screen(80, 12);
+    assert!(!old.contains("are waiting"), "{old}");
+    assert!(
+        old.contains("were waiting at the last successful check, 10m ago"),
+        "{old}"
+    );
+
+    let mut blocked = Harness::new(IconSet::Unicode).with(SectionView {
+        sync: Some(synced(MIN, None)),
+        prs: vec![],
+    });
+    blocked.app.update(&Update::Blocked {
+        code: "network",
+        message: "cannot reach github.com".into(),
+        remediation: None,
+    });
+    let blocked = blocked.screen(80, 12);
+    assert!(!blocked.contains("are waiting"), "{blocked}");
+}
+
+/// Review finding 1: after an account switch, no row or view of the old
+/// account stays on screen, and the header names both.
+#[test]
+fn a_new_account_clears_the_old_accounts_views() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Enter);
+    assert_eq!(h.app.depth(), 2);
+    h.app.update(&Update::Account {
+        label: "other@ghe.example.com".into(),
+        previous: Some("torben@github.com".into()),
+    });
+    assert_eq!(h.app.depth(), 1, "the old account's PR view closes");
+    let screen = h.screen(100, 12);
+    assert!(!screen.contains("#4807"), "{screen}");
+    assert!(
+        screen.contains("other@ghe.example.com (was torben@github.com)"),
+        "{screen}"
+    );
+    assert!(screen.contains("Fetching from ghe.example.com"), "{screen}");
+}
+
+/// Opening a PR the session cannot find says so instead of loading forever.
+#[test]
+fn a_missing_pr_says_so() {
+    let mut h = opened();
+    let Ok(Command::Open(id)) = h.commands.try_recv() else {
+        panic!("no open")
+    };
+    h.app.update(&Update::PrMissing(id));
+    let screen = h.screen(80, 24);
+    assert!(!screen.contains("Loading"), "{screen}");
+    assert!(screen.contains("not in this account's cache"), "{screen}");
 }

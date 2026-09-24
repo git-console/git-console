@@ -5,7 +5,9 @@
 //! work or wait for I/O.
 
 pub mod list_view;
-pub mod placeholder;
+pub mod pr_detail;
+pub mod pr_list;
+mod text;
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;
@@ -22,6 +24,14 @@ pub struct Binding {
     pub label: &'static str,
 }
 
+/// What every view needs to draw: the theme and the time the frame shows.
+/// Views never read the clock themselves, so frames are reproducible.
+#[derive(Debug, Clone, Copy)]
+pub struct Ctx<'a> {
+    pub theme: &'a Theme,
+    pub now_ms: i64,
+}
+
 pub trait Component {
     /// Handle a key press. Return `Action::None` for keys the view does not use.
     fn handle_key(&mut self, key: KeyEvent) -> Action;
@@ -30,7 +40,7 @@ pub trait Component {
     fn update(&mut self, event: &AppEvent);
 
     /// Draw the view into `area`.
-    fn render(&self, frame: &mut Frame, area: Rect, theme: &Theme);
+    fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>);
 
     /// The keys this view uses, for the header.
     fn keybindings(&self) -> &[Binding] {

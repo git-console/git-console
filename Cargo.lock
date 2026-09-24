@@ -1129,6 +1129,8 @@ dependencies = [
  "insta",
  "ngt-cli",
  "ngt-core",
+ "ngt-github",
+ "ngt-proto",
  "ngt-tui",
  "serde_json",
  "tokio",
@@ -1197,8 +1199,10 @@ dependencies = [
  "futures-core",
  "insta",
  "ngt-core",
+ "ngt-proto",
  "ratatui",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

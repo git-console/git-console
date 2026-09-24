@@ -4,12 +4,14 @@
 //! only code that talks to a host. See `docs/handoff-brief.md`.
 
 pub mod account;
+pub mod accounts;
 pub mod cache;
 pub mod config;
 pub mod error;
 pub mod grammar;
 pub mod paths;
 pub mod provider;
+pub mod session;
 pub mod time;
 
 pub use error::{Error, ErrorCode, Result};

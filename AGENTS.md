@@ -142,6 +142,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   so the chunk-counting body cap is the check that matters in production.
 - `.claude/` holds agent worktrees and local settings and is git-ignored.
   Check `git status` before committing; never commit a nested repository.
+- macOS scans a freshly built binary on its first launch (about 1 s, even for
+  `--version`). Time startup only after one warm-up run.
+- Never block an async worker (TLS setup, gh, file I/O): it also delays tokio
+  timers, including the UI's frame timer. Use `spawn_blocking`.
+- Check the real screen with a terminal emulator (pyte in a scratch venv), not
+  by searching the byte stream: ratatui redraws only changed cells.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 

@@ -5,9 +5,13 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 
+use ngt_core::session::{Command, Update};
+use tokio::sync::mpsc;
+
 use crate::action::Action;
-use crate::components::placeholder::RootView;
-use crate::components::{Binding, Component};
+use crate::components::pr_detail::PrDetailView;
+use crate::components::pr_list::PrListView;
+use crate::components::{Binding, Component, Ctx};
 use crate::event::AppEvent;
 use crate::theme::Theme;
 
@@ -25,15 +29,31 @@ pub struct App {
     stack: Vec<Box<dyn Component>>,
     theme: Theme,
     quit: bool,
+    /// `login@host` once the session knows it.
+    account: Option<String>,
+    /// The last session's account, when this session shows another one.
+    previous_account: Option<String>,
+    commands: mpsc::Sender<Command>,
+    /// The time frames show. The main loop sets it before each draw.
+    now_ms: i64,
 }
 
 impl App {
-    pub fn new(theme: Theme) -> Self {
+    /// `title` names the root section, for example "Needs my review".
+    pub fn new(theme: Theme, title: &str, commands: mpsc::Sender<Command>) -> Self {
         Self {
-            stack: vec![Box::new(RootView::new())],
+            stack: vec![Box::new(PrListView::new(title))],
             theme,
             quit: false,
+            account: None,
+            previous_account: None,
+            commands,
+            now_ms: 0,
         }
+    }
+
+    pub fn set_now(&mut self, now_ms: i64) {
+        self.now_ms = now_ms;
     }
 
     pub fn should_quit(&self) -> bool {
@@ -65,11 +85,33 @@ impl App {
                     self.stack.pop();
                 }
             }
+            Action::Open(pr) => {
+                let id = pr.id.clone();
+                self.stack.push(Box::new(PrDetailView::new(*pr)));
+                self.send(Command::Open(id));
+            }
+            Action::Send(cmd) => self.send(cmd),
+        }
+    }
+
+    /// Commands never block the UI. If the session is busy and its queue is
+    /// full, the request is dropped and logged; the user can press again.
+    fn send(&self, cmd: Command) {
+        if let Err(e) = self.commands.try_send(cmd) {
+            tracing::warn!("session did not take a command: {e}");
         }
     }
 
     /// Give a worker result to every view on the stack.
     pub fn update(&mut self, event: &AppEvent) {
+        if let Update::Account { label, previous } = event {
+            // Another account: close every view of the old one.
+            if self.account.as_ref().is_some_and(|a| a != label) {
+                self.stack.truncate(1);
+            }
+            self.account = Some(label.clone());
+            self.previous_account = previous.clone();
+        }
         for view in &mut self.stack {
             view.update(event);
         }
@@ -79,7 +121,11 @@ impl App {
         let [header, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(frame.area());
         self.render_header(frame, header);
-        self.top().render(frame, body, &self.theme);
+        let ctx = Ctx {
+            theme: &self.theme,
+            now_ms: self.now_ms,
+        };
+        self.top().render(frame, body, &ctx);
     }
 
     /// The title and the keys that work now (k9s pattern).
@@ -91,6 +137,12 @@ impl App {
         bindings.push(QUIT);
 
         let mut spans = vec![Span::styled(" ngt ", self.theme.title)];
+        if let Some(account) = &self.account {
+            spans.push(Span::raw(format!("· {account} ")));
+            if let Some(previous) = &self.previous_account {
+                spans.push(Span::styled(format!("(was {previous}) "), self.theme.warn));
+            }
+        }
         for b in bindings {
             spans.push(Span::raw("  "));
             spans.push(Span::styled(format!("<{}>", b.key), self.theme.key));
@@ -140,8 +192,62 @@ mod tests {
         app.handle_key(KeyEvent::from(code));
     }
 
+    /// An app showing one PR, and the receiving end of its commands.
+    fn app_with_rx() -> (App, mpsc::Receiver<Command>) {
+        use ngt_core::cache::{PrSummary, SectionView};
+        use ngt_proto::{Host, PrId, PrRef, PrState};
+        let (tx, rx) = mpsc::channel(8);
+        let mut app = App::new(Theme::new(IconSet::Unicode, false), "Needs my review", tx);
+        let pr = PrSummary {
+            id: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number: 7,
+            },
+            pr_ref: PrRef {
+                host: Host::github_com(),
+                full_name: "o/r".into(),
+                number: 7,
+            },
+            title: "t".into(),
+            author_login: None,
+            author_is_bot: false,
+            state: PrState::Open,
+            is_draft: false,
+            labels: vec![],
+            comments_count: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            fetched_at_ms: 0,
+            details: None,
+        };
+        app.update(&Update::Section(SectionView {
+            sync: None,
+            prs: vec![pr],
+        }));
+        (app, rx)
+    }
+
     fn app() -> App {
-        App::new(Theme::new(IconSet::Unicode))
+        app_with_rx().0
+    }
+
+    #[test]
+    fn enter_opens_the_pr_and_asks_for_its_body() {
+        let (mut app, mut rx) = app_with_rx();
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.depth(), 2);
+        let Ok(Command::Open(id)) = rx.try_recv() else {
+            panic!("no open command")
+        };
+        assert_eq!(id.number, 7);
+    }
+
+    #[test]
+    fn r_asks_for_a_sync() {
+        let (mut app, mut rx) = app_with_rx();
+        press(&mut app, KeyCode::Char('r'));
+        assert_eq!(rx.try_recv().ok(), Some(Command::Refresh));
     }
 
     #[test]

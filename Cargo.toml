@@ -24,6 +24,7 @@ publish = false
 [workspace.dependencies]
 ngt-core = { path = "crates/core" }
 ngt-proto = { path = "crates/proto" }
+ngt-github = { path = "crates/github" }
 ngt-cli = { path = "crates/cli" }
 ngt-tui = { path = "crates/tui" }
 

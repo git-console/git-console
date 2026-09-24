@@ -33,6 +33,11 @@ Research: `docs/research/engineering/12-multiple-accounts.md`.
 - A **context** is one account on one host (`login@host`, keyed by host and
   numeric user ID). One context is active per session, as in k9s.
 - First run picks gh's active account for the host. No config needed.
+- Later sessions use the last session's host; gh's active account there picks
+  the login. The first frame shows the last account's cache. If the account
+  is now another one, the header shows `login@host (was old@host)`, every view
+  of the old account closes, and the new account's cache shows before its
+  first sync. This check runs only at session start, never mid-session.
 - `:ctx` lists every account known to `gh auth` with its last sync age and
   cached review count (read from each cache file, no network). `:ctx <login@host>`
   switches. Switching never changes gh's own active account; the token comes
