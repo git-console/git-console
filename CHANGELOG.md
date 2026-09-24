@@ -8,3 +8,6 @@ tool copies the matching section into the GitHub release notes.
 
 ### Added
 - Project skeleton: Cargo workspace, CI, docs and ADRs.
+- One `ngt` binary: headless commands, or the TUI on a terminal (TUI not built yet).
+- JSON errors with stable codes and exit statuses; XDG paths; `config.toml` with
+  unknown-key warnings; daily log files; crash handling that points to the log.

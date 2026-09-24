@@ -1,0 +1,29 @@
+[package]
+name = "ngt"
+description = "One binary: the TUI with no subcommand on a terminal, the headless CLI otherwise"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+ngt-cli.workspace = true
+ngt-core.workspace = true
+ngt-tui.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+# The workspace sets `publish = false`. dist skips such crates unless told.
+[package.metadata.dist]
+dist = true

@@ -1,4 +1,12 @@
-//! Core: state, cache (SQLite), sync, providers and the command grammar.
+//! Core: state, cache, sync, providers and the command grammar.
 //!
 //! Every front-end (TUI, CLI, MCP) goes through this crate. Providers are the
 //! only code that talks to a host. See `docs/handoff-brief.md`.
+
+pub mod account;
+pub mod config;
+pub mod error;
+pub mod grammar;
+pub mod paths;
+
+pub use error::{Error, ErrorCode, Result};

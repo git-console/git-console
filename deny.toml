@@ -28,6 +28,8 @@ ignore = true
 # Becomes "deny" with a skip list once the full stack is in (see ADR 0011).
 multiple-versions = "warn"
 wildcards = "deny"
+# Path dependencies between our own unpublished crates are not wildcards.
+allow-wildcard-paths = true
 deny = [
     # ADR 0008: rustls with ring only.
     { crate = "openssl", reason = "ADR 0008: rustls with ring" },

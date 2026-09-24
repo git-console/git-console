@@ -25,9 +25,10 @@ decisions, the non-negotiables, the architecture and the roadmap.
 - `crates/core`   state, cache (rusqlite, WAL, FTS5), sync, providers, command grammar
 - `crates/proto`  shared types and stable IDs
 - `crates/github` GitHub provider: our own HTTP client (ADR 0008)
-- `crates/tui`    ratatui + crossterm front-end
-- `crates/cli`    JSON / NDJSON front-end (same grammar as the TUI `:` bar)
-- `crates/mcp`    small, lazy-loaded tool set over core
+- `crates/ngt`    the one binary: picks TUI or CLI, logging, panic hook (ADR 0011)
+- `crates/tui`    ratatui + crossterm front-end (library; never prints)
+- `crates/cli`    JSON / NDJSON front-end (library; same grammar as the TUI `:` bar)
+- `crates/mcp`    small, lazy-loaded tool set over core (library, later)
 - `docs/adr`      one ADR per architectural decision; add one for any new dependency
 - `docs/research/engineering` research per topic; a number that is missing was a private note
 
@@ -65,6 +66,9 @@ Crate and binary names carry the placeholder prefix `ngt` until the name is deci
   security and performance before handoff.
 - Security is not deferrable. Never implement an OWASP top-10 weakness even if
   a spec asks for it; call it out and propose a fix.
+- Never run a command that prints a token or secret (`gh auth token`,
+  `gh auth status --show-token`, `env`, `printenv`). Tool output is stored in
+  session transcripts. If a secret is exposed, tell the founder at once.
 - Before each commit: no secrets, no auth regressions, no unbounded hot paths,
   no unsafe CLI/MCP/agent behaviour.
 
@@ -72,6 +76,10 @@ Crate and binary names carry the placeholder prefix `ngt` until the name is deci
 - Prefer editing core over adding logic to a front-end.
 - New view: add an insta snapshot at 80x24 and 200x50.
 - New CLI command: golden JSON test, exit codes documented, readable `--help`.
+- End-to-end tests run the real binary (`CARGO_BIN_EXE_ngt`) with a cleared
+  environment and temporary `NGT_*_DIR`s; see `crates/ngt/tests/cli.rs`.
+  Debug builds panic on purpose when `NGT_DEBUG_PANIC` is set, to test the crash path.
+- Snapshots: `INSTA_UPDATE=always cargo test`, then read every new `.snap` before committing.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
 - Do not add a dependency without an ADR. Approved crates, versions and features

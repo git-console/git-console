@@ -1,0 +1,113 @@
+//! The one command grammar (brief, "Command grammar"; ADR 0011).
+//!
+//! What a person types after `:` in the TUI is what an agent runs as a CLI
+//! subcommand. Both parse into [`Command`]. Output flags such as `--json`
+//! belong to the CLI wrapper, not to this grammar.
+
+use clap::{Args, Parser, Subcommand};
+
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum Command {
+    /// Pull requests.
+    #[command(subcommand)]
+    Pr(PrCommand),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum PrCommand {
+    /// List pull requests.
+    List(PrListArgs),
+    /// Show one pull request.
+    Show(PrShowArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrListArgs {
+    /// Only pull requests that request your review.
+    #[arg(long)]
+    pub needs_review: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrShowArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+}
+
+/// Parser for the TUI command bar. `multicall` makes the first word the
+/// command, so `pr list` parses without a program name.
+#[derive(Debug, Parser)]
+#[command(multicall = true, disable_help_subcommand = true)]
+struct Bar {
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// Result of a command-bar line that is not a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BarOutcome {
+    Run(Command),
+    /// `--help` was asked for; show this text in a pane.
+    Help(String),
+}
+
+/// Parse one command-bar line. Errors are short, plain text for the status line.
+pub fn parse_bar(line: &str) -> Result<BarOutcome> {
+    let words =
+        shlex::split(line).ok_or_else(|| Error::Usage("unbalanced quotes in command".into()))?;
+    if words.is_empty() {
+        return Err(Error::Usage("empty command".into()));
+    }
+    match Bar::try_parse_from(words) {
+        Ok(bar) => Ok(BarOutcome::Run(bar.command)),
+        Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => {
+            Ok(BarOutcome::Help(e.render().to_string()))
+        }
+        Err(e) => Err(Error::Usage(first_line(&e.render().to_string()))),
+    }
+}
+
+fn first_line(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    line.strip_prefix("error: ").unwrap_or(line).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bar_parses_the_grammar() {
+        assert_eq!(
+            parse_bar("pr list --needs-review").unwrap(),
+            BarOutcome::Run(Command::Pr(PrCommand::List(PrListArgs {
+                needs_review: true
+            })))
+        );
+        assert_eq!(
+            parse_bar(r#"pr show "o/r#12""#).unwrap(),
+            BarOutcome::Run(Command::Pr(PrCommand::Show(PrShowArgs {
+                pr: "o/r#12".into()
+            })))
+        );
+    }
+
+    #[test]
+    fn bar_help_is_text_not_an_error() {
+        let BarOutcome::Help(text) = parse_bar("pr --help").unwrap() else {
+            panic!("expected help");
+        };
+        assert!(text.contains("list"), "{text}");
+    }
+
+    #[test]
+    fn bar_errors_are_one_line() {
+        let err = parse_bar("pr lst").unwrap_err().to_string();
+        assert!(!err.contains('\n'), "{err}");
+        assert!(err.contains("lst"), "{err}");
+        assert!(parse_bar("pr show \"open").is_err());
+        assert!(parse_bar("   ").is_err());
+    }
+}

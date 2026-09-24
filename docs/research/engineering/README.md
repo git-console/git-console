@@ -20,6 +20,7 @@ the founder are tracked in Linear, not here.
 | `11-binary-grammar-config-errors-logging.md` | One binary, clap grammar, config, errors, logs, runtime | NEX-16, NEX-13 |
 | `12-multiple-accounts.md` | Several accounts: tools, user demand, market, security | NEX-10 |
 | `13-dependency-vetting.md` | Health, alternatives and measurements for ADR 0011 dependencies | NEX-20 |
+| `14-entrypoint.md` | Startup, agent output, first-run, crashes, logs, tests | NEX-20 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

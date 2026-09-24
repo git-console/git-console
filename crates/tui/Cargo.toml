@@ -1,6 +1,6 @@
 [package]
 name = "ngt-tui"
-description = "ratatui front-end"
+description = "Terminal UI front-end"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,15 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[[bin]]
-name = "ngt"
-path = "src/main.rs"
-
 [dependencies]
+ngt-core.workspace = true
+
 
 [lints]
 workspace = true
-
-# The workspace sets `publish = false`. dist skips such crates unless told.
-[package.metadata.dist]
-dist = true

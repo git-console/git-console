@@ -1,6 +1,6 @@
 [package]
 name = "ngt-cli"
-description = "JSON / NDJSON front-end with the same grammar as the TUI"
+description = "Headless front-end: the shared grammar plus output flags"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,11 +8,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[[bin]]
-name = "ngt-cli"
-path = "src/main.rs"
-
 [dependencies]
+clap.workspace = true
+ngt-core.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
