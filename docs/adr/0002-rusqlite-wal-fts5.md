@@ -1,7 +1,7 @@
 # 0002. rusqlite with SQLite in WAL mode and FTS5
 
 Date: 2026-09-20
-Status: Accepted
+Status: Accepted. FTS table type superseded by 0010 (external-content, not contentless).
 
 ## Context
 Navigation must never wait on the network. Search over titles, bodies,

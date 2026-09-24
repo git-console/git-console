@@ -16,6 +16,10 @@ the founder are tracked in Linear, not here.
 | `07-polling.md` | Poll intervals, focus, multi-process coordination | NEX-11, NEX-15 |
 | `08-http-client.md` | Our own GitHub client on reqwest | NEX-14 |
 | `09-release-ci-and-repo-hygiene.md` | Release, CI and security baseline (second pass, wins over 05) | NEX-6 |
+| `10-schema-open-questions.md` | Membership, account scoping, file paths, permissions | NEX-10 |
+| `11-binary-grammar-config-errors-logging.md` | One binary, clap grammar, config, errors, logs, runtime | NEX-16, NEX-13 |
+| `12-multiple-accounts.md` | Several accounts: tools, user demand, market, security | NEX-10 |
+| `13-dependency-vetting.md` | Health, alternatives and measurements for ADR 0011 dependencies | NEX-20 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

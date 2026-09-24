@@ -1,7 +1,7 @@
 # 0009. Release tooling, CI baseline and change workflow
 
 Date: 2026-09-24
-Status: Accepted
+Status: Accepted. Scheduled checks changed by 0011 (daily advisories, cargo-shear in `scheduled.yml`).
 
 ## Context
 We need release builds for five targets, a CI baseline that protects the

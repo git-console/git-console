@@ -1,0 +1,105 @@
+# 0011. One binary, one clap grammar, and app foundations
+
+Date: 2026-09-24
+Status: Accepted 2026-09-24. One binary by the founder (NEX-16); dependencies
+after vetting (`docs/research/engineering/13-dependency-vetting.md`).
+
+## Context
+The skeleton has two binaries (`ngt`, `ngt-cli`). The brief wants one command
+grammar for the TUI `:` bar, the CLI and MCP. M1 needs config, errors, logs,
+panics and a runtime shape before the first view.
+
+## Decision
+- **One binary.** No subcommand with stdin and stdout on a TTY opens the TUI.
+  No subcommand otherwise prints usage to stderr and exits 2. It never waits
+  for input. The `tui` and `cli` crates stay libraries; a thin bin crate picks one.
+- **Grammar.** `core::grammar::Command` is a clap-derive enum. The CLI wraps it
+  with output flags (`--json`, `--fields`, …). The `:` bar parses with
+  `multicall`, `shlex::split` and `try_parse_from`, after expanding aliases.
+  Help goes to a pane, errors to the status line. Bar completion walks the clap
+  `Command`. MCP tools reuse the same leaf structs through schemars (later).
+  A golden table maps bar string, CLI argv and MCP JSON to the same `Command`.
+- **Config.** `serde` + `toml`, every field defaulted; no file means defaults.
+  Unknown keys warn (`serde_ignored`), never fail. A JSON Schema is generated
+  and checked by a test.
+- **Errors.** `thiserror` in library crates. `core::Error` gives a `code`, a
+  message and a remediation. `main` returns `ExitCode` from a
+  `Result<_, core::Error>`; no `anyhow`. Exit codes:
+  0 ok, 1 other error, 2 usage, 3 auth, 4 not found, 5 rate limited,
+  6 refused write, 130 interrupted. A closed pipe exits 0 quietly.
+- **Logs and panics.** `tracing` with `tracing-subscriber` (`fmt`, `registry`,
+  `filter::Targets` for `NGT_LOG`, no `env-filter`). Our own daily file writer
+  in the state directory keeps the newest 7 files (about 70 lines; replaces
+  `tracing-appender`, which printed to stderr on first use and has pruning bugs). Nothing is written to the
+  terminal while the TUI runs. Our own panic hook: restore the terminal, log
+  the panic, print one line with the log path.
+- **Migrations.** `PRAGMA user_version` plus an ordered list of SQL steps run in
+  one transaction (about 30 lines). Replaces `rusqlite_migration`, which pins
+  one rusqlite minor per release and is used by none of 12 comparable projects.
+- **Runtime.** Built by hand: multi-thread (2 workers) for the TUI,
+  current-thread for one-shot CLI commands. One dedicated thread owns the
+  SQLite connection (replaces `spawn_blocking` in the brief).
+
+New dependencies, with minimal features pinned in `[workspace.dependencies]`:
+clap, shlex, toml, serde_ignored, thiserror, tracing, tracing-subscriber.
+Dev only: insta (`json`), wiremock. Deferred: schemars (config schema, MCP).
+Not used, and banned in `deny.toml`: anyhow, tracing-appender,
+rusqlite_migration, color-eyre, human-panic. Advisory floors: anyhow (unused),
+tracing-subscriber ≥ 0.3.20, rustls ≥ 0.23.45.
+
+Approved entries for `[workspace.dependencies]` (copy exactly when first used):
+
+```toml
+# UI (ADR 0001)
+ratatui = "0.30.2"
+crossterm = { version = "0.29.0", features = ["event-stream"] }
+tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal"] }
+
+# Storage (ADR 0002, 0010)
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+
+# GitHub client (ADR 0008)
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "json", "system-proxy"] }
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }  # >= 0.23.45: RUSTSEC-2026-0285
+secrecy = "0.10.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Foundations (ADR 0011)
+clap = { version = "4.6.7", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+shlex = "2.0.1"
+toml = { version = "1.1.6", default-features = false, features = ["std", "serde", "parse"] }
+serde_ignored = "0.1.14"
+thiserror = "2.0.21"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "registry"] }  # >= 0.3.20: RUSTSEC-2025-0055
+
+# Tests only
+insta = { version = "1.48.0", features = ["json"] }
+wiremock = "0.6.5"
+```
+
+Dependency policy: minimal features; each new crate's ADR includes its
+`cargo tree -d` delta; lockfile diffs are reviewed for new build scripts;
+advisories are checked daily; cargo-shear finds unused dependencies;
+cargo-vet waits until 1.0.
+
+## Why
+- Codex, Claude Code, atuin, television and zellij all ship one binary for TUI
+  and headless use. Linking the TUI costs about 0.25 ms at start (measured).
+  One name is simpler for agents, docs and packaging.
+- clap already defines the CLI; parsing a bar command costs 22 µs (measured).
+  helix and nushell wrote their own parsers only because they had no CLI grammar.
+- figment is stale since 2024 and `config` is heavy; plain serde is enough.
+- jj and gh reserve a generic failure code; we lacked one.
+- Codex removed an unbounded TUI log; rolling files with a cap avoid that.
+- One DB thread serializes writes and removes `SQLITE_BUSY` handling.
+
+Details: `docs/research/engineering/11-binary-grammar-config-errors-logging.md`,
+`docs/research/engineering/13-dependency-vetting.md`.
+
+## Consequences
+- `crates/core` depends on clap.
+- The brief's exit code list and DB access line change when accepted.
+- Measured: 193 crates (213 with dev), clean release build about 40 s,
+  dominated by the bundled SQLite build script.

@@ -14,3 +14,13 @@ contact the maintainer directly.
 - A write to a host without explicit confirmation, or a bulk write without
   a dry-run.
 - Requests sent with the token to a host other than the configured one.
+
+## Local data
+- The cache stores titles and bodies of private repos you can read. It lives in
+  `${XDG_CACHE_HOME:-~/.cache}/ngt` (Linux and macOS) or `%LOCALAPPDATA%\ngt`
+  (Windows). Logs live in the state directory.
+- Directories are created 0700 and database files 0600 on Unix.
+- The cache is not encrypted. Anyone who can read these files already runs as
+  you and can run `gh auth token`. Use disk encryption (FileVault, BitLocker,
+  LUKS) to protect a lost or stolen device.
+- The token is never written to the cache, config or logs.

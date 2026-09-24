@@ -1,8 +1,8 @@
-name: Weekly
+name: Scheduled
 
 on:
   schedule:
-    - cron: "17 6 * * 1"
+    - cron: "17 6 * * *" # daily: new advisories appear between PRs
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,7 @@ jobs:
           command: check advisories
 
   unused-deps:
-    name: cargo-machete
+    name: cargo-shear
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,5 +29,5 @@ jobs:
           persist-credentials: false
       - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
         with:
-          tool: cargo-machete
-      - run: cargo machete
+          tool: cargo-shear
+      - run: cargo shear

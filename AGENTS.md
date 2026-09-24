@@ -74,7 +74,9 @@ Crate and binary names carry the placeholder prefix `ngt` until the name is deci
 - New CLI command: golden JSON test, exit codes documented, readable `--help`.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
-- Do not add a dependency without an ADR.
+- Do not add a dependency without an ADR. Approved crates, versions and features
+  are listed in ADR 0011 (and 0008); add an entry to `[workspace.dependencies]`
+  only in the PR that first uses it. cargo-shear fails on unused entries.
 - Docs are part of the product. When behaviour, contracts, setup or scope change,
   update the canonical doc in the same change. One canonical doc per topic; merge
   or remove duplicates. If implementation supersedes a plan, update the plan or

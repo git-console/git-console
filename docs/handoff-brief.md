@@ -47,8 +47,12 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Stable IDs | Decided 2026-09-24 | `pr:gh:<repo_db_id>:<number>` frozen; readable `ref` shown and accepted everywhere | ADR 0006 |
 | GitHub client | Decided 2026-09-24 | Own client on reqwest + rustls/ring in `crates/github` | ADR 0008. octocrab hides the headers we need |
 | Release and CI | Decided 2026-09-24 | dist, SHA-pinned actions, cargo-deny, gitleaks, zizmor, one PR per Linear issue | ADR 0009 |
-| GitHub Pro for rulesets while private | Open (NEX-17) | Not bought | About 4 USD/month; else rules by discipline until public |
-| One binary for TUI and CLI | Open (NEX-16) | Two placeholder binaries today | Recommendation: one binary; no subcommand opens the TUI |
+| GitHub Pro for rulesets while private | Decided 2026-09-24 | Stay on Free until open-sourcing | Rules on `main` by discipline; rulesets in NEX-19 |
+| One binary for TUI and CLI | Decided 2026-09-24 | One binary; no subcommand on a TTY opens the TUI, otherwise usage and exit 2 | ADR 0011, NEX-16 |
+| File locations | Decided 2026-09-24 | XDG on Linux and macOS (`~/.config`, `~/.cache`, `~/.local/state`), `%LOCALAPPDATA%`/`%APPDATA%` on Windows | ADR 0010. Same as gh, atuin, helix |
+| Encryption at rest | Decided 2026-09-24 | None; files 0600 in 0700 directories; documented in SECURITY.md | ADR 0010. Reader already runs as the user |
+| Several accounts | Decided 2026-09-24 | k9s-style contexts: one active per session, pinned at start, `:ctx` to switch, `--account` in CLI, MCP bound to one account | ADR 0010. Merged view deferred until demand appears |
+| Foundation crates | Decided 2026-09-24 | clap, shlex, toml, serde_ignored, thiserror, tracing, tracing-subscriber; own log writer and migrations | ADR 0011; vetting in research 13 |
 
 ## Non-negotiables
 
@@ -92,7 +96,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 | Runtime | tokio multi-thread; main thread renders; `tokio::select!` over crossterm events, worker results and a render tick | Never block the render loop on I/O |
 | UI | ratatui 0.30+, crossterm backend, small internal component trait | Immediate mode with an Elm-style state store; mitigates the known composability pain |
 | Widgets | tui-tree-widget, ratatui-textarea (gitui fork; tui-textarea is stuck on ratatui 0.29), tui-input, tui-scrollview, tui-markdown, throbber-widgets-tui | Cover xray trees, comment editing, command bar, long lists, PR bodies |
-| Storage | rusqlite bundled, WAL, FTS5 contentless table via triggers, unicode61 tokenizer, BM25 | Instant offline search; DB work on `spawn_blocking` |
+| Storage | rusqlite bundled, WAL, FTS5 external-content table via triggers (ADR 0010), unicode61 tokenizer, BM25 | Instant offline search; one dedicated DB thread (ADR 0011) |
 | Schema | hosts, repos, pull\_requests, commits, review\_threads, review\_comments, ci\_runs, ci\_jobs, notifications, sync\_state | Every row carries a host discriminator and a stable ID |
 | Sync | Background worker per (host, org) context; REST with `If-None-Match`; GraphQL only for initial hydrate and detail views; cursors and `updated_at` watermarks per section; token bucket per host; backoff on 403/429 honoring `Retry-After` | GitHub 304s with auth do not count against the primary limit; GraphQL has no ETags; GitLab.com allows about 2,000 req/min |
 | Diffs | syntect first, tree-sitter later for semantic diffs; highlight only visible hunks; cache spans by blob SHA | Large agent PRs must stay smooth |

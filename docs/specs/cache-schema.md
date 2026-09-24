@@ -1,0 +1,189 @@
+# Cache schema (M1)
+
+Status: Accepted 2026-09-24 (NEX-10, ADR 0010).
+Decisions: ADRs 0004, 0006, 0007, 0010. Research: `docs/research/engineering/10-schema-open-questions.md`.
+
+## Files and scoping
+
+- One cache per GitHub account: `<cache-dir>/ngt/<host>/<user_db_id>/cache.db`.
+  `user_db_id` is the numeric ID from `GET /user`. Logins can change; the ID cannot.
+- Isolation comes from the file layout. No query needs an account filter, so a
+  work account's private rows can never appear under a personal account.
+- Local-only state (read markers, snooze, archive) goes into a separate
+  `<state-dir>/ngt/<host>/<user_db_id>/state.db` from P1. Every write stays
+  inside one file.
+- Directories: XDG on Linux and macOS, `%LOCALAPPDATA%` on Windows.
+
+| | Linux and macOS | Windows |
+|---|---|---|
+| cache | `${XDG_CACHE_HOME:-~/.cache}/ngt` | `%LOCALAPPDATA%\ngt\cache` |
+| state and logs | `${XDG_STATE_HOME:-~/.local/state}/ngt` | `%LOCALAPPDATA%\ngt\state` |
+| config | `${XDG_CONFIG_HOME:-~/.config}/ngt` | `%APPDATA%\ngt` |
+
+  Overrides: `NGT_CACHE_DIR`, `NGT_STATE_DIR`, `NGT_CONFIG_DIR`.
+- Permissions: directories 0700. The DB file is created 0600 before SQLite opens
+  it, so the WAL and SHM files inherit the mode. The mode is checked on every open.
+- No encryption at rest. Anyone who can read the file runs as the user and can
+  already run `gh auth token`. Disk encryption covers a lost laptop.
+
+## Accounts
+
+Research: `docs/research/engineering/12-multiple-accounts.md`.
+
+- A **context** is one account on one host (`login@host`, keyed by host and
+  numeric user ID). One context is active per session, as in k9s.
+- First run picks gh's active account for the host. No config needed.
+- `:ctx` lists every account known to `gh auth` with its last sync age and
+  cached review count (read from each cache file, no network). `:ctx <login@host>`
+  switches. Switching never changes gh's own active account; the token comes
+  from `gh auth token --user <login>`.
+- The account is pinned at session start. If gh's active account changes while
+  the TUI runs, show a notice ("gh now uses X. `:ctx X` to switch"). Never switch
+  silently.
+- The header always shows `login@host`. Optional colour per context in config.
+- CLI: `--account login@host` and `NGT_ACCOUNT`; default is gh's active account
+  for the target host. Every JSON result carries an `account` field.
+- MCP: the server binds to one account at launch and no tool can switch or read
+  across accounts.
+- Deferred to P1 or later, only if demand appears: a read-only `:ctx all` view of
+  the review queue, grouped by account.
+
+Design rules that keep the later step open:
+1. Stable IDs stay account-free. `proto` gets an `AccountId { host, user_db_id }`.
+2. Core APIs take an explicit context; no global "current account"; several
+   caches may be open at once.
+3. `meta` stores the login and a fingerprint of the token's scopes. A change
+   clears the cache, because the same account can see different data with a
+   different token (SAML SSO authorization).
+4. List sort keys compare across files (`updated_at_ms`), so a merged view is a
+   k-way merge.
+5. The ref resolver takes a context and errors with a hint when a host has
+   several accounts and none is given.
+
+## Connection
+
+- One dedicated thread owns the read-write connection. Callers send closures
+  over a channel and get replies on a oneshot. Writes use `BEGIN IMMEDIATE`.
+- Pragmas on open: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`,
+  `busy_timeout=5000`, `temp_store=MEMORY`, `optimize=0x10002`.
+- Migrations: `PRAGMA user_version` plus an ordered list of SQL steps in one
+  transaction (ADR 0011), then `PRAGMA foreign_key_check`.
+- `cache.db` may be dropped and rebuilt on an incompatible version, with the
+  `meta.cache_version` key as the check. `state.db` only migrates forward and
+  keys on the stable text ID, never on the cache's integer `pk`.
+
+## Tables
+
+```sql
+CREATE TABLE meta (
+  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, token_scopes_fingerprint, cache_version
+  value TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE repos (
+  repo_db_id    INTEGER PRIMARY KEY,  -- unique within one host; one host per file
+  node_id       TEXT NOT NULL UNIQUE,
+  full_name     TEXT NOT NULL,        -- mutable
+  is_private    INTEGER NOT NULL CHECK (is_private IN (0, 1)),
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE repo_names (             -- resolves old owner/repo refs (ADR 0006)
+  full_name     TEXT NOT NULL COLLATE NOCASE,
+  repo_db_id    INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  first_seen_ms INTEGER NOT NULL,
+  last_seen_ms  INTEGER NOT NULL,
+  PRIMARY KEY (full_name, repo_db_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE pull_requests (
+  pk               INTEGER PRIMARY KEY,   -- FTS rowid; local only, never exported
+  repo_db_id       INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  number           INTEGER NOT NULL,
+  node_id          TEXT NOT NULL UNIQUE,
+  title            TEXT NOT NULL,
+  body             TEXT NOT NULL DEFAULT '',
+  author_login     TEXT,                  -- NULL: deleted user
+  author_is_bot    INTEGER NOT NULL DEFAULT 0 CHECK (author_is_bot IN (0, 1)),
+  state            TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
+  is_draft         INTEGER NOT NULL CHECK (is_draft IN (0, 1)),
+  labels_json      TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(labels_json)),
+  review_decision  TEXT,                  -- NULL until the GraphQL batch
+  ci_state         TEXT,
+  head_sha         TEXT,
+  comments_count   INTEGER NOT NULL DEFAULT 0,
+  created_at_ms    INTEGER NOT NULL,
+  updated_at_ms    INTEGER NOT NULL,
+  host_updated_at  TEXT NOT NULL,         -- verbatim watermark (ADR 0004)
+  fetched_at_ms    INTEGER NOT NULL,
+  detail_fetched_at_ms INTEGER,
+  last_opened_ms   INTEGER,
+  UNIQUE (repo_db_id, number)
+) STRICT;
+CREATE INDEX pr_updated ON pull_requests (updated_at_ms);
+
+CREATE TABLE section_members (         -- which PRs a saved section currently shows
+  section_key   TEXT NOT NULL,         -- hash of the normalized query
+  pr_pk         INTEGER NOT NULL REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  first_seen_ms INTEGER NOT NULL,
+  last_seen_ms  INTEGER NOT NULL,
+  PRIMARY KEY (section_key, pr_pk)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX section_members_pr ON section_members (pr_pk);
+
+CREATE TABLE sync_state (              -- ADR 0007
+  scope              TEXT PRIMARY KEY, -- 'section:<key>', 'ci', 'review', 'pr:<ref>'
+  etag               TEXT,
+  host_watermark     TEXT,
+  cursor             TEXT,
+  last_synced_at_ms  INTEGER,
+  next_due_at_ms     INTEGER,
+  next_allowed_at_ms INTEGER,
+  lease_owner        TEXT,
+  lease_until_ms     INTEGER,
+  last_error         TEXT
+) STRICT, WITHOUT ROWID;
+
+CREATE VIRTUAL TABLE pr_fts USING fts5 (
+  title, body,
+  content = 'pull_requests', content_rowid = 'pk',
+  tokenize = "unicode61 remove_diacritics 2 tokenchars '-_'",
+  prefix = '2 3'
+);
+CREATE TRIGGER pr_ai AFTER INSERT ON pull_requests BEGIN
+  INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
+END;
+CREATE TRIGGER pr_ad AFTER DELETE ON pull_requests BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+END;
+CREATE TRIGGER pr_au AFTER UPDATE OF title, body ON pull_requests
+  WHEN old.title IS NOT new.title OR old.body IS NOT new.body BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+  INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
+END;
+```
+
+Comments and commit messages join the FTS index when their tables arrive (P0).
+
+## Rules
+
+1. Write rows only with `INSERT … ON CONFLICT DO UPDATE`. Never `INSERT OR REPLACE`:
+   external-content FTS does not support REPLACE.
+2. A PR leaves a section by losing its `section_members` row. The PR row stays.
+3. Prune a section's members only after a complete fetch (every page loaded,
+   `incomplete_results` false):
+   `DELETE FROM section_members WHERE section_key = ? AND last_seen_ms < :fetch_started_ms`.
+4. Retention, once a day: delete PRs that are in no section and were neither
+   fetched nor opened in the last 30 days. Then delete repos no PR references.
+5. A PR shown outside any section shows its fetch age and refreshes on open.
+6. The stable ID `pr:gh:<repo_db_id>:<number>` and the `ref` are built in `proto`
+   from these columns. `pk` never leaves the database.
+
+## Tests the implementation must have
+
+- Upsert of an unchanged title does not rewrite the FTS row; a changed title does.
+- A partial section fetch never removes members.
+- Retention keeps a PR that is in a section or was opened recently.
+- Two account directories never see each other's rows.
+- DB, WAL and SHM files are 0600 on Unix.
+- Every exported ID round-trips through the parser.

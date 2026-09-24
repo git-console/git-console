@@ -25,8 +25,23 @@ confidence-threshold = 0.9
 ignore = true
 
 [bans]
+# Becomes "deny" with a skip list once the full stack is in (see ADR 0011).
 multiple-versions = "warn"
 wildcards = "deny"
+deny = [
+    # ADR 0008: rustls with ring only.
+    { crate = "openssl", reason = "ADR 0008: rustls with ring" },
+    { crate = "openssl-sys", reason = "ADR 0008: rustls with ring" },
+    { crate = "native-tls", reason = "ADR 0008: rustls with ring" },
+    { crate = "aws-lc-rs", reason = "ADR 0008: ring, not aws-lc-rs" },
+    { crate = "aws-lc-sys", reason = "ADR 0008: ring, not aws-lc-rs" },
+    # ADR 0011: own small code instead.
+    { crate = "anyhow", reason = "ADR 0011: map errors to core::Error" },
+    { crate = "color-eyre", reason = "ADR 0011: JSON errors, no rich diagnostics" },
+    { crate = "human-panic", reason = "ADR 0011: own panic hook" },
+    { crate = "tracing-appender", reason = "ADR 0011: prints to stderr, pruning bugs; own writer" },
+    { crate = "rusqlite_migration", reason = "ADR 0011: user_version migrations, no rusqlite pin" },
+]
 
 [sources]
 unknown-registry = "deny"
