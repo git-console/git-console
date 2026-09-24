@@ -1,0 +1,240 @@
+//! The review-queue query (ADR 0013) and its mapping to cache records.
+//!
+//! Mapping is strict. A missing required field fails the whole fetch, so a
+//! half-understood answer never reaches the cache. An enum value we do not
+//! know (GitHub may add one) makes that PR's review and CI details unknown
+//! instead of guessing.
+
+use ngt_core::cache::{Label, PrDetails, PrRecord, RepoRecord};
+use ngt_core::{Error, Result};
+use ngt_proto::{CiState, Host, PrState, ReviewDecision};
+use serde::Deserialize;
+
+use crate::time::parse_ms;
+
+/// GitHub returns at most this many results for one search query.
+pub const RESULT_CAP: u64 = 1_000;
+pub const PAGE_SIZE: u64 = 100;
+
+pub const QUERY: &str = r#"query ($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $after) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on PullRequest {
+        id number title body isDraft state createdAt updatedAt
+        author { login __typename }
+        repository { databaseId id nameWithOwner isPrivate }
+        labels(first: 100) { nodes { name color } }
+        comments { totalCount }
+        reviewDecision
+        headRefOid
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+}"#;
+
+#[derive(Debug, Deserialize)]
+pub struct SearchData {
+    pub search: Search,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Search {
+    pub issue_count: u64,
+    pub page_info: PageInfo,
+    pub nodes: Vec<Option<Node>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageInfo {
+    pub has_next_page: bool,
+    pub end_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Node {
+    #[serde(rename = "__typename")]
+    typename: String,
+    id: Option<String>,
+    number: Option<u64>,
+    title: Option<String>,
+    body: Option<String>,
+    is_draft: Option<bool>,
+    state: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+    author: Option<Author>,
+    repository: Option<Repository>,
+    labels: Option<Nodes<GqlLabel>>,
+    comments: Option<Count>,
+    review_decision: Option<String>,
+    head_ref_oid: Option<String>,
+    commits: Option<Nodes<CommitNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Author {
+    login: String,
+    #[serde(rename = "__typename")]
+    typename: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Repository {
+    database_id: Option<u64>,
+    id: String,
+    name_with_owner: String,
+    is_private: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct Nodes<T> {
+    nodes: Vec<Option<T>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlLabel {
+    name: String,
+    color: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Count {
+    total_count: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitNode {
+    commit: Commit,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Commit {
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Rollup {
+    state: String,
+}
+
+/// Convert one search page. Nodes that are not pull requests are skipped.
+pub fn to_records(host: &Host, search: Search) -> Result<Vec<PrRecord>> {
+    search
+        .nodes
+        .into_iter()
+        .flatten()
+        .filter(|n| n.typename == "PullRequest")
+        .map(|n| to_record(host, n))
+        .collect()
+}
+
+fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
+    let bad = |what: &str| Error::Host {
+        host: host.to_string(),
+        message: format!("search answer is missing or has an invalid {what}"),
+    };
+    let repo = n.repository.ok_or_else(|| bad("repository"))?;
+    let number = n
+        .number
+        .filter(|v| *v > 0)
+        .ok_or_else(|| bad("PR number"))?;
+    let state = match n.state.as_deref() {
+        Some("OPEN") => PrState::Open,
+        Some("CLOSED") => PrState::Closed,
+        Some("MERGED") => PrState::Merged,
+        _ => return Err(bad("PR state")),
+    };
+    let updated_raw = n.updated_at.ok_or_else(|| bad("update time"))?;
+    let updated_at_ms = parse_ms(&updated_raw).ok_or_else(|| bad("update time"))?;
+    let created_at_ms = n
+        .created_at
+        .as_deref()
+        .and_then(parse_ms)
+        .ok_or_else(|| bad("creation time"))?;
+
+    Ok(PrRecord {
+        repo: RepoRecord {
+            db_id: repo
+                .database_id
+                .filter(|v| *v > 0)
+                .ok_or_else(|| bad("repository ID"))?,
+            node_id: repo.id,
+            full_name: repo.name_with_owner,
+            is_private: repo.is_private,
+        },
+        number,
+        node_id: n.id.filter(|v| !v.is_empty()).ok_or_else(|| bad("PR ID"))?,
+        title: n.title.ok_or_else(|| bad("title"))?,
+        body: n.body.unwrap_or_default(),
+        author_is_bot: n.author.as_ref().is_some_and(|a| a.typename == "Bot"),
+        author_login: n.author.map(|a| a.login),
+        state,
+        is_draft: n.is_draft.ok_or_else(|| bad("draft flag"))?,
+        labels: n
+            .labels
+            .map(|l| {
+                l.nodes
+                    .into_iter()
+                    .flatten()
+                    .map(|l| Label {
+                        name: l.name,
+                        color: l.color,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        comments_count: n.comments.map_or(0, |c| c.total_count),
+        created_at_ms,
+        updated_at_ms,
+        host_updated_at: updated_raw,
+        details: details(n.review_decision.as_deref(), n.commits, n.head_ref_oid),
+    })
+}
+
+/// Review and CI from the same answer. `None` (unknown) if a value is new to us.
+fn details(
+    review: Option<&str>,
+    commits: Option<Nodes<CommitNode>>,
+    head_sha: Option<String>,
+) -> Option<PrDetails> {
+    let review_decision = match review {
+        None => None,
+        Some("APPROVED") => Some(ReviewDecision::Approved),
+        Some("CHANGES_REQUESTED") => Some(ReviewDecision::ChangesRequested),
+        Some("REVIEW_REQUIRED") => Some(ReviewDecision::ReviewRequired),
+        Some(other) => {
+            tracing::warn!("unknown reviewDecision `{other}`; details stay unknown");
+            return None;
+        }
+    };
+    let rollup = commits
+        .and_then(|c| c.nodes.into_iter().flatten().next())
+        .and_then(|c| c.commit.status_check_rollup);
+    let ci_state = match rollup.as_ref().map(|r| r.state.as_str()) {
+        None => None,
+        Some("SUCCESS") => Some(CiState::Success),
+        Some("FAILURE") => Some(CiState::Failure),
+        Some("PENDING") => Some(CiState::Pending),
+        Some("ERROR") => Some(CiState::Error),
+        Some("EXPECTED") => Some(CiState::Expected),
+        Some(other) => {
+            tracing::warn!("unknown statusCheckRollup state `{other}`; details stay unknown");
+            return None;
+        }
+    };
+    Some(PrDetails {
+        review_decision,
+        ci_state,
+        head_sha,
+    })
+}

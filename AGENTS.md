@@ -126,7 +126,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - `libsqlite3-sys` is built with `opt-level = 3` in dev and test
   (`[profile.dev.package.libsqlite3-sys]`), so local timings match release.
 - REST Search items carry no repository ID, only `repository_url`. PR rows need
-  the repo's numeric ID from GraphQL (see NEX-14).
+  the repo's numeric ID from GraphQL. The review queue therefore uses one
+  GraphQL `search` (ADR 0013): 2 points per 100 PRs, `graphql` bucket.
+- GraphQL rate limits arrive as HTTP 200 with `errors`; the wait time is in
+  the `x-ratelimit-reset` header. Cursor pages are not one snapshot.
+- The test server always sends Content-Length; real GitHub answers are gzip,
+  so the chunk-counting body cap is the check that matters in production.
 - `.claude/` holds agent worktrees and local settings and is git-ignored.
   Check `git status` before committing; never commit a nested repository.
 - A test that passes on the first run proves nothing. Break the code on

@@ -13,3 +13,6 @@ tool copies the matching section into the GitHub release notes.
   unknown-key warnings; daily log files; crash handling that points to the log.
 - Local cache per account (SQLite): stable PR IDs, section membership, review
   and CI details with their age, full-text index, 30-day retention.
+- GitHub client: token from GH_TOKEN or the gh CLI, one GraphQL search per
+  section page with review and CI state, strict mapping, rate-limit waits,
+  retries on server errors, never follows redirects.

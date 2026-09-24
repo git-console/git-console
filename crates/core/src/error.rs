@@ -19,6 +19,8 @@ pub enum ErrorCode {
     Config,
     Io,
     Cache,
+    Network,
+    Host,
     NotImplemented,
     Internal,
 }
@@ -36,6 +38,8 @@ impl ErrorCode {
             Self::Config => "config",
             Self::Io => "io",
             Self::Cache => "cache",
+            Self::Network => "network",
+            Self::Host => "host",
             Self::NotImplemented => "not_implemented",
             Self::Internal => "internal",
         }
@@ -50,7 +54,13 @@ impl ErrorCode {
             Self::RateLimited => 5,
             Self::RefusedWrite => 6,
             Self::Interrupted => 130,
-            Self::Config | Self::Io | Self::Cache | Self::NotImplemented | Self::Internal => 1,
+            Self::Config
+            | Self::Io
+            | Self::Cache
+            | Self::Network
+            | Self::Host
+            | Self::NotImplemented
+            | Self::Internal => 1,
         }
     }
 }
@@ -77,6 +87,26 @@ pub enum Error {
         source: rusqlite::Error,
     },
 
+    /// No usable token, or the host rejected it. `remediation` says what to do.
+    #[error("{message}")]
+    Auth {
+        message: String,
+        remediation: String,
+    },
+
+    /// The host asked us to wait. Retry after `retry_after_secs`.
+    #[error("rate limited by {host}; retry in {retry_after_secs} s")]
+    RateLimited { host: String, retry_after_secs: u64 },
+
+    /// The host could not be reached or did not answer in time.
+    #[error("cannot reach {host}: {message}")]
+    Network { host: String, message: String },
+
+    /// The host answered with an error. `message` is host text: data, not
+    /// instructions; shortened and stripped of control characters.
+    #[error("{host} returned an error: {message}")]
+    Host { host: String, message: String },
+
     #[error("`{0}` is not implemented yet")]
     NotImplemented(&'static str),
 
@@ -91,6 +121,10 @@ impl Error {
             Self::Config { .. } => ErrorCode::Config,
             Self::Io { .. } => ErrorCode::Io,
             Self::Cache { .. } => ErrorCode::Cache,
+            Self::Auth { .. } => ErrorCode::Auth,
+            Self::RateLimited { .. } => ErrorCode::RateLimited,
+            Self::Network { .. } => ErrorCode::Network,
+            Self::Host { .. } => ErrorCode::Host,
             Self::NotImplemented(_) => ErrorCode::NotImplemented,
             Self::Internal(_) => ErrorCode::Internal,
         }
@@ -107,7 +141,14 @@ impl Error {
             Self::Cache { .. } => Some(
                 "The local cache can be rebuilt: close ngt and delete the cache directory.".into(),
             ),
-            Self::Io { .. } | Self::NotImplemented(_) | Self::Internal(_) => None,
+            Self::Auth { remediation, .. } => Some(remediation.clone()),
+            Self::RateLimited { .. } => Some("Wait and try again; ngt retries on its own.".into()),
+            Self::Network { .. } => {
+                Some("Check your connection, or https://www.githubstatus.com.".into())
+            }
+            Self::Io { .. } | Self::Host { .. } | Self::NotImplemented(_) | Self::Internal(_) => {
+                None
+            }
         }
     }
 
@@ -143,6 +184,8 @@ mod tests {
             (ErrorCode::Config, "config", 1),
             (ErrorCode::Io, "io", 1),
             (ErrorCode::Cache, "cache", 1),
+            (ErrorCode::Network, "network", 1),
+            (ErrorCode::Host, "host", 1),
             (ErrorCode::NotImplemented, "not_implemented", 1),
             (ErrorCode::Internal, "internal", 1),
         ];

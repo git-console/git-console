@@ -1,7 +1,7 @@
 # 0003. Conditional polling with ETags, not webhooks
 
 Date: 2026-09-20
-Status: Accepted, partly superseded by 0007 (Search has no ETag; CI does not change updated_at)
+Status: Accepted, partly superseded by 0007 and 0013 (review queue now uses GraphQL search)
 
 ## Context
 The cache must stay fresh. GitHub allows 5,000 authenticated REST requests per

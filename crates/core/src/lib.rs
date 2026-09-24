@@ -9,5 +9,6 @@ pub mod config;
 pub mod error;
 pub mod grammar;
 pub mod paths;
+pub mod provider;
 
 pub use error::{Error, ErrorCode, Result};

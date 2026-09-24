@@ -1,7 +1,7 @@
 # 0008. Own GitHub client on reqwest, with ring
 
 Date: 2026-09-24
-Status: Accepted
+Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint.
 
 ## Context
 The sync design depends on raw response headers: ETags, rate-limit headers,

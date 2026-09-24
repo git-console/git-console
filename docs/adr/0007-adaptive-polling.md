@@ -1,7 +1,7 @@
 # 0007. Adaptive polling per data kind
 
 Date: 2026-09-24
-Status: Accepted. Supersedes parts of 0003.
+Status: Accepted. Supersedes parts of 0003. Review-queue source changed by 0013 (GraphQL search).
 
 ## Context
 ADR 0003 assumed that ETag polling makes "did anything change" checks free,

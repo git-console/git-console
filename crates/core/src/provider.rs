@@ -1,0 +1,38 @@
+//! The seam between core and a code host (ADR 0008). Only providers talk to a
+//! host. GitHub is built in (`ngt-github`); other hosts come later through a
+//! stdio protocol that implements the same trait.
+
+use std::future::Future;
+
+use ngt_proto::AccountId;
+
+use crate::Result;
+use crate::cache::PrRecord;
+
+/// The account a token belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Viewer {
+    pub account: AccountId,
+    pub login: String,
+    /// Token scopes, sorted and comma-joined, for the cache owner check.
+    pub scopes: String,
+}
+
+/// One section query, all pages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchResult {
+    pub prs: Vec<PrRecord>,
+    /// True only if every match was fetched. Only a complete result may
+    /// remove PRs from a section (spec rule 6).
+    pub complete: bool,
+    /// Matches the host reported, which can exceed `prs.len()`.
+    pub total: u64,
+}
+
+pub trait Provider {
+    /// Who the token belongs to.
+    fn viewer(&self) -> impl Future<Output = Result<Viewer>> + Send;
+
+    /// All pull requests that match a host search query.
+    fn search_prs(&self, query: &str) -> impl Future<Output = Result<SearchResult>> + Send;
+}

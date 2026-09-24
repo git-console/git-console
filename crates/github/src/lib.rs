@@ -1,0 +1,122 @@
+//! GitHub provider (ADRs 0008, 0013): our own small GraphQL client.
+
+pub mod auth;
+pub mod client;
+pub mod search;
+mod time;
+
+use ngt_core::provider::{Provider, SearchResult, Viewer};
+use ngt_core::{Error, Result};
+use ngt_proto::AccountId;
+use serde::Deserialize;
+
+pub use client::{Client, Pacing};
+
+pub struct GitHub {
+    client: Client,
+}
+
+impl GitHub {
+    pub fn new(client: Client) -> Self {
+        Self { client }
+    }
+}
+
+const VIEWER: &str = "query { viewer { login databaseId } }";
+
+#[derive(Deserialize)]
+struct ViewerData {
+    viewer: ViewerNode,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ViewerNode {
+    login: String,
+    database_id: Option<u64>,
+}
+
+impl Provider for GitHub {
+    async fn viewer(&self) -> Result<Viewer> {
+        let answer = self
+            .client
+            .graphql::<ViewerData>(VIEWER, serde_json::json!({}))
+            .await?;
+        let v = answer.data.viewer;
+        let user_db_id = v
+            .database_id
+            .filter(|id| *id > 0)
+            .ok_or_else(|| Error::Host {
+                host: self.client.host().to_string(),
+                message: "viewer has no database ID".into(),
+            })?;
+        Ok(Viewer {
+            account: AccountId {
+                host: self.client.host().clone(),
+                user_db_id,
+            },
+            login: v.login,
+            scopes: answer.scopes,
+        })
+    }
+
+    async fn search_prs(&self, query: &str) -> Result<SearchResult> {
+        let host = self.client.host().clone();
+        let mut prs = Vec::new();
+        let mut after: Option<String> = None;
+        let mut total = 0;
+        let mut pages_complete = false;
+        // Cursor pages are not one snapshot: a PR can move across a page
+        // boundary while we read. If the total changes or a PR repeats, the
+        // result is marked incomplete, so it cannot prune the section.
+        let mut stable = true;
+        let mut seen = std::collections::HashSet::new();
+        let max_pages = search::RESULT_CAP / search::PAGE_SIZE;
+        for _ in 0..max_pages {
+            let answer = self
+                .client
+                .graphql::<search::SearchData>(
+                    search::QUERY,
+                    serde_json::json!({ "q": query, "after": after }),
+                )
+                .await?;
+            let page = answer.data.search;
+            if after.is_some() && page.issue_count != total {
+                stable = false;
+            }
+            total = page.issue_count;
+            let next = page
+                .page_info
+                .has_next_page
+                .then(|| page.page_info.end_cursor.clone());
+            for pr in search::to_records(&host, page)? {
+                if seen.insert(pr.node_id.clone()) {
+                    prs.push(pr);
+                } else {
+                    stable = false;
+                }
+            }
+            match next {
+                None => {
+                    pages_complete = true;
+                    break;
+                }
+                Some(None) => {
+                    return Err(Error::Host {
+                        host: host.to_string(),
+                        message: "search says there is a next page but gives no cursor".into(),
+                    });
+                }
+                Some(cursor) => after = cursor,
+            }
+        }
+        // Complete only if we read every page and GitHub's cap did not cut
+        // the result. Only a complete result may prune a section.
+        let complete = pages_complete && stable && total <= search::RESULT_CAP;
+        Ok(SearchResult {
+            prs,
+            complete,
+            total,
+        })
+    }
+}

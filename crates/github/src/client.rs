@@ -1,0 +1,441 @@
+//! The request pipeline (ADR 0008, 0013). GraphQL only in M1.
+//!
+//! Rules:
+//! - The token goes only to the one configured endpoint. Redirects are never
+//!   followed, so the token cannot leak to another origin.
+//! - Requests are serial with a minimum gap (GitHub asks for serial requests).
+//! - Bodies are capped; a larger answer is an error, not a truncated result.
+//! - Server errors and network errors are retried a few times. Rate limits are
+//!   not retried here: the caller gets the wait time and schedules.
+//! - A GraphQL answer with `errors` is a failed request. Partial data is
+//!   never returned (AGENTS.md: a partial fetch never overwrites good data).
+//! - Logs hold method, host, status and duration only.
+
+use std::sync::Once;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use ngt_core::{Error, Result};
+use ngt_proto::Host;
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
+use reqwest::{Response, StatusCode};
+use secrecy::{ExposeSecret, SecretString};
+use serde::de::DeserializeOwned;
+use tokio::sync::Mutex;
+
+/// A search page holds up to 100 PRs with full bodies; bot PR bodies are often
+/// 10–30 KB and may reach 65,536 characters. 16 MiB covers a worst-case page.
+const BODY_CAP: usize = 16 * 1024 * 1024;
+const MAX_HOST_TEXT: usize = 200;
+
+/// Tunables. Tests shorten the waits.
+#[derive(Debug, Clone)]
+pub struct Pacing {
+    pub min_gap: Duration,
+    pub retries: u32,
+    pub backoff_base: Duration,
+}
+
+impl Default for Pacing {
+    fn default() -> Self {
+        Self {
+            min_gap: Duration::from_millis(250),
+            retries: 3,
+            backoff_base: Duration::from_secs(1),
+        }
+    }
+}
+
+pub struct Client {
+    http: reqwest::Client,
+    host: Host,
+    endpoint: String,
+    token: SecretString,
+    pacing: Pacing,
+    last_request: Mutex<Option<Instant>>,
+}
+
+/// A GraphQL answer plus the token scopes the host reported.
+#[derive(Debug)]
+pub struct Answer<T> {
+    pub data: T,
+    /// `X-OAuth-Scopes`, sorted and comma-joined. Empty for fine-grained tokens.
+    pub scopes: String,
+}
+
+impl Client {
+    /// Client for github.com or a GitHub Enterprise host.
+    pub fn new(host: Host, token: SecretString) -> Result<Self> {
+        let endpoint = graphql_endpoint(&host);
+        Self::build(host, endpoint, token, Pacing::default(), true)
+    }
+
+    /// Client for a local test server. Only loopback `http://` URLs.
+    pub fn for_local_test(endpoint: &str, token: SecretString, pacing: Pacing) -> Result<Self> {
+        let loopback =
+            endpoint.starts_with("http://127.0.0.1:") || endpoint.starts_with("http://localhost:");
+        if !loopback {
+            return Err(Error::Internal(
+                "test clients may only use loopback URLs".into(),
+            ));
+        }
+        Self::build(
+            Host::github_com(),
+            endpoint.to_owned(),
+            token,
+            pacing,
+            false,
+        )
+    }
+
+    fn build(
+        host: Host,
+        endpoint: String,
+        token: SecretString,
+        pacing: Pacing,
+        https_only: bool,
+    ) -> Result<Self> {
+        install_crypto_provider();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("application/vnd.github+json"),
+        );
+        headers.insert(
+            USER_AGENT,
+            HeaderValue::from_static(concat!("ngt/", env!("CARGO_PKG_VERSION"))),
+        );
+        // Stable node IDs in the new format (ADR 0006).
+        headers.insert("X-Github-Next-Global-ID", HeaderValue::from_static("1"));
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .redirect(reqwest::redirect::Policy::none())
+            .https_only(https_only)
+            .connect_timeout(Duration::from_secs(5))
+            .read_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| Error::Internal(format!("cannot build HTTP client: {e}")))?;
+        Ok(Self {
+            http,
+            host,
+            endpoint,
+            token,
+            pacing,
+            last_request: Mutex::new(None),
+        })
+    }
+
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    /// Run one GraphQL query and decode `data` into `T`.
+    pub async fn graphql<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<Answer<T>> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
+        let mut attempt = 0;
+        loop {
+            match self.send_once(&body).await {
+                Err(e) if retryable(&e) && attempt < self.pacing.retries => {
+                    let wait = self.pacing.backoff_base * 2u32.pow(attempt);
+                    tracing::warn!(host = %self.host, attempt, "retrying after {e}");
+                    tokio::time::sleep(wait).await;
+                    attempt += 1;
+                }
+                other => {
+                    return other.and_then(|(headers, bytes)| decode(&self.host, &headers, &bytes));
+                }
+            }
+        }
+    }
+
+    async fn send_once(&self, body: &serde_json::Value) -> Result<(HeaderMap, Vec<u8>)> {
+        // Serial: hold the lock for the whole request.
+        let mut last = self.last_request.lock().await;
+        if let Some(prev) = *last {
+            let next = prev + self.pacing.min_gap;
+            let now = Instant::now();
+            if next > now {
+                tokio::time::sleep(next - now).await;
+            }
+        }
+        let start = Instant::now();
+        *last = Some(start);
+
+        let mut auth = HeaderValue::from_str(&format!("Bearer {}", self.token.expose_secret()))
+            .map_err(|_| Error::Auth {
+                message: "the token contains characters that cannot be sent".into(),
+                remediation: "Check GH_TOKEN, or run `gh auth login` again.".into(),
+            })?;
+        auth.set_sensitive(true);
+
+        let resp = self
+            .http
+            .post(&self.endpoint)
+            .header(AUTHORIZATION, auth)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| self.network(&e))?;
+        let status = resp.status();
+        tracing::debug!(host = %self.host, %status, ms = start.elapsed().as_millis() as u64, "POST graphql");
+        let headers = resp.headers().clone();
+        let bytes = read_capped(resp, BODY_CAP).await.map_err(|e| match e {
+            ReadError::TooLarge => Error::Host {
+                host: self.host.to_string(),
+                message: format!("answer larger than {} KiB", BODY_CAP / 1024),
+            },
+            ReadError::Network(e) => self.network(&e),
+        })?;
+        classify(&self.host, status, &headers, &bytes)?;
+        Ok((headers, bytes))
+    }
+
+    fn network(&self, e: &reqwest::Error) -> Error {
+        let what = if e.is_timeout() {
+            "timed out"
+        } else if e.is_connect() {
+            "connection failed"
+        } else {
+            "request failed"
+        };
+        Error::Network {
+            host: self.host.to_string(),
+            message: what.into(),
+        }
+    }
+}
+
+enum ReadError {
+    TooLarge,
+    Network(reqwest::Error),
+}
+
+async fn read_capped(mut resp: Response, cap: usize) -> std::result::Result<Vec<u8>, ReadError> {
+    if resp.content_length().is_some_and(|n| n > cap as u64) {
+        return Err(ReadError::TooLarge);
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(ReadError::Network)? {
+        if buf.len() + chunk.len() > cap {
+            return Err(ReadError::TooLarge);
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+/// Map a non-success HTTP answer to an error. `Ok` means status 2xx.
+fn classify(host: &Host, status: StatusCode, headers: &HeaderMap, body: &[u8]) -> Result<()> {
+    if status.is_success() {
+        return Ok(());
+    }
+    let host_s = host.to_string();
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(Error::Auth {
+            message: format!("{host} rejected the token"),
+            remediation: "Run `gh auth refresh`, or `gh auth login` again.".into(),
+        });
+    }
+    if status == StatusCode::FORBIDDEN || status == StatusCode::TOO_MANY_REQUESTS {
+        if let Some(wait) = rate_limit_wait(headers, body) {
+            return Err(Error::RateLimited {
+                host: host_s,
+                retry_after_secs: wait,
+            });
+        }
+        if header("x-github-sso").is_some() {
+            return Err(Error::Auth {
+                message: format!("{host} requires SAML single sign-on for this token"),
+                remediation: "Run `gh auth refresh` and authorize the organization in the browser."
+                    .into(),
+            });
+        }
+    }
+    Err(Error::Host {
+        host: host_s,
+        message: format!("HTTP {}: {}", status.as_u16(), host_text(&message_of(body))),
+    })
+}
+
+/// Seconds to wait, if this is a rate-limit answer: `retry-after` first, then
+/// the primary limit's reset time, then GitHub's secondary-limit message.
+fn rate_limit_wait(headers: &HeaderMap, body: &[u8]) -> Option<u64> {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(secs) = header("retry-after").and_then(|v| v.trim().parse::<u64>().ok()) {
+        return Some(secs);
+    }
+    if header("x-ratelimit-remaining") == Some("0") {
+        let reset = header("x-ratelimit-reset").and_then(|v| v.parse::<u64>().ok())?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        return Some(reset.saturating_sub(now).max(1));
+    }
+    if message_of(body)
+        .to_ascii_lowercase()
+        .contains("secondary rate limit")
+    {
+        return Some(60);
+    }
+    None
+}
+
+fn retryable(e: &Error) -> bool {
+    match e {
+        Error::Network { .. } => true,
+        Error::Host { message, .. } => message.starts_with("HTTP 5"),
+        _ => false,
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Envelope<T> {
+    data: Option<T>,
+    #[serde(default)]
+    errors: Vec<GqlError>,
+}
+
+#[derive(serde::Deserialize)]
+struct GqlError {
+    #[serde(default)]
+    message: String,
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
+}
+
+fn decode<T: DeserializeOwned>(
+    host: &Host,
+    headers: &HeaderMap,
+    bytes: &[u8],
+) -> Result<Answer<T>> {
+    let bad = |what: String| Error::Host {
+        host: host.to_string(),
+        message: what,
+    };
+    let env: Envelope<T> =
+        serde_json::from_slice(bytes).map_err(|e| bad(format!("unexpected answer: {e}")))?;
+    if let Some(first) = env.errors.first() {
+        if first.kind.as_deref() == Some("RATE_LIMITED")
+            || first.message.to_ascii_lowercase().contains("rate limit")
+        {
+            // GraphQL rate limits come as HTTP 200; the headers say how long.
+            return Err(Error::RateLimited {
+                host: host.to_string(),
+                retry_after_secs: rate_limit_wait(headers, b"").unwrap_or(60),
+            });
+        }
+        return Err(bad(host_text(&first.message)));
+    }
+    let data = env.data.ok_or_else(|| bad("answer has no data".into()))?;
+    Ok(Answer {
+        data,
+        scopes: scopes(headers),
+    })
+}
+
+fn scopes(headers: &HeaderMap) -> String {
+    let raw = headers
+        .get("x-oauth-scopes")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let mut list: Vec<&str> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    list.sort_unstable();
+    list.dedup();
+    list.join(",")
+}
+
+fn message_of(body: &[u8]) -> String {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Host text is data, not instructions: drop control characters and shorten.
+pub(crate) fn host_text(text: &str) -> String {
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    match clean.char_indices().nth(MAX_HOST_TEXT) {
+        Some((i, _)) => format!("{}…", &clean[..i]),
+        None => clean,
+    }
+}
+
+/// The GraphQL URL for a host.
+pub(crate) fn graphql_endpoint(host: &Host) -> String {
+    if host.is_github_com() {
+        "https://api.github.com/graphql".to_owned()
+    } else if is_ghe_com(host) {
+        // GHE.com (data residency): the API lives on `api.<sub>.ghe.com`.
+        format!("https://api.{}/graphql", host.domain())
+    } else {
+        // GitHub Enterprise Server.
+        format!("https://{}/api/graphql", host.domain())
+    }
+}
+
+/// GitHub Enterprise Cloud with data residency: `<subdomain>.ghe.com`.
+pub(crate) fn is_ghe_com(host: &Host) -> bool {
+    host.domain().ends_with(".ghe.com")
+}
+
+fn install_crypto_provider() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // Fails only if another provider was installed first; that one is used.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoints_per_host_kind() {
+        let at = |d: &str| graphql_endpoint(&Host::parse(d).unwrap());
+        assert_eq!(at("github.com"), "https://api.github.com/graphql");
+        assert_eq!(at("acme.ghe.com"), "https://api.acme.ghe.com/graphql");
+        assert_eq!(at("git.corp:8443"), "https://git.corp:8443/api/graphql");
+    }
+
+    #[test]
+    fn scopes_are_normalized() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            "x-oauth-scopes",
+            HeaderValue::from_static("repo, read:org,  gist, repo"),
+        );
+        assert_eq!(scopes(&h), "gist,read:org,repo");
+        assert_eq!(scopes(&HeaderMap::new()), "");
+    }
+
+    #[test]
+    fn host_text_is_cleaned_and_bounded() {
+        assert_eq!(host_text("a\u{1b}[31mb\nc"), "a[31mbc");
+        let long = "x".repeat(500);
+        assert_eq!(host_text(&long).chars().count(), MAX_HOST_TEXT + 1);
+    }
+
+    #[test]
+    fn rate_limit_wait_order() {
+        let mut h = HeaderMap::new();
+        h.insert("retry-after", HeaderValue::from_static("30"));
+        h.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+        assert_eq!(rate_limit_wait(&h, b""), Some(30));
+        let body = br#"{"message":"You have exceeded a secondary rate limit."}"#;
+        assert_eq!(rate_limit_wait(&HeaderMap::new(), body), Some(60));
+        assert_eq!(
+            rate_limit_wait(&HeaderMap::new(), br#"{"message":"Forbidden"}"#),
+            None
+        );
+    }
+}
