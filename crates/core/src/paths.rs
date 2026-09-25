@@ -98,6 +98,26 @@ pub fn ensure_private_dir(dir: &Path) -> Result<()> {
         .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))
 }
 
+/// Replace `target` with `text`: written to `<target>.tmp` (0600 on Unix)
+/// and renamed, so a crash never leaves half a file.
+pub fn write_private(target: &Path, text: &str) -> Result<()> {
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.as_bytes());
+    opts.open(&tmp)
+        .and_then(|mut f| write(&mut f))
+        .and_then(|()| std::fs::rename(&tmp, target))
+        .map_err(|e| Error::io(format!("cannot write {}", target.display()), e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

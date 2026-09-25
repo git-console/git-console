@@ -222,6 +222,33 @@ fn list_section(
     Ok(out)
 }
 
+/// The stable ID of a cached PR by `owner/repo` (as last seen, any case)
+/// and number. A name is only a way in: rows stay keyed by ID. If two repos
+/// carried the name, the one fetched last wins.
+pub(super) fn find_pr(
+    conn: &Connection,
+    host: &Host,
+    full_name: &str,
+    number: u64,
+) -> Result<Option<PrId>> {
+    let repo: Option<i64> = conn
+        .query_row(
+            "SELECT p.repo_db_id FROM pull_requests p
+             JOIN repos r ON r.repo_db_id = p.repo_db_id
+             WHERE r.full_name = ?1 COLLATE NOCASE AND p.number = ?2
+             ORDER BY r.fetched_at_ms DESC LIMIT 1",
+            params![full_name, to_i64(number, "PR number")?],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("find pull request", e))?;
+    Ok(repo.map(|repo| PrId {
+        host: host.clone(),
+        repo_db_id: repo as u64,
+        number,
+    }))
+}
+
 pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {
     if &id.host != host {
         return Ok(None);

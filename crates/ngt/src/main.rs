@@ -95,6 +95,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
                 // https://no-color.org: set and not empty means no colour.
                 std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
                 loaded.sections.clone(),
+                loaded.config.aliases.clone(),
                 session::start(dirs.clone(), account, loaded.sections.clone()),
             ));
             // A dropped runtime waits for its blocking tasks. A hung `gh`

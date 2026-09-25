@@ -69,6 +69,24 @@ impl Provider for GitHub {
         detail::to_record(self.client.host(), answer.data)
     }
 
+    async fn pr_by_number(
+        &self,
+        full_name: &str,
+        number: u64,
+    ) -> Result<ngt_core::cache::PrDetailRecord> {
+        let (owner, name) = full_name
+            .split_once('/')
+            .ok_or_else(|| Error::Usage(format!("`{full_name}` is not owner/repo")))?;
+        let answer = self
+            .client
+            .graphql::<detail::ByNumberData>(
+                detail::BY_NUMBER,
+                serde_json::json!({ "owner": owner, "name": name, "number": number }),
+            )
+            .await?;
+        detail::to_record(self.client.host(), answer.data.into())
+    }
+
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {
         let host = self.client.host().clone();
         let mut prs = Vec::new();

@@ -7,6 +7,7 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Fixed
+- Two sections with the same title are a config error.
 - Repeated rate limits now wait longer each time; unexplained host errors wait
   at least a minute; a bare 429 counts as a rate limit.
 - A section query for issues is a config error instead of an empty section.
@@ -22,6 +23,13 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- `:` opens the command bar: the CLI's grammar in the TUI. `:pr show
+  owner/repo#123` (or a PR URL) opens any PR, fetching it if it is not
+  cached; `:pr list --section <title>` switches sections; `:sync` syncs.
+  Completion from the grammar (ghost text, Tab accepts, Ctrl-N/P choose),
+  history per account on ↑/↓ with prefix match, `[aliases]` in the config,
+  errors inline with the text kept. `ngt sync` and `ngt pr list --section`
+  exist in the CLI grammar, not implemented yet.
 - `?` shows every key that works now, grouped by view and global; typing
   filters it and Enter runs the chosen action. The header always shows
   `? help` and `q quit`; other hints give way on narrow terminals.

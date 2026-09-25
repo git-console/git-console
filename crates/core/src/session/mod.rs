@@ -14,6 +14,7 @@
 //! is stored there too, so a restart waits as well.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +22,9 @@ use std::time::Duration;
 use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
-use crate::cache::{Cache, PrView, ScheduleState, SectionFetch, SectionView};
+use crate::cache::{Cache, PrSummary, PrView, ScheduleState, SectionFetch, SectionView};
+use crate::grammar::PrTarget;
+use crate::history;
 use crate::provider::Provider;
 use crate::{Error, ErrorCode, Result};
 
@@ -151,6 +154,20 @@ pub enum Update {
         code: &'static str,
         message: String,
     },
+    /// The account's command-bar history, newest first. Sent with each
+    /// account the session shows.
+    History(Vec<String>),
+    /// The PR a `Find` asked for, now in the cache.
+    Found {
+        target: PrTarget,
+        pr: Box<PrSummary>,
+    },
+    /// A `Find` failed: not found, not visible, or the host failed.
+    FindFailed {
+        target: PrTarget,
+        code: &'static str,
+        message: String,
+    },
     /// The session cannot reach the account: no token, the host refused it,
     /// or the network is down. Cached data, if any, stays on screen with its
     /// age.
@@ -187,6 +204,12 @@ pub enum Command {
     /// The user pressed a key. The front-end sends this at most every few
     /// seconds; it only keeps the idle timer honest.
     Active,
+    /// Find a PR: in the cache, else on the host (which stores it in the
+    /// cache). Answered with `Found` or `FindFailed`. A newer `Find`
+    /// replaces one still running.
+    Find(PrTarget),
+    /// Add a command-bar line to this account's history.
+    Remember(String),
 }
 
 /// A provider with its account's cache, ready to sync.
@@ -268,6 +291,8 @@ enum Done<P> {
     Synced(std::result::Result<(), Failure>),
     /// The PR, the cache it was written to, and the result.
     Detail(PrId, std::path::PathBuf, Result<()>),
+    /// A `Find` that went to the host, the cache it wrote to, and the PR.
+    Found(PrTarget, std::path::PathBuf, Result<PrSummary>),
 }
 
 /// A PR detail older than this is fetched again when opened.
@@ -302,6 +327,8 @@ struct Session<P> {
     open_pr: Option<(PrId, String)>,
     /// When its detail is due again.
     detail_next_ms: Option<i64>,
+    /// Where history files live; `None` keeps no history (tests).
+    state_dir: Option<PathBuf>,
 }
 
 impl<P: Provider + Send + Sync> Session<P> {
@@ -478,6 +505,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             previous,
         })
         .await
+            && self.send_history().await
             && self.show_section().await
     }
 
@@ -514,6 +542,137 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(None) => self.send(Update::PrMissing(id)).await,
             Err(e) => self.send(Update::blocked(&e)).await,
         }
+    }
+
+    /// The history file of the account on screen.
+    fn history_file(&self) -> Option<PathBuf> {
+        let (cache, _) = self.shown.as_ref()?;
+        Some(history::file(self.state_dir.as_ref()?, cache.account()))
+    }
+
+    /// Send the history of the account on screen.
+    async fn send_history(&self) -> bool {
+        let Some(path) = self.history_file() else {
+            return true;
+        };
+        let lines = tokio::task::spawn_blocking(move || history::load(&path))
+            .await
+            .unwrap_or_default();
+        self.send(Update::History(lines)).await
+    }
+
+    /// Save one line. Awaited, so two saves never read the file at the
+    /// same time and lose a line.
+    async fn remember(&self, line: String) {
+        if let Some(path) = self.history_file() {
+            let saved = tokio::task::spawn_blocking(move || history::add(&path, &line)).await;
+            if let Ok(Err(e)) = saved {
+                tracing::warn!("cannot save the command history: {e}");
+            }
+        }
+    }
+
+    /// Find a PR in the cache; if it is not there, start fetching it from
+    /// the host. Returns the fetch to run, if any.
+    async fn find<'a>(&mut self, target: PrTarget) -> (bool, Option<Pending<'a, P>>)
+    where
+        P: 'a,
+    {
+        let failed = |code: ErrorCode, message: String| Update::FindFailed {
+            target: target.clone(),
+            code: code.as_str(),
+            message,
+        };
+        let Some((cache, _)) = self.shown.clone() else {
+            let u = failed(
+                ErrorCode::Usage,
+                "no account yet; try again in a moment".into(),
+            );
+            return (self.send(u).await, None);
+        };
+        let host = cache.account().host.clone();
+        let (id, name) = match &target {
+            PrTarget::Id(id) => (Some(id.clone()), None),
+            PrTarget::Ref {
+                host: Some(h),
+                full_name,
+                ..
+            } if *h != host => {
+                let u = failed(
+                    ErrorCode::Usage,
+                    format!("{full_name} is on {h}; this account is on {host}"),
+                );
+                return (self.send(u).await, None);
+            }
+            PrTarget::Ref {
+                full_name, number, ..
+            } => match cache.find_pr(full_name.clone(), *number).await {
+                Ok(id) => (id, Some((full_name.clone(), *number))),
+                Err(e) => return (self.send(failed(e.code(), e.to_string())).await, None),
+            },
+        };
+        if let Some(id) = id {
+            let u = match cache.get_pr(id).await {
+                Ok(Some(pr)) => Update::Found {
+                    target: target.clone(),
+                    pr: Box::new(pr.summary),
+                },
+                Ok(None) => failed(
+                    ErrorCode::NotFound,
+                    "not in the cache; use owner/repo#123 to fetch it".into(),
+                ),
+                Err(e) => failed(e.code(), e.to_string()),
+            };
+            return (self.send(u).await, None);
+        }
+        let (Some((full_name, number)), Some(provider)) = (name, self.provider.clone()) else {
+            let u = failed(
+                ErrorCode::Network,
+                "not in the cache, and not connected to the host".into(),
+            );
+            return (self.send(u).await, None);
+        };
+        let clock = self.clock;
+        let fetch = Box::pin(async move {
+            let started = clock();
+            let result = async {
+                let detail = provider.pr_by_number(&full_name, number).await?;
+                let id = PrId {
+                    host: cache.account().host.clone(),
+                    repo_db_id: detail.pr.repo.db_id,
+                    number: detail.pr.number,
+                };
+                cache.record_pr_detail(started, detail).await?;
+                match cache.get_pr(id).await? {
+                    Some(pr) => Ok(pr.summary),
+                    None => Err(Error::Internal("the fetched PR is not in the cache".into())),
+                }
+            }
+            .await;
+            Done::Found(target, cache.path().to_owned(), result)
+        });
+        (true, Some(fetch))
+    }
+
+    async fn found(&self, target: PrTarget, cache: PathBuf, result: Result<PrSummary>) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
+        }
+        let u = match result {
+            Ok(pr) => Update::Found {
+                target,
+                pr: Box::new(pr),
+            },
+            Err(e) => {
+                tracing::warn!(code = e.code().as_str(), "finding a PR failed: {e}");
+                Update::FindFailed {
+                    target,
+                    code: e.code().as_str(),
+                    message: e.to_string(),
+                }
+            }
+        };
+        self.send(u).await
     }
 
     /// When the open PR's detail is due, while the user is here.
@@ -619,9 +778,10 @@ impl<P: Provider + Send + Sync> Session<P> {
 /// `preload` is the last session's account and cache, if known: it paints
 /// before any network call. `connect` resolves the token and the account; it
 /// runs at start, on `r`, and on backoff while it fails for a reason that
-/// may pass (the network).
+/// may pass (the network). `state_dir` holds the command-bar history.
 pub async fn run<P, C, F>(
     preload: Option<(Cache, String)>,
+    state_dir: Option<PathBuf>,
     mut connect: C,
     sections: Vec<Section>,
     mut commands: mpsc::Receiver<Command>,
@@ -654,6 +814,7 @@ pub async fn run<P, C, F>(
         last_active_ms: clock(),
         open_pr: None,
         detail_next_ms: None,
+        state_dir,
     };
     if let Some((_, label)) = s.shown.clone()
         && (!s
@@ -662,6 +823,7 @@ pub async fn run<P, C, F>(
                 previous: None,
             })
             .await
+            || !s.send_history().await
             || !s.show_section().await)
     {
         return;
@@ -669,6 +831,7 @@ pub async fn run<P, C, F>(
 
     let mut pending: Option<Pending<'_, P>> = Some(connecting(&mut connect));
     let mut detail_pending: Option<Pending<'_, P>> = None;
+    let mut find_pending: Option<Pending<'_, P>> = None;
     let mut due_ms: Option<i64> = None;
     loop {
         let now = clock();
@@ -713,6 +876,16 @@ pub async fn run<P, C, F>(
                 Some(Command::Show(i)) => s.activity(None).await && s.show(i).await,
                 Some(Command::Focus(on)) => s.activity(Some(on)).await,
                 Some(Command::Active) => s.activity(None).await,
+                Some(Command::Find(target)) => {
+                    let (alive, fetch) = s.find(target).await;
+                    // A newer find replaces one still running.
+                    find_pending = fetch;
+                    alive && s.activity(None).await
+                }
+                Some(Command::Remember(line)) => {
+                    s.remember(line).await;
+                    true
+                }
             },
             done = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
                 pending = None;
@@ -721,6 +894,14 @@ pub async fn run<P, C, F>(
                     Done::Connected(Err(err)) => s.connect_failed(&err).await,
                     Done::Synced(result) => s.synced(result).await,
                     Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
+                    Done::Found(..) => unreachable!("finds run in their own slot"),
+                }
+            },
+            done = async { find_pending.as_mut().expect("guarded").await }, if find_pending.is_some() => {
+                find_pending = None;
+                match done {
+                    Done::Found(target, cache, result) => s.found(target, cache, result).await,
+                    _ => unreachable!("only finds run here"),
                 }
             },
             done = async { detail_pending.as_mut().expect("guarded").await }, if detail_pending.is_some() => {

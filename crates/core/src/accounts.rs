@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use ngt_proto::{AccountId, Host};
 
 use crate::cache::Owner;
-use crate::{Error, Result, paths};
+use crate::{Result, paths};
 
 fn file(state_dir: &Path) -> PathBuf {
     state_dir.join("last_account")
@@ -37,24 +37,11 @@ pub fn last(state_dir: &Path) -> Option<Owner> {
 /// renamed, so a crash never leaves half a file.
 pub fn remember(state_dir: &Path, owner: &Owner) -> Result<()> {
     paths::ensure_private_dir(state_dir)?;
-    let target = file(state_dir);
-    let tmp = state_dir.join("last_account.tmp");
     let text = format!(
         "{}\n{}\n{}\n{}\n",
         owner.account.host, owner.account.user_db_id, owner.login, owner.scopes
     );
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.as_bytes());
-    opts.open(&tmp)
-        .and_then(|mut f| write(&mut f))
-        .and_then(|()| std::fs::rename(&tmp, &target))
-        .map_err(|e| Error::io(format!("cannot write {}", target.display()), e))
+    paths::write_private(&file(state_dir), &text)
 }
 
 #[cfg(test)]

@@ -18,12 +18,46 @@ use serde::Deserialize;
 use crate::search;
 use crate::time::parse_ms;
 
-pub const QUERY: &str = include_str!("detail.graphql");
+/// One PR by its node ID: the refresh of an open PR.
+pub const QUERY: &str = concat!(
+    "query ($id: ID!) { node(id: $id) { __typename ...Detail } }\n",
+    include_str!("detail.graphql")
+);
+
+/// One PR by owner, name and number: `:pr show owner/repo#123` when the
+/// PR is not in the cache (NEX-42). Same fields, same cost.
+pub const BY_NUMBER: &str = concat!(
+    "query ($owner: String!, $name: String!, $number: Int!) {\n",
+    "  repository(owner: $owner, name: $name) {\n",
+    "    pullRequest(number: $number) { __typename ...Detail }\n",
+    "  }\n",
+    "}\n",
+    include_str!("detail.graphql")
+);
 
 #[derive(Debug, Deserialize)]
 pub struct DetailData {
     /// Read twice: once by the search mapping, once for the detail parts.
     pub node: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ByNumberData {
+    repository: Option<RepoNode>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RepoNode {
+    pull_request: Option<serde_json::Value>,
+}
+
+impl From<ByNumberData> for DetailData {
+    fn from(d: ByNumberData) -> Self {
+        Self {
+            node: d.repository.and_then(|r| r.pull_request),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -3,6 +3,7 @@
 //! No file means defaults. Unknown keys produce warnings, never errors, so an
 //! older binary accepts a newer config. Keys are additive-only.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -17,6 +18,9 @@ pub struct Config {
     /// `[[sections]]`: when present, exactly these sections in this order;
     /// they replace the defaults (founder, 2026-09-25).
     pub sections: Option<Vec<SectionConfig>>,
+    /// `[aliases]`: a short name for a command-bar line, such as
+    /// `mine = "pr list --section 'My PRs'"`. The TUI bar only.
+    pub aliases: BTreeMap<String, String>,
 }
 
 /// One `[[sections]]` entry.
@@ -74,6 +78,13 @@ fn sections(config: &Config) -> std::result::Result<Vec<Section>, String> {
     for (i, s) in list.iter().enumerate() {
         let section =
             Section::new(&s.title, &s.query).map_err(|e| format!("sections[{i}]: {e}"))?;
+        if let Some(other) = out
+            .iter()
+            .find(|o| o.title.eq_ignore_ascii_case(&section.title))
+        {
+            // `:pr list --section <title>` must name one section.
+            return Err(format!("two sections are titled `{}`", other.title));
+        }
         if let Some(other) = out.iter().find(|o| o.key == section.key) {
             return Err(format!(
                 "sections `{}` and `{}` have the same query",
@@ -83,6 +94,38 @@ fn sections(config: &Config) -> std::result::Result<Vec<Section>, String> {
         out.push(section);
     }
     Ok(out)
+}
+
+/// Names the bar keeps for itself: an alias cannot hide them.
+const RESERVED: &[&str] = &["q", "quit"];
+
+fn check_aliases(aliases: &BTreeMap<String, String>) -> std::result::Result<(), String> {
+    if aliases.is_empty() {
+        return Ok(()); // no clap tree on the cold-start path
+    }
+    let commands = crate::grammar::bar_command();
+    for (name, line) in aliases {
+        let ok_name = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'));
+        if !ok_name {
+            return Err(format!(
+                "alias `{name}`: use lower-case letters, digits, - and _"
+            ));
+        }
+        if RESERVED.contains(&name.as_str()) || commands.find_subcommand(name).is_some() {
+            return Err(format!("alias `{name}` hides the command of that name"));
+        }
+        let Some(first) = line.split_whitespace().next() else {
+            return Err(format!("alias `{name}` is empty"));
+        };
+        if aliases.contains_key(first) {
+            // One level only, so an alias never loops.
+            return Err(format!("alias `{name}` uses another alias, `{first}`"));
+        }
+    }
+    Ok(())
 }
 
 /// Load the config file. A missing file is not an error.
@@ -106,6 +149,7 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
     // The parser does not keep file order; sort so warnings are stable.
     unknown_keys.sort();
     let sections = sections(&config)?;
+    check_aliases(&config.aliases)?;
     Ok(Loaded {
         config,
         unknown_keys,
@@ -172,6 +216,32 @@ mod tests {
             let err = parse(text).unwrap_err();
             assert!(err.contains(want), "{text:?}: {err}");
         }
+    }
+
+    #[test]
+    fn aliases_load_and_bad_ones_are_errors() {
+        let loaded = parse("[aliases]\nmine = \"pr list --section 'My PRs'\"\n").unwrap();
+        assert_eq!(loaded.config.aliases["mine"], "pr list --section 'My PRs'");
+        for (text, want) in [
+            ("[aliases]\npr = \"sync\"\n", "hides"),
+            ("[aliases]\nq = \"sync\"\n", "hides"),
+            ("[aliases]\nMine = \"sync\"\n", "lower-case"),
+            ("[aliases]\nx = \"  \"\n", "empty"),
+            ("[aliases]\na = \"b\"\nb = \"sync\"\n", "another alias"),
+        ] {
+            let err = parse(text).unwrap_err();
+            assert!(err.contains(want), "{text:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn section_titles_are_unique() {
+        let err = parse(
+            "[[sections]]\ntitle = \"Mine\"\nquery = \"is:open\"\n\
+             [[sections]]\ntitle = \"mine\"\nquery = \"is:closed\"\n",
+        )
+        .unwrap_err();
+        assert!(err.contains("titled"), "{err}");
     }
 
     #[test]

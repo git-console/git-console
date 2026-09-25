@@ -5,6 +5,7 @@
 //! belong to the CLI wrapper, not to this grammar.
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use ngt_proto::{Host, PrId};
 
 use crate::{Error, Result};
 
@@ -16,6 +17,8 @@ pub enum Command {
     /// Check the setup and print what a bug report needs.
     #[command(long_about = DOCTOR_HELP)]
     Doctor(DoctorArgs),
+    /// Fetch fresh data from the host now.
+    Sync,
 }
 
 const DOCTOR_HELP: &str = "Check the setup and print what a bug report needs.
@@ -50,12 +53,104 @@ pub struct PrListArgs {
     /// Only pull requests that request your review.
     #[arg(long)]
     pub needs_review: bool,
+    /// The saved section with this title (case is ignored).
+    #[arg(long, value_name = "TITLE", conflicts_with = "needs_review")]
+    pub section: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrShowArgs {
     /// A pull request: `owner/repo#123`, a URL, or a stable ID.
     pub pr: String,
+}
+
+/// The pull request that `pr show` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrTarget {
+    /// A stable ID such as `pr:gh:20580498:1234`.
+    Id(PrId),
+    /// `owner/repo#123` (host: the account's) or a PR URL (host: the URL's).
+    Ref {
+        host: Option<Host>,
+        full_name: String,
+        number: u64,
+    },
+}
+
+impl PrTarget {
+    /// Parse `owner/repo#123`, `https://<host>/owner/repo/pull/123` (any
+    /// tail such as `/files` or `#discussion` is ignored) or a stable ID.
+    pub fn parse(text: &str) -> Result<Self> {
+        let text = text.trim();
+        let err = || {
+            Error::Usage(format!(
+                "`{text}` is not a pull request; use owner/repo#123, a PR URL or a pr: ID"
+            ))
+        };
+        if text.starts_with("pr:") {
+            return text
+                .parse()
+                .map(Self::Id)
+                .map_err(|e: ngt_proto::IdError| Error::Usage(e.to_string()));
+        }
+        let (host, full_name, number) = if let Some(rest) = text
+            .strip_prefix("https://")
+            .or_else(|| text.strip_prefix("http://"))
+        {
+            let mut parts = rest.split(['/', '?', '#']);
+            let host = parts.next().and_then(|h| Host::parse(h).ok());
+            let (owner, repo, pull, number) =
+                (parts.next(), parts.next(), parts.next(), parts.next());
+            match (host, owner, repo, pull, number) {
+                (Some(host), Some(owner), Some(repo), Some("pull"), Some(number)) => {
+                    (Some(host), format!("{owner}/{repo}"), number)
+                }
+                _ => return Err(err()),
+            }
+        } else {
+            let (name, number) = text.rsplit_once('#').ok_or_else(err)?;
+            (None, name.to_owned(), number)
+        };
+        let number = number
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0 && !number.starts_with(['0', '+']))
+            .ok_or_else(err)?;
+        let ok_name = full_name.split_once('/').is_some_and(|(owner, repo)| {
+            let part = |s: &str| {
+                !s.is_empty()
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            };
+            part(owner) && part(repo)
+        });
+        if !ok_name {
+            return Err(err());
+        }
+        Ok(Self::Ref {
+            host,
+            full_name,
+            number,
+        })
+    }
+}
+
+/// Replace a leading alias with its line: `mine --x` becomes
+/// `pr list --section 'My PRs' --x`. One level; config forbids more.
+pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, String>) -> String {
+    let trimmed = line.trim_start();
+    let end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+    match aliases.get(&trimmed[..end]) {
+        Some(expansion) => format!("{expansion}{}", &trimmed[end..]),
+        None => line.to_owned(),
+    }
+}
+
+/// The parser behind the command bar, for completion and help.
+pub fn bar_command() -> clap::Command {
+    let mut cmd = Bar::command();
+    cmd.build();
+    cmd
 }
 
 /// Parser for the TUI command bar. `multicall` makes the first word the
@@ -90,7 +185,20 @@ pub fn parse_bar(line: &str) -> Result<BarOutcome> {
         Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
             Err(Error::Usage(missing_subcommand(&Bar::command(), &words)))
         }
-        Err(e) => Err(Error::Usage(first_line(&e.render().to_string()))),
+        Err(e) => Err(Error::Usage(with_tip(&e.render().to_string()))),
+    }
+}
+
+/// The first line of a clap error, plus its tip when it has one:
+/// "unrecognized subcommand 'lst'; tip: a similar subcommand exists: 'list'".
+fn with_tip(text: &str) -> String {
+    let first = first_line(text);
+    match text
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix("tip: "))
+    {
+        Some(tip) => format!("{first}; {tip}"),
+        None => first,
     }
 }
 
@@ -138,7 +246,8 @@ mod tests {
         assert_eq!(
             parse_bar("pr list --needs-review").unwrap(),
             BarOutcome::Run(Command::Pr(PrCommand::List(PrListArgs {
-                needs_review: true
+                needs_review: true,
+                section: None
             })))
         );
         assert_eq!(
@@ -162,6 +271,7 @@ mod tests {
         let err = parse_bar("pr lst").unwrap_err().to_string();
         assert!(!err.contains('\n'), "{err}");
         assert!(err.contains("lst"), "{err}");
+        assert!(err.contains("similar subcommand exists: 'list'"), "{err}");
         assert!(parse_bar("pr show \"open").is_err());
         assert!(parse_bar("   ").is_err());
     }
@@ -170,5 +280,69 @@ mod tests {
     fn missing_subcommand_names_the_choices() {
         let err = parse_bar("pr").unwrap_err().to_string();
         assert_eq!(err, "`pr` needs a subcommand: list, show");
+    }
+
+    #[test]
+    fn section_and_needs_review_do_not_mix() {
+        assert_eq!(
+            parse_bar("pr list --section 'My PRs'").unwrap(),
+            BarOutcome::Run(Command::Pr(PrCommand::List(PrListArgs {
+                needs_review: false,
+                section: Some("My PRs".into())
+            })))
+        );
+        assert!(parse_bar("pr list --section x --needs-review").is_err());
+        assert_eq!(parse_bar("sync").unwrap(), BarOutcome::Run(Command::Sync));
+    }
+
+    #[test]
+    fn aliases_expand_the_first_word_only() {
+        let aliases = [("mine".to_owned(), "pr list --section 'My PRs'".to_owned())].into();
+        assert_eq!(
+            expand_alias("  mine --help", &aliases),
+            "pr list --section 'My PRs' --help"
+        );
+        assert_eq!(expand_alias("minex", &aliases), "minex");
+        assert_eq!(expand_alias("sync mine", &aliases), "sync mine");
+    }
+
+    #[test]
+    fn pr_targets() {
+        let r = |host: Option<&str>, name: &str, number| PrTarget::Ref {
+            host: host.map(|h| Host::parse(h).unwrap()),
+            full_name: name.into(),
+            number,
+        };
+        assert_eq!(
+            PrTarget::parse("org/api#12").unwrap(),
+            r(None, "org/api", 12)
+        );
+        assert_eq!(
+            PrTarget::parse("https://github.com/org/my.repo/pull/7/files?w=1#r9").unwrap(),
+            r(Some("github.com"), "org/my.repo", 7)
+        );
+        assert_eq!(
+            PrTarget::parse("http://GHE.corp/o/r/pull/3").unwrap(),
+            r(Some("ghe.corp"), "o/r", 3)
+        );
+        assert!(matches!(
+            PrTarget::parse("pr:gh:20580498:1234").unwrap(),
+            PrTarget::Id(_)
+        ));
+        for bad in [
+            "org/api",
+            "org/api#0",
+            "org/api#012",
+            "org/api#+1",
+            "api#12",
+            "org/api/x#1",
+            "o/r#1 2",
+            "https://github.com/o/r/issues/1",
+            "https://github.com/o/r/pull/",
+            "pr:gh:x:1",
+            "",
+        ] {
+            assert!(PrTarget::parse(bad).is_err(), "{bad}");
+        }
     }
 }

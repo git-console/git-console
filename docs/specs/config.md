@@ -32,7 +32,8 @@ them. When the file has `[[sections]]`, these replace the defaults (founder,
 | `query` | A GitHub search query. Required. `is:pr` is added when the query has neither `is:pr` nor `type:pr`; without it the host's total would count issues too. |
 
 A query with `is:issue` or `type:issue` is a config error: a section lists
-pull requests. Two sections with the same query (after whitespace is
+pull requests. Two sections with the same title (in any case) are a config
+error, so `:pr list --section <title>` names one. Two sections with the same query (after whitespace is
 collapsed) are a config error. ngt sends `sort:updated-desc` with a query
 that has no `sort:`, so a fetch of several pages sees one stable order; the
 key does not include it. The normalized query is the section's cache key: changing a
@@ -61,3 +62,26 @@ query = "is:pr is:open involves:@me -author:@me archived:false"
 The section on screen syncs on the schedule of ADR 0015. Another section
 shows its cached rows at once when chosen, and syncs then if its data is
 older than one interval.
+
+## `[aliases]`
+
+Short names for `:` command-bar lines (NEX-42). The first word of a bar line
+is replaced by its alias, then the line is parsed as usual:
+
+```toml
+[aliases]
+mine = "pr list --section 'My PRs'"
+rr = "pr list --needs-review"
+```
+
+`:mine` runs `pr list --section 'My PRs'`; `:rr --help` shows the help of
+`pr list`. Rules, each a config error when broken:
+
+- A name uses lower-case letters, digits, `-` and `_`.
+- A name cannot hide a command (`pr`, `doctor`, `sync`) or `q`/`quit`.
+- The line is not empty, and its first word is not another alias: one level
+  only, so an alias never loops.
+
+Aliases work in the TUI bar only. The CLI does not read them: a script must
+mean the same on every machine.
+

@@ -39,4 +39,13 @@ pub trait Provider {
     /// One PR with its checks, reviews and review threads, by the host's
     /// node ID for the PR.
     fn pr_detail(&self, node_id: &str) -> impl Future<Output = Result<PrDetailRecord>> + Send;
+
+    /// The same, by `owner/repo` and number: for a PR the cache does not
+    /// hold. A PR that does not exist or that the token cannot see is
+    /// `NotFound`.
+    fn pr_by_number(
+        &self,
+        full_name: &str,
+        number: u64,
+    ) -> impl Future<Output = Result<PrDetailRecord>> + Send;
 }

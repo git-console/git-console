@@ -195,6 +195,13 @@ impl Cache {
         self.call(move |conn| read::get_pr(conn, &host, &id)).await
     }
 
+    /// A cached PR's stable ID by `owner/repo` and number.
+    pub async fn find_pr(&self, full_name: String, number: u64) -> Result<Option<PrId>> {
+        let host = self.account.host.clone();
+        self.call(move |conn| read::find_pr(conn, &host, &full_name, number))
+            .await
+    }
+
     /// Record that the user opened a PR; retention keeps it longer.
     pub async fn mark_opened(&self, id: PrId, now_ms: i64) -> Result<()> {
         let host = self.account.host.clone();

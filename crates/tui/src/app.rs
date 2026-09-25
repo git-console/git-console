@@ -6,10 +6,16 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
+use std::collections::BTreeMap;
+
+use ngt_core::complete::Context;
+use ngt_core::grammar::{self, BarOutcome, PrCommand, PrTarget};
+use ngt_core::history;
 use ngt_core::session::{Command, Section, Update};
 use tokio::sync::mpsc;
 
 use crate::action::Action;
+use crate::components::command_bar::{BarEvent, CommandBar};
 use crate::components::input::{LineInput, Outcome};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
@@ -52,10 +58,18 @@ const GLOBAL: &[Entry] = &[
         label: "suspend (fg to return)",
         priority: HELP_ONLY,
     },
+    Entry {
+        keys: &[Key::char(':')],
+        hint: ":",
+        label: "command",
+        priority: 1,
+    },
 ];
 
 const BACK: usize = 0;
 const HELP: usize = 1;
+const SUSPEND: usize = 4;
+const COMMAND: usize = 5;
 
 /// The `?` overlay: a filter over every key that works now.
 struct Help {
@@ -88,6 +102,13 @@ pub struct App {
     /// When a key last told the session that the user is here.
     active_sent_ms: Option<i64>,
     help: Option<Help>,
+    bar: Option<CommandBar>,
+    /// Every section, in the session's order.
+    sections: Vec<Section>,
+    section_titles: Vec<String>,
+    aliases: BTreeMap<String, String>,
+    /// This account's command-bar history, newest first.
+    history: Vec<String>,
 }
 
 /// A key tells the session "the user is here" at most this often: enough
@@ -97,8 +118,9 @@ const ACTIVE_EVERY_MS: i64 = 10_000;
 impl App {
     /// `sections` in the order the session got them; the first is shown.
     pub fn new(theme: Theme, sections: Vec<Section>, commands: mpsc::Sender<Command>) -> Self {
+        let section_titles = sections.iter().map(|s| s.title.clone()).collect();
         Self {
-            stack: vec![Box::new(PrListView::new(sections))],
+            stack: vec![Box::new(PrListView::new(sections.clone()))],
             theme,
             quit: false,
             suspend: false,
@@ -108,7 +130,17 @@ impl App {
             now_ms: 0,
             active_sent_ms: None,
             help: None,
+            bar: None,
+            sections,
+            section_titles,
+            aliases: BTreeMap::new(),
+            history: Vec::new(),
         }
+    }
+
+    /// `[aliases]` from the config, checked there.
+    pub fn set_aliases(&mut self, aliases: BTreeMap<String, String>) {
+        self.aliases = aliases;
     }
 
     pub fn set_now(&mut self, now_ms: i64) {
@@ -142,6 +174,9 @@ impl App {
         if self.help.is_some() {
             return self.help_key(key);
         }
+        if self.bar.is_some() {
+            return self.bar_key(key);
+        }
         let action = match self.top_mut().handle_key(key) {
             Action::None => match keys::find(GLOBAL, &key) {
                 Some(i) if self.global_available(i) => self.run_global(i),
@@ -155,6 +190,129 @@ impl App {
     /// Whether the help is open.
     pub fn help_open(&self) -> bool {
         self.help.is_some()
+    }
+
+    /// Whether the command bar is open.
+    pub fn bar_open(&self) -> bool {
+        self.bar.is_some()
+    }
+
+    fn bar_key(&mut self, key: KeyEvent) {
+        let Some(bar) = self.bar.as_mut() else {
+            return;
+        };
+        let ctx = Context {
+            aliases: &self.aliases,
+            sections: &self.section_titles,
+            history: &self.history,
+        };
+        match bar.handle_key(key, ctx) {
+            BarEvent::None => {}
+            BarEvent::Close => self.bar = None,
+            BarEvent::Run(line) => self.run_line(&line),
+        }
+    }
+
+    /// Run one bar line: an alias expands first; `q` and `quit` are the
+    /// TUI's own; the rest is the shared grammar.
+    fn run_line(&mut self, line: &str) {
+        let expanded = grammar::expand_alias(line, &self.aliases);
+        match expanded.trim() {
+            "" => {
+                self.bar = None;
+                return;
+            }
+            "q" | "quit" => {
+                self.quit = true;
+                return;
+            }
+            _ => {}
+        }
+        let result = match grammar::parse_bar(&expanded) {
+            Ok(BarOutcome::Run(cmd)) => self.run_command(cmd),
+            Ok(BarOutcome::Help(text)) => {
+                if let Some(bar) = self.bar.as_mut() {
+                    bar.show_help(text);
+                }
+                return;
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        match result {
+            Ok(()) => self.remember(line),
+            Err(message) => {
+                if let Some(bar) = self.bar.as_mut() {
+                    bar.show_error(message);
+                }
+            }
+        }
+    }
+
+    /// Save a line that ran, here at once and in the account's file.
+    fn remember(&mut self, line: &str) {
+        let line = line.trim().to_owned();
+        self.history.retain(|l| *l != line);
+        self.history.insert(0, line.clone());
+        self.history.truncate(history::MAX_LINES);
+        self.send(Command::Remember(line));
+    }
+
+    /// Run a parsed command. The bar closes, except while `pr show` looks
+    /// up a PR. An error leaves the bar open with the message.
+    fn run_command(&mut self, cmd: grammar::Command) -> Result<(), String> {
+        match cmd {
+            grammar::Command::Sync => {
+                self.bar = None;
+                self.send(Command::Refresh);
+            }
+            grammar::Command::Doctor(_) => {
+                return Err("doctor runs in a shell: ngt doctor".into());
+            }
+            grammar::Command::Pr(PrCommand::List(args)) => {
+                let index =
+                    if let Some(title) = &args.section {
+                        let found = self
+                            .sections
+                            .iter()
+                            .position(|s| s.title.eq_ignore_ascii_case(title.trim()));
+                        Some(found.ok_or_else(|| {
+                            format!(
+                                "no section `{title}`; sections: {}",
+                                self.section_titles.join(", ")
+                            )
+                        })?)
+                    } else if args.needs_review {
+                        let key = Section::review_queue().key;
+                        Some(self.sections.iter().position(|s| s.key == key).ok_or(
+                            "no section lists your review requests; add one to the config",
+                        )?)
+                    } else {
+                        None
+                    };
+                self.bar = None;
+                self.close_to_root();
+                if let Some(i) = index {
+                    let action = self.stack[0].show_section(i);
+                    self.handle_action(action);
+                }
+            }
+            grammar::Command::Pr(PrCommand::Show(args)) => {
+                let target = PrTarget::parse(&args.pr).map_err(|e| e.to_string())?;
+                if let Some(bar) = self.bar.as_mut() {
+                    bar.finding(target.clone());
+                }
+                self.send(Command::Find(target));
+            }
+        }
+        Ok(())
+    }
+
+    /// Close every view above the list.
+    fn close_to_root(&mut self) {
+        if self.stack.len() > 1 {
+            self.stack.truncate(1);
+            self.send(Command::Close);
+        }
     }
 
     fn global_available(&self, index: usize) -> bool {
@@ -171,7 +329,11 @@ impl App {
                 });
                 Action::Consumed
             }
-            4 => Action::Suspend,
+            COMMAND => {
+                self.bar = Some(CommandBar::new());
+                Action::Consumed
+            }
+            SUSPEND => Action::Suspend,
             _ => Action::Quit,
         }
     }
@@ -241,8 +403,13 @@ impl App {
         }
     }
 
-    /// Pasted text goes to the top view (an input, if it has one).
+    /// Pasted text goes to the bar if it is open, else to the top view
+    /// (an input, if it has one).
     pub fn handle_paste(&mut self, text: &str) {
+        if let Some(bar) = self.bar.as_mut() {
+            bar.paste(text);
+            return;
+        }
         let action = self.top_mut().handle_paste(text);
         self.handle_action(action);
     }
@@ -294,6 +461,24 @@ impl App {
             self.account = Some(label.clone());
             self.previous_account = previous.clone();
         }
+        match event {
+            Update::History(lines) => self.history.clone_from(lines),
+            Update::Found { target, pr } => {
+                if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
+                    self.bar = None;
+                    self.close_to_root();
+                    self.handle_action(Action::Open(pr.clone()));
+                }
+            }
+            Update::FindFailed {
+                target, message, ..
+            } => {
+                if let Some(bar) = self.bar.as_mut().filter(|b| b.waits_for() == Some(target)) {
+                    bar.show_error(message.clone());
+                }
+            }
+            _ => {}
+        }
         for view in &mut self.stack {
             view.update(event);
         }
@@ -308,6 +493,14 @@ impl App {
             now_ms: self.now_ms,
         };
         self.top().render(frame, body, &ctx);
+        if let Some(bar) = &self.bar {
+            let ctx = Context {
+                aliases: &self.aliases,
+                sections: &self.section_titles,
+                history: &self.history,
+            };
+            bar.render(frame, body, &self.theme, ctx);
+        }
         if let Some(help) = &self.help {
             self.render_help(frame, body, help);
         }
@@ -392,13 +585,13 @@ impl App {
     }
 
     /// The title and the keys that work now (k9s pattern), from the key
-    /// tables. It never wraps: the view's keys go first, from the lowest
-    /// priority; `back`, `help` and `quit` always stay.
+    /// tables. It never wraps: the view's keys (and `:`) give way first,
+    /// from the lowest priority; `back`, `help` and `quit` always stay.
     fn render_header(&self, frame: &mut Frame, area: Rect) {
         let fixed: Vec<&Entry> = GLOBAL
             .iter()
             .enumerate()
-            .filter(|(i, e)| e.priority != HELP_ONLY && self.global_available(*i))
+            .filter(|(i, e)| e.priority == 0 && self.global_available(*i))
             .map(|(_, e)| e)
             .collect();
 
@@ -414,12 +607,18 @@ impl App {
             .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
             .saturating_sub(fixed.iter().map(cells).sum::<usize>());
         let top = self.top();
+        // The view's keys, then global ones that may give way (`:`).
         let mut own: Vec<&Entry> = top
             .keymap()
             .iter()
             .enumerate()
             .filter(|(i, e)| e.priority != HELP_ONLY && top.available(*i))
             .map(|(_, e)| e)
+            .chain(
+                GLOBAL
+                    .iter()
+                    .filter(|e| e.priority != 0 && e.priority != HELP_ONLY),
+            )
             .collect();
         own.sort_by_key(|e| e.priority);
         while own.iter().map(cells).sum::<usize>() > room && !own.is_empty() {
@@ -688,5 +887,165 @@ mod tests {
         let mut app = app();
         press(&mut app, KeyCode::Char('c'));
         assert!(!app.should_quit());
+    }
+
+    fn type_line(app: &mut App, text: &str) {
+        for c in text.chars() {
+            press(app, KeyCode::Char(c));
+        }
+    }
+
+    /// Every command sent, without `Active`.
+    fn sent(rx: &mut mpsc::Receiver<Command>) -> Vec<Command> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|c| *c != Command::Active)
+            .collect()
+    }
+
+    fn bar_line(app: &mut App, line: &str) {
+        press(app, KeyCode::Char(':'));
+        assert!(app.bar_open());
+        type_line(app, line);
+        press(app, KeyCode::Enter);
+    }
+
+    #[test]
+    fn a_command_runs_closes_the_bar_and_is_remembered() {
+        let (mut app, mut rx) = app_with_rx();
+        bar_line(&mut app, "sync");
+        assert!(!app.bar_open());
+        assert_eq!(
+            sent(&mut rx),
+            [Command::Refresh, Command::Remember("sync".into())]
+        );
+        assert_eq!(app.history, ["sync"]);
+    }
+
+    /// Acceptance 9: an invalid command shows an error, keeps the text and
+    /// is not remembered.
+    #[test]
+    fn an_invalid_command_keeps_the_bar_open() {
+        let (mut app, mut rx) = app_with_rx();
+        bar_line(&mut app, "pr lst");
+        let bar = app.bar.as_ref().expect("still open");
+        assert_eq!(bar.value(), "pr lst");
+        assert!(sent(&mut rx).is_empty());
+        bar_line_text_is_error(&app);
+        // Esc closes the bar only: the app stays.
+        press(&mut app, KeyCode::Esc);
+        assert!(!app.bar_open() && !app.should_quit());
+    }
+
+    fn bar_line_text_is_error(app: &App) {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 10)).unwrap();
+        term.draw(|f| app.render(f)).unwrap();
+        let screen: String = term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("lst"), "{screen}");
+        assert!(screen.contains("unrecognized"), "{screen}");
+    }
+
+    #[test]
+    fn pr_list_section_switches_from_any_view() {
+        let (mut app, mut rx) = app_with_rx();
+        press(&mut app, KeyCode::Enter); // open the PR
+        assert_eq!(app.depth(), 2);
+        sent(&mut rx);
+        bar_line(&mut app, "pr list --section involved");
+        assert_eq!(app.depth(), 1);
+        assert_eq!(
+            sent(&mut rx),
+            [
+                Command::Close,
+                Command::Show(3),
+                Command::Remember("pr list --section involved".into())
+            ]
+        );
+        bar_line(&mut app, "pr list --section nope");
+        assert!(app.bar_open(), "an unknown section is an error");
+    }
+
+    #[test]
+    fn pr_show_waits_for_the_lookup() {
+        let (mut app, mut rx) = app_with_rx();
+        bar_line(&mut app, "pr show o/r#7");
+        let target = PrTarget::parse("o/r#7").unwrap();
+        assert_eq!(
+            sent(&mut rx),
+            [
+                Command::Find(target.clone()),
+                Command::Remember("pr show o/r#7".into())
+            ]
+        );
+        assert!(app.bar_open(), "open until the answer");
+
+        // An answer for another lookup changes nothing.
+        let other = PrTarget::parse("o/r#8").unwrap();
+        app.update(&Update::Found {
+            target: other,
+            pr: Box::new(fixture_pr()),
+        });
+        assert_eq!(app.depth(), 1);
+
+        app.update(&Update::FindFailed {
+            target: target.clone(),
+            code: "not_found",
+            message: "Could not resolve".into(),
+        });
+        assert!(app.bar_open());
+
+        press(&mut app, KeyCode::Enter); // run it again
+        sent(&mut rx);
+        app.update(&Update::Found {
+            target,
+            pr: Box::new(fixture_pr()),
+        });
+        assert!(!app.bar_open());
+        assert_eq!(app.depth(), 2);
+        assert_eq!(sent(&mut rx), [Command::Open(fixture_pr().id)]);
+    }
+
+    /// A lookup answered after Esc does not open anything.
+    #[test]
+    fn esc_cancels_a_lookup() {
+        let (mut app, _rx) = app_with_rx();
+        bar_line(&mut app, "pr show o/r#7");
+        press(&mut app, KeyCode::Esc);
+        app.update(&Update::Found {
+            target: PrTarget::parse("o/r#7").unwrap(),
+            pr: Box::new(fixture_pr()),
+        });
+        assert_eq!(app.depth(), 1);
+    }
+
+    #[test]
+    fn aliases_expand_and_q_quits() {
+        let (mut app, mut rx) = app_with_rx();
+        app.set_aliases([("s".to_owned(), "sync".to_owned())].into());
+        bar_line(&mut app, "s");
+        assert_eq!(
+            sent(&mut rx),
+            [Command::Refresh, Command::Remember("s".into())]
+        );
+        bar_line(&mut app, "q");
+        assert!(app.should_quit());
+    }
+
+    /// `pr list --help` shows the grammar's help; `doctor` explains where it
+    /// runs. Neither is remembered.
+    #[test]
+    fn help_and_doctor_keep_the_bar_open() {
+        let (mut app, mut rx) = app_with_rx();
+        bar_line(&mut app, "pr list --help");
+        assert!(app.bar_open());
+        press(&mut app, KeyCode::Esc);
+        bar_line(&mut app, "doctor");
+        assert!(app.bar_open());
+        assert!(sent(&mut rx).is_empty());
     }
 }

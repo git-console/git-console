@@ -4,6 +4,7 @@
 //! `App::handle_action` acts on it. `render` takes `&self`, so it cannot start
 //! work or wait for I/O.
 
+pub mod command_bar;
 pub mod input;
 pub mod list_view;
 pub mod pr_detail;
@@ -52,6 +53,12 @@ pub trait Component {
     /// captures keys first while the user types, then calls `keys::dispatch`.
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         keys::dispatch(self, key)
+    }
+
+    /// Show section `index`: the `:pr list --section` command. Only the
+    /// list has sections.
+    fn show_section(&mut self, _index: usize) -> Action {
+        Action::None
     }
 
     /// Pasted text (bracketed paste). Views without an input ignore it.

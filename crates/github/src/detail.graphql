@@ -1,60 +1,57 @@
-query ($id: ID!) {
-  node(id: $id) {
-    __typename
-    ... on PullRequest {
-      id number title body isDraft state createdAt updatedAt
-      author { login __typename }
-      repository { databaseId id nameWithOwner isPrivate }
-      labels(first: 100) { nodes { name color } }
-      comments { totalCount }
-      reviewDecision
-      headRefOid
-      commits(last: 1) {
-        nodes {
-          commit {
-            oid
-            statusCheckRollup {
-              state
-              contexts(first: 100) {
-                totalCount
-                nodes {
-                  __typename
-                  ... on CheckRun {
-                    databaseId name status conclusion startedAt completedAt detailsUrl
-                    checkSuite { workflowRun { workflow { name } } }
-                  }
-                  ... on StatusContext { id context state targetUrl createdAt }
-                }
+# The fields of one PR's detail (ADR 0017). `detail.rs` puts this
+# fragment into a query by node ID and a query by owner, name and number.
+fragment Detail on PullRequest {
+  id number title body isDraft state createdAt updatedAt
+  author { login __typename }
+  repository { databaseId id nameWithOwner isPrivate }
+  labels(first: 100) { nodes { name color } }
+  comments { totalCount }
+  reviewDecision
+  headRefOid
+  commits(last: 1) {
+    nodes {
+      commit {
+        oid
+        statusCheckRollup {
+          state
+          contexts(first: 100) {
+            totalCount
+            nodes {
+              __typename
+              ... on CheckRun {
+                databaseId name status conclusion startedAt completedAt detailsUrl
+                checkSuite { workflowRun { workflow { name } } }
               }
+              ... on StatusContext { id context state targetUrl createdAt }
             }
           }
         }
       }
-      latestReviews(first: 100) {
-        totalCount
-        nodes { author { login __typename } state submittedAt }
+    }
+  }
+  latestReviews(first: 100) {
+    totalCount
+    nodes { author { login __typename } state submittedAt }
+  }
+  reviewRequests(first: 100) {
+    totalCount
+    nodes {
+      requestedReviewer {
+        __typename
+        ... on User { login }
+        ... on Bot { login }
+        ... on Mannequin { login }
+        ... on Team { combinedSlug }
       }
-      reviewRequests(first: 100) {
+    }
+  }
+  reviewThreads(first: 100) {
+    totalCount
+    nodes {
+      id isResolved isOutdated path line originalLine startLine diffSide
+      comments(first: 50) {
         totalCount
-        nodes {
-          requestedReviewer {
-            __typename
-            ... on User { login }
-            ... on Bot { login }
-            ... on Mannequin { login }
-            ... on Team { combinedSlug }
-          }
-        }
-      }
-      reviewThreads(first: 100) {
-        totalCount
-        nodes {
-          id isResolved isOutdated path line originalLine startLine diffSide
-          comments(first: 50) {
-            totalCount
-            nodes { databaseId author { login __typename } body createdAt diffHunk }
-          }
-        }
+        nodes { databaseId author { login __typename } body createdAt diffHunk }
       }
     }
   }

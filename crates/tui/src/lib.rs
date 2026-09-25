@@ -49,18 +49,21 @@ const COMMAND_QUEUE: usize = 16;
 
 /// Run the TUI until the user quits or a signal asks us to stop.
 ///
-/// `sections` must be the list the session got, in the same order. `start`
+/// `sections` must be the list the session got, in the same order;
+/// `aliases` are the config's command-bar aliases. `start`
 /// starts the session worker: it gets the sender for updates to the UI and
 /// the receiver for commands from it.
 pub async fn run(
     icons: IconSet,
     color: bool,
     sections: Vec<ngt_core::session::Section>,
+    aliases: std::collections::BTreeMap<String, String>,
     start: impl FnOnce(mpsc::Sender<AppEvent>, mpsc::Receiver<Command>),
 ) -> Result<Exit> {
     let (updates_tx, updates_rx) = mpsc::channel(WORKER_QUEUE);
     let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
-    let app = App::new(Theme::new(icons, color), sections, commands_tx);
+    let mut app = App::new(Theme::new(icons, color), sections, commands_tx);
+    app.set_aliases(aliases);
     start(updates_tx, commands_rx);
     let mut tui = terminal::init().map_err(|e| Error::io("cannot set up the terminal", e))?;
     let result = main_loop(&mut tui, app, updates_rx).await;

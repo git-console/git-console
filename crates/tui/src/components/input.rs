@@ -47,6 +47,16 @@ impl LineInput {
         self.inner.value()
     }
 
+    /// Replace the text; the cursor goes to the end.
+    pub fn set(&mut self, text: &str) {
+        *self = Self::with_value(text);
+    }
+
+    /// The cursor is after the last character.
+    pub fn at_end(&self) -> bool {
+        self.inner.cursor() == self.value().chars().count()
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> Outcome {
         let m = key.modifiers;
         let ctrl = m.contains(KeyModifiers::CONTROL);
@@ -146,6 +156,19 @@ impl LineInput {
     /// visible, and place the terminal's own cursor there (IME input appears
     /// at the real cursor).
     pub fn render(&self, frame: &mut Frame, area: Rect, prefix: Span<'static>, style: Style) {
+        self.render_with_ghost(frame, area, prefix, style, None);
+    }
+
+    /// The same, with `ghost` text after the end of the text, where it fits
+    /// (a completion the user can accept).
+    pub fn render_with_ghost(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        prefix: Span<'static>,
+        style: Style,
+        ghost: Option<Span<'static>>,
+    ) {
         let prefix_cells = width(&prefix.content);
         let room = usize::from(area.width).saturating_sub(prefix_cells + 1);
         let scroll = self.inner.visual_scroll(room);
@@ -164,7 +187,13 @@ impl LineInput {
             cells += w;
             shown.push(c);
         }
-        frame.render_widget(Line::from(vec![prefix, Span::styled(shown, style)]), area);
+        let mut spans = vec![prefix, Span::styled(shown, style)];
+        if let Some(ghost) = ghost.filter(|_| self.at_end()) {
+            let fitted = super::text::fit(&ghost.content, room.saturating_sub(cells), "");
+            let text = fitted.trim_end().to_owned();
+            spans.push(Span::styled(text, ghost.style));
+        }
+        frame.render_widget(Line::from(spans), area);
         let x = prefix_cells + self.inner.visual_cursor().saturating_sub(scroll);
         frame.set_cursor_position(Position::new(
             area.x

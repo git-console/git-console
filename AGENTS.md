@@ -192,6 +192,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `app.rs` (NEX-44). Dispatch, the `?` help and the header hints all read
   these tables; a key outside them is a test failure
   (`keys_work_only_through_the_registry`). Add a key by adding an entry.
+- The `:` bar parses with `ngt_core::grammar` and completes from the same
+  clap tree (`ngt_core::complete`), so a new subcommand or flag appears in
+  completion and help by itself. Run it in `App::run_command`; the CLI gets
+  it through `ngt_cli::run` (NEX-42).
 - Text inputs use `components/input.rs` (ADR 0018), never tui-input's own
   crossterm key map. A view that captures keys returns `Action::Consumed`, so
   global keys (`q`) never fire while the user types.
@@ -199,6 +203,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   Never `git checkout` the file: it also drops your uncommitted fix.
 - GitHub's search `issueCount` can exceed the rows it returns. Claim hidden
   rows only when the list stopped at `LIST_LIMIT`.
+- Two `spawn_blocking` tasks that read, change and write one file lose
+  updates. Await such writes in order (the session's history save does).
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 

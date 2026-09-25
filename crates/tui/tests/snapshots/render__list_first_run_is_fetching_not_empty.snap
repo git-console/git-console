@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).screen(80, 12)"
 ---
-" ngt · torben@github.com   <enter> open  <j/k> move  <?> help  <q> quit         "
+" ngt · torben@github.com   <enter> open  <:> command  <?> help  <q> quit        "
 " [1 Needs my review]  2  3  4  ── sort: updated ↓ ──────────────────────────────"
 "                                                                                "
 "   Fetching from github.com…                                                    "

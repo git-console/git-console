@@ -1176,3 +1176,51 @@ fn the_header_always_shows_help_and_quit() {
         let _ = &mut d;
     }
 }
+
+/// NEX-42: the `:` bar with its completions and ghost text.
+#[test]
+fn bar_80x24() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "pr ");
+    insta::assert_snapshot!(h.screen(80, 24));
+}
+
+#[test]
+fn bar_200x50() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char(':'));
+    insta::assert_snapshot!(h.screen(200, 50));
+}
+
+#[test]
+fn bar_ascii_section_values_80x24() {
+    let mut h = Harness::new(IconSet::Ascii).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "pr list --section ");
+    insta::assert_snapshot!(h.screen(80, 24));
+}
+
+#[test]
+fn bar_error_80x24() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "pr lst");
+    h.press(KeyCode::Enter);
+    insta::assert_snapshot!(h.screen(80, 24));
+}
+
+/// Acceptance 8: the terminal's cursor sits on the input cursor, also after
+/// wide characters (IME text appears there).
+#[test]
+fn the_bar_puts_the_real_cursor_on_the_input_cursor() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "pr show 日本");
+    h.press(KeyCode::Left);
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|frame| h.app.render(frame)).unwrap();
+    let at = terminal.get_cursor_position().unwrap();
+    // " :" is 2 cells, "pr show " 8, "日" 2: the cursor is before "本".
+    assert_eq!((at.x, at.y), (12, 23));
+}

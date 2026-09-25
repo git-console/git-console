@@ -39,6 +39,7 @@ fn fresh_clock() {
     START.with(|s| s.set(Some((Instant::now(), crate::time::now_ms()))));
     // Each test starts with one section; `two_sections` changes that.
     SECTIONS.with(|s| *s.borrow_mut() = vec![Section::review_queue()]);
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
 fn ms_of(d: Duration) -> i64 {
@@ -56,6 +57,9 @@ struct State {
     gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Answers for `pr_detail`, and when each call came.
     details: Mutex<VecDeque<Result<PrDetailRecord>>>,
+    /// Answers for `pr_by_number`, and what each call asked for.
+    by_number: Mutex<VecDeque<Result<PrDetailRecord>>>,
+    by_number_calls: Mutex<Vec<(String, u64)>>,
     detail_calls: Mutex<Vec<i64>>,
     /// The query of every search call.
     queries: Mutex<Vec<String>>,
@@ -65,6 +69,8 @@ thread_local! {
     /// The sections the next `Run` starts with; one by default.
     static SECTIONS: std::cell::RefCell<Vec<Section>> =
         std::cell::RefCell::new(vec![Section::review_queue()]);
+    /// The state directory the next `Run` gets; none by default.
+    static STATE_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 fn sections() -> Vec<Section> {
@@ -102,6 +108,16 @@ impl Provider for Fake {
         self.0.detail_calls.lock().unwrap().push(clock());
         let next = self.0.details.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no detail answer".into())))
+    }
+
+    async fn pr_by_number(&self, full_name: &str, number: u64) -> Result<PrDetailRecord> {
+        self.0
+            .by_number_calls
+            .lock()
+            .unwrap()
+            .push((full_name.to_owned(), number));
+        let next = self.0.by_number.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no by-number answer".into())))
     }
 
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {
@@ -270,7 +286,16 @@ impl Run {
     {
         let (tx, updates) = mpsc::channel(4096);
         let (commands, cmd_rx) = mpsc::channel(64);
-        tokio::spawn(run(preload, connect, sections(), cmd_rx, tx, clock));
+        let state_dir = STATE_DIR.with(|s| s.borrow().clone());
+        tokio::spawn(run(
+            preload,
+            state_dir,
+            connect,
+            sections(),
+            cmd_rx,
+            tx,
+            clock,
+        ));
         // Real time, so paused tokio time cannot fire it.
         let (bark, dog) = watch::channel(false);
         std::thread::spawn(move || {
@@ -1322,4 +1347,132 @@ fn the_search_query_has_a_stable_sort() {
     assert_eq!(s.key, "is:pr is:open author:@me");
     let own = Section::new("x", "is:open sort:created-asc").unwrap();
     assert_eq!(own.search_query(), own.key);
+}
+
+fn target(name: &str, number: u64) -> PrTarget {
+    PrTarget::Ref {
+        host: None,
+        full_name: name.into(),
+        number,
+    }
+}
+
+fn found_number(u: &Update) -> Option<u64> {
+    match u {
+        Update::Found { pr, .. } => Some(pr.id.number),
+        _ => None,
+    }
+}
+
+/// NEX-42: `:pr show owner/repo#n` finds a cached PR without the host; the
+/// repo name matches in any case.
+#[tokio::test(start_paused = true)]
+async fn find_uses_the_cache_first() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("find-cached").await;
+    run.send(Command::Find(target("ORG/app", 1))).await;
+    let u = run
+        .until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+        .await;
+    assert_eq!(found_number(&u), Some(1), "{u:?}");
+    assert!(state.by_number_calls.lock().unwrap().is_empty());
+}
+
+/// A PR that is not cached is fetched by name and number, stored, and
+/// found; a PR the host does not know is reported and nothing is stored.
+#[tokio::test(start_paused = true)]
+async fn find_fetches_an_uncached_pr_and_reports_one_that_is_gone() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("find-fetch").await;
+    state.by_number.lock().unwrap().extend([
+        Ok(detail_of(5, "SUCCESS")),
+        Err(Error::NotFound {
+            what: "Could not resolve to a PullRequest with the number of 6.".into(),
+        }),
+    ]);
+    run.send(Command::Find(target("org/app", 5))).await;
+    let u = run
+        .until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+        .await;
+    assert_eq!(found_number(&u), Some(5), "{u:?}");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let stored = cache.get_pr(pr_id(5)).await.unwrap().expect("stored");
+    assert_eq!(
+        stored.detail.unwrap().checks[0].conclusion.as_deref(),
+        Some("SUCCESS")
+    );
+
+    run.send(Command::Find(target("org/app", 6))).await;
+    let u = run
+        .until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+        .await;
+    assert!(
+        matches!(
+            &u,
+            Update::FindFailed {
+                code: "not_found",
+                ..
+            }
+        ),
+        "{u:?}"
+    );
+    assert!(cache.get_pr(pr_id(6)).await.unwrap().is_none());
+    assert_eq!(
+        *state.by_number_calls.lock().unwrap(),
+        [("org/app".to_owned(), 5), ("org/app".to_owned(), 6)]
+    );
+}
+
+/// A URL of another host is refused before any lookup: the token of this
+/// account must never be sent for it.
+#[tokio::test(start_paused = true)]
+async fn find_refuses_another_hosts_pr() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("find-host").await;
+    run.send(Command::Find(PrTarget::Ref {
+        host: Some(Host::parse("ghe.corp").unwrap()),
+        full_name: "org/app".into(),
+        number: 1,
+    }))
+    .await;
+    let u = run
+        .until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+        .await;
+    assert!(
+        matches!(&u, Update::FindFailed { code: "usage", .. }),
+        "{u:?}"
+    );
+    assert!(state.by_number_calls.lock().unwrap().is_empty());
+}
+
+/// The history is per account and survives a restart.
+#[tokio::test(start_paused = true)]
+async fn history_survives_a_restart() {
+    fresh_clock();
+    let state_dir = Dir::new("history-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, _state, dir) = open_session("history").await;
+    assert!(
+        run.seen
+            .iter()
+            .any(|u| matches!(u, Update::History(h) if h.is_empty())),
+        "{:?}",
+        kinds(&run.seen)
+    );
+    run.send(Command::Remember("pr show org/app#1".into()))
+        .await;
+    run.send(Command::Remember("sync".into())).await;
+    // Commands run in order: once this answers, both lines are saved.
+    run.send(Command::Find(target("org/app", 1))).await;
+    run.until(|u| matches!(u, Update::Found { .. })).await;
+    drop(run);
+
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let (connect, _) = connects(vec![]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    let u = run.until(|u| matches!(u, Update::History(_))).await;
+    assert!(
+        matches!(&u, Update::History(h) if h == &["sync", "pr show org/app#1"]),
+        "{u:?}"
+    );
 }

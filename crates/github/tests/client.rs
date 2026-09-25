@@ -565,3 +565,50 @@ async fn a_bare_429_is_a_rate_limit_of_a_minute() {
         "{err}"
     );
 }
+
+/// NEX-42: a PR by owner, name and number: the variables GitHub gets, and
+/// the same mapping as a fetch by node ID (fixture cut from a real answer).
+#[tokio::test]
+async fn a_pr_by_number_is_fetched_and_mapped() {
+    let (server, gh) = setup().await;
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/pr_detail_cli_13788.json")).unwrap();
+    let node = fixture["data"]["node"].clone();
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({
+            "variables": { "owner": "cli", "name": "cli", "number": 13788 }
+        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "data": { "repository": { "pullRequest": node } } })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let d = gh.pr_by_number("cli/cli", 13788).await.unwrap();
+    assert_eq!(
+        (d.pr.repo.full_name.as_str(), d.pr.number),
+        ("cli/cli", 13788)
+    );
+}
+
+/// A repo or PR that does not exist (answers as GitHub sends them).
+#[tokio::test]
+async fn a_missing_pr_by_number_is_not_found() {
+    let (server, gh) = setup().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "repository": null },
+            "errors": [{
+                "type": "NOT_FOUND",
+                "path": ["repository"],
+                "locations": [{ "line": 2, "column": 3 }],
+                "message": "Could not resolve to a Repository with the name 'cli/nope'."
+            }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let err = gh.pr_by_number("cli/nope", 1).await.unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+}

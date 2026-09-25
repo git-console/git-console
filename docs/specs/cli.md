@@ -31,6 +31,30 @@ additive-only after 1.0.
 | 128 + n | | Stopped by signal n (TUI) |
 | 130 | `interrupted` | |
 
+## Command grammar
+
+One grammar for the CLI and the TUI's `:` bar (brief, "Command grammar";
+`crates/core/src/grammar.rs`). `ngt <command> --help` and `:<command> --help`
+show the same text.
+
+| Command | TUI `:` bar | CLI |
+|---|---|---|
+| `pr list [--needs-review \| --section <TITLE>]` | Shows the list: the section with that title (any case), or the one with the default review-request query | not implemented yet |
+| `pr show <PR>` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | not implemented yet |
+| `sync` | Syncs the section on screen now, like `r` | not implemented yet |
+| `doctor [--online]` | Says to run it in a shell | see below |
+
+`<PR>` is `owner/repo#123` (the account's host), a PR URL
+(`https://github.com/owner/repo/pull/123`, any tail such as `/files`), or a
+stable ID (`pr:gh:<repo_id>:<number>`). A URL of another host is refused;
+the account's token is never sent to it. A stable ID must be in the cache.
+
+The TUI bar adds `q` and `quit`, and the aliases of `docs/specs/config.md`.
+A command that does not parse shows the error under the bar, with clap's
+suggestion when it has one; the text stays. Lines that ran are the bar's
+history: per account, in `<state dir>/history/<host>-<user id>` (0600),
+newest 500, no duplicates.
+
 ## `ngt doctor [--online]`
 
 Checks the setup and prints what a bug report needs (NEX-23). It changes no

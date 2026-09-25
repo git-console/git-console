@@ -37,9 +37,11 @@ pub fn start(
             };
             // Without --account, stay on the last session's host; gh's active
             // account there decides the login.
+            let state_dir = dirs.state.clone();
             let connect = move || connect(dirs.clone(), selector.clone(), last_host.clone());
             session::run(
                 preload,
+                Some(state_dir),
                 connect,
                 sections,
                 commands,

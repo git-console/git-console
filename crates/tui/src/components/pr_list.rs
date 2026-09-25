@@ -607,6 +607,10 @@ impl Component for PrListView {
         }
     }
 
+    fn show_section(&mut self, index: usize) -> Action {
+        self.switch(index)
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         if self.filter.as_ref().is_some_and(|f| f.editing) {
             return self.filter_key(key);
@@ -688,7 +692,12 @@ impl Component for PrListView {
                 ..
             } => self.blocked = Some((message.clone(), remediation.clone())),
             Update::Account { label, .. } => self.set_account(label),
-            Update::Pr(_) | Update::PrMissing(_) | Update::DetailFailed { .. } => {}
+            Update::Pr(_)
+            | Update::PrMissing(_)
+            | Update::DetailFailed { .. }
+            | Update::History(_)
+            | Update::Found { .. }
+            | Update::FindFailed { .. } => {}
         }
     }
 
