@@ -57,6 +57,49 @@ pub struct Client {
     last_request: Mutex<Option<Instant>>,
 }
 
+/// A conditional REST answer.
+#[derive(Debug)]
+pub enum Conditional<T> {
+    /// 304: nothing changed since the ETag.
+    NotModified,
+    Page {
+        data: T,
+        /// The cursor of the next (older) page, if any.
+        next: Option<String>,
+        etag: Option<String>,
+    },
+}
+
+/// The `after` cursor of the `rel="next"` link. Only cursor characters
+/// pass, so nothing else reaches a URL.
+pub fn next_cursor(link: &str) -> Option<String> {
+    let next = link.split(',').find(|part| part.contains("rel=\"next\""))?;
+    let url = next
+        .split(';')
+        .next()?
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>');
+    let query = url.split_once('?')?.1;
+    let value = query.split('&').find_map(|kv| kv.strip_prefix("after="))?;
+    let decoded = value
+        .replace("%3D", "=")
+        .replace("%2B", "+")
+        .replace("%2F", "/");
+    decoded
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'=' | b'+' | b'/' | b'-' | b'_'))
+        .then_some(decoded)
+}
+
+/// A cursor for a query string: `+`, `/` and `=` are escaped.
+pub fn encode_cursor(cursor: &str) -> String {
+    cursor
+        .replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D")
+}
+
 /// A GraphQL answer plus the token scopes the host reported.
 #[derive(Debug)]
 pub struct Answer<T> {
@@ -219,6 +262,64 @@ impl Client {
 
     async fn send_get(&self, url: &str) -> Result<(HeaderMap, Vec<u8>)> {
         self.send(|http| http.get(url), "GET").await
+    }
+
+    /// GET one REST page with `If-None-Match: etag`. A 304 answer means
+    /// "unchanged" and costs no rate limit. Not retried on 5xx: the next
+    /// scheduled poll tries again. The next page's cursor comes from the
+    /// `Link` header (`after=…`).
+    pub async fn rest_get_if<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        etag: Option<&str>,
+    ) -> Result<Conditional<T>> {
+        if !path.starts_with('/') || path.contains("..") || path.contains("://") {
+            return Err(Error::Internal(format!("bad REST path `{path}`")));
+        }
+        let url = format!("{}{path}", self.rest_base);
+        let etag_value = etag
+            .map(HeaderValue::from_str)
+            .transpose()
+            .map_err(|_| Error::Internal("a stored ETag cannot be sent".into()))?;
+        let result = self
+            .send(
+                |http| {
+                    let req = http.get(&url);
+                    match etag_value {
+                        Some(v) => req.header(reqwest::header::IF_NONE_MATCH, v),
+                        None => req,
+                    }
+                },
+                "GET",
+            )
+            .await;
+        let (headers, bytes) = match result {
+            Err(Error::Host { message, .. }) if message.starts_with("HTTP 304") => {
+                return Ok(Conditional::NotModified);
+            }
+            Err(Error::Host { message, .. }) if message.starts_with("HTTP 404") => {
+                return Err(Error::NotFound {
+                    what: format!("{path} on {}", self.host),
+                });
+            }
+            other => other?,
+        };
+        let header = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        };
+        let next = header("link").and_then(|l| next_cursor(&l));
+        let data = serde_json::from_slice(&bytes).map_err(|e| Error::Host {
+            host: self.host.to_string(),
+            message: format!("unexpected answer: {e}"),
+        })?;
+        Ok(Conditional::Page {
+            data,
+            next,
+            etag: header("etag"),
+        })
     }
 
     async fn send_once(&self, body: &serde_json::Value) -> Result<(HeaderMap, Vec<u8>)> {

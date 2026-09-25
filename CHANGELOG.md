@@ -25,6 +25,10 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- The event store behind the change flow: ngt keeps the pushes, force
+  pushes, merges and branch events of the repos in your sections (and
+  `[changes] repos`) for 90 days, read every few minutes at no rate-limit
+  cost when nothing changed. Views on it follow (`:activity`, `:landed`).
 - The diff: `d` in the PR view shows every file in one scroll, with line
   numbers, `+`/`-` colour and a mark on lines with a review thread. `}` and
   `{` jump between files, `f` picks a file by name. Renames, binary files

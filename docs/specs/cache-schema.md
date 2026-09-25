@@ -243,6 +243,17 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     the set in one transaction; an older fetch changes nothing. It is
     fetched again only when the PR's head differs from the stored one.
 
+17. Events (schema step 6, NEX-48) come from each world repo's activity
+    feed: `events` (key `activity:<host id>`; kind, ref and times verbatim;
+    stored once, never changed) and `event_sync` (the first page's ETag,
+    the newest stored event, and `complete_since_ms`: from then on the
+    store holds every event). One repo's sync is one transaction, which
+    also removes events older than 90 days (founder). A sync stops at the
+    first event it already holds; if it stops at 10 pages first, the store
+    is complete only from the oldest event it read. A failure keeps
+    everything. "My world" is the repos of the PRs in my sections plus
+    `[changes] repos`. The prune keeps repos that still have events.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

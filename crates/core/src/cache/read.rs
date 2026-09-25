@@ -463,6 +463,59 @@ pub(super) fn get_pr_diff(
     }))
 }
 
+/// The repos of my world: every repo with a PR in a section (NEX-48).
+pub(super) fn world_repos(conn: &Connection) -> Result<Vec<u64>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT DISTINCT p.repo_db_id FROM section_members m
+             JOIN pull_requests p ON p.pk = m.pr_pk ORDER BY p.repo_db_id",
+        )
+        .map_err(|e| Error::cache("prepare world repos", e))?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, i64>(0))
+        .map_err(|e| Error::cache("read world repos", e))?;
+    rows.map(|r| {
+        let id = r.map_err(|e| Error::cache("read world repo", e))?;
+        positive(id, "repo ID")
+    })
+    .collect()
+}
+
+/// A cached repo's ID by `owner/repo` (any case), fetched last if two
+/// repos carried the name.
+pub(super) fn repo_id(conn: &Connection, full_name: &str) -> Result<Option<u64>> {
+    let id: Option<i64> = conn
+        .query_row(
+            "SELECT repo_db_id FROM repos WHERE full_name = ?1 COLLATE NOCASE
+             ORDER BY fetched_at_ms DESC LIMIT 1",
+            [full_name],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("find repo", e))?;
+    id.map(|id| positive(id, "repo ID")).transpose()
+}
+
+/// Where one repo's stored events stand.
+pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::events::EventState> {
+    conn.query_row(
+        "SELECT etag, newest_key, complete_since_ms, last_success_ms
+         FROM event_sync WHERE repo_db_id = ?1",
+        [to_i64(repo_db_id, "repo ID")?],
+        |r| {
+            Ok(crate::events::EventState {
+                etag: r.get(0)?,
+                newest_key: r.get(1)?,
+                complete_since_ms: r.get(2)?,
+                last_success_ms: r.get(3)?,
+            })
+        },
+    )
+    .optional()
+    .map(Option::unwrap_or_default)
+    .map_err(|e| Error::cache("read event state", e))
+}
+
 fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
     let Some((fetched_at_ms, checks_total, threads_total, requested_total, requested, reviews)) =

@@ -163,6 +163,57 @@ impl Cache {
             .await
     }
 
+    /// The repos of my world: every repo with a PR in a section (NEX-48).
+    pub async fn world_repos(&self) -> Result<Vec<u64>> {
+        self.call(|conn| read::world_repos(conn)).await
+    }
+
+    /// A cached repo's ID by `owner/repo`.
+    pub async fn repo_id(&self, full_name: String) -> Result<Option<u64>> {
+        self.call(move |conn| read::repo_id(conn, &full_name)).await
+    }
+
+    /// Store a repo seen outside a PR.
+    pub async fn record_repo(&self, repo: RepoRecord, started_ms: i64) -> Result<()> {
+        self.call(move |conn| write::record_repo(conn, &repo, started_ms))
+            .await
+    }
+
+    /// Where one repo's stored events stand.
+    pub async fn event_state(&self, repo_db_id: u64) -> Result<crate::events::EventState> {
+        self.call(move |conn| read::event_state(conn, repo_db_id))
+            .await
+    }
+
+    /// Store one repo's event sync, and drop events past the retention.
+    pub async fn record_repo_events(
+        &self,
+        events: crate::events::RepoEvents,
+        started_ms: i64,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_repo_events(conn, &events, started_ms, now_ms))
+            .await
+    }
+
+    /// A failed event sync of one repo; its stored events stay.
+    pub async fn record_events_failure(
+        &self,
+        repo_db_id: u64,
+        started_ms: i64,
+        error: String,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_events_failure(conn, repo_db_id, started_ms, &error))
+            .await
+    }
+
+    /// Claim the shared event sync until `until_ms` (ADR 0015's claim, for
+    /// the scope `events`).
+    pub async fn claim_events(&self, now_ms: i64, until_ms: i64) -> Result<bool> {
+        self.call(move |conn| write::claim_scope(conn, "events", now_ms, until_ms, false))
+            .await
+    }
+
     /// Store a PR's diff, replacing the old one (NEX-29).
     pub async fn record_pr_diff(&self, id: PrId, diff: crate::diff::PrDiff) -> Result<()> {
         let host = self.account.host.clone();

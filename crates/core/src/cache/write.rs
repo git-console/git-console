@@ -445,12 +445,23 @@ pub(super) fn claim_sync(
     until_ms: i64,
     force: bool,
 ) -> Result<bool> {
+    claim_scope(conn, &section_scope(section_key), now_ms, until_ms, force)
+}
+
+/// The claim of `claim_sync` for any scope of `sync_state`.
+pub(super) fn claim_scope(
+    conn: &Connection,
+    scope: &str,
+    now_ms: i64,
+    until_ms: i64,
+    force: bool,
+) -> Result<bool> {
     let changed = conn
         .execute(
             "INSERT INTO sync_state (scope, next_due_at_ms) VALUES (?1, ?3)
              ON CONFLICT (scope) DO UPDATE SET next_due_at_ms = excluded.next_due_at_ms
              WHERE ?4 OR coalesce(sync_state.next_due_at_ms, 0) <= ?2",
-            params![section_scope(section_key), now_ms, until_ms, force],
+            params![scope, now_ms, until_ms, force],
         )
         .map_err(|e| Error::cache("claim sync", e))?;
     Ok(changed > 0)
@@ -766,6 +777,115 @@ pub(super) fn record_pr_diff(
     tx.commit().map_err(|e| Error::cache("commit diff", e))
 }
 
+/// Store one repo's event sync in one transaction: new events (stored
+/// once; a known key changes nothing), where the history stands, and the
+/// removal of events older than the retention limit.
+pub(super) fn record_repo_events(
+    conn: &mut Connection,
+    r: &crate::events::RepoEvents,
+    started_ms: i64,
+    now_ms: i64,
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let repo = to_i64(r.repo_db_id, "repo ID")?;
+    {
+        let mut insert = tx
+            .prepare_cached(
+                "INSERT INTO events (event_key, repo_db_id, kind, git_ref, before_oid, after_oid,
+                   actor_login, actor_db_id, occurred_at, occurred_at_ms, fetched_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT (event_key) DO NOTHING",
+            )
+            .map_err(|e| Error::cache("prepare events", e))?;
+        for e in &r.events {
+            if e.repo_db_id != r.repo_db_id {
+                return Err(Error::Internal("an event of another repo".into()));
+            }
+            insert
+                .execute(params![
+                    e.key,
+                    repo,
+                    e.kind,
+                    e.git_ref,
+                    e.before_oid,
+                    e.after_oid,
+                    e.actor_login,
+                    e.actor_db_id.map(|id| to_i64(id, "actor ID")).transpose()?,
+                    e.occurred_at,
+                    e.occurred_at_ms,
+                    started_ms,
+                ])
+                .map_err(|err| Error::cache(format!("store event {}", e.key), err))?;
+        }
+    }
+    let newest = r.events.first().map(|e| e.key.as_str());
+    tx.execute(
+        "INSERT INTO event_sync (repo_db_id, etag, newest_key, complete_since_ms,
+           last_attempt_ms, last_success_ms, last_error)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL)
+         ON CONFLICT (repo_db_id) DO UPDATE SET
+           etag = CASE WHEN ?6 THEN event_sync.etag ELSE excluded.etag END,
+           newest_key = coalesce(excluded.newest_key, event_sync.newest_key),
+           complete_since_ms = coalesce(excluded.complete_since_ms, event_sync.complete_since_ms),
+           last_attempt_ms = max(event_sync.last_attempt_ms, excluded.last_attempt_ms),
+           last_success_ms = excluded.last_success_ms, last_error = NULL",
+        params![
+            repo,
+            r.etag,
+            newest,
+            r.complete_since_ms,
+            started_ms,
+            r.not_modified
+        ],
+    )
+    .map_err(|e| Error::cache("store event sync", e))?;
+    let oldest = now_ms - crate::events::RETENTION.as_millis() as i64;
+    tx.execute("DELETE FROM events WHERE occurred_at_ms < ?1", [oldest])
+        .map_err(|e| Error::cache("remove old events", e))?;
+    tx.commit().map_err(|e| Error::cache("commit events", e))
+}
+
+/// A failed event sync: the stored events and their state stay.
+pub(super) fn record_events_failure(
+    conn: &Connection,
+    repo_db_id: u64,
+    started_ms: i64,
+    error: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO event_sync (repo_db_id, last_attempt_ms, last_error) VALUES (?1, ?2, ?3)
+         ON CONFLICT (repo_db_id) DO UPDATE SET
+           last_attempt_ms = max(event_sync.last_attempt_ms, excluded.last_attempt_ms),
+           last_error = excluded.last_error",
+        params![to_i64(repo_db_id, "repo ID")?, started_ms, error],
+    )
+    .map_err(|e| Error::cache("store event sync failure", e))?;
+    Ok(())
+}
+
+/// Store a repo seen outside a PR (a repo listed in the config).
+pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (repo_db_id) DO UPDATE SET
+           node_id = excluded.node_id, full_name = excluded.full_name,
+           is_private = excluded.is_private, fetched_at_ms = excluded.fetched_at_ms
+         WHERE excluded.fetched_at_ms >= repos.fetched_at_ms",
+        params![
+            to_i64(repo.db_id, "repo ID")?,
+            repo.node_id,
+            repo.full_name,
+            repo.is_private,
+            started_ms
+        ],
+    )
+    .map_err(|e| Error::cache(format!("store repo {}", repo.full_name), e))?;
+    Ok(())
+}
+
 /// Known with the details; `None` details keep "unknown".
 fn my_review_params(details: Option<&PrDetails>) -> (bool, Option<&str>, Option<i64>) {
     match details {
@@ -811,7 +931,8 @@ pub(super) fn prune(conn: &mut Connection, now_ms: i64) -> Result<usize> {
         )
         .map_err(|e| Error::cache("prune pull requests", e))?;
     tx.execute(
-        "DELETE FROM repos WHERE repo_db_id NOT IN (SELECT repo_db_id FROM pull_requests)",
+        "DELETE FROM repos WHERE repo_db_id NOT IN (SELECT repo_db_id FROM pull_requests)
+           AND repo_db_id NOT IN (SELECT repo_db_id FROM events)",
         [],
     )
     .map_err(|e| Error::cache("prune repos", e))?;

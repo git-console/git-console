@@ -19,6 +19,7 @@ pub fn start(
     dirs: Dirs,
     selector: Option<Selector>,
     sections: Vec<Section>,
+    repos: Vec<String>,
 ) -> impl FnOnce(mpsc::Sender<Update>, mpsc::Receiver<Command>) {
     move |updates, commands| {
         tokio::spawn(async move {
@@ -39,11 +40,15 @@ pub fn start(
             // account there decides the login.
             let state_dir = dirs.state.clone();
             let connect = move || connect(dirs.clone(), selector.clone(), last_host.clone());
+            let setup = session::Setup {
+                sections,
+                state_dir: Some(state_dir),
+                repos,
+            };
             session::run(
                 preload,
-                Some(state_dir),
+                setup,
                 connect,
-                sections,
                 commands,
                 updates,
                 ngt_core::time::now_ms,

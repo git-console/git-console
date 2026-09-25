@@ -37,7 +37,7 @@ struct GhFile {
 
 /// `owner/repo` with only the characters GitHub allows, so nothing else
 /// reaches a URL path.
-fn checked_name(full_name: &str) -> Result<&str> {
+pub(crate) fn checked_name(full_name: &str) -> Result<&str> {
     let ok = full_name.split_once('/').is_some_and(|(owner, repo)| {
         let part = |s: &str| {
             !s.is_empty()

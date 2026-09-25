@@ -1,0 +1,44 @@
+[
+ {
+  "id": 44542532625,
+  "node_id": "PSH_kwLODKw3uc8AAAAKXvEcEQ",
+  "before": "9b6eae11d703801563ec6ece3e3ea939320a6d28",
+  "after": "0000000000000000000000000000000000000000",
+  "ref": "refs/heads/bagtoad/allow-ghu-tokens-for-attach",
+  "timestamp": "2026-09-25T07:51:36Z",
+  "activity_type": "branch_deletion",
+  "actor": {
+   "login": "BagToad",
+   "id": 47394200,
+   "type": "User"
+  }
+ },
+ {
+  "id": 44542531264,
+  "node_id": "PSH_kwLODKw3uc8AAAAKXvEWwA",
+  "before": "babd691446b9c935574771ef31e85e88f1362e4a",
+  "after": "9b031151a825bda919203c5202876a725d637368",
+  "ref": "refs/heads/trunk",
+  "timestamp": "2026-09-25T07:51:35Z",
+  "activity_type": "pr_merge",
+  "actor": {
+   "login": "BagToad",
+   "id": 47394200,
+   "type": "User"
+  }
+ },
+ {
+  "id": 44537823191,
+  "node_id": "PSH_kwLODKw3uc8AAAAKXqk_1w",
+  "before": "362a5eb03dcc16af5e313ab8ae5a0cfdc4569e46",
+  "after": "0000000000000000000000000000000000000000",
+  "ref": "refs/heads/bagtoad/readme-seo",
+  "timestamp": "2026-09-25T06:41:00Z",
+  "activity_type": "branch_deletion",
+  "actor": {
+   "login": "williammartin",
+   "id": 1611510,
+   "type": "User"
+  }
+ }
+]

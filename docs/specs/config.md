@@ -85,3 +85,22 @@ rr = "pr list --needs-review"
 Aliases work in the TUI bar only. The CLI does not read them: a script must
 mean the same on every machine.
 
+## `[changes]`
+
+The change flow (NEX-48). ngt reads the activity (pushes, force pushes,
+merges, branch creation and deletion) of the repos in "my world": every
+repo with a PR in one of my sections, plus these:
+
+```toml
+[changes]
+repos = ["cli/cli", "org/service"]
+```
+
+| Key | Meaning |
+|---|---|
+| `repos` | More repos, as `owner/name`. Anything else is a config error. |
+
+Events are read every 5 minutes while you use ngt, every 15 while you are
+away, and not at all after 30 minutes idle. An unchanged feed costs no
+rate limit. Events are kept for 90 days.
+

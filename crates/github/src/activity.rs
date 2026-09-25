@@ -1,0 +1,92 @@
+//! Repository activity over REST (NEX-48): pushes, force pushes, merges
+//! and branch events, newest first. Addressed by the repo's database ID,
+//! which survives renames. Answers with an ETag; a 304 is free.
+
+use ngt_core::cache::RepoRecord;
+use ngt_core::events::{ActivityPage, EventRecord};
+use ngt_core::{Error, Result};
+use serde::Deserialize;
+
+use crate::client::{Client, Conditional, encode_cursor};
+use crate::files::checked_name;
+use crate::time::parse_ms;
+
+#[derive(Debug, Deserialize)]
+struct Activity {
+    id: u64,
+    before: Option<String>,
+    after: Option<String>,
+    #[serde(rename = "ref")]
+    git_ref: String,
+    timestamp: String,
+    activity_type: String,
+    actor: Option<Actor>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Actor {
+    login: String,
+    id: u64,
+}
+
+pub async fn page(
+    client: &Client,
+    repo_db_id: u64,
+    after: Option<String>,
+    etag: Option<String>,
+) -> Result<ActivityPage> {
+    let mut path = format!("/repositories/{repo_db_id}/activity?per_page=100");
+    if let Some(cursor) = after {
+        path.push_str("&after=");
+        path.push_str(&encode_cursor(&cursor));
+    }
+    let (data, next, etag) = match client
+        .rest_get_if::<Vec<Activity>>(&path, etag.as_deref())
+        .await?
+    {
+        Conditional::NotModified => return Ok(ActivityPage::NotModified),
+        Conditional::Page { data, next, etag } => (data, next, etag),
+    };
+    let bad = |what: &str| Error::Host {
+        host: client.host().to_string(),
+        message: format!("activity answer has an invalid {what}"),
+    };
+    let events = data
+        .into_iter()
+        .map(|a| {
+            Ok(EventRecord {
+                key: format!("activity:{}", a.id),
+                repo_db_id,
+                occurred_at_ms: parse_ms(&a.timestamp).ok_or_else(|| bad("time"))?,
+                occurred_at: a.timestamp,
+                kind: a.activity_type,
+                git_ref: a.git_ref,
+                before_oid: a.before,
+                after_oid: a.after,
+                actor_login: a.actor.as_ref().map(|x| x.login.clone()),
+                actor_db_id: a.actor.map(|x| x.id).filter(|id| *id > 0),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(ActivityPage::Page { events, next, etag })
+}
+
+#[derive(Debug, Deserialize)]
+struct Repo {
+    id: u64,
+    node_id: String,
+    full_name: String,
+    private: bool,
+}
+
+/// A repo by `owner/name`, for repos listed in the config.
+pub async fn repo(client: &Client, full_name: &str) -> Result<RepoRecord> {
+    let name = checked_name(full_name)?;
+    let (r, _) = client.rest_get::<Repo>(&format!("/repos/{name}")).await?;
+    Ok(RepoRecord {
+        db_id: r.id,
+        node_id: r.node_id,
+        full_name: r.full_name,
+        is_private: r.private,
+    })
+}

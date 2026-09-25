@@ -216,6 +216,36 @@ CREATE TABLE pr_diff_files (
   PRIMARY KEY (pr_pk, position)
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 6 (NEX-48): events of the repos in my world, and where each
+    // repo's event history stands. Events never change once stored.
+    r#"
+CREATE TABLE events (
+  event_key      TEXT PRIMARY KEY CHECK (event_key LIKE 'activity:_%'),
+  repo_db_id     INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  kind           TEXT NOT NULL CHECK (kind <> ''),
+  git_ref        TEXT NOT NULL,
+  before_oid     TEXT CHECK (before_oid IS NULL OR length(before_oid) >= 40),
+  after_oid      TEXT CHECK (after_oid IS NULL OR length(after_oid) >= 40),
+  actor_login    TEXT,
+  actor_db_id    INTEGER CHECK (actor_db_id IS NULL OR actor_db_id > 0),
+  occurred_at    TEXT NOT NULL CHECK (occurred_at <> ''),
+  occurred_at_ms INTEGER NOT NULL,
+  fetched_at_ms  INTEGER NOT NULL
+) STRICT;
+CREATE INDEX events_repo_time ON events (repo_db_id, occurred_at_ms);
+CREATE INDEX events_time ON events (occurred_at_ms);
+
+CREATE TABLE event_sync (
+  repo_db_id        INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+  etag              TEXT,
+  newest_key        TEXT,
+  complete_since_ms INTEGER,
+  last_attempt_ms   INTEGER NOT NULL,
+  last_success_ms   INTEGER,
+  last_error        TEXT,
+  CHECK (last_success_ms IS NULL OR last_success_ms <= last_attempt_ms)
+) STRICT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

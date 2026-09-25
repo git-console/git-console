@@ -46,6 +46,9 @@ fn ms_of(d: Duration) -> i64 {
     d.as_millis() as i64
 }
 
+/// One `repo_activity` call: repo, cursor, ETag.
+type ActivityCall = (u64, Option<String>, Option<String>);
+
 #[derive(Default)]
 struct State {
     answers: Mutex<VecDeque<Result<SearchResult>>>,
@@ -60,6 +63,9 @@ struct State {
     /// Answers for `pr_by_number`, and what each call asked for.
     by_number: Mutex<VecDeque<Result<PrDetailRecord>>>,
     by_number_calls: Mutex<Vec<(String, u64)>>,
+    /// Answers for `repo_activity`, and what each call asked for.
+    activity: Mutex<VecDeque<Result<crate::events::ActivityPage>>>,
+    activity_calls: Mutex<Vec<ActivityCall>>,
     /// Answers for `pr_diff`, and how many calls came.
     diffs: Mutex<VecDeque<Result<crate::diff::PrDiff>>>,
     diff_calls: AtomicU32,
@@ -118,6 +124,27 @@ impl Provider for Fake {
         self.0.detail_calls.lock().unwrap().push(clock());
         let next = self.0.details.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no detail answer".into())))
+    }
+
+    async fn repo_activity(
+        &self,
+        repo_db_id: u64,
+        after: Option<String>,
+        etag: Option<String>,
+    ) -> Result<crate::events::ActivityPage> {
+        self.0
+            .activity_calls
+            .lock()
+            .unwrap()
+            .push((repo_db_id, after, etag));
+        let next = self.0.activity.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no activity answer".into())))
+    }
+
+    async fn repo(&self, full_name: &str) -> Result<crate::cache::RepoRecord> {
+        Err(Error::NotFound {
+            what: full_name.into(),
+        })
     }
 
     async fn pr_diff(
@@ -328,15 +355,12 @@ impl Run {
         let (tx, updates) = mpsc::channel(4096);
         let (commands, cmd_rx) = mpsc::channel(64);
         let state_dir = STATE_DIR.with(|s| s.borrow().clone());
-        tokio::spawn(run(
-            preload,
+        let setup = Setup {
+            sections: sections(),
             state_dir,
-            connect,
-            sections(),
-            cmd_rx,
-            tx,
-            clock,
-        ));
+            repos: Vec::new(),
+        };
+        tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
         let (bark, dog) = watch::channel(false);
         std::thread::spawn(move || {
@@ -1904,6 +1928,100 @@ mod diffs {
             cache.get_pr_diff(pr_id(1)).await.unwrap().unwrap().head_oid,
             HEAD,
             "a failed fetch keeps the stored diff"
+        );
+    }
+}
+
+mod events {
+    use super::*;
+    use crate::events::{ActivityPage, EventRecord};
+
+    fn ev(id: u64) -> EventRecord {
+        EventRecord {
+            key: format!("activity:{id}"),
+            repo_db_id: 7,
+            kind: "push".into(),
+            git_ref: "refs/heads/main".into(),
+            before_oid: None,
+            after_oid: None,
+            actor_login: Some("lena".into()),
+            actor_db_id: Some(3),
+            occurred_at: "2026-09-26T10:00:00Z".into(),
+            occurred_at_ms: clock() - 1_000,
+        }
+    }
+
+    /// NEX-48: after connecting, the session reads the events of my
+    /// world's repos (here repo 7, from the section) and stores them; the
+    /// next read, minutes later, sends the ETag and a 304 changes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn my_worlds_events_are_read_and_then_polled_with_the_etag() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("events").await;
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![ev(2), ev(1)],
+                next: None,
+                etag: Some("E".into()),
+            }),
+            Ok(ActivityPage::NotModified),
+        ]);
+        // Section syncs every minute; stay present meanwhile.
+        for _ in 0..7 {
+            run.send(Command::Active).await;
+            run.sync_done().await;
+        }
+        let calls = state.activity_calls.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            [(7, None, None), (7, None, Some("E".into()))],
+            "first read, then a poll with the ETag"
+        );
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let stored = cache.event_state(7).await.unwrap();
+        assert_eq!(stored.newest_key.as_deref(), Some("activity:2"));
+        assert_eq!(stored.etag.as_deref(), Some("E"));
+    }
+
+    /// A rate limit stops the run: every next request would fail too. A
+    /// config repo that cannot be found is skipped, not fatal.
+    #[tokio::test(start_paused = true)]
+    async fn a_rate_limit_stops_the_run_and_a_missing_config_repo_does_not() {
+        fresh_clock();
+        let dir = Dir::new("events-stop");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let mut other = pr(2);
+        other.repo.db_id = 8;
+        other.repo.node_id = "R_8".into();
+        other.repo.full_name = "org/other".into();
+        seed(&cache, vec![pr(1), other], MIN).await;
+        let state = Arc::new(State::default());
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .extend([rate_limited(30).map(|_| ActivityPage::NotModified)]);
+        let err = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &["org/unknown".to_owned()],
+            clock,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::RateLimited);
+        assert_eq!(
+            state.activity_calls.lock().unwrap().len(),
+            1,
+            "stopped after the first repo"
+        );
+        assert!(
+            cache
+                .event_state(7)
+                .await
+                .unwrap()
+                .last_success_ms
+                .is_none()
         );
     }
 }

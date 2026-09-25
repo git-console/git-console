@@ -1033,10 +1033,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 5, 4 and 3, as a cache from an older release would be.
+    // Undo steps 6 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE pr_diff_files; DROP TABLE pr_diffs;
+        "DROP TABLE event_sync; DROP TABLE events;
+         DROP TABLE pr_diff_files; DROP TABLE pr_diffs;
          DROP TABLE review_changes;
          ALTER TABLE pull_requests DROP COLUMN my_review_at_ms;
          ALTER TABLE pull_requests DROP COLUMN my_review_oid;
@@ -1255,5 +1256,155 @@ mod diffs {
                 .is_err(),
             "a diff for a PR the cache does not hold"
         );
+    }
+}
+
+mod events {
+    use super::*;
+    use crate::events::{EventRecord, RETENTION, RepoEvents};
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn ev(id: u64, at: i64) -> EventRecord {
+        EventRecord {
+            key: format!("activity:{id}"),
+            repo_db_id: 1,
+            kind: "push".into(),
+            git_ref: "refs/heads/main".into(),
+            before_oid: Some("a".repeat(40)),
+            after_oid: Some("b".repeat(40)),
+            actor_login: Some("lena".into()),
+            actor_db_id: Some(7),
+            occurred_at: "2026-09-26T10:00:00Z".into(),
+            occurred_at_ms: at,
+        }
+    }
+
+    fn run(events: Vec<EventRecord>, etag: &str, since: Option<i64>) -> RepoEvents {
+        RepoEvents {
+            repo_db_id: 1,
+            events,
+            etag: Some(etag.into()),
+            complete_since_ms: since,
+            not_modified: false,
+        }
+    }
+
+    async fn keys(cache: &Cache) -> Vec<String> {
+        let path = cache.path().to_owned();
+        tokio::task::spawn_blocking(move || {
+            let conn = Connection::open(path).unwrap();
+            let mut stmt = conn
+                .prepare("SELECT event_key FROM events ORDER BY occurred_at_ms DESC")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        })
+        .await
+        .unwrap()
+    }
+
+    /// NEX-48: events are stored once; a known event never changes; a 304
+    /// keeps the ETag and the history; a failure keeps everything;
+    /// events past the retention go.
+    #[tokio::test]
+    async fn events_are_stored_once_and_kept_for_the_retention() {
+        let dir = Dir::new("events");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        assert_eq!(cache.world_repos().await.unwrap(), [1]);
+
+        let old = NOW - RETENTION.as_millis() as i64 - 1;
+        cache
+            .record_repo_events(
+                run(vec![ev(2, NOW - 5), ev(1, old)], "E1", Some(NOW - 9)),
+                50,
+                NOW - 10,
+            )
+            .await
+            .unwrap();
+        let mut again = ev(2, NOW - 5);
+        again.kind = "force_push".into();
+        cache
+            .record_repo_events(run(vec![ev(3, NOW - 1), again], "E2", None), 60, NOW)
+            .await
+            .unwrap();
+        assert_eq!(
+            keys(&cache).await,
+            ["activity:3", "activity:2"],
+            "the old event is gone"
+        );
+        let state = cache.event_state(1).await.unwrap();
+        assert_eq!(state.etag.as_deref(), Some("E2"));
+        assert_eq!(state.newest_key.as_deref(), Some("activity:3"));
+        assert_eq!(
+            state.complete_since_ms,
+            Some(NOW - 9),
+            "kept when not known anew"
+        );
+
+        let unchanged = RepoEvents {
+            not_modified: true,
+            etag: None,
+            ..run(vec![], "x", None)
+        };
+        cache.record_repo_events(unchanged, 70, NOW).await.unwrap();
+        cache
+            .record_events_failure(1, 80, "timed out".into())
+            .await
+            .unwrap();
+        let state = cache.event_state(1).await.unwrap();
+        assert_eq!(state.etag.as_deref(), Some("E2"));
+        assert_eq!(state.last_success_ms, Some(70));
+        assert_eq!(keys(&cache).await.len(), 2);
+
+        let path = cache.path().to_owned();
+        drop(cache);
+        let conn = Connection::open(&path).unwrap();
+        let stored_kind: String = conn
+            .query_row(
+                "SELECT kind FROM events WHERE event_key = 'activity:2'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_kind, "push", "a stored event never changes");
+        for sql in [
+            "INSERT INTO events (event_key, repo_db_id, kind, git_ref, occurred_at, occurred_at_ms, fetched_at_ms) VALUES ('x', 1, 'push', 'r', 't', 1, 1)",
+            "INSERT INTO events (event_key, repo_db_id, kind, git_ref, before_oid, occurred_at, occurred_at_ms, fetched_at_ms) VALUES ('activity:9', 1, 'push', 'r', 'short', 't', 1, 1)",
+            "INSERT INTO events (event_key, repo_db_id, kind, git_ref, occurred_at, occurred_at_ms, fetched_at_ms) VALUES ('activity:9', 999, 'push', 'r', 't', 1, 1)",
+        ] {
+            conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+            assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
+        }
+    }
+
+    /// A repo with events stays through the prune even without PRs; a
+    /// repo with neither goes.
+    #[tokio::test]
+    async fn the_prune_keeps_repos_with_events() {
+        let dir = Dir::new("events-prune");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let repo = |id: u64| RepoRecord {
+            db_id: id,
+            node_id: format!("R_{id}"),
+            full_name: format!("org/r{id}"),
+            is_private: false,
+        };
+        cache.record_repo(repo(1), 10).await.unwrap();
+        cache.record_repo(repo(2), 10).await.unwrap();
+        cache
+            .record_repo_events(run(vec![ev(5, NOW - 5)], "E", None), 20, NOW)
+            .await
+            .unwrap();
+        cache.prune(NOW).await.unwrap();
+        assert_eq!(cache.repo_id("org/r1".into()).await.unwrap(), Some(1));
+        assert_eq!(cache.repo_id("org/r2".into()).await.unwrap(), None);
+        assert_eq!(keys(&cache).await, ["activity:5"]);
     }
 }

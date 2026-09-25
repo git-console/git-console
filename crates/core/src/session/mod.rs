@@ -40,6 +40,21 @@ pub const LIST_LIMIT: usize = 1_000;
 /// `time::now_ms`; tests pass a clock that follows tokio's paused time.
 pub type Clock = fn() -> i64;
 
+/// What a session is set up with.
+#[derive(Debug, Clone, Default)]
+pub struct Setup {
+    /// Every section, in order; at least one.
+    pub sections: Vec<Section>,
+    /// Where history files live; `None` keeps no history (tests).
+    pub state_dir: Option<PathBuf>,
+    /// Repos of my world beyond my sections' (`owner/name`, config).
+    pub repos: Vec<String>,
+}
+
+/// The first event sync waits this long after connecting, so the section
+/// sync the user looks at goes first.
+const EVENTS_AFTER_CONNECT: Duration = Duration::from_secs(20);
+
 /// A saved section: a host query with a title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
@@ -334,6 +349,8 @@ enum Done<P> {
     Detail(PrId, std::path::PathBuf, Result<()>),
     /// A `Find` that went to the host, the cache it wrote to, and the PR.
     Found(PrTarget, std::path::PathBuf, Result<PrSummary>),
+    /// An event sync of my world, and the cache it wrote to.
+    Events(PathBuf, Result<crate::events::WorldSync>),
     /// A diff fetch, and the cache of the account it wrote to.
     Diffed(PrId, PathBuf, Result<crate::diff::PrDiff>),
     /// A prepare, and the cache of the account it read for.
@@ -378,6 +395,10 @@ struct Session<P> {
     state_dir: Option<PathBuf>,
     /// The last write prepared, for the account whose cache this is.
     prepared: Option<(WriteTarget, WriteKind, PathBuf)>,
+    /// Repos of my world beyond my sections' (NEX-48).
+    world_repos: Vec<String>,
+    /// When my world's events are due; `None` until connected.
+    events_next_ms: Option<i64>,
 }
 
 impl<P: Provider + Send + Sync> Session<P> {
@@ -540,6 +561,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.open_pr = None;
             self.detail_next_ms = None;
             self.prepared = None;
+        }
+        if self.events_next_ms.is_none() || !same {
+            self.events_next_ms = Some((self.clock)() + ms(EVENTS_AFTER_CONNECT));
         }
         self.shown = Some((c.cache, c.label.clone()));
         self.provider = Some(Arc::new(c.provider));
@@ -851,6 +875,64 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(u).await
     }
 
+    /// When my world's events are due, if the session can read them now.
+    fn events_wake_ms(&self) -> Option<i64> {
+        if self.provider.is_none() || self.blocked {
+            return None;
+        }
+        self.events_next_ms
+    }
+
+    /// Claim the shared event sync and start it; `None` when another
+    /// process holds it or the user is gone.
+    async fn start_events<'a>(&mut self) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let now = (self.clock)();
+        let Some(every) = crate::events::interval(self.presence()) else {
+            self.events_next_ms = Some(now + ms(schedule::FOCUSED));
+            return None;
+        };
+        self.events_next_ms = Some(now + ms(every));
+        let provider = self.provider.clone()?;
+        let (cache, _) = self.shown.clone()?;
+        match cache.claim_events(now, now + ms(every)).await {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(e) => {
+                tracing::warn!("cannot claim the event sync: {e}");
+                return None;
+            }
+        }
+        let (extra, clock) = (self.world_repos.clone(), self.clock);
+        Some(Box::pin(async move {
+            let result = crate::events::sync_world(&*provider, &cache, &extra, clock).await;
+            Done::Events(cache.path().to_owned(), result)
+        }))
+    }
+
+    fn events_done(&mut self, result: Result<crate::events::WorldSync>) {
+        match result {
+            Ok(w) => tracing::info!(
+                repos = w.repos,
+                new = w.new_events,
+                failed = w.failed.len(),
+                "events synced"
+            ),
+            Err(e) => {
+                tracing::warn!(code = e.code().as_str(), "event sync stopped: {e}");
+                if let Error::RateLimited {
+                    retry_after_secs, ..
+                } = &e
+                {
+                    let until = (self.clock)() + 1_000 * *retry_after_secs as i64;
+                    self.events_next_ms = Some(self.events_next_ms.unwrap_or(until).max(until));
+                }
+            }
+        }
+    }
+
     /// Show the stored diff, and fetch one if it is not for the current head.
     async fn open_diff<'a>(&mut self, id: PrId) -> (bool, Option<Pending<'a, P>>)
     where
@@ -1045,9 +1127,8 @@ impl<P: Provider + Send + Sync> Session<P> {
 /// may pass (the network). `state_dir` holds the command-bar history.
 pub async fn run<P, C, F>(
     preload: Option<(Cache, String)>,
-    state_dir: Option<PathBuf>,
+    setup: Setup,
     mut connect: C,
-    sections: Vec<Section>,
     mut commands: mpsc::Receiver<Command>,
     updates: mpsc::Sender<Update>,
     clock: Clock,
@@ -1056,12 +1137,19 @@ pub async fn run<P, C, F>(
     C: FnMut() -> F,
     F: Future<Output = Result<Connected<P>>> + Send,
 {
+    let Setup {
+        sections,
+        state_dir,
+        repos,
+    } = setup;
     assert!(
         !sections.is_empty(),
         "at least one section (config checks this)"
     );
     let mut s = Session {
         sections,
+        world_repos: repos,
+        events_next_ms: None,
         visible: 0,
         updates,
         clock,
@@ -1099,6 +1187,7 @@ pub async fn run<P, C, F>(
     let mut find_pending: Option<Pending<'_, P>> = None;
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
+    let mut events_pending: Option<Pending<'_, P>> = None;
     let mut due_ms: Option<i64> = None;
     loop {
         let now = clock();
@@ -1121,7 +1210,12 @@ pub async fn run<P, C, F>(
         } else {
             None
         };
-        let wake_ms = earliest(section_wake, detail_wake);
+        let events_wake = if events_pending.is_none() {
+            s.events_wake_ms()
+        } else {
+            None
+        };
+        let wake_ms = earliest(earliest(section_wake, detail_wake), events_wake);
         let sleep = Duration::from_millis(wake_ms.map_or(0, |w| (w - now).max(0)) as u64);
         let alive = tokio::select! {
             cmd = commands.recv() => match cmd {
@@ -1195,7 +1289,11 @@ pub async fn run<P, C, F>(
                     Done::Connected(Err(err)) => s.connect_failed(&err).await,
                     Done::Synced(result) => s.synced(result).await,
                     Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
-                    Done::Found(..) | Done::Prepared(..) | Done::Written(..) | Done::Diffed(..) => {
+                    Done::Found(..)
+                    | Done::Prepared(..)
+                    | Done::Written(..)
+                    | Done::Diffed(..)
+                    | Done::Events(..) => {
                         unreachable!("finds and writes run in their own slots")
                     }
                 }
@@ -1206,6 +1304,19 @@ pub async fn run<P, C, F>(
                     Done::Prepared(target, kind, cache, result) => s.prepared_done(target, kind, cache, result).await,
                     Done::Written(w, result, refreshed) => s.written(w, result, refreshed).await,
                     _ => unreachable!("only writes run here"),
+                }
+            },
+            done = async { events_pending.as_mut().expect("guarded").await }, if events_pending.is_some() => {
+                events_pending = None;
+                match done {
+                    Done::Events(cache, result) => {
+                        // A result for an account no longer on screen changes nothing.
+                        if s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache) {
+                            s.events_done(result);
+                        }
+                        true
+                    }
+                    _ => unreachable!("only event syncs run here"),
                 }
             },
             done = async { diff_pending.as_mut().expect("guarded").await }, if diff_pending.is_some() => {
@@ -1233,6 +1344,9 @@ pub async fn run<P, C, F>(
                 let now = clock();
                 if detail_wake.is_some_and(|w| w <= now) {
                     detail_pending = s.start_detail();
+                }
+                if events_wake.is_some_and(|w| w <= now) {
+                    events_pending = s.start_events().await;
                 }
                 let manual = manual_ms.is_some_and(|m| m <= now);
                 if section_wake.is_none_or(|w| w > now) {

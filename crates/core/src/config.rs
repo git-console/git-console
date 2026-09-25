@@ -21,6 +21,16 @@ pub struct Config {
     /// `[aliases]`: a short name for a command-bar line, such as
     /// `mine = "pr list --section 'My PRs'"`. The TUI bar only.
     pub aliases: BTreeMap<String, String>,
+    /// `[changes]`: the change flow (NEX-48).
+    pub changes: ChangesConfig,
+}
+
+/// `[changes]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ChangesConfig {
+    /// Repos of my world beyond the ones in my sections, as `owner/name`.
+    pub repos: Vec<String>,
 }
 
 /// One `[[sections]]` entry.
@@ -150,6 +160,21 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
     unknown_keys.sort();
     let sections = sections(&config)?;
     check_aliases(&config.aliases)?;
+    for name in &config.changes.repos {
+        let ok = name.split_once('/').is_some_and(|(owner, repo)| {
+            let part = |s: &str| {
+                !s.is_empty()
+                    && s != "."
+                    && s != ".."
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            };
+            part(owner) && part(repo)
+        });
+        if !ok {
+            return Err(format!("changes.repos: `{name}` is not owner/name"));
+        }
+    }
     Ok(Loaded {
         config,
         unknown_keys,
@@ -231,6 +256,16 @@ mod tests {
         ] {
             let err = parse(text).unwrap_err();
             assert!(err.contains(want), "{text:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn change_repos_are_owner_and_name() {
+        let loaded = parse("[changes]\nrepos = [\"cli/cli\", \"org/my.repo\"]\n").unwrap();
+        assert_eq!(loaded.config.changes.repos, ["cli/cli", "org/my.repo"]);
+        for bad in ["\"cli\"", "\"a/b/c\"", "\"../x\"", "\"a/b?c\""] {
+            let err = parse(&format!("[changes]\nrepos = [{bad}]\n")).unwrap_err();
+            assert!(err.contains("not owner/name"), "{bad}: {err}");
         }
     }
 

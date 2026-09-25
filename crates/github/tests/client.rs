@@ -1072,3 +1072,85 @@ mod files {
         assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
     }
 }
+
+mod activity {
+    use super::*;
+    use ngt_core::events::ActivityPage;
+    use wiremock::matchers::header;
+
+    const PATH: &str = "/repositories/212613049/activity";
+
+    /// A real answer (cli/cli, 2026-09-26): mapped verbatim; the Link
+    /// header gives the next cursor; the ETag comes back.
+    #[tokio::test]
+    async fn a_page_is_mapped_with_its_cursor_and_etag() {
+        let (server, gh) = setup().await;
+        let body: Value =
+            serde_json::from_str(include_str!("fixtures/activity_cli_3.json")).unwrap();
+        let first = body[0].clone();
+        Mock::given(method("GET"))
+            .and(path(PATH))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("etag", "W/\"abc\"")
+                    .insert_header(
+                        "link",
+                        "<https://api.github.com/repositories/212613049/activity?per_page=100&after=Y3Vyc29yOnYy%3D%3D>; rel=\"next\"",
+                    )
+                    .set_body_json(body),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let ActivityPage::Page { events, next, etag } =
+            gh.repo_activity(212_613_049, None, None).await.unwrap()
+        else {
+            panic!("expected a page");
+        };
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].key, format!("activity:{}", first["id"]));
+        assert_eq!(events[0].kind, first["activity_type"].as_str().unwrap());
+        assert_eq!(events[0].occurred_at, first["timestamp"].as_str().unwrap());
+        assert_eq!(next.as_deref(), Some("Y3Vyc29yOnYy=="));
+        assert_eq!(etag.as_deref(), Some("W/\"abc\""));
+    }
+
+    /// The stored ETag goes out; a 304 is "not modified", not an error.
+    #[tokio::test]
+    async fn an_unchanged_feed_is_a_304() {
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path(PATH))
+            .and(header("if-none-match", "W/\"abc\""))
+            .respond_with(ResponseTemplate::new(304))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let got = gh
+            .repo_activity(212_613_049, None, Some("W/\"abc\"".into()))
+            .await
+            .unwrap();
+        assert_eq!(got, ActivityPage::NotModified);
+    }
+
+    /// A cursor goes out escaped; a page with a bad time fails whole.
+    #[tokio::test]
+    async fn cursors_are_escaped_and_bad_times_fail() {
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path(PATH))
+            .and(wiremock::matchers::query_param("after", "a+b/c="))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "id": 1, "before": null, "after": null, "ref": "refs/heads/main",
+                "timestamp": "yesterday", "activity_type": "push", "actor": null
+            }])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let err = gh
+            .repo_activity(212_613_049, Some("a+b/c=".into()), None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid time"), "{err}");
+    }
+}

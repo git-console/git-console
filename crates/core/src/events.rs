@@ -1,0 +1,397 @@
+//! The event store (NEX-48): what happened in the repos of my world —
+//! pushes, force pushes, merges, branch creation and deletion — from
+//! GitHub's repository activity (`GET /repositories/{id}/activity`).
+//!
+//! Research: `docs/research/engineering/19-change-flow-and-correlation.md`.
+//! - The activity feed is the only source for the time of a normal push.
+//!   Newest first, cursor pages of 100, ETags: a 304 costs no rate limit
+//!   (checked 2026-09-26).
+//! - Events never change: they are stored once, keyed on the host's ID.
+//! - A sync reads pages until it reaches an event it already holds. If it
+//!   stops at the page cap first, the store says where its history is
+//!   complete from, instead of pretending to be complete.
+//! - Events older than `RETENTION` are removed (founder: 90 days).
+
+use std::time::Duration;
+
+/// Events are kept this long (founder, 2026-09-25).
+pub const RETENTION: Duration = Duration::from_secs(90 * 24 * 3600);
+
+/// Pages read in one sync of one repo, at most (100 events each).
+pub const MAX_PAGES: usize = 10;
+
+/// One event, as the host reported it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventRecord {
+    /// `activity:<host id>`: stable, never reused.
+    pub key: String,
+    pub repo_db_id: u64,
+    /// `push`, `force_push`, `pr_merge`, `merge_queue_merge`,
+    /// `branch_creation`, `branch_deletion`; kept verbatim, also when new.
+    pub kind: String,
+    /// The full ref, for example `refs/heads/main`.
+    pub git_ref: String,
+    /// Commits before and after, verbatim (all zeros for none).
+    pub before_oid: Option<String>,
+    pub after_oid: Option<String>,
+    pub actor_login: Option<String>,
+    pub actor_db_id: Option<u64>,
+    /// The host's timestamp, verbatim.
+    pub occurred_at: String,
+    pub occurred_at_ms: i64,
+}
+
+/// One answer of the activity feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivityPage {
+    /// Nothing new since the ETag.
+    NotModified,
+    Page {
+        /// Newest first.
+        events: Vec<EventRecord>,
+        /// Cursor of the next, older page.
+        next: Option<String>,
+        etag: Option<String>,
+    },
+}
+
+/// What one repo's sync stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoEvents {
+    pub repo_db_id: u64,
+    /// Newest first. Empty on 304.
+    pub events: Vec<EventRecord>,
+    /// The first page's ETag, for the next poll.
+    pub etag: Option<String>,
+    /// The store holds every event from this time on (when known).
+    /// `None`: unchanged (a 304, or no events at all).
+    pub complete_since_ms: Option<i64>,
+    pub not_modified: bool,
+}
+
+/// Where a repo's stored events stand.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EventState {
+    pub etag: Option<String>,
+    /// The newest stored event.
+    pub newest_key: Option<String>,
+    pub complete_since_ms: Option<i64>,
+    pub last_success_ms: Option<i64>,
+}
+
+/// Read one repo's new events: stop at the first event already stored,
+/// at the retention limit, or at `MAX_PAGES`. `page` fetches one page
+/// (`after` = cursor, `etag` only for the first page).
+pub async fn read_new<F, Fut>(
+    repo_db_id: u64,
+    state: &EventState,
+    now_ms: i64,
+    mut page: F,
+) -> crate::Result<RepoEvents>
+where
+    F: FnMut(Option<String>, Option<String>) -> Fut,
+    Fut: std::future::Future<Output = crate::Result<ActivityPage>>,
+{
+    let oldest_kept = now_ms - RETENTION.as_millis() as i64;
+    // Only a store with events can say "unchanged".
+    let etag = state.newest_key.as_ref().and(state.etag.clone());
+    let mut events: Vec<EventRecord> = Vec::new();
+    let mut first_etag = None;
+    let mut cursor = None;
+    for n in 0..MAX_PAGES {
+        let answer = page(cursor.take(), if n == 0 { etag.clone() } else { None }).await?;
+        let (batch, next, tag) = match answer {
+            ActivityPage::NotModified if n == 0 => {
+                return Ok(RepoEvents {
+                    repo_db_id,
+                    events: Vec::new(),
+                    etag: state.etag.clone(),
+                    complete_since_ms: None,
+                    not_modified: true,
+                });
+            }
+            ActivityPage::NotModified => {
+                return Err(crate::Error::Internal(
+                    "a later activity page answered 304".into(),
+                ));
+            }
+            ActivityPage::Page { events, next, etag } => (events, next, etag),
+        };
+        if n == 0 {
+            first_etag = tag;
+        }
+        let mut reached_known = false;
+        let mut reached_old = false;
+        for e in batch {
+            if Some(&e.key) == state.newest_key.as_ref() {
+                reached_known = true;
+                break;
+            }
+            if e.occurred_at_ms < oldest_kept {
+                reached_old = true;
+                break;
+            }
+            events.push(e);
+        }
+        let done = reached_known || reached_old || next.is_none();
+        if done {
+            // Complete back to the known part, the retention limit, or the
+            // start of the repo's history.
+            let complete_since_ms = if reached_known {
+                state.complete_since_ms
+            } else if reached_old || next.is_none() {
+                Some(oldest_kept)
+            } else {
+                None
+            };
+            return Ok(RepoEvents {
+                repo_db_id,
+                events,
+                etag: first_etag,
+                complete_since_ms: complete_since_ms.or(Some(oldest_kept)),
+                not_modified: false,
+            });
+        }
+        cursor = next;
+    }
+    // The page cap came first: complete only from the oldest event read.
+    let since = events.last().map(|e| e.occurred_at_ms);
+    Ok(RepoEvents {
+        repo_db_id,
+        events,
+        etag: first_etag,
+        complete_since_ms: since,
+        not_modified: false,
+    })
+}
+
+/// How often my world's events are read, by presence (ADR 0015): every
+/// 5 minutes while the user is here, 15 while away, not at all once gone.
+/// A 304 costs no rate limit, so this is cheap when nothing happens.
+pub fn interval(presence: crate::session::schedule::Presence) -> Option<Duration> {
+    use crate::session::schedule::Presence;
+    match presence {
+        Presence::Here => Some(Duration::from_secs(5 * 60)),
+        Presence::Away => Some(Duration::from_secs(15 * 60)),
+        Presence::Gone => None,
+    }
+}
+
+/// What one sync of my world did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct WorldSync {
+    pub repos: usize,
+    pub new_events: usize,
+    /// Repos whose sync failed, with the error; their stored events stay.
+    pub failed: Vec<(u64, String)>,
+}
+
+/// Read new events for every repo of my world: the repos of my sections
+/// and `extra` (`owner/name` from the config, looked up once). A failure
+/// of one repo is recorded and the others go on; a rate limit or a refused
+/// token stops the run, since every next request would fail too.
+pub async fn sync_world<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    extra: &[String],
+    clock: crate::session::Clock,
+) -> crate::Result<WorldSync> {
+    let mut repos = cache.world_repos().await?;
+    for name in extra {
+        let id = match cache.repo_id(name.clone()).await? {
+            Some(id) => id,
+            None => {
+                let started = clock();
+                match provider.repo(name).await {
+                    Ok(repo) => {
+                        let id = repo.db_id;
+                        cache.record_repo(repo, started).await?;
+                        id
+                    }
+                    Err(e) if stops_all(&e) => return Err(e),
+                    Err(e) => {
+                        tracing::warn!("config repo `{name}`: {e}");
+                        continue;
+                    }
+                }
+            }
+        };
+        if !repos.contains(&id) {
+            repos.push(id);
+        }
+    }
+    let mut out = WorldSync {
+        repos: repos.len(),
+        ..WorldSync::default()
+    };
+    for repo in repos {
+        let state = cache.event_state(repo).await?;
+        let started = clock();
+        let read = read_new(repo, &state, started, |after, etag| {
+            provider.repo_activity(repo, after, etag)
+        })
+        .await;
+        match read {
+            Ok(r) => {
+                out.new_events += r.events.len();
+                cache.record_repo_events(r, started, clock()).await?;
+            }
+            Err(e) => {
+                tracing::warn!(code = e.code().as_str(), "events of repo {repo}: {e}");
+                cache
+                    .record_events_failure(repo, started, e.to_string())
+                    .await?;
+                if stops_all(&e) {
+                    return Err(e);
+                }
+                out.failed.push((repo, e.to_string()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn stops_all(e: &crate::Error) -> bool {
+    matches!(
+        e.code(),
+        crate::ErrorCode::RateLimited | crate::ErrorCode::Auth
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    const NOW: i64 = 1_000_000_000_000;
+
+    fn ev(id: u64, age_ms: i64) -> EventRecord {
+        EventRecord {
+            key: format!("activity:{id}"),
+            repo_db_id: 1,
+            kind: "push".into(),
+            git_ref: "refs/heads/main".into(),
+            before_oid: None,
+            after_oid: None,
+            actor_login: Some("a".into()),
+            actor_db_id: Some(1),
+            occurred_at: String::new(),
+            occurred_at_ms: NOW - age_ms,
+        }
+    }
+
+    /// Pages served in order; records the cursors and ETags asked for.
+    struct Feed {
+        pages: RefCell<Vec<ActivityPage>>,
+        asked: RefCell<Vec<(Option<String>, Option<String>)>>,
+    }
+
+    impl Feed {
+        fn new(pages: Vec<ActivityPage>) -> Self {
+            Self {
+                pages: RefCell::new(pages),
+                asked: RefCell::new(Vec::new()),
+            }
+        }
+
+        async fn page(
+            &self,
+            after: Option<String>,
+            etag: Option<String>,
+        ) -> crate::Result<ActivityPage> {
+            self.asked.borrow_mut().push((after, etag));
+            Ok(self.pages.borrow_mut().remove(0))
+        }
+    }
+
+    fn page(ids: &[(u64, i64)], next: Option<&str>) -> ActivityPage {
+        ActivityPage::Page {
+            events: ids.iter().map(|(id, age)| ev(*id, *age)).collect(),
+            next: next.map(str::to_owned),
+            etag: Some("E".into()),
+        }
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    #[test]
+    fn a_first_sync_reads_back_to_the_retention_limit() {
+        let day = 24 * 3600 * 1000;
+        let feed = Feed::new(vec![
+            page(&[(9, 1), (8, 2)], Some("c1")),
+            page(&[(7, 3), (6, 95 * day)], Some("c2")),
+        ]);
+        let got = block_on(read_new(1, &EventState::default(), NOW, |a, e| {
+            feed.page(a, e)
+        }))
+        .unwrap();
+        let keys: Vec<&str> = got.events.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["activity:9", "activity:8", "activity:7"]);
+        assert_eq!(
+            got.complete_since_ms,
+            Some(NOW - RETENTION.as_millis() as i64)
+        );
+        assert_eq!(
+            *feed.asked.borrow(),
+            [(None, None), (Some("c1".into()), None)]
+        );
+    }
+
+    #[test]
+    fn a_later_sync_stops_at_the_known_event_and_sends_the_etag() {
+        let feed = Feed::new(vec![page(&[(12, 1), (11, 2), (9, 3), (8, 4)], Some("c1"))]);
+        let state = EventState {
+            etag: Some("old".into()),
+            newest_key: Some("activity:9".into()),
+            complete_since_ms: Some(NOW - 50),
+            last_success_ms: None,
+        };
+        let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();
+        assert_eq!(got.events.len(), 2);
+        assert_eq!(
+            got.complete_since_ms,
+            Some(NOW - 50),
+            "the old history stays complete"
+        );
+        assert_eq!(*feed.asked.borrow(), [(None, Some("old".into()))]);
+    }
+
+    #[test]
+    fn a_304_changes_nothing() {
+        let feed = Feed::new(vec![ActivityPage::NotModified]);
+        let state = EventState {
+            etag: Some("old".into()),
+            newest_key: Some("activity:9".into()),
+            complete_since_ms: Some(NOW - 50),
+            last_success_ms: None,
+        };
+        let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();
+        assert!(got.not_modified && got.events.is_empty());
+        assert_eq!(got.complete_since_ms, None);
+    }
+
+    /// More new events than the page cap: the history has a gap, and the
+    /// store says it is complete only from the oldest event read.
+    #[test]
+    fn the_page_cap_leaves_a_gap_that_is_said() {
+        let pages = (0..MAX_PAGES)
+            .map(|p| {
+                let id = 10_000 - p as u64;
+                page(&[(id, (p as i64 + 1) * 1000)], Some("more"))
+            })
+            .collect();
+        let feed = Feed::new(pages);
+        let state = EventState {
+            newest_key: Some("activity:1".into()),
+            ..EventState::default()
+        };
+        let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();
+        assert_eq!(got.events.len(), MAX_PAGES);
+        assert_eq!(got.complete_since_ms, Some(NOW - MAX_PAGES as i64 * 1000));
+    }
+}

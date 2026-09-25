@@ -12,6 +12,7 @@ pub mod config;
 pub mod diff;
 pub mod doctor;
 pub mod error;
+pub mod events;
 pub mod filter;
 pub mod grammar;
 pub mod history;

@@ -1,5 +1,6 @@
 //! GitHub provider (ADRs 0008, 0013): our own small GraphQL client.
 
+pub mod activity;
 pub mod auth;
 pub mod client;
 pub mod detail;
@@ -88,6 +89,19 @@ impl Provider for GitHub {
             )
             .await?;
         detail::to_record(self.client.host(), answer.data.into())
+    }
+
+    async fn repo_activity(
+        &self,
+        repo_db_id: u64,
+        after: Option<String>,
+        etag: Option<String>,
+    ) -> Result<ngt_core::events::ActivityPage> {
+        activity::page(&self.client, repo_db_id, after, etag).await
+    }
+
+    async fn repo(&self, full_name: &str) -> Result<ngt_core::cache::RepoRecord> {
+        activity::repo(&self.client, full_name).await
     }
 
     async fn pr_diff(

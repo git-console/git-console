@@ -50,6 +50,21 @@ pub trait Provider {
         number: u64,
     ) -> impl Future<Output = Result<PrDetailRecord>> + Send;
 
+    /// One page of a repo's activity, newest first (NEX-48). `etag` for
+    /// the first page only: an unchanged feed answers `NotModified`.
+    fn repo_activity(
+        &self,
+        repo_db_id: u64,
+        after: Option<String>,
+        etag: Option<String>,
+    ) -> impl Future<Output = Result<crate::events::ActivityPage>> + Send;
+
+    /// A repo by `owner/name`: for repos listed in the config.
+    fn repo(
+        &self,
+        full_name: &str,
+    ) -> impl Future<Output = Result<crate::cache::RepoRecord>> + Send;
+
     /// A PR's files and patches, as one snapshot of its head and base
     /// (NEX-29). `started_ms` is when the fetch started.
     fn pr_diff(

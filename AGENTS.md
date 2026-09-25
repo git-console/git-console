@@ -234,6 +234,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (`files::checked_name`, numbers).
 - A PR's patches come from REST `pulls/{n}/files` (GraphQL has none);
   research and choices: `docs/research/engineering/18-diff-view-and-highlighting.md`.
+- Repository activity: `GET /repositories/{id}/activity` (by database
+  ID, survives renames), newest first, `after=` cursor pages; a 304 on
+  the ETag costs no rate limit. Use `Client::rest_get_if` for polls.
+- Each new schema step must also be undone in
+  `a_step_two_cache_upgrades_and_keeps_its_data`.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 
