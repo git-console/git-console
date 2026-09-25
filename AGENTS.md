@@ -176,6 +176,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   process group, and must never stop the test runner. Tests in
   `crates/ngt/tests/terminal.rs` hold one lock, so the timing test never
   shares the CPU.
+- GraphQL cost counts connection requests / 100, not nodes: nested lists are
+  cheap. Measure a query with `rateLimit(dryRun: true) { cost }` before
+  worrying about it.
+- Test directories must have unique names within a crate: tests run in
+  parallel, and two tests on one directory corrupt each other.
 - When you break code on purpose to prove a test, restore the saved text.
   Never `git checkout` the file: it also drops your uncommitted fix.
 - GitHub's search `issueCount` can exceed the rows it returns. Claim hidden

@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod client;
+pub mod detail;
 pub mod search;
 mod time;
 
@@ -58,6 +59,14 @@ impl Provider for GitHub {
             login: v.login,
             scopes: answer.scopes,
         })
+    }
+
+    async fn pr_detail(&self, node_id: &str) -> Result<ngt_core::cache::PrDetailRecord> {
+        let answer = self
+            .client
+            .graphql::<detail::DetailData>(detail::QUERY, serde_json::json!({ "id": node_id }))
+            .await?;
+        detail::to_record(self.client.host(), answer.data)
     }
 
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {

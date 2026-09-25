@@ -216,6 +216,14 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     `lease_until_ms` are unused.
 11. The PR row's key is `(repo_db_id, number)`; `node_id` is data.
 
+13. A PR's detail (ADR 0017, schema step 3) is a snapshot: `pr_detail_state`
+    (fetch start, the host's totals, reviews and requested reviewers as JSON),
+    `pr_checks` (key `run:<id>` or `status:<node id>`; status and conclusion
+    verbatim), `review_threads` (key: node ID) and `review_comments` (key:
+    database ID). One fetch replaces them in one transaction; a fetch that
+    started earlier than the stored one never replaces it. No row means
+    "never fetched", shown as unknown.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

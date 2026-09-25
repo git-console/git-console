@@ -17,7 +17,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
 use super::*;
-use crate::cache::{Owner, PrDetails, PrRecord, RepoRecord};
+use crate::cache::{Owner, PrDetailRecord, PrDetails, PrRecord, RepoRecord};
 use crate::provider::{SearchResult, Viewer};
 
 const SEC: Duration = Duration::from_secs(1);
@@ -52,6 +52,9 @@ struct State {
     calls: Mutex<Vec<i64>>,
     /// Holds the next search call until the sender fires.
     gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Answers for `pr_detail`, and when each call came.
+    details: Mutex<VecDeque<Result<PrDetailRecord>>>,
+    detail_calls: Mutex<Vec<i64>>,
 }
 
 struct Fake(Arc<State>);
@@ -59,6 +62,12 @@ struct Fake(Arc<State>);
 impl Provider for Fake {
     async fn viewer(&self) -> Result<Viewer> {
         Err(Error::Internal("not used".into()))
+    }
+
+    async fn pr_detail(&self, _node_id: &str) -> Result<PrDetailRecord> {
+        self.0.detail_calls.lock().unwrap().push(clock());
+        let next = self.0.details.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no detail answer".into())))
     }
 
     async fn search_prs(&self, _query: &str) -> Result<SearchResult> {
@@ -824,4 +833,176 @@ async fn opening_an_unknown_pr_says_it_is_missing() {
         assert!(matches!(u, Update::PrMissing(id) if id.number == 9));
     })
     .await;
+}
+
+fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
+    PrDetailRecord {
+        pr: pr(number),
+        checks: vec![crate::cache::CheckRecord {
+            key: "run:1".into(),
+            kind: crate::cache::CheckKind::Run,
+            name: "test".into(),
+            workflow: None,
+            status: Some("COMPLETED".into()),
+            conclusion: Some(conclusion.into()),
+            started_at_ms: None,
+            completed_at_ms: None,
+            url: None,
+        }],
+        checks_total: 1,
+        reviews: vec![],
+        requested_reviewers: vec![],
+        requested_total: 0,
+        threads: vec![],
+        threads_total: 0,
+    }
+}
+
+fn conclusion(u: &Update) -> Option<String> {
+    match u {
+        Update::Pr(p) => p.detail.as_ref()?.checks[0].conclusion.clone(),
+        _ => None,
+    }
+}
+
+/// A connected session with PR 1 cached (synced long ago), and the fake.
+async fn open_session(name: &str) -> (Run, Arc<State>, Dir) {
+    let dir = Dir::new(name);
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await;
+    (run, state, dir)
+}
+
+/// NEX-26: opening a PR shows the cache at once, then fetches the detail;
+/// while it stays open and the user is here, it refreshes every 60 s; after
+/// Close it stops.
+#[tokio::test(start_paused = true)]
+async fn an_open_pr_fetches_and_refreshes_its_detail() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("detail-open").await;
+    state
+        .details
+        .lock()
+        .unwrap()
+        .extend([Ok(detail_of(1, "FAILURE")), Ok(detail_of(1, "SUCCESS"))]);
+    run.send(Command::Open(pr_id(1))).await;
+    let first = run.until(|u| matches!(u, Update::Pr(_))).await;
+    assert_eq!(
+        conclusion(&first),
+        None,
+        "the cached view comes first: never fetched"
+    );
+    let fetched = run.until(|u| conclusion(u).is_some()).await;
+    assert_eq!(conclusion(&fetched).as_deref(), Some("FAILURE"));
+
+    // Keep the user here while the view stays open.
+    run.send(Command::Active).await;
+    let refreshed = run
+        .until(|u| conclusion(u).as_deref() == Some("SUCCESS"))
+        .await;
+    assert!(matches!(refreshed, Update::Pr(_)));
+    let calls = state.detail_calls.lock().unwrap().clone();
+    let gap = calls[1] - calls[0];
+    assert!((59_000..=61_000).contains(&gap), "refresh after {gap} ms");
+
+    run.send(Command::Close).await;
+    run.send(Command::Active).await;
+    // Two scheduled section syncs: more than a minute passes.
+    run.sync_done().await;
+    run.sync_done().await;
+    assert_eq!(
+        state.detail_calls.lock().unwrap().len(),
+        2,
+        "refreshed after Close"
+    );
+}
+
+/// A detail fetched less than 30 s ago is not fetched again at open.
+#[tokio::test(start_paused = true)]
+async fn a_fresh_detail_is_not_fetched_again_at_open() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("detail-fresh").await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    cache
+        .record_pr_detail(clock() - 10_000, detail_of(1, "SUCCESS"))
+        .await
+        .unwrap();
+    state
+        .details
+        .lock()
+        .unwrap()
+        .push_back(Ok(detail_of(1, "FAILURE")));
+    let opened_at = clock();
+    run.send(Command::Open(pr_id(1))).await;
+    let first = run.until(|u| matches!(u, Update::Pr(_))).await;
+    assert_eq!(conclusion(&first).as_deref(), Some("SUCCESS"));
+    run.until(|u| conclusion(u).as_deref() == Some("FAILURE"))
+        .await;
+    // Stored 10 s before the open: the next fetch is due 60 s after the
+    // store, 50 s after the open. Not at once.
+    let wait = state.detail_calls.lock().unwrap()[0] - opened_at;
+    assert!(
+        (49_000..=51_000).contains(&wait),
+        "fetched {wait} ms after the open"
+    );
+}
+
+/// A failed detail fetch says so; the cached PR stays; a PR that is gone
+/// on the host is not asked for again.
+#[tokio::test(start_paused = true)]
+async fn a_failed_detail_fetch_is_reported_and_a_gone_pr_is_not_retried() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("detail-fail").await;
+    state.details.lock().unwrap().extend([Err(Error::NotFound {
+        what: "the pull request".into(),
+    })]);
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Pr(_))).await;
+    let failed = run
+        .until(|u| matches!(u, Update::DetailFailed { .. }))
+        .await;
+    assert!(matches!(
+        failed,
+        Update::DetailFailed {
+            code: "not_found",
+            ..
+        }
+    ));
+    for _ in 0..3 {
+        run.send(Command::Active).await;
+        run.sync_done().await; // time passes: section syncs go on
+    }
+    assert_eq!(
+        state.detail_calls.lock().unwrap().len(),
+        1,
+        "asked again for a gone PR"
+    );
+}
+
+/// Detail refresh pauses while the user is away.
+#[tokio::test(start_paused = true)]
+async fn detail_refresh_pauses_while_away() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("detail-away").await;
+    state
+        .details
+        .lock()
+        .unwrap()
+        .extend([Ok(detail_of(1, "SUCCESS")), Ok(detail_of(1, "SUCCESS"))]);
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| conclusion(u).is_some()).await;
+    run.send(Command::Focus(false)).await;
+    // Away: two section syncs, ten minutes apart; no detail fetch.
+    run.sync_done().await;
+    run.sync_done().await;
+    assert_eq!(
+        state.detail_calls.lock().unwrap().len(),
+        1,
+        "refreshed while away"
+    );
 }

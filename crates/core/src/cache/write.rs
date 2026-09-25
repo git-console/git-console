@@ -73,6 +73,92 @@ pub struct PrDetails {
     pub head_sha: Option<String>,
 }
 
+/// One check on a PR's head commit, as the host reported it. Status and
+/// conclusion are kept verbatim; the view maps the values it knows and
+/// shows others as unknown (NEX-26).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRecord {
+    /// Stable within the PR: `run:<database ID>` or `status:<node ID>`.
+    pub key: String,
+    pub kind: CheckKind,
+    pub name: String,
+    /// The workflow of a check run, if any.
+    pub workflow: Option<String>,
+    /// A check run's status (`QUEUED`, `IN_PROGRESS`, `COMPLETED`, …).
+    /// `None` for commit statuses.
+    pub status: Option<String>,
+    /// A check run's conclusion, or a commit status's state.
+    pub conclusion: Option<String>,
+    pub started_at_ms: Option<i64>,
+    pub completed_at_ms: Option<i64>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckKind {
+    /// A GitHub Actions or app check run.
+    Run,
+    /// A classic commit status.
+    Status,
+}
+
+/// One review comment in a thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentRecord {
+    pub db_id: u64,
+    /// `None`: the author's account was deleted.
+    pub author_login: Option<String>,
+    pub author_is_bot: bool,
+    pub body: String,
+    pub created_at_ms: i64,
+    /// The diff lines the comment was written on, as GitHub sends them.
+    pub diff_hunk: String,
+}
+
+/// One review thread on a file line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadRecord {
+    pub node_id: String,
+    pub path: String,
+    /// The line in the current diff. `None` when the thread is outdated.
+    pub line: Option<u64>,
+    pub original_line: Option<u64>,
+    pub start_line: Option<u64>,
+    /// `LEFT` or `RIGHT`, verbatim.
+    pub diff_side: Option<String>,
+    pub is_resolved: bool,
+    pub is_outdated: bool,
+    pub comments: Vec<CommentRecord>,
+    /// Comments the host reported; can exceed `comments.len()`.
+    pub comments_total: u64,
+}
+
+/// The latest review of one reviewer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewRecord {
+    pub author_login: Option<String>,
+    pub author_is_bot: bool,
+    /// `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, …, verbatim.
+    pub state: String,
+    pub submitted_at_ms: Option<i64>,
+}
+
+/// Everything one detail fetch said about a PR (NEX-26).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrDetailRecord {
+    pub pr: PrRecord,
+    pub checks: Vec<CheckRecord>,
+    /// Checks the host reported; can exceed `checks.len()`.
+    pub checks_total: u64,
+    pub reviews: Vec<ReviewRecord>,
+    /// Logins or `org/team` slugs whose review is requested.
+    pub requested_reviewers: Vec<String>,
+    pub requested_total: u64,
+    pub threads: Vec<ThreadRecord>,
+    /// Threads the host reported; can exceed `threads.len()`.
+    pub threads_total: u64,
+}
+
 /// One successful fetch of a saved section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionFetch {
@@ -214,6 +300,134 @@ pub(super) fn record_section_failure(
         ],
     )
     .map_err(|e| Error::cache("record section failure", e))?;
+    Ok(())
+}
+
+/// Store one PR detail fetch (NEX-26) in one transaction: the PR row (ordered
+/// by fetch start, as in a section fetch), then its checks, reviews and
+/// threads as a whole. A fetch that started before the stored one changes
+/// only what the PR row rules allow, never the newer snapshot.
+pub(super) fn record_pr_detail(
+    conn: &mut Connection,
+    host: &Host,
+    started: i64,
+    d: &PrDetailRecord,
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let pk = upsert_pr(&tx, host, &d.pr, started)?.pk;
+    let stored: Option<i64> = tx
+        .query_row(
+            "SELECT fetched_at_ms FROM pr_detail_state WHERE pr_pk = ?1",
+            [pk],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read detail state", e))?;
+    if stored.is_some_and(|s| started < s) {
+        tx.commit().map_err(|e| Error::cache("commit write", e))?;
+        return Ok(());
+    }
+    let reviews = serde_json::Value::Array(
+        d.reviews
+            .iter()
+            .map(|r| {
+                serde_json::json!({
+                    "author": r.author_login, "bot": r.author_is_bot,
+                    "state": r.state, "at": r.submitted_at_ms,
+                })
+            })
+            .collect(),
+    );
+    tx.execute(
+        "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
+                                      requested_total, requested_json, reviews_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (pr_pk) DO UPDATE SET
+           fetched_at_ms = excluded.fetched_at_ms, checks_total = excluded.checks_total,
+           threads_total = excluded.threads_total, requested_total = excluded.requested_total,
+           requested_json = excluded.requested_json, reviews_json = excluded.reviews_json",
+        params![
+            pk,
+            started,
+            to_i64(d.checks_total, "check total")?,
+            to_i64(d.threads_total, "thread total")?,
+            to_i64(d.requested_total, "request total")?,
+            serde_json::to_string(&d.requested_reviewers).expect("strings serialize"),
+            reviews.to_string(),
+        ],
+    )
+    .map_err(|e| Error::cache("record detail state", e))?;
+
+    tx.execute("DELETE FROM pr_checks WHERE pr_pk = ?1", [pk])
+        .map_err(|e| Error::cache("replace checks", e))?;
+    for c in &d.checks {
+        tx.execute(
+            "INSERT INTO pr_checks (pr_pk, check_key, kind, name, workflow, status, conclusion,
+                                    started_at_ms, completed_at_ms, url)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                pk,
+                c.key,
+                match c.kind {
+                    CheckKind::Run => "run",
+                    CheckKind::Status => "status",
+                },
+                c.name,
+                c.workflow,
+                c.status,
+                c.conclusion,
+                c.started_at_ms,
+                c.completed_at_ms,
+                c.url,
+            ],
+        )
+        .map_err(|e| Error::cache(format!("store check {}", c.key), e))?;
+    }
+
+    // Comments go with their threads (ON DELETE CASCADE).
+    tx.execute("DELETE FROM review_threads WHERE pr_pk = ?1", [pk])
+        .map_err(|e| Error::cache("replace threads", e))?;
+    for t in &d.threads {
+        tx.execute(
+            "INSERT INTO review_threads (thread_node_id, pr_pk, path, line, original_line,
+                                         start_line, diff_side, is_resolved, is_outdated,
+                                         comments_total)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                t.node_id,
+                pk,
+                t.path,
+                t.line.map(|v| to_i64(v, "line")).transpose()?,
+                t.original_line.map(|v| to_i64(v, "line")).transpose()?,
+                t.start_line.map(|v| to_i64(v, "line")).transpose()?,
+                t.diff_side,
+                t.is_resolved,
+                t.is_outdated,
+                to_i64(t.comments_total, "comment total")?,
+            ],
+        )
+        .map_err(|e| Error::cache("store thread", e))?;
+        for c in &t.comments {
+            tx.execute(
+                "INSERT INTO review_comments (comment_db_id, thread_node_id, author_login,
+                                              author_is_bot, body, created_at_ms, diff_hunk)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    to_i64(c.db_id, "comment ID")?,
+                    t.node_id,
+                    c.author_login,
+                    c.author_is_bot,
+                    c.body,
+                    c.created_at_ms,
+                    c.diff_hunk,
+                ],
+            )
+            .map_err(|e| Error::cache("store comment", e))?;
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
     Ok(())
 }
 

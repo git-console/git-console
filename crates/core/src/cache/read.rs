@@ -4,7 +4,9 @@
 use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::write::{Label, to_i64};
+use super::write::{
+    CheckKind, CheckRecord, CommentRecord, Label, ReviewRecord, ThreadRecord, to_i64,
+};
 use crate::{Error, Result};
 
 /// Review and CI state with the time it was fetched. `PrSummary::details` is
@@ -73,6 +75,26 @@ pub struct SectionView {
 pub struct PrView {
     pub summary: PrSummary,
     pub body: String,
+    /// The host's node ID, for fetching this PR's detail.
+    pub node_id: String,
+    /// Checks, reviews and threads from the last detail fetch. `None`: never
+    /// fetched; show "unknown", not "none".
+    pub detail: Option<PrDetailView>,
+}
+
+/// What the last detail fetch stored (NEX-26).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrDetailView {
+    /// Start of the fetch that stored this.
+    pub fetched_at_ms: i64,
+    pub checks: Vec<CheckRecord>,
+    /// The host's count; more than `checks.len()` when the list was cut.
+    pub checks_total: u64,
+    pub reviews: Vec<ReviewRecord>,
+    pub requested_reviewers: Vec<String>,
+    pub requested_total: u64,
+    pub threads: Vec<ThreadRecord>,
+    pub threads_total: u64,
 }
 
 const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
@@ -220,9 +242,171 @@ pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option
         None => Ok(None),
         Some(raw) => {
             let (summary, body) = raw?.into_summary(host)?;
-            Ok(Some(PrView { summary, body }))
+            let (pk, node_id): (i64, String) = conn
+                .query_row(
+                    "SELECT pk, node_id FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
+                    params![
+                        to_i64(id.repo_db_id, "repo ID")?,
+                        to_i64(id.number, "PR number")?
+                    ],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(|e| Error::cache("read pull request", e))?;
+            Ok(Some(PrView {
+                summary,
+                body,
+                node_id,
+                detail: pr_detail(conn, pk)?,
+            }))
         }
     }
+}
+
+fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
+    let err = |what: &'static str| move |e| Error::cache(what, e);
+    let Some((fetched_at_ms, checks_total, threads_total, requested_total, requested, reviews)) =
+        conn.query_row(
+            "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
+                    requested_json, reviews_json
+             FROM pr_detail_state WHERE pr_pk = ?1",
+            [pk],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(err("read detail state"))?
+    else {
+        return Ok(None);
+    };
+    let count = |v: i64| u64::try_from(v).map_err(|_| corrupt("detail count", &v.to_string()));
+    let requested_reviewers: Vec<String> =
+        serde_json::from_str(&requested).map_err(|_| corrupt("requested reviewers", &requested))?;
+    let reviews: Vec<serde_json::Value> =
+        serde_json::from_str(&reviews).map_err(|_| corrupt("reviews", &reviews))?;
+    let reviews = reviews
+        .into_iter()
+        .map(|v| {
+            Ok(ReviewRecord {
+                author_login: v["author"].as_str().map(str::to_owned),
+                author_is_bot: v["bot"].as_bool().ok_or_else(|| corrupt("review", "bot"))?,
+                state: v["state"]
+                    .as_str()
+                    .ok_or_else(|| corrupt("review", "state"))?
+                    .to_owned(),
+                submitted_at_ms: v["at"].as_i64(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT check_key, kind, name, workflow, status, conclusion, started_at_ms,
+                    completed_at_ms, url
+             FROM pr_checks WHERE pr_pk = ?1 ORDER BY name, check_key",
+        )
+        .map_err(err("read checks"))?;
+    let checks = stmt
+        .query_map([pk], |r| {
+            Ok(CheckRecord {
+                key: r.get(0)?,
+                kind: if r.get::<_, String>(1)? == "run" {
+                    CheckKind::Run
+                } else {
+                    CheckKind::Status
+                },
+                name: r.get(2)?,
+                workflow: r.get(3)?,
+                status: r.get(4)?,
+                conclusion: r.get(5)?,
+                started_at_ms: r.get(6)?,
+                completed_at_ms: r.get(7)?,
+                url: r.get(8)?,
+            })
+        })
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(err("read checks"))?;
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT thread_node_id, path, line, original_line, start_line, diff_side,
+                    is_resolved, is_outdated, comments_total
+             FROM review_threads WHERE pr_pk = ?1
+             ORDER BY path, coalesce(line, original_line), thread_node_id",
+        )
+        .map_err(err("read threads"))?;
+    let rows = stmt
+        .query_map([pk], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, bool>(6)?,
+                r.get::<_, bool>(7)?,
+                r.get::<_, i64>(8)?,
+            ))
+        })
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(err("read threads"))?;
+    let mut comments = conn
+        .prepare(
+            "SELECT comment_db_id, author_login, author_is_bot, body, created_at_ms, diff_hunk
+             FROM review_comments WHERE thread_node_id = ?1
+             ORDER BY created_at_ms, comment_db_id",
+        )
+        .map_err(err("read comments"))?;
+    let line = |v: Option<i64>| {
+        v.map(|v| u64::try_from(v).map_err(|_| corrupt("thread line", &v.to_string())))
+            .transpose()
+    };
+    let mut threads = Vec::with_capacity(rows.len());
+    for (node_id, path, l, ol, sl, side, resolved, outdated, total) in rows {
+        let list = comments
+            .query_map([&node_id], |r| {
+                Ok(CommentRecord {
+                    db_id: r.get::<_, i64>(0)? as u64,
+                    author_login: r.get(1)?,
+                    author_is_bot: r.get(2)?,
+                    body: r.get(3)?,
+                    created_at_ms: r.get(4)?,
+                    diff_hunk: r.get(5)?,
+                })
+            })
+            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+            .map_err(err("read comments"))?;
+        threads.push(ThreadRecord {
+            node_id,
+            path,
+            line: line(l)?,
+            original_line: line(ol)?,
+            start_line: line(sl)?,
+            diff_side: side,
+            is_resolved: resolved,
+            is_outdated: outdated,
+            comments: list,
+            comments_total: count(total)?,
+        });
+    }
+    Ok(Some(PrDetailView {
+        fetched_at_ms,
+        checks,
+        checks_total: count(checks_total)?,
+        reviews,
+        requested_reviewers,
+        requested_total: count(requested_total)?,
+        threads,
+        threads_total: count(threads_total)?,
+    }))
 }
 
 struct Raw {

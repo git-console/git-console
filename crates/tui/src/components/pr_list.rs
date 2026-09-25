@@ -390,7 +390,7 @@ impl Component for PrListView {
                 ..
             } => self.blocked = Some((message.clone(), remediation.clone())),
             Update::Account { label, .. } => self.set_account(label),
-            Update::Pr(_) | Update::PrMissing(_) => {}
+            Update::Pr(_) | Update::PrMissing(_) | Update::DetailFailed { .. } => {}
         }
     }
 

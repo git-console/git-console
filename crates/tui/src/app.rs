@@ -106,6 +106,8 @@ impl App {
             Action::Back => {
                 if self.stack.len() > 1 {
                     self.stack.pop();
+                    // Only the PR view is pushed today: stop its refresh.
+                    self.send(Command::Close);
                 }
             }
             Action::Open(pr) => {
@@ -136,8 +138,9 @@ impl App {
     pub fn update(&mut self, event: &AppEvent) {
         if let Update::Account { label, previous } = event {
             // Another account: close every view of the old one.
-            if self.account.as_ref().is_some_and(|a| a != label) {
+            if self.account.as_ref().is_some_and(|a| a != label) && self.stack.len() > 1 {
                 self.stack.truncate(1);
+                self.send(Command::Close);
             }
             self.account = Some(label.clone());
             self.previous_account = previous.clone();

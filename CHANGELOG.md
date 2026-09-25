@@ -39,3 +39,6 @@ tool copies the matching section into the GitHub release notes.
   interval between them.
 - Opening a PR no longer waits for a running sync.
 - Ctrl-Z suspends the TUI; `fg` brings it back (Unix).
+- The PR view shows checks (failed and running first, the rest counted),
+  reviews, requested reviewers and review threads with their code. It loads
+  on open, refreshes every 60 s while open, and says when a fetch failed.

@@ -72,6 +72,13 @@ pub enum Update {
     Pr(Box<PrView>),
     /// The PR the user opened is not in this account's cache.
     PrMissing(PrId),
+    /// Fetching this PR's detail failed. What the cache holds stays on
+    /// screen with its age.
+    DetailFailed {
+        id: PrId,
+        code: &'static str,
+        message: String,
+    },
     /// The session cannot reach the account: no token, the host refused it,
     /// or the network is down. Cached data, if any, stays on screen with its
     /// age.
@@ -97,8 +104,10 @@ impl Update {
 pub enum Command {
     /// Sync the section now (or connect again, if connecting failed).
     Refresh,
-    /// Load one PR with its body.
+    /// Load one PR with its body; keep its detail fresh while it is open.
     Open(PrId),
+    /// The user left the PR view: stop refreshing its detail.
+    Close,
     /// The terminal gained (`true`) or lost focus.
     Focus(bool),
     /// The user pressed a key. The front-end sends this at most every few
@@ -183,7 +192,11 @@ type Pending<'a, P> = Pin<Box<dyn Future<Output = Done<P>> + Send + 'a>>;
 enum Done<P> {
     Connected(Result<Connected<P>>),
     Synced(std::result::Result<(), Failure>),
+    Detail(PrId, Result<()>),
 }
+
+/// A PR detail older than this is fetched again when opened.
+const DETAIL_ON_OPEN: Duration = Duration::from_secs(30);
 
 struct Session<P> {
     section: Section,
@@ -208,6 +221,10 @@ struct Session<P> {
     jitter_unit: f64,
     focused: Option<bool>,
     last_active_ms: i64,
+    /// The PR on screen: its ID and host node ID.
+    open_pr: Option<(PrId, String)>,
+    /// When its detail is due again.
+    detail_next_ms: Option<i64>,
 }
 
 impl<P: Provider + Send + Sync> Session<P> {
@@ -372,15 +389,96 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(Update::blocked(err)).await
     }
 
-    async fn open(&self, id: PrId) -> bool {
+    async fn open(&mut self, id: PrId) -> bool {
+        self.open_pr = None;
+        self.detail_next_ms = None;
         let Some((cache, _)) = &self.shown else {
             return self.send(Update::PrMissing(id)).await;
         };
         let _ = cache.mark_opened(id.clone(), (self.clock)()).await;
         match cache.get_pr(id.clone()).await {
-            Ok(Some(pr)) => self.send(Update::Pr(Box::new(pr))).await,
+            Ok(Some(pr)) => {
+                // Cached detail first; fetch again if it is older than 30 s.
+                let now = (self.clock)();
+                self.detail_next_ms = Some(match pr.detail.as_ref().map(|d| d.fetched_at_ms) {
+                    Some(at) if now - at < ms(DETAIL_ON_OPEN) => at + ms(schedule::FOCUSED),
+                    _ => now,
+                });
+                self.open_pr = Some((id, pr.node_id.clone()));
+                self.send(Update::Pr(Box::new(pr))).await
+            }
             Ok(None) => self.send(Update::PrMissing(id)).await,
             Err(e) => self.send(Update::blocked(&e)).await,
+        }
+    }
+
+    /// When the open PR's detail is due, while the user is here.
+    fn detail_wake_ms(&self) -> Option<i64> {
+        if self.open_pr.is_none() || self.provider.is_none() || self.blocked {
+            return None;
+        }
+        if self.presence() != Presence::Here {
+            return None; // paused while away
+        }
+        let next = self.detail_next_ms?;
+        Some(next.max(self.backoff_until_ms.unwrap_or(next)))
+    }
+
+    fn start_detail<'a>(&mut self) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let provider = self.provider.clone()?;
+        let (cache, _) = self.shown.clone()?;
+        let (id, node_id) = self.open_pr.clone()?;
+        let clock = self.clock;
+        self.detail_next_ms = None;
+        Some(Box::pin(async move {
+            let started = clock();
+            let result = match provider.pr_detail(&node_id).await {
+                Ok(detail) => cache.record_pr_detail(started, detail).await,
+                Err(e) => Err(e),
+            };
+            Done::Detail(id, result)
+        }))
+    }
+
+    /// A finished detail fetch: show the PR as stored, or say what failed.
+    async fn detail_done(&mut self, id: PrId, result: Result<()>) -> bool {
+        let now = (self.clock)();
+        let still_open = self.open_pr.as_ref().is_some_and(|(open, _)| *open == id);
+        match result {
+            Ok(()) => {
+                if still_open {
+                    self.detail_next_ms = Some(now + ms(schedule::FOCUSED));
+                    if let Some((cache, _)) = &self.shown
+                        && let Ok(Some(pr)) = cache.get_pr(id).await
+                    {
+                        return self.send(Update::Pr(Box::new(pr))).await;
+                    }
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!(code = e.code().as_str(), "PR detail fetch failed: {e}");
+                if let Error::RateLimited {
+                    retry_after_secs, ..
+                } = &e
+                {
+                    self.backoff_until_ms = Some(now + 1_000 * *retry_after_secs as i64);
+                }
+                if still_open {
+                    // A PR that is gone is not asked for again.
+                    self.detail_next_ms =
+                        (e.code() != ErrorCode::NotFound).then_some(now + ms(schedule::FOCUSED));
+                }
+                self.send(Update::DetailFailed {
+                    id,
+                    code: e.code().as_str(),
+                    message: e.to_string(),
+                })
+                .await
+            }
         }
     }
 
@@ -435,6 +533,8 @@ pub async fn run<P, C, F>(
         jitter_unit: schedule::random_unit(),
         focused: None,
         last_active_ms: clock(),
+        open_pr: None,
+        detail_next_ms: None,
     };
     if let Some((_, label)) = s.shown.clone()
         && (!s
@@ -449,6 +549,7 @@ pub async fn run<P, C, F>(
     }
 
     let mut pending: Option<Pending<'_, P>> = Some(connecting(&mut connect));
+    let mut detail_pending: Option<Pending<'_, P>> = None;
     let mut due_ms: Option<i64> = None;
     loop {
         let now = clock();
@@ -457,15 +558,31 @@ pub async fn run<P, C, F>(
                 .map_or(now, |t| t + ms(schedule::MANUAL_GAP))
                 .max(now)
         });
-        let wake_ms = match (due_ms, manual_ms) {
+        let earliest = |a: Option<i64>, b: Option<i64>| match (a, b) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
+        let section_wake = if pending.is_none() {
+            earliest(due_ms, manual_ms)
+        } else {
+            None
+        };
+        let detail_wake = if detail_pending.is_none() {
+            s.detail_wake_ms()
+        } else {
+            None
+        };
+        let wake_ms = earliest(section_wake, detail_wake);
         let sleep = Duration::from_millis(wake_ms.map_or(0, |w| (w - now).max(0)) as u64);
         let alive = tokio::select! {
             cmd = commands.recv() => match cmd {
                 None => return,
                 Some(Command::Open(id)) => s.activity(None).await && s.open(id).await,
+                Some(Command::Close) => {
+                    s.open_pr = None;
+                    s.detail_next_ms = None;
+                    true
+                }
                 Some(Command::Refresh) => {
                     s.refresh_wanted = true;
                     s.activity(None).await
@@ -479,11 +596,25 @@ pub async fn run<P, C, F>(
                     Done::Connected(Ok(c)) => s.connected(c).await,
                     Done::Connected(Err(err)) => s.connect_failed(&err).await,
                     Done::Synced(result) => s.synced(result).await,
+                    Done::Detail(id, result) => s.detail_done(id, result).await,
                 }
             },
-            _ = tokio::time::sleep(sleep), if pending.is_none() && wake_ms.is_some() => {
-                let manual = manual_ms.is_some_and(|m| m <= clock());
-                if s.provider.is_none() || (manual && s.blocked) {
+            done = async { detail_pending.as_mut().expect("guarded").await }, if detail_pending.is_some() => {
+                detail_pending = None;
+                match done {
+                    Done::Detail(id, result) => s.detail_done(id, result).await,
+                    _ => unreachable!("only detail fetches run here"),
+                }
+            },
+            _ = tokio::time::sleep(sleep), if wake_ms.is_some() => {
+                let now = clock();
+                if detail_wake.is_some_and(|w| w <= now) {
+                    detail_pending = s.start_detail();
+                }
+                let manual = manual_ms.is_some_and(|m| m <= now);
+                if section_wake.is_none_or(|w| w > now) {
+                    true
+                } else if s.provider.is_none() || (manual && s.blocked) {
                     // Not connected, or the token was refused: connect
                     // again. A pending `r` stays wanted: its sync follows.
                     s.blocked = false;

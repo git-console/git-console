@@ -13,9 +13,13 @@ mod write;
 mod tests;
 
 pub use read::{
-    PrDetailsView, PrSummary, PrView, ScheduleState, SectionView, SyncError, SyncStatus,
+    PrDetailView, PrDetailsView, PrSummary, PrView, ScheduleState, SectionView, SyncError,
+    SyncStatus,
 };
-pub use write::{FetchResult, Label, PrDetails, PrRecord, RepoRecord, SectionFetch};
+pub use write::{
+    CheckKind, CheckRecord, CommentRecord, FetchResult, Label, PrDetailRecord, PrDetails, PrRecord,
+    RepoRecord, ReviewRecord, SectionFetch, ThreadRecord,
+};
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -150,6 +154,13 @@ impl Cache {
             )
         })
         .await
+    }
+
+    /// Store one PR detail fetch that started at `started_ms`.
+    pub async fn record_pr_detail(&self, started_ms: i64, detail: PrDetailRecord) -> Result<()> {
+        let host = self.account.host.clone();
+        self.call(move |conn| write::record_pr_detail(conn, &host, started_ms, &detail))
+            .await
     }
 
     /// The shared sync schedule of a section. Cheap; one row.

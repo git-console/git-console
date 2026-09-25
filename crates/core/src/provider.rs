@@ -7,7 +7,7 @@ use std::future::Future;
 use ngt_proto::AccountId;
 
 use crate::Result;
-use crate::cache::PrRecord;
+use crate::cache::{PrDetailRecord, PrRecord};
 
 /// The account a token belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,4 +35,8 @@ pub trait Provider {
 
     /// All pull requests that match a host search query.
     fn search_prs(&self, query: &str) -> impl Future<Output = Result<SearchResult>> + Send;
+
+    /// One PR with its checks, reviews and review threads, by the host's
+    /// node ID for the PR.
+    fn pr_detail(&self, node_id: &str) -> impl Future<Output = Result<PrDetailRecord>> + Send;
 }

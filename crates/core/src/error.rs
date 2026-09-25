@@ -113,6 +113,10 @@ pub enum Error {
     #[error("{host} returned an error: {message}")]
     Host { host: String, message: String },
 
+    /// The host has no such thing, or the token cannot see it.
+    #[error("not found: {what}")]
+    NotFound { what: String },
+
     #[error("`{0}` is not implemented yet")]
     NotImplemented(&'static str),
 
@@ -131,6 +135,7 @@ impl Error {
             Self::RateLimited { .. } => ErrorCode::RateLimited,
             Self::Network { .. } => ErrorCode::Network,
             Self::Host { .. } => ErrorCode::Host,
+            Self::NotFound { .. } => ErrorCode::NotFound,
             Self::NotImplemented(_) => ErrorCode::NotImplemented,
             Self::Internal(_) => ErrorCode::Internal,
         }
@@ -152,9 +157,11 @@ impl Error {
             Self::Network { .. } => {
                 Some("Check your connection, or https://www.githubstatus.com.".into())
             }
-            Self::Io { .. } | Self::Host { .. } | Self::NotImplemented(_) | Self::Internal(_) => {
-                None
-            }
+            Self::Io { .. }
+            | Self::Host { .. }
+            | Self::NotFound { .. }
+            | Self::NotImplemented(_)
+            | Self::Internal(_) => None,
         }
     }
 

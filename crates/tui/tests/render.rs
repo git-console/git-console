@@ -9,7 +9,8 @@ use std::rc::Rc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{
-    Label, PrDetailsView, PrSummary, PrView, SectionView, SyncError, SyncStatus,
+    CheckKind, CheckRecord, CommentRecord, Label, PrDetailView, PrDetailsView, PrSummary, PrView,
+    ReviewRecord, SectionView, SyncError, SyncStatus, ThreadRecord,
 };
 use ngt_core::config::IconSet;
 use ngt_core::session::{Command, LIST_LIMIT, Update};
@@ -368,6 +369,8 @@ fn detail_80x24_with_body() {
     h.app.update(&Update::Pr(Box::new(PrView {
         summary,
         body: "The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test".into(),
+        node_id: "PR_1".into(),
+        detail: None,
     })));
     insta::assert_snapshot!(h.screen(80, 24));
 }
@@ -625,4 +628,194 @@ fn keys_and_focus_reach_the_session() {
         got,
         vec![Command::Active, Command::Active, Command::Focus(false)]
     );
+}
+
+fn check(key: &str, name: &str, status: &str, conclusion: Option<&str>, ago: i64) -> CheckRecord {
+    CheckRecord {
+        key: key.into(),
+        kind: CheckKind::Run,
+        name: name.into(),
+        workflow: Some("CI".into()),
+        status: Some(status.into()),
+        conclusion: conclusion.map(str::to_owned),
+        started_at_ms: Some(NOW - ago - MIN),
+        completed_at_ms: conclusion.map(|_| NOW - ago),
+        url: None,
+    }
+}
+
+fn comment(id: u64, who: &str, body: &str, ago: i64) -> CommentRecord {
+    CommentRecord {
+        db_id: id,
+        author_login: Some(who.into()),
+        author_is_bot: false,
+        body: body.into(),
+        created_at_ms: NOW - ago,
+        diff_hunk: "@@ -80,6 +80,9 @@ fn refresh() {\n     let token = cache.get();\n+    let _guard = lock.lock();\n+    if token.expired() {".into(),
+    }
+}
+
+/// A PR with failing and running checks, one open and two resolved threads.
+fn with_detail(fetched_ago: i64) -> PrView {
+    PrView {
+        summary: queue()[0].clone(),
+        body: "Adds a mutex around the refresh.".into(),
+        node_id: "PR_1".into(),
+        detail: Some(PrDetailView {
+            fetched_at_ms: NOW - fetched_ago,
+            checks: vec![
+                check("run:1", "build", "COMPLETED", Some("SUCCESS"), 3 * MIN),
+                check(
+                    "run:2",
+                    "test (linux)",
+                    "COMPLETED",
+                    Some("FAILURE"),
+                    2 * MIN,
+                ),
+                check("run:3", "test (macos)", "IN_PROGRESS", None, MIN),
+                check("run:4", "lint", "COMPLETED", Some("SKIPPED"), 3 * MIN),
+                check(
+                    "run:5",
+                    "deploy-preview",
+                    "COMPLETED",
+                    Some("SOMETHING_NEW"),
+                    MIN,
+                ),
+            ],
+            checks_total: 5,
+            reviews: vec![ReviewRecord {
+                author_login: Some("lena-s".into()),
+                author_is_bot: false,
+                state: "CHANGES_REQUESTED".into(),
+                submitted_at_ms: Some(NOW - HOUR),
+            }],
+            requested_reviewers: vec!["org/platform".into()],
+            requested_total: 1,
+            threads: vec![
+                ThreadRecord {
+                    node_id: "T_1".into(),
+                    path: "src/session.rs".into(),
+                    line: Some(84),
+                    original_line: Some(84),
+                    start_line: None,
+                    diff_side: Some("RIGHT".into()),
+                    is_resolved: false,
+                    is_outdated: false,
+                    comments: vec![
+                        comment(1, "lena-s", "This lock is held across the await.", HOUR),
+                        comment(2, "mkoenig", "Good catch, moving it.", 30 * MIN),
+                    ],
+                    comments_total: 2,
+                },
+                ThreadRecord {
+                    node_id: "T_2".into(),
+                    path: "src/client.rs".into(),
+                    line: None,
+                    original_line: Some(12),
+                    start_line: None,
+                    diff_side: Some("RIGHT".into()),
+                    is_resolved: true,
+                    is_outdated: true,
+                    comments: vec![comment(3, "lena-s", "nit", 2 * HOUR)],
+                    comments_total: 1,
+                },
+            ],
+            threads_total: 2,
+        }),
+    }
+}
+
+fn opened_with(view: PrView) -> Harness {
+    let mut h = opened();
+    h.app.update(&Update::Pr(Box::new(view)));
+    h
+}
+
+#[test]
+fn detail_with_checks_and_threads_80x24() {
+    insta::assert_snapshot!(opened_with(with_detail(20_000)).screen(80, 24));
+}
+
+#[test]
+fn detail_with_checks_and_threads_200x50() {
+    let screen = opened_with(with_detail(20_000)).screen(200, 50);
+    // What needs attention is listed; what passed is counted.
+    assert!(
+        screen.contains("1 failed, 1 running, 1 unknown, 1 passed, 1 skipped"),
+        "{screen}"
+    );
+    assert!(screen.contains("test (linux) (CI) failed"), "{screen}");
+    assert!(
+        screen.contains("unknown (COMPLETED/SOMETHING_NEW)"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains(" build (CI)"),
+        "passed checks are counted, not listed: {screen}"
+    );
+    assert!(screen.contains("1 open of 2"), "{screen}");
+    assert!(
+        screen.contains("+    let _guard = lock.lock();"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("src/client.rs:12 (outdated) resolved"),
+        "{screen}"
+    );
+    assert!(screen.contains("requested: org/platform"), "{screen}");
+    insta::assert_snapshot!(screen);
+}
+
+#[test]
+fn detail_with_checks_and_threads_ascii() {
+    let mut h = Harness::new(IconSet::Ascii).with(normal());
+    h.press(KeyCode::Enter);
+    h.app.update(&Update::Pr(Box::new(with_detail(20_000))));
+    insta::assert_snapshot!(h.screen(80, 40));
+}
+
+/// A list the host cut says so; a failed fetch says so and keeps the data.
+#[test]
+fn a_cut_list_and_a_failed_fetch_are_said() {
+    let mut view = with_detail(5 * MIN);
+    let d = view.detail.as_mut().unwrap();
+    d.checks_total = 130;
+    d.threads_total = 150;
+    let mut h = opened_with(view);
+    h.app.update(&Update::DetailFailed {
+        id: queue()[0].id.clone(),
+        code: "network",
+        message: "cannot reach github.com: timed out".into(),
+    });
+    let screen = h.screen(200, 50);
+    assert!(screen.contains("showing 5 of 130 checks"), "{screen}");
+    assert!(screen.contains("showing 2 of 150 threads"), "{screen}");
+    assert!(
+        screen.contains("detail sync failed: cannot reach github.com"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("as of 5m ago"),
+        "the old data keeps its age: {screen}"
+    );
+}
+
+/// Never fetched is not "none": the view says it is loading.
+#[test]
+fn a_never_fetched_detail_is_loading_not_empty() {
+    let screen = opened().screen(80, 24);
+    assert!(
+        screen.contains("Loading checks and review threads"),
+        "{screen}"
+    );
+    assert!(!screen.contains("Checks none"), "{screen}");
+}
+
+/// Leaving the PR view tells the session to stop refreshing it.
+#[test]
+fn leaving_the_pr_view_closes_it() {
+    let mut h = opened();
+    h.press(KeyCode::Esc);
+    let got: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+    assert_eq!(got.last(), Some(&Command::Close), "{got:?}");
 }

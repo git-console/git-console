@@ -831,3 +831,218 @@ async fn sync_slots_have_one_winner() {
         "never attempted"
     );
 }
+
+fn check(key: &str, conclusion: &str) -> CheckRecord {
+    CheckRecord {
+        key: key.into(),
+        kind: CheckKind::Run,
+        name: format!("job {key}"),
+        workflow: Some("CI".into()),
+        status: Some("COMPLETED".into()),
+        conclusion: Some(conclusion.into()),
+        started_at_ms: Some(10),
+        completed_at_ms: Some(20),
+        url: Some("https://example.com/run".into()),
+    }
+}
+
+fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
+    ThreadRecord {
+        node_id: id.into(),
+        path: "src/lib.rs".into(),
+        line: Some(12),
+        original_line: Some(12),
+        start_line: None,
+        diff_side: Some("RIGHT".into()),
+        is_resolved: resolved,
+        is_outdated: false,
+        comments: comment_ids
+            .iter()
+            .map(|&c| CommentRecord {
+                db_id: c,
+                author_login: Some("reviewer".into()),
+                author_is_bot: false,
+                body: format!("comment {c}"),
+                created_at_ms: c as i64,
+                diff_hunk: "@@ -1,3 +1,4 @@\n fn a() {}\n+fn b() {}".into(),
+            })
+            .collect(),
+        comments_total: comment_ids.len() as u64,
+    }
+}
+
+fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecord {
+    PrDetailRecord {
+        pr: pr(1, 1, "a", 10),
+        checks_total: checks.len() as u64,
+        checks,
+        reviews: vec![ReviewRecord {
+            author_login: Some("reviewer".into()),
+            author_is_bot: false,
+            state: "CHANGES_REQUESTED".into(),
+            submitted_at_ms: Some(30),
+        }],
+        requested_reviewers: vec!["org/team".into()],
+        requested_total: 1,
+        threads_total: threads.len() as u64,
+        threads,
+    }
+}
+
+async fn stored(cache: &Cache) -> PrDetailView {
+    cache
+        .get_pr(id(1, 1))
+        .await
+        .unwrap()
+        .unwrap()
+        .detail
+        .unwrap()
+}
+
+/// NEX-26: a detail fetch is stored and read back exactly; never fetched
+/// reads as `None` (unknown), not as "no checks".
+#[tokio::test]
+async fn a_pr_detail_round_trips() {
+    let dir = Dir::new("detail");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    assert_eq!(cache.get_pr(id(1, 1)).await.unwrap().unwrap().detail, None);
+
+    let mut d = detail(
+        vec![check("run:1", "FAILURE"), check("run:2", "SUCCESS")],
+        vec![thread("T_1", false, &[5, 6])],
+    );
+    d.checks_total = 3; // the host listed more than it sent
+    cache.record_pr_detail(200, d.clone()).await.unwrap();
+    let got = stored(&cache).await;
+    assert_eq!(got.fetched_at_ms, 200);
+    assert_eq!(got.checks, d.checks);
+    assert_eq!(got.checks_total, 3);
+    assert_eq!(got.threads, d.threads);
+    assert_eq!(got.reviews, d.reviews);
+    assert_eq!(got.requested_reviewers, ["org/team"]);
+    assert_eq!(
+        cache.get_pr(id(1, 1)).await.unwrap().unwrap().node_id,
+        "PR_1_1"
+    );
+}
+
+/// A newer fetch replaces checks and threads as a whole: a thread that is
+/// gone on the host is gone here; an older fetch never overwrites it.
+#[tokio::test]
+async fn a_pr_detail_is_replaced_as_a_whole_and_in_order() {
+    let dir = Dir::new("detail-replace");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_pr_detail(
+            100,
+            detail(
+                vec![check("run:1", "FAILURE")],
+                vec![thread("T_1", false, &[5]), thread("T_2", false, &[6])],
+            ),
+        )
+        .await
+        .unwrap();
+    let newer = detail(
+        vec![check("run:1", "SUCCESS")],
+        vec![thread("T_1", true, &[5, 7])],
+    );
+    cache.record_pr_detail(300, newer.clone()).await.unwrap();
+    let got = stored(&cache).await;
+    assert_eq!(
+        (got.checks.clone(), got.threads.clone()),
+        (newer.checks.clone(), newer.threads.clone())
+    );
+
+    // A fetch that started earlier but finished later changes nothing here.
+    cache
+        .record_pr_detail(200, detail(vec![check("run:1", "FAILURE")], vec![]))
+        .await
+        .unwrap();
+    let got = stored(&cache).await;
+    assert_eq!(
+        (got.fetched_at_ms, got.checks, got.threads),
+        (300, newer.checks, newer.threads)
+    );
+}
+
+/// A detail that cannot be stored whole is not stored at all.
+#[tokio::test]
+async fn a_failed_detail_write_keeps_the_old_snapshot() {
+    let dir = Dir::new("detail-fail");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let good = detail(
+        vec![check("run:1", "SUCCESS")],
+        vec![thread("T_1", false, &[5])],
+    );
+    cache.record_pr_detail(100, good.clone()).await.unwrap();
+    // Two threads claim the same comment: the second insert fails.
+    let bad = detail(
+        vec![check("run:9", "FAILURE")],
+        vec![thread("T_8", false, &[42]), thread("T_9", false, &[42])],
+    );
+    assert!(cache.record_pr_detail(200, bad).await.is_err());
+    let got = stored(&cache).await;
+    assert_eq!(
+        (got.fetched_at_ms, got.checks, got.threads),
+        (100, good.checks, good.threads)
+    );
+}
+
+/// The schema rejects rows the code must never write.
+#[tokio::test]
+async fn the_detail_schema_rejects_bad_rows() {
+    let dir = Dir::new("detail-schema");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_pr_detail(100, detail(vec![], vec![thread("T_1", false, &[5])]))
+        .await
+        .unwrap();
+    let path = cache.path().to_owned();
+    drop(cache);
+    let conn = Connection::open(&path).unwrap();
+    let pk: i64 = conn
+        .query_row("SELECT pk FROM pull_requests", [], |r| r.get(0))
+        .unwrap();
+    for sql in [
+        format!("INSERT INTO pr_checks (pr_pk, check_key, kind, name) VALUES ({pk}, 'x', 'run', 'n')"),
+        format!("INSERT INTO pr_checks (pr_pk, check_key, kind, name) VALUES ({pk}, 'run:1', 'other', 'n')"),
+        format!("INSERT INTO review_threads (thread_node_id, pr_pk, path, is_resolved, is_outdated, comments_total) VALUES ('T_2', {pk}, 'p', 2, 0, 0)"),
+        "INSERT INTO review_comments (comment_db_id, thread_node_id, author_is_bot, body, created_at_ms, diff_hunk) VALUES (0, 'T_1', 0, 'b', 1, '')".into(),
+        "INSERT INTO review_comments (comment_db_id, thread_node_id, author_is_bot, body, created_at_ms, diff_hunk) VALUES (9, 'T_missing', 0, 'b', 1, '')".into(),
+    ] {
+        conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        assert!(conn.execute(&sql, []).is_err(), "accepted: {sql}");
+    }
+}
+
+/// A cache from before step 3 upgrades in place and keeps its rows.
+#[tokio::test]
+async fn a_step_two_cache_upgrades_and_keeps_its_data() {
+    let dir = Dir::new("detail-migrate");
+    let path = {
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    // Undo step 3, as a cache from the previous release would be.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "DROP TABLE review_comments; DROP TABLE review_threads; DROP TABLE pr_checks;
+         DROP TABLE pr_detail_state; PRAGMA user_version = 2;",
+    )
+    .unwrap();
+    drop(conn);
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(keys(&c, "s").await, vec![(1, 1)]);
+    c.record_pr_detail(200, detail(vec![check("run:1", "SUCCESS")], vec![]))
+        .await
+        .unwrap();
+    assert_eq!(stored(&c).await.checks.len(), 1);
+}

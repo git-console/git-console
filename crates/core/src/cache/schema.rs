@@ -114,6 +114,59 @@ ALTER TABLE sync_state ADD COLUMN last_complete INTEGER CHECK (last_complete IN 
 ALTER TABLE sync_state ADD COLUMN last_total INTEGER CHECK (last_total >= 0);
 ALTER TABLE sync_state ADD COLUMN last_error_code TEXT;
 "#,
+    // Step 3 (NEX-26): a PR's checks, reviews and review threads. One detail
+    // fetch replaces them as a whole; `pr_detail_state` says when, and how
+    // many the host reported (lists can be cut).
+    r#"
+CREATE TABLE pr_detail_state (
+  pr_pk           INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  fetched_at_ms   INTEGER NOT NULL,
+  checks_total    INTEGER NOT NULL CHECK (checks_total >= 0),
+  threads_total   INTEGER NOT NULL CHECK (threads_total >= 0),
+  requested_total INTEGER NOT NULL CHECK (requested_total >= 0),
+  requested_json  TEXT NOT NULL CHECK (json_valid(requested_json) AND json_type(requested_json) = 'array'),
+  reviews_json    TEXT NOT NULL CHECK (json_valid(reviews_json) AND json_type(reviews_json) = 'array')
+) STRICT;
+
+CREATE TABLE pr_checks (
+  pr_pk           INTEGER NOT NULL REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  check_key       TEXT NOT NULL CHECK (check_key LIKE 'run:_%' OR check_key LIKE 'status:_%'),
+  kind            TEXT NOT NULL CHECK (kind IN ('run', 'status')),
+  name            TEXT NOT NULL,
+  workflow        TEXT,
+  status          TEXT,
+  conclusion      TEXT,
+  started_at_ms   INTEGER,
+  completed_at_ms INTEGER,
+  url             TEXT,
+  PRIMARY KEY (pr_pk, check_key)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE review_threads (
+  thread_node_id TEXT PRIMARY KEY CHECK (thread_node_id <> ''),
+  pr_pk          INTEGER NOT NULL REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  path           TEXT NOT NULL,
+  line           INTEGER CHECK (line > 0),
+  original_line  INTEGER CHECK (original_line > 0),
+  start_line     INTEGER CHECK (start_line > 0),
+  diff_side      TEXT,
+  is_resolved    INTEGER NOT NULL CHECK (is_resolved IN (0, 1)),
+  is_outdated    INTEGER NOT NULL CHECK (is_outdated IN (0, 1)),
+  comments_total INTEGER NOT NULL CHECK (comments_total >= 0)
+) STRICT;
+CREATE INDEX review_threads_pr ON review_threads (pr_pk);
+
+CREATE TABLE review_comments (
+  comment_db_id  INTEGER PRIMARY KEY CHECK (comment_db_id > 0),
+  thread_node_id TEXT NOT NULL REFERENCES review_threads (thread_node_id) ON DELETE CASCADE,
+  author_login   TEXT,
+  author_is_bot  INTEGER NOT NULL CHECK (author_is_bot IN (0, 1)),
+  body           TEXT NOT NULL,
+  created_at_ms  INTEGER NOT NULL,
+  diff_hunk      TEXT NOT NULL
+) STRICT;
+CREATE INDEX review_comments_thread ON review_comments (thread_node_id);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

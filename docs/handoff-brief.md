@@ -128,7 +128,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `a` on a PR | `tool pr approve <id> --confirm` | `pr_approve` | write, confirmed |
 | `m` on a PR | `tool pr merge <id> --strategy squash --dry-run` then `--confirm` | `pr_merge` | write, confirmed |
 | `r` on a thread | `tool pr resolve <id> <thread-id> --confirm` | `pr_resolve` | write, confirmed |
-| `c` on a PR | `tool pr checkout <id> [--worktree]` | none | local |
+| `c` on a PR (P2, not P0: NEX-34) | `tool pr checkout <id> [--worktree]` | none | local |
 | `:fleet <filter>` | `tool fleet merge --filter "author:bot ci:pass" --dry-run` | `fleet_preview` | bulk, dry-run first |
 | none | `tool agent-context <id> --format md` | `agent_context` | read, untrusted text tagged |
 | `w` on a PR | `tool watch pr <id>` (NDJSON events) | none | stream |
@@ -167,7 +167,7 @@ Each box ends with a gate; the dogfood phase is the one that decides whether the
 - PR detail: diff with lazy highlighting, checks, review threads with code context
 - CI: run list, job status, log tailing, re-run
 - `:xray pr` tree
-- Writes: approve, request changes, comment, resolve, merge, checkout, each behind a confirmation
+- Writes: approve, request changes, comment, resolve, merge, each behind a confirmation (checkout moved to P2 with worktree-per-PR: NEX-34)
 - Core API shaped so the CLI can be added after launch without rework (stable IDs, serializable state)
 - Plain-Unicode fallback, no Nerd Font requirement
 

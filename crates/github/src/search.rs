@@ -139,7 +139,7 @@ pub fn to_records(host: &Host, search: Search) -> Result<Vec<PrRecord>> {
         .collect()
 }
 
-fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
+pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
     let bad = |what: &str| Error::Host {
         host: host.to_string(),
         message: format!("search answer is missing or has an invalid {what}"),
