@@ -160,7 +160,9 @@ Each box ends with a gate; the dogfood phase is the one that decides whether the
 
 **P0 — MVP, GitHub only (weeks 5–10).**
 
-P0 order (founder, 2026-09-25, after `docs/research/engineering/16-market-and-next-decisions.md`; Linear is the source of truth):
+P0 order (founder, 2026-09-25, after `docs/research/engineering/19-change-flow-and-correlation.md`; Linear is the source of truth).
+
+Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a stellar overview of change flow: what changed, merged, was committed or pushed, when, and how it correlates, designed for an agentic future. Line comments and merge stay in the browser.
 
 - Sync worker with backoff and a shared schedule, "last synced" indicator (done: ADR 0015)
 - PR detail: checks, reviews, review threads with code context (done: ADR 0017)
@@ -168,9 +170,10 @@ P0 order (founder, 2026-09-25, after `docs/research/engineering/16-market-and-ne
 - `:` command bar, aliases, `/` filter, `?` help overlay, breadcrumbs (NEX-28)
 - Quick review actions without a diff: approve, request changes, comment, reply, resolve, re-request review, draft/ready, each behind a confirmation (NEX-37). Dogfooding can start here.
 - Changes since my last review (NEX-38; moved from P1)
-- Diff with lazy highlighting (NEX-29), then line comments in a pending review and merge (NEX-30)
+- Diff view, read-only (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments and merge: dropped (NEX-30)
+- Change flow: event store (NEX-48), `:activity` (NEX-49), `:landed` (NEX-50), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51)
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)
-- FTS5 search over titles, bodies, comments and commit messages (NEX-32)
+- FTS5 search over titles, bodies, comments and commit messages (NEX-32), after the change-flow work
 - `:xray pr` tree: deferred until after dogfooding (NEX-33). Checkout: P2 with worktree-per-PR (NEX-34)
 - Core API shaped so the CLI can be added after launch without rework (stable IDs, serializable state)
 - Plain-Unicode fallback, no Nerd Font requirement
@@ -179,9 +182,9 @@ P0 order (founder, 2026-09-25, after `docs/research/engineering/16-market-and-ne
 
 **Launch.** The first public release.
 
-**P1.** Headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; MCP server and skill file; `:inbox` with archive, snooze and mute; `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
+**P1.** `ngt activity|landed --ndjson` and the matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; MCP server and skill file; `:inbox` with archive, snooze and mute; `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
 
-**P2.** `:fleet` bulk operations with dry-run, per-repo results and undo where the API allows; read-only change-flow view (merged, releasing, deployed); worktree-per-PR and "send thread to local agent"; Azure DevOps, GitHub Enterprise, Gitea and Forgejo providers; native stacked PR awareness.
+**P2.** `:fleet` bulk operations with dry-run, per-repo results and undo where the API allows; deployments in the change flow (many teams do not use GitHub Deployments); worktree-per-PR and "send thread to local agent"; Azure DevOps, GitHub Enterprise, Gitea and Forgejo providers; native stacked PR awareness.
 
 ## Quality gates and definition of done
 
