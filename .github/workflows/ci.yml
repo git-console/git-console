@@ -31,6 +31,41 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
+  # Speed gates (NEX-12, ADR 0014). Pinned to 24.04: instruction counts
+  # depend on the OS, libc and Valgrind; move on purpose and reset the caps.
+  speed:
+    name: speed gates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Install Valgrind and tmux
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind tmux
+      # Must match the gungraun version in Cargo.lock. rust-cache keeps it.
+      - name: Install gungraun-runner
+        run: command -v gungraun-runner || cargo install gungraun-runner --version 0.19.4 --locked
+      - name: Instructions per keystroke and frame (fixed caps)
+        env:
+          GUNGRAUN_COLOR: never
+        # A count of 0 means Valgrind measured nothing (for example, stripped
+        # symbols); the caps would pass it, so fail here.
+        run: |
+          set -o pipefail
+          cargo bench --locked -p ngt-tui --bench frame | tee bench.txt
+          if grep -E 'Instructions: +0\|' bench.txt; then
+            echo "::error::a benchmark measured 0 instructions"
+            exit 1
+          fi
+      - name: Wall time per keystroke and frame (16 ms)
+        run: cargo test --locked --release -p ngt-tui --test frame_budget
+      - name: Cold start and terminal smoke, also inside tmux
+        run: cargo test --locked -p ngt --test terminal -- --nocapture
+        env:
+          NGT_REQUIRE_TMUX: "1"
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest

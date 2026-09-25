@@ -1,0 +1,75 @@
+# 0014. Speed gates: gungraun, a pseudo-terminal test and vt100
+
+Date: 2026-09-25
+Status: Accepted 2026-09-25 by the founder (NEX-12)
+
+## Context
+The brief makes two budgets non-negotiable: cold start from cache under
+100 ms, and keystroke to repaint under 16 ms. It also asks for synchronized
+output on every frame, no I/O on the render path, and terminal smoke tests.
+These gates must run in CI on every PR. Research:
+`docs/research/engineering/03-speed-gates.md`.
+
+Measured on 2026-09-25 (M-series Mac, fixture with 2,000 PRs; the list loads 1,000):
+- Cold start to the frame that shows the list: 20 ms release, 25 ms debug.
+- Key and frame (draw plus encode, 200x50): 0.39 ms release, 5 ms debug.
+  ratatui is about 13x slower unoptimized.
+
+Shared CI runners vary by 10 to 20 % in wall time. None of ratatui, helix,
+zellij, yazi, gitui or Codex gate speed in CI, so there is no template to copy.
+
+## Decision
+| Gate | How | Where |
+|---|---|---|
+| Keystroke to repaint | gungraun counts the instructions of one key plus one frame under Valgrind. A fixed cap per bench (measured on CI times 1.5) fails the job | `crates/tui/benches/frame.rs` |
+| Same, wall time | Release-only test: median and p99 under 16 ms | `crates/tui/tests/frame_budget.rs` |
+| Cold start | The debug binary on a pseudo-terminal, 30 runs: median < 100 ms, p95 < 150 ms, from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
+| Sync markers | The same run checks that every frame sits between the DEC 2026 markers; `render.rs` also checks them on a byte buffer | both |
+| Terminal smoke | The same run checks the screen, a clean `q` exit and the restored screen. The same app runs inside apt's tmux too | `crates/ngt/tests/terminal.rs` |
+| No I/O on the render path | clippy `disallowed-methods` | `crates/tui/clippy.toml` |
+
+New dev-dependencies:
+- `gungraun` 0.19.4 (25 crates). `gungraun-runner` must be the same version;
+  CI installs it with `cargo install`, and rust-cache keeps it.
+- `vt100` 0.16.2 (7 crates, also used by Codex): turns terminal output into a
+  screen grid.
+- `rustix` (already in the tree through crossterm): the `pty` and `termios`
+  features, in dev builds only.
+
+The `speed gates` CI job runs on `ubuntu-24.04`, not `ubuntu-latest`.
+
+## Why
+- Instruction counts are the same on every run, so a tight cap does not flake.
+  A wall-time gate at 16 ms only catches a slowdown of about 40x.
+- A fixed cap, not "+5 % vs main": a feature that legitimately adds a few
+  percent does not need an override, and no baseline has to move between runs.
+  The cap still sits far below the 16 ms budget.
+- The pseudo-terminal test measures what a user sees: process start, cache
+  read, terminal set-up and the drawn list. It replaces the planned
+  `--exit-after-first-frame` flag and hyperfine: no hidden flag in the
+  product, and no extra tool.
+- Debug stays within about 25 % of release on the cold path (SQLite is always
+  optimized), so the gate runs in the normal debug `cargo test`. If debug
+  passes, release passes.
+- The app finds its terminal through stdin and stdout, so the test does not
+  make the pty its controlling terminal. That needs no `unsafe`, which the
+  workspace forbids.
+- portable-pty would add about 26 crates, including a second syscall crate
+  (nix). rustix is already in the tree.
+- apt's tmux (3.4 on 24.04) cannot pass through the sync markers; that needs
+  tmux 3.7. The tmux run checks start, draw and quit only.
+- A `debug_assert!` that no tokio runtime is present in `render()` was
+  planned. It is dropped: the TUI renders inside the runtime by design, so the
+  assertion would always fire. `render(&self)` has no handle to I/O, and
+  clippy bans the blocking calls.
+- Valgrind instruction counts depend on the OS, libc and the Valgrind
+  version. Pinning the runner image keeps the counts stable when
+  `ubuntu-latest` moves to 26.04 (2026-10-19 to 2026-11-19).
+
+## Consequences
+- A change that needs more instructions must raise the cap in
+  `benches/frame.rs` in the same PR and say why.
+- Moving the job to a new image means measuring and resetting the caps.
+- The gungraun gate runs on Linux only; local runs on macOS use the wall-time
+  test.
+- The CI job adds about 3 to 5 minutes per PR (Valgrind, tmux, a release build).

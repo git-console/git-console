@@ -21,7 +21,9 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+rustix.workspace = true
 serde_json.workspace = true
+vt100.workspace = true
 
 [lints]
 workspace = true

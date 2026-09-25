@@ -18,8 +18,13 @@ ratatui.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+gungraun.workspace = true
 insta.workspace = true
 tokio = { workspace = true, features = ["rt", "macros"] }
+
+[[bench]]
+name = "frame"
+harness = false
 
 [lints]
 workspace = true

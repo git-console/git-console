@@ -1,0 +1,95 @@
+//! A generated cache with many PRs, for the speed gates (NEX-12).
+//!
+//! Generated, not recorded: no private data, and the size is a parameter.
+//! The shape follows real review queues: a few dozen repos, long titles,
+//! some labels, every CI and review state, some unknown.
+
+use std::path::Path;
+
+use ngt_core::accounts;
+use ngt_core::cache::{Cache, Label, Owner, PrDetails, PrRecord, RepoRecord, SectionFetch};
+use ngt_core::session::Section;
+use ngt_proto::{AccountId, CiState, Host, PrState, ReviewDecision};
+
+pub const LOGIN: &str = "speed";
+
+fn owner() -> Owner {
+    Owner {
+        account: AccountId {
+            host: Host::github_com(),
+            user_db_id: 4242,
+        },
+        login: LOGIN.into(),
+        scopes: "read:org,repo".into(),
+    }
+}
+
+fn pr(i: u64, now_ms: i64) -> PrRecord {
+    let repo = i % 37;
+    let ci = [
+        Some(CiState::Success),
+        Some(CiState::Failure),
+        Some(CiState::Pending),
+        None,
+    ][(i % 4) as usize];
+    let review = [
+        Some(ReviewDecision::ReviewRequired),
+        Some(ReviewDecision::Approved),
+        Some(ReviewDecision::ChangesRequested),
+        None,
+    ][(i % 3) as usize];
+    PrRecord {
+        repo: RepoRecord {
+            db_id: 1_000 + repo,
+            node_id: format!("R_{repo}"),
+            full_name: format!("example-org/service-{repo:02}"),
+            is_private: i.is_multiple_of(2),
+        },
+        number: 10_000 + i,
+        node_id: format!("PR_{i}"),
+        title: format!("Refactor the session token refresh path so retries back off ({i})"),
+        body: "Body text. ".repeat(40),
+        author_login: Some(format!("author-{}", i % 53)),
+        author_is_bot: i.is_multiple_of(29),
+        state: PrState::Open,
+        is_draft: i.is_multiple_of(11),
+        labels: (0..(i % 3))
+            .map(|n| Label {
+                name: format!("area/{n}"),
+                color: "ededed".into(),
+            })
+            .collect(),
+        comments_count: i % 17,
+        created_at_ms: now_ms - (i as i64) * 3_600_000,
+        updated_at_ms: now_ms - (i as i64) * 60_000,
+        host_updated_at: "2026-09-25T10:00:00Z".into(),
+        // Every 10th PR has no details: the list shows "?" for it.
+        details: (!i.is_multiple_of(10)).then(|| PrDetails {
+            review_decision: review,
+            ci_state: ci,
+            head_sha: Some(format!("{i:040x}")),
+        }),
+    }
+}
+
+/// Write a cache with `n` PRs in the review queue under `cache_dir`, synced
+/// just now, and make it the last account in `state_dir`.
+pub fn write(cache_dir: &Path, state_dir: &Path, n: u64) {
+    let owner = owner();
+    let cache = Cache::open(cache_dir, &owner).unwrap();
+    let now_ms = ngt_core::time::now_ms();
+    let fetch = SectionFetch {
+        section_key: Section::review_queue().key,
+        started_ms: now_ms,
+        complete: true,
+        total: n,
+        prs: (0..n).map(|i| pr(i, now_ms)).collect(),
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(cache.record_section_fetch(fetch))
+        .unwrap();
+    accounts::remember(state_dir, &owner).unwrap();
+}

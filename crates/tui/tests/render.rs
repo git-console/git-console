@@ -12,7 +12,7 @@ use ngt_core::cache::{
     Label, PrDetailsView, PrSummary, PrView, SectionView, SyncError, SyncStatus,
 };
 use ngt_core::config::IconSet;
-use ngt_core::session::{Command, Update};
+use ngt_core::session::{Command, LIST_LIMIT, Update};
 use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
 use ngt_tui::app::App;
 use ngt_tui::terminal::draw_synced;
@@ -524,4 +524,43 @@ fn a_missing_pr_says_so() {
     let screen = h.screen(80, 24);
     assert!(!screen.contains("Loading"), "{screen}");
     assert!(screen.contains("not in this account's cache"), "{screen}");
+}
+
+/// A complete section larger than the list limit never shows the rows it
+/// loaded as the whole count.
+#[test]
+fn a_list_cut_at_the_limit_shows_the_real_total() {
+    let mut sync = synced(MIN, None);
+    sync.total = Some(2_000);
+    let row = &queue()[0];
+    let prs = (0..LIST_LIMIT as u64)
+        .map(|n| {
+            let mut p = row.clone();
+            p.id.number = n;
+            p.pr_ref.number = n;
+            p
+        })
+        .collect();
+    let view = SectionView {
+        sync: Some(sync),
+        prs,
+    };
+    let screen = Harness::new(IconSet::Unicode).with(view).screen(80, 12);
+    assert!(screen.contains("(1000 of 2000)"), "{screen}");
+    assert!(screen.contains("first 1000 of 2000 shown"), "{screen}");
+}
+
+/// GitHub's count can exceed the rows a complete search returns. A short
+/// list then shows its own count and claims no hidden rows.
+#[test]
+fn a_host_count_above_a_short_complete_list_claims_no_hidden_rows() {
+    let mut sync = synced(MIN, None);
+    sync.total = Some(8);
+    let view = SectionView {
+        sync: Some(sync),
+        prs: queue(),
+    };
+    let screen = Harness::new(IconSet::Unicode).with(view).screen(80, 12);
+    assert!(screen.contains("(7)"), "{screen}");
+    assert!(!screen.contains("of 8"), "{screen}");
 }

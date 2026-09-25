@@ -8,7 +8,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
-use ngt_core::session::{Command, POLL_INTERVAL, Update};
+use ngt_core::session::{Command, LIST_LIMIT, POLL_INTERVAL, Update};
 use ngt_proto::PrId;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -136,6 +136,10 @@ impl PrListView {
                 total,
                 ..
             }) => (format!("({})", incomplete_count(n, *total)), t.warn),
+            // Complete, but the list stopped at LIST_LIMIT rows.
+            Some(SyncStatus {
+                total: Some(total), ..
+            }) if cut_at_limit(n, *total) => (format!("({n} of {total})"), t.warn),
             Some(_) => (format!("({n})"), t.title),
         };
         let mut spans = vec![Span::styled(format!(" {} ", self.title), t.title)];
@@ -213,6 +217,9 @@ impl PrListView {
                 incomplete_count(n, s.total)
             ));
             style = t.warn;
+        } else if let Some(total) = s.total.filter(|t| cut_at_limit(n, *t)) {
+            text.push_str(&format!(" · first {n} of {total} shown"));
+            style = t.warn;
         }
         // Older than two missed polls without a failure: say so, not "ok".
         if self.is_stale(now) {
@@ -268,6 +275,13 @@ impl PrListView {
         );
         out
     }
+}
+
+/// The list stopped at its limit and the host has more. A host total above
+/// a shorter complete list is not "more rows": GitHub's count can include
+/// results it does not return, so then the list shows only its own count.
+fn cut_at_limit(n: usize, total: u64) -> bool {
+    n >= LIST_LIMIT && total > n as u64
 }
 
 /// "n of total" only when the host's total is known and larger; a host

@@ -2,6 +2,11 @@
 
 Date: 2026-09-20. For NEX-12.
 
+> Historical. The gates as built are in ADR 0014. Changed since this report:
+> no `--exit-after-first-frame` flag and no hyperfine (a pseudo-terminal test
+> measures instead); fixed instruction caps instead of +5 % against `main`;
+> no `debug_assert!` in `render()`; apt's tmux cannot pass the sync markers.
+
 ## 1. Benchmarking on noisy runners
 
 - Criterion's FAQ: GitHub Actions "introduces a great deal of noise"; it recommends instruction counting. https://bheisler.github.io/criterion.rs/book/faq.html

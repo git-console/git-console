@@ -113,11 +113,16 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - End-to-end tests run the real binary (`CARGO_BIN_EXE_ngt`) with a cleared
   environment and temporary `NGT_*_DIR`s; see `crates/ngt/tests/cli.rs`.
   Debug builds panic on purpose when `NGT_DEBUG_PANIC` is set, to test the crash path.
+- Speed gates (ADR 0014): `crates/ngt/tests/terminal.rs` (cold start, smoke,
+  tmux), `crates/tui/tests/frame_budget.rs` (release only:
+  `cargo test --release -p ngt-tui --test frame_budget`) and
+  `crates/tui/benches/frame.rs` (Linux with Valgrind only). A change that needs
+  more instructions raises the cap in the bench in the same PR and says why.
 - Snapshots: `INSTA_UPDATE=always cargo test`, then read every new `.snap` before committing.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
 - Do not add a dependency without an ADR. Approved crates, versions and features
-  are listed in ADR 0011 (and 0008); add an entry to `[workspace.dependencies]`
+  are listed in ADR 0011 (and 0008, 0014); add an entry to `[workspace.dependencies]`
   only in the PR that first uses it. cargo-shear fails on unused entries.
 - Docs are part of the product. When behaviour, contracts, setup or scope change,
   update the canonical doc in the same change. One canonical doc per topic; merge
@@ -148,6 +153,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   timers, including the UI's frame timer. Use `spawn_blocking`.
 - Check the real screen with a terminal emulator (pyte in a scratch venv), not
   by searching the byte stream: ratatui redraws only changed cells.
+- Unoptimized ratatui is about 13x slower than release. Time frames only
+  in release builds.
+- tmux runs its command through `sh`. Quote paths: this repo's path holds a
+  space.
+- When you break code on purpose to prove a test, restore the saved text.
+  Never `git checkout` the file: it also drops your uncommitted fix.
+- GitHub's search `issueCount` can exceed the rows it returns. Claim hidden
+  rows only when the list stopped at `LIST_LIMIT`.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 

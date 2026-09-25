@@ -37,7 +37,8 @@ Research: `docs/research/engineering/12-multiple-accounts.md`.
   the login. The first frame shows the last account's cache. If the account
   is now another one, the header shows `login@host (was old@host)`, every view
   of the old account closes, and the new account's cache shows before its
-  first sync. This check runs only at session start, never mid-session.
+  first sync. This check runs only at session start, never mid-session
+  (founder, 2026-09-25).
 - `:ctx` lists every account known to `gh auth` with its last sync age and
   cached review count (read from each cache file, no network). `:ctx <login@host>`
   switches. Switching never changes gh's own active account; the token comes

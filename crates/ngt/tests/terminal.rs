@@ -1,0 +1,319 @@
+//! The real binary in a real terminal (NEX-12, ADR 0014).
+//!
+//! - Cold start: from spawn to the first frame that shows the cached list,
+//!   with 2,000 PRs in the cache. Budget: median < 100 ms, p95 < 150 ms.
+//! - Smoke: the list draws, every frame is inside synchronized output
+//!   markers, `q` quits with status 0 and restores the terminal.
+//! - The same smoke run inside tmux (`NGT_REQUIRE_TMUX=1` makes a missing
+//!   tmux an error; CI sets it).
+//!
+//! The debug binary is measured. It is within about 25 % of release on this
+//! path (SQLite is always optimized), so passing here means release passes.
+//! This file holds one timing test on purpose: tests in one binary run in
+//! parallel and would compete for the CPU.
+
+mod fixture;
+
+use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use rustix::fs::{Mode, OFlags};
+use rustix::pty::OpenptFlags;
+use rustix::termios::Winsize;
+
+const COLS: u16 = 200;
+const ROWS: u16 = 50;
+/// The fixture's section holds 2,000 PRs; the list loads the first 1,000.
+const LOADED: &str = "(1000 of 2000)";
+
+const RUNS: usize = 30;
+const MEDIAN_BUDGET: Duration = Duration::from_millis(100);
+const P95_BUDGET: Duration = Duration::from_millis(150);
+
+struct Sandbox {
+    root: PathBuf,
+}
+
+impl Sandbox {
+    /// Private directories with a fresh 2,000-PR cache as the last account.
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("ngt-term-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        fixture::write(&root.join("cache"), &root.join("state"), 2_000);
+        Self { root }
+    }
+
+    /// No PATH: `gh` is not found, so the session never reaches the network.
+    fn env(&self) -> Vec<(&'static str, PathBuf)> {
+        vec![
+            ("HOME", self.root.clone()),
+            ("NGT_CONFIG_DIR", self.root.join("config")),
+            ("NGT_CACHE_DIR", self.root.join("cache")),
+            ("NGT_STATE_DIR", self.root.join("state")),
+            ("TERM", "xterm-256color".into()),
+        ]
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// `ngt` on a new pseudo-terminal. A reader thread forwards its output.
+struct Pty {
+    child: Child,
+    master: std::fs::File,
+    output: mpsc::Receiver<Vec<u8>>,
+    screen: vt100::Parser,
+    /// Every byte the app wrote, for the marker check.
+    bytes: Vec<u8>,
+}
+
+impl Pty {
+    fn spawn(sb: &Sandbox) -> Self {
+        let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        rustix::pty::grantpt(&master).unwrap();
+        rustix::pty::unlockpt(&master).unwrap();
+        let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
+        let slave: OwnedFd = rustix::fs::open(
+            name.as_c_str(),
+            OFlags::RDWR | OFlags::NOCTTY,
+            Mode::empty(),
+        )
+        .unwrap();
+        rustix::termios::tcsetwinsize(
+            &slave,
+            Winsize {
+                ws_row: ROWS,
+                ws_col: COLS,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )
+        .unwrap();
+        // The app finds its terminal through stdin and stdout; it does not
+        // need the pty as its controlling terminal.
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ngt"));
+        cmd.env_clear()
+            .envs(sb.env())
+            .stdin(Stdio::from(slave.try_clone().unwrap()))
+            .stdout(Stdio::from(slave.try_clone().unwrap()))
+            .stderr(Stdio::from(slave));
+        let child = cmd.spawn().unwrap();
+        drop(cmd); // closes our copies of the slave, so reads end at exit
+
+        let master = std::fs::File::from(master);
+        let mut reader = master.try_clone().unwrap();
+        let (tx, output) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 65536];
+            // Linux returns EIO once the child is gone; either way we stop.
+            while let Ok(n @ 1..) = reader.read(&mut buf) {
+                if tx.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            master,
+            output,
+            screen: vt100::Parser::new(ROWS, COLS, 0),
+            bytes: Vec::new(),
+        }
+    }
+
+    /// Read output until a complete frame satisfies `done`, answering the
+    /// terminal probe on the way. Returns false on timeout.
+    fn until(&mut self, timeout: Duration, done: impl Fn(&vt100::Screen) -> bool) -> bool {
+        let end = Instant::now() + timeout;
+        while let Some(left) = end.checked_duration_since(Instant::now()) {
+            let Ok(chunk) = self.output.recv_timeout(left) else {
+                return false;
+            };
+            // crossterm's keyboard probe ends with a device attributes query.
+            if find(&chunk, b"\x1b[c").is_some() {
+                self.master.write_all(b"\x1b[?1;2c").unwrap();
+            }
+            self.screen.process(&chunk);
+            self.bytes.extend_from_slice(&chunk);
+            if find(&chunk, b"\x1b[?2026l").is_some() && done(self.screen.screen()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Press `q` and return the exit status.
+    fn quit(mut self) -> (Option<i32>, Vec<u8>) {
+        self.master.write_all(b"q").unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status.code();
+            }
+            if Instant::now() > end {
+                let _ = self.child.kill();
+                panic!("ngt did not quit within 5 s");
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        while let Ok(chunk) = self.output.recv_timeout(Duration::from_millis(200)) {
+            self.bytes.extend_from_slice(&chunk);
+        }
+        (status, self.bytes)
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn row(screen: &vt100::Screen, n: u16) -> String {
+    screen.rows(0, COLS).nth(usize::from(n)).unwrap_or_default()
+}
+
+fn shows_the_list(screen: &vt100::Screen) -> bool {
+    row(screen, 1).contains(LOADED)
+}
+
+#[test]
+fn cold_start_paints_the_cached_list_within_budget() {
+    let sb = Sandbox::new("cold");
+    // One warm-up run: the first launch of a new binary is slow on macOS.
+    let mut times = Vec::with_capacity(RUNS);
+    for run in 0..=RUNS {
+        let start = Instant::now();
+        let mut pty = Pty::spawn(&sb);
+        assert!(
+            pty.until(Duration::from_secs(5), shows_the_list),
+            "run {run}: no list within 5 s:\n{}",
+            pty.screen.screen().contents()
+        );
+        let took = start.elapsed();
+        if run == 0 {
+            // The smoke checks, once.
+            let screen = pty.screen.screen();
+            assert!(
+                row(screen, 0).contains("speed@github.com"),
+                "{}",
+                screen.contents()
+            );
+            assert!(row(screen, 3).contains("#10"), "{}", screen.contents());
+            let (status, bytes) = pty.quit();
+            assert_eq!(status, Some(0));
+            assert_frames_are_synced(&bytes);
+            let restored = find(&bytes, b"\x1b[?1049l").expect("alternate screen never left");
+            assert!(restored > find(&bytes, b"\x1b[?1049h").unwrap());
+        } else {
+            times.push(took);
+            assert_eq!(pty.quit().0, Some(0));
+        }
+    }
+    times.sort();
+    let median = times[RUNS / 2];
+    let p95 = times[RUNS * 95 / 100];
+    eprintln!(
+        "cold start to list: median {median:?}, p95 {p95:?}, max {:?}",
+        times[RUNS - 1]
+    );
+    assert!(
+        median < MEDIAN_BUDGET,
+        "median {median:?} ≥ {MEDIAN_BUDGET:?}"
+    );
+    assert!(p95 < P95_BUDGET, "p95 {p95:?} ≥ {P95_BUDGET:?}");
+}
+
+/// Every frame the app draws starts and ends with the DEC 2026 markers.
+fn assert_frames_are_synced(bytes: &[u8]) {
+    let mut rest = bytes;
+    let mut frames = 0;
+    while let Some(start) = find(rest, b"\x1b[?2026h") {
+        let end = find(&rest[start..], b"\x1b[?2026l").expect("a frame never ends");
+        let inner = &rest[start + 8..start + end];
+        assert!(find(inner, b"\x1b[?2026h").is_none(), "frames nest");
+        rest = &rest[start + end + 8..];
+        frames += 1;
+    }
+    assert!(frames > 0, "no synchronized frame");
+}
+
+/// The same app inside tmux: it starts, draws the list and quits cleanly.
+/// tmux answers the keyboard probe differently from a plain terminal.
+#[test]
+fn runs_inside_tmux() {
+    let Some(tmux) = which("tmux") else {
+        assert!(
+            std::env::var_os("NGT_REQUIRE_TMUX").is_none(),
+            "NGT_REQUIRE_TMUX is set but tmux is not installed"
+        );
+        eprintln!("tmux not installed; skipped");
+        return;
+    };
+    let sb = Sandbox::new("tmux");
+    let socket = format!("ngt-test-{}", std::process::id());
+    let tmux_cmd = |args: &[&str]| {
+        Command::new(&tmux)
+            .args(["-f", "/dev/null", "-L", &socket])
+            .args(args)
+            .env_clear()
+            .envs(sb.env())
+            .output()
+            .unwrap()
+    };
+    let size = (COLS.to_string(), ROWS.to_string());
+    // tmux runs the command through sh; the path may hold spaces.
+    let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', r"'\''"));
+    // The pane's shell records the exit status: tmux 3.4 does not always
+    // report `pane_dead_status`.
+    let status_file = sb.root.join("tmux-status");
+    let command = format!(
+        "{}; echo $? > {}",
+        quote(Path::new(env!("CARGO_BIN_EXE_ngt"))),
+        quote(&status_file)
+    );
+    let out = tmux_cmd(&["new-session", "-d", "-x", &size.0, "-y", &size.1, &command]);
+    assert!(out.status.success(), "{out:?}");
+    let capture =
+        || String::from_utf8_lossy(&tmux_cmd(&["capture-pane", "-p"]).stdout).into_owned();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !capture().contains(LOADED) {
+        if Instant::now() > end {
+            let screen = capture();
+            tmux_cmd(&["kill-server"]);
+            panic!("no list inside tmux within 10 s:\n{screen}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    tmux_cmd(&["send-keys", "q"]);
+    let end = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        match std::fs::read_to_string(&status_file) {
+            Ok(text) if text.ends_with('\n') => break text.trim().to_owned(),
+            _ if Instant::now() > end => break "none within 5 s".into(),
+            _ => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    tmux_cmd(&["kill-server"]);
+    assert_eq!(status, "0", "ngt should quit with status 0 inside tmux");
+}
+
+fn which(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| is_executable(p))
+}
+
+fn is_executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    p.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}

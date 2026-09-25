@@ -51,6 +51,10 @@ futures-core = { version = "0.3.31", default-features = false, features = ["std"
 # Tests only
 insta = { version = "1.48.0", features = ["json"] }
 wiremock = "0.6.5"
+# Speed gates and terminal tests (ADR 0014).
+gungraun = "0.19.4"
+rustix = { version = "1.1.5", default-features = false, features = ["std", "pty", "termios"] }
+vt100 = "0.16.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -62,6 +66,12 @@ all = { level = "warn", priority = -1 }
 # and the cache performance test reflect release behaviour.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# gungraun finds the measured functions by their symbols. The release
+# profile strips them, and bench inherits release.
+[profile.bench]
+debug = true
+strip = false
 
 [profile.release]
 lto = "thin"

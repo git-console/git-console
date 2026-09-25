@@ -23,5 +23,8 @@ tool copies the matching section into the GitHub release notes.
   your review, with CI and review state, ages and sync freshness. Enter opens
   one, Esc goes back, r syncs. The cached list paints before any network call;
   a failed sync keeps the data on screen, marked stale, with its age.
+- A section larger than the list shows "1000 of 2000", not "1000".
+- Speed gates in CI: cold start, keystroke to repaint (instruction caps and
+  wall time), sync markers, and a terminal smoke test, also inside tmux.
 - The review queue syncs every 60 s while the TUI runs. `r` also retries a
   failed connect. Presses of `r` during a sync add only one more sync.
