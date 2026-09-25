@@ -785,3 +785,178 @@ mod writes {
         }
     }
 }
+
+mod since_review {
+    use super::*;
+    use ngt_core::review::{FileChangeKind, ReviewedAt};
+
+    fn oid(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn reviewed() -> ReviewedAt {
+        ReviewedAt {
+            commit_oid: oid('1'),
+            // 2026-09-25T17:36:04Z
+            submitted_at_ms: 1_790_357_764_000,
+        }
+    }
+
+    fn start(commits: &[(char, &str)], reviewed_tree: Option<char>, pushes: &[&str]) -> Value {
+        json!({ "data": { "node": {
+            "__typename": "PullRequest",
+            "headRefOid": oid(commits.last().unwrap().0),
+            "repository": {
+                "id": "R_1",
+                "reviewed": reviewed_tree.map(|t| json!({ "tree": { "oid": oid(t) } }))
+            },
+            "commits": { "nodes": commits.iter().map(|(c, msg)| json!({ "commit": {
+                "oid": oid(*c), "messageHeadline": msg, "tree": { "oid": oid('b') }
+            } })).collect::<Vec<_>>() },
+            "timelineItems": { "nodes": pushes.iter().map(|at| json!({ "createdAt": at })).collect::<Vec<_>>() }
+        } } })
+    }
+
+    /// A linear history: the commits after the reviewed one, and the files
+    /// from a tree walk that reads only the changed directory.
+    #[tokio::test]
+    async fn new_commits_and_the_changed_files() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "reviewed": oid('1') } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(start(
+                &[
+                    ('0', "base"),
+                    ('1', "reviewed"),
+                    ('2', "fix race"),
+                    ('3', "add test"),
+                ],
+                Some('a'),
+                &[],
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // Root trees a (reviewed) and b (head): src differs, README same.
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "a0": oid('a'), "b0": oid('b') } }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "a0": { "entries": [
+                    { "name": "README.md", "type": "blob", "oid": oid('e') },
+                    { "name": "src", "type": "tree", "oid": oid('c') } ] },
+                "b0": { "entries": [
+                    { "name": "README.md", "type": "blob", "oid": oid('e') },
+                    { "name": "src", "type": "tree", "oid": oid('d') } ] }
+            } } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "a0": oid('c'), "b0": oid('d') } }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "a0": { "entries": [ { "name": "lib.rs", "type": "blob", "oid": oid('f') } ] },
+                "b0": { "entries": [
+                    { "name": "lib.rs", "type": "blob", "oid": oid('7') },
+                    { "name": "lock.rs", "type": "blob", "oid": oid('8') } ] }
+            } } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let s = gh.since_review("PR_1", &reviewed()).await.unwrap();
+        let commits: Vec<&str> = s
+            .new_commits
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|c| c.headline.as_str())
+            .collect();
+        assert_eq!(commits, ["fix race", "add test"]);
+        let files: Vec<(&str, FileChangeKind)> =
+            s.files.iter().map(|f| (f.path.as_str(), f.kind)).collect();
+        assert_eq!(
+            files,
+            [
+                ("src/lib.rs", FileChangeKind::Modified),
+                ("src/lock.rs", FileChangeKind::Added)
+            ]
+        );
+        assert!(s.files_complete && s.reviewed_found);
+        assert_eq!(s.force_pushes, 0);
+    }
+
+    /// After a force push the reviewed commit is not in the PR: no commit
+    /// list, the pushes after the review are counted, and a reviewed commit
+    /// the host no longer has means the files cannot be compared.
+    #[tokio::test]
+    async fn a_force_push_and_a_lost_reviewed_commit() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(start(
+                &[('0', "base"), ('9', "rewritten")],
+                None,
+                &["2026-09-25T17:00:00Z", "2026-09-25T18:23:37Z"],
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let s = gh.since_review("PR_1", &reviewed()).await.unwrap();
+        assert_eq!(s.new_commits, None);
+        assert_eq!(s.force_pushes, 1, "only the push after the review");
+        assert!(!s.reviewed_found);
+        assert!(s.files.is_empty() && !s.files_complete);
+    }
+}
+
+/// NEX-38: `viewerLatestReview: null` means "never reviewed"; a missing
+/// field means "not asked", which stays unknown; a review needs its commit.
+#[tokio::test]
+async fn the_viewers_review_is_null_missing_or_complete() {
+    let (server, gh) = setup().await;
+    let reviewed = json!({ "submittedAt": "2026-09-25T17:36:04Z", "commit": { "oid": "e1e28e4fbeb92c8201c578cc3cb00877c4d0fad7" } });
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(
+            3,
+            vec![
+                pr_node(1, json!({})),
+                pr_node(2, json!({ "viewerLatestReview": null })),
+                pr_node(3, json!({ "viewerLatestReview": reviewed })),
+            ],
+            None,
+        )))
+        .mount(&server)
+        .await;
+    let prs = gh.search_prs("q").await.unwrap().prs;
+    let mine: Vec<_> = prs
+        .iter()
+        .map(|p| p.details.as_ref().unwrap().my_review.clone())
+        .collect();
+    assert_eq!(mine[0], None, "missing: unknown");
+    assert_eq!(mine[1], Some(None), "null: never reviewed");
+    let r = mine[2].clone().flatten().expect("a review");
+    assert_eq!(r.commit_oid, "e1e28e4fbeb92c8201c578cc3cb00877c4d0fad7");
+    assert_eq!(r.submitted_at_ms, 1_790_357_764_000);
+
+    let (server, gh) = setup().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(
+            1,
+            vec![pr_node(1, json!({ "viewerLatestReview": { "submittedAt": "2026-09-25T17:36:04Z", "commit": null } }))],
+            None,
+        )))
+        .mount(&server)
+        .await;
+    assert!(
+        gh.search_prs("q").await.is_err(),
+        "a review without its commit"
+    );
+}

@@ -163,6 +163,18 @@ impl Cache {
             .await
     }
 
+    /// Store what changed since the viewer's review of one PR (NEX-38).
+    pub async fn record_since_review(
+        &self,
+        id: PrId,
+        started_ms: i64,
+        changes: crate::review::SinceReview,
+    ) -> Result<()> {
+        let host = self.account.host.clone();
+        self.call(move |conn| write::record_since_review(conn, &host, &id, started_ms, &changes))
+            .await
+    }
+
     /// The shared sync schedule of a section. Cheap; one row.
     pub async fn schedule_state(&self, section_key: String) -> Result<ScheduleState> {
         self.call(move |conn| read::schedule_state(conn, &section_key))

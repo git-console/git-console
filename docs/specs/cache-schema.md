@@ -224,6 +224,19 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     started earlier than the stored one never replaces it. No row means
     "never fetched", shown as unknown.
 
+14. The viewer's latest submitted review (schema step 4, NEX-38) is part of
+    the details: `my_review_known`, `my_review_oid`, `my_review_at_ms`, written
+    with the other details. `my_review_known = 0` (rows from before step 4)
+    reads as unknown, never as "not reviewed"; a review needs its commit and
+    time. The list's `[re-review]` mark shows only when the head is known and
+    differs from the reviewed commit, and never on the viewer's own PRs.
+15. `review_changes` holds what changed between the reviewed commit and the
+    head: new commits (JSON; NULL when the reviewed commit is not in the PR),
+    force pushes after the review, and the paths that differ (JSON). One row
+    per PR, for one pair of commits. The pair decides the content, so it is
+    fetched once per pair; a read shows it only if the pair equals the PR
+    row's review commit and head now.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

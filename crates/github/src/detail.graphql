@@ -7,6 +7,7 @@ fragment Detail on PullRequest {
   labels(first: 100) { nodes { name color } }
   comments { totalCount }
   reviewDecision
+  viewerLatestReview { submittedAt commit { oid } }
   headRefOid
   commits(last: 1) {
     nodes {

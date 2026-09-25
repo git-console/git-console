@@ -71,6 +71,9 @@ pub struct PrDetails {
     pub review_decision: Option<ReviewDecision>,
     pub ci_state: Option<CiState>,
     pub head_sha: Option<String>,
+    /// The viewer's latest submitted review. Outer `None`: not asked for
+    /// (unknown); inner `None`: never reviewed.
+    pub my_review: Option<Option<crate::review::ReviewedAt>>,
 }
 
 /// One check on a PR's head commit, as the host reported it. Status and
@@ -515,14 +518,15 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
 
     let Some((pk, stored_updated, stored_fetched, stored_detail)) = existing else {
         let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
+        let (known, mine, mine_at) = my_review_params(pr.details.as_ref());
         tx.execute(
             "INSERT INTO pull_requests (
                repo_db_id, number, node_id, title, body, author_login, author_is_bot,
                state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
                host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
-               detail_fetched_at_ms)
+               detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19)",
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
             params![
                 repo_id,
                 number,
@@ -543,6 +547,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 ci,
                 sha,
                 detail_at,
+                known,
+                mine,
+                mine_at,
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
@@ -587,11 +594,13 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     let details_newer = stored_detail.is_none_or(|at| started >= at);
     if pr.details.is_some() && details_newer {
         let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
+        let (known, mine, mine_at) = my_review_params(pr.details.as_ref());
         tx.execute(
             "UPDATE pull_requests SET review_decision = ?2, ci_state = ?3, head_sha = ?4,
-               detail_fetched_at_ms = ?5
+               detail_fetched_at_ms = ?5, my_review_known = ?6, my_review_oid = ?7,
+               my_review_at_ms = ?8
              WHERE pk = ?1",
-            params![pk, review, ci, sha, detail_at],
+            params![pk, review, ci, sha, detail_at, known, mine, mine_at],
         )
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
     }
@@ -622,6 +631,80 @@ fn details_params(details: Option<&PrDetails>, started: i64) -> DetailParams<'_>
             Some(started),
         ),
         None => (None, None, None, None),
+    }
+}
+
+/// Store what changed since the viewer's review, for one PR and one pair
+/// of commits. The pair decides the content, so a later fetch of the same
+/// pair replaces it only if it started later.
+pub(super) fn record_since_review(
+    conn: &mut Connection,
+    host: &Host,
+    id: &PrId,
+    started: i64,
+    s: &crate::review::SinceReview,
+) -> Result<()> {
+    if &id.host != host {
+        return Err(Error::Internal("review changes for another host".into()));
+    }
+    let json = |v: serde_json::Result<String>| {
+        v.map_err(|e| Error::Internal(format!("cannot encode review changes: {e}")))
+    };
+    let commits = s
+        .new_commits
+        .as_ref()
+        .map(|c| json(serde_json::to_string(c)))
+        .transpose()?;
+    let files = json(serde_json::to_string(&s.files))?;
+    let changed = conn
+        .execute(
+            "INSERT INTO review_changes (pr_pk, reviewed_oid, reviewed_at_ms, head_oid,
+               fetched_at_ms, commits_json, force_pushes, reviewed_found, files_json,
+               files_complete)
+             SELECT pk, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 FROM pull_requests
+             WHERE repo_db_id = ?1 AND number = ?2
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               reviewed_oid = excluded.reviewed_oid, reviewed_at_ms = excluded.reviewed_at_ms,
+               head_oid = excluded.head_oid, fetched_at_ms = excluded.fetched_at_ms,
+               commits_json = excluded.commits_json, force_pushes = excluded.force_pushes,
+               reviewed_found = excluded.reviewed_found, files_json = excluded.files_json,
+               files_complete = excluded.files_complete
+             WHERE excluded.fetched_at_ms >= review_changes.fetched_at_ms
+                OR excluded.reviewed_oid <> review_changes.reviewed_oid
+                OR excluded.head_oid <> review_changes.head_oid",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?,
+                s.reviewed.commit_oid,
+                s.reviewed.submitted_at_ms,
+                s.head_oid,
+                started,
+                commits,
+                to_i64(s.force_pushes, "force push count")?,
+                s.reviewed_found,
+                files,
+                s.files_complete,
+            ],
+        )
+        .map_err(|e| Error::cache("store review changes", e))?;
+    if changed == 0 {
+        tracing::debug!("review changes not stored: no such PR, or an older fetch");
+    }
+    Ok(())
+}
+
+/// Known with the details; `None` details keep "unknown".
+fn my_review_params(details: Option<&PrDetails>) -> (bool, Option<&str>, Option<i64>) {
+    match details {
+        Some(PrDetails {
+            my_review: Some(mine),
+            ..
+        }) => (
+            true,
+            mine.as_ref().map(|r| r.commit_oid.as_str()),
+            mine.as_ref().map(|r| r.submitted_at_ms),
+        ),
+        _ => (false, None, None),
     }
 }
 

@@ -19,6 +19,90 @@
 
 use ngt_proto::{PrId, PrRef};
 
+/// The viewer's latest submitted review of a PR (NEX-38): the commit it
+/// was made on and when. Pending reviews do not count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewedAt {
+    pub commit_oid: String,
+    pub submitted_at_ms: i64,
+}
+
+/// One commit after the reviewed one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommitLine {
+    pub oid: String,
+    pub headline: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FileChangeKind {
+    Added,
+    Modified,
+    Removed,
+}
+
+/// One path that differs between the reviewed commit and the head. A whole
+/// directory added or removed is one entry with `dir` set.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FileChange {
+    pub path: String,
+    pub kind: FileChangeKind,
+    pub dir: bool,
+}
+
+/// What changed between the viewer's last review and the head (NEX-38).
+/// It depends only on the two commits, which never change, so it is
+/// stored once per pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinceReview {
+    pub reviewed: ReviewedAt,
+    pub head_oid: String,
+    /// Commits after the reviewed one, oldest first. `None` when the
+    /// reviewed commit is no longer among the PR's last 100 commits: after
+    /// a force push, or on a very long PR.
+    pub new_commits: Option<Vec<CommitLine>>,
+    /// Force pushes after the review.
+    pub force_pushes: u64,
+    /// `false` when the host no longer has the reviewed commit: the files
+    /// cannot be compared.
+    pub reviewed_found: bool,
+    pub files: Vec<FileChange>,
+    /// `false` when the file list stopped at a limit.
+    pub files_complete: bool,
+}
+
+/// Threads started and replies written by others after `since_ms`, from
+/// the stored threads: (new threads, new replies in older threads). The
+/// viewer's own comments (`me`) do not count. A thread cut by the host
+/// counts only the comments it holds.
+pub fn activity_since(
+    threads: &[crate::cache::ThreadRecord],
+    since_ms: i64,
+    me: Option<&str>,
+) -> (usize, usize) {
+    let by_other =
+        |c: &crate::cache::CommentRecord| me.is_none() || c.author_login.as_deref() != me;
+    let mut new_threads = 0;
+    let mut new_replies = 0;
+    for th in threads {
+        let mut comments = th.comments.iter();
+        match comments.next() {
+            Some(first) if first.created_at_ms > since_ms => {
+                if by_other(first) {
+                    new_threads += 1;
+                }
+            }
+            Some(_) => {
+                new_replies += comments
+                    .filter(|c| c.created_at_ms > since_ms && by_other(c))
+                    .count();
+            }
+            None => {}
+        }
+    }
+    (new_threads, new_replies)
+}
+
 /// What to write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WriteKind {
@@ -271,6 +355,41 @@ mod tests {
             body: None,
             reviewer: None,
         }
+    }
+
+    /// NEX-38: threads and replies by others after the review; the
+    /// viewer's own comments do not count.
+    #[test]
+    fn activity_since_counts_what_others_wrote_after_the_review() {
+        use crate::cache::{CommentRecord, ThreadRecord};
+        let c = |who: &str, at: i64| CommentRecord {
+            db_id: at as u64,
+            author_login: Some(who.into()),
+            author_is_bot: false,
+            body: String::new(),
+            created_at_ms: at,
+            diff_hunk: String::new(),
+        };
+        let th = |comments: Vec<CommentRecord>| ThreadRecord {
+            node_id: "T".into(),
+            path: "p".into(),
+            line: None,
+            original_line: None,
+            start_line: None,
+            diff_side: None,
+            is_resolved: false,
+            is_outdated: false,
+            comments_total: comments.len() as u64,
+            comments,
+        };
+        let threads = vec![
+            th(vec![c("lena", 10), c("me", 120), c("jdoe", 130)]),
+            th(vec![c("jdoe", 150), c("lena", 160)]),
+            th(vec![c("me", 170)]),
+            th(vec![c("lena", 20)]),
+        ];
+        assert_eq!(activity_since(&threads, 100, Some("me")), (1, 1));
+        assert_eq!(activity_since(&threads, 100, None), (2, 2));
     }
 
     #[test]

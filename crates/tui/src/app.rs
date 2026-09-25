@@ -608,7 +608,9 @@ impl App {
             Action::Open(pr) => {
                 self.forward.clear();
                 let id = pr.id.clone();
-                self.stack.push(Box::new(PrDetailView::new(*pr)));
+                self.stack.push(Box::new(
+                    PrDetailView::new(*pr).with_viewer(self.account.as_deref()),
+                ));
                 self.send(Command::Open(id));
             }
             Action::Send(Command::Prepare { target, kind }) => {

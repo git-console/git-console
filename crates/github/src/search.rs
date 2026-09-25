@@ -31,6 +31,7 @@ pub const QUERY: &str = r#"query ($q: String!, $after: String) {
         reviewDecision
         headRefOid
         commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+        viewerLatestReview { submittedAt commit { oid } }
       }
     }
   }
@@ -76,6 +77,30 @@ pub struct Node {
     review_decision: Option<String>,
     head_ref_oid: Option<String>,
     commits: Option<Nodes<CommitNode>>,
+    /// Missing: not asked for (unknown). `null`: never reviewed.
+    #[serde(default, deserialize_with = "present")]
+    viewer_latest_review: Option<Option<GqlReview>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlReview {
+    submitted_at: Option<String>,
+    commit: Option<GqlOid>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlOid {
+    oid: String,
+}
+
+/// Tells a field that is `null` from one that is missing.
+fn present<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -157,6 +182,27 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
     };
     let updated_raw = n.updated_at.ok_or_else(|| bad("update time"))?;
     let updated_at_ms = parse_ms(&updated_raw).ok_or_else(|| bad("update time"))?;
+    // A submitted review has a time and a commit; anything else is invalid,
+    // not "never reviewed".
+    let my_review = match n.viewer_latest_review {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(r)) => {
+            let at = r
+                .submitted_at
+                .as_deref()
+                .and_then(parse_ms)
+                .ok_or_else(|| bad("review time"))?;
+            let oid = r
+                .commit
+                .map(|c| c.oid)
+                .ok_or_else(|| bad("review commit"))?;
+            Some(Some(ngt_core::review::ReviewedAt {
+                commit_oid: oid,
+                submitted_at_ms: at,
+            }))
+        }
+    };
     let created_at_ms = n
         .created_at
         .as_deref()
@@ -200,7 +246,10 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
         created_at_ms,
         updated_at_ms,
         host_updated_at: updated_raw,
-        details: details(n.review_decision.as_deref(), n.commits, n.head_ref_oid),
+        details: details(n.review_decision.as_deref(), n.commits, n.head_ref_oid).map(|mut d| {
+            d.my_review = my_review;
+            d
+        }),
     })
 }
 
@@ -246,5 +295,6 @@ fn details(
         review_decision,
         ci_state,
         head_sha,
+        my_review: None,
     })
 }

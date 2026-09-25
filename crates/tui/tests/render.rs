@@ -59,6 +59,7 @@ fn pr(
         updated_at_ms: NOW - updated_ago,
         fetched_at_ms: NOW - 2 * MIN,
         details: details.map(|(ci, review)| PrDetailsView {
+            my_review: None,
             review_decision: review,
             ci_state: ci,
             head_sha: Some("abc".into()),
@@ -384,6 +385,7 @@ fn detail_80x24_with_body() {
         summary,
         body: "The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test".into(),
         node_id: "PR_1".into(),
+        since_review: None,
         detail: None,
     })));
     insta::assert_snapshot!(h.screen(80, 24));
@@ -684,6 +686,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         summary: queue()[0].clone(),
         body: "Adds a mutex around the refresh.".into(),
         node_id: "PR_1".into(),
+        since_review: None,
         detail: Some(PrDetailView {
             fetched_at_ms: NOW - fetched_ago,
             checks: vec![
@@ -1494,5 +1497,127 @@ mod writes {
         assert!(!h.app.dialog_open());
         h.press(KeyCode::Char('y'));
         assert!(writes(&mut h).is_empty());
+    }
+}
+
+mod since_review {
+    use super::*;
+    use ngt_core::review::{CommitLine, FileChange, FileChangeKind, ReviewedAt, SinceReview};
+
+    const REVIEWED: &str = "e1e28e4fbeb92c8201c578cc3cb00877c4d0fad7";
+    const HEAD: &str = "3f7d57f23ba50c5c93879881cfeb27835e4934b6";
+
+    /// The PR with a detail, reviewed by the viewer 3 hours ago on
+    /// `REVIEWED`, with `head` as its head.
+    fn reviewed(head: &str, since: Option<SinceReview>) -> PrView {
+        let mut v = with_detail(MIN);
+        let d = v.summary.details.as_mut().unwrap();
+        d.head_sha = Some(head.into());
+        d.my_review = Some(Some(ReviewedAt {
+            commit_oid: REVIEWED.into(),
+            submitted_at_ms: NOW - 3 * HOUR,
+        }));
+        v.since_review = since;
+        v
+    }
+
+    fn force_pushed() -> SinceReview {
+        SinceReview {
+            reviewed: ReviewedAt {
+                commit_oid: REVIEWED.into(),
+                submitted_at_ms: NOW - 3 * HOUR,
+            },
+            head_oid: HEAD.into(),
+            new_commits: None,
+            force_pushes: 2,
+            reviewed_found: true,
+            files: vec![
+                FileChange {
+                    path: "src/session.rs".into(),
+                    kind: FileChangeKind::Modified,
+                    dir: false,
+                },
+                FileChange {
+                    path: "src/lock".into(),
+                    kind: FileChangeKind::Added,
+                    dir: true,
+                },
+            ],
+            files_complete: true,
+        }
+    }
+
+    #[test]
+    fn force_pushed_since_review_80x24() {
+        insta::assert_snapshot!(opened_with(reviewed(HEAD, Some(force_pushed()))).screen(80, 24));
+    }
+
+    #[test]
+    fn new_commits_since_review_200x50() {
+        let mut s = force_pushed();
+        s.force_pushes = 0;
+        s.new_commits = Some(vec![
+            CommitLine {
+                oid: "a1b2c3d4".into(),
+                headline: "Move the lock out of the await".into(),
+            },
+            CommitLine {
+                oid: "b2c3d4e5".into(),
+                headline: "Add a test for two expiries".into(),
+            },
+        ]);
+        insta::assert_snapshot!(opened_with(reviewed(HEAD, Some(s))).screen(200, 50));
+    }
+
+    #[test]
+    fn since_review_ascii_80x24() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app
+            .update(&Update::Pr(Box::new(reviewed(HEAD, Some(force_pushed())))));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// Reviewed on the head: nothing new, and nothing loads.
+    #[test]
+    fn a_review_of_the_head_says_no_new_commits() {
+        let screen = opened_with(reviewed(REVIEWED, None)).screen(200, 50);
+        assert!(
+            screen.contains("Since your review (3h ago, on e1e28e4)"),
+            "{screen}"
+        );
+        assert!(screen.contains("no new commits"), "{screen}");
+        assert!(!screen.contains("loading what changed"), "{screen}");
+    }
+
+    /// The list marks PRs whose head moved since your review; never your own.
+    #[test]
+    fn the_list_marks_prs_to_review_again() {
+        let mut view = normal();
+        for (i, pr) in view.prs.iter_mut().enumerate().take(2) {
+            let d = pr.details.get_or_insert(PrDetailsView {
+                my_review: None,
+                review_decision: None,
+                ci_state: None,
+                head_sha: None,
+                fetched_at_ms: NOW,
+            });
+            d.head_sha = Some(HEAD.into());
+            d.my_review = Some(Some(ReviewedAt {
+                commit_oid: REVIEWED.into(),
+                submitted_at_ms: NOW - HOUR,
+            }));
+            if i == 1 {
+                pr.author_login = Some("torben".into());
+            }
+        }
+        let h = Harness::new(IconSet::Unicode).with(view);
+        let screen = h.screen(200, 50);
+        let marked: Vec<u64> = screen
+            .lines()
+            .filter(|l| l.contains("[re-review]"))
+            .flat_map(numbers_on)
+            .collect();
+        assert_eq!(marked, [normal().prs[0].id.number], "{screen}");
     }
 }

@@ -216,6 +216,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - pyte has no alternate screen and does not answer cursor-position
   queries. Do not use ratatui's `Terminal::clear` outside the first frame;
   clear through the backend.
+- GitHub's REST compare is three-dot only (`a..b` is 404): after a force
+  push it diffs from the merge base and shows old changes as new. Compare
+  two commits by walking their trees (`github/src/since.rs`).
+- A GraphQL field that is `null` differs from one that is missing (not
+  asked for). Keep both apart (`Option<Option<T>>`, see `search::present`);
+  missing is unknown, never "none".
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 

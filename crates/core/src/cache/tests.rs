@@ -66,6 +66,7 @@ fn pr(repo: u64, number: u64, title: &str, updated: i64) -> PrRecord {
 
 fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>) -> PrRecord {
     p.details = Some(PrDetails {
+        my_review: None,
         review_decision: review,
         ci_state: ci,
         head_sha: Some("sha".into()),
@@ -1025,24 +1026,174 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     let dir = Dir::new("detail-migrate");
     let path = {
         let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        let row = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+        c.record_section_fetch(fetch("s", 100, true, vec![row]))
             .await
             .unwrap();
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo step 3, as a cache from the previous release would be.
+    // Undo steps 4 and 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_comments; DROP TABLE review_threads; DROP TABLE pr_checks;
+        "DROP TABLE review_changes;
+         ALTER TABLE pull_requests DROP COLUMN my_review_at_ms;
+         ALTER TABLE pull_requests DROP COLUMN my_review_oid;
+         ALTER TABLE pull_requests DROP COLUMN my_review_known;
+         DROP TABLE review_comments; DROP TABLE review_threads; DROP TABLE pr_checks;
          DROP TABLE pr_detail_state; PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(conn);
     let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     assert_eq!(keys(&c, "s").await, vec![(1, 1)]);
+    // NEX-38: an old row does not know the viewer's review: unknown, not
+    // "never reviewed".
+    let d = summary(&c, 1, 1).await.details.expect("details kept");
+    assert_eq!(d.ci_state, Some(CiState::Success));
+    assert_eq!(d.my_review, None);
     c.record_pr_detail(200, detail(vec![check("run:1", "SUCCESS")], vec![]))
         .await
         .unwrap();
     assert_eq!(stored(&c).await.checks.len(), 1);
+}
+
+mod since_review {
+    use super::*;
+    use crate::review::{FileChange, FileChangeKind, ReviewedAt, SinceReview};
+
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+    fn reviewed_on(head: &str, mine: Option<Option<&str>>) -> PrRecord {
+        let mut p = pr(1, 1, "a", 10);
+        p.details = Some(PrDetails {
+            my_review: mine.map(|m| {
+                m.map(|oid| ReviewedAt {
+                    commit_oid: oid.into(),
+                    submitted_at_ms: 500,
+                })
+            }),
+            review_decision: None,
+            ci_state: None,
+            head_sha: Some(head.into()),
+        });
+        p
+    }
+
+    fn changes(head: &str) -> SinceReview {
+        SinceReview {
+            reviewed: ReviewedAt {
+                commit_oid: A.into(),
+                submitted_at_ms: 500,
+            },
+            head_oid: head.into(),
+            new_commits: Some(vec![]),
+            force_pushes: 0,
+            reviewed_found: true,
+            files: vec![FileChange {
+                path: "x".into(),
+                kind: FileChangeKind::Added,
+                dir: false,
+            }],
+            files_complete: true,
+        }
+    }
+
+    /// NEX-38: "not reviewed" and "unknown" stay apart; stored changes show
+    /// only for the pair of commits the PR holds now.
+    #[tokio::test]
+    async fn changes_show_only_for_the_current_pair() {
+        let dir = Dir::new("since-pair");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let store = |p: PrRecord, at: i64| fetch("s", at, true, vec![p]);
+
+        cache
+            .record_section_fetch(store(reviewed_on(B, None), 100))
+            .await
+            .unwrap();
+        let d = summary(&cache, 1, 1).await.details.unwrap();
+        assert_eq!(d.my_review, None, "not asked for: unknown");
+        assert!(!d.changed_since_my_review());
+
+        cache
+            .record_section_fetch(store(reviewed_on(B, Some(None)), 200))
+            .await
+            .unwrap();
+        assert_eq!(
+            summary(&cache, 1, 1).await.details.unwrap().my_review,
+            Some(None)
+        );
+
+        cache
+            .record_section_fetch(store(reviewed_on(B, Some(Some(A))), 300))
+            .await
+            .unwrap();
+        assert!(
+            summary(&cache, 1, 1)
+                .await
+                .details
+                .unwrap()
+                .changed_since_my_review()
+        );
+        cache
+            .record_since_review(id(1, 1), 300, changes(B))
+            .await
+            .unwrap();
+        let shown = cache.get_pr(id(1, 1)).await.unwrap().unwrap().since_review;
+        assert_eq!(shown, Some(changes(B)));
+
+        // A new push: the stored pair is stale and never shown.
+        cache
+            .record_section_fetch(store(reviewed_on(C, Some(Some(A))), 400))
+            .await
+            .unwrap();
+        assert_eq!(
+            cache.get_pr(id(1, 1)).await.unwrap().unwrap().since_review,
+            None
+        );
+
+        // A review of the head: nothing changed since.
+        cache
+            .record_section_fetch(store(reviewed_on(C, Some(Some(C))), 500))
+            .await
+            .unwrap();
+        let d = summary(&cache, 1, 1).await.details.unwrap();
+        assert!(!d.changed_since_my_review());
+    }
+
+    /// The schema rejects a review without its time, a review on a row
+    /// that never had details, and changes with files but no reviewed commit.
+    #[tokio::test]
+    async fn the_schema_rejects_inconsistent_rows() {
+        let dir = Dir::new("since-schema");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        let conn = Connection::open(&path).unwrap();
+        let pk: i64 = conn
+            .query_row("SELECT pk FROM pull_requests", [], |r| r.get(0))
+            .unwrap();
+        for sql in [
+            format!("UPDATE pull_requests SET my_review_known = 1 WHERE pk = {pk}"),
+            format!("UPDATE pull_requests SET my_review_oid = '{A}' WHERE pk = {pk}"),
+            format!(
+                "INSERT INTO review_changes (pr_pk, reviewed_oid, reviewed_at_ms, head_oid, fetched_at_ms,
+                   force_pushes, reviewed_found, files_json, files_complete)
+                 VALUES ({pk}, '{A}', 1, '{B}', 1, 0, 0, '[{{\"path\":\"x\"}}]', 0)"
+            ),
+            format!(
+                "INSERT INTO review_changes (pr_pk, reviewed_oid, reviewed_at_ms, head_oid, fetched_at_ms,
+                   force_pushes, reviewed_found, files_json, files_complete)
+                 VALUES ({pk}, 'short', 1, '{B}', 1, 0, 1, '[]', 1)"
+            ),
+        ] {
+            assert!(conn.execute(&sql, []).is_err(), "accepted: {sql}");
+        }
+    }
 }

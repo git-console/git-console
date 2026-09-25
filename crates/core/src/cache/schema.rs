@@ -167,6 +167,32 @@ CREATE TABLE review_comments (
 ) STRICT;
 CREATE INDEX review_comments_thread ON review_comments (thread_node_id);
 "#,
+    // Step 4 (NEX-38): the viewer's latest review, fetched with the other
+    // details. `my_review_known` is 0 on rows written before this step:
+    // "unknown", never "not reviewed". `review_changes` holds what changed
+    // between that review's commit and the head, per pair of commits.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN my_review_known INTEGER NOT NULL DEFAULT 0
+  CHECK (my_review_known IN (0, 1) AND (my_review_known = 0 OR detail_fetched_at_ms IS NOT NULL));
+ALTER TABLE pull_requests ADD COLUMN my_review_oid TEXT
+  CHECK (my_review_oid IS NULL OR (my_review_known = 1 AND length(my_review_oid) >= 40));
+ALTER TABLE pull_requests ADD COLUMN my_review_at_ms INTEGER
+  CHECK ((my_review_at_ms IS NULL) = (my_review_oid IS NULL));
+
+CREATE TABLE review_changes (
+  pr_pk          INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  reviewed_oid   TEXT NOT NULL CHECK (length(reviewed_oid) >= 40),
+  reviewed_at_ms INTEGER NOT NULL,
+  head_oid       TEXT NOT NULL CHECK (length(head_oid) >= 40),
+  fetched_at_ms  INTEGER NOT NULL,
+  commits_json   TEXT CHECK (commits_json IS NULL OR (json_valid(commits_json) AND json_type(commits_json) = 'array')),
+  force_pushes   INTEGER NOT NULL CHECK (force_pushes >= 0),
+  reviewed_found INTEGER NOT NULL CHECK (reviewed_found IN (0, 1)),
+  files_json     TEXT NOT NULL CHECK (json_valid(files_json) AND json_type(files_json) = 'array'),
+  files_complete INTEGER NOT NULL CHECK (files_complete IN (0, 1)),
+  CHECK (reviewed_found = 1 OR files_json = '[]')
+) STRICT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

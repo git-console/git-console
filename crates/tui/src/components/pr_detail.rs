@@ -4,7 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrSummary, ThreadRecord};
 use ngt_core::checks::{Outcome, outcome, raw};
-use ngt_core::review::{WriteKind, WriteTarget};
+use ngt_core::review::{FileChangeKind, SinceReview, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Update};
 use ngt_proto::{CiState, PrState, ReviewDecision};
 use ratatui::Frame;
@@ -118,6 +118,10 @@ pub struct PrDetailView {
     node_id: Option<String>,
     /// The last write's result, or what the app says about it.
     notice: Option<(String, bool)>,
+    /// What changed since the viewer's latest review, when fetched.
+    since_review: Option<SinceReview>,
+    /// The viewer's login: their own comments are not news to them.
+    me: Option<String>,
     /// The last scroll offset that still shows content, from the last draw.
     max_scroll: std::cell::Cell<u16>,
 }
@@ -135,6 +139,8 @@ impl PrDetailView {
             thread: 0,
             node_id: None,
             notice: None,
+            since_review: None,
+            me: None,
             max_scroll: std::cell::Cell::new(u16::MAX),
         }
     }
@@ -161,6 +167,132 @@ fn review_word(r: Option<ReviewDecision>) -> &'static str {
 }
 
 impl PrDetailView {
+    /// The viewer's login, from the account label `login@host`.
+    pub fn with_viewer(mut self, account: Option<&str>) -> Self {
+        self.me = account.and_then(|a| a.split('@').next()).map(str::to_owned);
+        self
+    }
+
+    /// Since the viewer's latest review (NEX-38): new commits or force
+    /// pushes, the files that differ, and what others wrote. Nothing when
+    /// the viewer never reviewed or ngt does not know.
+    fn since_lines(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let Some(Some(mine)) = self.pr.details.as_ref().map(|d| &d.my_review) else {
+            return Vec::new();
+        };
+        let Some(mine) = mine.as_ref() else {
+            return Vec::new();
+        };
+        let short: String = mine.commit_oid.chars().take(7).collect();
+        let mut out = vec![Line::from(vec![
+            Span::styled(" Since your review ", t.title),
+            Span::styled(
+                format!("({}, on {short})", ago(ctx.now_ms, mine.submitted_at_ms)),
+                t.dim,
+            ),
+        ])];
+        let changed = self
+            .pr
+            .details
+            .as_ref()
+            .is_some_and(|d| d.changed_since_my_review());
+        match (&self.since_review, changed) {
+            (_, false) => out.push(Line::raw("   no new commits")),
+            (None, true) => out.push(Line::styled(
+                "   new commits · loading what changed…",
+                t.dim,
+            )),
+            (Some(s), true) => {
+                match &s.new_commits {
+                    Some(commits) => {
+                        out.push(Line::raw(format!(
+                            "   {}",
+                            count(commits.len(), "new commit")
+                        )));
+                        for c in commits.iter().rev().take(COMMIT_LINES) {
+                            let oid: String = c.oid.chars().take(7).collect();
+                            out.push(Line::raw(format!("     {oid} {}", clean(&c.headline))));
+                        }
+                        if commits.len() > COMMIT_LINES {
+                            out.push(Line::styled(
+                                format!("     and {} older", commits.len() - COMMIT_LINES),
+                                t.dim,
+                            ));
+                        }
+                    }
+                    None if s.force_pushes > 0 => {}
+                    None => out.push(Line::raw(
+                        "   the reviewed commit is not among the PR's last 100 commits",
+                    )),
+                }
+                if s.force_pushes > 0 {
+                    out.push(Line::styled(
+                        format!(
+                            "   force-pushed {} since{}",
+                            count(s.force_pushes as usize, "time"),
+                            if s.new_commits.is_none() {
+                                " · the reviewed commit is no longer in the PR"
+                            } else {
+                                ""
+                            }
+                        ),
+                        t.warn,
+                    ));
+                }
+                if !s.reviewed_found {
+                    out.push(Line::styled(
+                        "   GitHub no longer has the reviewed commit: files cannot be compared",
+                        t.warn,
+                    ));
+                } else {
+                    let more = if s.files_complete { "" } else { " (list cut)" };
+                    let differ = if s.files.len() == 1 {
+                        "differs"
+                    } else {
+                        "differ"
+                    };
+                    out.push(Line::raw(format!(
+                        "   {} {differ}{more}",
+                        count(s.files.len(), "file")
+                    )));
+                    for f in s.files.iter().take(FILE_LINES) {
+                        let kind = match f.kind {
+                            FileChangeKind::Added => "A",
+                            FileChangeKind::Modified => "M",
+                            FileChangeKind::Removed => "D",
+                        };
+                        let slash = if f.dir { "/" } else { "" };
+                        out.push(Line::raw(format!("     {kind} {}{slash}", clean(&f.path))));
+                    }
+                    if s.files.len() > FILE_LINES {
+                        out.push(Line::styled(
+                            format!("     and {} more", s.files.len() - FILE_LINES),
+                            t.dim,
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(d) = &self.detail {
+            let (threads, replies) = ngt_core::review::activity_since(
+                &d.threads,
+                mine.submitted_at_ms,
+                self.me.as_deref(),
+            );
+            out.push(Line::raw(if threads + replies == 0 {
+                "   no new threads or replies".to_owned()
+            } else {
+                format!(
+                    "   {} · {}",
+                    count(threads, "new thread"),
+                    count(replies, "new reply")
+                )
+            }));
+        }
+        out
+    }
+
     /// Threads in the order the view lists them: open ones first.
     fn threads(&self) -> Vec<&ThreadRecord> {
         let mut threads: Vec<&ThreadRecord> = self
@@ -372,6 +504,19 @@ impl PrDetailView {
     }
 }
 
+/// `1 file`, `2 files`; `1 new reply`, `2 new replies`.
+fn count(n: usize, what: &str) -> String {
+    match (n, what.strip_suffix('y')) {
+        (1, _) => format!("1 {what}"),
+        (_, Some(stem)) => format!("{n} {stem}ies"),
+        _ => format!("{n} {what}s"),
+    }
+}
+
+/// Newest commits and files listed under "Since your review".
+const COMMIT_LINES: usize = 5;
+const FILE_LINES: usize = 10;
+
 /// Lines of code shown above an open thread.
 const CODE_LINES: usize = 3;
 
@@ -457,6 +602,7 @@ impl Component for PrDetailView {
             Update::Pr(view) if view.summary.id == self.pr.id => {
                 self.pr = view.summary.clone();
                 self.node_id = Some(view.node_id.clone());
+                self.since_review = view.since_review.clone();
                 self.body = Some(view.body.clone());
                 // A newer snapshot clears an old failure; the same one does not.
                 if view.detail.as_ref().map(|d| d.fetched_at_ms)
@@ -567,6 +713,11 @@ impl Component for PrDetailView {
             t.dim,
         );
         lines.push(rule.clone());
+        let since = self.since_lines(ctx);
+        if !since.is_empty() {
+            lines.extend(since);
+            lines.push(Line::raw(""));
+        }
         let (detail, chosen) = self.detail_lines(ctx);
         let chosen = chosen.map(|at| lines.len() + at);
         lines.extend(detail);

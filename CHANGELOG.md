@@ -23,6 +23,10 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- Changes since your last review: the PR view shows the new commits, the
+  force pushes since, the exact files that differ (also after a force
+  push), and the threads and replies others wrote. The list marks PRs
+  whose head moved since your review with `[re-review]`, never your own.
 - Review writes in the PR view: `v` approve, `X` request changes, `c`
   comment, `W` ready for review or back to draft, `R` re-request a review;
   `n`/`N` choose a thread, `e` replies, `s` resolves or unresolves it.

@@ -17,6 +17,20 @@ pub struct PrDetailsView {
     pub ci_state: Option<CiState>,
     pub head_sha: Option<String>,
     pub fetched_at_ms: i64,
+    /// The viewer's latest submitted review. Outer `None`: not known (data
+    /// from before ngt fetched it); inner `None`: never reviewed.
+    pub my_review: Option<Option<crate::review::ReviewedAt>>,
+}
+
+impl PrDetailsView {
+    /// The head moved since the viewer's review: new commits or a force
+    /// push. `false` when either side is unknown.
+    pub fn changed_since_my_review(&self) -> bool {
+        match (&self.my_review, &self.head_sha) {
+            (Some(Some(r)), Some(head)) => *head != r.commit_oid,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +97,10 @@ pub struct PrView {
     /// Checks, reviews and threads from the last detail fetch. `None`: never
     /// fetched; show "unknown", not "none".
     pub detail: Option<PrDetailView>,
+    /// What changed since the viewer's latest review, for exactly the
+    /// review commit and head this row holds. `None`: not fetched for this
+    /// pair (or no review, or the head did not move).
+    pub since_review: Option<crate::review::SinceReview>,
 }
 
 /// What the last detail fetch stored (NEX-26).
@@ -103,7 +121,8 @@ pub struct PrDetailView {
 const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
     p.author_is_bot, p.state, p.is_draft, p.labels_json, p.comments_count,
     p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
-    p.head_sha, p.detail_fetched_at_ms, p.body";
+    p.head_sha, p.detail_fetched_at_ms, p.body, p.my_review_known, p.my_review_oid,
+    p.my_review_at_ms";
 
 pub(super) fn section(
     conn: &Connection,
@@ -294,14 +313,74 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(|e| Error::cache("read pull request", e))?;
+            let since_review = since_review(conn, pk, summary.details.as_ref())?;
             Ok(Some(PrView {
                 summary,
                 body,
                 node_id,
                 detail: pr_detail(conn, pk)?,
+                since_review,
             }))
         }
     }
+}
+
+/// The stored changes, only if they are for the review commit and head the
+/// PR row holds now. A stale pair is never shown.
+fn since_review(
+    conn: &Connection,
+    pk: i64,
+    details: Option<&PrDetailsView>,
+) -> Result<Option<crate::review::SinceReview>> {
+    use crate::review::{ReviewedAt, SinceReview};
+    let (Some(Some(mine)), Some(head)) = (
+        details.map(|d| &d.my_review),
+        details.and_then(|d| d.head_sha.as_ref()),
+    ) else {
+        return Ok(None);
+    };
+    let Some(mine) = mine.as_ref() else {
+        return Ok(None);
+    };
+    let row = conn
+        .query_row(
+            "SELECT reviewed_at_ms, commits_json, force_pushes, reviewed_found, files_json,
+                    files_complete
+             FROM review_changes
+             WHERE pr_pk = ?1 AND reviewed_oid = ?2 AND head_oid = ?3",
+            params![pk, mine.commit_oid, head],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, bool>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, bool>(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read review changes", e))?;
+    let Some((at, commits, pushes, found, files, complete)) = row else {
+        return Ok(None);
+    };
+    let json = |what: &str, text: &str| corrupt(what, text);
+    Ok(Some(SinceReview {
+        reviewed: ReviewedAt {
+            commit_oid: mine.commit_oid.clone(),
+            submitted_at_ms: at,
+        },
+        head_oid: head.clone(),
+        new_commits: commits
+            .map(|c| serde_json::from_str(&c).map_err(|_| json("commit list", &c)))
+            .transpose()?,
+        force_pushes: u64::try_from(pushes)
+            .map_err(|_| json("force push count", &pushes.to_string()))?,
+        reviewed_found: found,
+        files: serde_json::from_str(&files).map_err(|_| json("file list", &files))?,
+        files_complete: complete,
+    }))
 }
 
 fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
@@ -470,6 +549,9 @@ struct Raw {
     head_sha: Option<String>,
     detail_fetched_at_ms: Option<i64>,
     body: String,
+    my_review_known: bool,
+    my_review_oid: Option<String>,
+    my_review_at_ms: Option<i64>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -493,6 +575,9 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         head_sha: row.get(15).map_err(e)?,
         detail_fetched_at_ms: row.get(16).map_err(e)?,
         body: row.get(17).map_err(e)?,
+        my_review_known: row.get(18).map_err(e)?,
+        my_review_oid: row.get(19).map_err(e)?,
+        my_review_at_ms: row.get(20).map_err(e)?,
     })
 }
 
@@ -527,6 +612,14 @@ impl Raw {
                     .transpose()?,
                 head_sha: self.head_sha,
                 fetched_at_ms,
+                my_review: self.my_review_known.then(|| {
+                    self.my_review_oid.zip(self.my_review_at_ms).map(
+                        |(commit_oid, submitted_at_ms)| crate::review::ReviewedAt {
+                            commit_oid,
+                            submitted_at_ms,
+                        },
+                    )
+                }),
             }),
         };
         let summary = PrSummary {

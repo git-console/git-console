@@ -60,6 +60,8 @@ struct State {
     /// Answers for `pr_by_number`, and what each call asked for.
     by_number: Mutex<VecDeque<Result<PrDetailRecord>>>,
     by_number_calls: Mutex<Vec<(String, u64)>>,
+    /// Answers for `since_review`.
+    since: Mutex<VecDeque<Result<crate::review::SinceReview>>>,
     /// Answers for `write_context`.
     contexts: Mutex<VecDeque<Result<crate::review::WriteContext>>>,
     /// Every write sent, and the answers for them.
@@ -113,6 +115,15 @@ impl Provider for Fake {
         self.0.detail_calls.lock().unwrap().push(clock());
         let next = self.0.details.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no detail answer".into())))
+    }
+
+    async fn since_review(
+        &self,
+        _node_id: &str,
+        _reviewed: &crate::review::ReviewedAt,
+    ) -> Result<crate::review::SinceReview> {
+        let next = self.0.since.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no since-review answer".into())))
     }
 
     async fn write_context(&self, _node_id: &str) -> Result<crate::review::WriteContext> {
@@ -873,6 +884,7 @@ async fn ci_state_refreshes_when_updated_at_does_not_change() {
         let with_ci = |ci| {
             let mut p = pr(1);
             p.details = Some(PrDetails {
+                my_review: None,
                 review_decision: None,
                 ci_state: Some(ci),
                 head_sha: Some("abc".into()),
@@ -1643,5 +1655,127 @@ mod writes {
             "{u:?}"
         );
         assert_eq!(state.detail_calls.lock().unwrap().len(), 1);
+    }
+}
+
+mod since_review {
+    use super::*;
+    use crate::review::{FileChange, FileChangeKind, ReviewedAt, SinceReview};
+
+    const REVIEWED: &str = "1111111111111111111111111111111111111111";
+    const HEAD: &str = "2222222222222222222222222222222222222222";
+
+    fn reviewed() -> ReviewedAt {
+        ReviewedAt {
+            commit_oid: REVIEWED.into(),
+            submitted_at_ms: 1_000,
+        }
+    }
+
+    /// PR 1's detail with the viewer's review on `REVIEWED` and `head`.
+    fn detail_at(head: &str) -> PrDetailRecord {
+        let mut d = detail_of(1, "SUCCESS");
+        d.pr.details = Some(PrDetails {
+            my_review: Some(Some(reviewed())),
+            review_decision: None,
+            ci_state: None,
+            head_sha: Some(head.into()),
+        });
+        d
+    }
+
+    fn changes() -> SinceReview {
+        SinceReview {
+            reviewed: reviewed(),
+            head_oid: HEAD.into(),
+            new_commits: None,
+            force_pushes: 1,
+            reviewed_found: true,
+            files: vec![FileChange {
+                path: "src/a.rs".into(),
+                kind: FileChangeKind::Modified,
+                dir: false,
+            }],
+            files_complete: true,
+        }
+    }
+
+    fn shown(u: &Update) -> Option<&SinceReview> {
+        match u {
+            Update::Pr(p) => p.since_review.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// NEX-38: when the head moved since the review, the changes are
+    /// fetched once for the pair of commits, stored and shown; the next
+    /// refresh with the same pair does not ask again.
+    #[tokio::test(start_paused = true)]
+    async fn changes_are_fetched_once_per_pair_of_commits() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("since-once").await;
+        state
+            .details
+            .lock()
+            .unwrap()
+            .extend([Ok(detail_at(HEAD)), Ok(detail_at(HEAD))]);
+        state.since.lock().unwrap().push_back(Ok(changes()));
+        run.send(Command::Open(pr_id(1))).await;
+        let u = run.until(|u| shown(u).is_some()).await;
+        assert_eq!(shown(&u).unwrap().files[0].path, "src/a.rs");
+        let seen_before = state.detail_calls.lock().unwrap().len();
+        run.send(Command::Refresh).await;
+        run.until(|u| matches!(u, Update::Pr(_) | Update::DetailFailed { .. }))
+            .await;
+        while state.detail_calls.lock().unwrap().len() == seen_before {
+            run.until(|u| matches!(u, Update::Pr(_) | Update::DetailFailed { .. }))
+                .await;
+        }
+        run.send(Command::Close).await;
+        run.sync_done().await;
+        let asked_again = run.seen.iter().any(|u| {
+            matches!(u, Update::DetailFailed { message, .. } if message.contains("since-review"))
+        });
+        assert!(!asked_again, "{:?}", kinds(&run.seen));
+    }
+
+    /// No new commit since the review: nothing to fetch.
+    #[tokio::test(start_paused = true)]
+    async fn an_unmoved_head_fetches_nothing() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("since-same").await;
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_at(REVIEWED)));
+        run.send(Command::Open(pr_id(1))).await;
+        run.until(|u| conclusion(u).is_some()).await;
+        assert!(
+            !run.seen
+                .iter()
+                .any(|u| matches!(u, Update::DetailFailed { .. })),
+            "since_review was called: {:?}",
+            kinds(&run.seen)
+        );
+    }
+
+    /// A failed fetch of the changes is reported; the detail stays.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_fetch_is_reported_and_the_detail_stays() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("since-fail").await;
+        state.details.lock().unwrap().push_back(Ok(detail_at(HEAD)));
+        state.since.lock().unwrap().push_back(Err(Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        }));
+        run.send(Command::Open(pr_id(1))).await;
+        run.until(|u| matches!(u, Update::DetailFailed { .. }))
+            .await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+        assert!(pr.detail.is_some(), "the detail is kept");
+        assert!(pr.since_review.is_none());
     }
 }

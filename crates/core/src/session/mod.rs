@@ -864,6 +864,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 Ok(detail) => cache.record_pr_detail(started, detail).await,
                 Err(e) => Err(e),
             };
+            let result = match result {
+                Ok(()) => refresh_since_review(&*provider, &cache, &id, &node_id, clock).await,
+                failed => failed,
+            };
             Done::Detail(id, cache.path().to_owned(), result)
         }))
     }
@@ -1162,6 +1166,34 @@ pub async fn run<P, C, F>(
             None
         };
     }
+}
+
+/// Fetch what changed since the viewer's review (NEX-38), once per pair
+/// of commits: only when the head moved and nothing is stored for the pair.
+async fn refresh_since_review<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    id: &PrId,
+    node_id: &str,
+    clock: Clock,
+) -> Result<()> {
+    let Some(pr) = cache.get_pr(id.clone()).await? else {
+        return Ok(());
+    };
+    let Some(details) = pr.summary.details.as_ref() else {
+        return Ok(());
+    };
+    let Some(Some(mine)) = &details.my_review else {
+        return Ok(());
+    };
+    if !details.changed_since_my_review() || pr.since_review.is_some() {
+        return Ok(());
+    }
+    let started = clock();
+    let changes = provider.since_review(node_id, mine).await?;
+    cache
+        .record_since_review(id.clone(), started, changes)
+        .await
 }
 
 fn connecting<'a, P, C, F>(connect: &mut C) -> Pending<'a, P>

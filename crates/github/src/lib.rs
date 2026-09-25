@@ -4,6 +4,7 @@ pub mod auth;
 pub mod client;
 pub mod detail;
 pub mod search;
+pub mod since;
 mod time;
 pub mod write;
 
@@ -86,6 +87,14 @@ impl Provider for GitHub {
             )
             .await?;
         detail::to_record(self.client.host(), answer.data.into())
+    }
+
+    async fn since_review(
+        &self,
+        node_id: &str,
+        reviewed: &ngt_core::review::ReviewedAt,
+    ) -> Result<ngt_core::review::SinceReview> {
+        since::since_review(&self.client, node_id, reviewed).await
     }
 
     async fn write_context(&self, node_id: &str) -> Result<ngt_core::review::WriteContext> {

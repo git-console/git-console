@@ -820,7 +820,8 @@ impl Component for PrListView {
             .range()
             .filter_map(|pos| self.shown_pr(pos).map(|pr| (pos, pr)))
             .map(|(pos, pr)| {
-                let line = row(pr, &c, ctx, &marks);
+                let me = self.account.as_deref().and_then(|a| a.split('@').next());
+                let line = row(pr, &c, ctx, &marks, me);
                 if Some(pos) == self.cursor.selected() {
                     line.style(t.selected)
                 } else {
@@ -879,7 +880,15 @@ fn marked(text: String, needles: &[(&str, bool)], mark: Style) -> Vec<Span<'stat
     spans
 }
 
-fn row(pr: &PrSummary, c: &Columns, ctx: &Ctx<'_>, marks: &[(&str, bool)]) -> Line<'static> {
+/// One list row. `me` is the viewer's login: their own PRs never ask for
+/// a re-review.
+fn row(
+    pr: &PrSummary,
+    c: &Columns,
+    ctx: &Ctx<'_>,
+    marks: &[(&str, bool)],
+    me: Option<&str>,
+) -> Line<'static> {
     let t = ctx.theme;
     let ell = t.icons.ellipsis;
     let (ci, ci_style) = t.ci(pr.details.as_ref().map(|d| d.ci_state));
@@ -910,12 +919,23 @@ fn row(pr: &PrSummary, c: &Columns, ctx: &Ctx<'_>, marks: &[(&str, bool)]) -> Li
     spans.push(Span::raw(" "));
     // What the host says about the PR's state, even in an `is:open` section:
     // the search index can lag behind during GitHub incidents.
-    let title = match (pr.state, pr.is_draft) {
-        (PrState::Merged, _) => format!("[merged] {}", pr.title),
-        (PrState::Closed, _) => format!("[closed] {}", pr.title),
-        (PrState::Open, true) => format!("[draft] {}", pr.title),
-        (PrState::Open, false) => pr.title.clone(),
+    let mut title = match (pr.state, pr.is_draft) {
+        (PrState::Merged, _) => "[merged] ".to_owned(),
+        (PrState::Closed, _) => "[closed] ".to_owned(),
+        (PrState::Open, true) => "[draft] ".to_owned(),
+        (PrState::Open, false) => String::new(),
     };
+    // NEX-38: new commits or a force push since your latest review.
+    let mine = me.is_some() && pr.author_login.as_deref() == me;
+    if !mine
+        && pr
+            .details
+            .as_ref()
+            .is_some_and(|d| d.changed_since_my_review())
+    {
+        title.push_str("[re-review] ");
+    }
+    title.push_str(&pr.title);
     spans.extend(marked(fit(&title, c.title, ell), marks, mark));
     spans.push(Span::raw(" "));
     if c.labels > 0 {

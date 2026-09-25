@@ -50,6 +50,14 @@ pub trait Provider {
         number: u64,
     ) -> impl Future<Output = Result<PrDetailRecord>> + Send;
 
+    /// What changed between the viewer's review and the PR's head: new
+    /// commits, force pushes and the paths that differ (NEX-38).
+    fn since_review(
+        &self,
+        node_id: &str,
+        reviewed: &crate::review::ReviewedAt,
+    ) -> impl Future<Output = Result<crate::review::SinceReview>> + Send;
+
     /// What a write on this PR depends on, read just before it (NEX-37).
     fn write_context(&self, node_id: &str) -> impl Future<Output = Result<WriteContext>> + Send;
 
