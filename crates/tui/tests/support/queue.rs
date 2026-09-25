@@ -67,9 +67,14 @@ pub type Sink = Terminal<CrosstermBackend<io::Sink>>;
 pub fn app_with_full_list() -> (App, Sink) {
     // Moving and jumping send no commands; the receiver is not needed.
     let (tx, _) = mpsc::channel(8);
-    let mut app = App::new(Theme::new(IconSet::Unicode, true), "Needs my review", tx);
+    let mut app = App::new(
+        Theme::new(IconSet::Unicode, true),
+        ngt_core::session::Section::defaults(),
+        tx,
+    );
     app.set_now(NOW);
     app.update(&Update::Section(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(SyncStatus {
             last_attempt_at_ms: NOW,
             last_synced_at_ms: Some(NOW),

@@ -67,6 +67,9 @@ pub struct SyncError {
 /// thread, so the list and its status always match.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionView {
+    /// The section this view is of. A front-end shows a view only under
+    /// this section's title.
+    pub key: String,
     pub sync: Option<SyncStatus>,
     pub prs: Vec<PrSummary>,
 }
@@ -109,6 +112,7 @@ pub(super) fn section(
     limit: usize,
 ) -> Result<SectionView> {
     Ok(SectionView {
+        key: section_key.to_owned(),
         sync: sync_status(conn, section_key)?,
         prs: list_section(conn, host, section_key, limit)?,
     })

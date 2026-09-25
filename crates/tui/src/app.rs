@@ -5,7 +5,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 
-use ngt_core::session::{Command, Update};
+use ngt_core::session::{Command, Section, Update};
 use tokio::sync::mpsc;
 
 use crate::action::Action;
@@ -48,10 +48,10 @@ pub struct App {
 const ACTIVE_EVERY_MS: i64 = 10_000;
 
 impl App {
-    /// `title` names the root section, for example "Needs my review".
-    pub fn new(theme: Theme, title: &str, commands: mpsc::Sender<Command>) -> Self {
+    /// `sections` in the order the session got them; the first is shown.
+    pub fn new(theme: Theme, sections: Vec<Section>, commands: mpsc::Sender<Command>) -> Self {
         Self {
-            stack: vec![Box::new(PrListView::new(title))],
+            stack: vec![Box::new(PrListView::new(sections))],
             theme,
             quit: false,
             suspend: false,
@@ -162,12 +162,14 @@ impl App {
     }
 
     /// The title and the keys that work now (k9s pattern).
+    /// When the line is too narrow, the view's own keys go first, from the
+    /// last; `back` and `quit` always stay.
     fn render_header(&self, frame: &mut Frame, area: Rect) {
-        let mut bindings = self.top().keybindings().to_vec();
+        let mut fixed = Vec::new();
         if self.stack.len() > 1 {
-            bindings.push(BACK);
+            fixed.push(BACK);
         }
-        bindings.push(QUIT);
+        fixed.push(QUIT);
 
         let mut spans = vec![Span::styled(" ngt ", self.theme.title)];
         if let Some(account) = &self.account {
@@ -176,7 +178,15 @@ impl App {
                 spans.push(Span::styled(format!("(was {previous}) "), self.theme.warn));
             }
         }
-        for b in bindings {
+        let cells = |b: &Binding| 2 + b.key.chars().count() + 3 + b.label.chars().count();
+        let room = usize::from(area.width)
+            .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
+            .saturating_sub(fixed.iter().map(cells).sum::<usize>());
+        let mut own = self.top().keybindings().to_vec();
+        while own.iter().map(cells).sum::<usize>() > room && !own.is_empty() {
+            own.pop();
+        }
+        for b in own.into_iter().chain(fixed) {
             spans.push(Span::raw("  "));
             spans.push(Span::styled(format!("<{}>", b.key), self.theme.key));
             spans.push(Span::raw(format!(" {}", b.label)));
@@ -232,7 +242,11 @@ mod tests {
         use ngt_core::cache::{PrSummary, SectionView};
         use ngt_proto::{Host, PrId, PrRef, PrState};
         let (tx, rx) = mpsc::channel(8);
-        let mut app = App::new(Theme::new(IconSet::Unicode, false), "Needs my review", tx);
+        let mut app = App::new(
+            Theme::new(IconSet::Unicode, false),
+            ngt_core::session::Section::defaults(),
+            tx,
+        );
         let pr = PrSummary {
             id: PrId {
                 host: Host::github_com(),
@@ -257,6 +271,7 @@ mod tests {
             details: None,
         };
         app.update(&Update::Section(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
             sync: None,
             prs: vec![pr],
         }));

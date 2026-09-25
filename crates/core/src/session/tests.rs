@@ -37,6 +37,8 @@ fn clock() -> i64 {
 
 fn fresh_clock() {
     START.with(|s| s.set(Some((Instant::now(), crate::time::now_ms()))));
+    // Each test starts with one section; `two_sections` changes that.
+    SECTIONS.with(|s| *s.borrow_mut() = vec![Section::review_queue()]);
 }
 
 fn ms_of(d: Duration) -> i64 {
@@ -55,6 +57,38 @@ struct State {
     /// Answers for `pr_detail`, and when each call came.
     details: Mutex<VecDeque<Result<PrDetailRecord>>>,
     detail_calls: Mutex<Vec<i64>>,
+    /// The query of every search call.
+    queries: Mutex<Vec<String>>,
+}
+
+thread_local! {
+    /// The sections the next `Run` starts with; one by default.
+    static SECTIONS: std::cell::RefCell<Vec<Section>> =
+        std::cell::RefCell::new(vec![Section::review_queue()]);
+}
+
+fn sections() -> Vec<Section> {
+    SECTIONS.with(|s| s.borrow().clone())
+}
+
+fn two_sections() -> (Section, Section) {
+    let mine = Section::new("My PRs", "is:open author:@me").unwrap();
+    SECTIONS.with(|s| *s.borrow_mut() = vec![Section::review_queue(), mine.clone()]);
+    (Section::review_queue(), mine)
+}
+
+/// Store a fetch of `section` that started `ago` before now.
+async fn seed_in(cache: &Cache, section: &Section, prs: Vec<PrRecord>, ago: Duration) {
+    cache
+        .record_section_fetch(SectionFetch {
+            section_key: section.key.clone(),
+            started_ms: clock() - ms_of(ago),
+            complete: true,
+            total: prs.len() as u64,
+            prs,
+        })
+        .await
+        .unwrap();
 }
 
 struct Fake(Arc<State>);
@@ -70,8 +104,9 @@ impl Provider for Fake {
         next.unwrap_or_else(|| Err(Error::Internal("no detail answer".into())))
     }
 
-    async fn search_prs(&self, _query: &str) -> Result<SearchResult> {
+    async fn search_prs(&self, query: &str) -> Result<SearchResult> {
         self.0.calls.lock().unwrap().push(clock());
+        self.0.queries.lock().unwrap().push(query.to_owned());
         let gate = self.0.gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -235,14 +270,7 @@ impl Run {
     {
         let (tx, updates) = mpsc::channel(4096);
         let (commands, cmd_rx) = mpsc::channel(64);
-        tokio::spawn(run(
-            preload,
-            connect,
-            Section::review_queue(),
-            cmd_rx,
-            tx,
-            clock,
-        ));
+        tokio::spawn(run(preload, connect, sections(), cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
         let (bark, dog) = watch::channel(false);
         std::thread::spawn(move || {
@@ -1143,5 +1171,132 @@ async fn r_fetches_the_open_prs_detail_now() {
         calls[1] - pressed < 1_000,
         "retried {} ms after `r`",
         calls[1] - pressed
+    );
+}
+
+/// NEX-27: a section's key is its normalized query; `is:pr` is added when
+/// missing, so the host's total never counts issues.
+#[test]
+fn section_queries_are_normalized() {
+    let s = Section::new(" Mine ", "  is:open   author:@me ").unwrap();
+    assert_eq!(
+        (s.title.as_str(), s.key.as_str()),
+        ("Mine", "is:pr is:open author:@me")
+    );
+    assert_eq!(
+        Section::new("x", "type:pr is:open").unwrap().key,
+        "type:pr is:open"
+    );
+    assert_eq!(
+        Section::new("x", "IS:PR is:open").unwrap().key,
+        "IS:PR is:open"
+    );
+    assert!(Section::new("", "is:open").is_err());
+    assert!(Section::new("x", "   ").is_err());
+    // The review queue keeps the key its cache rows already use.
+    assert_eq!(
+        Section::review_queue().key,
+        "is:pr is:open review-requested:@me archived:false"
+    );
+    let titles: Vec<String> = Section::defaults().into_iter().map(|s| s.title).collect();
+    assert_eq!(
+        titles,
+        ["Needs my review", "My PRs", "Failing checks", "Involved"]
+    );
+}
+
+/// NEX-27: switching shows the section's cached rows at once, then syncs it
+/// with its own query because its data is old.
+#[tokio::test(start_paused = true)]
+async fn showing_a_section_paints_its_cache_then_syncs_it() {
+    fresh_clock();
+    let (review, mine) = two_sections();
+    let dir = Dir::new("show");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&cache, &review, vec![pr(1)], 10 * MIN).await;
+    seed_in(&cache, &mine, vec![pr(7)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(7), pr(8)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await; // the review queue, just now
+    let shown_at = clock();
+    run.send(Command::Show(1)).await;
+    let first = run
+        .until(|u| matches!(u, Update::Section(v) if v.key == mine.key))
+        .await;
+    let Update::Section(v) = first else {
+        unreachable!()
+    };
+    assert_eq!(numbers(&v), vec![7], "the cache first");
+    run.sync_done().await;
+    assert_eq!(numbers(last_section(&run.seen)), vec![8, 7]);
+    assert_eq!(
+        state.queries.lock().unwrap().as_slice(),
+        [review.key.clone(), mine.key.clone()]
+    );
+    // Its own schedule: the review queue's sync just now does not delay it.
+    let synced = *state.calls.lock().unwrap().last().unwrap();
+    assert!(
+        synced - shown_at < 1_000,
+        "synced {} ms after the switch",
+        synced - shown_at
+    );
+}
+
+/// NEX-27: a sync of the section the user left, finishing after the switch,
+/// never paints over the section now on screen.
+#[tokio::test(start_paused = true)]
+async fn a_late_sync_never_paints_over_another_section() {
+    fresh_clock();
+    let (review, mine) = two_sections();
+    let dir = Dir::new("late");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&cache, &review, vec![pr(1)], 10 * MIN).await;
+    seed_in(&cache, &mine, vec![pr(7)], 10 * SEC).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2)]);
+    let (gate, held) = oneshot::channel();
+    *state.gate.lock().unwrap() = Some(held);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Syncing(true))).await; // the review queue
+    run.send(Command::Show(1)).await;
+    run.until(|u| matches!(u, Update::Section(v) if v.key == mine.key))
+        .await;
+    let switched = run.seen.len();
+    gate.send(()).unwrap();
+    run.sync_done().await;
+    for u in &run.seen[switched..] {
+        if let Update::Section(v) = u {
+            assert_eq!(
+                v.key, mine.key,
+                "a view of the left section after the switch"
+            );
+        }
+    }
+}
+
+/// NEX-27: a section synced moments ago (by anyone) is shown, not synced.
+#[tokio::test(start_paused = true)]
+async fn a_fresh_section_is_not_synced_on_show() {
+    fresh_clock();
+    let (review, mine) = two_sections();
+    let dir = Dir::new("fresh-show");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&cache, &review, vec![pr(1)], 10 * SEC).await;
+    seed_in(&cache, &mine, vec![pr(7)], 10 * SEC).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(7)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.send(Command::Show(1)).await;
+    run.until(|u| matches!(u, Update::Section(v) if v.key == mine.key))
+        .await;
+    tokio::time::sleep(30 * SEC).await;
+    run.drain();
+    assert!(
+        state.calls.lock().unwrap().is_empty(),
+        "synced fresh data on show"
     );
 }

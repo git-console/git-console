@@ -45,12 +45,62 @@ pub struct Section {
 }
 
 impl Section {
+    /// A section from a title and a host search query. The key is the query
+    /// normalized: whitespace collapsed, and `is:pr` added when the query
+    /// does not say `is:pr` or `type:pr`. Without it the host's total would
+    /// count issues too.
+    pub fn new(title: &str, query: &str) -> Result<Self> {
+        let title = title.trim();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if title.is_empty() {
+            return Err(Error::Usage("a section needs a title".into()));
+        }
+        if words.is_empty() {
+            return Err(Error::Usage(format!("section `{title}` needs a query")));
+        }
+        let is_pr = words
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case("is:pr") || w.eq_ignore_ascii_case("type:pr"));
+        let mut key = if is_pr {
+            String::new()
+        } else {
+            "is:pr ".to_owned()
+        };
+        key.push_str(&words.join(" "));
+        Ok(Self {
+            key,
+            title: title.to_owned(),
+        })
+    }
+
     /// Pull requests that request my review (the M1 section).
     pub fn review_queue() -> Self {
-        Self {
-            key: "is:pr is:open review-requested:@me archived:false".into(),
-            title: "Needs my review".into(),
-        }
+        Self::new(
+            "Needs my review",
+            "is:pr is:open review-requested:@me archived:false",
+        )
+        .expect("a valid built-in section")
+    }
+
+    /// The sections without a config (founder, 2026-09-25).
+    pub fn defaults() -> Vec<Self> {
+        [
+            ("My PRs", "is:pr is:open author:@me archived:false"),
+            (
+                "Failing checks",
+                "is:pr is:open author:@me status:failure archived:false",
+            ),
+            (
+                "Involved",
+                "is:pr is:open involves:@me -author:@me archived:false",
+            ),
+        ]
+        .into_iter()
+        .map(|(title, query)| Self::new(title, query).expect("a valid built-in section"))
+        .fold(vec![Self::review_queue()], |mut all, s| {
+            all.push(s);
+            all
+        })
     }
 }
 
@@ -106,6 +156,8 @@ pub enum Command {
     Refresh,
     /// Load one PR with its body; keep its detail fresh while it is open.
     Open(PrId),
+    /// Show the section at this index (in the order the session got them).
+    Show(usize),
     /// The user left the PR view: stop refreshing its detail.
     Close,
     /// The terminal gained (`true`) or lost focus.
@@ -200,7 +252,9 @@ enum Done<P> {
 const DETAIL_ON_OPEN: Duration = Duration::from_secs(30);
 
 struct Session<P> {
-    section: Section,
+    /// Every section, in order; `visible` is the one on screen.
+    sections: Vec<Section>,
+    visible: usize,
     updates: mpsc::Sender<Update>,
     clock: Clock,
     provider: Option<Arc<P>>,
@@ -212,8 +266,8 @@ struct Session<P> {
     blocked: bool,
     /// No try before this time (this process's backoff).
     backoff_until_ms: Option<i64>,
-    /// Start of this process's last sync.
-    last_attempt_ms: Option<i64>,
+    /// Start of this process's last sync, per section key.
+    last_attempt_ms: std::collections::HashMap<String, i64>,
     /// Start of the last sync `r` asked for.
     last_manual_ms: Option<i64>,
     /// `r` was pressed and not yet answered.
@@ -229,6 +283,22 @@ struct Session<P> {
 }
 
 impl<P: Provider + Send + Sync> Session<P> {
+    fn section(&self) -> &Section {
+        &self.sections[self.visible]
+    }
+
+    /// Show another section: its cached rows at once; the schedule then
+    /// syncs it if its data is older than one interval.
+    async fn show(&mut self, index: usize) -> bool {
+        if index >= self.sections.len() || index == self.visible {
+            return true;
+        }
+        self.visible = index;
+        // A pending `r` was for the section the user left.
+        self.refresh_wanted = false;
+        self.show_section().await
+    }
+
     async fn send(&self, u: Update) -> bool {
         self.updates.send(u).await.is_ok()
     }
@@ -237,7 +307,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let Some((cache, _)) = &self.shown else {
             return true;
         };
-        match cache.section(self.section.key.clone(), LIST_LIMIT).await {
+        match cache.section(self.section().key.clone(), LIST_LIMIT).await {
             Ok(view) => self.send(Update::Section(view)).await,
             Err(e) => self.send(Update::blocked(&e)).await,
         }
@@ -246,7 +316,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     async fn shared(&self) -> ScheduleState {
         match &self.shown {
             Some((cache, _)) => cache
-                .schedule_state(self.section.key.clone())
+                .schedule_state(self.section().key.clone())
                 .await
                 .unwrap_or_default(),
             None => ScheduleState::default(),
@@ -279,7 +349,8 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         let interval = schedule::interval(self.presence())?;
         let shared = self.shared().await;
-        let last = match (shared.last_attempt_at_ms, self.last_attempt_ms) {
+        let ours = self.last_attempt_ms.get(&self.section().key).copied();
+        let last = match (shared.last_attempt_at_ms, ours) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
@@ -307,7 +378,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         let until = now + ms(schedule::jitter(schedule::FOCUSED, 0.0));
         match cache
-            .claim_sync(self.section.key.clone(), now, until, manual)
+            .claim_sync(self.section().key.clone(), now, until, manual)
             .await
         {
             Ok(true) => {}
@@ -320,11 +391,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                 return None;
             }
         }
-        self.last_attempt_ms = Some(now);
+        self.last_attempt_ms.insert(self.section().key.clone(), now);
         // A sync that starts answers a pending `r`, whatever started it.
         self.refresh_wanted = false;
         self.jitter_unit = schedule::random_unit();
-        let section = self.section.clone();
+        let section = self.section().clone();
         let (clock, failures) = (self.clock, self.failures);
         Some(Box::pin(async move {
             Done::Synced(sync_section(&*provider, &cache, &section, clock, failures).await)
@@ -530,7 +601,7 @@ impl<P: Provider + Send + Sync> Session<P> {
 pub async fn run<P, C, F>(
     preload: Option<(Cache, String)>,
     mut connect: C,
-    section: Section,
+    sections: Vec<Section>,
     mut commands: mpsc::Receiver<Command>,
     updates: mpsc::Sender<Update>,
     clock: Clock,
@@ -539,8 +610,13 @@ pub async fn run<P, C, F>(
     C: FnMut() -> F,
     F: Future<Output = Result<Connected<P>>> + Send,
 {
+    assert!(
+        !sections.is_empty(),
+        "at least one section (config checks this)"
+    );
     let mut s = Session {
-        section,
+        sections,
+        visible: 0,
         updates,
         clock,
         provider: None,
@@ -548,7 +624,7 @@ pub async fn run<P, C, F>(
         failures: 0,
         blocked: false,
         backoff_until_ms: None,
-        last_attempt_ms: None,
+        last_attempt_ms: std::collections::HashMap::new(),
         last_manual_ms: None,
         refresh_wanted: false,
         jitter_unit: schedule::random_unit(),
@@ -612,6 +688,7 @@ pub async fn run<P, C, F>(
                     }
                     s.activity(None).await
                 }
+                Some(Command::Show(i)) => s.activity(None).await && s.show(i).await,
                 Some(Command::Focus(on)) => s.activity(Some(on)).await,
                 Some(Command::Active) => s.activity(None).await,
             },

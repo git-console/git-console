@@ -18,6 +18,7 @@ fn label(owner: &Owner) -> String {
 pub fn start(
     dirs: Dirs,
     selector: Option<Selector>,
+    sections: Vec<Section>,
 ) -> impl FnOnce(mpsc::Sender<Update>, mpsc::Receiver<Command>) {
     move |updates, commands| {
         tokio::spawn(async move {
@@ -40,7 +41,7 @@ pub fn start(
             session::run(
                 preload,
                 connect,
-                Section::review_queue(),
+                sections,
                 commands,
                 updates,
                 ngt_core::time::now_ms,

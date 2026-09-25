@@ -8,7 +8,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
-use ngt_core::session::{Command, LIST_LIMIT, Update, schedule};
+use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
 use ngt_proto::PrId;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -42,8 +42,21 @@ const BINDINGS: [Binding; 3] = [
     },
 ];
 
+/// With more than one section: the same keys, plus switching.
+const BINDINGS_SECTIONS: [Binding; 4] = [
+    BINDINGS[0],
+    BINDINGS[1],
+    BINDINGS[2],
+    Binding {
+        key: "tab/1-9",
+        label: "section",
+    },
+];
+
 pub struct PrListView {
-    title: String,
+    /// Every section, in the session's order; `active` is on screen.
+    sections: Vec<Section>,
+    active: usize,
     /// `login@host` of the data on screen.
     account: Option<String>,
     host: String,
@@ -55,9 +68,12 @@ pub struct PrListView {
 }
 
 impl PrListView {
-    pub fn new(title: impl Into<String>) -> Self {
+    /// `sections` in the order the session got them; the first is shown.
+    pub fn new(sections: Vec<Section>) -> Self {
+        assert!(!sections.is_empty(), "at least one section");
         Self {
-            title: title.into(),
+            sections,
+            active: 0,
             account: None,
             host: "github.com".into(),
             view: None,
@@ -66,6 +82,23 @@ impl PrListView {
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
         }
+    }
+
+    fn title(&self) -> &str {
+        &self.sections[self.active].title
+    }
+
+    /// Show another section. Its rows come from the session; until then the
+    /// list is empty, never the old section's rows under the new title.
+    fn switch(&mut self, index: usize) -> Action {
+        if index >= self.sections.len() || index == self.active {
+            return Action::None;
+        }
+        self.active = index;
+        self.view = None;
+        self.cursor = ListCursor::new(0);
+        self.viewport.set(Viewport::default());
+        Action::Send(Command::Show(index))
     }
 
     fn prs(&self) -> &[PrSummary] {
@@ -142,10 +175,7 @@ impl PrListView {
             }) if cut_at_limit(n, *total) => (format!("({n} of {total})"), t.warn),
             Some(_) => (format!("({n})"), t.title),
         };
-        let mut spans = vec![Span::styled(format!(" {} ", self.title), t.title)];
-        if !count.is_empty() {
-            spans.push(Span::styled(format!("{count} "), count_style));
-        }
+        let mut spans = self.tabs(ctx, &count, count_style, false);
         let has_data = self.sync().is_some_and(|s| s.last_synced_at_ms.is_some());
         let note = match self.sync().and_then(|s| s.last_synced_at_ms) {
             Some(at) if has_data && self.is_stale(ctx.now_ms) => Span::styled(
@@ -154,13 +184,52 @@ impl PrListView {
             ),
             _ => Span::raw(format!(" sort: updated {} ", t.icons.sort_desc)),
         };
-        let used =
-            spans.iter().map(|s| width(&s.content)).sum::<usize>() + 2 + width(&note.content);
+        let tabs_width = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
+        if tabs_width(&spans) + 2 + width(&note.content) > usize::from(width_cells) {
+            // Narrow: other sections by number only; the note keeps its place.
+            spans = self.tabs(ctx, &count, count_style, true);
+        }
+        let used = tabs_width(&spans) + 2 + width(&note.content);
         spans.push(Span::raw(t.icons.rule.repeat(2)));
         spans.push(note);
         let rest = usize::from(width_cells).saturating_sub(used);
         spans.push(Span::raw(t.icons.rule.repeat(rest)));
         Line::from(spans)
+    }
+
+    /// The section tabs: the active one with its count, the others dim.
+    /// `short`: the others by number only.
+    fn tabs(
+        &self,
+        ctx: &Ctx<'_>,
+        count: &str,
+        count_style: Style,
+        short: bool,
+    ) -> Vec<Span<'static>> {
+        let t = ctx.theme;
+        if self.sections.len() == 1 {
+            let mut spans = vec![Span::styled(format!(" {} ", self.title()), t.title)];
+            if !count.is_empty() {
+                spans.push(Span::styled(format!("{count} "), count_style));
+            }
+            return spans;
+        }
+        // Brackets mark the active tab without colour (ADR 0005).
+        let mut spans = vec![Span::raw(" ")];
+        for (i, s) in self.sections.iter().enumerate() {
+            if i == self.active {
+                spans.push(Span::styled(format!("[{} {}", i + 1, s.title), t.title));
+                if !count.is_empty() {
+                    spans.push(Span::styled(format!(" {count}"), count_style));
+                }
+                spans.push(Span::styled("]  ", t.title));
+            } else if short {
+                spans.push(Span::styled(format!("{}  ", i + 1), t.dim));
+            } else {
+                spans.push(Span::styled(format!("{} {}  ", i + 1, s.title), t.dim));
+            }
+        }
+        spans
     }
 
     fn status_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
@@ -254,20 +323,20 @@ impl PrListView {
                 (None, None) => vec![format!("Fetching from {host}…")],
                 (Some(at), Some(_)) => vec![
                     format!(
-                        "No pull requests were waiting at the last successful check, {}.",
+                        "No pull requests matched at the last successful check, {}.",
                         ago(now, at)
                     ),
                     "The latest check failed; see below. Press r to retry.".into(),
                 ],
                 (Some(at), None) if self.blocked.is_some() || self.is_stale(now) => vec![
                     format!(
-                        "No pull requests were waiting at the last successful check, {}.",
+                        "No pull requests matched at the last successful check, {}.",
                         ago(now, at)
                     ),
                     "This may be out of date. Press r to sync now.".into(),
                 ],
                 (Some(at), None) => vec![
-                    "No pull requests are waiting for your review.".into(),
+                    format!("No pull requests in \u{201c}{}\u{201d}.", self.title()),
                     format!("Last checked {} on {host}.", ago(now, at)),
                     "Press r to sync now.".into(),
                 ],
@@ -370,6 +439,14 @@ impl Component for PrListView {
                     .map_or(Action::None, |p| Action::Open(Box::new(p.clone())));
             }
             KeyCode::Char('r') => return Action::Send(Command::Refresh),
+            KeyCode::Char(d @ '1'..='9') => {
+                return self.switch(usize::from(d as u8 - b'1'));
+            }
+            KeyCode::Tab => return self.switch((self.active + 1) % self.sections.len()),
+            KeyCode::BackTab => {
+                let n = self.sections.len();
+                return self.switch((self.active + n - 1) % n);
+            }
             _ => return Action::None,
         }
         Action::None
@@ -377,7 +454,12 @@ impl Component for PrListView {
 
     fn update(&mut self, event: &AppEvent) {
         match event {
-            Update::Section(view) => self.set_view(view.clone()),
+            // Only the section on screen: a late view of another section
+            // must never show under this title.
+            Update::Section(view) if view.key == self.sections[self.active].key => {
+                self.set_view(view.clone());
+            }
+            Update::Section(_) => {}
             Update::Syncing(on) => {
                 self.syncing = *on;
                 if *on {
@@ -462,7 +544,11 @@ impl Component for PrListView {
     }
 
     fn keybindings(&self) -> &[Binding] {
-        &BINDINGS
+        if self.sections.len() > 1 {
+            &BINDINGS_SECTIONS
+        } else {
+            &BINDINGS
+        }
     }
 }
 

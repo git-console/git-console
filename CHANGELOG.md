@@ -17,6 +17,10 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- Sections: "Needs my review", "My PRs", "Failing checks" and "Involved" by
+  default, switched with `1`-`9` and `Tab`. `[[sections]]` in `config.toml`
+  replaces them (`docs/specs/config.md`). A section's rows never show under
+  another section's title.
 - Project skeleton: Cargo workspace, CI, docs and ADRs.
 - One `ngt` binary: headless commands, or the TUI on a terminal.
 - TUI app shell: a placeholder list view, Enter to open, Esc to go back, `q` or

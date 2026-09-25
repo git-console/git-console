@@ -94,8 +94,8 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
                 loaded.config.ui.icons,
                 // https://no-color.org: set and not empty means no colour.
                 std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
-                &ngt_core::session::Section::review_queue().title,
-                session::start(dirs.clone(), account),
+                loaded.sections.clone(),
+                session::start(dirs.clone(), account, loaded.sections.clone()),
             ));
             // A dropped runtime waits for its blocking tasks. A hung `gh`
             // must not keep the process alive after the user quit.

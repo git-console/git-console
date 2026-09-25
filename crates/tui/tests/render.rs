@@ -160,7 +160,11 @@ struct Harness {
 impl Harness {
     fn new(icons: IconSet) -> Self {
         let (tx, commands) = mpsc::channel(8);
-        let mut app = App::new(Theme::new(icons, false), "Needs my review", tx);
+        let mut app = App::new(
+            Theme::new(icons, false),
+            ngt_core::session::Section::defaults(),
+            tx,
+        );
         app.set_now(NOW);
         app.update(&Update::Account {
             label: "torben@github.com".into(),
@@ -195,6 +199,7 @@ impl Harness {
 
 fn normal() -> SectionView {
     SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: queue(),
     }
@@ -229,6 +234,7 @@ fn list_first_run_is_fetching_not_empty() {
 #[test]
 fn list_empty_after_a_successful_sync() {
     let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: vec![],
     };
@@ -238,6 +244,7 @@ fn list_empty_after_a_successful_sync() {
 #[test]
 fn list_failed_sync_keeps_stale_data_with_its_age() {
     let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(synced(
             47 * MIN,
             Some("rate limited by github.com; retry in 60 s"),
@@ -250,6 +257,7 @@ fn list_failed_sync_keeps_stale_data_with_its_age() {
 #[test]
 fn list_never_synced_and_failed_says_so() {
     let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(SyncStatus {
             last_attempt_at_ms: NOW - MIN,
             last_synced_at_ms: None,
@@ -283,6 +291,7 @@ fn list_incomplete_result_says_how_many() {
     sync.complete = Some(false);
     sync.total = Some(1_500);
     let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs: queue()[..2].to_vec(),
     };
@@ -295,6 +304,7 @@ fn list_incomplete_result_says_how_many() {
 fn list_marks_data_stale_after_two_missed_polls() {
     let fresh = Harness::new(IconSet::Unicode)
         .with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
             sync: Some(synced(2 * MIN, None)),
             prs: queue(),
         })
@@ -302,6 +312,7 @@ fn list_marks_data_stale_after_two_missed_polls() {
     assert!(!fresh.contains("STALE"), "{fresh}");
     let old = Harness::new(IconSet::Unicode)
         .with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
             sync: Some(synced(2 * MIN + 1_000, None)),
             prs: queue(),
         })
@@ -310,6 +321,7 @@ fn list_marks_data_stale_after_two_missed_polls() {
     // Fresh data, but the last attempt failed: stale all the same.
     let failed = Harness::new(IconSet::Unicode)
         .with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
             sync: Some(synced(MIN, Some("timed out"))),
             prs: queue(),
         })
@@ -320,13 +332,14 @@ fn list_marks_data_stale_after_two_missed_polls() {
 #[test]
 fn an_empty_list_after_a_failed_sync_never_claims_nothing_is_waiting() {
     let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(synced(47 * MIN, Some("timed out"))),
         prs: vec![],
     };
     let screen = Harness::new(IconSet::Unicode).with(view).screen(80, 12);
     assert!(!screen.contains("are waiting"), "{screen}");
     assert!(
-        screen.contains("were waiting at the last successful check, 47m ago"),
+        screen.contains("matched at the last successful check, 47m ago"),
         "{screen}"
     );
 }
@@ -341,6 +354,7 @@ fn a_new_list_keeps_the_same_pr_selected() {
     let moved = prs.remove(2);
     prs.insert(0, moved);
     h.app.update(&Update::Section(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(synced(0, None)),
         prs,
     }));
@@ -393,6 +407,7 @@ fn escape_sequences_in_titles_never_reach_the_terminal() {
     let mut evil = queue();
     evil[0].title = "fix\u{1b}[2J\u{1b}]52;c;cHduZWQ=\u{7} bug".into();
     let h = Harness::new(IconSet::Unicode).with(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(synced(0, None)),
         prs: evil,
     });
@@ -468,6 +483,7 @@ fn an_incomplete_list_with_a_lagging_total_says_more_may_exist() {
     sync.complete = Some(false);
     sync.total = Some(1);
     let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs: queue()[..3].to_vec(),
     };
@@ -482,17 +498,19 @@ fn an_incomplete_list_with_a_lagging_total_says_more_may_exist() {
 fn an_empty_list_from_old_data_or_while_blocked_speaks_in_the_past() {
     let old = Harness::new(IconSet::Unicode)
         .with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
             sync: Some(synced(10 * MIN, None)),
             prs: vec![],
         })
         .screen(80, 12);
     assert!(!old.contains("are waiting"), "{old}");
     assert!(
-        old.contains("were waiting at the last successful check, 10m ago"),
+        old.contains("matched at the last successful check, 10m ago"),
         "{old}"
     );
 
     let mut blocked = Harness::new(IconSet::Unicode).with(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: vec![],
     });
@@ -555,6 +573,7 @@ fn a_list_cut_at_the_limit_shows_the_real_total() {
         })
         .collect();
     let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs,
     };
@@ -570,6 +589,7 @@ fn a_host_count_above_a_short_complete_list_claims_no_hidden_rows() {
     let mut sync = synced(MIN, None);
     sync.total = Some(8);
     let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(sync),
         prs: queue(),
     };
@@ -585,6 +605,7 @@ fn a_backoff_shows_when_the_next_try_is() {
     let mut sync = synced(10 * MIN, Some("rate limited by github.com"));
     sync.next_allowed_at_ms = Some(NOW + 42_000);
     let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
         sync: Some(sync.clone()),
         prs: queue(),
     };
@@ -595,6 +616,7 @@ fn a_backoff_shows_when_the_next_try_is() {
     sync.next_allowed_at_ms = Some(NOW + 150_000);
     let screen = Harness::new(IconSet::Unicode)
         .with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
             sync: Some(sync.clone()),
             prs: queue(),
         })
@@ -603,6 +625,7 @@ fn a_backoff_shows_when_the_next_try_is() {
     sync.next_allowed_at_ms = Some(NOW - 1_000);
     let screen = Harness::new(IconSet::Unicode)
         .with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
             sync: Some(sync),
             prs: queue(),
         })
@@ -850,4 +873,89 @@ fn scrolling_stops_at_the_end_of_the_content() {
         h.screen(80, 24).contains("Adds a mutex"),
         "one `k` brings content back at once"
     );
+}
+
+fn commands_of(h: &mut Harness) -> Vec<Command> {
+    std::iter::from_fn(|| h.commands.try_recv().ok())
+        .filter(|c| *c != Command::Active)
+        .collect()
+}
+
+fn mine_view(prs: Vec<PrSummary>) -> SectionView {
+    SectionView {
+        key: ngt_core::session::Section::defaults()[1].key.clone(),
+        sync: Some(synced(MIN, None)),
+        prs,
+    }
+}
+
+/// NEX-27: a number switches the section. The old section's rows never show
+/// under the new title, also when a late view of the old section arrives.
+#[test]
+fn switching_sections_never_mixes_their_rows() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('2'));
+    assert_eq!(commands_of(&mut h), vec![Command::Show(1)]);
+    let screen = h.screen(120, 12);
+    assert!(screen.contains("[2 My PRs"), "{screen}");
+    assert!(
+        !screen.contains("#4812"),
+        "old rows under the new title: {screen}"
+    );
+
+    // A late view of section 1 is ignored; section 2's own view shows.
+    h.app.update(&Update::Section(normal()));
+    assert!(!h.screen(120, 12).contains("#4812"));
+    h.app
+        .update(&Update::Section(mine_view(queue()[3..4].to_vec())));
+    let screen = h.screen(120, 12);
+    assert!(screen.contains("[2 My PRs (1)]"), "{screen}");
+}
+
+#[test]
+fn tab_and_shift_tab_cycle_sections() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::BackTab);
+    h.press(KeyCode::BackTab);
+    h.press(KeyCode::BackTab); // wraps to the last
+    assert_eq!(
+        commands_of(&mut h),
+        vec![
+            Command::Show(1),
+            Command::Show(2),
+            Command::Show(1),
+            Command::Show(0),
+            Command::Show(3)
+        ]
+    );
+    // The current section's number does nothing.
+    h.press(KeyCode::Char('4'));
+    h.press(KeyCode::Char('9'));
+    assert_eq!(commands_of(&mut h), vec![]);
+}
+
+/// One configured section: no tabs, and numbers do nothing.
+#[test]
+fn a_single_section_has_no_tabs() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let mut app = App::new(
+        Theme::new(IconSet::Unicode, false),
+        vec![ngt_core::session::Section::review_queue()],
+        tx,
+    );
+    app.set_now(NOW);
+    app.update(&Update::Section(normal()));
+    app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+    app.handle_key(KeyEvent::from(KeyCode::Tab));
+    let sent: Vec<Command> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|c| *c != Command::Active)
+        .collect();
+    assert_eq!(sent, vec![]);
+    let mut terminal = Terminal::new(TestBackend::new(80, 4)).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains(" Needs my review (7) ──"), "{screen}");
+    assert!(!screen.contains('['), "{screen}");
 }
