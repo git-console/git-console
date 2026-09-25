@@ -585,14 +585,19 @@ impl App {
             Action::Quit => self.quit = true,
             Action::Push(view) => {
                 self.forward.clear();
+                if let Some(cmd) = view.reopen() {
+                    self.send(cmd);
+                }
                 self.stack.push(view);
             }
             Action::Back => {
                 if self.stack.len() > 1 {
                     let view = self.stack.pop().expect("more than one view");
                     self.forward.push(view);
-                    // Only the PR view is pushed today: stop its refresh.
-                    self.send(Command::Close);
+                    // Back on the list: no PR is open, stop its refresh.
+                    if self.stack.len() == 1 {
+                        self.send(Command::Close);
+                    }
                 }
             }
             Action::Forward => {

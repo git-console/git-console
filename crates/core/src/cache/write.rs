@@ -693,6 +693,79 @@ pub(super) fn record_since_review(
     Ok(())
 }
 
+/// Store a PR's diff: the whole set replaces the old one in one
+/// transaction. A fetch that started before the stored one changes nothing.
+pub(super) fn record_pr_diff(
+    conn: &mut Connection,
+    host: &Host,
+    id: &PrId,
+    d: &crate::diff::PrDiff,
+) -> Result<()> {
+    if &id.host != host {
+        return Err(Error::Internal("a diff for another host".into()));
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let pk: Option<i64> = tx
+        .query_row(
+            "SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("look up PR for diff", e))?;
+    let Some(pk) = pk else {
+        return Err(Error::Internal(format!("no cached PR {id} for its diff")));
+    };
+    let changed = tx
+        .execute(
+            "INSERT INTO pr_diffs (pr_pk, head_oid, base_oid, files_total, fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               head_oid = excluded.head_oid, base_oid = excluded.base_oid,
+               files_total = excluded.files_total, fetched_at_ms = excluded.fetched_at_ms
+             WHERE excluded.fetched_at_ms >= pr_diffs.fetched_at_ms",
+            params![
+                pk,
+                d.head_oid,
+                d.base_oid,
+                to_i64(d.files_total, "file count")?,
+                d.fetched_at_ms
+            ],
+        )
+        .map_err(|e| Error::cache("store diff", e))?;
+    if changed == 1 {
+        tx.execute("DELETE FROM pr_diff_files WHERE pr_pk = ?1", [pk])
+            .map_err(|e| Error::cache("replace diff files", e))?;
+        let mut insert = tx
+            .prepare_cached(
+                "INSERT INTO pr_diff_files (pr_pk, position, path, previous_path, status,
+                   additions, deletions, patch)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )
+            .map_err(|e| Error::cache("prepare diff files", e))?;
+        for (i, f) in d.files.iter().enumerate() {
+            insert
+                .execute(params![
+                    pk,
+                    i as i64,
+                    f.path,
+                    f.previous_path,
+                    f.status.as_str(),
+                    to_i64(f.additions, "additions")?,
+                    to_i64(f.deletions, "deletions")?,
+                    f.patch,
+                ])
+                .map_err(|e| Error::cache(format!("store diff file {}", f.path), e))?;
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("commit diff", e))
+}
+
 /// Known with the details; `None` details keep "unknown".
 fn my_review_params(details: Option<&PrDetails>) -> (bool, Option<&str>, Option<i64>) {
     match details {

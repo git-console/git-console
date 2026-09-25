@@ -193,6 +193,29 @@ CREATE TABLE review_changes (
   CHECK (reviewed_found = 1 OR files_json = '[]')
 ) STRICT;
 "#,
+    // Step 5 (NEX-29): a PR's files and patches for one head and base.
+    // One fetch replaces the whole set; no row means "never fetched".
+    r#"
+CREATE TABLE pr_diffs (
+  pr_pk         INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  head_oid      TEXT NOT NULL CHECK (length(head_oid) >= 7),
+  base_oid      TEXT NOT NULL CHECK (length(base_oid) >= 7),
+  files_total   INTEGER NOT NULL CHECK (files_total >= 0),
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE pr_diff_files (
+  pr_pk         INTEGER NOT NULL REFERENCES pr_diffs (pr_pk) ON DELETE CASCADE,
+  position      INTEGER NOT NULL CHECK (position >= 0),
+  path          TEXT NOT NULL CHECK (path <> ''),
+  previous_path TEXT CHECK (previous_path IS NULL OR previous_path <> ''),
+  status        TEXT NOT NULL CHECK (status <> ''),
+  additions     INTEGER NOT NULL CHECK (additions >= 0),
+  deletions     INTEGER NOT NULL CHECK (deletions >= 0),
+  patch         TEXT,
+  PRIMARY KEY (pr_pk, position)
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

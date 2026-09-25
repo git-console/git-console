@@ -726,7 +726,9 @@ impl Component for PrListView {
             | Update::FindFailed { .. }
             | Update::Prepared { .. }
             | Update::Written { .. }
-            | Update::WriteFailed { .. } => {}
+            | Update::WriteFailed { .. }
+            | Update::Diff { .. }
+            | Update::DiffFailed { .. } => {}
         }
     }
 

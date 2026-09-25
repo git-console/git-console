@@ -237,6 +237,12 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     fetched once per pair; a read shows it only if the pair equals the PR
     row's review commit and head now.
 
+16. A PR's diff (schema step 5, NEX-29) is `pr_diffs` (head and base
+    commits, the host's file count, fetch start) and `pr_diff_files` (in
+    GitHub's order; `patch` NULL when GitHub sent none). One fetch replaces
+    the set in one transaction; an older fetch changes nothing. It is
+    fetched again only when the PR's head differs from the stored one.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

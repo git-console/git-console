@@ -1,4 +1,5 @@
-//! The request pipeline (ADR 0008, 0013). GraphQL only in M1.
+//! The request pipeline (ADR 0008, 0013): GraphQL, and REST GET where
+//! GraphQL has no equivalent (a PR's file patches, NEX-29).
 //!
 //! Rules:
 //! - The token goes only to the one configured endpoint. Redirects are never
@@ -49,6 +50,8 @@ pub struct Client {
     http: reqwest::Client,
     host: Host,
     endpoint: String,
+    /// REST root, for example `https://api.github.com`.
+    rest_base: String,
     token: SecretString,
     pacing: Pacing,
     last_request: Mutex<Option<Instant>>,
@@ -115,10 +118,22 @@ impl Client {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| Error::Internal(format!("cannot build HTTP client: {e}")))?;
+        let rest_base = endpoint
+            .strip_suffix("/graphql")
+            .map(|base| {
+                // GitHub Enterprise Server: `/api/graphql` and `/api/v3`.
+                if base.ends_with("/api") {
+                    format!("{base}/v3")
+                } else {
+                    base.to_owned()
+                }
+            })
+            .ok_or_else(|| Error::Internal("the endpoint does not end in /graphql".into()))?;
         Ok(Self {
             http,
             host,
             endpoint,
+            rest_base,
             token,
             pacing,
             last_request: Mutex::new(None),
@@ -164,7 +179,59 @@ impl Client {
         decode(&self.host, &headers, &bytes)
     }
 
+    /// GET one REST page, `path` below the REST root (it must start with
+    /// `/`). Retried like a query: a GET changes nothing. A 404 is
+    /// `NotFound`. Returns the JSON and whether a next page exists.
+    pub async fn rest_get<T: DeserializeOwned>(&self, path: &str) -> Result<(T, bool)> {
+        if !path.starts_with('/') || path.contains("..") || path.contains("://") {
+            return Err(Error::Internal(format!("bad REST path `{path}`")));
+        }
+        let url = format!("{}{path}", self.rest_base);
+        let mut attempt = 0;
+        loop {
+            match self.send_get(&url).await {
+                Err(e) if retryable(&e) && attempt < self.pacing.retries => {
+                    let wait = self.pacing.backoff_base * 2u32.pow(attempt);
+                    tracing::warn!(host = %self.host, attempt, "retrying after {e}");
+                    tokio::time::sleep(wait).await;
+                    attempt += 1;
+                }
+                Err(Error::Host { message, .. }) if message.starts_with("HTTP 404") => {
+                    return Err(Error::NotFound {
+                        what: format!("{path} on {}", self.host),
+                    });
+                }
+                Err(e) => return Err(e),
+                Ok((headers, bytes)) => {
+                    let next = headers
+                        .get("link")
+                        .and_then(|v| v.to_str().ok())
+                        .is_some_and(|l| l.contains("rel=\"next\""));
+                    let data = serde_json::from_slice(&bytes).map_err(|e| Error::Host {
+                        host: self.host.to_string(),
+                        message: format!("unexpected answer: {e}"),
+                    })?;
+                    return Ok((data, next));
+                }
+            }
+        }
+    }
+
+    async fn send_get(&self, url: &str) -> Result<(HeaderMap, Vec<u8>)> {
+        self.send(|http| http.get(url), "GET").await
+    }
+
     async fn send_once(&self, body: &serde_json::Value) -> Result<(HeaderMap, Vec<u8>)> {
+        self.send(|http| http.post(&self.endpoint).json(body), "POST graphql")
+            .await
+    }
+
+    /// One request: serial, paced, authorized, capped, classified.
+    async fn send(
+        &self,
+        make: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
+        what: &str,
+    ) -> Result<(HeaderMap, Vec<u8>)> {
         // Serial: hold the lock for the whole request.
         let mut last = self.last_request.lock().await;
         if let Some(prev) = *last {
@@ -184,16 +251,13 @@ impl Client {
             })?;
         auth.set_sensitive(true);
 
-        let resp = self
-            .http
-            .post(&self.endpoint)
+        let resp = make(&self.http)
             .header(AUTHORIZATION, auth)
-            .json(body)
             .send()
             .await
             .map_err(|e| self.network(&e))?;
         let status = resp.status();
-        tracing::debug!(host = %self.host, %status, ms = start.elapsed().as_millis() as u64, "POST graphql");
+        tracing::debug!(host = %self.host, %status, ms = start.elapsed().as_millis() as u64, "{what}");
         let headers = resp.headers().clone();
         let bytes = read_capped(resp, BODY_CAP).await.map_err(|e| match e {
             ReadError::TooLarge => Error::Host {

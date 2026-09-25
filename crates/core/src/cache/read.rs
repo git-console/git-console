@@ -383,6 +383,86 @@ fn since_review(
     }))
 }
 
+/// A PR's stored diff, or `None` if it was never fetched.
+pub(super) fn get_pr_diff(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<Option<crate::diff::PrDiff>> {
+    use crate::diff::{FileDiff, FileStatus, PrDiff};
+    if &id.host != host {
+        return Ok(None);
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let head = tx
+        .query_row(
+            "SELECT d.pr_pk, d.head_oid, d.base_oid, d.files_total, d.fetched_at_ms
+             FROM pr_diffs d JOIN pull_requests p ON p.pk = d.pr_pk
+             WHERE p.repo_db_id = ?1 AND p.number = ?2",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read diff", e))?;
+    let Some((pk, head_oid, base_oid, total, fetched_at_ms)) = head else {
+        return Ok(None);
+    };
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT path, previous_path, status, additions, deletions, patch
+             FROM pr_diff_files WHERE pr_pk = ?1 ORDER BY position",
+        )
+        .map_err(|e| Error::cache("prepare diff files", e))?;
+    let rows = stmt
+        .query_map([pk], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read diff files", e))?;
+    let count = |v: i64, what: &str| u64::try_from(v).map_err(|_| corrupt(what, &v.to_string()));
+    let mut files = Vec::new();
+    for row in rows {
+        let (path, previous_path, status, adds, dels, patch) =
+            row.map_err(|e| Error::cache("read diff file", e))?;
+        files.push(FileDiff {
+            path,
+            previous_path,
+            status: FileStatus::parse(&status),
+            additions: count(adds, "additions")?,
+            deletions: count(dels, "deletions")?,
+            patch,
+        });
+    }
+    drop(stmt);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Some(PrDiff {
+        head_oid,
+        base_oid,
+        files,
+        files_total: count(total, "file count")?,
+        fetched_at_ms,
+    }))
+}
+
 fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
     let Some((fetched_at_ms, checks_total, threads_total, requested_total, requested, reviews)) =

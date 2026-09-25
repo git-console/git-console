@@ -101,6 +101,11 @@ pub struct Theme {
     /// Text that matches the `/` filter: underlined, so it shows without
     /// colour too (ADR 0005).
     pub matched: Style,
+    /// Diff lines (NEX-29). The `+` and `-` markers tell them apart
+    /// without colour.
+    pub added: Style,
+    pub removed: Style,
+    pub hunk: Style,
 }
 
 impl Theme {
@@ -124,6 +129,9 @@ impl Theme {
             warn: fg(Color::Yellow),
             alert: fg(Color::Red).add_modifier(Modifier::BOLD),
             matched: fg(Color::Yellow).add_modifier(Modifier::UNDERLINED | Modifier::BOLD),
+            added: fg(Color::Green),
+            removed: fg(Color::Red),
+            hunk: fg(Color::Cyan),
         }
     }
 

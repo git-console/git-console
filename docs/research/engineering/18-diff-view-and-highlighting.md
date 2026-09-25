@@ -1,0 +1,78 @@
+# Diff view and highlighting
+
+Date: 2026-09-25. For NEX-29. Evidence: **H** primary source or code,
+**M** reputable secondary, **L** unverified claim.
+
+## 1. Diff source (checked on a sandbox PR with every shape)
+
+- REST `GET /repos/{o}/{r}/pulls/{n}/files`: per file `status`,
+  `previous_filename` (renames), `additions`, `deletions`, `patch` (unified
+  hunks only). 100 per page, at most 3,000 files. ETags; REST `core`
+  bucket. **H**
+- No `patch` for binary files (0 changes) and for large ones (80,000
+  changed lines in the sandbox). The counts tell which. **H**
+- `Accept: application/vnd.github.diff` returned the whole 1.6 MB diff in
+  one answer, without per-file structure. Not used. **H**
+- GraphQL has no patches. **H**
+- The diff depends on the head and base commits: store it per pair, fetch
+  again only when the pair changes. Read the head before and after the
+  pages; a moved head fails the fetch instead of mixing two versions.
+
+## 2. How other tools highlight diffs
+
+| Tool | Highlighter | Hunk context | Word-level changes |
+|---|---|---|---|
+| delta 0.19 | syntect (onig), bat assets | fresh state per hunk; wrong colours in multi-line strings (#117, open since 2020) | yes (Levenshtein pairing) |
+| tuicr 0.27 (Rust, ratatui) | syntect + two-face | old and new streams per file; skips container grammars | no |
+| octorus (Rust) | tree-sitter, syntect fallback | patch text only; plain view first, highlight in background | no |
+| hunk (9.4k stars) | Shiki in a worker | full source when it has it | yes |
+| difftastic | tree-sitter, structural | full files only | structural |
+| gitui | plain red/green in diffs | — | requested since 2020 (#358, 40 reactions) |
+| lazygit | none; pipes to delta or difftastic | — | via delta |
+| Zed, GitHub | full-file highlighting | full file | yes |
+
+**H** for all rows (source code or docs read on 2026-09-25).
+
+## 3. What readers value
+
+Word-level change highlighting is asked for more than syntax colour in
+diffs (gitui #358: 40 reactions; diff syntax colour #2997: 1). git's
+`diff-highlight` shows changed words in reverse video, which works without
+colour. **H/M**
+
+## 4. Measurements (release, Apple M-series)
+
+- syntect 5 `default-fancy`: load 3 ms; about 70 µs per line; 50 visible
+  lines about 3 ms. two-face (199 syntaxes): the same speed. **H**
+- A 2,000-line PR takes about 140 ms to highlight: only in a worker, never
+  on the render path. **H**
+- two-face's fancy syntax dump is 0.96 MB; expect +1.5–2.5 MB on the 7.7 MB
+  binary (measure in the ADR PR). **L**
+
+## 5. Recommendation (founder: "proceed with the recommendation")
+
+Stage 1, now:
+1. `+`/`-` sign column always; colour only on the signs; no line
+   backgrounds. Done in NEX-29.
+2. Word-level changes with `similar` (`inline` feature; already in the
+   lockfile through insta), in reverse video: works with `NO_COLOR`, in
+   ASCII mode and on light and dark backgrounds. Pair lines only when they
+   are similar; skip lines over 400 characters.
+3. Syntax colour with syntect + two-face (fancy regex, no C), `Ansi` theme
+   only: the terminal's own 16 colours, so no truecolor or background
+   detection. A worker highlights visible hunks first and posts spans;
+   syntaxes load on the first diff open; lines over 400 characters and
+   container grammars stay plain.
+
+Stage 2, later: full-file context (blobs by SHA, cached for ever) for
+correct multi-line colours; optional truecolor backgrounds with
+terminal-colorsaurus; a blue/orange colour-blind palette. Not tree-sitter:
+a hunk is a fragment, and grammars are C code per language.
+
+## Sources
+
+delta (`src/handlers/hunk_header.rs`, issue #117), tuicr (`src/syntax`),
+octorus (`src/syntax`), hunk (`packages/hunk/src/ui/diff`), difftastic,
+bat, gitui #358 and #2997, lazygit `docs/Custom_DiffRenderers.md`, Zed git
+docs, syntect README, two-face docs, git `contrib/diff-highlight`,
+no-color.org, GitHub changelog 2022-04-19 (colour-blind themes).

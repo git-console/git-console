@@ -229,6 +229,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   on hang-up than a real window. The Rust pty harness cannot make one
   without `unsafe`; reproduce such cases with `pty.fork()` in a scratch
   python script.
+- REST calls go through `Client::rest_get` (same token rules, cap and
+  retries as GraphQL). Build paths only from checked parts
+  (`files::checked_name`, numbers).
+- A PR's patches come from REST `pulls/{n}/files` (GraphQL has none);
+  research and choices: `docs/research/engineering/18-diff-view-and-highlighting.md`.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 

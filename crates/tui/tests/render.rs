@@ -1621,3 +1621,137 @@ mod since_review {
         assert_eq!(marked, [normal().prs[0].id.number], "{screen}");
     }
 }
+
+mod diff_view {
+    use super::*;
+    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+
+    fn file(path: &str, status: &str, adds: u64, dels: u64, patch: Option<&str>) -> FileDiff {
+        FileDiff {
+            path: path.into(),
+            previous_path: None,
+            status: FileStatus::parse(status),
+            additions: adds,
+            deletions: dels,
+            patch: patch.map(str::to_owned),
+        }
+    }
+
+    /// Every shape: a thread on a changed line, a rename, a file too large
+    /// to show, a binary file, a removal.
+    fn sample() -> PrDiff {
+        let mut renamed = file(
+            "docs/SESSION.md",
+            "renamed",
+            1,
+            0,
+            Some("@@ -1,2 +1,3 @@\n # Sessions\n One per account.\n+Locks are held briefly."),
+        );
+        renamed.previous_path = Some("docs/session.md".into());
+        PrDiff {
+            head_oid: "3f7d57f23ba50c5c93879881cfeb27835e4934b6".into(),
+            base_oid: "05e3f23fd5449f4c511d68442c76aeb9f1845322".into(),
+            files: vec![
+                file(
+                    "src/session.rs",
+                    "modified",
+                    2,
+                    1,
+                    Some(
+                        "@@ -82,4 +82,5 @@ impl Session {\n     fn refresh(&mut self) {\n         let token = cache.get();\n-        let _guard = lock.lock();\n+        let guard = lock.lock();\n+        drop(guard);\n         if token.expired() {\n\\ No newline at end of file",
+                    ),
+                ),
+                renamed,
+                file("fixtures/big.json", "modified", 40_000, 40_000, None),
+                file("assets/logo.png", "removed", 0, 0, None),
+                file(
+                    "src/lock.rs",
+                    "added",
+                    3,
+                    0,
+                    Some("@@ -0,0 +1,3 @@\n+pub struct Lock {\n+\tinner: Mutex<()>,\n+}"),
+                ),
+            ],
+            files_total: 5,
+            fetched_at_ms: NOW - 2 * MIN,
+        }
+    }
+
+    /// The PR view with its detail, then `d` and the diff's answer.
+    fn diff_open(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('d'));
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("d asks for the diff");
+        h.app.update(&Update::Diff {
+            id,
+            diff: Box::new(sample()),
+            current: true,
+        });
+        h
+    }
+
+    #[test]
+    fn diff_80x24() {
+        insta::assert_snapshot!(diff_open(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_200x50() {
+        insta::assert_snapshot!(diff_open(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_ascii_80x24() {
+        insta::assert_snapshot!(diff_open(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_file_picker_80x24() {
+        let mut h = diff_open(IconSet::Unicode);
+        h.press(KeyCode::Char('f'));
+        type_text(&mut h, "lo");
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// Leaving the diff goes back to the PR, which stays open (no Close);
+    /// leaving the PR closes it.
+    #[test]
+    fn back_from_the_diff_keeps_the_pr_open() {
+        let mut h = diff_open(IconSet::Unicode);
+        h.press(KeyCode::Esc);
+        assert!(!commands_of(&mut h).contains(&Command::Close));
+        assert!(h.screen(80, 24).contains("Fix token refresh race"));
+        h.press(KeyCode::Esc);
+        assert!(commands_of(&mut h).contains(&Command::Close));
+    }
+
+    /// A stored diff for an old head says the PR moved; a failed update
+    /// says so and keeps the old diff on screen.
+    #[test]
+    fn an_old_diff_says_the_pr_moved() {
+        let mut h = diff_open(IconSet::Unicode);
+        let id = queue()[0].id.clone();
+        h.app.update(&Update::Diff {
+            id: id.clone(),
+            diff: Box::new(sample()),
+            current: false,
+        });
+        assert!(h.screen(200, 50).contains("the PR has moved"));
+        h.app.update(&Update::DiffFailed {
+            id,
+            message: "cannot reach github.com: timed out".into(),
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("update failed"), "{screen}");
+        assert!(screen.contains("src/session.rs"), "{screen}");
+    }
+}

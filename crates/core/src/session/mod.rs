@@ -169,6 +169,15 @@ pub enum Update {
         code: &'static str,
         message: String,
     },
+    /// A PR's diff (NEX-29). `current`: it is for the PR's head as last
+    /// fetched; otherwise a newer one is on its way.
+    Diff {
+        id: PrId,
+        diff: Box<crate::diff::PrDiff>,
+        current: bool,
+    },
+    /// Fetching a diff failed; a stored one, if any, stays on screen.
+    DiffFailed { id: PrId, message: String },
     /// A write is ready to confirm: what it depends on, read just now.
     Prepared {
         target: WriteTarget,
@@ -230,6 +239,9 @@ pub enum Command {
     Find(PrTarget),
     /// Add a command-bar line to this account's history.
     Remember(String),
+    /// Show a PR's diff: the stored one at once, then a fetch if it is not
+    /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
+    OpenDiff(PrId),
     /// Read what a write depends on; answered with `Prepared` or
     /// `WriteFailed`. Nothing is written.
     Prepare {
@@ -322,6 +334,8 @@ enum Done<P> {
     Detail(PrId, std::path::PathBuf, Result<()>),
     /// A `Find` that went to the host, the cache it wrote to, and the PR.
     Found(PrTarget, std::path::PathBuf, Result<PrSummary>),
+    /// A diff fetch, and the cache of the account it wrote to.
+    Diffed(PrId, PathBuf, Result<crate::diff::PrDiff>),
     /// A prepare, and the cache of the account it read for.
     Prepared(WriteTarget, WriteKind, PathBuf, Result<WriteContext>),
     /// A write, the result, and whether fetching the PR again worked.
@@ -837,6 +851,90 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(u).await
     }
 
+    /// Show the stored diff, and fetch one if it is not for the current head.
+    async fn open_diff<'a>(&mut self, id: PrId) -> (bool, Option<Pending<'a, P>>)
+    where
+        P: 'a,
+    {
+        let failed = |message: String| Update::DiffFailed {
+            id: id.clone(),
+            message,
+        };
+        let Some((cache, _)) = self.shown.clone() else {
+            return (self.send(failed("no account yet".into())).await, None);
+        };
+        let pr = match cache.get_pr(id.clone()).await {
+            Ok(Some(pr)) => pr,
+            Ok(None) => {
+                return (
+                    self.send(failed("the PR is not in the cache".into())).await,
+                    None,
+                );
+            }
+            Err(e) => return (self.send(failed(e.to_string())).await, None),
+        };
+        let head = pr.summary.details.as_ref().and_then(|d| d.head_sha.clone());
+        match cache.get_pr_diff(id.clone()).await {
+            Ok(Some(diff)) => {
+                let current = head.as_deref() == Some(diff.head_oid.as_str());
+                let u = Update::Diff {
+                    id: id.clone(),
+                    diff: Box::new(diff),
+                    current,
+                };
+                if !self.send(u).await {
+                    return (false, None);
+                }
+                if current {
+                    return (true, None);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => return (self.send(failed(e.to_string())).await, None),
+        }
+        let Some(provider) = self.provider.clone() else {
+            return (
+                self.send(failed("not connected to the host".into())).await,
+                None,
+            );
+        };
+        let (full_name, number, clock) = (pr.summary.pr_ref.full_name, id.number, self.clock);
+        let fetch = Box::pin(async move {
+            let result = async {
+                let diff = provider.pr_diff(&full_name, number, clock()).await?;
+                cache.record_pr_diff(id.clone(), diff).await?;
+                cache
+                    .get_pr_diff(id.clone())
+                    .await?
+                    .ok_or_else(|| Error::Internal("the stored diff is gone".into()))
+            }
+            .await;
+            Done::Diffed(id, cache.path().to_owned(), result)
+        });
+        (true, Some(fetch))
+    }
+
+    async fn diffed(&self, id: PrId, cache: PathBuf, result: Result<crate::diff::PrDiff>) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true;
+        }
+        let u = match result {
+            Ok(diff) => Update::Diff {
+                id,
+                diff: Box::new(diff),
+                current: true,
+            },
+            Err(e) => {
+                tracing::warn!(code = e.code().as_str(), "diff fetch failed: {e}");
+                Update::DiffFailed {
+                    id,
+                    message: e.to_string(),
+                }
+            }
+        };
+        self.send(u).await
+    }
+
     /// When the open PR's detail is due, while the user is here.
     fn detail_wake_ms(&self) -> Option<i64> {
         if self.open_pr.is_none() || self.provider.is_none() || self.blocked {
@@ -1000,6 +1098,7 @@ pub async fn run<P, C, F>(
     let mut detail_pending: Option<Pending<'_, P>> = None;
     let mut find_pending: Option<Pending<'_, P>> = None;
     let mut write_pending: Option<Pending<'_, P>> = None;
+    let mut diff_pending: Option<Pending<'_, P>> = None;
     let mut due_ms: Option<i64> = None;
     loop {
         let now = clock();
@@ -1054,6 +1153,14 @@ pub async fn run<P, C, F>(
                     s.remember(line).await;
                     true
                 }
+                Some(Command::OpenDiff(id)) => {
+                    let (alive, fetch) = s.open_diff(id).await;
+                    if fetch.is_some() {
+                        // A newer request replaces one still running.
+                        diff_pending = fetch;
+                    }
+                    alive && s.activity(None).await
+                }
                 Some(Command::Prepare { target, kind }) => {
                     if write_pending.is_some() {
                         s.send(Session::<P>::write_failed(target, kind, "another write is still running".into())).await
@@ -1088,7 +1195,7 @@ pub async fn run<P, C, F>(
                     Done::Connected(Err(err)) => s.connect_failed(&err).await,
                     Done::Synced(result) => s.synced(result).await,
                     Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
-                    Done::Found(..) | Done::Prepared(..) | Done::Written(..) => {
+                    Done::Found(..) | Done::Prepared(..) | Done::Written(..) | Done::Diffed(..) => {
                         unreachable!("finds and writes run in their own slots")
                     }
                 }
@@ -1099,6 +1206,13 @@ pub async fn run<P, C, F>(
                     Done::Prepared(target, kind, cache, result) => s.prepared_done(target, kind, cache, result).await,
                     Done::Written(w, result, refreshed) => s.written(w, result, refreshed).await,
                     _ => unreachable!("only writes run here"),
+                }
+            },
+            done = async { diff_pending.as_mut().expect("guarded").await }, if diff_pending.is_some() => {
+                diff_pending = None;
+                match done {
+                    Done::Diffed(id, cache, result) => s.diffed(id, cache, result).await,
+                    _ => unreachable!("only diffs run here"),
                 }
             },
             done = async { find_pending.as_mut().expect("guarded").await }, if find_pending.is_some() => {

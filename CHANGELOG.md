@@ -25,6 +25,11 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- The diff: `d` in the PR view shows every file in one scroll, with line
+  numbers, `+`/`-` colour and a mark on lines with a review thread. `}` and
+  `{` jump between files, `f` picks a file by name. Renames, binary files
+  and files too large to show say so. A diff is fetched once per head and
+  kept; after a push, the old one shows until the new one arrives.
 - Changes since your last review: the PR view shows the new commits, the
   force pushes since, the exact files that differ (also after a force
   push), and the threads and replies others wrote. The list marks PRs

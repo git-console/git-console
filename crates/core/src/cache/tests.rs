@@ -1033,10 +1033,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 4 and 3, as a cache from an older release would be.
+    // Undo steps 5, 4 and 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE review_changes;
+        "DROP TABLE pr_diff_files; DROP TABLE pr_diffs;
+         DROP TABLE review_changes;
          ALTER TABLE pull_requests DROP COLUMN my_review_at_ms;
          ALTER TABLE pull_requests DROP COLUMN my_review_oid;
          ALTER TABLE pull_requests DROP COLUMN my_review_known;
@@ -1195,5 +1196,64 @@ mod since_review {
         ] {
             assert!(conn.execute(&sql, []).is_err(), "accepted: {sql}");
         }
+    }
+}
+
+mod diffs {
+    use super::*;
+    use crate::diff::{FileDiff, FileStatus, PrDiff};
+
+    fn diff(head: &str, at: i64, paths: &[&str]) -> PrDiff {
+        PrDiff {
+            head_oid: head.repeat(40),
+            base_oid: "b".repeat(40),
+            files: paths
+                .iter()
+                .map(|p| FileDiff {
+                    path: (*p).into(),
+                    previous_path: None,
+                    status: FileStatus::Modified,
+                    additions: 1,
+                    deletions: 0,
+                    patch: Some("@@ -1 +1,2 @@\n a\n+b".into()),
+                })
+                .collect(),
+            files_total: paths.len() as u64,
+            fetched_at_ms: at,
+        }
+    }
+
+    /// NEX-29: a newer diff replaces the whole set, in order; an older
+    /// fetch changes nothing; no row means "never fetched".
+    #[tokio::test]
+    async fn a_diff_is_replaced_whole_and_only_by_a_newer_fetch() {
+        let dir = Dir::new("diff-store");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        assert_eq!(cache.get_pr_diff(id(1, 1)).await.unwrap(), None);
+        cache
+            .record_pr_diff(id(1, 1), diff("a", 200, &["x.rs", "y.rs", "z.rs"]))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(id(1, 1), diff("c", 300, &["b.rs", "a.rs"]))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(id(1, 1), diff("d", 250, &["old.rs"]))
+            .await
+            .unwrap();
+        let stored = cache.get_pr_diff(id(1, 1)).await.unwrap().unwrap();
+        assert_eq!(stored, diff("c", 300, &["b.rs", "a.rs"]));
+        assert!(
+            cache
+                .record_pr_diff(id(9, 9), diff("a", 400, &["x"]))
+                .await
+                .is_err(),
+            "a diff for a PR the cache does not hold"
+        );
     }
 }

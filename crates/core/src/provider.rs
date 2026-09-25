@@ -50,6 +50,15 @@ pub trait Provider {
         number: u64,
     ) -> impl Future<Output = Result<PrDetailRecord>> + Send;
 
+    /// A PR's files and patches, as one snapshot of its head and base
+    /// (NEX-29). `started_ms` is when the fetch started.
+    fn pr_diff(
+        &self,
+        full_name: &str,
+        number: u64,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::diff::PrDiff>> + Send;
+
     /// What changed between the viewer's review and the PR's head: new
     /// commits, force pushes and the paths that differ (NEX-38).
     fn since_review(

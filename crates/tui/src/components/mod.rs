@@ -5,6 +5,7 @@
 //! work or wait for I/O.
 
 pub mod command_bar;
+pub mod diff;
 pub mod input;
 pub mod list_view;
 pub mod pr_detail;

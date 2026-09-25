@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt · torben@github.com · Needs my review › org/api-gateway#4812   <j/k> scroll  <:> command  <r> sync  <v> approve  <c> comment  <n/N> next/previous thread  <esc> back  <?> help  <q> quit           "
+" ngt · torben@github.com · Needs my review › org/api-gateway#4812   <j/k> scroll  <:> command  <r> sync  <d> diff  <v> approve  <c> comment  <n/N> next/previous thread  <esc> back  <?> help  <q> quit "
 " Fix token refresh race in session middleware                                                                                                                                                           "
 " org/api-gateway#4812 · open · by mkoenig                                                                                                                                                               "
 "                                                                                                                                                                                                        "

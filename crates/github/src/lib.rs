@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod client;
 pub mod detail;
+pub mod files;
 pub mod search;
 pub mod since;
 mod time;
@@ -87,6 +88,15 @@ impl Provider for GitHub {
             )
             .await?;
         detail::to_record(self.client.host(), answer.data.into())
+    }
+
+    async fn pr_diff(
+        &self,
+        full_name: &str,
+        number: u64,
+        started_ms: i64,
+    ) -> Result<ngt_core::diff::PrDiff> {
+        files::pr_diff(&self.client, full_name, number, started_ms).await
     }
 
     async fn since_review(

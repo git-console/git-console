@@ -60,6 +60,9 @@ struct State {
     /// Answers for `pr_by_number`, and what each call asked for.
     by_number: Mutex<VecDeque<Result<PrDetailRecord>>>,
     by_number_calls: Mutex<Vec<(String, u64)>>,
+    /// Answers for `pr_diff`, and how many calls came.
+    diffs: Mutex<VecDeque<Result<crate::diff::PrDiff>>>,
+    diff_calls: AtomicU32,
     /// Answers for `since_review`.
     since: Mutex<VecDeque<Result<crate::review::SinceReview>>>,
     /// Answers for `write_context`.
@@ -115,6 +118,17 @@ impl Provider for Fake {
         self.0.detail_calls.lock().unwrap().push(clock());
         let next = self.0.details.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no detail answer".into())))
+    }
+
+    async fn pr_diff(
+        &self,
+        _full_name: &str,
+        _number: u64,
+        _started_ms: i64,
+    ) -> Result<crate::diff::PrDiff> {
+        self.0.diff_calls.fetch_add(1, Ordering::SeqCst);
+        let next = self.0.diffs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no diff answer".into())))
     }
 
     async fn since_review(
@@ -1777,5 +1791,119 @@ mod since_review {
         let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
         assert!(pr.detail.is_some(), "the detail is kept");
         assert!(pr.since_review.is_none());
+    }
+}
+
+mod diffs {
+    use super::*;
+    use crate::diff::{FileDiff, FileStatus, PrDiff};
+
+    const HEAD: &str = "2222222222222222222222222222222222222222";
+
+    fn diff(head: &str) -> PrDiff {
+        PrDiff {
+            head_oid: head.into(),
+            base_oid: "b".repeat(40),
+            files: vec![FileDiff {
+                path: "a.rs".into(),
+                previous_path: None,
+                status: FileStatus::Modified,
+                additions: 1,
+                deletions: 0,
+                patch: Some("@@ -1 +1,2 @@\n a\n+b".into()),
+            }],
+            files_total: 1,
+            fetched_at_ms: 0,
+        }
+    }
+
+    fn with_head(head: &str) -> PrDetailRecord {
+        let mut d = detail_of(1, "SUCCESS");
+        d.pr.details = Some(PrDetails {
+            my_review: Some(None),
+            review_decision: None,
+            ci_state: None,
+            head_sha: Some(head.into()),
+        });
+        d
+    }
+
+    fn got(u: &Update) -> Option<(String, bool)> {
+        match u {
+            Update::Diff { diff, current, .. } => Some((diff.head_oid.clone(), *current)),
+            _ => None,
+        }
+    }
+
+    /// NEX-29: the first open fetches and stores the diff; the next open of
+    /// the same head shows it from the cache without asking the host.
+    #[tokio::test(start_paused = true)]
+    async fn a_diff_is_fetched_once_per_head() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("diff-once").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let u = run
+            .until(|u| got(u).is_some() || matches!(u, Update::DiffFailed { .. }))
+            .await;
+        assert_eq!(got(&u), Some((HEAD.to_owned(), true)), "{u:?}");
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let u = run
+            .until(|u| got(u).is_some() || matches!(u, Update::DiffFailed { .. }))
+            .await;
+        assert_eq!(got(&u), Some((HEAD.to_owned(), true)));
+        // Let any fetch run: a scheduled sync passes a minute.
+        run.sync_done().await;
+        assert_eq!(
+            state.diff_calls.load(Ordering::SeqCst),
+            1,
+            "asked the host again"
+        );
+    }
+
+    /// After a push, the stored diff shows as not current, then the new
+    /// one comes. A failed fetch says so; the old diff stays stored.
+    #[tokio::test(start_paused = true)]
+    async fn a_moved_head_shows_the_old_diff_then_the_new_one() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("diff-moved").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(pr_id(1), diff(&"1".repeat(40)))
+            .await
+            .unwrap();
+        state.diffs.lock().unwrap().extend([
+            Ok(diff(HEAD)),
+            Err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }),
+        ]);
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let first = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&first), Some(("1".repeat(40), false)));
+        let second = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&second), Some((HEAD.to_owned(), true)));
+
+        cache
+            .record_pr_detail(clock() + 1, with_head(&"3".repeat(40)))
+            .await
+            .unwrap();
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| matches!(u, Update::DiffFailed { .. })).await;
+        assert_eq!(
+            cache.get_pr_diff(pr_id(1)).await.unwrap().unwrap().head_oid,
+            HEAD,
+            "a failed fetch keeps the stored diff"
+        );
     }
 }

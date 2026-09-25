@@ -163,6 +163,20 @@ impl Cache {
             .await
     }
 
+    /// Store a PR's diff, replacing the old one (NEX-29).
+    pub async fn record_pr_diff(&self, id: PrId, diff: crate::diff::PrDiff) -> Result<()> {
+        let host = self.account.host.clone();
+        self.call(move |conn| write::record_pr_diff(conn, &host, &id, &diff))
+            .await
+    }
+
+    /// A PR's stored diff, or `None` if never fetched.
+    pub async fn get_pr_diff(&self, id: PrId) -> Result<Option<crate::diff::PrDiff>> {
+        let host = self.account.host.clone();
+        self.call(move |conn| read::get_pr_diff(conn, &host, &id))
+            .await
+    }
+
     /// Store what changed since the viewer's review of one PR (NEX-38).
     pub async fn record_since_review(
         &self,

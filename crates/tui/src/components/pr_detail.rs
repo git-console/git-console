@@ -86,6 +86,12 @@ const KEYS: &[Entry] = &[
         label: "resolve/unresolve the thread",
         priority: HELP_ONLY,
     },
+    Entry {
+        keys: &[Key::char('d')],
+        hint: "d",
+        label: "diff",
+        priority: 2,
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -98,6 +104,7 @@ const REREQUEST: usize = 6;
 const THREAD: usize = 7;
 const REPLY: usize = 8;
 const RESOLVE: usize = 9;
+const DIFF: usize = 10;
 
 pub struct PrDetailView {
     pr: PrSummary,
@@ -575,6 +582,13 @@ impl Component for PrDetailView {
                 self.follow.set(true);
             }
             REPLY => return self.prepare(WriteKind::Reply),
+            DIFF => {
+                let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
+                return Action::Push(Box::new(super::diff::DiffView::new(
+                    self.pr.clone(),
+                    threads,
+                )));
+            }
             RESOLVE => {
                 let resolved = self
                     .threads()

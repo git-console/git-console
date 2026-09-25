@@ -960,3 +960,115 @@ async fn the_viewers_review_is_null_missing_or_complete() {
         "a review without its commit"
     );
 }
+
+mod files {
+    use super::*;
+    use ngt_core::diff::FileStatus;
+    use wiremock::matchers::query_param;
+
+    const PULL: &str = "/repos/torbenlabs97/ngt-sandbox/pulls/2";
+
+    fn pull(head: &str) -> Value {
+        json!({ "head": { "sha": head }, "base": { "sha": "05e3f23fd5449f4c511d68442c76aeb9f1845322" }, "changed_files": 5 })
+    }
+
+    /// The sandbox PR's answer (2026-09-25) split over two pages: every
+    /// shape a diff can take (rename, removal, binary, too large, new).
+    async fn mount_files(server: &MockServer) {
+        let all: Value =
+            serde_json::from_str(include_str!("fixtures/pr_files_sandbox_2.json")).unwrap();
+        let all = all.as_array().unwrap();
+        Mock::given(method("GET"))
+            .and(path(format!("{PULL}/files")))
+            .and(query_param("page", "1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("link", format!("<{PULL}/files?page=2>; rel=\"next\""))
+                    .set_body_json(Value::Array(all[..3].to_vec())),
+            )
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("{PULL}/files")))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(Value::Array(all[3..].to_vec())))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn every_page_and_every_file_shape() {
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path(PULL))
+            .respond_with(ResponseTemplate::new(200).set_body_json(pull("2df5d14f")))
+            .expect(2)
+            .mount(&server)
+            .await;
+        mount_files(&server).await;
+        let d = gh.pr_diff("torbenlabs97/ngt-sandbox", 2, 7).await.unwrap();
+        assert_eq!(d.head_oid, "2df5d14f");
+        assert!(d.complete());
+        let shapes: Vec<(&str, FileStatus, Option<String>)> = d
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.status.clone(), f.no_patch_reason()))
+            .collect();
+        assert_eq!(
+            shapes,
+            [
+                ("DOCS.md", FileStatus::Renamed, None),
+                (
+                    "big.txt",
+                    FileStatus::Modified,
+                    Some("too large to show here (80000 changed lines)".into())
+                ),
+                ("icon.bin", FileStatus::Added, Some("binary file".into())),
+                ("logo.bin", FileStatus::Removed, Some("binary file".into())),
+                ("main.rs", FileStatus::Added, None),
+            ]
+        );
+        assert_eq!(d.files[0].previous_path.as_deref(), Some("README.md"));
+        for f in &d.files {
+            if let Some(p) = &f.patch {
+                ngt_core::diff::parse_patch(p).unwrap();
+            }
+        }
+    }
+
+    /// A push while the pages are read: the snapshot would mix two heads.
+    #[tokio::test]
+    async fn a_head_that_moves_during_the_fetch_fails_it() {
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path(PULL))
+            .respond_with(ResponseTemplate::new(200).set_body_json(pull("aaaa")))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(PULL))
+            .respond_with(ResponseTemplate::new(200).set_body_json(pull("bbbb")))
+            .mount(&server)
+            .await;
+        mount_files(&server).await;
+        let err = gh
+            .pr_diff("torbenlabs97/ngt-sandbox", 2, 7)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("changed while"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_missing_pr_is_not_found() {
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(json!({ "message": "Not Found" })),
+            )
+            .mount(&server)
+            .await;
+        let err = gh.pr_diff("o/r", 9, 7).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+    }
+}

@@ -9,6 +9,7 @@ pub mod cache;
 pub mod checks;
 pub mod complete;
 pub mod config;
+pub mod diff;
 pub mod doctor;
 pub mod error;
 pub mod filter;
