@@ -417,6 +417,8 @@ mod tests {
         );
     }
 
+    /// GitHub sends `node: null` with a `NOT_FOUND` error, which the client
+    /// maps (see `tests/client.rs`). This covers `node: null` alone.
     #[test]
     fn a_missing_pr_is_not_found() {
         let err = map(serde_json::json!({ "node": null })).unwrap_err();

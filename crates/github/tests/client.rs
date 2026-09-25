@@ -519,3 +519,27 @@ async fn a_missing_comment_count_fails_instead_of_reading_zero() {
     let err = gh.search_prs("q").await.unwrap_err();
     assert!(err.to_string().contains("comment count"), "{err}");
 }
+
+/// NEX-35: GitHub answers a PR that is gone (or invisible to this token)
+/// with a GraphQL `NOT_FOUND` error and `node: null`. That must be
+/// `not_found`, so the session stops asking for it (ADR 0017). The body is
+/// the exact shape GitHub sent on 2026-09-25.
+#[tokio::test]
+async fn a_pr_that_is_gone_is_not_found() {
+    let (server, gh) = setup().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "node": null },
+            "errors": [{
+                "type": "NOT_FOUND",
+                "path": ["node"],
+                "locations": [{ "line": 1, "column": 19 }],
+                "message": "Could not resolve to a node with the global id of 'PR_x'."
+            }]
+        })))
+        .expect(1) // not retried
+        .mount(&server)
+        .await;
+    let err = gh.pr_detail("PR_x").await.unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+}

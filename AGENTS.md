@@ -181,6 +181,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   worrying about it.
 - Test directories must have unique names within a crate: tests run in
   parallel, and two tests on one directory corrupt each other.
+- GraphQL reports a missing node as HTTP 200 with `errors[].type ==
+  "NOT_FOUND"` and `data.node: null`. The client maps it to `not_found`;
+  fixtures must use GitHub's real shape, not only `node: null`.
+- Clean host text with `text::clean` (control, bidi and invisible format
+  characters become spaces); diff lines with `clean_code`.
 - When you break code on purpose to prove a test, restore the saved text.
   Never `git checkout` the file: it also drops your uncommitted fix.
 - GitHub's search `issueCount` can exceed the rows it returns. Claim hidden

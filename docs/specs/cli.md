@@ -33,8 +33,9 @@ additive-only after 1.0.
 
 ## `ngt doctor [--online]`
 
-Checks the setup and prints what a bug report needs (NEX-23). It changes
-nothing: caches are opened read-only, never migrated or rebuilt. Offline by
+Checks the setup and prints what a bug report needs (NEX-23). It changes no
+cache and no config: caches are opened read-only, never migrated or
+rebuilt. Like every command, it writes its own lines to the log. Offline by
 default. `--online` makes one small GraphQL call per token (the same call the
 TUI makes at start) to learn whose token it is and its scopes.
 

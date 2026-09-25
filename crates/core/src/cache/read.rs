@@ -222,6 +222,17 @@ pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option
     if &id.host != host {
         return Ok(None);
     }
+    // One read transaction: the row, its node ID and its detail describe the
+    // same moment, even while another process writes (ADR 0017).
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let view = get_pr_in(&tx, host, id)?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(view)
+}
+
+fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {
     let sql = format!(
         "SELECT {COLUMNS} FROM pull_requests p
          JOIN repos r ON r.repo_db_id = p.repo_db_id

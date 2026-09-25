@@ -329,6 +329,12 @@ fn decode<T: DeserializeOwned>(
                 retry_after_secs: rate_limit_wait(headers, b"").unwrap_or(60),
             });
         }
+        if first.kind.as_deref() == Some("NOT_FOUND") {
+            // A node that is gone, or that this token cannot see.
+            return Err(Error::NotFound {
+                what: host_text(&first.message),
+            });
+        }
         return Err(bad(host_text(&first.message)));
     }
     let data = env.data.ok_or_else(|| bad("answer has no data".into()))?;

@@ -192,7 +192,8 @@ type Pending<'a, P> = Pin<Box<dyn Future<Output = Done<P>> + Send + 'a>>;
 enum Done<P> {
     Connected(Result<Connected<P>>),
     Synced(std::result::Result<(), Failure>),
-    Detail(PrId, Result<()>),
+    /// The PR, the cache it was written to, and the result.
+    Detail(PrId, std::path::PathBuf, Result<()>),
 }
 
 /// A PR detail older than this is fetched again when opened.
@@ -320,6 +321,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         }
         self.last_attempt_ms = Some(now);
+        // A sync that starts answers a pending `r`, whatever started it.
+        self.refresh_wanted = false;
         self.jitter_unit = schedule::random_unit();
         let section = self.section.clone();
         let (clock, failures) = (self.clock, self.failures);
@@ -362,6 +365,12 @@ impl<P: Provider + Send + Sync> Session<P> {
             .shown
             .as_ref()
             .is_some_and(|(cache, _)| cache.path() == c.cache.path());
+        if !same {
+            // The open PR belongs to the old account: never fetch it with the
+            // new token, never write it into the new cache.
+            self.open_pr = None;
+            self.detail_next_ms = None;
+        }
         self.shown = Some((c.cache, c.label.clone()));
         self.provider = Some(Arc::new(c.provider));
         self.blocked = false;
@@ -386,6 +395,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             _ => schedule::backoff(err, self.failures + 1, schedule::random_unit()),
         };
         self.fail(retry_in);
+        // This try was the answer to a pending `r`; the next `r` tries again.
+        self.refresh_wanted = false;
         self.send(Update::blocked(err)).await
     }
 
@@ -439,12 +450,22 @@ impl<P: Provider + Send + Sync> Session<P> {
                 Ok(detail) => cache.record_pr_detail(started, detail).await,
                 Err(e) => Err(e),
             };
-            Done::Detail(id, result)
+            Done::Detail(id, cache.path().to_owned(), result)
         }))
     }
 
     /// A finished detail fetch: show the PR as stored, or say what failed.
-    async fn detail_done(&mut self, id: PrId, result: Result<()>) -> bool {
+    async fn detail_done(
+        &mut self,
+        id: PrId,
+        cache: std::path::PathBuf,
+        result: Result<()>,
+    ) -> bool {
+        // A result for another account's cache (the account changed while it
+        // ran) says nothing about what is on screen now.
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true;
+        }
         let now = (self.clock)();
         let still_open = self.open_pr.as_ref().is_some_and(|(open, _)| *open == id);
         match result {
@@ -585,6 +606,10 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Refresh) => {
                     s.refresh_wanted = true;
+                    // With a PR open, `r` also fetches its detail now.
+                    if s.open_pr.is_some() && detail_pending.is_none() {
+                        s.detail_next_ms = Some(clock());
+                    }
                     s.activity(None).await
                 }
                 Some(Command::Focus(on)) => s.activity(Some(on)).await,
@@ -596,13 +621,13 @@ pub async fn run<P, C, F>(
                     Done::Connected(Ok(c)) => s.connected(c).await,
                     Done::Connected(Err(err)) => s.connect_failed(&err).await,
                     Done::Synced(result) => s.synced(result).await,
-                    Done::Detail(id, result) => s.detail_done(id, result).await,
+                    Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
                 }
             },
             done = async { detail_pending.as_mut().expect("guarded").await }, if detail_pending.is_some() => {
                 detail_pending = None;
                 match done {
-                    Done::Detail(id, result) => s.detail_done(id, result).await,
+                    Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
                     _ => unreachable!("only detail fetches run here"),
                 }
             },
@@ -616,7 +641,12 @@ pub async fn run<P, C, F>(
                     true
                 } else if s.provider.is_none() || (manual && s.blocked) {
                     // Not connected, or the token was refused: connect
-                    // again. A pending `r` stays wanted: its sync follows.
+                    // again. A pending `r` stays wanted: its sync follows a
+                    // good connect; a failed one clears it. `r` connects at
+                    // most once per 5 s.
+                    if manual {
+                        s.last_manual_ms = Some(now);
+                    }
                     s.blocked = false;
                     pending = Some(connecting(&mut connect));
                     true

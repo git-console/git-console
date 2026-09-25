@@ -819,3 +819,35 @@ fn leaving_the_pr_view_closes_it() {
     let got: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
     assert_eq!(got.last(), Some(&Command::Close), "{got:?}");
 }
+
+/// NEX-35: `r` in the PR view asks for a sync (the session also fetches
+/// the open PR's detail), so a failed fetch can be retried at once.
+#[test]
+fn r_in_the_pr_view_asks_for_a_sync() {
+    let mut h = opened_with(with_detail(MIN));
+    let _ = std::iter::from_fn(|| h.commands.try_recv().ok()).count();
+    h.press(KeyCode::Char('r'));
+    let got: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+    assert!(got.contains(&Command::Refresh), "{got:?}");
+    assert!(h.screen(80, 24).contains("<r> sync"));
+}
+
+/// NEX-35: holding `j` never scrolls past the content into a blank screen.
+#[test]
+fn scrolling_stops_at_the_end_of_the_content() {
+    let mut h = opened_with(with_detail(MIN));
+    let _ = h.screen(80, 24); // one draw measures the content
+    for _ in 0..500 {
+        h.press(KeyCode::Char('j'));
+    }
+    let screen = h.screen(80, 24);
+    assert!(
+        screen.contains("Adds a mutex around the refresh."),
+        "{screen}"
+    );
+    h.press(KeyCode::Char('k'));
+    assert!(
+        h.screen(80, 24).contains("Adds a mutex"),
+        "one `k` brings content back at once"
+    );
+}

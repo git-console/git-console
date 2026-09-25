@@ -6,6 +6,16 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Fixed
+- One `r` while offline or without a token no longer starts a reconnect loop.
+- After an account switch, a PR opened from the old account is no longer
+  fetched with the new account's token.
+- A PR that is gone on GitHub is reported as not found and not fetched again.
+- Host text can no longer hide code with bidi or invisible characters
+  ("Trojan Source"); tabs in diff lines keep their indentation.
+- `r` in the PR view syncs and fetches the PR's detail now; scrolling stops at
+  the end of the content.
+
 ### Added
 - Project skeleton: Cargo workspace, CI, docs and ADRs.
 - One `ngt` binary: headless commands, or the TUI on a terminal.

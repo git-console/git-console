@@ -1,0 +1,24 @@
+---
+source: crates/cli/src/doctor.rs
+expression: text
+---
+ngt 0.1.0 (linux x86_64)
+
+Paths
+  config ~/.config/ngt/config.toml (not present)
+  cache  ~/.cache/ngt
+  state  ~/.local/state/ngt
+  logs   ~/.local/state/ngt/logs
+
+Accounts
+  me@github.com  last used, cache 576 KB
+
+Checks
+  FAIL token:github.com     gh is not logged in to github.com
+                            hint: Run `gh auth login`, or set GH_TOKEN.
+  ok   gh                   gh 2.100.0
+  warn cache:me@github.com  the last sync failed (network) 2m ago; data from 1h ago
+
+1 check failed.
+Run `ngt doctor --online` to test each token with the host.
+This output holds your login and local paths, never a token. Read it before you share it.

@@ -268,7 +268,9 @@ fn doctor_reports_a_cached_account_and_never_prints_the_token() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     insta::assert_json_snapshot!(doctor_json(&sb, &out));
 
-    // Human text too, and the log: the token appears nowhere.
+    // A second run with trace logging (stdout is a pipe, so JSON again;
+    // the human text has its own snapshot in `ngt-cli`): the token
+    // appears nowhere, not in the log either.
     let human = sb.run(&["doctor"], &[("PATH", &path), ("NGT_LOG", "trace")]);
     for text in [&out.stdout, &out.stderr, &human.stdout, &human.stderr] {
         assert!(!String::from_utf8_lossy(text).contains(FAKE_TOKEN));

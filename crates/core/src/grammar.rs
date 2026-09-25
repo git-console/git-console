@@ -26,9 +26,9 @@ default, nothing is sent over the network.
 
 The output holds your login and local paths. Read it before you share it.
 
-Exit status: 0 when no check failed. Otherwise the status of the first
-failed check's error code: 1 config, cache, network or host; 3 auth;
-5 rate limited.";
+Exit status: 0 when no check failed. Otherwise the exit status of the first
+failed check's error code, as for any command: 1 config, io, cache,
+network, host or internal; 2 usage; 3 auth; 5 rate limited.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct DoctorArgs {

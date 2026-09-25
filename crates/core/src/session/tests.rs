@@ -224,6 +224,15 @@ struct Run {
 
 impl Run {
     fn start(preload: Option<(Cache, String)>, connect: Connect) -> Self {
+        Self::start_with(preload, connect)
+    }
+
+    /// Any connect factory, for example one that waits for a gate.
+    fn start_with<C, F>(preload: Option<(Cache, String)>, connect: C) -> Self
+    where
+        C: FnMut() -> F + Send + 'static,
+        F: Future<Output = Result<Connected<Fake>>> + Send + 'static,
+    {
         let (tx, updates) = mpsc::channel(4096);
         let (commands, cmd_rx) = mpsc::channel(64);
         tokio::spawn(run(
@@ -1004,5 +1013,135 @@ async fn detail_refresh_pauses_while_away() {
         state.detail_calls.lock().unwrap().len(),
         1,
         "refreshed while away"
+    );
+}
+
+/// NEX-35 finding 1: one `r` while gh has no login is one connect try, not
+/// a loop without delay.
+#[tokio::test(start_paused = true)]
+async fn r_without_a_token_tries_once() {
+    fresh_clock();
+    let dir = Dir::new("r-no-token");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let auth = || {
+        err(Error::Auth {
+            message: "gh is not logged in to github.com".into(),
+            remediation: "Run `gh auth login`.".into(),
+        })
+    };
+    let (connect, count) = connects((0..100).map(|_| auth()).collect());
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Blocked { .. })).await;
+    run.send(Command::Refresh).await;
+    run.until(|u| matches!(u, Update::Blocked { .. })).await;
+    // Ten minutes pass (the watchdog is real time; paused time is free).
+    run.send(Command::Focus(false)).await;
+    tokio::time::sleep(10 * MIN).await;
+    run.drain();
+    assert_eq!(count.load(Ordering::SeqCst), 2, "one start, one `r`");
+}
+
+/// NEX-35 finding 1: offline, retries follow the backoff, also after `r`.
+#[tokio::test(start_paused = true)]
+async fn r_while_offline_follows_the_backoff() {
+    fresh_clock();
+    let dir = Dir::new("r-offline");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let net = || {
+        err(Error::Network {
+            host: "github.com".into(),
+            message: "offline".into(),
+        })
+    };
+    let (connect, count) = connects((0..1000).map(|_| net()).collect());
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Blocked { .. })).await;
+    run.send(Command::Refresh).await;
+    tokio::time::sleep(10 * MIN).await;
+    run.drain();
+    // Backoff from 60 s, doubling to 15 min: a handful in ten minutes.
+    let n = count.load(Ordering::SeqCst);
+    assert!((2..=12).contains(&n), "{n} connects in ten minutes");
+}
+
+/// NEX-35 finding 2: a PR opened from the last account's cache is never
+/// fetched with the new account's token, nor written into its cache.
+#[tokio::test(start_paused = true)]
+async fn a_pr_of_the_old_account_is_not_fetched_after_a_switch() {
+    fresh_clock();
+    let dir = Dir::new("switch-open");
+    let alice = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+    seed(&alice, vec![pr(1)], 10 * MIN).await;
+    let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+    seed(&bob, vec![pr(2)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(2)]);
+    state
+        .details
+        .lock()
+        .unwrap()
+        .push_back(Ok(detail_of(1, "SUCCESS")));
+    // Connecting waits until the test has opened alice's PR.
+    let (go, gate) = oneshot::channel::<()>();
+    let gate = Arc::new(Mutex::new(Some(gate)));
+    let make = ok(&state, &bob, "bob@github.com");
+    let make = Arc::new(Mutex::new(Some(make)));
+    let connect = move || {
+        let (gate, make) = (gate.clone(), make.clone());
+        async move {
+            let wait = gate.lock().unwrap().take();
+            if let Some(wait) = wait {
+                let _ = wait.await;
+            }
+            let make = make.lock().unwrap().take();
+            match make {
+                Some(make) => make(),
+                None => Err(Error::Internal("connected twice".into())),
+            }
+        }
+    };
+    let mut run = Run::start_with(Some((alice, "alice@github.com".into())), connect);
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Pr(_))).await;
+    go.send(()).unwrap();
+    run.sync_done().await;
+    run.sync_done().await; // a minute later
+    assert!(
+        state.detail_calls.lock().unwrap().is_empty(),
+        "alice's PR was fetched with bob's token"
+    );
+    assert!(
+        bob.get_pr(pr_id(1)).await.unwrap().is_none(),
+        "alice's PR is in bob's cache"
+    );
+}
+
+/// NEX-35 (review 2, finding 3): `r` in an open PR fetches its detail now,
+/// so a failed fetch can be retried at once.
+#[tokio::test(start_paused = true)]
+async fn r_fetches_the_open_prs_detail_now() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("r-detail").await;
+    state.details.lock().unwrap().extend([
+        Err(Error::Network {
+            host: "github.com".into(),
+            message: "blip".into(),
+        }),
+        Ok(detail_of(1, "SUCCESS")),
+    ]);
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::DetailFailed { .. }))
+        .await;
+    let pressed = clock();
+    run.send(Command::Refresh).await;
+    run.until(|u| conclusion(u).as_deref() == Some("SUCCESS"))
+        .await;
+    let calls = state.detail_calls.lock().unwrap().clone();
+    assert!(
+        calls[1] - pressed < 1_000,
+        "retried {} ms after `r`",
+        calls[1] - pressed
     );
 }

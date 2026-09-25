@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com   <j/k> scroll  <esc> back  <q> quit                                                                                                                                           "
+" ngt · torben@github.com   <j/k> scroll  <r> sync  <esc> back  <q> quit                                                                                                                                 "
 " Cache avatar images on disk                                                                                                                                                                            "
 " org/mobile-ios#2210 · open · by nina                                                                                                                                                                   "
 "                                                                                                                                                                                                        "

@@ -4,23 +4,29 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrSummary, ThreadRecord};
 use ngt_core::checks::{Outcome, outcome, raw};
-use ngt_core::session::Update;
+use ngt_core::session::{Command, Update};
 use ngt_proto::{CiState, PrState, ReviewDecision};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
-use super::text::clean;
+use super::text::{clean, clean_code};
 use super::{Binding, Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
 
-const BINDINGS: [Binding; 1] = [Binding {
-    key: "j/k",
-    label: "scroll",
-}];
+const BINDINGS: [Binding; 2] = [
+    Binding {
+        key: "j/k",
+        label: "scroll",
+    },
+    Binding {
+        key: "r",
+        label: "sync",
+    },
+];
 
 pub struct PrDetailView {
     pr: PrSummary,
@@ -33,6 +39,8 @@ pub struct PrDetailView {
     /// The session found no such PR in the account's cache.
     missing: bool,
     scroll: u16,
+    /// The last scroll offset that still shows content, from the last draw.
+    max_scroll: std::cell::Cell<u16>,
 }
 
 impl PrDetailView {
@@ -44,6 +52,7 @@ impl PrDetailView {
             detail_error: None,
             missing: false,
             scroll: 0,
+            max_scroll: std::cell::Cell::new(u16::MAX),
         }
     }
 }
@@ -157,7 +166,7 @@ impl PrDetailView {
                     .author_login
                     .as_deref()
                     .map_or("a deleted user".into(), clean);
-                let state = r.state.to_lowercase().replace('_', " ");
+                let state = clean(&r.state).to_lowercase().replace('_', " ");
                 match r.submitted_at_ms {
                     Some(at) => format!("{who} {state} {}", ago(now, at)),
                     None => format!("{who} {state}"),
@@ -216,7 +225,7 @@ impl PrDetailView {
             if let Some(first) = th.comments.first() {
                 let hunk: Vec<&str> = first.diff_hunk.lines().collect();
                 for code in &hunk[hunk.len().saturating_sub(CODE_LINES)..] {
-                    out.push(Line::styled(format!("     {}", clean(code)), t.dim));
+                    out.push(Line::styled(format!("     {}", clean_code(code)), t.dim));
                 }
             }
             for c in &th.comments {
@@ -244,8 +253,12 @@ const CODE_LINES: usize = 3;
 impl Component for PrDetailView {
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') => self.scroll = self.scroll.saturating_add(1),
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.scroll = self.scroll.saturating_add(1).min(self.max_scroll.get());
+            }
             KeyCode::Up | KeyCode::Char('k') => self.scroll = self.scroll.saturating_sub(1),
+            // Sync the list and fetch this PR's detail now.
+            KeyCode::Char('r') => return Action::Send(Command::Refresh),
             _ => return Action::None,
         }
         Action::None
@@ -370,10 +383,15 @@ impl Component for PrDetailView {
                 }
             }
         }
+        // Rows after wrapping, so `j` stops where the content ends.
+        let cols = usize::from(area.width.max(1));
+        let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(cols)).sum();
+        let max = u16::try_from(rows.saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX);
+        self.max_scroll.set(max);
         frame.render_widget(
             Paragraph::new(lines)
                 .wrap(Wrap { trim: false })
-                .scroll((self.scroll, 0)),
+                .scroll((self.scroll.min(max), 0)),
             area,
         );
     }

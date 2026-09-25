@@ -7,10 +7,8 @@ expression: "doctor_json(&sb, &out)"
   "arch": "[arch]",
   "checks": [
     {
-      "code": null,
       "id": "config",
       "message": "no config file; defaults in use",
-      "remediation": null,
       "status": "ok"
     },
     {
@@ -21,17 +19,14 @@ expression: "doctor_json(&sb, &out)"
       "status": "fail"
     },
     {
-      "code": null,
       "id": "gh",
       "message": "gh is not installed; only tokens from environment variables work",
       "remediation": "Install gh from https://cli.github.com and run `gh auth login`.",
       "status": "warn"
     },
     {
-      "code": null,
       "id": "cache",
       "message": "no cached accounts yet; the first TUI start creates one",
-      "remediation": null,
       "status": "ok"
     }
   ],

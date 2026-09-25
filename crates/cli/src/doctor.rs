@@ -110,7 +110,103 @@ fn size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::size;
+    use super::*;
+    use ngt_core::ErrorCode;
+    use ngt_core::doctor::{
+        Account, CacheState, Check, ConfigState, Gh, HostAuth, Paths, SectionState,
+    };
+
+    /// A setup with one failure and one warning, under a home directory.
+    fn report() -> Report {
+        let home = Path::new("/home/u");
+        Report {
+            version: "0.1.0",
+            os: "linux",
+            arch: "x86_64",
+            paths: Paths::new(
+                &home.join(".config/ngt/config.toml"),
+                &home.join(".cache/ngt"),
+                &home.join(".local/state/ngt"),
+            ),
+            config: ConfigState::default(),
+            selected_account: None,
+            last_account: Some("me@github.com".into()),
+            gh: Gh {
+                installed: true,
+                version: Some("2.100.0".into()),
+            },
+            hosts: vec![HostAuth {
+                host: "github.com".into(),
+                token_source: None,
+                token_error: None,
+                gh_active_login: None,
+                check: None,
+            }],
+            accounts: vec![Account {
+                account: "me@github.com".into(),
+                cache: CacheState {
+                    path: "/home/u/.cache/ngt/github.com/1/cache.db".into(),
+                    bytes: 589_824,
+                    schema: Some("current"),
+                    sections: vec![SectionState {
+                        section: "q".into(),
+                        last_synced_at_ms: Some(0),
+                        last_attempt_at_ms: Some(0),
+                        last_error_code: None,
+                    }],
+                    error: None,
+                },
+                token_source: Some("gh".into()),
+                token_error: None,
+                check: None,
+            }],
+            online: false,
+            checks: vec![
+                Check {
+                    id: "token:github.com".into(),
+                    status: Status::Fail,
+                    message: "gh is not logged in to github.com".into(),
+                    remediation: Some("Run `gh auth login`, or set GH_TOKEN.".into()),
+                    code: Some(ErrorCode::Auth),
+                },
+                Check {
+                    id: "gh".into(),
+                    status: Status::Ok,
+                    message: "gh 2.100.0".into(),
+                    remediation: None,
+                    code: None,
+                },
+                Check {
+                    id: "cache:me@github.com".into(),
+                    status: Status::Warn,
+                    message: "the last sync failed (network) 2m ago; data from 1h ago".into(),
+                    remediation: None,
+                    code: None,
+                },
+            ],
+            ok: false,
+        }
+    }
+
+    /// NEX-35: the human text is what users paste into bug reports.
+    #[test]
+    fn human_text_for_a_bug_report() {
+        let text = render(&report(), OutputMode::Human, Some(Path::new("/home/u")));
+        assert!(text.contains("~/.config/ngt/config.toml"), "{text}");
+        assert!(!text.contains("/home/u"), "home is shown as ~: {text}");
+        assert!(text.contains("1 check failed."), "{text}");
+        insta::assert_snapshot!(text);
+    }
+
+    /// Empty optional fields are left out of the JSON, as in errors.
+    #[test]
+    fn json_leaves_out_empty_fields() {
+        let v: serde_json::Value =
+            serde_json::from_str(&render(&report(), OutputMode::Json, None)).unwrap();
+        assert_eq!(v["checks"][0]["code"], "auth");
+        assert!(v["checks"][1].get("code").is_none(), "{}", v["checks"][1]);
+        assert!(v["checks"][1].get("remediation").is_none());
+    }
 
     #[test]
     fn sizes_read_plainly() {

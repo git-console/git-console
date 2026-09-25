@@ -131,6 +131,8 @@ pub struct OnlineCheck {
 pub struct Problem {
     pub code: ErrorCode,
     pub message: String,
+    /// Absent when there is no fix to suggest, as in an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub remediation: Option<String>,
 }
 
@@ -159,8 +161,11 @@ pub struct Check {
     pub id: String,
     pub status: Status,
     pub message: String,
+    /// Absent when there is no fix to suggest.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub remediation: Option<String>,
-    /// For a failed check: the error code, which sets the exit status.
+    /// Failed checks only: the error code, which sets the exit status.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<ErrorCode>,
 }
 
