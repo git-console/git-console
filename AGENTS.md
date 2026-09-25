@@ -122,7 +122,7 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
 - Do not add a dependency without an ADR. Approved crates, versions and features
-  are listed in ADR 0011 (and 0008, 0014, 0016); add an entry to `[workspace.dependencies]`
+  are listed in ADR 0011 (and 0008, 0014, 0016, 0018); add an entry to `[workspace.dependencies]`
   only in the PR that first uses it. cargo-shear fails on unused entries.
 - Docs are part of the product. When behaviour, contracts, setup or scope change,
   update the canonical doc in the same change. One canonical doc per topic; merge
@@ -188,6 +188,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   fixtures must use GitHub's real shape, not only `node: null`.
 - Clean host text with `text::clean` (control, bidi and invisible format
   characters become spaces); diff lines with `clean_code`.
+- Text inputs use `components/input.rs` (ADR 0018), never tui-input's own
+  crossterm key map. A view that captures keys returns `Action::Consumed`, so
+  global keys (`q`) never fire while the user types.
 - When you break code on purpose to prove a test, restore the saved text.
   Never `git checkout` the file: it also drops your uncommitted fix.
 - GitHub's search `issueCount` can exceed the rows it returns. Claim hidden

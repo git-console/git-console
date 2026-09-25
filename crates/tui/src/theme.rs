@@ -94,6 +94,9 @@ pub struct Theme {
     pub good: Style,
     pub warn: Style,
     pub alert: Style,
+    /// Text that matches the `/` filter: underlined, so it shows without
+    /// colour too (ADR 0005).
+    pub matched: Style,
 }
 
 impl Theme {
@@ -116,6 +119,7 @@ impl Theme {
             good: fg(Color::Green),
             warn: fg(Color::Yellow),
             alert: fg(Color::Red).add_modifier(Modifier::BOLD),
+            matched: fg(Color::Yellow).add_modifier(Modifier::UNDERLINED | Modifier::BOLD),
         }
     }
 

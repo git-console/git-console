@@ -10,6 +10,7 @@ pub mod checks;
 pub mod config;
 pub mod doctor;
 pub mod error;
+pub mod filter;
 pub mod grammar;
 pub mod paths;
 pub mod provider;

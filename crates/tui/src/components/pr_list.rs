@@ -6,8 +6,9 @@
 //! (AGENTS.md): unknown is `?`, never a state; "nothing waiting" only after a
 //! successful sync; old data stays on screen with its age after a failure.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
+use ngt_core::filter::Filter;
 use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
 use ngt_proto::{PrId, PrState};
 use ratatui::Frame;
@@ -17,8 +18,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use std::cell::Cell;
 
+use super::input::{LineInput, Outcome};
 use super::list_view::{ListCursor, Viewport};
-use super::text::{fit, right, width};
+use super::text::{clean, fit, right, width};
 use super::{Binding, Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -53,6 +55,17 @@ const BINDINGS_SECTIONS: [Binding; 4] = [
     },
 ];
 
+/// The `/` filter: the text being typed, and the last filter that parsed.
+struct FilterState {
+    input: LineInput,
+    /// The error of the current text, if it does not parse.
+    error: Option<String>,
+    /// The last filter that parsed; the list shows its result.
+    applied: Filter,
+    /// The input has focus: keys type into it.
+    editing: bool,
+}
+
 pub struct PrListView {
     /// Every section, in the session's order; `active` is on screen.
     sections: Vec<Section>,
@@ -61,6 +74,9 @@ pub struct PrListView {
     account: Option<String>,
     host: String,
     view: Option<SectionView>,
+    filter: Option<FilterState>,
+    /// Positions in `prs()` of the rows that pass the filter, in list order.
+    shown: Vec<usize>,
     syncing: bool,
     blocked: Option<(String, Option<String>)>,
     cursor: ListCursor,
@@ -77,6 +93,8 @@ impl PrListView {
             account: None,
             host: "github.com".into(),
             view: None,
+            filter: None,
+            shown: Vec::new(),
             syncing: false,
             blocked: None,
             cursor: ListCursor::new(0),
@@ -96,6 +114,7 @@ impl PrListView {
         }
         self.active = index;
         self.view = None;
+        self.shown.clear();
         self.cursor = ListCursor::new(0);
         self.viewport.set(Viewport::default());
         Action::Send(Command::Show(index))
@@ -110,7 +129,84 @@ impl PrListView {
     }
 
     fn selected(&self) -> Option<&PrSummary> {
-        self.cursor.selected().and_then(|i| self.prs().get(i))
+        self.cursor.selected().and_then(|pos| self.shown_pr(pos))
+    }
+
+    fn shown_pr(&self, pos: usize) -> Option<&PrSummary> {
+        self.shown.get(pos).and_then(|&i| self.prs().get(i))
+    }
+
+    /// Apply the filter to the rows, and select `keep` if it is shown. If
+    /// not, `first` selects the first row; otherwise the cursor stays in
+    /// place (clamped). The list order never changes.
+    fn refilter(&mut self, keep: Option<PrId>, first: bool) {
+        let filter = self.filter.as_ref().map(|f| &f.applied);
+        self.shown = self
+            .prs()
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| filter.is_none_or(|f| f.matches(p)))
+            .map(|(i, _)| i)
+            .collect();
+        self.cursor.set_total(self.shown.len());
+        let found = keep.and_then(|id| {
+            (0..self.shown.len()).find(|&pos| self.shown_pr(pos).is_some_and(|p| p.id == id))
+        });
+        match found {
+            Some(pos) => self.cursor.select(pos),
+            None if first && !self.shown.is_empty() => self.cursor.select(0),
+            None => {}
+        }
+    }
+
+    /// The filter text changed: parse it; on success filter again.
+    fn filter_changed(&mut self) {
+        let keep = self.selected().map(|p| p.id.clone());
+        let Some(f) = self.filter.as_mut() else {
+            return;
+        };
+        match Filter::parse(f.input.value()) {
+            Ok(parsed) => {
+                f.error = None;
+                f.applied = parsed;
+                self.refilter(keep, true);
+            }
+            // Keep showing the last good result; the input shows the error.
+            Err(e) => f.error = Some(e),
+        }
+    }
+
+    /// Esc: no filter; the selected PR stays selected.
+    fn clear_filter(&mut self) {
+        let keep = self.selected().map(|p| p.id.clone());
+        self.filter = None;
+        self.refilter(keep, false);
+    }
+
+    /// Keys while the filter input has focus. Up and Down still move the
+    /// selection, so a match can be picked without leaving the input.
+    fn filter_key(&mut self, key: KeyEvent) -> Action {
+        let Some(f) = self.filter.as_mut() else {
+            return Action::None;
+        };
+        match f.input.handle_key(key) {
+            Outcome::Changed => self.filter_changed(),
+            Outcome::Submit => {
+                if f.input.value().trim().is_empty() {
+                    self.clear_filter();
+                } else {
+                    f.editing = false;
+                }
+            }
+            Outcome::Cancel => self.clear_filter(),
+            Outcome::Other => match key.code {
+                KeyCode::Down => self.cursor.down(),
+                KeyCode::Up => self.cursor.up(),
+                _ => {}
+            },
+            Outcome::Moved => {}
+        }
+        Action::Consumed
     }
 
     /// Another account: nothing of the old one may stay on screen. The new
@@ -118,6 +214,8 @@ impl PrListView {
     fn set_account(&mut self, label: &str) {
         if self.account.as_deref().is_some_and(|old| old != label) {
             self.view = None;
+            self.shown.clear();
+            self.filter = None;
             self.blocked = None;
             self.syncing = false;
             self.cursor = ListCursor::new(0);
@@ -133,12 +231,7 @@ impl PrListView {
     fn set_view(&mut self, view: SectionView) {
         let keep: Option<PrId> = self.selected().map(|p| p.id.clone());
         self.view = Some(view);
-        self.cursor.set_total(self.prs().len());
-        if let Some(id) = keep
-            && let Some(pos) = self.prs().iter().position(|p| p.id == id)
-        {
-            self.cursor.select(pos);
-        }
+        self.refilter(keep, false);
     }
 
     /// Stale: no successful sync yet, the last attempt failed, or the data
@@ -176,6 +269,8 @@ impl PrListView {
             Some(_) => (format!("({n})"), t.title),
         };
         let mut spans = self.tabs(ctx, &count, count_style, false);
+        let filter = self.filter_span(ctx);
+        spans.extend(filter.clone());
         let has_data = self.sync().is_some_and(|s| s.last_synced_at_ms.is_some());
         let note = match self.sync().and_then(|s| s.last_synced_at_ms) {
             Some(at) if has_data && self.is_stale(ctx.now_ms) => Span::styled(
@@ -188,6 +283,7 @@ impl PrListView {
         if tabs_width(&spans) + 2 + width(&note.content) > usize::from(width_cells) {
             // Narrow: other sections by number only; the note keeps its place.
             spans = self.tabs(ctx, &count, count_style, true);
+            spans.extend(filter);
         }
         let used = tabs_width(&spans) + 2 + width(&note.content);
         spans.push(Span::raw(t.icons.rule.repeat(2)));
@@ -195,6 +291,23 @@ impl PrListView {
         let rest = usize::from(width_cells).saturating_sub(used);
         spans.push(Span::raw(t.icons.rule.repeat(rest)));
         Line::from(spans)
+    }
+
+    /// `/query (12 of 347)` while a filter is set.
+    fn filter_span(&self, ctx: &Ctx<'_>) -> Option<Span<'static>> {
+        let f = self.filter.as_ref()?;
+        if f.applied.is_empty() && !f.editing {
+            return None;
+        }
+        Some(Span::styled(
+            format!(
+                "/{} ({} of {}) ",
+                clean(f.input.value()),
+                self.shown.len(),
+                self.prs().len()
+            ),
+            ctx.theme.key,
+        ))
     }
 
     /// The section tabs: the active one with its count, the others dim.
@@ -428,7 +541,27 @@ fn columns(total: u16) -> Columns {
 
 impl Component for PrListView {
     fn handle_key(&mut self, key: KeyEvent) -> Action {
+        if self.filter.as_ref().is_some_and(|f| f.editing) {
+            return self.filter_key(key);
+        }
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match key.code {
+            KeyCode::Char('/') if plain => {
+                let f = self.filter.get_or_insert_with(|| FilterState {
+                    input: LineInput::default(),
+                    error: None,
+                    applied: Filter::default(),
+                    editing: true,
+                });
+                f.editing = true;
+                return Action::Consumed;
+            }
+            KeyCode::Esc if self.filter.is_some() => {
+                self.clear_filter();
+                return Action::Consumed;
+            }
             KeyCode::Down | KeyCode::Char('j') => self.cursor.down(),
             KeyCode::Up | KeyCode::Char('k') => self.cursor.up(),
             KeyCode::Home | KeyCode::Char('g') => self.cursor.first(),
@@ -450,6 +583,16 @@ impl Component for PrListView {
             _ => return Action::None,
         }
         Action::None
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        let Some(f) = self.filter.as_mut().filter(|f| f.editing) else {
+            return Action::None;
+        };
+        if f.input.paste(text) == Outcome::Changed {
+            self.filter_changed();
+        }
+        Action::Consumed
     }
 
     fn update(&mut self, event: &AppEvent) {
@@ -485,7 +628,36 @@ impl Component for PrListView {
         ])
         .areas(area);
         frame.render_widget(self.title_line(ctx, title.width), title);
-        frame.render_widget(self.status_line(ctx), status);
+        match &self.filter {
+            Some(f) if f.editing => {
+                let err = f.error.as_deref().map(|e| format!("  {e}"));
+                let err_cells = err.as_deref().map_or(0, width);
+                let [field, note] = Layout::horizontal([
+                    Constraint::Fill(1),
+                    Constraint::Length(u16::try_from(err_cells).unwrap_or(0)),
+                ])
+                .areas(status);
+                f.input
+                    .render(frame, field, Span::styled(" /", t.key), Style::new());
+                if let Some(err) = err {
+                    frame.render_widget(Line::styled(err, t.alert), note);
+                }
+            }
+            _ => frame.render_widget(self.status_line(ctx), status),
+        }
+
+        if self.view.is_some() && !self.prs().is_empty() && self.shown.is_empty() {
+            let query = self.filter.as_ref().map_or("", |f| f.input.value());
+            frame.render_widget(
+                Paragraph::new(vec![
+                    Line::raw(""),
+                    Line::raw(format!("   No PRs match /{}", clean(query))),
+                    Line::styled("   Esc to clear the filter.", t.dim),
+                ]),
+                body,
+            );
+            return;
+        }
 
         if self.prs().is_empty() {
             frame.render_widget(
@@ -525,14 +697,19 @@ impl Component for PrListView {
         let view = self
             .viewport
             .get()
-            .resize(usize::from(rows.height), self.prs().len())
+            .resize(usize::from(rows.height), self.shown.len())
             .follow(self.cursor.selected());
         self.viewport.set(view);
+        let marks = self
+            .filter
+            .as_ref()
+            .map(|f| f.applied.highlights())
+            .unwrap_or_default();
         let lines: Vec<Line> = view
             .range()
-            .map(|pos| {
-                let pr = &self.prs()[pos];
-                let line = row(pr, &c, ctx);
+            .filter_map(|pos| self.shown_pr(pos).map(|pr| (pos, pr)))
+            .map(|(pos, pr)| {
+                let line = row(pr, &c, ctx, &marks);
                 if Some(pos) == self.cursor.selected() {
                     line.style(t.selected)
                 } else {
@@ -552,7 +729,54 @@ impl Component for PrListView {
     }
 }
 
-fn row(pr: &PrSummary, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
+/// `text` as spans, with the filter's matches marked. Matching is done on
+/// the text as shown, so the marks are where the eye sees the match.
+fn marked(text: String, needles: &[(&str, bool)], mark: Style) -> Vec<Span<'static>> {
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for (needle, case_sensitive) in needles {
+        if needle.is_empty() || (!case_sensitive && !needle.is_ascii()) {
+            continue; // non-ASCII case folding can change lengths: no mark
+        }
+        let (hay, n) = (text.as_bytes(), needle.as_bytes());
+        let mut i = 0;
+        while i + n.len() <= hay.len() {
+            let hit = if *case_sensitive {
+                &hay[i..i + n.len()] == n
+            } else {
+                hay[i..i + n.len()].eq_ignore_ascii_case(n)
+            };
+            if hit && text.is_char_boundary(i) && text.is_char_boundary(i + n.len()) {
+                ranges.push((i, i + n.len()));
+                i += n.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    if ranges.is_empty() {
+        return vec![Span::raw(text)];
+    }
+    ranges.sort_unstable();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (start, end) in ranges {
+        let start = start.max(at);
+        if start >= end {
+            continue;
+        }
+        if start > at {
+            spans.push(Span::raw(text[at..start].to_owned()));
+        }
+        spans.push(Span::styled(text[start..end].to_owned(), mark));
+        at = end;
+    }
+    if at < text.len() {
+        spans.push(Span::raw(text[at..].to_owned()));
+    }
+    spans
+}
+
+fn row(pr: &PrSummary, c: &Columns, ctx: &Ctx<'_>, marks: &[(&str, bool)]) -> Line<'static> {
     let t = ctx.theme;
     let ell = t.icons.ellipsis;
     let (ci, ci_style) = t.ci(pr.details.as_ref().map(|d| d.ci_state));
@@ -564,7 +788,7 @@ fn row(pr: &PrSummary, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
         Span::styled(rv, rv_style),
         Span::raw(" "),
     ];
-    let mut text = String::new();
+    let mark = t.matched;
     if c.repo > 0 {
         let name = pr.pr_ref.full_name.as_str();
         let short = if c.repo >= 28 {
@@ -572,11 +796,15 @@ fn row(pr: &PrSummary, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
         } else {
             name.rsplit('/').next().unwrap_or(name)
         };
-        text.push_str(&fit(short, c.repo, ell));
-        text.push(' ');
+        spans.extend(marked(fit(short, c.repo, ell), marks, mark));
+        spans.push(Span::raw(" "));
     }
-    text.push_str(&right(&format!("#{}", pr.id.number), c.number, ell));
-    text.push(' ');
+    spans.extend(marked(
+        right(&format!("#{}", pr.id.number), c.number, ell),
+        marks,
+        mark,
+    ));
+    spans.push(Span::raw(" "));
     // What the host says about the PR's state, even in an `is:open` section:
     // the search index can lag behind during GitHub incidents.
     let title = match (pr.state, pr.is_draft) {
@@ -585,12 +813,12 @@ fn row(pr: &PrSummary, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
         (PrState::Open, true) => format!("[draft] {}", pr.title),
         (PrState::Open, false) => pr.title.clone(),
     };
-    text.push_str(&fit(&title, c.title, ell));
-    text.push(' ');
+    spans.extend(marked(fit(&title, c.title, ell), marks, mark));
+    spans.push(Span::raw(" "));
     if c.labels > 0 {
         let labels: Vec<&str> = pr.labels.iter().map(|l| l.name.as_str()).collect();
-        text.push_str(&fit(&labels.join(","), c.labels, ell));
-        text.push(' ');
+        spans.extend(marked(fit(&labels.join(","), c.labels, ell), marks, mark));
+        spans.push(Span::raw(" "));
     }
     if c.author > 0 {
         let author = match (&pr.author_login, pr.author_is_bot) {
@@ -598,9 +826,10 @@ fn row(pr: &PrSummary, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
             (Some(a), true) => format!("({a})"),
             (Some(a), false) => a.clone(),
         };
-        text.push_str(&fit(&author, c.author, ell));
-        text.push(' ');
+        spans.extend(marked(fit(&author, c.author, ell), marks, mark));
+        spans.push(Span::raw(" "));
     }
+    let mut text = String::new();
     if c.comments > 0 {
         text.push_str(&right(&pr.comments_count.to_string(), c.comments, ell));
         text.push(' ');

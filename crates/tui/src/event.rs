@@ -23,6 +23,8 @@ pub enum Event {
     /// A key press or repeat. Key releases are dropped.
     Key(KeyEvent),
     Resize,
+    /// Bracketed paste: the pasted text in one piece.
+    Paste(String),
     FocusGained,
     FocusLost,
     App(AppEvent),
@@ -156,6 +158,7 @@ fn from_terminal(ev: TermEvent) -> Option<Event> {
             Some(Event::Key(key))
         }
         TermEvent::Resize(..) => Some(Event::Resize),
+        TermEvent::Paste(text) => Some(Event::Paste(text)),
         TermEvent::FocusGained => Some(Event::FocusGained),
         TermEvent::FocusLost => Some(Event::FocusLost),
         _ => None,

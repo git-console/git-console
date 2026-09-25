@@ -90,6 +90,10 @@ async fn main_loop(
                 events.request_frame();
             }
             Event::Resize => events.request_frame(),
+            Event::Paste(text) => {
+                app.handle_paste(&text);
+                events.request_frame();
+            }
             Event::App(ev) => {
                 app.update(&ev);
                 events.request_frame();

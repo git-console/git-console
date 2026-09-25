@@ -4,6 +4,7 @@
 //! `App::handle_action` acts on it. `render` takes `&self`, so it cannot start
 //! work or wait for I/O.
 
+pub mod input;
 pub mod list_view;
 pub mod pr_detail;
 pub mod pr_list;
@@ -35,6 +36,11 @@ pub struct Ctx<'a> {
 pub trait Component {
     /// Handle a key press. Return `Action::None` for keys the view does not use.
     fn handle_key(&mut self, key: KeyEvent) -> Action;
+
+    /// Pasted text (bracketed paste). Views without an input ignore it.
+    fn handle_paste(&mut self, _text: &str) -> Action {
+        Action::None
+    }
 
     /// Take a result that a worker posted.
     fn update(&mut self, event: &AppEvent);

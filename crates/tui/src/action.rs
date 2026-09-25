@@ -8,8 +8,11 @@ use crate::components::Component;
 
 /// The names follow the command grammar in `docs/handoff-brief.md`.
 pub enum Action {
-    /// Nothing for the app to do.
+    /// Nothing for the app to do; the key falls through to global keys.
     None,
+    /// The view used the key (for example typing into an input); global keys
+    /// must not see it.
+    Consumed,
     /// Leave the TUI.
     Quit,
     /// Drill down: show this view on top of the current one.
@@ -28,6 +31,7 @@ impl std::fmt::Debug for Action {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::None => "None",
+            Self::Consumed => "Consumed",
             Self::Quit => "Quit",
             Self::Push(_) => "Push",
             Self::Back => "Back",

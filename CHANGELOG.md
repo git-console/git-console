@@ -22,6 +22,10 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- `/` filters the list as you type: terms ANDed, smart case, `author:`/`@`,
+  `repo:`, `label:`, `is:draft` and more, `-` to exclude. Matches are
+  underlined; the selection stays on the same PR; Esc clears. Readline keys
+  and bracketed paste in the input.
 - Sections: "Needs my review", "My PRs", "Failing checks" and "Involved" by
   default, switched with `1`-`9` and `Tab`. `[[sections]]` in `config.toml`
   replaces them (`docs/specs/config.md`). A section's rows never show under

@@ -98,9 +98,15 @@ impl App {
         self.handle_action(action);
     }
 
+    /// Pasted text goes to the top view (an input, if it has one).
+    pub fn handle_paste(&mut self, text: &str) {
+        let action = self.top_mut().handle_paste(text);
+        self.handle_action(action);
+    }
+
     pub fn handle_action(&mut self, action: Action) {
         match action {
-            Action::None => {}
+            Action::None | Action::Consumed => {}
             Action::Quit => self.quit = true,
             Action::Push(view) => self.stack.push(view),
             Action::Back => {

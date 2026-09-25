@@ -16,6 +16,7 @@ ngt-proto.workspace = true
 tracing.workspace = true
 ratatui.workspace = true
 tokio.workspace = true
+tui-input.workspace = true
 
 # Ctrl-Z stops the process group (ADR 0016). Windows has no job control.
 [target.'cfg(unix)'.dependencies]

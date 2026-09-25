@@ -977,3 +977,136 @@ fn a_row_that_is_no_longer_open_says_so() {
     assert!(screen.contains("[merged] Fix token refresh"), "{screen}");
     assert!(screen.contains("[closed]"), "{screen}");
 }
+
+fn type_text(h: &mut Harness, text: &str) {
+    for c in text.chars() {
+        h.press(KeyCode::Char(c));
+    }
+}
+
+/// The PR numbers on screen, top to bottom.
+fn numbers_on(screen: &str) -> Vec<u64> {
+    screen
+        .lines()
+        .filter_map(|l| {
+            let at = l.find('#')?;
+            l[at + 1..]
+                .split(|c: char| !c.is_ascii_digit())
+                .next()?
+                .parse()
+                .ok()
+        })
+        .collect()
+}
+
+/// NEX-41: `/` filters as you type; the list order stays; the header says
+/// how many of how many; typed letters never trigger keys (`q` types).
+#[test]
+fn the_filter_narrows_as_you_type() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let all = numbers_on(&h.screen(200, 20));
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "api");
+    let screen = h.screen(200, 20);
+    let shown = numbers_on(&screen);
+    assert_eq!(shown, vec![4812, 4807], "{screen}");
+    // Same order as the full list.
+    let order: Vec<u64> = all.iter().copied().filter(|n| shown.contains(n)).collect();
+    assert_eq!(shown, order);
+    assert!(screen.contains("/api (2 of 7)"), "{screen}");
+    // `q` is text here, not quit.
+    type_text(&mut h, " q");
+    assert!(!h.app.should_quit());
+    assert!(h.screen(200, 20).contains("No PRs match /api q"));
+}
+
+/// NEX-41: the selection follows the PR, not the row: kept while it still
+/// matches, the first match when it does not, and kept when cleared.
+#[test]
+fn the_filter_keeps_the_selected_pr() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let all = numbers_on(&h.screen(200, 20));
+    let target = all.iter().position(|n| *n == 4807).unwrap();
+    for _ in 0..target {
+        h.press(KeyCode::Down);
+    }
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "gateway");
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Enter); // opens the selected PR
+    let opened = |h: &mut Harness| h.opened_id().map(|id| id.number);
+    assert_eq!(opened(&mut h), Some(4807), "kept while it matches");
+    h.press(KeyCode::Esc); // back to the list, the filter still set
+
+    // Narrow so that 4807 no longer matches: the first match is selected.
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, " token");
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Enter);
+    assert_eq!(opened(&mut h), Some(4812));
+    h.press(KeyCode::Esc);
+
+    // Clearing keeps 4812 selected in the full list.
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Enter);
+    assert_eq!(opened(&mut h), Some(4812), "kept when cleared");
+}
+
+/// NEX-41: an unknown prefix shows its error inline; the last good result
+/// stays; fields and exclusion work in the view.
+#[test]
+fn filter_errors_are_inline_and_fields_work() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "author:mkoenig");
+    assert_eq!(numbers_on(&h.screen(200, 20)), vec![4812]);
+    // One step (a paste): the text goes straight from good to an error.
+    h.app.handle_paste(" state:x");
+    let screen = h.screen(200, 20);
+    assert!(screen.contains("unknown filter `state:`"), "{screen}");
+    assert_eq!(
+        numbers_on(&screen),
+        vec![4812],
+        "the last good result stays"
+    );
+    for _ in 0.." state:x".len() {
+        h.press(KeyCode::Backspace);
+    }
+    h.press(KeyCode::Char('u'));
+    h.press(KeyCode::Char('u')); // Ctrl-less "uu" is text: no match
+    assert!(numbers_on(&h.screen(200, 20)).is_empty());
+}
+
+/// NEX-41: a paste lands in the filter as one line; Esc clears the filter.
+#[test]
+fn paste_into_the_filter_and_clear() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('/'));
+    h.app.handle_paste("billing\n");
+    let screen = h.screen(200, 20);
+    assert_eq!(numbers_on(&screen), vec![1204], "{screen}");
+    h.press(KeyCode::Esc);
+    assert_eq!(numbers_on(&h.screen(200, 20)).len(), 7);
+    assert!(!h.app.should_quit());
+}
+
+/// NEX-41: matches are marked with an underline, which shows without colour.
+#[test]
+fn matches_are_underlined() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "token");
+    let mut terminal = Terminal::new(TestBackend::new(200, 20)).unwrap();
+    terminal.draw(|f| h.app.render(f)).unwrap();
+    let buf = terminal.backend().buffer();
+    let underlined: String = (0..buf.area.height)
+        .flat_map(|y| (0..buf.area.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            buf[(x, y)]
+                .modifier
+                .contains(ratatui::style::Modifier::UNDERLINED)
+        })
+        .map(|(x, y)| buf[(x, y)].symbol().to_owned())
+        .collect();
+    assert_eq!(underlined, "token");
+}

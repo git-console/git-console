@@ -49,5 +49,26 @@ fn jump_to_end(state: (App, queue::Sink)) -> (App, queue::Sink) {
     black_box(key_and_frame(black_box(state), KeyCode::Char('G')))
 }
 
-library_benchmark_group!(name = frame, benchmarks = [move_down, jump_to_end]);
+/// One letter typed into the `/` filter over the full list, then a frame
+/// (NEX-41). Measured 9,420,125 on 2026-09-25.
+const FILTER_CAP: u64 = 14_100_000;
+
+fn filtering() -> (App, queue::Sink) {
+    let (mut app, term) = queue::app_with_full_list();
+    for c in ['/', 't', 'o'] {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    (app, term)
+}
+
+#[library_benchmark]
+#[bench::filter_keystroke(args = (), setup = filtering, config = cap(FILTER_CAP))]
+fn filter_keystroke(state: (App, queue::Sink)) -> (App, queue::Sink) {
+    black_box(key_and_frame(black_box(state), KeyCode::Char('k')))
+}
+
+library_benchmark_group!(
+    name = frame,
+    benchmarks = [move_down, jump_to_end, filter_keystroke]
+);
 main!(library_benchmark_groups = frame);

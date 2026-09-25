@@ -42,3 +42,31 @@ fn a_keystroke_repaints_within_budget() {
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
+
+/// NEX-41: each letter typed into `/` filters 1,000 rows and repaints within
+/// the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_filter_keystroke_repaints_within_budget() {
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+    let text = "refresh path retries 12";
+    let mut times: Vec<Duration> = Vec::new();
+    for _ in 0..20 {
+        for c in text.chars() {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            times.push(start.elapsed());
+        }
+        for _ in text.chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Backspace));
+        }
+    }
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("filter key to frame: median {median:?}, p99 {p99:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
