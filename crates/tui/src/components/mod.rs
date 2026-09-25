@@ -9,7 +9,7 @@ pub mod input;
 pub mod list_view;
 pub mod pr_detail;
 pub mod pr_list;
-mod text;
+pub(crate) mod text;
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;
@@ -53,6 +53,17 @@ pub trait Component {
     /// captures keys first while the user types, then calls `keys::dispatch`.
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         keys::dispatch(self, key)
+    }
+
+    /// This view's part of the breadcrumb: the section, or the PR.
+    fn crumb(&self) -> Option<String> {
+        None
+    }
+
+    /// What the session must hear when this view comes back with `]`:
+    /// the PR view asks for its PR again, to keep it fresh.
+    fn reopen(&self) -> Option<ngt_core::session::Command> {
+        None
     }
 
     /// Show section `index`: the `:pr list --section` command. Only the

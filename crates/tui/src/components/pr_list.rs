@@ -129,6 +129,9 @@ pub struct PrListView {
     /// Positions in `prs()` of the rows that pass the filter, in list order.
     shown: Vec<usize>,
     syncing: bool,
+    /// The selected PR left the list in the last update: said once in the
+    /// status line, until the next key.
+    left: Option<String>,
     blocked: Option<(String, Option<String>)>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
@@ -147,6 +150,7 @@ impl PrListView {
             filter: None,
             shown: Vec::new(),
             syncing: false,
+            left: None,
             blocked: None,
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
@@ -164,6 +168,7 @@ impl PrListView {
             return Action::None;
         }
         self.active = index;
+        self.left = None;
         self.view = None;
         self.shown.clear();
         self.cursor = ListCursor::new(0);
@@ -279,10 +284,20 @@ impl PrListView {
     }
 
     /// Replace the data; keep the same PR selected if it is still listed.
+    /// New rows. The selected PR stays selected; if it left the list, the
+    /// row now in its place is selected (the nearest) and the status line
+    /// says so.
     fn set_view(&mut self, view: SectionView) {
-        let keep: Option<PrId> = self.selected().map(|p| p.id.clone());
+        let keep = self
+            .selected()
+            .map(|p| (p.id.clone(), p.pr_ref.to_string()));
         self.view = Some(view);
-        self.refilter(keep, false);
+        self.refilter(keep.as_ref().map(|(id, _)| id.clone()), false);
+        if let Some((id, name)) = keep
+            && self.selected().is_none_or(|p| p.id != id)
+        {
+            self.left = Some(name);
+        }
     }
 
     /// Stale: no successful sync yet, the last attempt failed, or the data
@@ -410,6 +425,12 @@ impl PrListView {
                 text.push_str(&format!(" {} {h}", "·"));
             }
             return Line::styled(text, t.alert);
+        }
+        if let Some(name) = &self.left {
+            return Line::styled(
+                format!(" {} {} is no longer in this list", i.error, clean(name)),
+                t.warn,
+            );
         }
         if self.syncing {
             let last = self
@@ -595,6 +616,10 @@ impl Component for PrListView {
         "PR list"
     }
 
+    fn crumb(&self) -> Option<String> {
+        Some(self.sections[self.active].title.clone())
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -612,6 +637,7 @@ impl Component for PrListView {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
+        self.left = None;
         if self.filter.as_ref().is_some_and(|f| f.editing) {
             return self.filter_key(key);
         }

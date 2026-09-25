@@ -19,6 +19,8 @@ pub enum Action {
     Push(Box<dyn Component>),
     /// Back out to the previous view. Does nothing on the root view.
     Back,
+    /// Show again the view that the last `Back` left.
+    Forward,
     /// Open one PR: show its detail view and load its body.
     Open(Box<PrSummary>),
     /// Ask the session to do something, for example sync now.
@@ -35,6 +37,7 @@ impl std::fmt::Debug for Action {
             Self::Quit => "Quit",
             Self::Push(_) => "Push",
             Self::Back => "Back",
+            Self::Forward => "Forward",
             Self::Open(_) => "Open",
             Self::Send(_) => "Send",
             Self::Suspend => "Suspend",

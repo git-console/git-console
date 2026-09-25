@@ -23,6 +23,12 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- Back and forward: `[` and Esc go back, `]` goes forward, `-` toggles the
+  last two views. Back keeps the list's filter and selection; forward shows
+  the PR as it was (scroll too) and fetches it again. The header shows where
+  you are (`Needs my review › owner/repo#123`), cut in the middle when
+  narrow. If the selected PR leaves the list in a sync, the nearest row is
+  selected and the status line says so.
 - `:` opens the command bar: the CLI's grammar in the TUI. `:pr show
   owner/repo#123` (or a PR URL) opens any PR, fetching it if it is not
   cached; `:pr list --section <title>` switches sections; `:sync` syncs.

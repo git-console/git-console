@@ -19,6 +19,7 @@ use crate::components::command_bar::{BarEvent, CommandBar};
 use crate::components::input::{LineInput, Outcome};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
+use crate::components::text::{fit_middle, width};
 use crate::components::{Component, Ctx};
 use crate::event::AppEvent;
 use crate::keys::{self, Entry, HELP_ONLY, Key};
@@ -64,12 +65,33 @@ const GLOBAL: &[Entry] = &[
         label: "command",
         priority: 1,
     },
+    Entry {
+        keys: &[Key::char('[')],
+        hint: "[",
+        label: "back",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char(']')],
+        hint: "]",
+        label: "forward",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('-')],
+        hint: "-",
+        label: "last view",
+        priority: HELP_ONLY,
+    },
 ];
 
 const BACK: usize = 0;
 const HELP: usize = 1;
 const SUSPEND: usize = 4;
 const COMMAND: usize = 5;
+const BACK_KEY: usize = 6;
+const FORWARD: usize = 7;
+const LAST: usize = 8;
 
 /// The `?` overlay: a filter over every key that works now.
 struct Help {
@@ -87,6 +109,9 @@ enum Row {
 pub struct App {
     /// The root view is at index 0 and is never popped.
     stack: Vec<Box<dyn Component>>,
+    /// Views that `Back` left, the next one for `]` last. Opening a new
+    /// view clears it, as in a browser.
+    forward: Vec<Box<dyn Component>>,
     theme: Theme,
     quit: bool,
     /// Ctrl-Z was pressed; the main loop owns the terminal and acts on it.
@@ -121,6 +146,7 @@ impl App {
         let section_titles = sections.iter().map(|s| s.title.clone()).collect();
         Self {
             stack: vec![Box::new(PrListView::new(sections.clone()))],
+            forward: Vec::new(),
             theme,
             quit: false,
             suspend: false,
@@ -307,21 +333,33 @@ impl App {
         Ok(())
     }
 
-    /// Close every view above the list.
+    /// Close every view above the list; `]` brings them back in order.
     fn close_to_root(&mut self) {
         if self.stack.len() > 1 {
-            self.stack.truncate(1);
+            while self.stack.len() > 1 {
+                let view = self.stack.pop().expect("more than one view");
+                self.forward.push(view);
+            }
             self.send(Command::Close);
         }
     }
 
     fn global_available(&self, index: usize) -> bool {
-        index != BACK || self.stack.len() > 1
+        match index {
+            BACK | BACK_KEY => self.stack.len() > 1,
+            FORWARD => !self.forward.is_empty(),
+            LAST => self.stack.len() > 1 || !self.forward.is_empty(),
+            _ => true,
+        }
     }
 
     fn run_global(&mut self, index: usize) -> Action {
         match index {
-            BACK => Action::Back,
+            BACK | BACK_KEY => Action::Back,
+            FORWARD => Action::Forward,
+            // Toggle between the last two views.
+            LAST if self.stack.len() > 1 => Action::Back,
+            LAST => Action::Forward,
             HELP => {
                 self.help = Some(Help {
                     input: LineInput::default(),
@@ -418,15 +456,30 @@ impl App {
         match action {
             Action::None | Action::Consumed => {}
             Action::Quit => self.quit = true,
-            Action::Push(view) => self.stack.push(view),
+            Action::Push(view) => {
+                self.forward.clear();
+                self.stack.push(view);
+            }
             Action::Back => {
                 if self.stack.len() > 1 {
-                    self.stack.pop();
+                    let view = self.stack.pop().expect("more than one view");
+                    self.forward.push(view);
                     // Only the PR view is pushed today: stop its refresh.
                     self.send(Command::Close);
                 }
             }
+            Action::Forward => {
+                if let Some(view) = self.forward.pop() {
+                    // Its data may be old: ask for it again. It shows what
+                    // it had, with its age, until the answer comes.
+                    if let Some(cmd) = view.reopen() {
+                        self.send(cmd);
+                    }
+                    self.stack.push(view);
+                }
+            }
             Action::Open(pr) => {
+                self.forward.clear();
                 let id = pr.id.clone();
                 self.stack.push(Box::new(PrDetailView::new(*pr)));
                 self.send(Command::Open(id));
@@ -454,9 +507,13 @@ impl App {
     pub fn update(&mut self, event: &AppEvent) {
         if let Update::Account { label, previous } = event {
             // Another account: close every view of the old one.
-            if self.account.as_ref().is_some_and(|a| a != label) && self.stack.len() > 1 {
-                self.stack.truncate(1);
-                self.send(Command::Close);
+            if self.account.as_ref().is_some_and(|a| a != label) {
+                // Views of the old account must never come back with `]`.
+                self.forward.clear();
+                if self.stack.len() > 1 {
+                    self.stack.truncate(1);
+                    self.send(Command::Close);
+                }
             }
             self.account = Some(label.clone());
             self.previous_account = previous.clone();
@@ -603,9 +660,24 @@ impl App {
             }
         }
         let cells = |e: &&Entry| 2 + e.hint.chars().count() + 3 + e.label.chars().count();
-        let room = usize::from(area.width)
+        let mut room = usize::from(area.width)
             .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
             .saturating_sub(fixed.iter().map(cells).sum::<usize>());
+        // Where the user is, once a view is open on top of the list; it
+        // goes before the view's hints, cut in the middle when narrow.
+        if self.stack.len() > 1 {
+            let sep = format!(" {} ", self.theme.icons.crumb);
+            let crumbs: Vec<String> = self.stack.iter().filter_map(|v| v.crumb()).collect();
+            let text = fit_middle(
+                &crumbs.join(&sep),
+                room.saturating_sub(3),
+                self.theme.icons.ellipsis,
+            );
+            if !text.is_empty() {
+                room = room.saturating_sub(width(&text) + 3);
+                spans.push(Span::styled(format!("· {text} "), self.theme.title));
+            }
+        }
         let top = self.top();
         // The view's keys, then global ones that may give way (`:`).
         let mut own: Vec<&Entry> = top
@@ -1047,5 +1119,18 @@ mod tests {
         bar_line(&mut app, "doctor");
         assert!(app.bar_open());
         assert!(sent(&mut rx).is_empty());
+    }
+
+    /// `:pr list` from the PR view is a way back: `]` returns to the PR.
+    #[test]
+    fn going_to_the_list_by_command_keeps_forward() {
+        let (mut app, mut rx) = app_with_rx();
+        press(&mut app, KeyCode::Enter);
+        sent(&mut rx);
+        bar_line(&mut app, "pr list");
+        assert_eq!(app.depth(), 1);
+        press(&mut app, KeyCode::Char(']'));
+        assert_eq!(app.depth(), 2);
+        assert!(sent(&mut rx).contains(&Command::Open(fixture_pr().id)));
     }
 }

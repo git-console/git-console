@@ -852,7 +852,7 @@ fn r_in_the_pr_view_asks_for_a_sync() {
     h.press(KeyCode::Char('r'));
     let got: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
     assert!(got.contains(&Command::Refresh), "{got:?}");
-    assert!(h.screen(120, 24).contains("<r> sync"));
+    assert!(h.screen(160, 24).contains("<r> sync"));
 }
 
 /// NEX-35: holding `j` never scrolls past the content into a blank screen.
@@ -1223,4 +1223,91 @@ fn the_bar_puts_the_real_cursor_on_the_input_cursor() {
     let at = terminal.get_cursor_position().unwrap();
     // " :" is 2 cells, "pr show " 8, "日" 2: the cursor is before "本".
     assert_eq!((at.x, at.y), (12, 23));
+}
+
+/// NEX-43, acceptance 12: back keeps the list's filter and selection; `]`
+/// brings the PR view back as it was (scroll too) and asks for the PR again.
+#[test]
+fn back_and_forward_restore_where_the_user_was() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "api");
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Down);
+    let filtered = h.screen(80, 24);
+    h.press(KeyCode::Enter);
+    let id = h.opened_id().expect("opened");
+    for _ in 0..3 {
+        h.press(KeyCode::Char('j'));
+    }
+    let pr_screen = h.screen(80, 24);
+
+    h.press(KeyCode::Char('['));
+    assert_eq!(h.app.depth(), 1);
+    assert_eq!(h.screen(80, 24), filtered, "filter and selection kept");
+
+    h.press(KeyCode::Char(']'));
+    assert_eq!(h.app.depth(), 2);
+    assert_eq!(h.opened_id(), Some(id.clone()), "asked for the PR again");
+    assert_eq!(h.screen(80, 24), pr_screen, "scroll kept");
+
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Enter);
+    assert_eq!(h.opened_id(), Some(id), "the same PR is selected");
+}
+
+/// `-` toggles the last two views; `]` with nothing ahead does nothing;
+/// opening another PR drops what `]` would have shown.
+#[test]
+fn last_view_toggles_and_a_new_open_clears_forward() {
+    let mut h = opened();
+    let first = h.opened_id().expect("opened");
+    h.press(KeyCode::Char('-'));
+    assert_eq!(h.app.depth(), 1);
+    h.press(KeyCode::Char('-'));
+    assert_eq!(h.app.depth(), 2);
+    assert_eq!(h.opened_id(), Some(first.clone()));
+
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Enter);
+    let second = h.opened_id().expect("opened");
+    assert_ne!(first, second);
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Char(']'));
+    assert_eq!(h.opened_id(), Some(second));
+    h.press(KeyCode::Char(']'));
+    assert_eq!(h.app.depth(), 2, "nothing more ahead");
+}
+
+/// A view of another account never comes back with `]`.
+#[test]
+fn an_account_switch_clears_forward() {
+    let mut h = opened();
+    h.press(KeyCode::Esc);
+    h.app.update(&Update::Account {
+        label: "other@github.com".into(),
+        previous: Some("torben@github.com".into()),
+    });
+    h.press(KeyCode::Char(']'));
+    assert_eq!(h.app.depth(), 1);
+}
+
+/// The selected PR leaves the list in a sync: the row now in its place is
+/// selected, and the status line says so until the next key.
+#[test]
+fn a_selected_pr_that_leaves_the_list_is_reported() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Down);
+    let mut view = normal();
+    let gone = view.prs.remove(1);
+    let next = view.prs[1].id.clone();
+    h.app.update(&Update::Section(view));
+    let screen = h.screen(80, 24);
+    let note = format!("{} is no longer in this list", gone.pr_ref);
+    assert!(screen.contains(&note), "{screen}");
+    h.press(KeyCode::Enter);
+    assert_eq!(h.opened_id(), Some(next), "the nearest row");
+    h.press(KeyCode::Esc);
+    assert!(!h.screen(80, 24).contains(&note), "said once");
 }

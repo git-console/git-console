@@ -70,6 +70,41 @@ pub fn fit(s: &str, max: usize, ellipsis: &str) -> String {
     out
 }
 
+/// `s` in at most `max` cells, cut in the middle with `ellipsis`, so the
+/// start and the end stay (a breadcrumb keeps its section and its PR).
+/// Not padded.
+pub fn fit_middle(s: &str, max: usize, ellipsis: &str) -> String {
+    let s = clean(s);
+    if width(&s) <= max {
+        return s;
+    }
+    let room = max.saturating_sub(width(ellipsis));
+    if room == 0 {
+        return String::new();
+    }
+    let take = |chars: &mut dyn Iterator<Item = char>, cells: usize| {
+        let mut out = Vec::new();
+        let mut used = 0;
+        for c in chars {
+            let w = width(c.encode_utf8(&mut [0; 4]));
+            if used + w > cells {
+                break;
+            }
+            out.push(c);
+            used += w;
+        }
+        out
+    };
+    let head = take(&mut s.chars(), room - room / 2);
+    let mut tail = take(&mut s.chars().rev(), room / 2);
+    tail.reverse();
+    format!(
+        "{}{ellipsis}{}",
+        head.into_iter().collect::<String>(),
+        tail.into_iter().collect::<String>()
+    )
+}
+
 /// `s` right-aligned in `max` cells (cut from the left side's end if too long).
 pub fn right(s: &str, max: usize, ellipsis: &str) -> String {
     let w = width(s);
@@ -117,6 +152,20 @@ mod tests {
     fn code_keeps_its_indentation() {
         assert_eq!(clean_code("\tif x {\t// y"), "    if x {    // y");
         assert!(!clean_code("a\u{1b}[2Jb").contains('\u{1b}'));
+    }
+
+    #[test]
+    fn fit_middle_keeps_both_ends() {
+        let crumb = "Needs my review › org/api-gateway#4812";
+        assert_eq!(fit_middle(crumb, 60, "…"), crumb);
+        assert_eq!(fit_middle(crumb, 21, "…"), "Needs my r…teway#4812");
+        assert_eq!(width(&fit_middle(crumb, 21, "…")), 21);
+        assert_eq!(
+            fit_middle("日本語テキスト", 7, "…"),
+            "日…ト",
+            "wide characters are never split"
+        );
+        assert_eq!(fit_middle(crumb, 1, "…"), "");
     }
 
     #[test]

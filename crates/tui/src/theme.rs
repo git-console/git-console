@@ -40,6 +40,8 @@ pub struct Icons {
     pub unknown: &'static str,
     pub sort_desc: &'static str,
     pub ellipsis: &'static str,
+    /// Between the parts of the breadcrumb.
+    pub crumb: &'static str,
 }
 
 impl Icons {
@@ -57,6 +59,7 @@ impl Icons {
             unknown: "?",
             sort_desc: "↓",
             ellipsis: "…",
+            crumb: "›",
         };
         match set {
             IconSet::Unicode => unicode,
@@ -78,6 +81,7 @@ impl Icons {
                 unknown: "?",
                 sort_desc: "v",
                 ellipsis: "~",
+                crumb: ">",
             },
         }
     }

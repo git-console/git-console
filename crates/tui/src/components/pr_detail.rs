@@ -265,6 +265,14 @@ impl Component for PrDetailView {
         "Pull request"
     }
 
+    fn crumb(&self) -> Option<String> {
+        Some(self.pr.pr_ref.to_string())
+    }
+
+    fn reopen(&self) -> Option<Command> {
+        Some(Command::Open(self.pr.id.clone()))
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

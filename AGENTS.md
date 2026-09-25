@@ -192,6 +192,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `app.rs` (NEX-44). Dispatch, the `?` help and the header hints all read
   these tables; a key outside them is a test failure
   (`keys_work_only_through_the_registry`). Add a key by adding an entry.
+- A view gives its breadcrumb part in `Component::crumb` and the command
+  that refreshes it after `]` in `Component::reopen` (NEX-43). `Back` keeps
+  the popped view for `]`; opening a view or switching account clears it.
 - The `:` bar parses with `ngt_core::grammar` and completes from the same
   clap tree (`ngt_core::complete`), so a new subcommand or flag appears in
   completion and help by itself. Run it in `App::run_command`; the CLI gets
