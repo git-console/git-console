@@ -22,6 +22,9 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- `?` shows every key that works now, grouped by view and global; typing
+  filters it and Enter runs the chosen action. The header always shows
+  `? help` and `q quit`; other hints give way on narrow terminals.
 - `/` filters the list as you type: terms ANDed, smart case, `author:`/`@`,
   `repo:`, `label:`, `is:draft` and more, `-` to exclude. Matches are
   underlined; the selection stays on the same PR; Esc clears. Readline keys

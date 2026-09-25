@@ -6,7 +6,7 @@
 //! (AGENTS.md): unknown is `?`, never a state; "nothing waiting" only after a
 //! successful sync; old data stays on screen with its age after a failure.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
 use ngt_core::filter::Filter;
 use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
@@ -21,39 +21,90 @@ use std::cell::Cell;
 use super::input::{LineInput, Outcome};
 use super::list_view::{ListCursor, Viewport};
 use super::text::{clean, fit, right, width};
-use super::{Binding, Component, Ctx};
+use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::{age, ago};
+use crate::keys::{self, Entry, HELP_ONLY, Key};
 
 /// Data older than two missed polls is marked stale (founder, 2026-09-24).
 pub const STALE_AFTER_MS: i64 = 2 * schedule::FOCUSED.as_millis() as i64;
 
-const BINDINGS: [Binding; 3] = [
-    Binding {
-        key: "enter",
+/// The list's keys (NEX-44). The index is the action in `run`.
+const KEYS: &[Entry] = &[
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
         label: "open",
+        priority: 1,
     },
-    Binding {
-        key: "j/k",
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
         label: "move",
+        priority: 2,
     },
-    Binding {
-        key: "r",
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "first/last",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('r')],
+        hint: "r",
         label: "sync",
+        priority: 3,
+    },
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 2,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+    },
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::Tab),
+            Key::plain(KeyCode::BackTab),
+            Key::char('1'),
+            Key::char('2'),
+            Key::char('3'),
+            Key::char('4'),
+            Key::char('5'),
+            Key::char('6'),
+            Key::char('7'),
+            Key::char('8'),
+            Key::char('9'),
+        ],
+        hint: "tab/1-9",
+        label: "section",
+        priority: 4,
     },
 ];
 
-/// With more than one section: the same keys, plus switching.
-const BINDINGS_SECTIONS: [Binding; 4] = [
-    BINDINGS[0],
-    BINDINGS[1],
-    BINDINGS[2],
-    Binding {
-        key: "tab/1-9",
-        label: "section",
-    },
-];
+const OPEN: usize = 0;
+const MOVE: usize = 1;
+const ENDS: usize = 2;
+const SYNC: usize = 3;
+const FILTER: usize = 4;
+const CLEAR: usize = 5;
+const SECTION: usize = 6;
 
 /// The `/` filter: the text being typed, and the last filter that parsed.
 struct FilterState {
@@ -540,15 +591,46 @@ fn columns(total: u16) -> Columns {
 }
 
 impl Component for PrListView {
+    fn name(&self) -> &'static str {
+        "PR list"
+    }
+
+    fn keymap(&self) -> &'static [Entry] {
+        KEYS
+    }
+
+    fn available(&self, index: usize) -> bool {
+        match index {
+            CLEAR => self.filter.is_some(),
+            SECTION => self.sections.len() > 1,
+            _ => true,
+        }
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         if self.filter.as_ref().is_some_and(|f| f.editing) {
             return self.filter_key(key);
         }
-        let plain = !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        match key.code {
-            KeyCode::Char('/') if plain => {
+        keys::dispatch(self, key)
+    }
+
+    fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+        match index {
+            OPEN => {
+                return self
+                    .selected()
+                    .map_or(Action::Consumed, |p| Action::Open(Box::new(p.clone())));
+            }
+            MOVE => match key.code {
+                KeyCode::Char('k') | KeyCode::Up => self.cursor.up(),
+                _ => self.cursor.down(),
+            },
+            ENDS => match key.code {
+                KeyCode::Char('G') | KeyCode::End => self.cursor.last(),
+                _ => self.cursor.first(),
+            },
+            SYNC => return Action::Send(Command::Refresh),
+            FILTER => {
                 let f = self.filter.get_or_insert_with(|| FilterState {
                     input: LineInput::default(),
                     error: None,
@@ -556,33 +638,24 @@ impl Component for PrListView {
                     editing: true,
                 });
                 f.editing = true;
-                return Action::Consumed;
             }
-            KeyCode::Esc if self.filter.is_some() => {
-                self.clear_filter();
-                return Action::Consumed;
-            }
-            KeyCode::Down | KeyCode::Char('j') => self.cursor.down(),
-            KeyCode::Up | KeyCode::Char('k') => self.cursor.up(),
-            KeyCode::Home | KeyCode::Char('g') => self.cursor.first(),
-            KeyCode::End | KeyCode::Char('G') => self.cursor.last(),
-            KeyCode::Enter => {
-                return self
-                    .selected()
-                    .map_or(Action::None, |p| Action::Open(Box::new(p.clone())));
-            }
-            KeyCode::Char('r') => return Action::Send(Command::Refresh),
-            KeyCode::Char(d @ '1'..='9') => {
-                return self.switch(usize::from(d as u8 - b'1'));
-            }
-            KeyCode::Tab => return self.switch((self.active + 1) % self.sections.len()),
-            KeyCode::BackTab => {
+            CLEAR => self.clear_filter(),
+            SECTION => {
                 let n = self.sections.len();
-                return self.switch((self.active + n - 1) % n);
+                let next = match key.code {
+                    KeyCode::Tab => (self.active + 1) % n,
+                    KeyCode::BackTab => (self.active + n - 1) % n,
+                    KeyCode::Char(d @ '1'..='9') => usize::from(d as u8 - b'1'),
+                    _ => return Action::None,
+                };
+                return match self.switch(next) {
+                    Action::None => Action::Consumed,
+                    other => other,
+                };
             }
             _ => return Action::None,
         }
-        Action::None
+        Action::Consumed
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
@@ -718,14 +791,6 @@ impl Component for PrListView {
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), rows);
-    }
-
-    fn keybindings(&self) -> &[Binding] {
-        if self.sections.len() > 1 {
-            &BINDINGS_SECTIONS
-        } else {
-            &BINDINGS
-        }
     }
 }
 

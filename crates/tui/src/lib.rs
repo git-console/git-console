@@ -10,6 +10,7 @@ pub mod app;
 pub mod components;
 pub mod event;
 pub mod format;
+pub mod keys;
 pub mod terminal;
 pub mod theme;
 

@@ -188,6 +188,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   fixtures must use GitHub's real shape, not only `node: null`.
 - Clean host text with `text::clean` (control, bidi and invisible format
   characters become spaces); diff lines with `clean_code`.
+- Keys live in one table per view (`Component::keymap`) plus `GLOBAL` in
+  `app.rs` (NEX-44). Dispatch, the `?` help and the header hints all read
+  these tables; a key outside them is a test failure
+  (`keys_work_only_through_the_registry`). Add a key by adding an entry.
 - Text inputs use `components/input.rs` (ADR 0018), never tui-input's own
   crossterm key map. A view that captures keys returns `Action::Consumed`, so
   global keys (`q`) never fire while the user types.

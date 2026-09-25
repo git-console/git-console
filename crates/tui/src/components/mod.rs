@@ -16,14 +16,8 @@ use ratatui::layout::Rect;
 
 use crate::action::Action;
 use crate::event::AppEvent;
+use crate::keys::{self, Entry};
 use crate::theme::Theme;
-
-/// One key hint in the header, for example `<enter> open`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Binding {
-    pub key: &'static str,
-    pub label: &'static str,
-}
 
 /// What every view needs to draw: the theme and the time the frame shows.
 /// Views never read the clock themselves, so frames are reproducible.
@@ -34,8 +28,31 @@ pub struct Ctx<'a> {
 }
 
 pub trait Component {
-    /// Handle a key press. Return `Action::None` for keys the view does not use.
-    fn handle_key(&mut self, key: KeyEvent) -> Action;
+    /// The view's name in the `?` help, for example "PR list".
+    fn name(&self) -> &'static str;
+
+    /// This view's keys, in help order: the only source for dispatch, the
+    /// `?` help and the header hints (NEX-44).
+    fn keymap(&self) -> &'static [Entry] {
+        &[]
+    }
+
+    /// Whether entry `index` does anything now (for example the section keys
+    /// with one section). Unavailable entries fall through to global keys.
+    fn available(&self, _index: usize) -> bool {
+        true
+    }
+
+    /// Run entry `index`; `key` is the key that chose it.
+    fn run(&mut self, _index: usize, _key: KeyEvent) -> Action {
+        Action::None
+    }
+
+    /// A key press. By default through the keymap; a view with an input
+    /// captures keys first while the user types, then calls `keys::dispatch`.
+    fn handle_key(&mut self, key: KeyEvent) -> Action {
+        keys::dispatch(self, key)
+    }
 
     /// Pasted text (bracketed paste). Views without an input ignore it.
     fn handle_paste(&mut self, _text: &str) -> Action {
@@ -47,9 +64,4 @@ pub trait Component {
 
     /// Draw the view into `area`.
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>);
-
-    /// The keys this view uses, for the header.
-    fn keybindings(&self) -> &[Binding] {
-        &[]
-    }
 }

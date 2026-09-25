@@ -1,28 +1,74 @@
 //! App state: the drill stack of views and the quit flag.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
 
 use ngt_core::session::{Command, Section, Update};
 use tokio::sync::mpsc;
 
 use crate::action::Action;
+use crate::components::input::{LineInput, Outcome};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
-use crate::components::{Binding, Component, Ctx};
+use crate::components::{Component, Ctx};
 use crate::event::AppEvent;
+use crate::keys::{self, Entry, HELP_ONLY, Key};
 use crate::theme::Theme;
 
-const BACK: Binding = Binding {
-    key: "esc",
-    label: "back",
-};
-const QUIT: Binding = Binding {
-    key: "q",
-    label: "quit",
-};
+/// Keys that work in every view (NEX-44). The index is the action in
+/// `run_global`.
+const GLOBAL: &[Entry] = &[
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "back",
+        priority: 0,
+    },
+    Entry {
+        keys: &[Key::char('?')],
+        hint: "?",
+        label: "help",
+        priority: 0,
+    },
+    Entry {
+        keys: &[Key::char('q')],
+        hint: "q",
+        label: "quit",
+        priority: 0,
+    },
+    // Raw mode turns Ctrl-C and Ctrl-Z into keys; they are ours to handle.
+    Entry {
+        keys: &[Key::ctrl('c')],
+        hint: "ctrl-c",
+        label: "quit",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::ctrl('z')],
+        hint: "ctrl-z",
+        label: "suspend (fg to return)",
+        priority: HELP_ONLY,
+    },
+];
+
+const BACK: usize = 0;
+const HELP: usize = 1;
+
+/// The `?` overlay: a filter over every key that works now.
+struct Help {
+    input: LineInput,
+    cursor: usize,
+}
+
+/// One row of the help: an entry of the top view's table or the global one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    View(usize),
+    Global(usize),
+}
 
 pub struct App {
     /// The root view is at index 0 and is never popped.
@@ -41,6 +87,7 @@ pub struct App {
     now_ms: i64,
     /// When a key last told the session that the user is here.
     active_sent_ms: Option<i64>,
+    help: Option<Help>,
 }
 
 /// A key tells the session "the user is here" at most this often: enough
@@ -60,6 +107,7 @@ impl App {
             commands,
             now_ms: 0,
             active_sent_ms: None,
+            help: None,
         }
     }
 
@@ -91,11 +139,106 @@ impl App {
             self.active_sent_ms = Some(self.now_ms);
             self.send(Command::Active);
         }
+        if self.help.is_some() {
+            return self.help_key(key);
+        }
         let action = match self.top_mut().handle_key(key) {
-            Action::None => global_action(key),
+            Action::None => match keys::find(GLOBAL, &key) {
+                Some(i) if self.global_available(i) => self.run_global(i),
+                _ => Action::None,
+            },
             action => action,
         };
         self.handle_action(action);
+    }
+
+    /// Whether the help is open.
+    pub fn help_open(&self) -> bool {
+        self.help.is_some()
+    }
+
+    fn global_available(&self, index: usize) -> bool {
+        index != BACK || self.stack.len() > 1
+    }
+
+    fn run_global(&mut self, index: usize) -> Action {
+        match index {
+            BACK => Action::Back,
+            HELP => {
+                self.help = Some(Help {
+                    input: LineInput::default(),
+                    cursor: 0,
+                });
+                Action::Consumed
+            }
+            4 => Action::Suspend,
+            _ => Action::Quit,
+        }
+    }
+
+    /// Every key that works now, filtered by the help's text: the top
+    /// view's first, then the global ones.
+    fn help_rows(&self, query: &str) -> Vec<Row> {
+        let query = query.to_lowercase();
+        let hit = |e: &Entry| {
+            query.is_empty()
+                || format!("{} {}", e.hint, e.label)
+                    .to_lowercase()
+                    .contains(&query)
+        };
+        let top = self.top();
+        let own = top
+            .keymap()
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| top.available(*i) && hit(e))
+            .map(|(i, _)| Row::View(i));
+        let global = GLOBAL
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| self.global_available(*i) && *i != HELP && hit(e))
+            .map(|(i, _)| Row::Global(i));
+        own.chain(global).collect()
+    }
+
+    /// Keys while the help is open: typing filters, Up/Down choose, Enter
+    /// runs the chosen action, Esc closes.
+    fn help_key(&mut self, key: KeyEvent) {
+        let Some(help) = self.help.as_mut() else {
+            return;
+        };
+        match help.input.handle_key(key) {
+            Outcome::Changed => help.cursor = 0,
+            Outcome::Cancel => self.help = None,
+            Outcome::Other => match key.code {
+                KeyCode::Down => help.cursor += 1,
+                KeyCode::Up => help.cursor = help.cursor.saturating_sub(1),
+                _ => {}
+            },
+            Outcome::Submit => {
+                let query = help.input.value().to_owned();
+                let cursor = help.cursor;
+                let rows = self.help_rows(&query);
+                self.help = None;
+                let action = match rows.get(cursor.min(rows.len().saturating_sub(1))) {
+                    Some(Row::View(i)) => {
+                        let key = keys::event_of(&self.top().keymap()[*i]);
+                        self.top_mut().run(*i, key)
+                    }
+                    Some(Row::Global(i)) => self.run_global(*i),
+                    None => Action::None,
+                };
+                self.handle_action(action);
+            }
+            Outcome::Moved => {}
+        }
+        // Keep the choice on a row that exists.
+        if let Some(query) = self.help.as_ref().map(|h| h.input.value().to_owned()) {
+            let n = self.help_rows(&query).len();
+            if let Some(help) = self.help.as_mut() {
+                help.cursor = help.cursor.min(n.saturating_sub(1));
+            }
+        }
     }
 
     /// Pasted text goes to the top view (an input, if it has one).
@@ -165,17 +308,99 @@ impl App {
             now_ms: self.now_ms,
         };
         self.top().render(frame, body, &ctx);
+        if let Some(help) = &self.help {
+            self.render_help(frame, body, help);
+        }
     }
 
-    /// The title and the keys that work now (k9s pattern).
-    /// When the line is too narrow, the view's own keys go first, from the
-    /// last; `back` and `quit` always stay.
-    fn render_header(&self, frame: &mut Frame, area: Rect) {
-        let mut fixed = Vec::new();
-        if self.stack.len() > 1 {
-            fixed.push(BACK);
+    /// The `?` overlay over the view: a filter line, then the view's keys
+    /// and the global ones, grouped.
+    fn render_help(&self, frame: &mut Frame, area: Rect, help: &Help) {
+        let t = &self.theme;
+        let rows = self.help_rows(help.input.value());
+        let mut lines: Vec<(Line<'static>, Option<usize>)> = Vec::new();
+        let mut group = None;
+        for (n, row) in rows.iter().enumerate() {
+            let (name, e) = match row {
+                Row::View(i) => (self.top().name(), &self.top().keymap()[*i]),
+                Row::Global(i) => ("Everywhere", &GLOBAL[*i]),
+            };
+            if group != Some(name) {
+                if group.is_some() {
+                    lines.push((Line::raw(""), None));
+                }
+                lines.push((Line::styled(format!(" {name}"), t.title), None));
+                group = Some(name);
+            }
+            let line = Line::from(vec![
+                Span::styled(format!("   {:<10}", e.hint), t.key),
+                Span::raw(format!(" {}", e.label)),
+            ]);
+            lines.push((line, Some(n)));
         }
-        fixed.push(QUIT);
+        if rows.is_empty() {
+            lines.push((Line::styled(" No key matches.", t.dim), None));
+        }
+
+        let width = area.width.saturating_sub(4).min(60);
+        let height = u16::try_from(lines.len() + 4)
+            .unwrap_or(u16::MAX)
+            .min(area.height.saturating_sub(2));
+        let rect = Rect {
+            x: area.x + (area.width.saturating_sub(width)) / 2,
+            y: area.y + (area.height.saturating_sub(height)) / 2,
+            width,
+            height,
+        };
+        frame.render_widget(Clear, rect);
+        let block = t.block("keys · type to filter · enter runs · esc closes");
+        let inner = block.inner(rect);
+        frame.render_widget(block, rect);
+        if inner.height < 2 {
+            return;
+        }
+        let [field, _, list] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Fill(1),
+        ])
+        .areas(inner);
+        help.input.render(
+            frame,
+            field,
+            Span::styled(" ? ", t.key),
+            ratatui::style::Style::new(),
+        );
+        // Keep the chosen row in view.
+        let chosen = lines
+            .iter()
+            .position(|(_, n)| *n == Some(help.cursor))
+            .unwrap_or(0);
+        let skip = chosen.saturating_sub(usize::from(list.height).saturating_sub(1));
+        let shown: Vec<Line> = lines
+            .into_iter()
+            .skip(skip)
+            .map(|(line, n)| {
+                if n == Some(help.cursor) {
+                    line.style(t.selected)
+                } else {
+                    line
+                }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(shown), list);
+    }
+
+    /// The title and the keys that work now (k9s pattern), from the key
+    /// tables. It never wraps: the view's keys go first, from the lowest
+    /// priority; `back`, `help` and `quit` always stay.
+    fn render_header(&self, frame: &mut Frame, area: Rect) {
+        let fixed: Vec<&Entry> = GLOBAL
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| e.priority != HELP_ONLY && self.global_available(*i))
+            .map(|(_, e)| e)
+            .collect();
 
         let mut spans = vec![Span::styled(" ngt ", self.theme.title)];
         if let Some(account) = &self.account {
@@ -184,18 +409,26 @@ impl App {
                 spans.push(Span::styled(format!("(was {previous}) "), self.theme.warn));
             }
         }
-        let cells = |b: &Binding| 2 + b.key.chars().count() + 3 + b.label.chars().count();
+        let cells = |e: &&Entry| 2 + e.hint.chars().count() + 3 + e.label.chars().count();
         let room = usize::from(area.width)
             .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
             .saturating_sub(fixed.iter().map(cells).sum::<usize>());
-        let mut own = self.top().keybindings().to_vec();
+        let top = self.top();
+        let mut own: Vec<&Entry> = top
+            .keymap()
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| e.priority != HELP_ONLY && top.available(*i))
+            .map(|(_, e)| e)
+            .collect();
+        own.sort_by_key(|e| e.priority);
         while own.iter().map(cells).sum::<usize>() > room && !own.is_empty() {
             own.pop();
         }
-        for b in own.into_iter().chain(fixed) {
+        for e in own.into_iter().chain(fixed) {
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(format!("<{}>", b.key), self.theme.key));
-            spans.push(Span::raw(format!(" {}", b.label)));
+            spans.push(Span::styled(format!("<{}>", e.hint), self.theme.key));
+            spans.push(Span::raw(format!(" {}", e.label)));
         }
         frame.render_widget(Line::from(spans), area);
     }
@@ -215,28 +448,10 @@ impl App {
     }
 }
 
-fn global_action(key: KeyEvent) -> Action {
-    match key.code {
-        KeyCode::Esc => Action::Back,
-        // Plain `q` only: Ctrl-q and Alt-q stay free for later bindings.
-        KeyCode::Char('q')
-            if !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-        {
-            Action::Quit
-        }
-        // Raw mode turns Ctrl-C into a key instead of SIGINT.
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Action::Quit,
-        // Raw mode turns Ctrl-Z into a key too; job control is ours to do.
-        KeyCode::Char('z') if key.modifiers.contains(KeyModifiers::CONTROL) => Action::Suspend,
-        _ => Action::None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyModifiers;
     use ngt_core::config::IconSet;
 
     fn press(app: &mut App, code: KeyCode) {
@@ -244,6 +459,33 @@ mod tests {
     }
 
     /// An app showing one PR, and the receiving end of its commands.
+    fn fixture_pr() -> ngt_core::cache::PrSummary {
+        use ngt_proto::{Host, PrId, PrRef, PrState};
+        ngt_core::cache::PrSummary {
+            id: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number: 7,
+            },
+            pr_ref: PrRef {
+                host: Host::github_com(),
+                full_name: "o/r".into(),
+                number: 7,
+            },
+            title: "t".into(),
+            author_login: None,
+            author_is_bot: false,
+            state: PrState::Open,
+            is_draft: false,
+            labels: vec![],
+            comments_count: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            fetched_at_ms: 0,
+            details: None,
+        }
+    }
+
     fn app_with_rx() -> (App, mpsc::Receiver<Command>) {
         use ngt_core::cache::{PrSummary, SectionView};
         use ngt_proto::{Host, PrId, PrRef, PrState};
@@ -282,6 +524,86 @@ mod tests {
             prs: vec![pr],
         }));
         (app, rx)
+    }
+
+    /// Every key a test presses on every view: printable characters,
+    /// Ctrl-letters and the special keys.
+    fn candidates() -> Vec<KeyEvent> {
+        let mut keys: Vec<KeyEvent> = (0x20u8..0x7f)
+            .map(|b| KeyEvent::from(KeyCode::Char(b as char)))
+            .collect();
+        keys.extend(('a'..='z').map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)));
+        keys.extend(
+            [
+                KeyCode::Enter,
+                KeyCode::Esc,
+                KeyCode::Tab,
+                KeyCode::BackTab,
+                KeyCode::Up,
+                KeyCode::Down,
+                KeyCode::Left,
+                KeyCode::Right,
+                KeyCode::Home,
+                KeyCode::End,
+                KeyCode::PageUp,
+                KeyCode::PageDown,
+                KeyCode::Backspace,
+                KeyCode::Delete,
+                KeyCode::F(1),
+            ]
+            .map(KeyEvent::from),
+        );
+        keys
+    }
+
+    /// The views in their key-relevant states.
+    type Make = Box<dyn Fn() -> Box<dyn Component>>;
+
+    fn views() -> Vec<(&'static str, Make)> {
+        fn list(sections: Vec<Section>, filtered: bool) -> Make {
+            Box::new(move || {
+                let mut view = PrListView::new(sections.clone());
+                view.update(&Update::Section(ngt_core::cache::SectionView {
+                    key: Section::review_queue().key,
+                    sync: None,
+                    prs: vec![fixture_pr()],
+                }));
+                if filtered {
+                    view.handle_key(KeyEvent::from(KeyCode::Char('/')));
+                    view.handle_key(KeyEvent::from(KeyCode::Char('t')));
+                    view.handle_key(KeyEvent::from(KeyCode::Enter));
+                }
+                Box::new(view)
+            })
+        }
+        vec![
+            ("list, four sections", list(Section::defaults(), false)),
+            (
+                "list, one section",
+                list(vec![Section::review_queue()], false),
+            ),
+            ("list, filtered", list(Section::defaults(), true)),
+            (
+                "pr view",
+                Box::new(|| Box::new(PrDetailView::new(fixture_pr())) as Box<dyn Component>),
+            ),
+        ]
+    }
+
+    /// NEX-44: no key does anything that is not in the view's table, and
+    /// every entry that is available does something. So the help and the
+    /// hints, built from the tables, list exactly the keys that work.
+    #[test]
+    fn keys_work_only_through_the_registry() {
+        for (name, make) in views() {
+            for key in candidates() {
+                let mut view = make();
+                // What the table says before the key changes the view.
+                let listed = keys::find(view.keymap(), &key).filter(|i| view.available(*i));
+                let did = !matches!(view.handle_key(key), Action::None);
+                assert_eq!(did, listed.is_some(), "{name}: {key:?}");
+            }
+        }
     }
 
     fn app() -> App {

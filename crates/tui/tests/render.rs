@@ -852,7 +852,7 @@ fn r_in_the_pr_view_asks_for_a_sync() {
     h.press(KeyCode::Char('r'));
     let got: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
     assert!(got.contains(&Command::Refresh), "{got:?}");
-    assert!(h.screen(80, 24).contains("<r> sync"));
+    assert!(h.screen(120, 24).contains("<r> sync"));
 }
 
 /// NEX-35: holding `j` never scrolls past the content into a blank screen.
@@ -1109,4 +1109,70 @@ fn matches_are_underlined() {
         .map(|(x, y)| buf[(x, y)].symbol().to_owned())
         .collect();
     assert_eq!(underlined, "token");
+}
+
+/// NEX-44: `?` lists this view's keys, then the global ones.
+#[test]
+fn help_80x24() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('?'));
+    assert!(h.app.help_open());
+    insta::assert_snapshot!(h.screen(80, 24));
+}
+
+#[test]
+fn help_200x50() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('?'));
+    insta::assert_snapshot!(h.screen(200, 50));
+}
+
+/// NEX-44: typing filters the help; Enter runs the chosen action and closes
+/// it; typed letters never run other keys (`q` does not quit).
+#[test]
+fn help_filters_and_runs() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Char('?'));
+    type_text(&mut h, "sync");
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("sync"), "{screen}");
+    assert!(!screen.contains("first/last"), "filtered out: {screen}");
+    h.press(KeyCode::Enter);
+    assert!(!h.app.help_open());
+    assert_eq!(commands_of(&mut h), vec![Command::Refresh]);
+
+    h.press(KeyCode::Char('?'));
+    type_text(&mut h, "q");
+    assert!(!h.app.should_quit(), "`q` is text in the help");
+    h.press(KeyCode::Esc);
+    assert!(!h.app.help_open());
+    assert_eq!(
+        numbers_on(&h.screen(200, 20)).len(),
+        7,
+        "Esc closed only the help"
+    );
+}
+
+/// NEX-44: `back`, `help` and `quit` stay in the header at every width
+/// from 60 columns; view keys give way first.
+#[test]
+fn the_header_always_shows_help_and_quit() {
+    for width in [60u16, 72, 80, 100, 140, 200] {
+        let h = Harness::new(IconSet::Unicode).with(normal());
+        let screen = h.screen(width, 6);
+        let header = screen.lines().next().unwrap();
+        assert!(
+            header.contains("<?> help") && header.contains("<q> quit"),
+            "{width}: {header}"
+        );
+        let mut d = opened_with(with_detail(MIN));
+        let screen = d.screen(width, 6);
+        let header = screen.lines().next().unwrap();
+        assert!(
+            header.contains("<esc> back") && header.contains("<?> help"),
+            "{width}: {header}"
+        );
+        let _ = &mut d;
+    }
 }

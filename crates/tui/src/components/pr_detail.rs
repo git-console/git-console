@@ -12,19 +12,29 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
 use super::text::{clean, clean_code};
-use super::{Binding, Component, Ctx};
+use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
+use crate::keys::{Entry, Key};
 
-const BINDINGS: [Binding; 2] = [
-    Binding {
-        key: "j/k",
+const KEYS: &[Entry] = &[
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
         label: "scroll",
+        priority: 1,
     },
-    Binding {
-        key: "r",
+    Entry {
+        keys: &[Key::char('r')],
+        hint: "r",
         label: "sync",
+        priority: 2,
     },
 ];
 
@@ -251,17 +261,25 @@ impl PrDetailView {
 const CODE_LINES: usize = 3;
 
 impl Component for PrDetailView {
-    fn handle_key(&mut self, key: KeyEvent) -> Action {
-        match key.code {
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.scroll = self.scroll.saturating_add(1).min(self.max_scroll.get());
+    fn name(&self) -> &'static str {
+        "Pull request"
+    }
+
+    fn keymap(&self) -> &'static [Entry] {
+        KEYS
+    }
+
+    fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+        match index {
+            0 if matches!(key.code, KeyCode::Char('k') | KeyCode::Up) => {
+                self.scroll = self.scroll.saturating_sub(1);
             }
-            KeyCode::Up | KeyCode::Char('k') => self.scroll = self.scroll.saturating_sub(1),
+            0 => self.scroll = self.scroll.saturating_add(1).min(self.max_scroll.get()),
             // Sync the list and fetch this PR's detail now.
-            KeyCode::Char('r') => return Action::Send(Command::Refresh),
+            1 => return Action::Send(Command::Refresh),
             _ => return Action::None,
         }
-        Action::None
+        Action::Consumed
     }
 
     fn update(&mut self, event: &AppEvent) {
@@ -394,9 +412,5 @@ impl Component for PrDetailView {
                 .scroll((self.scroll.min(max), 0)),
             area,
         );
-    }
-
-    fn keybindings(&self) -> &[Binding] {
-        &BINDINGS
     }
 }
