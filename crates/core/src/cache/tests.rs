@@ -370,7 +370,7 @@ async fn section_freshness_and_failures_are_recorded() {
         retry_after_secs: 60,
     };
     cache
-        .record_section_failure("s".into(), 200, &err)
+        .record_section_failure("s".into(), 200, &err, Some(60_200))
         .await
         .unwrap();
     let sync = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
@@ -379,6 +379,8 @@ async fn section_freshness_and_failures_are_recorded() {
         (Some(100), 200)
     );
     assert_eq!(sync.last_error.as_ref().unwrap().code, "rate_limited");
+    // NEX-15: the wait is stored, so a restart or another process waits too.
+    assert_eq!(sync.next_allowed_at_ms, Some(60_200));
 
     // A failure older than the last success is ignored.
     cache
@@ -386,11 +388,13 @@ async fn section_freshness_and_failures_are_recorded() {
         .await
         .unwrap();
     cache
-        .record_section_failure("s".into(), 250, &err)
+        .record_section_failure("s".into(), 250, &err, Some(60_250))
         .await
         .unwrap();
     let sync = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
     assert_eq!((sync.last_synced_at_ms, sync.last_error), (Some(300), None));
+    // A success clears the wait; the older failure does not bring it back.
+    assert_eq!(sync.next_allowed_at_ms, None);
 
     // An incomplete result says so, with the host's total.
     let mut capped = fetch("s", 400, false, vec![pr(1, 1, "a", 10)]);
@@ -706,7 +710,7 @@ async fn inspect_reads_owner_and_freshness_without_changing_the_file() {
         retry_after_secs: 60,
     };
     cache
-        .record_section_failure("s".into(), 200, &err)
+        .record_section_failure("s".into(), 200, &err, None)
         .await
         .unwrap();
     let path = cache.path().to_owned();
@@ -789,4 +793,41 @@ async fn inspect_never_rebuilds_an_incompatible_cache() {
 #[test]
 fn find_on_a_missing_root_is_empty() {
     assert!(inspect::find(std::path::Path::new("/nonexistent/ngt-cache")).is_empty());
+}
+
+/// NEX-15: only one process wins a sync slot; `r` takes it anyway; an
+/// expired claim is free again. A claim alone is no attempt.
+#[tokio::test]
+async fn sync_slots_have_one_winner() {
+    let dir = Dir::new("claim");
+    let a = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let b = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert!(
+        a.claim_sync("s".into(), 1_000, 55_000, false)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !b.claim_sync("s".into(), 2_000, 56_000, false)
+            .await
+            .unwrap()
+    );
+    assert!(
+        b.claim_sync("s".into(), 3_000, 57_000, true).await.unwrap(),
+        "r forces"
+    );
+    assert!(
+        a.claim_sync("s".into(), 57_000, 111_000, false)
+            .await
+            .unwrap(),
+        "expired"
+    );
+    let state = b.schedule_state("s".into()).await.unwrap();
+    assert_eq!(state.next_due_at_ms, Some(111_000));
+    assert_eq!(state.last_attempt_at_ms, None);
+    assert_eq!(
+        a.section("s".into(), 10).await.unwrap().sync,
+        None,
+        "never attempted"
+    );
 }

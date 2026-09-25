@@ -12,7 +12,9 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-pub use read::{PrDetailsView, PrSummary, PrView, SectionView, SyncError, SyncStatus};
+pub use read::{
+    PrDetailsView, PrSummary, PrView, ScheduleState, SectionView, SyncError, SyncStatus,
+};
 pub use write::{FetchResult, Label, PrDetails, PrRecord, RepoRecord, SectionFetch};
 
 use std::path::{Path, PathBuf};
@@ -106,9 +108,18 @@ impl Cache {
                 let _ = reply.send(f(conn));
             }))
             .map_err(|_| Error::Internal("cache thread stopped".into()))?;
-        answer
+        let dropped = || Error::Internal("cache thread dropped a request".into());
+        // Core's tests run the session on tokio's paused clock, which jumps
+        // to the next timer whenever the runtime is idle, also while this
+        // thread works. A blocking wait holds the clock still, as real time
+        // would. Only core's own test build does this.
+        #[cfg(test)]
+        return tokio::task::spawn_blocking(move || answer.blocking_recv())
             .await
-            .map_err(|_| Error::Internal("cache thread dropped a request".into()))?
+            .map_err(|_| dropped())?
+            .map_err(|_| dropped())?;
+        #[cfg(not(test))]
+        answer.await.map_err(|_| dropped())?
     }
 
     /// Store one successful section fetch. See [`write::record_section_fetch`].
@@ -124,13 +135,40 @@ impl Cache {
         section_key: String,
         started_ms: i64,
         error: &Error,
+        next_allowed_ms: Option<i64>,
     ) -> Result<()> {
         let code = error.code().as_str();
         let message = error.to_string();
         self.call(move |conn| {
-            write::record_section_failure(conn, &section_key, started_ms, code, &message)
+            write::record_section_failure(
+                conn,
+                &section_key,
+                started_ms,
+                code,
+                &message,
+                next_allowed_ms,
+            )
         })
         .await
+    }
+
+    /// The shared sync schedule of a section. Cheap; one row.
+    pub async fn schedule_state(&self, section_key: String) -> Result<ScheduleState> {
+        self.call(move |conn| read::schedule_state(conn, &section_key))
+            .await
+    }
+
+    /// Claim the next automatic sync until `until_ms`. See
+    /// [`write::claim_sync`].
+    pub async fn claim_sync(
+        &self,
+        section_key: String,
+        now_ms: i64,
+        until_ms: i64,
+        force: bool,
+    ) -> Result<bool> {
+        self.call(move |conn| write::claim_sync(conn, &section_key, now_ms, until_ms, force))
+            .await
     }
 
     /// A section's PRs (newest update first) together with its freshness.

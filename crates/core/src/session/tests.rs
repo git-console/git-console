@@ -1,26 +1,60 @@
-//! The session controller against a fake provider.
+//! The session controller against a fake provider (NEX-11, NEX-15).
+//!
+//! Most tests run on tokio's paused clock: sleeps finish at once, in order.
+//! The session's clock follows it (`clock`). The stall watchdog uses real
+//! time, so paused time cannot trip it.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::future::Ready;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use ngt_proto::{AccountId, Host, PrId, PrState};
+use ngt_proto::{AccountId, CiState, Host, PrId, PrState};
+use tokio::sync::{oneshot, watch};
+use tokio::time::Instant;
 
 use super::*;
-use crate::cache::{Owner, PrRecord, RepoRecord};
+use crate::cache::{Owner, PrDetails, PrRecord, RepoRecord};
 use crate::provider::{SearchResult, Viewer};
 
-struct Fake {
-    answers: Mutex<VecDeque<Result<SearchResult>>>,
+const SEC: Duration = Duration::from_secs(1);
+const MIN: Duration = Duration::from_secs(60);
+
+thread_local! {
+    static START: Cell<Option<(Instant, i64)>> = const { Cell::new(None) };
 }
 
-impl Fake {
-    fn new(answers: Vec<Result<SearchResult>>) -> Self {
-        Self {
-            answers: Mutex::new(answers.into()),
-        }
-    }
+/// Wall-clock milliseconds that follow tokio's clock, paused or not.
+fn clock() -> i64 {
+    START.with(|s| {
+        let (at, base) = s.get().expect("fresh_clock() first");
+        base + at.elapsed().as_millis() as i64
+    })
 }
+
+fn fresh_clock() {
+    START.with(|s| s.set(Some((Instant::now(), crate::time::now_ms()))));
+}
+
+fn ms_of(d: Duration) -> i64 {
+    d.as_millis() as i64
+}
+
+#[derive(Default)]
+struct State {
+    answers: Mutex<VecDeque<Result<SearchResult>>>,
+    /// Answered when the queue is empty.
+    fallback: Mutex<Option<Vec<PrRecord>>>,
+    /// `clock()` at every search call.
+    calls: Mutex<Vec<i64>>,
+    /// Holds the next search call until the sender fires.
+    gate: Mutex<Option<oneshot::Receiver<()>>>,
+}
+
+struct Fake(Arc<State>);
 
 impl Provider for Fake {
     async fn viewer(&self) -> Result<Viewer> {
@@ -28,11 +62,16 @@ impl Provider for Fake {
     }
 
     async fn search_prs(&self, _query: &str) -> Result<SearchResult> {
-        self.answers
-            .lock()
-            .unwrap()
-            .pop_front()
-            .unwrap_or_else(|| Err(Error::Internal("no more answers".into())))
+        self.0.calls.lock().unwrap().push(clock());
+        let gate = self.0.gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        let next = self.0.answers.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| match self.0.fallback.lock().unwrap().clone() {
+            Some(prs) => found(prs),
+            None => Err(Error::Internal("no more answers".into())),
+        })
     }
 }
 
@@ -52,15 +91,19 @@ impl Drop for Dir {
     }
 }
 
-fn owner() -> Owner {
+fn owner_of(user: u64, login: &str) -> Owner {
     Owner {
         account: AccountId {
             host: Host::github_com(),
-            user_db_id: 1,
+            user_db_id: user,
         },
-        login: "me".into(),
+        login: login.into(),
         scopes: "repo".into(),
     }
+}
+
+fn owner() -> Owner {
+    owner_of(1, "me")
 }
 
 fn pr(number: u64) -> PrRecord {
@@ -88,30 +131,11 @@ fn pr(number: u64) -> PrRecord {
     }
 }
 
-/// Polling slow enough never to fire in a test that does not want it.
-const SLOW: std::time::Duration = std::time::Duration::from_secs(3_600);
-
-/// A connect factory that succeeds once with `make()`.
-fn once<P>(
-    make: impl FnOnce() -> Connected<P>,
-) -> impl FnMut() -> std::future::Ready<Result<Connected<P>>> {
-    let mut make = Some(make);
-    move || {
-        std::future::ready(match make.take() {
-            Some(f) => Ok(f()),
-            None => Err(Error::Internal("connected twice".into())),
-        })
-    }
-}
-
-fn owner_of(user: u64, login: &str) -> Owner {
-    Owner {
-        account: AccountId {
-            host: Host::github_com(),
-            user_db_id: user,
-        },
-        login: login.into(),
-        scopes: "repo".into(),
+fn pr_id(number: u64) -> PrId {
+    PrId {
+        host: Host::github_com(),
+        repo_db_id: 7,
+        number,
     }
 }
 
@@ -123,434 +147,681 @@ fn found(prs: Vec<PrRecord>) -> Result<SearchResult> {
     })
 }
 
-async fn collect(mut rx: mpsc::Receiver<Update>, until: impl Fn(&[Update]) -> bool) -> Vec<Update> {
-    let mut seen = Vec::new();
-    while let Some(u) = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
-        .await
-        .expect("controller stalled")
-    {
-        seen.push(u);
-        if until(&seen) {
-            break;
-        }
-    }
-    seen
+fn rate_limited(secs: u64) -> Result<SearchResult> {
+    Err(Error::RateLimited {
+        host: "github.com".into(),
+        retry_after_secs: secs,
+    })
 }
 
 fn numbers(view: &SectionView) -> Vec<u64> {
     view.prs.iter().map(|p| p.id.number).collect()
 }
 
-#[tokio::test]
-async fn paints_from_cache_then_syncs() {
-    let dir = Dir::new("paint");
-    let cache = Cache::open(&dir.0, &owner()).unwrap();
-    let section = Section::review_queue();
-    // An earlier session left #1 in the cache.
-    sync_section(&Fake::new(vec![found(vec![pr(1)])]), &cache, &section)
+/// Store a successful fetch that started `ago` before now.
+async fn seed(cache: &Cache, prs: Vec<PrRecord>, ago: Duration) {
+    cache
+        .record_section_fetch(SectionFetch {
+            section_key: Section::review_queue().key,
+            started_ms: clock() - ms_of(ago),
+            complete: true,
+            total: prs.len() as u64,
+            prs,
+        })
         .await
         .unwrap();
-
-    let (tx, rx) = mpsc::channel(16);
-    let (_cmd_tx, cmd_rx) = mpsc::channel(4);
-    let connect = once({
-        let cache = cache.clone();
-        move || Connected {
-            provider: Fake::new(vec![found(vec![pr(1), pr(2)])]),
-            cache,
-            label: "me@github.com".into(),
-        }
-    });
-    tokio::spawn(run(
-        Some((cache.clone(), "me@github.com".into())),
-        connect,
-        section,
-        cmd_rx,
-        tx,
-        SLOW,
-    ));
-
-    let seen = collect(rx, |s| matches!(s.last(), Some(Update::Syncing(false)))).await;
-    // Order: account, cached list (before any network), syncing, fresh list, done.
-    assert!(
-        matches!(&seen[0], Update::Account { label, previous: None } if label == "me@github.com")
-    );
-    let Update::Section(first) = &seen[1] else {
-        panic!("{seen:?}")
-    };
-    assert_eq!(numbers(first), vec![1]);
-    assert!(matches!(seen[2], Update::Syncing(true)));
-    let Update::Section(fresh) = &seen[3] else {
-        panic!("{seen:?}")
-    };
-    assert_eq!(numbers(fresh), vec![2, 1]);
-    assert!(fresh.sync.as_ref().unwrap().last_error.is_none());
-    assert_eq!(
-        seen.len(),
-        5,
-        "no second Account update when the account did not change"
-    );
 }
 
-#[tokio::test]
-async fn a_failed_sync_keeps_the_list_and_reports_the_error() {
-    let dir = Dir::new("fail");
-    let cache = Cache::open(&dir.0, &owner()).unwrap();
-    let section = Section::review_queue();
-    sync_section(&Fake::new(vec![found(vec![pr(1)])]), &cache, &section)
-        .await
-        .unwrap();
+type Make = Box<dyn FnOnce() -> Result<Connected<Fake>> + Send>;
+type Connect = Box<dyn FnMut() -> Ready<Result<Connected<Fake>>> + Send>;
 
-    let (tx, rx) = mpsc::channel(16);
-    let (_cmd_tx, cmd_rx) = mpsc::channel(4);
-    let rate_limited = Err(Error::RateLimited {
-        host: "github.com".into(),
-        retry_after_secs: 30,
-    });
-    let connect = once({
-        let cache = cache.clone();
-        move || Connected {
-            provider: Fake::new(vec![rate_limited]),
-            cache,
-            label: "me@github.com".into(),
-        }
-    });
-    tokio::spawn(run(
-        Some((cache.clone(), "me@github.com".into())),
-        connect,
-        section,
-        cmd_rx,
-        tx,
-        SLOW,
-    ));
-    let seen = collect(rx, |s| matches!(s.last(), Some(Update::Syncing(false)))).await;
-    let Some(Update::Section(after)) = seen.iter().rev().find(|u| matches!(u, Update::Section(_)))
-    else {
-        panic!("{seen:?}")
-    };
-    assert_eq!(numbers(after), vec![1], "old data stays");
-    let sync = after.sync.as_ref().unwrap();
-    assert_eq!(sync.last_error.as_ref().unwrap().code, "rate_limited");
-    assert!(sync.last_synced_at_ms.is_some(), "its age stays visible");
-}
-
-#[tokio::test]
-async fn no_account_blocks_but_keeps_cached_data() {
-    let dir = Dir::new("blocked");
-    let cache = Cache::open(&dir.0, &owner()).unwrap();
-    let section = Section::review_queue();
-    sync_section(&Fake::new(vec![found(vec![pr(1)])]), &cache, &section)
-        .await
-        .unwrap();
-
-    let (tx, rx) = mpsc::channel(16);
-    let (cmd_tx, cmd_rx) = mpsc::channel(4);
-    let connect = || async {
-        Err::<Connected<Fake>, _>(Error::Auth {
-            message: "gh is not logged in to github.com".into(),
-            remediation: "Run `gh auth login`, or set GH_TOKEN.".into(),
+/// A connect factory: each call takes the next result. Also counts calls.
+fn connects(results: Vec<Make>) -> (Connect, Arc<AtomicU32>) {
+    let count = Arc::new(AtomicU32::new(0));
+    let mut queue: VecDeque<Make> = results.into();
+    let seen = count.clone();
+    let f = move || {
+        seen.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(match queue.pop_front() {
+            Some(make) => make(),
+            None => Err(Error::Internal("connected too often".into())),
         })
     };
-    tokio::spawn(run(
-        Some((cache.clone(), "me@github.com".into())),
-        connect,
-        section,
-        cmd_rx,
-        tx,
-        SLOW,
-    ));
-    // Opening a cached PR still works while blocked.
-    cmd_tx
-        .send(Command::Open(PrId {
-            host: Host::github_com(),
-            repo_db_id: 7,
-            number: 1,
-        }))
-        .await
-        .unwrap();
-    let seen = collect(rx, |s| s.iter().any(|u| matches!(u, Update::Pr(_)))).await;
-    assert!(
-        seen.iter()
-            .any(|u| matches!(u, Update::Section(v) if numbers(v) == vec![1]))
-    );
-    assert!(
-        seen.iter()
-            .any(|u| matches!(u, Update::Blocked { code: "auth", .. }))
-    );
-    let Some(Update::Pr(p)) = seen.last() else {
-        panic!("{seen:?}")
-    };
-    assert_eq!(p.body, "body 1");
+    (Box::new(f), count)
 }
 
-#[tokio::test]
-async fn refresh_syncs_again_and_open_loads_the_body() {
-    let dir = Dir::new("refresh");
-    let cache = Cache::open(&dir.0, &owner()).unwrap();
-    let section = Section::review_queue();
-    let (tx, rx) = mpsc::channel(32);
-    let (cmd_tx, cmd_rx) = mpsc::channel(4);
-    let connect = once({
-        let cache = cache.clone();
-        move || Connected {
-            provider: Fake::new(vec![found(vec![pr(1)]), found(vec![pr(1), pr(3)])]),
+fn ok(state: &Arc<State>, cache: &Cache, label: &str) -> Make {
+    let (state, cache, label) = (state.clone(), cache.clone(), label.to_owned());
+    Box::new(move || {
+        Ok(Connected {
+            provider: Fake(state),
             cache,
-            label: "me@github.com".into(),
+            label,
+        })
+    })
+}
+
+fn err(e: Error) -> Make {
+    Box::new(move || Err(e))
+}
+
+/// A running session and what it sent.
+struct Run {
+    updates: mpsc::Receiver<Update>,
+    commands: mpsc::Sender<Command>,
+    seen: Vec<Update>,
+    dog: watch::Receiver<bool>,
+}
+
+impl Run {
+    fn start(preload: Option<(Cache, String)>, connect: Connect) -> Self {
+        let (tx, updates) = mpsc::channel(4096);
+        let (commands, cmd_rx) = mpsc::channel(64);
+        tokio::spawn(run(
+            preload,
+            connect,
+            Section::review_queue(),
+            cmd_rx,
+            tx,
+            clock,
+        ));
+        // Real time, so paused tokio time cannot fire it.
+        let (bark, dog) = watch::channel(false);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(30));
+            let _ = bark.send(true);
+        });
+        Self {
+            updates,
+            commands,
+            seen: Vec::new(),
+            dog,
         }
-    });
-    tokio::spawn(run(None, connect, section, cmd_rx, tx, SLOW));
-    cmd_tx.send(Command::Refresh).await.unwrap();
-    cmd_tx
-        .send(Command::Open(PrId {
-            host: Host::github_com(),
-            repo_db_id: 7,
-            number: 3,
-        }))
-        .await
-        .unwrap();
-    let seen = collect(rx, |s| s.iter().any(|u| matches!(u, Update::Pr(_)))).await;
-    assert!(
-        matches!(&seen[0], Update::Account { .. }),
-        "first start names the account"
-    );
-    let sections: Vec<Vec<u64>> = seen
-        .iter()
-        .filter_map(|u| match u {
-            Update::Section(v) => Some(numbers(v)),
+    }
+
+    async fn send(&self, c: Command) {
+        self.commands.send(c).await.unwrap();
+    }
+
+    /// Updates until one matches; returns it.
+    async fn until(&mut self, want: impl Fn(&Update) -> bool) -> Update {
+        loop {
+            let got = tokio::select! {
+                u = self.updates.recv() => u,
+                _ = self.dog.wait_for(|stalled| *stalled) => None,
+            };
+            let Some(u) = got else {
+                panic!("session stalled or ended; seen: {:#?}", self.seen);
+            };
+            self.seen.push(u.clone());
+            if want(&u) {
+                return u;
+            }
+        }
+    }
+
+    async fn sync_done(&mut self) -> Update {
+        self.until(|u| matches!(u, Update::Syncing(false))).await
+    }
+
+    /// Everything sent so far, without waiting.
+    fn drain(&mut self) {
+        while let Ok(u) = self.updates.try_recv() {
+            self.seen.push(u);
+        }
+    }
+}
+
+fn last_section(seen: &[Update]) -> &SectionView {
+    seen.iter()
+        .rev()
+        .find_map(|u| match u {
+            Update::Section(v) => Some(v),
             _ => None,
         })
-        .collect();
-    // The empty cache first (nothing synced yet), then each sync.
-    assert_eq!(sections, vec![vec![], vec![1], vec![3, 1]]);
-    let Some(Update::Pr(p)) = seen.last() else {
-        panic!("{seen:?}")
-    };
-    assert_eq!(p.summary.id.number, 3);
+        .expect("no section update")
 }
 
-/// Review finding 1: a switch to another account shows that account's own
-/// cache before any sync; no row of the old account stays under the new name.
-#[tokio::test]
-async fn a_new_account_shows_its_own_cache_before_syncing() {
-    let dir = Dir::new("switch");
-    let section = Section::review_queue();
-    let a = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
-    sync_section(&Fake::new(vec![found(vec![pr(1)])]), &a, &section)
-        .await
-        .unwrap();
-    let b = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
-    sync_section(&Fake::new(vec![found(vec![pr(2)])]), &b, &section)
-        .await
-        .unwrap();
-
-    let (tx, rx) = mpsc::channel(32);
-    let (_cmd_tx, cmd_rx) = mpsc::channel(4);
-    let connect = once({
-        let b = b.clone();
-        move || Connected {
-            provider: Fake::new(vec![found(vec![pr(2), pr(3)])]),
-            cache: b,
-            label: "bob@github.com".into(),
-        }
-    });
-    tokio::spawn(run(
-        Some((a, "alice@github.com".into())),
-        connect,
-        section,
-        cmd_rx,
-        tx,
-        SLOW,
-    ));
-    let seen = collect(rx, |s| matches!(s.last(), Some(Update::Syncing(false)))).await;
-    let kinds: Vec<String> = seen
-        .iter()
+fn kinds(seen: &[Update]) -> Vec<String> {
+    seen.iter()
         .map(|u| match u {
             Update::Account { label, previous } => format!("account {label} was {previous:?}"),
             Update::Section(v) => format!("section {:?}", numbers(v)),
             Update::Syncing(on) => format!("syncing {on}"),
             other => format!("{other:?}"),
         })
-        .collect();
-    assert_eq!(
-        kinds,
-        vec![
-            "account alice@github.com was None",
-            "section [1]",
-            "account bob@github.com was Some(\"alice@github.com\")",
-            "section [2]",
-            "syncing true",
-            "section [3, 2]",
-            "syncing false",
-        ]
-    );
+        .collect()
 }
 
-/// Review finding 3: after a failed connect, r tries again.
-#[tokio::test]
-async fn r_retries_a_failed_connect() {
-    let dir = Dir::new("retry");
-    let cache = Cache::open(&dir.0, &owner()).unwrap();
-    let (tx, rx) = mpsc::channel(32);
-    let (cmd_tx, cmd_rx) = mpsc::channel(4);
-    let mut attempts = 0;
-    let connect = {
-        let cache = cache.clone();
-        move || {
-            attempts += 1;
-            let result = if attempts == 1 {
-                Err(Error::Network {
-                    host: "github.com".into(),
-                    message: "timed out".into(),
-                })
-            } else {
-                Ok(Connected {
-                    provider: Fake::new(vec![found(vec![pr(5)])]),
-                    cache: cache.clone(),
-                    label: "me@github.com".into(),
-                })
-            };
-            std::future::ready(result)
-        }
-    };
-    tokio::spawn(run(
-        None,
-        connect,
-        Section::review_queue(),
-        cmd_rx,
-        tx,
-        SLOW,
-    ));
-    cmd_tx.send(Command::Refresh).await.unwrap();
-    let seen = collect(rx, |s| matches!(s.last(), Some(Update::Syncing(false)))).await;
-    assert!(
-        matches!(
-            &seen[0],
-            Update::Blocked {
-                code: "network",
-                ..
-            }
-        ),
-        "{seen:?}"
-    );
-    assert!(
-        seen.iter()
-            .any(|u| matches!(u, Update::Section(v) if numbers(v) == vec![5]))
-    );
+async fn local<F: Future>(f: F) -> F::Output {
+    f.await
 }
 
-/// The session syncs on its own every poll interval.
-#[tokio::test]
-async fn the_session_polls() {
-    let dir = Dir::new("poll");
-    let cache = Cache::open(&dir.0, &owner()).unwrap();
-    let (tx, rx) = mpsc::channel(32);
-    let (_cmd_tx, cmd_rx) = mpsc::channel(4);
-    let connect = once({
-        let cache = cache.clone();
-        move || Connected {
-            provider: Fake::new(vec![found(vec![pr(1)]), found(vec![pr(1), pr(2)])]),
-            cache,
-            label: "me@github.com".into(),
-        }
-    });
-    tokio::spawn(run(
-        None,
-        connect,
-        Section::review_queue(),
-        cmd_rx,
-        tx,
-        std::time::Duration::from_millis(50),
-    ));
-    let seen = collect(rx, |s| {
-        s.iter()
-            .filter(|u| matches!(u, Update::Syncing(false)))
-            .count()
-            == 2
+#[tokio::test(start_paused = true)]
+async fn paints_from_cache_then_syncs() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("paint");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        state
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(found(vec![pr(1), pr(2)]));
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.sync_done().await;
+        // Cached list before any network; one Account only (same account).
+        assert_eq!(
+            kinds(&run.seen),
+            [
+                "account me@github.com was None",
+                "section [1]",
+                "syncing true",
+                "section [2, 1]",
+                "syncing false"
+            ]
+        );
     })
     .await;
+}
+
+/// ADR 0015: a quick restart (or another process's recent sync) does not
+/// sync again at start; the schedule continues from the last attempt.
+#[tokio::test(start_paused = true)]
+async fn fresh_data_waits_for_the_schedule() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("fresh");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 20 * SEC).await;
+        let seeded_at = clock() - ms_of(20 * SEC);
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        tokio::time::sleep(30 * SEC).await;
+        assert!(
+            state.calls.lock().unwrap().is_empty(),
+            "synced fresh data again"
+        );
+        run.sync_done().await;
+        let gap = state.calls.lock().unwrap()[0] - seeded_at;
+        assert!(
+            (54_000..=66_000).contains(&gap),
+            "first sync {gap} ms after the last"
+        );
+    })
+    .await;
+}
+
+/// A failed sync keeps the data, records the error and the host's wait, and
+/// the next try honours that wait instead of the 60 s interval.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limit_keeps_the_list_and_delays_the_next_try() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("ratelimit");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        state
+            .answers
+            .lock()
+            .unwrap()
+            .extend([rate_limited(120), found(vec![pr(1), pr(3)])]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+
+        run.sync_done().await;
+        let failed = last_section(&run.seen).clone();
+        assert_eq!(numbers(&failed), vec![1], "old data stays");
+        let sync = failed.sync.unwrap();
+        assert_eq!(sync.last_error.unwrap().code, "rate_limited");
+        assert!(sync.last_synced_at_ms.is_some(), "its age stays visible");
+        let first = state.calls.lock().unwrap()[0];
+        let allowed = sync.next_allowed_at_ms.expect("the wait is stored");
+        assert!((first + 119_000..=first + 121_000).contains(&allowed));
+
+        run.sync_done().await;
+        let gap = state.calls.lock().unwrap()[1] - first;
+        assert!(
+            gap >= 120_000,
+            "retried after {gap} ms, before the host allowed"
+        );
+        let done = last_section(&run.seen).sync.clone().unwrap();
+        assert_eq!((done.last_error, done.next_allowed_at_ms), (None, None));
+    })
+    .await;
+}
+
+/// The stored wait also binds the next start (or another process).
+#[tokio::test(start_paused = true)]
+async fn a_restart_honours_a_stored_wait() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("restart");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let first = Arc::new(State::default());
+        first.answers.lock().unwrap().push_back(rate_limited(300));
+        let (connect, _) = connects(vec![ok(&first, &cache, "me@github.com")]);
+        let mut a = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        a.sync_done().await;
+        let failed_at = first.calls.lock().unwrap()[0];
+        drop(a); // the first session ends
+
+        let second = Arc::new(State::default());
+        *second.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, _) = connects(vec![ok(&second, &cache, "me@github.com")]);
+        let mut b = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        b.sync_done().await;
+        let gap = second.calls.lock().unwrap()[0] - failed_at;
+        assert!(
+            gap >= 300_000,
+            "the restart synced {gap} ms after a 300 s rate limit"
+        );
+    })
+    .await;
+}
+
+/// No token: cached data stays and opens; nothing retries on its own; `r`
+/// connects again (for example after `gh auth login`).
+#[tokio::test(start_paused = true)]
+async fn no_token_blocks_until_r() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("blocked");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2)]);
+        let (connect, count) = connects(vec![
+            err(Error::Auth {
+                message: "gh is not logged in to github.com".into(),
+                remediation: "Run `gh auth login`, or set GH_TOKEN.".into(),
+            }),
+            ok(&state, &cache, "me@github.com"),
+        ]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.until(|u| matches!(u, Update::Blocked { code: "auth", .. }))
+            .await;
+
+        run.send(Command::Open(pr_id(1))).await;
+        let Update::Pr(p) = run.until(|u| matches!(u, Update::Pr(_))).await else {
+            unreachable!()
+        };
+        assert_eq!(p.body, "body 1");
+
+        tokio::time::sleep(30 * MIN).await;
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            1,
+            "retried a missing token on its own"
+        );
+
+        run.send(Command::Refresh).await;
+        run.sync_done().await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        assert_eq!(numbers(last_section(&run.seen)), vec![2, 1]);
+    })
+    .await;
+}
+
+/// A network failure while connecting is retried on backoff, without `r`.
+#[tokio::test(start_paused = true)]
+async fn a_network_failure_at_connect_retries_by_itself() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("netconnect");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(5)]);
+        let (connect, count) = connects(vec![
+            err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }),
+            ok(&state, &cache, "me@github.com"),
+        ]);
+        let mut run = Run::start(None, connect);
+        run.until(|u| {
+            matches!(
+                u,
+                Update::Blocked {
+                    code: "network",
+                    ..
+                }
+            )
+        })
+        .await;
+        run.sync_done().await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        assert_eq!(numbers(last_section(&run.seen)), vec![5]);
+    })
+    .await;
+}
+
+/// Presses of `r` during a sync add one sync, not one each; `r` runs at
+/// most once per 5 s.
+#[tokio::test(start_paused = true)]
+async fn refreshes_collapse_and_are_rate_limited() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("collapse");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (gate, held) = oneshot::channel();
+        *state.gate.lock().unwrap() = Some(held);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+
+        run.until(|u| matches!(u, Update::Syncing(true))).await;
+        for _ in 0..3 {
+            run.send(Command::Refresh).await;
+        }
+        gate.send(()).unwrap();
+        run.sync_done().await;
+        run.sync_done().await; // the one queued refresh
+        tokio::time::sleep(10 * SEC).await;
+        run.drain();
+        assert_eq!(
+            state.calls.lock().unwrap().len(),
+            2,
+            "three presses, one extra sync"
+        );
+
+        // Two presses in a row: the second waits for the 5 s gap.
+        run.send(Command::Refresh).await;
+        run.sync_done().await;
+        run.send(Command::Refresh).await;
+        run.sync_done().await;
+        let calls = state.calls.lock().unwrap();
+        let gap = calls[3] - calls[2];
+        assert!(gap >= 5_000, "manual syncs {gap} ms apart");
+    })
+    .await;
+}
+
+/// Opening a PR never waits for a running sync.
+#[tokio::test(start_paused = true)]
+async fn open_is_served_while_a_sync_runs() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("open-during");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (gate, held) = oneshot::channel();
+        *state.gate.lock().unwrap() = Some(held);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+
+        run.until(|u| matches!(u, Update::Syncing(true))).await;
+        run.send(Command::Open(pr_id(1))).await;
+        let u = run
+            .until(|u| matches!(u, Update::Pr(_) | Update::Syncing(false)))
+            .await;
+        assert!(matches!(u, Update::Pr(_)), "the open waited for the sync");
+        gate.send(()).unwrap();
+        run.sync_done().await;
+    })
+    .await;
+}
+
+/// Review finding 1 (PR #9): a switch to another account shows that
+/// account's own cache before any sync.
+#[tokio::test(start_paused = true)]
+async fn a_new_account_shows_its_own_cache_before_syncing() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("switch");
+        let a = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+        seed(&a, vec![pr(1)], 10 * MIN).await;
+        let b = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+        seed(&b, vec![pr(2)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        state
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(found(vec![pr(2), pr(3)]));
+        let (connect, _) = connects(vec![ok(&state, &b, "bob@github.com")]);
+        let mut run = Run::start(Some((a, "alice@github.com".into())), connect);
+        run.sync_done().await;
+        assert_eq!(
+            kinds(&run.seen),
+            [
+                "account alice@github.com was None",
+                "section [1]",
+                "account bob@github.com was Some(\"alice@github.com\")",
+                "section [2]",
+                "syncing true",
+                "section [3, 2]",
+                "syncing false",
+            ]
+        );
+    })
+    .await;
+}
+
+/// ADR 0015 intervals, with no key pressed after the start: 60 s ± 10 %
+/// while the user counts as here (the first 5 minutes), then 10 min while
+/// away, none after 30 min idle, and at once when focus returns.
+///
+/// The test waits on the session's own updates, not on its own timers:
+/// paused time jumps to the next timer whenever the runtime is idle, also
+/// while the session waits for the cache thread.
+#[tokio::test(start_paused = true)]
+async fn the_interval_follows_presence() {
+    fresh_clock();
+    let dir = Dir::new("presence");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let started = clock();
+    let mut run = Run::start(None, connect);
+    // Here for 5 minutes, then the first sync while away (13 min or later).
+    while clock() - started < ms_of(12 * MIN) {
+        run.sync_done().await;
+    }
+    let calls: Vec<i64> = state.calls.lock().unwrap().clone();
+    let at = |c: i64| c - started;
+    for w in calls.windows(2) {
+        let gap = w[1] - w[0];
+        if at(w[1]) <= ms_of(5 * MIN) {
+            assert!((54_000..=66_000).contains(&gap), "here: gap {gap} ms");
+        } else {
+            assert!((540_000..=660_000).contains(&gap), "away: gap {gap} ms");
+        }
+    }
+    assert!(calls.iter().filter(|c| at(**c) <= ms_of(5 * MIN)).count() >= 5);
     assert!(
-        seen.iter()
-            .any(|u| matches!(u, Update::Section(v) if numbers(v) == vec![2, 1]))
+        calls.iter().any(|c| at(*c) > ms_of(5 * MIN)),
+        "no sync while away"
+    );
+
+    // Gone: nothing after 30 minutes idle.
+    tokio::time::sleep(2 * 60 * MIN).await;
+    run.drain();
+    let last = *state.calls.lock().unwrap().last().unwrap();
+    assert!(
+        at(last) < ms_of(31 * MIN),
+        "polled while gone, at {} ms",
+        at(last)
+    );
+
+    // Back: focus returns and the old data syncs at once.
+    let back_at = clock();
+    run.send(Command::Focus(true)).await;
+    run.sync_done().await;
+    let synced = *state.calls.lock().unwrap().last().unwrap();
+    assert!(
+        synced - back_at < 1_000,
+        "synced {} ms after coming back",
+        synced - back_at
     );
 }
 
-/// Presses of r queued during a sync run one more sync, not one each.
-#[tokio::test]
-async fn queued_refreshes_collapse_into_one_sync() {
-    let dir = Dir::new("collapse");
+/// Focus lost: 10 minutes between syncs even while keys were pressed
+/// recently.
+#[tokio::test(start_paused = true)]
+async fn losing_focus_slows_polling() {
+    fresh_clock();
+    let dir = Dir::new("unfocused");
     let cache = Cache::open(&dir.0, &owner()).unwrap();
-    let (tx, rx) = mpsc::channel(64);
-    let (cmd_tx, cmd_rx) = mpsc::channel(8);
-    for _ in 0..3 {
-        cmd_tx.send(Command::Refresh).await.unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(None, connect);
+    run.sync_done().await;
+    run.send(Command::Focus(false)).await;
+    run.sync_done().await;
+    let calls = state.calls.lock().unwrap().clone();
+    let gap = calls[1] - calls[0];
+    assert!((540_000..=660_000).contains(&gap), "gap {gap} ms");
+}
+
+/// ADR 0015: two processes on one account share the schedule through the
+/// cache: one sync per interval between them, not one each.
+#[tokio::test(start_paused = true)]
+async fn two_sessions_share_one_schedule() {
+    fresh_clock();
+    let dir = Dir::new("two");
+    // Two handles are two connections, as two processes would have.
+    let cache_a = Cache::open(&dir.0, &owner()).unwrap();
+    let cache_b = Cache::open(&dir.0, &owner()).unwrap();
+    let (a, b) = (Arc::new(State::default()), Arc::new(State::default()));
+    *a.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    *b.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect_a, _) = connects(vec![ok(&a, &cache_a, "me@github.com")]);
+    let (connect_b, _) = connects(vec![ok(&b, &cache_b, "me@github.com")]);
+    let started = clock();
+    let mut run_a = Run::start(None, connect_a);
+    let mut run_b = Run::start(None, connect_b);
+    // Four and a half minutes, while both users count as here. Read both
+    // sessions' updates: only their own timers move the paused clock.
+    while clock() - started < 270_000 {
+        let u = tokio::select! {
+            u = run_a.updates.recv() => u.map(|u| run_a.seen.push(u)),
+            u = run_b.updates.recv() => u.map(|u| run_b.seen.push(u)),
+        };
+        assert!(u.is_some(), "a session ended");
     }
-    let connect = once({
-        let cache = cache.clone();
-        move || Connected {
-            provider: Fake::new(vec![
-                found(vec![pr(1)]),
-                found(vec![pr(1)]),
-                found(vec![pr(1)]),
-                found(vec![pr(1)]),
-            ]),
-            cache,
-            label: "me@github.com".into(),
-        }
-    });
-    tokio::spawn(run(
-        None,
-        connect,
-        Section::review_queue(),
-        cmd_rx,
-        tx,
-        SLOW,
-    ));
-    // Count the syncs that end within a short wait after the queue drains.
-    let mut rx = rx;
-    let mut syncs = 0;
-    while let Ok(Some(u)) =
-        tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await
-    {
-        if matches!(u, Update::Syncing(false)) {
-            syncs += 1;
-        }
+    let calls = |s: &Arc<State>| s.calls.lock().unwrap().clone();
+    let all: Vec<i64> = [calls(&a), calls(&b)]
+        .concat()
+        .into_iter()
+        .filter(|c| c - started <= 270_000)
+        .collect();
+    // Shared: at most one per 54 s, so 6. Each on its own: 10 or more.
+    assert!((4..=6).contains(&all.len()), "{} syncs", all.len());
+    assert!(!calls(&a).is_empty() || !calls(&b).is_empty());
+    // Both show the data, whoever fetched it.
+    for run in [&run_a, &run_b] {
+        assert!(
+            run.seen
+                .iter()
+                .any(|u| matches!(u, Update::Section(v) if numbers(v) == vec![1])),
+            "{:?} / a calls {:?} b calls {:?}",
+            kinds(&run.seen),
+            calls(&a),
+            calls(&b)
+        );
     }
-    drop(cmd_tx);
-    // One sync at start, one for all three queued presses.
-    assert_eq!(syncs, 2);
+}
+
+/// ADR 0015: when another process synced while this one waited, this one
+/// shows that data and does not fetch again.
+#[tokio::test(start_paused = true)]
+async fn a_follower_shows_another_processs_sync() {
+    fresh_clock();
+    let dir = Dir::new("follower");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+
+    // 30 s later, the user presses `r` in another process, which finds PR 7.
+    tokio::time::sleep(30 * SEC).await;
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    let now = clock();
+    assert!(
+        other
+            .claim_sync(Section::review_queue().key, now, now + 54_000, true)
+            .await
+            .unwrap()
+    );
+    seed(&other, vec![pr(7), pr(1)], Duration::ZERO).await;
+
+    let u = run
+        .until(|u| {
+            matches!(u, Update::Syncing(true))
+                || matches!(u, Update::Section(v) if numbers(v) == vec![7, 1])
+        })
+        .await;
+    assert!(
+        matches!(u, Update::Section(_)),
+        "fetched again instead of showing the other process's data"
+    );
+    assert_eq!(state.calls.lock().unwrap().len(), 1);
+}
+
+/// A finished CI run does not change a PR's `updated_at`. The next sync
+/// must still show the new CI state.
+#[tokio::test(start_paused = true)]
+async fn ci_state_refreshes_when_updated_at_does_not_change() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("ci");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let with_ci = |ci| {
+            let mut p = pr(1);
+            p.details = Some(PrDetails {
+                review_decision: None,
+                ci_state: Some(ci),
+                head_sha: Some("abc".into()),
+            });
+            p
+        };
+        let state = Arc::new(State::default());
+        state.answers.lock().unwrap().extend([
+            found(vec![with_ci(CiState::Pending)]),
+            found(vec![with_ci(CiState::Success)]),
+        ]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        run.sync_done().await;
+        let ci = |v: &SectionView| v.prs[0].details.as_ref().unwrap().ci_state;
+        assert_eq!(ci(last_section(&run.seen)), Some(CiState::Pending));
+        run.sync_done().await; // the next scheduled sync
+        assert_eq!(ci(last_section(&run.seen)), Some(CiState::Success));
+    })
+    .await;
 }
 
 /// Opening a PR that is not in this account's cache says so.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn opening_an_unknown_pr_says_it_is_missing() {
-    let dir = Dir::new("missing");
-    let cache = Cache::open(&dir.0, &owner()).unwrap();
-    let (tx, rx) = mpsc::channel(32);
-    let (cmd_tx, cmd_rx) = mpsc::channel(4);
-    let connect = once({
-        let cache = cache.clone();
-        move || Connected {
-            provider: Fake::new(vec![found(vec![])]),
-            cache,
-            label: "me@github.com".into(),
-        }
-    });
-    tokio::spawn(run(
-        None,
-        connect,
-        Section::review_queue(),
-        cmd_rx,
-        tx,
-        SLOW,
-    ));
-    cmd_tx
-        .send(Command::Open(PrId {
-            host: Host::github_com(),
-            repo_db_id: 9,
-            number: 9,
-        }))
-        .await
-        .unwrap();
-    let seen = collect(rx, |s| s.iter().any(|u| matches!(u, Update::PrMissing(_)))).await;
-    assert!(matches!(seen.last(), Some(Update::PrMissing(id)) if id.number == 9));
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("missing");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        run.send(Command::Open(pr_id(9))).await;
+        let u = run.until(|u| matches!(u, Update::PrMissing(_))).await;
+        assert!(matches!(u, Update::PrMissing(id) if id.number == 9));
+    })
+    .await;
 }

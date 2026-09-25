@@ -29,5 +29,12 @@ tool copies the matching section into the GitHub release notes.
 - A section larger than the list shows "1000 of 2000", not "1000".
 - Speed gates in CI: cold start, keystroke to repaint (instruction caps and
   wall time), sync markers, and a terminal smoke test, also inside tmux.
-- The review queue syncs every 60 s while the TUI runs. `r` also retries a
-  failed connect. Presses of `r` during a sync add only one more sync.
+- The review queue syncs every 60 s while you are here, every 10 min while
+  the terminal is unfocused or idle, and not at all after 30 min idle; it
+  syncs at once when you come back. `r` syncs now (at most every 5 s) and
+  retries a failed connect.
+- After a failure the list waits as GitHub says, or backs off up to 15 min,
+  and shows when the next try is. The wait survives a restart.
+- Several ngt processes on one account share one schedule: one sync per
+  interval between them.
+- Opening a PR no longer waits for a running sync.

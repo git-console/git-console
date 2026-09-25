@@ -1,23 +1,40 @@
-//! One session: what the front-end shows and when (NEX-11).
+//! One session: what the front-end shows and when (NEX-11, NEX-15).
 //!
 //! The controller runs in a worker, never on the render path. It paints from
-//! the cache first, then connects, then syncs. Every result reaches the
-//! front-end as an [`Update`]; every sync success or failure is recorded in
-//! the cache first, so the front-end reads freshness from one place.
+//! the cache first, then connects, then syncs on the schedule of ADR 0015.
+//! Every result reaches the front-end as an [`Update`]; every sync success or
+//! failure is recorded in the cache first, so the front-end reads freshness
+//! from one place.
+//!
+//! Connecting and syncing run while the loop keeps serving commands, so
+//! opening a PR never waits for the network.
+//!
+//! The schedule is shared through the cache: every process on the account
+//! claims a sync slot before it syncs, and only one wins it. The backoff time
+//! is stored there too, so a restart waits as well.
 
 use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
-use crate::cache::{Cache, PrView, SectionFetch, SectionView};
+use crate::cache::{Cache, PrView, ScheduleState, SectionFetch, SectionView};
 use crate::provider::Provider;
-use crate::time::now_ms;
-use crate::{Error, Result};
+use crate::{Error, ErrorCode, Result};
+
+pub mod schedule;
+
+use schedule::Presence;
 
 /// How many PRs a list shows at most. GitHub returns at most 1,000 per query.
 pub const LIST_LIMIT: usize = 1_000;
+
+/// The session's clock: UTC Unix milliseconds. Production passes
+/// `time::now_ms`; tests pass a clock that follows tokio's paused time.
+pub type Clock = fn() -> i64;
 
 /// A saved section: a host query with a title.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,10 +53,6 @@ impl Section {
         }
     }
 }
-
-/// How often the session syncs while it runs (ADR 0007: 60 s while focused).
-/// Focus-based slowdown and the multi-process lease come with NEX-15.
-pub const POLL_INTERVAL: Duration = Duration::from_secs(60);
 
 /// What the front-end should show next.
 #[derive(Debug, Clone)]
@@ -61,7 +74,7 @@ pub enum Update {
     PrMissing(PrId),
     /// The session cannot reach the account: no token, the host refused it,
     /// or the network is down. Cached data, if any, stays on screen with its
-    /// age. `r` tries again.
+    /// age.
     Blocked {
         code: &'static str,
         message: String,
@@ -86,6 +99,11 @@ pub enum Command {
     Refresh,
     /// Load one PR with its body.
     Open(PrId),
+    /// The terminal gained (`true`) or lost focus.
+    Focus(bool),
+    /// The user pressed a key. The front-end sends this at most every few
+    /// seconds; it only keeps the idle timer honest.
+    Active,
 }
 
 /// A provider with its account's cache, ready to sync.
@@ -96,131 +114,291 @@ pub struct Connected<P> {
     pub label: String,
 }
 
-/// Fetch one section and record the result, success or failure.
+/// A failed sync and what it means for the schedule.
+#[derive(Debug)]
+pub struct Failure {
+    pub error: Error,
+    /// How long to wait before the next try. `None`: waiting does not help
+    /// (the token is missing or refused); only `r` tries again.
+    pub retry_in: Option<Duration>,
+}
+
+fn ms(d: Duration) -> i64 {
+    i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Fetch one section and record the result, success or failure. On failure
+/// the cache also gets the earliest time of the next try, so a restart or
+/// another process waits too. `failures` counts the failures just before
+/// this attempt.
 pub async fn sync_section<P: Provider>(
     provider: &P,
     cache: &Cache,
     section: &Section,
-) -> Result<()> {
-    let started_ms = now_ms();
+    clock: Clock,
+    failures: u32,
+) -> std::result::Result<(), Failure> {
+    let started_ms = clock();
+    let fail = |error: Error| {
+        let retry_in = schedule::backoff(&error, failures + 1, schedule::random_unit());
+        Failure { error, retry_in }
+    };
     match provider.search_prs(&section.key).await {
-        Ok(found) => {
-            cache
-                .record_section_fetch(SectionFetch {
-                    section_key: section.key.clone(),
-                    started_ms,
-                    complete: found.complete,
-                    total: found.total,
-                    prs: found.prs,
-                })
-                .await?;
-            Ok(())
-        }
+        Ok(found) => cache
+            .record_section_fetch(SectionFetch {
+                section_key: section.key.clone(),
+                started_ms,
+                complete: found.complete,
+                total: found.total,
+                prs: found.prs,
+            })
+            .await
+            .map(|_| ())
+            .map_err(fail),
         Err(err) => {
             tracing::warn!(
                 code = err.code().as_str(),
                 "sync of `{}` failed: {err}",
                 section.title
             );
+            let failure = fail(err);
+            let next_allowed_ms = failure.retry_in.map(|d| clock() + ms(d));
             cache
-                .record_section_failure(section.key.clone(), started_ms, &err)
-                .await?;
-            Err(err)
+                .record_section_failure(
+                    section.key.clone(),
+                    started_ms,
+                    &failure.error,
+                    next_allowed_ms,
+                )
+                .await
+                .map_err(fail)?;
+            Err(failure)
         }
     }
 }
 
-struct Session<'a, P, C> {
-    section: &'a Section,
-    updates: mpsc::Sender<Update>,
-    connect: C,
-    connected: Option<Connected<P>>,
-    /// The cache on screen: the preload until connected, then the account's.
-    shown: Option<(Cache, String)>,
+/// Work that runs while the loop serves commands.
+type Pending<'a, P> = Pin<Box<dyn Future<Output = Done<P>> + Send + 'a>>;
+
+enum Done<P> {
+    Connected(Result<Connected<P>>),
+    Synced(std::result::Result<(), Failure>),
 }
 
-impl<P, C, F> Session<'_, P, C>
-where
-    P: Provider,
-    C: FnMut() -> F,
-    F: Future<Output = Result<Connected<P>>>,
-{
+struct Session<P> {
+    section: Section,
+    updates: mpsc::Sender<Update>,
+    clock: Clock,
+    provider: Option<Arc<P>>,
+    /// The cache on screen: the preload until connected, then the account's.
+    shown: Option<(Cache, String)>,
+    /// Consecutive failures (connect or sync).
+    failures: u32,
+    /// No automatic tries: the token is missing or was refused.
+    blocked: bool,
+    /// No try before this time (this process's backoff).
+    backoff_until_ms: Option<i64>,
+    /// Start of this process's last sync.
+    last_attempt_ms: Option<i64>,
+    /// Start of the last sync `r` asked for.
+    last_manual_ms: Option<i64>,
+    /// `r` was pressed and not yet answered.
+    refresh_wanted: bool,
+    /// Drawn once per attempt, so the interval does not wander.
+    jitter_unit: f64,
+    focused: Option<bool>,
+    last_active_ms: i64,
+}
+
+impl<P: Provider + Send + Sync> Session<P> {
     async fn send(&self, u: Update) -> bool {
         self.updates.send(u).await.is_ok()
     }
 
-    async fn show_section(&self, cache: &Cache) -> bool {
+    async fn show_section(&self) -> bool {
+        let Some((cache, _)) = &self.shown else {
+            return true;
+        };
         match cache.section(self.section.key.clone(), LIST_LIMIT).await {
             Ok(view) => self.send(Update::Section(view)).await,
             Err(e) => self.send(Update::blocked(&e)).await,
         }
     }
 
-    /// Connect; on success show the account and its cached list at once, then
-    /// sync. On failure report it; `r` calls this again.
-    async fn connect_and_sync(&mut self) -> bool {
-        match (self.connect)().await {
-            Err(err) => self.send(Update::blocked(&err)).await,
-            Ok(c) => {
-                let previous = self.shown.as_ref().map(|(_, l)| l.clone());
-                let same = self
-                    .shown
-                    .as_ref()
-                    .is_some_and(|(cache, _)| cache.path() == c.cache.path());
-                if !same {
-                    // Another account than last time (or the first start):
-                    // name it, then show its own cache before any sync, so no
-                    // row of the old account stays under the new name.
-                    let label = c.label.clone();
-                    if !self
-                        .send(Update::Account {
-                            label: label.clone(),
-                            previous: previous.filter(|p| *p != label),
-                        })
-                        .await
-                        || !self.show_section(&c.cache).await
-                    {
-                        return false;
-                    }
-                }
-                self.shown = Some((c.cache.clone(), c.label.clone()));
-                self.connected = Some(c);
-                self.sync().await
-            }
+    async fn shared(&self) -> ScheduleState {
+        match &self.shown {
+            Some((cache, _)) => cache
+                .schedule_state(self.section.key.clone())
+                .await
+                .unwrap_or_default(),
+            None => ScheduleState::default(),
         }
     }
 
-    /// Sync, then show the section as stored. Returns `false` when the UI is gone.
-    async fn sync(&mut self) -> bool {
-        let Some(c) = &self.connected else {
-            return true;
+    fn presence(&self) -> Presence {
+        let idle = Duration::from_millis(((self.clock)() - self.last_active_ms).max(0) as u64);
+        schedule::presence(self.focused, idle)
+    }
+
+    /// No try before this time: this process's backoff, or another
+    /// process's, from the cache. `None`: no wait.
+    fn allowed_ms(&self, shared: &ScheduleState) -> Option<i64> {
+        match (self.backoff_until_ms, shared.next_allowed_at_ms) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// When the next automatic try is due, or `None` while none is.
+    async fn due_ms(&self) -> Option<i64> {
+        if self.blocked {
+            return None;
+        }
+        if self.provider.is_none() {
+            // Connecting failed for a reason that may pass: retry on backoff.
+            let now = (self.clock)();
+            return Some(now.max(self.backoff_until_ms.unwrap_or(now)));
+        }
+        let interval = schedule::interval(self.presence())?;
+        let shared = self.shared().await;
+        let last = match (shared.last_attempt_at_ms, self.last_attempt_ms) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
         };
-        if !self.send(Update::Syncing(true)).await {
-            return false;
+        let due = match last {
+            Some(at) => at + ms(schedule::jitter(interval, self.jitter_unit)),
+            None => (self.clock)(),
+        };
+        // Another process holds the current slot.
+        let due = due.max(shared.next_due_at_ms.unwrap_or(due));
+        Some(due.max(self.allowed_ms(&shared).unwrap_or(due)))
+    }
+
+    /// Claim the slot and start a sync. `manual`: the user pressed `r`, which
+    /// skips the interval and any claim, but never the backoff.
+    async fn start_sync<'a>(&mut self, manual: bool) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let provider = self.provider.clone()?;
+        let (cache, _) = self.shown.clone()?;
+        let shared = self.shared().await;
+        let now = (self.clock)();
+        if self.allowed_ms(&shared).is_some_and(|at| at > now) {
+            return None;
         }
-        let result = sync_section(&c.provider, &c.cache, self.section).await;
-        if let Err(e) = &result
-            && matches!(e.code(), crate::ErrorCode::Auth)
-            && !self.send(Update::blocked(e)).await
+        let until = now + ms(schedule::jitter(schedule::FOCUSED, 0.0));
+        match cache
+            .claim_sync(self.section.key.clone(), now, until, manual)
+            .await
         {
-            return false;
+            Ok(true) => {}
+            // Another process holds the slot; the loop shows its data.
+            Ok(false) => return None,
+            Err(e) => {
+                // Do not retry at once: that would spin on a broken cache.
+                tracing::warn!("cannot claim the sync slot: {e}");
+                self.backoff_until_ms = Some(now + ms(schedule::MANUAL_GAP));
+                return None;
+            }
         }
-        let cache = c.cache.clone();
-        // Success or failure, show what the cache now says: the list with its
-        // age and the last error, if any.
-        self.show_section(&cache).await && self.send(Update::Syncing(false)).await
+        self.last_attempt_ms = Some(now);
+        self.jitter_unit = schedule::random_unit();
+        let section = self.section.clone();
+        let (clock, failures) = (self.clock, self.failures);
+        Some(Box::pin(async move {
+            Done::Synced(sync_section(&*provider, &cache, &section, clock, failures).await)
+        }))
+    }
+
+    fn fail(&mut self, retry_in: Option<Duration>) {
+        self.failures += 1;
+        match retry_in {
+            Some(wait) => self.backoff_until_ms = Some((self.clock)() + ms(wait)),
+            None => self.blocked = true,
+        }
+    }
+
+    /// A finished sync: update the schedule, then show the section as
+    /// stored, success or failure.
+    async fn synced(&mut self, result: std::result::Result<(), Failure>) -> bool {
+        match result {
+            Ok(()) => {
+                self.failures = 0;
+                self.backoff_until_ms = None;
+            }
+            Err(f) => {
+                self.fail(f.retry_in);
+                if f.retry_in.is_none() && !self.send(Update::blocked(&f.error)).await {
+                    return false;
+                }
+            }
+        }
+        self.show_section().await && self.send(Update::Syncing(false)).await
+    }
+
+    /// Connected: show the account and its own cache at once, before any
+    /// sync, so no row of an old account stays under the new name.
+    async fn connected(&mut self, c: Connected<P>) -> bool {
+        let previous = self.shown.as_ref().map(|(_, l)| l.clone());
+        let same = self
+            .shown
+            .as_ref()
+            .is_some_and(|(cache, _)| cache.path() == c.cache.path());
+        self.shown = Some((c.cache, c.label.clone()));
+        self.provider = Some(Arc::new(c.provider));
+        self.blocked = false;
+        self.failures = 0;
+        self.backoff_until_ms = None;
+        if same {
+            return true;
+        }
+        let previous = previous.filter(|p| *p != c.label);
+        self.send(Update::Account {
+            label: c.label,
+            previous,
+        })
+        .await
+            && self.show_section().await
+    }
+
+    async fn connect_failed(&mut self, err: &Error) -> bool {
+        let retry_in = match err.code() {
+            // Waiting does not bring a token; `r` retries after a login.
+            ErrorCode::Auth | ErrorCode::Usage => None,
+            _ => schedule::backoff(err, self.failures + 1, schedule::random_unit()),
+        };
+        self.fail(retry_in);
+        self.send(Update::blocked(err)).await
     }
 
     async fn open(&self, id: PrId) -> bool {
         let Some((cache, _)) = &self.shown else {
             return self.send(Update::PrMissing(id)).await;
         };
-        let _ = cache.mark_opened(id.clone(), now_ms()).await;
+        let _ = cache.mark_opened(id.clone(), (self.clock)()).await;
         match cache.get_pr(id.clone()).await {
             Ok(Some(pr)) => self.send(Update::Pr(Box::new(pr))).await,
             Ok(None) => self.send(Update::PrMissing(id)).await,
             Err(e) => self.send(Update::blocked(&e)).await,
         }
+    }
+
+    /// The user is back after being away: show what the cache holds now
+    /// (another process may have synced). The schedule then syncs at once if
+    /// the data is older than one focused interval.
+    async fn activity(&mut self, focused: Option<bool>) -> bool {
+        let was = self.presence();
+        if let Some(on) = focused {
+            self.focused = Some(on);
+        }
+        if focused != Some(false) {
+            self.last_active_ms = (self.clock)();
+        }
+        if was != Presence::Here && self.presence() == Presence::Here {
+            return self.show_section().await;
+        }
+        true
     }
 }
 
@@ -228,76 +406,131 @@ where
 ///
 /// `preload` is the last session's account and cache, if known: it paints
 /// before any network call. `connect` resolves the token and the account; it
-/// runs at start and again on `r` while it fails. The section is synced at
-/// start, every `poll`, and on `r`.
+/// runs at start, on `r`, and on backoff while it fails for a reason that
+/// may pass (the network).
 pub async fn run<P, C, F>(
     preload: Option<(Cache, String)>,
-    connect: C,
+    mut connect: C,
     section: Section,
     mut commands: mpsc::Receiver<Command>,
     updates: mpsc::Sender<Update>,
-    poll: Duration,
+    clock: Clock,
 ) where
-    P: Provider,
+    P: Provider + Send + Sync,
     C: FnMut() -> F,
-    F: Future<Output = Result<Connected<P>>>,
+    F: Future<Output = Result<Connected<P>>> + Send,
 {
     let mut s = Session {
-        section: &section,
+        section,
         updates,
-        connect,
-        connected: None,
+        clock,
+        provider: None,
         shown: preload,
+        failures: 0,
+        blocked: false,
+        backoff_until_ms: None,
+        last_attempt_ms: None,
+        last_manual_ms: None,
+        refresh_wanted: false,
+        jitter_unit: schedule::random_unit(),
+        focused: None,
+        last_active_ms: clock(),
     };
-    if let Some((cache, label)) = s.shown.clone()
+    if let Some((_, label)) = s.shown.clone()
         && (!s
             .send(Update::Account {
                 label,
                 previous: None,
             })
             .await
-            || !s.show_section(&cache).await)
+            || !s.show_section().await)
     {
         return;
     }
-    if !s.connect_and_sync().await {
-        return;
-    }
-    let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + poll, poll);
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    let mut pending: Option<Pending<'_, P>> = Some(connecting(&mut connect));
+    let mut due_ms: Option<i64> = None;
     loop {
+        let now = clock();
+        let manual_ms = s.refresh_wanted.then(|| {
+            s.last_manual_ms
+                .map_or(now, |t| t + ms(schedule::MANUAL_GAP))
+                .max(now)
+        });
+        let wake_ms = match (due_ms, manual_ms) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let sleep = Duration::from_millis(wake_ms.map_or(0, |w| (w - now).max(0)) as u64);
         let alive = tokio::select! {
             cmd = commands.recv() => match cmd {
                 None => return,
-                Some(Command::Open(id)) => s.open(id).await,
+                Some(Command::Open(id)) => s.activity(None).await && s.open(id).await,
                 Some(Command::Refresh) => {
-                    // Presses queued during a sync add nothing: one sync
-                    // answers them all. Opens queued with them still run.
-                    let mut opens = Vec::new();
-                    while let Ok(next) = commands.try_recv() {
-                        if let Command::Open(id) = next {
-                            opens.push(id);
-                        }
-                    }
-                    let mut alive = if s.connected.is_some() {
-                        s.sync().await
-                    } else {
-                        s.connect_and_sync().await
-                    };
-                    for id in opens {
-                        alive = alive && s.open(id).await;
-                    }
-                    alive
+                    s.refresh_wanted = true;
+                    s.activity(None).await
+                }
+                Some(Command::Focus(on)) => s.activity(Some(on)).await,
+                Some(Command::Active) => s.activity(None).await,
+            },
+            done = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
+                pending = None;
+                match done {
+                    Done::Connected(Ok(c)) => s.connected(c).await,
+                    Done::Connected(Err(err)) => s.connect_failed(&err).await,
+                    Done::Synced(result) => s.synced(result).await,
                 }
             },
-            _ = ticks.tick() => {
-                if s.connected.is_some() { s.sync().await } else { s.connect_and_sync().await }
-            }
+            _ = tokio::time::sleep(sleep), if pending.is_none() && wake_ms.is_some() => {
+                let manual = manual_ms.is_some_and(|m| m <= clock());
+                if s.provider.is_none() || (manual && s.blocked) {
+                    // Not connected, or the token was refused: connect
+                    // again. A pending `r` stays wanted: its sync follows.
+                    s.blocked = false;
+                    pending = Some(connecting(&mut connect));
+                    true
+                } else if manual || s.due_ms().await.is_some_and(|d| d <= clock()) {
+                    // Checked again: presence or another process may have
+                    // moved the due time since the timer was set.
+                    if manual {
+                        s.refresh_wanted = false;
+                        s.last_manual_ms = Some(clock());
+                    }
+                    match s.start_sync(manual).await {
+                        Some(fut) => {
+                            pending = Some(fut);
+                            s.send(Update::Syncing(true)).await
+                        }
+                        // Backoff, or another process holds the slot: show
+                        // the cache as it is now; the status says why.
+                        None => s.show_section().await,
+                    }
+                } else {
+                    // Not due after all: another process synced (show its
+                    // data), or the user went away.
+                    s.show_section().await
+                }
+            },
         };
         if !alive {
             return;
         }
+        due_ms = if pending.is_none() {
+            s.due_ms().await
+        } else {
+            None
+        };
     }
+}
+
+fn connecting<'a, P, C, F>(connect: &mut C) -> Pending<'a, P>
+where
+    P: Send,
+    C: FnMut() -> F,
+    F: Future<Output = Result<Connected<P>>> + Send + 'a,
+{
+    let fut = connect();
+    Box::pin(async move { Done::Connected(fut.await) })
 }
 
 #[cfg(test)]

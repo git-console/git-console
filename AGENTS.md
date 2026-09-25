@@ -165,6 +165,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - End-to-end tests set `PATH` to an empty directory. A cleared environment
   is not enough: without `PATH` the system searches /bin and /usr/bin and
   finds a real, logged-in `gh` (CI has one in /usr/bin).
+- Session tests run on tokio's paused clock. It jumps to the next timer
+  whenever the runtime is idle, also while another thread (the cache)
+  works. Core's test build therefore waits for the cache through
+  `spawn_blocking`, which holds the clock. Do not sleep in a test while a
+  session should be working; wait on its updates.
+- The session takes its clock (`session::Clock`). Never call `now_ms()`
+  inside the session; tests would mix two clocks.
 - When you break code on purpose to prove a test, restore the saved text.
   Never `git checkout` the file: it also drops your uncommitted fix.
 - GitHub's search `issueCount` can exceed the rows it returns. Claim hidden

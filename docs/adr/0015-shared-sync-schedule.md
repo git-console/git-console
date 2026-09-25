@@ -1,0 +1,70 @@
+# 0015. One poll per section, shared through the cache
+
+Date: 2026-09-25
+Status: Accepted 2026-09-25 by the founder (NEX-15). Replaces the pollers,
+the search cap and the lease of 0007.
+
+## Context
+ADR 0007 planned four pollers (review queue, pending CI, PR on screen,
+review and merge state), a cap of 10 search requests per minute across
+processes, and a lease row in SQLite. Three facts changed:
+- Since ADR 0013 the review queue is one GraphQL search that already returns
+  every PR's CI state and review decision. A 60 s section poll refreshes both.
+- GraphQL search counts against the GraphQL budget (5,000 points per hour),
+  not the REST search budget (30 per minute). One sync costs about 2 points.
+  The search cap guards a limit we no longer use.
+- A lease row needs an owner and an expiry, and a laptop that sleeps can keep
+  a stale lease. No comparable Rust CLI uses one.
+Research: `docs/research/engineering/07-polling.md` and the NEX-15 comments
+(GitHub rate-limit docs, terminal focus support, lazygit, gh-dash).
+
+## Decision
+- **One poll per section.** No separate CI or review pollers. A finished CI
+  run shows within 60 s, or at once on `r`.
+- **Presence** (`session::schedule`):
+
+  | User | Interval |
+  |---|---|
+  | Here | 60 s |
+  | Away: terminal unfocused, or 5 min without a key | 10 min |
+  | Gone: 30 min without a key or focus gain | none |
+
+  Each attempt draws a jitter of ±10 %, once. No focus events at all (tmux
+  sends none by default) counts as focused; the idle timer still applies.
+  Coming back (a key or focus gain) syncs at once if the data is older than
+  60 s.
+- **Backoff.** A rate limit waits as long as the host says. Other failures
+  wait a random time below 60 s × 2^(n−1), at most 15 min (full jitter). A
+  missing or refused token stops automatic tries until `r`, which connects
+  again. The wait is stored in `sync_state.next_allowed_at_ms`.
+- **`r`** syncs at once, at most once per 5 s, never inside a backoff. Presses
+  during a sync add one more sync.
+- **Shared schedule, no lock.** Before an automatic sync a process claims the
+  slot: `next_due_at_ms = now + 54 s`, written only if the old value is in
+  the past, in one statement. The loser shows the cache as it is now. `r`
+  takes the slot anyway. A crashed holder needs no cleanup: the claim runs
+  out. Every process also waits for another's stored backoff, and a start
+  within one interval of the last attempt (a quick restart) does not sync.
+- **No waiting on the network in the loop.** Connecting and syncing run while
+  the session keeps serving commands: opening a PR never waits for a sync.
+- **One clock per session.** The session takes its clock as a parameter; the
+  binary passes the wall clock, tests a clock that follows tokio's paused
+  time.
+
+## Why
+- One call instead of four; CI and review state come from the same moment as
+  the list (ADR 0013).
+- lazygit refreshes at once on focus gain and does not pause when unfocused;
+  VS Code slows to 5 min when hidden. Slowing down while away saves the
+  network; refreshing on return keeps what the user sees fresh.
+- The claim needs no expiry tuning and survives crashes and sleep. A rare
+  race costs one extra 2-point call; writes are already safe to repeat.
+
+## Consequences
+- `sync_state.next_due_at_ms` means "claimed until"; `lease_owner` and
+  `lease_until_ms` stay unused.
+- The status line says when the next try is during a backoff.
+- A process that is gone shows old data until the user is back; it is marked
+  stale and syncs at once on return.
+- If 60 s for CI turns out too slow in use, a pending-CI poller can come back
+  as its own decision.

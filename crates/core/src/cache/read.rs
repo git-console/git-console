@@ -49,6 +49,9 @@ pub struct SyncStatus {
     /// Set when the last attempt failed. The list still shows the last good
     /// data, with its age.
     pub last_error: Option<SyncError>,
+    /// After a failure: no sync before this time (backoff or the host's rate
+    /// limit). Kept in the cache, so a restart waits too.
+    pub next_allowed_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,11 +92,39 @@ pub(super) fn section(
     })
 }
 
-fn sync_status(conn: &Connection, section_key: &str) -> Result<Option<SyncStatus>> {
+/// What the sync schedule needs from `sync_state`, shared by processes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScheduleState {
+    pub last_attempt_at_ms: Option<i64>,
+    /// No automatic sync before this time: a process claimed the slot.
+    pub next_due_at_ms: Option<i64>,
+    /// No sync at all before this time: backoff or the host's rate limit.
+    pub next_allowed_at_ms: Option<i64>,
+}
+
+pub(super) fn schedule_state(conn: &Connection, section_key: &str) -> Result<ScheduleState> {
+    conn.query_row(
+        "SELECT last_attempt_at_ms, next_due_at_ms, next_allowed_at_ms
+         FROM sync_state WHERE scope = ?1",
+        [super::write::section_scope(section_key)],
+        |r| {
+            Ok(ScheduleState {
+                last_attempt_at_ms: r.get(0)?,
+                next_due_at_ms: r.get(1)?,
+                next_allowed_at_ms: r.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map(Option::unwrap_or_default)
+    .map_err(|e| Error::cache("read sync schedule", e))
+}
+
+pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option<SyncStatus>> {
     let row = conn
         .query_row(
             "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
-                    last_error_code, last_error
+                    last_error_code, last_error, next_allowed_at_ms
              FROM sync_state WHERE scope = ?1",
             [super::write::section_scope(section_key)],
             |r| {
@@ -104,15 +135,21 @@ fn sync_status(conn: &Connection, section_key: &str) -> Result<Option<SyncStatus
                     r.get::<_, Option<i64>>(3)?,
                     r.get::<_, Option<String>>(4)?,
                     r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
                 ))
             },
         )
         .optional()
         .map_err(|e| Error::cache("read section state", e))?;
-    let Some((attempt, synced, complete, total, code, message)) = row else {
+    let Some((attempt, synced, complete, total, code, message, next_allowed)) = row else {
         return Ok(None);
     };
-    let attempt = attempt.ok_or_else(|| corrupt("section state", "no attempt time"))?;
+    let attempt = match (attempt, synced, &code) {
+        (Some(a), _, _) => a,
+        // Only a sync claim so far (`claim_sync`): never attempted.
+        (None, None, None) => return Ok(None),
+        _ => return Err(corrupt("section state", "no attempt time")),
+    };
     Ok(Some(SyncStatus {
         last_attempt_at_ms: attempt,
         last_synced_at_ms: synced,
@@ -125,6 +162,7 @@ fn sync_status(conn: &Connection, section_key: &str) -> Result<Option<SyncStatus
             (None, None) => None,
             _ => return Err(corrupt("section error", "code without message")),
         },
+        next_allowed_at_ms: next_allowed,
     }))
 }
 

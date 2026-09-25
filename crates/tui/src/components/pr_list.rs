@@ -8,7 +8,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
-use ngt_core::session::{Command, LIST_LIMIT, POLL_INTERVAL, Update};
+use ngt_core::session::{Command, LIST_LIMIT, Update, schedule};
 use ngt_proto::PrId;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -25,7 +25,7 @@ use crate::event::AppEvent;
 use crate::format::{age, ago};
 
 /// Data older than two missed polls is marked stale (founder, 2026-09-24).
-pub const STALE_AFTER_MS: i64 = 2 * POLL_INTERVAL.as_millis() as i64;
+pub const STALE_AFTER_MS: i64 = 2 * schedule::FOCUSED.as_millis() as i64;
 
 const BINDINGS: [Binding; 3] = [
     Binding {
@@ -191,9 +191,16 @@ impl PrListView {
             return Line::raw("");
         };
         if let Some(err) = &s.last_error {
+            // The next try, when a backoff or the host's rate limit holds it.
+            let next = s
+                .next_allowed_at_ms
+                .filter(|at| *at > now)
+                .map_or(String::new(), |at| {
+                    format!(" · next try in {}", wait(now, at))
+                });
             return Line::styled(
                 format!(
-                    " {} sync failed {}: {} · {}",
+                    " {} sync failed {}: {} · {}{next}",
                     i.bad,
                     ago(now, s.last_attempt_at_ms),
                     err.message,
@@ -274,6 +281,16 @@ impl PrListView {
                 .map(|l| Line::raw(format!("   {l}"))),
         );
         out
+    }
+}
+
+/// A short wait: "40s", "3m". Rounded up, so it never reads "0s".
+fn wait(now_ms: i64, at_ms: i64) -> String {
+    let secs = u64::try_from(at_ms - now_ms).unwrap_or(0).div_ceil(1_000);
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m", secs.div_ceil(60))
     }
 }
 

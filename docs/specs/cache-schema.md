@@ -143,7 +143,7 @@ CREATE TABLE section_members (         -- which PRs a saved section currently sh
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX section_members_pr ON section_members (pr_pk);
 
-CREATE TABLE sync_state (              -- ADR 0007
+CREATE TABLE sync_state (              -- ADR 0007, 0015
   scope              TEXT PRIMARY KEY, -- 'section:<key>', 'ci', 'review', 'pr:<ref>'
   etag               TEXT,
   host_watermark     TEXT,
@@ -207,6 +207,13 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     and the last error. A failure keeps the last good data and its time; a
     failure older than the last success is ignored. Reads return a section's
     PRs together with this status (`Cache::section`).
+12. The sync schedule is shared through `sync_state` (ADR 0015).
+    `next_due_at_ms`: the slot is claimed until then; a process claims it
+    only if the old value is in the past, in one statement (`claim_sync`).
+    `next_allowed_at_ms`: no try before then (backoff or the host's rate
+    limit); set with a failure, cleared by the next success. A row holding
+    only a claim reads as "never attempted". `lease_owner` and
+    `lease_until_ms` are unused.
 11. The PR row's key is `(repo_db_id, number)`; `node_id` is data.
 
 ## Tests the implementation must have

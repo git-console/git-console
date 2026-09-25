@@ -172,7 +172,9 @@ pub(super) fn record_section_fetch(
                last_error = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
                                  THEN NULL ELSE last_error END,
                last_error_code = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
-                                      THEN NULL ELSE last_error_code END",
+                                      THEN NULL ELSE last_error_code END,
+               next_allowed_at_ms = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
+                                         THEN NULL ELSE next_allowed_at_ms END",
             params![scope, started, fetch.complete, to_i64(fetch.total, "total")?],
         )
         .map_err(|e| Error::cache("record section state", e))?;
@@ -190,20 +192,51 @@ pub(super) fn record_section_failure(
     started_ms: i64,
     code: &str,
     message: &str,
+    next_allowed_ms: Option<i64>,
 ) -> Result<()> {
     conn.execute(
-        "INSERT INTO sync_state (scope, last_attempt_at_ms, last_error, last_error_code)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO sync_state (scope, last_attempt_at_ms, last_error, last_error_code,
+                                 next_allowed_at_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (scope) DO UPDATE SET
            last_attempt_at_ms = excluded.last_attempt_at_ms,
            last_error = excluded.last_error,
-           last_error_code = excluded.last_error_code
+           last_error_code = excluded.last_error_code,
+           next_allowed_at_ms = excluded.next_allowed_at_ms
          WHERE excluded.last_attempt_at_ms >= coalesce(sync_state.last_synced_at_ms, 0)
            AND excluded.last_attempt_at_ms >= coalesce(sync_state.last_attempt_at_ms, 0)",
-        params![section_scope(section_key), started_ms, message, code],
+        params![
+            section_scope(section_key),
+            started_ms,
+            message,
+            code,
+            next_allowed_ms
+        ],
     )
     .map_err(|e| Error::cache("record section failure", e))?;
     Ok(())
+}
+
+/// Claim the next automatic sync of a section until `until_ms`. Only one
+/// process wins a slot: the check and the write are one statement. `force`
+/// (the user pressed `r`) takes the slot even if another process holds it.
+/// A crashed holder needs no cleanup: its claim simply runs out.
+pub(super) fn claim_sync(
+    conn: &Connection,
+    section_key: &str,
+    now_ms: i64,
+    until_ms: i64,
+    force: bool,
+) -> Result<bool> {
+    let changed = conn
+        .execute(
+            "INSERT INTO sync_state (scope, next_due_at_ms) VALUES (?1, ?3)
+             ON CONFLICT (scope) DO UPDATE SET next_due_at_ms = excluded.next_due_at_ms
+             WHERE ?4 OR coalesce(sync_state.next_due_at_ms, 0) <= ?2",
+            params![section_scope(section_key), now_ms, until_ms, force],
+        )
+        .map_err(|e| Error::cache("claim sync", e))?;
+    Ok(changed > 0)
 }
 
 pub(super) fn section_scope(section_key: &str) -> String {

@@ -34,9 +34,16 @@ pub struct App {
     /// The last session's account, when this session shows another one.
     previous_account: Option<String>,
     commands: mpsc::Sender<Command>,
-    /// The time frames show. The main loop sets it before each draw.
+    /// The time frames show. The main loop sets it before each draw and
+    /// each key.
     now_ms: i64,
+    /// When a key last told the session that the user is here.
+    active_sent_ms: Option<i64>,
 }
+
+/// A key tells the session "the user is here" at most this often: enough
+/// for its 5-minute idle timer, cheap for the command queue.
+const ACTIVE_EVERY_MS: i64 = 10_000;
 
 impl App {
     /// `title` names the root section, for example "Needs my review".
@@ -49,6 +56,7 @@ impl App {
             previous_account: None,
             commands,
             now_ms: 0,
+            active_sent_ms: None,
         }
     }
 
@@ -68,6 +76,13 @@ impl App {
     /// The top view gets the key first. Keys it does not use fall through to
     /// the keys that work in every view.
     pub fn handle_key(&mut self, key: KeyEvent) {
+        if self
+            .active_sent_ms
+            .is_none_or(|at| self.now_ms - at >= ACTIVE_EVERY_MS)
+        {
+            self.active_sent_ms = Some(self.now_ms);
+            self.send(Command::Active);
+        }
         let action = match self.top_mut().handle_key(key) {
             Action::None => global_action(key),
             action => action,
@@ -92,6 +107,12 @@ impl App {
             }
             Action::Send(cmd) => self.send(cmd),
         }
+    }
+
+    /// The terminal gained or lost focus. The session polls slower while
+    /// the terminal is unfocused and syncs old data when focus returns.
+    pub fn focus(&mut self, on: bool) {
+        self.send(Command::Focus(on));
     }
 
     /// Commands never block the UI. If the session is busy and its queue is
@@ -237,6 +258,7 @@ mod tests {
         let (mut app, mut rx) = app_with_rx();
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.depth(), 2);
+        assert_eq!(rx.try_recv().ok(), Some(Command::Active));
         let Ok(Command::Open(id)) = rx.try_recv() else {
             panic!("no open command")
         };
@@ -247,6 +269,7 @@ mod tests {
     fn r_asks_for_a_sync() {
         let (mut app, mut rx) = app_with_rx();
         press(&mut app, KeyCode::Char('r'));
+        assert_eq!(rx.try_recv().ok(), Some(Command::Active));
         assert_eq!(rx.try_recv().ok(), Some(Command::Refresh));
     }
 

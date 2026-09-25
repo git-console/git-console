@@ -147,6 +147,7 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
             code: "rate_limited".into(),
             message: m.into(),
         }),
+        next_allowed_at_ms: None,
     }
 }
 
@@ -174,6 +175,14 @@ impl Harness {
 
     fn press(&mut self, code: KeyCode) {
         self.app.handle_key(KeyEvent::from(code));
+    }
+
+    /// The PR the app asked the session to open, skipping `Active`.
+    fn opened_id(&mut self) -> Option<PrId> {
+        std::iter::from_fn(|| self.commands.try_recv().ok()).find_map(|c| match c {
+            Command::Open(id) => Some(id),
+            _ => None,
+        })
     }
 
     fn screen(&self, width: u16, height: u16) -> String {
@@ -249,6 +258,7 @@ fn list_never_synced_and_failed_says_so() {
                 code: "network".into(),
                 message: "cannot reach github.com: timed out".into(),
             }),
+            next_allowed_at_ms: None,
         }),
         prs: vec![],
     };
@@ -334,7 +344,7 @@ fn a_new_list_keeps_the_same_pr_selected() {
         prs,
     }));
     h.press(KeyCode::Enter);
-    let Ok(Command::Open(id)) = h.commands.try_recv() else {
+    let Some(id) = h.opened_id() else {
         panic!("no open")
     };
     assert_eq!(id.number, 4807);
@@ -517,7 +527,7 @@ fn a_new_account_clears_the_old_accounts_views() {
 #[test]
 fn a_missing_pr_says_so() {
     let mut h = opened();
-    let Ok(Command::Open(id)) = h.commands.try_recv() else {
+    let Some(id) = h.opened_id() else {
         panic!("no open")
     };
     h.app.update(&Update::PrMissing(id));
@@ -563,4 +573,56 @@ fn a_host_count_above_a_short_complete_list_claims_no_hidden_rows() {
     let screen = Harness::new(IconSet::Unicode).with(view).screen(80, 12);
     assert!(screen.contains("(7)"), "{screen}");
     assert!(!screen.contains("of 8"), "{screen}");
+}
+
+/// NEX-15: after a failure the status line says when the next try is, so
+/// a quiet list during a rate limit does not look stuck.
+#[test]
+fn a_backoff_shows_when_the_next_try_is() {
+    let mut sync = synced(10 * MIN, Some("rate limited by github.com"));
+    sync.next_allowed_at_ms = Some(NOW + 42_000);
+    let view = SectionView {
+        sync: Some(sync.clone()),
+        prs: queue(),
+    };
+    let screen = Harness::new(IconSet::Unicode).with(view).screen(120, 12);
+    assert!(screen.contains("next try in 42s"), "{screen}");
+
+    // Long waits read in minutes; a past time is not shown.
+    sync.next_allowed_at_ms = Some(NOW + 150_000);
+    let screen = Harness::new(IconSet::Unicode)
+        .with(SectionView {
+            sync: Some(sync.clone()),
+            prs: queue(),
+        })
+        .screen(120, 12);
+    assert!(screen.contains("next try in 3m"), "{screen}");
+    sync.next_allowed_at_ms = Some(NOW - 1_000);
+    let screen = Harness::new(IconSet::Unicode)
+        .with(SectionView {
+            sync: Some(sync),
+            prs: queue(),
+        })
+        .screen(120, 12);
+    assert!(!screen.contains("next try"), "{screen}");
+}
+
+/// NEX-15: keys tell the session the user is here, at most every 10 s;
+/// focus changes reach it at once.
+#[test]
+fn keys_and_focus_reach_the_session() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Down);
+    h.app.set_now(NOW + 11_000);
+    h.press(KeyCode::Down);
+    h.app.focus(false);
+    let mut got = Vec::new();
+    while let Ok(c) = h.commands.try_recv() {
+        got.push(c);
+    }
+    assert_eq!(
+        got,
+        vec![Command::Active, Command::Active, Command::Focus(false)]
+    );
 }

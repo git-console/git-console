@@ -80,6 +80,7 @@ async fn main_loop(
     while !app.should_quit() {
         match events.next().await? {
             Event::Key(key) => {
+                app.set_now(ngt_core::time::now_ms());
                 app.handle_key(key);
                 events.request_frame();
             }
@@ -88,8 +89,8 @@ async fn main_loop(
                 app.update(&ev);
                 events.request_frame();
             }
-            // Unused until polling slows down when the user is away (ADR 0007).
-            Event::FocusGained | Event::FocusLost => {}
+            Event::FocusGained => app.focus(true),
+            Event::FocusLost => app.focus(false),
             Event::Tick => events.request_frame(),
             Event::Draw => {
                 app.set_now(ngt_core::time::now_ms());

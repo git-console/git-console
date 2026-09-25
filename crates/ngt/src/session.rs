@@ -43,7 +43,7 @@ pub fn start(
                 Section::review_queue(),
                 commands,
                 updates,
-                session::POLL_INTERVAL,
+                ngt_core::time::now_ms,
             )
             .await;
         });
