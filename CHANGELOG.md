@@ -7,6 +7,8 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Fixed
+- Closing the terminal window while ngt runs no longer logs a crash: ngt
+  exits quietly.
 - Two sections with the same title are a config error.
 - Repeated rate limits now wait longer each time; unexplained host errors wait
   at least a minute; a bare 429 counts as a rate limit.

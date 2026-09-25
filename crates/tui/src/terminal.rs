@@ -97,6 +97,16 @@ pub fn suspend(tui: &mut Tui) -> io::Result<()> {
     Ok(())
 }
 
+/// Drop the terminal at exit. ratatui's `Drop` shows a hidden cursor and,
+/// if that fails, prints the error to stderr; printing to a terminal that
+/// is gone panics (NEX-46). So show it here; if the terminal is gone, skip
+/// the `Drop`: the process is ending, and there is nothing to restore.
+pub fn release(mut tui: Tui) {
+    if tui.show_cursor().is_err() {
+        std::mem::forget(tui);
+    }
+}
+
 /// Undo every terminal change the TUI made. Idempotent.
 ///
 /// Every step runs even if an earlier one fails. Errors are ignored: there

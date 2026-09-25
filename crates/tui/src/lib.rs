@@ -68,6 +68,7 @@ pub async fn run(
     let mut tui = terminal::init().map_err(|e| Error::io("cannot set up the terminal", e))?;
     let result = main_loop(&mut tui, app, updates_rx).await;
     terminal::restore_if_active();
+    terminal::release(tui);
     result.map_err(|e| Error::io("terminal input or output failed", e))
 }
 

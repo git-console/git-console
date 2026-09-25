@@ -222,6 +222,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - A GraphQL field that is `null` differs from one that is missing (not
   asked for). Keep both apart (`Option<Option<T>>`, see `search::present`);
   missing is unknown, never "none".
+- ratatui's `Terminal` drop prints to stderr when it cannot show the
+  cursor, and `eprintln!` panics when the terminal is gone. Exit through
+  `terminal::release`; never print with `eprintln!` in exit or panic paths.
+- A pty that is not the process's controlling terminal behaves differently
+  on hang-up than a real window. The Rust pty harness cannot make one
+  without `unsafe`; reproduce such cases with `pty.fork()` in a scratch
+  python script.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 
