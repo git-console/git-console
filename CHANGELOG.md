@@ -23,6 +23,13 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- Review writes in the PR view: `v` approve, `X` request changes, `c`
+  comment, `W` ready for review or back to draft, `R` re-request a review;
+  `n`/`N` choose a thread, `e` replies, `s` resolves or unresolves it.
+  Each write shows the exact action, PR and head commit and sends only on
+  `y`. Texts are written in `$VISUAL`, `$EDITOR` or `vi` and kept if the
+  write fails. Writes are never retried; the PR is fetched again after
+  each one. A pending review from the web is submitted, not duplicated.
 - Back and forward: `[` and Esc go back, `]` goes forward, `-` toggles the
   last two views. Back keeps the list's filter and selection; forward shows
   the PR as it was (scroll too) and fetches it again. The header shows where

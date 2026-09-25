@@ -723,7 +723,10 @@ impl Component for PrListView {
             | Update::DetailFailed { .. }
             | Update::History(_)
             | Update::Found { .. }
-            | Update::FindFailed { .. } => {}
+            | Update::FindFailed { .. }
+            | Update::Prepared { .. }
+            | Update::Written { .. }
+            | Update::WriteFailed { .. } => {}
         }
     }
 

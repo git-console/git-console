@@ -87,6 +87,10 @@ async fn main_loop(
             Event::Key(key) => {
                 app.set_now(ngt_core::time::now_ms());
                 app.handle_key(key);
+                if let Some(initial) = app.take_edit() {
+                    let text = edit(tui, &mut events, initial).await?;
+                    app.edited(text);
+                }
                 if app.take_suspend() {
                     // A fresh terminal repaints every cell after `fg`.
                     terminal::suspend(tui)?;
@@ -100,6 +104,11 @@ async fn main_loop(
             }
             Event::App(ev) => {
                 app.update(&ev);
+                // A prepared write that needs a text opens the editor.
+                if let Some(initial) = app.take_edit() {
+                    let text = edit(tui, &mut events, initial).await?;
+                    app.edited(text);
+                }
                 events.request_frame();
             }
             Event::FocusGained => app.focus(true),
@@ -114,4 +123,31 @@ async fn main_loop(
         }
     }
     Ok(Exit::Quit)
+}
+
+/// Hand the terminal to the user's editor for a write's text (NEX-37),
+/// then take it back. The editor runs on the blocking pool; the input
+/// stream is dropped first, so it cannot read the editor's keys.
+async fn edit(
+    tui: &mut Tui,
+    events: &mut Events<EventStream>,
+    initial: String,
+) -> io::Result<std::result::Result<String, String>> {
+    let command = match ngt_core::review::editor_command(|k| std::env::var(k).ok()) {
+        Ok(c) => c,
+        Err(e) => return Ok(Err(e)),
+    };
+    events.stop_terminal();
+    terminal::restore_if_active();
+    let text = tokio::task::spawn_blocking(move || ngt_core::review::edit_text(&command, &initial))
+        .await
+        .unwrap_or_else(|e| Err(format!("the editor stopped: {e}")));
+    events.discard_interrupt();
+    *tui = terminal::init()?;
+    // Some terminals keep the old screen: clear it, so the first frame
+    // (drawn on a fresh buffer) repaints every cell. No cursor query.
+    ratatui::backend::Backend::clear(tui.backend_mut())?;
+    events.start_terminal(EventStream::new());
+    events.request_frame();
+    Ok(text)
 }

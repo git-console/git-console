@@ -8,6 +8,7 @@ use ngt_proto::AccountId;
 
 use crate::Result;
 use crate::cache::{PrDetailRecord, PrRecord};
+use crate::review::{Write, WriteContext};
 
 /// The account a token belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,4 +49,11 @@ pub trait Provider {
         full_name: &str,
         number: u64,
     ) -> impl Future<Output = Result<PrDetailRecord>> + Send;
+
+    /// What a write on this PR depends on, read just before it (NEX-37).
+    fn write_context(&self, node_id: &str) -> impl Future<Output = Result<WriteContext>> + Send;
+
+    /// Send one confirmed write. Sent once, never retried: after a network
+    /// error the host may or may not have applied it.
+    fn write(&self, write: &Write) -> impl Future<Output = Result<()>> + Send;
 }

@@ -4,6 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrSummary, ThreadRecord};
 use ngt_core::checks::{Outcome, outcome, raw};
+use ngt_core::review::{WriteKind, WriteTarget};
 use ngt_core::session::{Command, Update};
 use ngt_proto::{CiState, PrState, ReviewDecision};
 use ratatui::Frame;
@@ -16,7 +17,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
-use crate::keys::{Entry, Key};
+use crate::keys::{Entry, HELP_ONLY, Key};
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -36,7 +37,67 @@ const KEYS: &[Entry] = &[
         label: "sync",
         priority: 2,
     },
+    // Review writes (NEX-37, gh-dash keys). Each asks before it sends.
+    Entry {
+        keys: &[Key::char('v')],
+        hint: "v",
+        label: "approve",
+        priority: 3,
+    },
+    Entry {
+        keys: &[Key::char('X')],
+        hint: "X",
+        label: "request changes",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('c')],
+        hint: "c",
+        label: "comment",
+        priority: 4,
+    },
+    Entry {
+        keys: &[Key::char('W')],
+        hint: "W",
+        label: "ready for review / draft",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('R')],
+        hint: "R",
+        label: "re-request review",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('n'), Key::char('N')],
+        hint: "n/N",
+        label: "next/previous thread",
+        priority: 5,
+    },
+    Entry {
+        keys: &[Key::char('e')],
+        hint: "e",
+        label: "reply to the thread",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('s')],
+        hint: "s",
+        label: "resolve/unresolve the thread",
+        priority: HELP_ONLY,
+    },
 ];
+
+const SCROLL: usize = 0;
+const SYNC: usize = 1;
+const APPROVE: usize = 2;
+const CHANGES: usize = 3;
+const COMMENT: usize = 4;
+const DRAFT: usize = 5;
+const REREQUEST: usize = 6;
+const THREAD: usize = 7;
+const REPLY: usize = 8;
+const RESOLVE: usize = 9;
 
 pub struct PrDetailView {
     pr: PrSummary,
@@ -48,7 +109,15 @@ pub struct PrDetailView {
     detail_error: Option<String>,
     /// The session found no such PR in the account's cache.
     missing: bool,
-    scroll: u16,
+    scroll: std::cell::Cell<u16>,
+    /// Scroll to the chosen thread at the next draw.
+    follow: std::cell::Cell<bool>,
+    /// The chosen thread, in the order the view lists them.
+    thread: usize,
+    /// The host's node ID, once the PR is loaded: writes need it.
+    node_id: Option<String>,
+    /// The last write's result, or what the app says about it.
+    notice: Option<(String, bool)>,
     /// The last scroll offset that still shows content, from the last draw.
     max_scroll: std::cell::Cell<u16>,
 }
@@ -61,7 +130,11 @@ impl PrDetailView {
             detail: None,
             detail_error: None,
             missing: false,
-            scroll: 0,
+            scroll: std::cell::Cell::new(0),
+            follow: std::cell::Cell::new(false),
+            thread: 0,
+            node_id: None,
+            notice: None,
             max_scroll: std::cell::Cell::new(u16::MAX),
         }
     }
@@ -88,9 +161,45 @@ fn review_word(r: Option<ReviewDecision>) -> &'static str {
 }
 
 impl PrDetailView {
+    /// Threads in the order the view lists them: open ones first.
+    fn threads(&self) -> Vec<&ThreadRecord> {
+        let mut threads: Vec<&ThreadRecord> = self
+            .detail
+            .as_ref()
+            .map(|d| d.threads.iter().collect())
+            .unwrap_or_default();
+        threads.sort_by_key(|th| th.is_resolved);
+        threads
+    }
+
+    fn target(&self, thread: Option<String>) -> Option<WriteTarget> {
+        Some(WriteTarget {
+            pr: self.pr.id.clone(),
+            pr_ref: self.pr.pr_ref.clone(),
+            node_id: self.node_id.clone()?,
+            thread,
+        })
+    }
+
+    fn prepare(&self, kind: WriteKind) -> Action {
+        let thread = if kind.on_thread() {
+            match self.threads().get(self.thread) {
+                Some(th) => Some(th.node_id.clone()),
+                None => return Action::None,
+            }
+        } else {
+            None
+        };
+        match self.target(thread) {
+            Some(target) => Action::Send(Command::Prepare { target, kind }),
+            None => Action::None,
+        }
+    }
+
     /// Checks, reviews and threads. Every part says how old it is; a list
     /// the host cut says so; unknown states stay unknown.
-    fn detail_lines(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    /// Also returns the line of the chosen thread, if one is listed.
+    fn detail_lines(&self, ctx: &Ctx<'_>) -> (Vec<Line<'static>>, Option<usize>) {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let mut out = Vec::new();
@@ -104,7 +213,7 @@ impl PrDetailView {
             if self.detail_error.is_none() && !self.missing {
                 out.push(Line::styled(" Loading checks and review threads…", t.dim));
             }
-            return out;
+            return (out, None);
         };
         let cut = |shown: usize, total: u64, what: &str| {
             (total > shown as u64)
@@ -207,30 +316,36 @@ impl PrDetailView {
             Span::styled(" Threads ", t.title),
             Span::raw(format!("{open} open of {}", d.threads.len())),
         ]));
-        let mut threads: Vec<&ThreadRecord> = d.threads.iter().collect();
-        threads.sort_by_key(|th| th.is_resolved);
-        for th in threads {
+        let mut chosen_at = None;
+        for (n, th) in self.threads().into_iter().enumerate() {
+            let chosen = n == self.thread;
+            let mark = if chosen { t.icons.cursor } else { " " };
             let line = th
                 .line
                 .or(th.original_line)
                 .map_or(String::new(), |l| format!(":{l}"));
             let outdated = if th.is_outdated { " (outdated)" } else { "" };
+            if chosen {
+                chosen_at = Some(out.len());
+            }
             if th.is_resolved {
-                out.push(Line::styled(
+                let row = Line::styled(
                     format!(
-                        "   {} {}{line}{outdated} resolved",
+                        " {mark} {} {}{line}{outdated} resolved",
                         t.icons.ok,
                         clean(&th.path)
                     ),
                     t.dim,
-                ));
+                );
+                out.push(if chosen { row.style(t.selected) } else { row });
                 continue;
             }
-            out.push(Line::from(vec![
-                Span::raw("   "),
+            let row = Line::from(vec![
+                Span::raw(format!(" {mark} ")),
                 Span::styled(t.icons.pending, t.warn),
                 Span::raw(format!(" {}{line}{outdated}", clean(&th.path))),
-            ]));
+            ]);
+            out.push(if chosen { row.style(t.selected) } else { row });
             // The last lines of the hunk: the code the thread is about.
             if let Some(first) = th.comments.first() {
                 let hunk: Vec<&str> = first.diff_hunk.lines().collect();
@@ -253,7 +368,7 @@ impl PrDetailView {
             out.extend(cut(th.comments.len(), th.comments_total, "comments"));
         }
         out.extend(cut(d.threads.len(), d.threads_total, "threads"));
-        out
+        (out, chosen_at)
     }
 }
 
@@ -277,23 +392,71 @@ impl Component for PrDetailView {
         KEYS
     }
 
-    fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+    fn available(&self, index: usize) -> bool {
+        let loaded = self.node_id.is_some();
+        let threads = self.threads().len();
         match index {
-            0 if matches!(key.code, KeyCode::Char('k') | KeyCode::Up) => {
-                self.scroll = self.scroll.saturating_sub(1);
+            APPROVE | CHANGES | COMMENT | DRAFT | REREQUEST => loaded,
+            THREAD => threads > 1,
+            REPLY | RESOLVE => loaded && threads > 0,
+            _ => true,
+        }
+    }
+
+    fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+        let scroll = self.scroll.get();
+        match index {
+            SCROLL if matches!(key.code, KeyCode::Char('k') | KeyCode::Up) => {
+                self.scroll.set(scroll.saturating_sub(1));
             }
-            0 => self.scroll = self.scroll.saturating_add(1).min(self.max_scroll.get()),
+            SCROLL => self
+                .scroll
+                .set(scroll.saturating_add(1).min(self.max_scroll.get())),
             // Sync the list and fetch this PR's detail now.
-            1 => return Action::Send(Command::Refresh),
+            SYNC => return Action::Send(Command::Refresh),
+            APPROVE => return self.prepare(WriteKind::Approve),
+            CHANGES => return self.prepare(WriteKind::RequestChanges),
+            COMMENT => return self.prepare(WriteKind::Comment),
+            DRAFT if self.pr.is_draft => return self.prepare(WriteKind::Ready),
+            DRAFT => return self.prepare(WriteKind::Draft),
+            REREQUEST => return self.prepare(WriteKind::RequestReview),
+            THREAD => {
+                let n = self.threads().len().max(1);
+                self.thread = if key.code == KeyCode::Char('N') {
+                    (self.thread + n - 1) % n
+                } else {
+                    (self.thread + 1) % n
+                };
+                self.follow.set(true);
+            }
+            REPLY => return self.prepare(WriteKind::Reply),
+            RESOLVE => {
+                let resolved = self
+                    .threads()
+                    .get(self.thread)
+                    .is_some_and(|th| th.is_resolved);
+                return self.prepare(if resolved {
+                    WriteKind::Unresolve
+                } else {
+                    WriteKind::Resolve
+                });
+            }
             _ => return Action::None,
         }
         Action::Consumed
+    }
+
+    fn notice(&mut self, pr: &ngt_proto::PrId, text: String, bad: bool) {
+        if *pr == self.pr.id {
+            self.notice = Some((text, bad));
+        }
     }
 
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::Pr(view) if view.summary.id == self.pr.id => {
                 self.pr = view.summary.clone();
+                self.node_id = Some(view.node_id.clone());
                 self.body = Some(view.body.clone());
                 // A newer snapshot clears an old failure; the same one does not.
                 if view.detail.as_ref().map(|d| d.fetched_at_ms)
@@ -303,6 +466,8 @@ impl Component for PrDetailView {
                 }
                 self.detail = view.detail.clone();
                 self.missing = false;
+                // Threads can come and go: keep the choice on one that exists.
+                self.thread = self.thread.min(self.threads().len().saturating_sub(1));
             }
             Update::DetailFailed { id, message, .. } if *id == self.pr.id => {
                 self.detail_error = Some(message.clone());
@@ -333,11 +498,20 @@ impl Component for PrDetailView {
             (Some(a), true) => format!("{a} (bot)"),
             (Some(a), false) => a.clone(),
         };
-        let mut lines = vec![
+        let mut lines = Vec::new();
+        if let Some((text, bad)) = &self.notice {
+            let (glyph, style) = if *bad {
+                (t.icons.bad, t.alert)
+            } else {
+                (t.icons.ok, t.good)
+            };
+            lines.push(Line::styled(format!(" {glyph} {}", clean(text)), style));
+        }
+        lines.extend([
             Line::styled(format!(" {}", clean(&p.title)), t.title),
             Line::raw(format!(" {} · {state} · by {}", p.pr_ref, clean(&author))),
             Line::raw(""),
-        ];
+        ]);
         match &p.details {
             None => {
                 let (g, s) = t.review(None);
@@ -393,7 +567,9 @@ impl Component for PrDetailView {
             t.dim,
         );
         lines.push(rule.clone());
-        lines.extend(self.detail_lines(ctx));
+        let (detail, chosen) = self.detail_lines(ctx);
+        let chosen = chosen.map(|at| lines.len() + at);
+        lines.extend(detail);
         lines.push(rule);
         match &self.body {
             None if self.missing => lines.push(Line::styled(
@@ -411,13 +587,22 @@ impl Component for PrDetailView {
         }
         // Rows after wrapping, so `j` stops where the content ends.
         let cols = usize::from(area.width.max(1));
-        let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(cols)).sum();
+        let rows_of = |l: &Line| l.width().max(1).div_ceil(cols);
+        let thread_row = chosen.map(|at| lines[..at].iter().map(rows_of).sum::<usize>());
+        let rows: usize = lines.iter().map(rows_of).sum();
         let max = u16::try_from(rows.saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX);
         self.max_scroll.set(max);
+        if self.follow.take()
+            && let Some(row) = thread_row
+        {
+            // The chosen thread near the top, one row of context above.
+            self.scroll
+                .set(u16::try_from(row.saturating_sub(1)).unwrap_or(u16::MAX));
+        }
         frame.render_widget(
             Paragraph::new(lines)
                 .wrap(Wrap { trim: false })
-                .scroll((self.scroll.min(max), 0)),
+                .scroll((self.scroll.get().min(max), 0)),
             area,
         );
     }

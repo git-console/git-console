@@ -60,6 +60,11 @@ struct State {
     /// Answers for `pr_by_number`, and what each call asked for.
     by_number: Mutex<VecDeque<Result<PrDetailRecord>>>,
     by_number_calls: Mutex<Vec<(String, u64)>>,
+    /// Answers for `write_context`.
+    contexts: Mutex<VecDeque<Result<crate::review::WriteContext>>>,
+    /// Every write sent, and the answers for them.
+    writes: Mutex<Vec<crate::review::WriteKind>>,
+    write_results: Mutex<VecDeque<Result<()>>>,
     detail_calls: Mutex<Vec<i64>>,
     /// The query of every search call.
     queries: Mutex<Vec<String>>,
@@ -108,6 +113,17 @@ impl Provider for Fake {
         self.0.detail_calls.lock().unwrap().push(clock());
         let next = self.0.details.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no detail answer".into())))
+    }
+
+    async fn write_context(&self, _node_id: &str) -> Result<crate::review::WriteContext> {
+        let next = self.0.contexts.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no context answer".into())))
+    }
+
+    async fn write(&self, w: &crate::review::Write) -> Result<()> {
+        self.0.writes.lock().unwrap().push(w.kind);
+        let next = self.0.write_results.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(()))
     }
 
     async fn pr_by_number(&self, full_name: &str, number: u64) -> Result<PrDetailRecord> {
@@ -1475,4 +1491,157 @@ async fn history_survives_a_restart() {
         matches!(&u, Update::History(h) if h == &["sync", "pr show org/app#1"]),
         "{u:?}"
     );
+}
+
+mod writes {
+    use super::*;
+    use crate::review::{Write, WriteContext, WriteKind, WriteTarget};
+    use ngt_proto::PrRef;
+
+    fn target() -> WriteTarget {
+        WriteTarget {
+            pr: pr_id(1),
+            pr_ref: PrRef {
+                host: Host::github_com(),
+                full_name: "org/app".into(),
+                number: 1,
+            },
+            node_id: "PR_1".into(),
+            thread: None,
+        }
+    }
+
+    fn context(own: bool) -> WriteContext {
+        WriteContext {
+            head_oid: "abc".into(),
+            viewer_is_author: own,
+            is_draft: false,
+            pending: None,
+            reviewers: vec![],
+        }
+    }
+
+    fn write(kind: WriteKind) -> Box<Write> {
+        Box::new(Write {
+            target: target(),
+            kind,
+            context: context(false),
+            body: Some("ok".into()),
+            reviewer: None,
+        })
+    }
+
+    fn is_write_answer(u: &Update) -> bool {
+        matches!(
+            u,
+            Update::Prepared { .. } | Update::Written { .. } | Update::WriteFailed { .. }
+        )
+    }
+
+    /// Nothing is sent without a prepare; a prepared write is sent once,
+    /// the PR is fetched again, and a second press sends nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_is_sent_once_and_only_after_prepare() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("write-once").await;
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(matches!(u, Update::WriteFailed { .. }), "{u:?}");
+        assert!(state.writes.lock().unwrap().is_empty(), "sent unprepared");
+
+        state.contexts.lock().unwrap().push_back(Ok(context(false)));
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_of(1, "SUCCESS")));
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Comment,
+        })
+        .await;
+        let u = run.until(is_write_answer).await;
+        assert!(matches!(u, Update::Prepared { .. }), "{u:?}");
+        // Prepared a comment; an approval is not what the user confirmed.
+        run.send(Command::Write(write(WriteKind::Approve))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(matches!(u, Update::WriteFailed { .. }), "{u:?}");
+        state.contexts.lock().unwrap().push_back(Ok(context(false)));
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Comment,
+        })
+        .await;
+        run.until(is_write_answer).await;
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(matches!(u, Update::Written { .. }), "{u:?}");
+        assert!(
+            run.seen
+                .iter()
+                .any(|u| conclusion(u).as_deref() == Some("SUCCESS")),
+            "the PR is fetched again and shown"
+        );
+
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(matches!(u, Update::WriteFailed { .. }), "{u:?}");
+        assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Comment]);
+    }
+
+    /// Approving your own PR is refused before any question.
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_comes_at_prepare() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("write-refuse").await;
+        state.contexts.lock().unwrap().push_back(Ok(context(true)));
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Approve,
+        })
+        .await;
+        let u = run.until(is_write_answer).await;
+        assert!(
+            matches!(&u, Update::WriteFailed { message, .. } if message.contains("your own")),
+            "{u:?}"
+        );
+        run.send(Command::Write(write(WriteKind::Approve))).await;
+        run.until(is_write_answer).await;
+        assert!(state.writes.lock().unwrap().is_empty());
+    }
+
+    /// A write whose answer never came may have been applied: it says so,
+    /// and the PR is fetched again so the view shows what GitHub has.
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_answer_is_unknown_and_the_pr_is_fetched_again() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("write-lost").await;
+        state.contexts.lock().unwrap().push_back(Ok(context(false)));
+        state
+            .write_results
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }));
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_of(1, "SUCCESS")));
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Resolve,
+        })
+        .await;
+        run.until(is_write_answer).await;
+        run.send(Command::Write(write(WriteKind::Resolve))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(
+            matches!(u, Update::WriteFailed { unknown: true, .. }),
+            "{u:?}"
+        );
+        assert_eq!(state.detail_calls.lock().unwrap().len(), 1);
+    }
 }

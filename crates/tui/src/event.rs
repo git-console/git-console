@@ -27,7 +27,7 @@ pub enum Event {
     Paste(String),
     FocusGained,
     FocusLost,
-    App(AppEvent),
+    App(Box<AppEvent>),
     /// A frame is due.
     Draw,
     /// Time passed: redraw so ages stay true.
@@ -74,7 +74,8 @@ impl FrameScheduler {
 /// The event source for the main loop. `S` is the terminal input stream:
 /// crossterm's `EventStream` at run time, a fake stream in tests.
 pub struct Events<S> {
-    terminal: S,
+    /// `None` while an editor has the terminal.
+    terminal: Option<S>,
     workers: mpsc::Receiver<AppEvent>,
     frames: FrameScheduler,
     signals: Signals,
@@ -87,7 +88,7 @@ where
 {
     pub fn new(terminal: S, workers: mpsc::Receiver<AppEvent>) -> io::Result<Self> {
         Ok(Self {
-            terminal,
+            terminal: Some(terminal),
             workers,
             frames: FrameScheduler::default(),
             signals: Signals::new()?,
@@ -97,6 +98,25 @@ where
                 t
             },
         })
+    }
+
+    /// Stop reading the terminal, so an editor that runs there gets every
+    /// key. Dropping crossterm's `EventStream` wakes and ends its reader
+    /// thread, which holds crossterm's global reader lock while it waits:
+    /// a new stream can only be made after this.
+    pub fn stop_terminal(&mut self) {
+        self.terminal = None;
+    }
+
+    /// Read the terminal again, from a new stream.
+    pub fn start_terminal(&mut self, terminal: S) {
+        self.terminal = Some(terminal);
+    }
+
+    /// Drop a SIGINT that came while an editor ran: Ctrl-C there stops the
+    /// editor, not ngt. SIGTERM and SIGHUP still count.
+    pub fn discard_interrupt(&mut self) {
+        self.signals.discard_interrupt();
     }
 
     pub fn request_frame(&mut self) {
@@ -121,7 +141,10 @@ where
         loop {
             let due = frames.due();
             tokio::select! {
-                input = std::future::poll_fn(|cx| std::pin::Pin::new(&mut *terminal).poll_next(cx)) => {
+                input = std::future::poll_fn(|cx| match terminal.as_mut() {
+                    Some(t) => std::pin::Pin::new(t).poll_next(cx),
+                    None => std::task::Poll::Pending,
+                }) => {
                     match input {
                         Some(Ok(ev)) => {
                             if let Some(ev) = from_terminal(ev) {
@@ -132,7 +155,7 @@ where
                         None => return Ok(Event::Quit),
                     }
                 }
-                Some(ev) = workers.recv() => return Ok(Event::App(ev)),
+                Some(ev) = workers.recv() => return Ok(Event::App(Box::new(ev))),
                 () = sleep_until(due), if due.is_some() => {
                     frames.drawn(Instant::now());
                     return Ok(Event::Draw);
@@ -185,6 +208,11 @@ impl Signals {
         })
     }
 
+    fn discard_interrupt(&mut self) {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        while let std::task::Poll::Ready(Some(())) = self.int.poll_recv(&mut cx) {}
+    }
+
     /// Wait for a signal; return 128 + its number.
     async fn recv(&mut self) -> u8 {
         tokio::select! {
@@ -204,6 +232,8 @@ impl Signals {
     fn new() -> io::Result<Self> {
         Ok(Self)
     }
+
+    fn discard_interrupt(&mut self) {}
 
     async fn recv(&mut self) -> u8 {
         std::future::pending::<u8>().await

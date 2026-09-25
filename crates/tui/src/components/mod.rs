@@ -66,6 +66,10 @@ pub trait Component {
         None
     }
 
+    /// A message about the last write on this view's PR. Only the PR view
+    /// shows one.
+    fn notice(&mut self, _pr: &ngt_proto::PrId, _text: String, _bad: bool) {}
+
     /// Show section `index`: the `:pr list --section` command. Only the
     /// list has sections.
     fn show_section(&mut self, _index: usize) -> Action {

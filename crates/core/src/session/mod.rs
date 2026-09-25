@@ -26,6 +26,7 @@ use crate::cache::{Cache, PrSummary, PrView, ScheduleState, SectionFetch, Sectio
 use crate::grammar::PrTarget;
 use crate::history;
 use crate::provider::Provider;
+use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use crate::{Error, ErrorCode, Result};
 
 pub mod schedule;
@@ -168,6 +169,25 @@ pub enum Update {
         code: &'static str,
         message: String,
     },
+    /// A write is ready to confirm: what it depends on, read just now.
+    Prepared {
+        target: WriteTarget,
+        kind: WriteKind,
+        context: WriteContext,
+    },
+    /// A write went through; the PR was fetched again (`Pr` follows).
+    Written {
+        target: WriteTarget,
+        kind: WriteKind,
+    },
+    /// A write was refused or failed. `unknown`: the answer never came,
+    /// so the host may have applied it; the PR was fetched again.
+    WriteFailed {
+        target: WriteTarget,
+        kind: WriteKind,
+        message: String,
+        unknown: bool,
+    },
     /// The session cannot reach the account: no token, the host refused it,
     /// or the network is down. Cached data, if any, stays on screen with its
     /// age.
@@ -210,6 +230,15 @@ pub enum Command {
     Find(PrTarget),
     /// Add a command-bar line to this account's history.
     Remember(String),
+    /// Read what a write depends on; answered with `Prepared` or
+    /// `WriteFailed`. Nothing is written.
+    Prepare {
+        target: WriteTarget,
+        kind: WriteKind,
+    },
+    /// Send a confirmed write, once. Only after a `Prepare` of the same
+    /// write on the same account, and never while another write runs.
+    Write(Box<Write>),
 }
 
 /// A provider with its account's cache, ready to sync.
@@ -293,6 +322,10 @@ enum Done<P> {
     Detail(PrId, std::path::PathBuf, Result<()>),
     /// A `Find` that went to the host, the cache it wrote to, and the PR.
     Found(PrTarget, std::path::PathBuf, Result<PrSummary>),
+    /// A prepare, and the cache of the account it read for.
+    Prepared(WriteTarget, WriteKind, PathBuf, Result<WriteContext>),
+    /// A write, the result, and whether fetching the PR again worked.
+    Written(Box<Write>, Result<()>, Result<()>),
 }
 
 /// A PR detail older than this is fetched again when opened.
@@ -329,6 +362,8 @@ struct Session<P> {
     detail_next_ms: Option<i64>,
     /// Where history files live; `None` keeps no history (tests).
     state_dir: Option<PathBuf>,
+    /// The last write prepared, for the account whose cache this is.
+    prepared: Option<(WriteTarget, WriteKind, PathBuf)>,
 }
 
 impl<P: Provider + Send + Sync> Session<P> {
@@ -490,6 +525,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             // new token, never write it into the new cache.
             self.open_pr = None;
             self.detail_next_ms = None;
+            self.prepared = None;
         }
         self.shown = Some((c.cache, c.label.clone()));
         self.provider = Some(Arc::new(c.provider));
@@ -675,6 +711,132 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(u).await
     }
 
+    fn write_failed(target: WriteTarget, kind: WriteKind, message: String) -> Update {
+        Update::WriteFailed {
+            target,
+            kind,
+            message,
+            unknown: false,
+        }
+    }
+
+    /// Read what a write depends on. Refusals that need no question (your
+    /// own PR, already a draft) come back at once.
+    fn prepare<'a>(
+        &mut self,
+        target: WriteTarget,
+        kind: WriteKind,
+    ) -> std::result::Result<Pending<'a, P>, Box<Update>>
+    where
+        P: 'a,
+    {
+        let (Some(provider), Some((cache, _))) = (self.provider.clone(), self.shown.clone()) else {
+            return Err(Box::new(Self::write_failed(
+                target,
+                kind,
+                "not connected to the host".into(),
+            )));
+        };
+        if target.pr.host != cache.account().host {
+            return Err(Box::new(Self::write_failed(
+                target,
+                kind,
+                "the PR is on another host".into(),
+            )));
+        }
+        self.prepared = None;
+        Ok(Box::pin(async move {
+            let result = provider.write_context(&target.node_id).await;
+            Done::Prepared(target, kind, cache.path().to_owned(), result)
+        }))
+    }
+
+    async fn prepared_done(
+        &mut self,
+        target: WriteTarget,
+        kind: WriteKind,
+        cache: PathBuf,
+        result: Result<WriteContext>,
+    ) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
+        }
+        let u = match result {
+            Ok(context) => match review::refusal(kind, &context) {
+                Some(why) => Self::write_failed(target, kind, why),
+                None => {
+                    self.prepared = Some((target.clone(), kind, cache));
+                    Update::Prepared {
+                        target,
+                        kind,
+                        context,
+                    }
+                }
+            },
+            Err(e) => Self::write_failed(target, kind, e.to_string()),
+        };
+        self.send(u).await
+    }
+
+    /// Send a confirmed write, then fetch the PR again, whatever happened.
+    fn write<'a>(&mut self, w: Box<Write>) -> std::result::Result<Pending<'a, P>, Box<Update>>
+    where
+        P: 'a,
+    {
+        let prepared = self.prepared.take();
+        let (provider, cache) = match (self.provider.clone(), self.shown.clone(), prepared) {
+            (Some(p), Some((cache, _)), Some((t, k, path)))
+                if t == w.target && k == w.kind && path == cache.path() =>
+            {
+                (p, cache)
+            }
+            _ => {
+                return Err(Box::new(Self::write_failed(
+                    w.target,
+                    w.kind,
+                    "the write was not prepared for this account; nothing was sent".into(),
+                )));
+            }
+        };
+        let clock = self.clock;
+        Ok(Box::pin(async move {
+            let result = provider.write(&w).await;
+            let started = clock();
+            let refreshed = match provider.pr_detail(&w.target.node_id).await {
+                Ok(detail) => cache.record_pr_detail(started, detail).await,
+                Err(e) => Err(e),
+            };
+            Done::Written(w, result, refreshed)
+        }))
+    }
+
+    async fn written(&mut self, w: Box<Write>, result: Result<()>, refreshed: Result<()>) -> bool {
+        let Write { target, kind, .. } = *w;
+        if let Err(e) = &refreshed {
+            tracing::warn!("fetching the PR after a write failed: {e}");
+        }
+        if refreshed.is_ok()
+            && let Some((cache, _)) = &self.shown
+            && let Ok(Some(pr)) = cache.get_pr(target.pr.clone()).await
+            && !self.send(Update::Pr(Box::new(pr))).await
+        {
+            return false;
+        }
+        let u = match result {
+            Ok(()) => Update::Written { target, kind },
+            Err(e) => {
+                tracing::warn!(code = e.code().as_str(), "write failed: {e}");
+                Update::WriteFailed {
+                    target,
+                    kind,
+                    unknown: e.code() == ErrorCode::Network,
+                    message: e.to_string(),
+                }
+            }
+        };
+        self.send(u).await
+    }
+
     /// When the open PR's detail is due, while the user is here.
     fn detail_wake_ms(&self) -> Option<i64> {
         if self.open_pr.is_none() || self.provider.is_none() || self.blocked {
@@ -815,6 +977,7 @@ pub async fn run<P, C, F>(
         open_pr: None,
         detail_next_ms: None,
         state_dir,
+        prepared: None,
     };
     if let Some((_, label)) = s.shown.clone()
         && (!s
@@ -832,6 +995,7 @@ pub async fn run<P, C, F>(
     let mut pending: Option<Pending<'_, P>> = Some(connecting(&mut connect));
     let mut detail_pending: Option<Pending<'_, P>> = None;
     let mut find_pending: Option<Pending<'_, P>> = None;
+    let mut write_pending: Option<Pending<'_, P>> = None;
     let mut due_ms: Option<i64> = None;
     loop {
         let now = clock();
@@ -886,6 +1050,32 @@ pub async fn run<P, C, F>(
                     s.remember(line).await;
                     true
                 }
+                Some(Command::Prepare { target, kind }) => {
+                    if write_pending.is_some() {
+                        s.send(Session::<P>::write_failed(target, kind, "another write is still running".into())).await
+                    } else {
+                        match s.prepare(target, kind) {
+                            Ok(fut) => {
+                                write_pending = Some(fut);
+                                true
+                            }
+                            Err(u) => s.send(*u).await,
+                        }
+                    }
+                }
+                Some(Command::Write(w)) => {
+                    if write_pending.is_some() {
+                        s.send(Session::<P>::write_failed(w.target, w.kind, "another write is still running; nothing was sent".into())).await
+                    } else {
+                        match s.write(w) {
+                            Ok(fut) => {
+                                write_pending = Some(fut);
+                                true
+                            }
+                            Err(u) => s.send(*u).await,
+                        }
+                    }
+                }
             },
             done = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
                 pending = None;
@@ -894,7 +1084,17 @@ pub async fn run<P, C, F>(
                     Done::Connected(Err(err)) => s.connect_failed(&err).await,
                     Done::Synced(result) => s.synced(result).await,
                     Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
-                    Done::Found(..) => unreachable!("finds run in their own slot"),
+                    Done::Found(..) | Done::Prepared(..) | Done::Written(..) => {
+                        unreachable!("finds and writes run in their own slots")
+                    }
+                }
+            },
+            done = async { write_pending.as_mut().expect("guarded").await }, if write_pending.is_some() => {
+                write_pending = None;
+                match done {
+                    Done::Prepared(target, kind, cache, result) => s.prepared_done(target, kind, cache, result).await,
+                    Done::Written(w, result, refreshed) => s.written(w, result, refreshed).await,
+                    _ => unreachable!("only writes run here"),
                 }
             },
             done = async { find_pending.as_mut().expect("guarded").await }, if find_pending.is_some() => {

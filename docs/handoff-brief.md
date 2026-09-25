@@ -125,9 +125,9 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:inbox` | `tool inbox --json` | `inbox` | read |
 | `:pulse` | `tool pulse --json` | `pulse` | read |
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
-| `a` on a PR | `tool pr approve <id> --confirm` | `pr_approve` | write, confirmed |
+| `v` on a PR (ADR 0019) | `tool pr approve <id> --confirm` | `pr_approve` | write, confirmed |
 | `m` on a PR | `tool pr merge <id> --strategy squash --dry-run` then `--confirm` | `pr_merge` | write, confirmed |
-| `r` on a thread | `tool pr resolve <id> <thread-id> --confirm` | `pr_resolve` | write, confirmed |
+| `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> --confirm` | `pr_resolve` | write, confirmed |
 | `c` on a PR (P2, not P0: NEX-34) | `tool pr checkout <id> [--worktree]` | none | local |
 | `:fleet <filter>` | `tool fleet merge --filter "author:bot ci:pass" --dry-run` | `fleet_preview` | bulk, dry-run first |
 | none | `tool agent-context <id> --format md` | `agent_context` | read, untrusted text tagged |

@@ -1311,3 +1311,188 @@ fn a_selected_pr_that_leaves_the_list_is_reported() {
     h.press(KeyCode::Esc);
     assert!(!h.screen(80, 24).contains(&note), "said once");
 }
+
+mod writes {
+    use super::*;
+    use ngt_core::review::{Reviewer, WriteContext, WriteKind};
+
+    fn context(reviewers: Vec<Reviewer>) -> WriteContext {
+        WriteContext {
+            head_oid: "0123456789abcdef".into(),
+            viewer_is_author: false,
+            is_draft: false,
+            pending: None,
+            reviewers,
+        }
+    }
+
+    /// The `Prepare` the app sent, answered with `context`.
+    fn prepared(h: &mut Harness, context: WriteContext) -> WriteKind {
+        let (target, kind) = commands_of(h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Prepare { target, kind } => Some((target, kind)),
+                _ => None,
+            })
+            .expect("a prepare");
+        h.app.update(&Update::Prepared {
+            target,
+            kind,
+            context,
+        });
+        kind
+    }
+
+    fn writes(h: &mut Harness) -> Vec<ngt_core::review::Write> {
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Write(w) => Some(*w),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn loaded() -> Harness {
+        let mut h = opened_with(with_detail(MIN));
+        let _ = commands_of(&mut h);
+        h
+    }
+
+    /// Nothing is sent without `y`: Enter, `n` and Esc cancel. `y` sends
+    /// once; a second press sends nothing more.
+    #[test]
+    fn nothing_is_sent_without_y_and_a_double_press_sends_once() {
+        let mut h = loaded();
+        for cancel in [KeyCode::Enter, KeyCode::Char('n'), KeyCode::Esc] {
+            h.press(KeyCode::Char('v'));
+            assert_eq!(prepared(&mut h, context(vec![])), WriteKind::Approve);
+            assert!(h.app.dialog_open());
+            h.press(cancel);
+            assert!(!h.app.dialog_open());
+            assert!(writes(&mut h).is_empty(), "{cancel:?} sent a write");
+        }
+        assert!(h.screen(80, 24).contains("nothing was sent"));
+
+        h.press(KeyCode::Char('v'));
+        prepared(&mut h, context(vec![]));
+        h.press(KeyCode::Char('y'));
+        h.press(KeyCode::Char('y'));
+        h.press(KeyCode::Char('v'));
+        let cmds = commands_of(&mut h);
+        let sent: Vec<_> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                Command::Write(w) => Some(w),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].kind, WriteKind::Approve);
+        assert_eq!(sent[0].context.head_oid, "0123456789abcdef");
+        assert!(
+            !cmds.iter().any(|c| matches!(c, Command::Prepare { .. })),
+            "no second prepare while one is on its way"
+        );
+        assert!(h.screen(80, 24).contains("still on its way"));
+    }
+
+    /// A text comes from the editor; a failed write keeps it for the next
+    /// try; an empty text sends nothing.
+    #[test]
+    fn the_text_is_written_in_the_editor_and_kept_when_a_write_fails() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('c'));
+        prepared(&mut h, context(vec![]));
+        assert_eq!(h.app.take_edit().as_deref(), Some(""));
+        h.app.edited(Ok("Please add a test.\n".into()));
+        insta::assert_snapshot!("confirm_comment_80x24", h.screen(80, 24));
+        h.press(KeyCode::Char('y'));
+        let w = writes(&mut h).pop().expect("sent");
+        assert_eq!(w.body.as_deref(), Some("Please add a test."));
+        h.app.update(&Update::WriteFailed {
+            target: w.target.clone(),
+            kind: w.kind,
+            message: "cannot reach github.com: timed out".into(),
+            unknown: true,
+        });
+        assert!(h.screen(200, 50).contains("GitHub may have applied it"));
+
+        h.press(KeyCode::Char('c'));
+        prepared(&mut h, context(vec![]));
+        assert_eq!(
+            h.app.take_edit().as_deref(),
+            Some("Please add a test.\n"),
+            "the draft is kept"
+        );
+        h.app.edited(Ok("  \n".into()));
+        assert!(!h.app.dialog_open());
+        assert!(writes(&mut h).is_empty());
+        assert!(h.screen(80, 24).contains("empty"));
+    }
+
+    /// `R` asks whom to ask again, then confirms.
+    #[test]
+    fn a_review_is_requested_from_a_chosen_reviewer() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('R'));
+        let r = |login: &str| Reviewer {
+            login: login.into(),
+            id: format!("U_{login}"),
+        };
+        prepared(&mut h, context(vec![r("lena"), r("jdoe")]));
+        insta::assert_snapshot!("pick_reviewer_80x24", h.screen(80, 24));
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        insta::assert_snapshot!("confirm_rerequest_ascii_80x24", {
+            let mut a = Harness::new(IconSet::Ascii).with(normal());
+            a.press(KeyCode::Enter);
+            a.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+            let _ = commands_of(&mut a);
+            a.press(KeyCode::Char('R'));
+            prepared(&mut a, context(vec![r("lena"), r("jdoe")]));
+            a.press(KeyCode::Down);
+            a.press(KeyCode::Enter);
+            a.screen(80, 24)
+        });
+        h.press(KeyCode::Char('y'));
+        let w = writes(&mut h).pop().expect("sent");
+        assert_eq!(w.reviewer.map(|r| r.login).as_deref(), Some("jdoe"));
+    }
+
+    /// Thread writes act on the chosen thread; `s` resolves an open one.
+    #[test]
+    fn thread_writes_act_on_the_chosen_thread() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('s'));
+        prepared(&mut h, context(vec![]));
+        insta::assert_snapshot!("confirm_resolve_200x50", h.screen(200, 50));
+        h.press(KeyCode::Char('y'));
+        let w = writes(&mut h).pop().expect("sent");
+        assert_eq!(w.kind, WriteKind::Resolve);
+        assert_eq!(w.target.thread.as_deref(), Some("T_1"));
+        h.app.update(&Update::Written {
+            target: w.target,
+            kind: w.kind,
+        });
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Char('s'));
+        let kind = prepared(&mut h, context(vec![]));
+        assert_eq!(kind, WriteKind::Unresolve, "the next thread is resolved");
+    }
+
+    /// A write that the other account prepared never continues.
+    #[test]
+    fn an_account_switch_ends_a_write() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('v'));
+        prepared(&mut h, context(vec![]));
+        h.app.update(&Update::Account {
+            label: "other@github.com".into(),
+            previous: Some("torben@github.com".into()),
+        });
+        assert!(!h.app.dialog_open());
+        h.press(KeyCode::Char('y'));
+        assert!(writes(&mut h).is_empty());
+    }
+}

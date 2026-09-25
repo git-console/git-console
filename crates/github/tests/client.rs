@@ -612,3 +612,176 @@ async fn a_missing_pr_by_number_is_not_found() {
     let err = gh.pr_by_number("cli/nope", 1).await.unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
 }
+
+mod writes {
+    use super::*;
+    use ngt_core::review::{PendingReview, Reviewer, Write, WriteContext, WriteKind, WriteTarget};
+    use ngt_proto::{Host, PrId, PrRef};
+
+    fn write(kind: WriteKind, pending: Option<PendingReview>) -> Write {
+        Write {
+            target: WriteTarget {
+                pr: PrId {
+                    host: Host::github_com(),
+                    repo_db_id: 1,
+                    number: 1,
+                },
+                pr_ref: PrRef {
+                    host: Host::github_com(),
+                    full_name: "o/r".into(),
+                    number: 1,
+                },
+                node_id: "PR_1".into(),
+                thread: Some("PRRT_1".into()),
+            },
+            kind,
+            context: WriteContext {
+                head_oid: "abc123".into(),
+                viewer_is_author: false,
+                is_draft: false,
+                pending,
+                reviewers: vec![],
+            },
+            body: Some("looks good".into()),
+            reviewer: Some(Reviewer {
+                login: "lena".into(),
+                id: "U_1".into(),
+            }),
+        }
+    }
+
+    /// The context as GitHub sends it (shape from the sandbox PR, 2026-09-25):
+    /// the viewer's pending review, and reviewers without the viewer, the
+    /// author and bots.
+    #[tokio::test]
+    async fn the_write_context_is_mapped() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
+                "viewer": { "login": "me" },
+                "node": {
+                    "__typename": "PullRequest", "headRefOid": "abc123", "isDraft": false,
+                    "viewerDidAuthor": false, "author": { "login": "octocat" },
+                    "reviews": { "nodes": [ { "id": "PRR_9", "viewerDidAuthor": true, "comments": { "totalCount": 2 } } ] },
+                    "latestReviews": { "nodes": [
+                        { "author": { "__typename": "User", "login": "lena", "id": "U_1" } },
+                        { "author": { "__typename": "User", "login": "me", "id": "U_me" } },
+                        { "author": { "__typename": "User", "login": "octocat", "id": "U_oc" } },
+                        { "author": { "__typename": "Bot", "login": "copilot" } }
+                    ] }
+                }
+            } })))
+            .mount(&server)
+            .await;
+        let ctx = gh.write_context("PR_1").await.unwrap();
+        assert_eq!(ctx.head_oid, "abc123");
+        assert_eq!(
+            ctx.pending,
+            Some(PendingReview {
+                id: "PRR_9".into(),
+                comments: 2
+            })
+        );
+        assert_eq!(
+            ctx.reviewers,
+            [Reviewer {
+                login: "lena".into(),
+                id: "U_1".into()
+            }]
+        );
+    }
+
+    /// An approval names the commit the user saw; with a pending review,
+    /// that review is submitted instead of a second one.
+    #[tokio::test]
+    async fn an_approval_is_for_the_seen_commit_or_submits_the_pending_review() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "id": "PR_1", "event": "APPROVE", "commit": "abc123" } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "data": { "addPullRequestReview": { "pullRequestReview": { "id": "PRR_2" } } } }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "id": "PRR_9", "event": "APPROVE" } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "data": { "submitPullRequestReview": { "pullRequestReview": { "id": "PRR_9" } } } }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        gh.write(&write(WriteKind::Approve, None)).await.unwrap();
+        let pending = PendingReview {
+            id: "PRR_9".into(),
+            comments: 1,
+        };
+        gh.write(&write(WriteKind::Approve, Some(pending)))
+            .await
+            .unwrap();
+    }
+
+    /// A write is sent once: a 502 or a timeout is reported, never retried
+    /// (the host may have applied it).
+    #[tokio::test]
+    async fn writes_are_never_retried() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(502))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let err = gh
+            .write(&write(WriteKind::Comment, None))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host, "{err}");
+    }
+
+    /// GitHub's refusals, as it sends them: the message reaches the user.
+    #[tokio::test]
+    async fn refusals_carry_the_hosts_words() {
+        for (status, body, code) in [
+            (
+                200,
+                json!({ "data": { "addPullRequestReview": null }, "errors": [{
+                    "type": "UNPROCESSABLE", "path": ["addPullRequestReview"],
+                    "message": "Review Can not approve your own pull request" }] }),
+                ErrorCode::Host,
+            ),
+            (
+                200,
+                json!({ "data": { "convertPullRequestToDraft": null } }),
+                ErrorCode::Host,
+            ),
+            (
+                403,
+                json!({ "message": "Resource not accessible by integration" }),
+                ErrorCode::Host,
+            ),
+            (
+                422,
+                json!({ "message": "Validation Failed" }),
+                ErrorCode::Host,
+            ),
+        ] {
+            let (server, gh) = setup().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(status).set_body_json(body.clone()))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let kind = if body["data"].get("convertPullRequestToDraft").is_some() {
+                WriteKind::Draft
+            } else {
+                WriteKind::Approve
+            };
+            let err = gh.write(&write(kind, None)).await.unwrap_err();
+            assert_eq!(err.code(), code, "{status}: {err}");
+            if status == 200 && kind == WriteKind::Approve {
+                assert!(err.to_string().contains("approve your own"), "{err}");
+            }
+        }
+    }
+}

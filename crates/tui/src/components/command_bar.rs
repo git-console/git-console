@@ -20,7 +20,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
 use super::input::{LineInput, Outcome};
-use super::text::{clean, fit, width};
+use super::text::{clean, fit, width, wrap};
 use crate::theme::Theme;
 
 /// Rows of completions the popup shows at most.
@@ -310,29 +310,6 @@ impl Default for CommandBar {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// `text` in lines of at most `room` cells, broken at spaces where it can.
-/// Leading spaces stay (help text is indented).
-fn wrap(text: &str, room: usize) -> Vec<String> {
-    let room = room.max(1);
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_inclusive(' ') {
-        if width(&line) + width(word.trim_end()) > room && !line.trim().is_empty() {
-            lines.push(line.trim_end().to_owned());
-            line.clear();
-        }
-        line.push_str(word);
-        while width(&line) > room {
-            // One word longer than the row: cut it.
-            let cut: String = line.chars().take(room).collect();
-            line = line[cut.len()..].to_owned();
-            lines.push(cut);
-        }
-    }
-    lines.push(line.trim_end().to_owned());
-    lines
 }
 
 /// How a lookup is shown while it runs.

@@ -16,6 +16,7 @@ pub mod grammar;
 pub mod history;
 pub mod paths;
 pub mod provider;
+pub mod review;
 pub mod session;
 pub mod time;
 

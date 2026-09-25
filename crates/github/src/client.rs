@@ -152,6 +152,18 @@ impl Client {
         }
     }
 
+    /// Run one GraphQL mutation: sent once, never retried. A retry after a
+    /// timeout could apply a write twice (GitHub has no idempotency key).
+    pub async fn mutate<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<Answer<T>> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
+        let (headers, bytes) = self.send_once(&body).await?;
+        decode(&self.host, &headers, &bytes)
+    }
+
     async fn send_once(&self, body: &serde_json::Value) -> Result<(HeaderMap, Vec<u8>)> {
         // Serial: hold the lock for the whole request.
         let mut last = self.last_request.lock().await;

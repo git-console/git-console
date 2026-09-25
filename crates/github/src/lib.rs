@@ -5,6 +5,7 @@ pub mod client;
 pub mod detail;
 pub mod search;
 mod time;
+pub mod write;
 
 use ngt_core::provider::{Provider, SearchResult, Viewer};
 use ngt_core::{Error, Result};
@@ -85,6 +86,23 @@ impl Provider for GitHub {
             )
             .await?;
         detail::to_record(self.client.host(), answer.data.into())
+    }
+
+    async fn write_context(&self, node_id: &str) -> Result<ngt_core::review::WriteContext> {
+        let answer = self
+            .client
+            .graphql::<write::ContextData>(write::CONTEXT, serde_json::json!({ "id": node_id }))
+            .await?;
+        write::to_context(self.client.host(), answer.data)
+    }
+
+    async fn write(&self, w: &ngt_core::review::Write) -> Result<()> {
+        let (query, variables, field) = write::mutation(w)?;
+        let answer = self
+            .client
+            .mutate::<serde_json::Value>(query, variables)
+            .await?;
+        write::check_answer(self.client.host(), &answer.data, field)
     }
 
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {

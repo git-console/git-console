@@ -6,12 +6,14 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ngt_core::complete::Context;
 use ngt_core::grammar::{self, BarOutcome, PrCommand, PrTarget};
 use ngt_core::history;
+use ngt_core::review::{self, Write, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Section, Update};
+use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
 use crate::action::Action;
@@ -19,7 +21,7 @@ use crate::components::command_bar::{BarEvent, CommandBar};
 use crate::components::input::{LineInput, Outcome};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
-use crate::components::text::{fit_middle, width};
+use crate::components::text::{clean, fit_middle, width, wrap};
 use crate::components::{Component, Ctx};
 use crate::event::AppEvent;
 use crate::keys::{self, Entry, HELP_ONLY, Key};
@@ -93,6 +95,29 @@ const BACK_KEY: usize = 6;
 const FORWARD: usize = 7;
 const LAST: usize = 8;
 
+/// A write on its way (NEX-37). One at a time; each step waits for the
+/// one before, so nothing is sent that the user did not confirm.
+enum Flow {
+    /// `Prepare` sent; waiting for what the write depends on.
+    Preparing(WriteTarget, WriteKind),
+    /// The editor is open for the text.
+    Editing(Box<Write>),
+    /// Choosing whom to ask again for a review.
+    Picking(Box<Write>, usize),
+    /// Asking; the default is No.
+    Confirming(Box<Write>),
+    /// Sent; waiting for the host.
+    Sending(WriteTarget, WriteKind),
+}
+
+/// A kept text, per PR, write and thread: a failed or cancelled write
+/// never loses what was typed.
+type DraftKey = (PrId, WriteKind, Option<String>);
+
+fn draft_key(w: &Write) -> DraftKey {
+    (w.target.pr.clone(), w.kind, w.target.thread.clone())
+}
+
 /// The `?` overlay: a filter over every key that works now.
 struct Help {
     input: LineInput,
@@ -134,6 +159,11 @@ pub struct App {
     aliases: BTreeMap<String, String>,
     /// This account's command-bar history, newest first.
     history: Vec<String>,
+    flow: Option<Flow>,
+    /// The text the editor should start with, when the main loop should
+    /// open it.
+    edit: Option<String>,
+    drafts: HashMap<DraftKey, String>,
 }
 
 /// A key tells the session "the user is here" at most this often: enough
@@ -161,6 +191,9 @@ impl App {
             section_titles,
             aliases: BTreeMap::new(),
             history: Vec::new(),
+            flow: None,
+            edit: None,
+            drafts: HashMap::new(),
         }
     }
 
@@ -203,6 +236,9 @@ impl App {
         if self.bar.is_some() {
             return self.bar_key(key);
         }
+        if matches!(self.flow, Some(Flow::Picking(..) | Flow::Confirming(_))) {
+            return self.dialog_key(key);
+        }
         let action = match self.top_mut().handle_key(key) {
             Action::None => match keys::find(GLOBAL, &key) {
                 Some(i) if self.global_available(i) => self.run_global(i),
@@ -216,6 +252,97 @@ impl App {
     /// Whether the help is open.
     pub fn help_open(&self) -> bool {
         self.help.is_some()
+    }
+
+    /// The editor text the main loop should open, once.
+    pub fn take_edit(&mut self) -> Option<String> {
+        self.edit.take()
+    }
+
+    /// The editor closed: check the text, keep it as a draft, then ask.
+    pub fn edited(&mut self, text: std::result::Result<String, String>) {
+        let Some(Flow::Editing(mut w)) = self.flow.take() else {
+            return;
+        };
+        let text = match text {
+            Ok(text) => text,
+            Err(e) => return self.notify(&w.target.pr, e, true),
+        };
+        self.drafts.insert(draft_key(&w), text.clone());
+        match review::check_body(&text) {
+            Ok(body) => {
+                w.body = Some(body);
+                self.flow = Some(Flow::Confirming(w));
+            }
+            Err(e) => self.notify(&w.target.pr, e, true),
+        }
+    }
+
+    /// Whether a write dialog (reviewer choice or confirmation) is open.
+    pub fn dialog_open(&self) -> bool {
+        matches!(self.flow, Some(Flow::Picking(..) | Flow::Confirming(_)))
+    }
+
+    fn notify(&mut self, pr: &PrId, text: String, bad: bool) {
+        for view in self.stack.iter_mut().chain(self.forward.iter_mut()) {
+            view.notice(pr, text.clone(), bad);
+        }
+    }
+
+    /// A write's context arrived: the text, the reviewer, then the question.
+    fn advance(&mut self, w: Box<Write>) {
+        if w.kind.needs_body() {
+            self.edit = Some(self.drafts.get(&draft_key(&w)).cloned().unwrap_or_default());
+            self.flow = Some(Flow::Editing(w));
+        } else if w.kind == WriteKind::RequestReview {
+            self.flow = Some(Flow::Picking(w, 0));
+        } else {
+            self.flow = Some(Flow::Confirming(w));
+        }
+    }
+
+    /// Keys in the reviewer choice and the confirmation. Only `y` sends;
+    /// Enter, `n` and Esc cancel.
+    fn dialog_key(&mut self, key: KeyEvent) {
+        let plain = !key.modifiers.intersects(
+            crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT,
+        );
+        match self.flow.take() {
+            Some(Flow::Picking(mut w, cursor)) => {
+                let n = w.context.reviewers.len();
+                match key.code {
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        self.flow = Some(Flow::Picking(w, (cursor + 1).min(n.saturating_sub(1))));
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        self.flow = Some(Flow::Picking(w, cursor.saturating_sub(1)));
+                    }
+                    KeyCode::Enter => {
+                        w.reviewer = w.context.reviewers.get(cursor).cloned();
+                        self.flow = Some(Flow::Confirming(w));
+                    }
+                    KeyCode::Esc | KeyCode::Char('q') => self.cancelled(&w),
+                    _ => self.flow = Some(Flow::Picking(w, cursor)),
+                }
+            }
+            Some(Flow::Confirming(w)) => match key.code {
+                KeyCode::Char('y' | 'Y') if plain => {
+                    self.notify(&w.target.pr, format!("sending: {}…", w.kind.verb()), false);
+                    self.flow = Some(Flow::Sending(w.target.clone(), w.kind));
+                    self.send(Command::Write(w));
+                }
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
+                    self.cancelled(&w)
+                }
+                KeyCode::Char('c') if !plain => self.cancelled(&w),
+                _ => self.flow = Some(Flow::Confirming(w)),
+            },
+            other => self.flow = other,
+        }
+    }
+
+    fn cancelled(&mut self, w: &Write) {
+        self.notify(&w.target.pr, "cancelled; nothing was sent".into(), false);
     }
 
     /// Whether the command bar is open.
@@ -484,6 +611,17 @@ impl App {
                 self.stack.push(Box::new(PrDetailView::new(*pr)));
                 self.send(Command::Open(id));
             }
+            Action::Send(Command::Prepare { target, kind }) => {
+                if self.flow.is_some() {
+                    return self.notify(
+                        &target.pr,
+                        "another write is still on its way; nothing was sent".into(),
+                        true,
+                    );
+                }
+                self.flow = Some(Flow::Preparing(target.clone(), kind));
+                self.send(Command::Prepare { target, kind });
+            }
             Action::Send(cmd) => self.send(cmd),
             Action::Suspend => self.suspend = true,
         }
@@ -508,8 +646,12 @@ impl App {
         if let Update::Account { label, previous } = event {
             // Another account: close every view of the old one.
             if self.account.as_ref().is_some_and(|a| a != label) {
-                // Views of the old account must never come back with `]`.
+                // Views of the old account must never come back with `]`;
+                // nor may its writes or drafts continue.
                 self.forward.clear();
+                self.flow = None;
+                self.edit = None;
+                self.drafts.clear();
                 if self.stack.len() > 1 {
                     self.stack.truncate(1);
                     self.send(Command::Close);
@@ -519,6 +661,49 @@ impl App {
             self.previous_account = previous.clone();
         }
         match event {
+            Update::Prepared {
+                target,
+                kind,
+                context,
+            } if matches!(&self.flow, Some(Flow::Preparing(t, k)) if t == target && k == kind) => {
+                self.flow = None;
+                self.advance(Box::new(Write {
+                    target: target.clone(),
+                    kind: *kind,
+                    context: context.clone(),
+                    body: None,
+                    reviewer: None,
+                }));
+            }
+            Update::Written { target, kind } if matches!(&self.flow, Some(Flow::Sending(t, k)) if t == target && k == kind) =>
+            {
+                self.flow = None;
+                self.drafts
+                    .remove(&(target.pr.clone(), *kind, target.thread.clone()));
+                self.notify(
+                    &target.pr,
+                    format!("done: {}; the PR below is fresh", kind.verb()),
+                    false,
+                );
+            }
+            Update::WriteFailed {
+                target,
+                kind,
+                message,
+                unknown,
+            } if matches!(&self.flow, Some(Flow::Preparing(t, k) | Flow::Sending(t, k)) if t == target && k == kind) =>
+            {
+                self.flow = None;
+                let text = if *unknown {
+                    format!(
+                        "{message}. The answer did not arrive: GitHub may have applied it. \
+                         The PR below was fetched again; check it before you try again"
+                    )
+                } else {
+                    message.clone()
+                };
+                self.notify(&target.pr, text, true);
+            }
             Update::History(lines) => self.history.clone_from(lines),
             Update::Found { target, pr } => {
                 if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
@@ -561,6 +746,84 @@ impl App {
         if let Some(help) = &self.help {
             self.render_help(frame, body, help);
         }
+        self.render_dialog(frame, body);
+    }
+
+    /// The reviewer choice or the confirmation of a write, over the view.
+    fn render_dialog(&self, frame: &mut Frame, area: Rect) {
+        let t = &self.theme;
+        let (title, lines): (&str, Vec<Line<'static>>) = match &self.flow {
+            Some(Flow::Picking(w, cursor)) => (
+                "re-request review from · enter picks · esc cancels",
+                w.context
+                    .reviewers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| {
+                        let row = Line::raw(format!(" {}", clean(&r.login)));
+                        if i == *cursor {
+                            row.style(t.selected)
+                        } else {
+                            row
+                        }
+                    })
+                    .collect(),
+            ),
+            Some(Flow::Confirming(w)) => {
+                // Inside the border, one space each side.
+                let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
+                let mut lines: Vec<Line<'static>> = review::describe(w)
+                    .into_iter()
+                    .enumerate()
+                    .flat_map(|(i, l)| {
+                        let style = if i == 0 {
+                            t.title
+                        } else {
+                            ratatui::style::Style::new()
+                        };
+                        wrap(&clean(&l), room)
+                            .into_iter()
+                            .map(move |part| Line::styled(format!(" {part}"), style))
+                    })
+                    .collect();
+                if let Some(body) = &w.body {
+                    let bar = t.icons.border.vertical_left;
+                    lines.push(Line::raw(""));
+                    for l in body.lines().take(6) {
+                        lines.push(Line::styled(format!(" {bar} {}", clean(l)), t.dim));
+                    }
+                    if body.lines().count() > 6 {
+                        lines.push(Line::styled(format!(" {bar} {}", t.icons.ellipsis), t.dim));
+                    }
+                }
+                lines.push(Line::raw(""));
+                lines.push(Line::from(vec![
+                    Span::styled(" y ", t.key),
+                    Span::raw("send   "),
+                    Span::styled("n / esc / enter ", t.key),
+                    Span::raw("cancel"),
+                ]));
+                ("confirm · nothing is sent without y", lines)
+            }
+            _ => return,
+        };
+        let width = area.width.saturating_sub(4).min(72);
+        let height = u16::try_from(lines.len() + 2)
+            .unwrap_or(u16::MAX)
+            .min(area.height);
+        let rect = Rect {
+            x: area.x + (area.width.saturating_sub(width)) / 2,
+            y: area.y + (area.height.saturating_sub(height)) / 2,
+            width,
+            height,
+        };
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            Paragraph::new(lines)
+                .wrap(ratatui::widgets::Wrap { trim: false })
+                .block(t.block(title)),
+            rect,
+        );
     }
 
     /// The `?` overlay over the view: a filter line, then the view's keys

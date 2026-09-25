@@ -208,6 +208,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   rows only when the list stopped at `LIST_LIMIT`.
 - Two `spawn_blocking` tasks that read, change and write one file lose
   updates. Await such writes in order (the session's history save does).
+- Writes go prepare, confirm, send once (ADR 0019). Mutations use
+  `Client::mutate`, which never retries; never send one through `graphql`.
+- crossterm's `EventStream` reader thread holds crossterm's global reader
+  lock while it waits. Drop the stream before `EventStream::new()` (the
+  editor hand-off in `lib.rs`), or `new()` blocks until the next key.
+- pyte has no alternate screen and does not answer cursor-position
+  queries. Do not use ratatui's `Terminal::clear` outside the first frame;
+  clear through the backend.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 

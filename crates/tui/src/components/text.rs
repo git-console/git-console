@@ -105,6 +105,29 @@ pub fn fit_middle(s: &str, max: usize, ellipsis: &str) -> String {
     )
 }
 
+/// `text` in lines of at most `room` cells, broken at spaces where it can.
+/// Leading spaces stay (help text is indented).
+pub fn wrap(text: &str, room: usize) -> Vec<String> {
+    let room = room.max(1);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_inclusive(' ') {
+        if width(&line) + width(word.trim_end()) > room && !line.trim().is_empty() {
+            lines.push(line.trim_end().to_owned());
+            line.clear();
+        }
+        line.push_str(word);
+        while width(&line) > room {
+            // One word longer than the row: cut it.
+            let cut: String = line.chars().take(room).collect();
+            line = line[cut.len()..].to_owned();
+            lines.push(cut);
+        }
+    }
+    lines.push(line.trim_end().to_owned());
+    lines
+}
+
 /// `s` right-aligned in `max` cells (cut from the left side's end if too long).
 pub fn right(s: &str, max: usize, ellipsis: &str) -> String {
     let w = width(s);
