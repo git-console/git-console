@@ -9,7 +9,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
 use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
-use ngt_proto::PrId;
+use ngt_proto::{PrId, PrState};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -577,10 +577,13 @@ fn row(pr: &PrSummary, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
     }
     text.push_str(&right(&format!("#{}", pr.id.number), c.number, ell));
     text.push(' ');
-    let title = if pr.is_draft {
-        format!("[draft] {}", pr.title)
-    } else {
-        pr.title.clone()
+    // What the host says about the PR's state, even in an `is:open` section:
+    // the search index can lag behind during GitHub incidents.
+    let title = match (pr.state, pr.is_draft) {
+        (PrState::Merged, _) => format!("[merged] {}", pr.title),
+        (PrState::Closed, _) => format!("[closed] {}", pr.title),
+        (PrState::Open, true) => format!("[draft] {}", pr.title),
+        (PrState::Open, false) => pr.title.clone(),
     };
     text.push_str(&fit(&title, c.title, ell));
     text.push(' ');

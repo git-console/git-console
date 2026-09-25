@@ -543,3 +543,25 @@ async fn a_pr_that_is_gone_is_not_found() {
     let err = gh.pr_detail("PR_x").await.unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
 }
+
+/// NEX-40: a 429 without rate-limit headers is still a rate limit, with
+/// GitHub's minimum wait of a minute.
+#[tokio::test]
+async fn a_bare_429_is_a_rate_limit_of_a_minute() {
+    let (server, gh) = setup().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(429).set_body_string("slow down"))
+        .mount(&server)
+        .await;
+    let err = gh.search_prs("q").await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ngt_core::Error::RateLimited {
+                retry_after_secs: 60,
+                ..
+            }
+        ),
+        "{err}"
+    );
+}

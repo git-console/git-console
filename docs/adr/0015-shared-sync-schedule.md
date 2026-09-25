@@ -3,6 +3,9 @@
 Date: 2026-09-25
 Status: Accepted 2026-09-25 by the founder (NEX-15). Replaces the pollers,
 the search cap and the lease of 0007.
+Amended 2026-09-25 (NEX-40): repeated rate limits wait at least the host's
+time and grow with the backoff; other host errors wait at least 60 s; a
+bare 429 waits 60 s. See `session::schedule::backoff`.
 
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,

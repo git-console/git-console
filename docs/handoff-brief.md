@@ -160,14 +160,18 @@ Each box ends with a gate; the dogfood phase is the one that decides whether the
 
 **P0 — MVP, GitHub only (weeks 5–10).**
 
-- Sync worker with ETag polling, backoff, per-section cursors, "last synced" indicator
-- FTS5 search over titles, bodies, comments and commit messages
-- `:` command bar, aliases, `/` filter, header hint bar, breadcrumbs, `?` help overlay
-- Saved sections (needs my review, mine, failing checks) in a TOML config with good defaults
-- PR detail: diff with lazy highlighting, checks, review threads with code context
-- CI: run list, job status, log tailing, re-run
-- `:xray pr` tree
-- Writes: approve, request changes, comment, resolve, merge, each behind a confirmation (checkout moved to P2 with worktree-per-PR: NEX-34)
+P0 order (founder, 2026-09-25, after `docs/research/engineering/16-market-and-next-decisions.md`; Linear is the source of truth):
+
+- Sync worker with backoff and a shared schedule, "last synced" indicator (done: ADR 0015)
+- PR detail: checks, reviews, review threads with code context (done: ADR 0017)
+- Saved sections in a TOML config with good defaults (done: `docs/specs/config.md`)
+- `:` command bar, aliases, `/` filter, `?` help overlay, breadcrumbs (NEX-28)
+- Quick review actions without a diff: approve, request changes, comment, reply, resolve, re-request review, draft/ready, each behind a confirmation (NEX-37). Dogfooding can start here.
+- Changes since my last review (NEX-38; moved from P1)
+- Diff with lazy highlighting (NEX-29), then line comments in a pending review and merge (NEX-30)
+- CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)
+- FTS5 search over titles, bodies, comments and commit messages (NEX-32)
+- `:xray pr` tree: deferred until after dogfooding (NEX-33). Checkout: P2 with worktree-per-PR (NEX-34)
 - Core API shaped so the CLI can be added after launch without rework (stable IDs, serializable state)
 - Plain-Unicode fallback, no Nerd Font requirement
 

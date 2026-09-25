@@ -60,25 +60,29 @@ pub fn jitter(d: Duration, unit: f64) -> Duration {
 /// How long to wait after a failed sync, or `None` when retrying cannot
 /// help (the token is missing or refused): only `r` tries again.
 ///
-/// `failures` counts consecutive failures, this one included. A rate limit
-/// waits as long as the host says. Other failures back off with full
-/// jitter: a random wait below `BACKOFF_BASE × 2^(failures-1)`, capped.
+/// `failures` counts consecutive failures, this one included. The backoff
+/// is full jitter: a random wait below `BACKOFF_BASE × 2^(failures-1)`,
+/// capped. A rate limit waits at least as long as the host says; other host
+/// errors at least `BACKOFF_BASE`; network errors only the backoff.
 pub fn backoff(err: &Error, failures: u32, unit: f64) -> Option<Duration> {
+    let exp = failures.saturating_sub(1).min(16);
+    let ceiling = BACKOFF_BASE.saturating_mul(1 << exp).min(BACKOFF_CAP);
+    // Never retry sooner than a second, whatever the draw.
+    let jitter = ceiling
+        .mul_f64(unit.clamp(0.0, 1.0))
+        .max(Duration::from_secs(1));
     match err {
         Error::Auth { .. } => None,
+        // The host's wait, growing while rate limits persist (GitHub's
+        // guidance for secondary limits).
         Error::RateLimited {
             retry_after_secs, ..
-        } => Some(Duration::from_secs((*retry_after_secs).max(1))),
-        _ => {
-            let exp = failures.saturating_sub(1).min(16);
-            let ceiling = BACKOFF_BASE.saturating_mul(1 << exp).min(BACKOFF_CAP);
-            // Never retry sooner than a second, whatever the draw.
-            Some(
-                ceiling
-                    .mul_f64(unit.clamp(0.0, 1.0))
-                    .max(Duration::from_secs(1)),
-            )
-        }
+        } => Some(Duration::from_secs((*retry_after_secs).max(1)).max(jitter)),
+        // The network may come back any second.
+        Error::Network { .. } => Some(jitter),
+        // An unexplained refusal or a server error that outlived the
+        // client's retries: at least a minute, as for a secondary limit.
+        _ => Some(jitter.max(BACKOFF_BASE)),
     }
 }
 
@@ -158,6 +162,46 @@ mod tests {
             remediation: "login".into(),
         };
         assert_eq!(backoff(&auth, 1, 0.5), None);
+    }
+
+    /// NEX-40: while rate limits persist, the wait grows (GitHub: "an
+    /// exponentially increasing amount of time"), never below the host's.
+    #[test]
+    fn repeated_rate_limits_wait_longer() {
+        let rate = Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        };
+        assert_eq!(
+            backoff(&rate, 1, 0.9),
+            Some(MIN),
+            "the host's wait at first"
+        );
+        assert_eq!(
+            backoff(&rate, 5, 1.0),
+            Some(15 * MIN),
+            "grows while it persists"
+        );
+        assert!(
+            backoff(&rate, 5, 0.0).unwrap() >= MIN,
+            "never below the host's"
+        );
+    }
+
+    /// NEX-40: a host error (an unexplained 403, a 5xx that outlived the
+    /// client's retries) waits at least 60 s; only the network retries sooner.
+    #[test]
+    fn host_errors_wait_at_least_a_minute() {
+        let host = Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 403: forbidden".into(),
+        };
+        assert_eq!(backoff(&host, 1, 0.0), Some(MIN));
+        let net = Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        };
+        assert!(backoff(&net, 1, 0.0).unwrap() < MIN);
     }
 
     #[test]

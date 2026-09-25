@@ -31,8 +31,11 @@ them. When the file has `[[sections]]`, these replace the defaults (founder,
 | `title` | The tab name. Required, not empty. |
 | `query` | A GitHub search query. Required. `is:pr` is added when the query has neither `is:pr` nor `type:pr`; without it the host's total would count issues too. |
 
-Two sections with the same query (after whitespace is collapsed) are a
-config error. The normalized query is the section's cache key: changing a
+A query with `is:issue` or `type:issue` is a config error: a section lists
+pull requests. Two sections with the same query (after whitespace is
+collapsed) are a config error. ngt sends `sort:updated-desc` with a query
+that has no `sort:`, so a fetch of several pages sees one stable order; the
+key does not include it. The normalized query is the section's cache key: changing a
 query starts that section's cache afresh.
 
 Defaults:

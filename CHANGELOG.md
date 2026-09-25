@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Fixed
+- Repeated rate limits now wait longer each time; unexplained host errors wait
+  at least a minute; a bare 429 counts as a rate limit.
+- A section query for issues is a config error instead of an empty section.
+- Searches use a stable sort, so multi-page results do not shift.
+- A PR that is no longer open says `[merged]` or `[closed]` in any section.
 - One `r` while offline or without a token no longer starts a reconnect loop.
 - After an account switch, a PR opened from the old account is no longer
   fetched with the new account's token.

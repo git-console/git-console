@@ -1233,7 +1233,7 @@ async fn showing_a_section_paints_its_cache_then_syncs_it() {
     assert_eq!(numbers(last_section(&run.seen)), vec![8, 7]);
     assert_eq!(
         state.queries.lock().unwrap().as_slice(),
-        [review.key.clone(), mine.key.clone()]
+        [review.search_query(), mine.search_query()]
     );
     // Its own schedule: the review queue's sync just now does not delay it.
     let synced = *state.calls.lock().unwrap().last().unwrap();
@@ -1299,4 +1299,27 @@ async fn a_fresh_section_is_not_synced_on_show() {
         state.calls.lock().unwrap().is_empty(),
         "synced fresh data on show"
     );
+}
+
+/// NEX-40: a section of issues would look like an empty PR section: an
+/// error instead of a plausible wrong answer.
+#[test]
+fn an_issue_query_is_refused() {
+    for q in ["is:issue is:open", "type:issue author:@me", "IS:ISSUE"] {
+        assert!(Section::new("x", q).is_err(), "{q}");
+    }
+}
+
+/// NEX-40: the host gets a stable order (best match can shift between
+/// pages); a sort the user gave is kept; the cache key never changes.
+#[test]
+fn the_search_query_has_a_stable_sort() {
+    let s = Section::new("x", "is:open author:@me").unwrap();
+    assert_eq!(
+        s.search_query(),
+        "is:pr is:open author:@me sort:updated-desc"
+    );
+    assert_eq!(s.key, "is:pr is:open author:@me");
+    let own = Section::new("x", "is:open sort:created-asc").unwrap();
+    assert_eq!(own.search_query(), own.key);
 }

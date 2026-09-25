@@ -248,6 +248,13 @@ fn classify(host: &Host, status: StatusCode, headers: &HeaderMap, body: &[u8]) -
                 retry_after_secs: wait,
             });
         }
+        // A 429 is a rate limit even without headers: wait GitHub's minimum.
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(Error::RateLimited {
+                host: host_s,
+                retry_after_secs: 60,
+            });
+        }
         if header("x-github-sso").is_some() {
             return Err(Error::Auth {
                 message: format!("{host} requires SAML single sign-on for this token"),

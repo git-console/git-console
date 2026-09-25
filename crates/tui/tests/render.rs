@@ -959,3 +959,21 @@ fn a_single_section_has_no_tabs() {
     assert!(screen.contains(" Needs my review (7) ──"), "{screen}");
     assert!(!screen.contains('['), "{screen}");
 }
+
+/// NEX-40: a row whose live state is not open says so, even in an `is:open`
+/// section (the search index can lag during GitHub incidents).
+#[test]
+fn a_row_that_is_no_longer_open_says_so() {
+    let mut prs = queue();
+    prs[0].state = PrState::Merged;
+    prs[1].state = PrState::Closed;
+    let screen = Harness::new(IconSet::Unicode)
+        .with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(synced(MIN, None)),
+            prs,
+        })
+        .screen(120, 12);
+    assert!(screen.contains("[merged] Fix token refresh"), "{screen}");
+    assert!(screen.contains("[closed]"), "{screen}");
+}

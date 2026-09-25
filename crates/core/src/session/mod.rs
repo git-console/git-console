@@ -58,9 +58,16 @@ impl Section {
         if words.is_empty() {
             return Err(Error::Usage(format!("section `{title}` needs a query")));
         }
-        let is_pr = words
+        let is = |w: &&str, v: &str| w.eq_ignore_ascii_case(v);
+        if words
             .iter()
-            .any(|w| w.eq_ignore_ascii_case("is:pr") || w.eq_ignore_ascii_case("type:pr"));
+            .any(|w| is(w, "is:issue") || is(w, "type:issue"))
+        {
+            return Err(Error::Usage(format!(
+                "section `{title}` searches issues; sections list pull requests"
+            )));
+        }
+        let is_pr = words.iter().any(|w| is(w, "is:pr") || is(w, "type:pr"));
         let mut key = if is_pr {
             String::new()
         } else {
@@ -71,6 +78,21 @@ impl Section {
             key,
             title: title.to_owned(),
         })
+    }
+
+    /// The query sent to the host: the key, plus `sort:updated-desc` when the
+    /// user gave no sort. Best-match order can shift between pages; a fixed
+    /// order keeps a multi-page fetch consistent. The key stays the same.
+    pub fn search_query(&self) -> String {
+        let sorted = self
+            .key
+            .split_whitespace()
+            .any(|w| w.len() > 5 && w[..5].eq_ignore_ascii_case("sort:"));
+        if sorted {
+            self.key.clone()
+        } else {
+            format!("{} sort:updated-desc", self.key)
+        }
     }
 
     /// Pull requests that request my review (the M1 section).
@@ -204,7 +226,7 @@ pub async fn sync_section<P: Provider>(
         let retry_in = schedule::backoff(&error, failures + 1, schedule::random_unit());
         Failure { error, retry_in }
     };
-    match provider.search_prs(&section.key).await {
+    match provider.search_prs(&section.search_query()).await {
         Ok(found) => cache
             .record_section_fetch(SectionFetch {
                 section_key: section.key.clone(),
