@@ -25,6 +25,12 @@ pub enum ErrorCode {
     Internal,
 }
 
+impl serde::Serialize for ErrorCode {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
 impl ErrorCode {
     /// The name agents match on.
     pub fn as_str(self) -> &'static str {

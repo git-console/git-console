@@ -4,6 +4,7 @@
 //! so writes never race and the render thread never touches the disk.
 //! Spec: `docs/specs/cache-schema.md`.
 
+pub mod inspect;
 mod read;
 mod schema;
 mod write;

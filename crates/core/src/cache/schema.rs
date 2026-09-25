@@ -148,6 +148,11 @@ pub fn check_fit(conn: &Connection) -> Result<Fit> {
     })
 }
 
+/// True when every step is applied and the file carries this version.
+pub fn is_current(conn: &Connection) -> Result<bool> {
+    Ok(user_version(conn)? == STEPS.len() && check_fit(conn)? == Fit::Migrate)
+}
+
 /// Apply pending steps in one transaction, then check foreign keys.
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let applied = user_version(conn)?;

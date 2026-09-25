@@ -44,13 +44,16 @@ impl Sandbox {
         let root = std::env::temp_dir().join(format!("ngt-term-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(root.join("empty-bin")).unwrap();
         fixture::write(&root.join("cache"), &root.join("state"), 2_000);
         Self { root }
     }
 
-    /// No PATH: `gh` is not found, so the session never reaches the network.
+    /// An empty PATH: `gh` is not found, so the session never reaches the
+    /// network. Without PATH the system would search /bin and /usr/bin.
     fn env(&self) -> Vec<(&'static str, PathBuf)> {
         vec![
+            ("PATH", self.root.join("empty-bin")),
             ("HOME", self.root.clone()),
             ("NGT_CONFIG_DIR", self.root.join("config")),
             ("NGT_CACHE_DIR", self.root.join("cache")),

@@ -1,6 +1,8 @@
 //! End-to-end tests of the `ngt` binary, run the way an agent runs it:
 //! no terminal, a clean environment, private temporary directories.
 
+mod fixture;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -13,6 +15,7 @@ impl Sandbox {
         let root = std::env::temp_dir().join(format!("ngt-it-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(root.join("empty-bin")).unwrap();
         Self { root }
     }
 
@@ -24,6 +27,9 @@ impl Sandbox {
             .env("NGT_CONFIG_DIR", self.root.join("config"))
             .env("NGT_CACHE_DIR", self.root.join("cache"))
             .env("NGT_STATE_DIR", self.root.join("state"))
+            // An empty PATH, not none: without PATH the system searches
+            // /bin and /usr/bin, and would find a real, logged-in gh.
+            .env("PATH", self.root.join("empty-bin"))
             .stdin(Stdio::null());
         for (k, v) in extra_env {
             cmd.env(k, v);
@@ -187,5 +193,105 @@ fn failed_commands_are_in_the_log() {
         sb.log_text().contains("invalid config file"),
         "{}",
         sb.log_text()
+    );
+}
+
+/// A fake gh on PATH: logged in as `speed` on github.com, with a token the
+/// tests look for in every output.
+const FAKE_TOKEN: &str = "gho_FAKE_TOKEN_must_never_be_printed";
+
+#[cfg(unix)]
+fn fake_gh(sb: &Sandbox) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = sb.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        r#"#!/bin/sh
+case "$*" in
+  "--version") echo "gh version 2.100.0 (2026-09-03)" ;;
+  "config get --host github.com user") echo "{login}" ;;
+  "auth token --hostname github.com"|"auth token --hostname github.com --user {login}") echo "{FAKE_TOKEN}" ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+"#,
+        login = fixture::LOGIN
+    );
+    let path = bin.join("gh");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// Doctor's JSON with the parts that change between runs replaced.
+fn doctor_json(sb: &Sandbox, out: &Output) -> serde_json::Value {
+    let text = String::from_utf8(out.stdout.clone()).unwrap();
+    let root = sb.root.display().to_string();
+    let mut v: serde_json::Value = serde_json::from_str(&text.replace(&root, "[root]"))
+        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {text}"));
+    v["os"] = "[os]".into();
+    v["arch"] = "[arch]".into();
+    v["version"] = "[version]".into();
+    for a in v["accounts"].as_array_mut().unwrap() {
+        a["cache"]["bytes"] = 0.into();
+        for s in a["cache"]["sections"].as_array_mut().unwrap() {
+            for k in ["last_synced_at_ms", "last_attempt_at_ms"] {
+                if !s[k].is_null() {
+                    s[k] = "[time]".into();
+                }
+            }
+        }
+    }
+    v
+}
+
+#[test]
+fn doctor_without_any_token_fails_with_the_auth_status() {
+    let sb = Sandbox::new("doctor-none");
+    let out = sb.run(&["doctor"], &[]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    insta::assert_json_snapshot!(doctor_json(&sb, &out));
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_reports_a_cached_account_and_never_prints_the_token() {
+    let sb = Sandbox::new("doctor-ok");
+    fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+    let bin = fake_gh(&sb);
+    let path = bin.display().to_string();
+    let out = sb.run(&["doctor"], &[("PATH", &path)]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    insta::assert_json_snapshot!(doctor_json(&sb, &out));
+
+    // Human text too, and the log: the token appears nowhere.
+    let human = sb.run(&["doctor"], &[("PATH", &path), ("NGT_LOG", "trace")]);
+    for text in [&out.stdout, &out.stderr, &human.stdout, &human.stderr] {
+        assert!(!String::from_utf8_lossy(text).contains(FAKE_TOKEN));
+    }
+    assert!(
+        !sb.log_text().contains(FAKE_TOKEN),
+        "the token reached the log"
+    );
+}
+
+#[test]
+fn doctor_runs_with_a_broken_config_and_names_it() {
+    let sb = Sandbox::new("doctor-cfg");
+    std::fs::write(sb.root.join("config/config.toml"), "[ui]\nicons = 7\n").unwrap();
+    let out = sb.run(&["doctor"], &[("GH_TOKEN", "x")]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let v = doctor_json(&sb, &out);
+    assert_eq!(v["checks"][0]["id"], "config");
+    assert_eq!(v["checks"][0]["status"], "fail");
+    assert_eq!(v["config"]["error"]["code"], "config");
+    // Other commands still stop at the broken config.
+    assert_eq!(
+        json_error(&sb.run(&["pr", "list"], &[]))["error"]["code"],
+        "config"
     );
 }

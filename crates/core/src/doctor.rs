@@ -1,0 +1,429 @@
+//! `ngt doctor`: what the setup looks like and what is wrong with it (NEX-23).
+//!
+//! The binary gathers the facts into a [`Report`]; [`evaluate`] turns them
+//! into checks. The rules are pure, so every case has a unit test. The JSON
+//! field names are a contract (additive-only after 1.0); see
+//! `docs/specs/cli.md`.
+//!
+//! Nothing here holds a token. Token facts are only where a token came from.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::cache::inspect::{CacheInfo, SchemaState};
+use crate::session::Section;
+use crate::time::ago;
+use crate::{Error, ErrorCode};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    pub version: &'static str,
+    pub os: &'static str,
+    pub arch: &'static str,
+    pub paths: Paths,
+    pub config: ConfigState,
+    /// `--account` or `NGT_ACCOUNT`, as `login@host`.
+    pub selected_account: Option<String>,
+    /// The account the last TUI session used, as `login@host`.
+    pub last_account: Option<String>,
+    pub gh: Gh,
+    /// Token lookup per host, as a session without an account would do it.
+    pub hosts: Vec<HostAuth>,
+    /// Every account with a cache on this machine.
+    pub accounts: Vec<Account>,
+    /// True when `--online` ran the network checks.
+    pub online: bool,
+    pub checks: Vec<Check>,
+    /// True when no check failed.
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Paths {
+    pub config_file: String,
+    pub cache_dir: String,
+    pub state_dir: String,
+    pub log_dir: String,
+}
+
+impl Paths {
+    pub fn new(config_file: &Path, cache: &Path, state: &Path) -> Self {
+        let s = |p: &Path| p.display().to_string();
+        Self {
+            config_file: s(config_file),
+            cache_dir: s(cache),
+            state_dir: s(state),
+            log_dir: s(&state.join("logs")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ConfigState {
+    pub exists: bool,
+    /// Why the file cannot be used. Every command but `doctor` stops here.
+    pub error: Option<Problem>,
+    /// Keys the app does not know; it ignores them.
+    pub unknown_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Gh {
+    pub installed: bool,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HostAuth {
+    pub host: String,
+    /// `GH_TOKEN`, `GITHUB_TOKEN`, … or `gh`. Never the token.
+    pub token_source: Option<String>,
+    pub token_error: Option<Problem>,
+    /// The account gh uses for this host, if gh knows the host.
+    pub gh_active_login: Option<String>,
+    /// With `--online`: whose token this is.
+    pub check: Option<OnlineCheck>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Account {
+    /// `login@host`, or the file path when the cache cannot say.
+    pub account: String,
+    pub cache: CacheState,
+    /// Whether gh has a token for this account: `gh`, or an error.
+    pub token_source: Option<String>,
+    pub token_error: Option<Problem>,
+    /// With `--online`: whether the account's token works.
+    pub check: Option<OnlineCheck>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CacheState {
+    pub path: String,
+    pub bytes: u64,
+    /// `current`, `older` (upgraded on next start) or `incompatible`
+    /// (rebuilt on next start).
+    pub schema: Option<&'static str>,
+    pub sections: Vec<SectionState>,
+    pub error: Option<Problem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SectionState {
+    pub section: String,
+    pub last_synced_at_ms: Option<i64>,
+    pub last_attempt_at_ms: Option<i64>,
+    pub last_error_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineCheck {
+    pub ok: bool,
+    /// The login the host reports for the token.
+    pub login: Option<String>,
+    /// Classic token scopes. Empty for fine-grained tokens.
+    pub scopes: Option<String>,
+    pub error: Option<Problem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub code: ErrorCode,
+    pub message: String,
+    pub remediation: Option<String>,
+}
+
+impl From<&Error> for Problem {
+    fn from(e: &Error) -> Self {
+        Self {
+            code: e.code(),
+            message: e.to_string(),
+            remediation: e.remediation(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Check {
+    /// Stable: `config`, `gh`, `token:<host>`, `cache:<account>`,
+    /// `online:<host or account>`.
+    pub id: String,
+    pub status: Status,
+    pub message: String,
+    pub remediation: Option<String>,
+    /// For a failed check: the error code, which sets the exit status.
+    pub code: Option<ErrorCode>,
+}
+
+impl Check {
+    fn ok(id: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            status: Status::Ok,
+            message: message.into(),
+            remediation: None,
+            code: None,
+        }
+    }
+
+    fn warn(id: impl Into<String>, message: impl Into<String>, fix: Option<String>) -> Self {
+        Self {
+            id: id.into(),
+            status: Status::Warn,
+            message: message.into(),
+            remediation: fix,
+            code: None,
+        }
+    }
+
+    fn fail(id: impl Into<String>, p: &Problem) -> Self {
+        Self {
+            id: id.into(),
+            status: Status::Fail,
+            message: p.message.clone(),
+            remediation: p.remediation.clone(),
+            code: Some(p.code),
+        }
+    }
+}
+
+impl CacheState {
+    pub fn from_info(info: &CacheInfo) -> Self {
+        Self {
+            path: info.path.display().to_string(),
+            bytes: info.bytes,
+            schema: Some(match info.schema {
+                SchemaState::Current => "current",
+                SchemaState::Older => "older",
+                SchemaState::Incompatible => "incompatible",
+            }),
+            sections: info
+                .sections
+                .iter()
+                .map(|s| SectionState {
+                    section: s.section_key.clone(),
+                    last_synced_at_ms: s.last_synced_at_ms,
+                    last_attempt_at_ms: s.last_attempt_at_ms,
+                    last_error_code: s.last_error_code.clone(),
+                })
+                .collect(),
+            error: None,
+        }
+    }
+
+    pub fn unreadable(path: &Path, err: &Error) -> Self {
+        Self {
+            path: path.display().to_string(),
+            bytes: 0,
+            schema: None,
+            sections: Vec::new(),
+            error: Some(err.into()),
+        }
+    }
+}
+
+/// The host a session would use: the selected account's, else the last
+/// account's, else github.com.
+pub fn primary_host(selected: Option<&str>, last: Option<&str>) -> String {
+    let host_of = |a: &str| a.rsplit_once('@').map(|(_, h)| h.to_owned());
+    selected
+        .and_then(host_of)
+        .or_else(|| last.and_then(host_of))
+        .unwrap_or_else(|| "github.com".into())
+}
+
+/// Turn the facts into checks, in the order a person should fix them, and
+/// set `ok`.
+pub fn evaluate(report: &mut Report, now_ms: i64) {
+    let mut checks = Vec::new();
+    let primary = primary_host(
+        report.selected_account.as_deref(),
+        report.last_account.as_deref(),
+    );
+
+    checks.push(match (&report.config.error, report.config.exists) {
+        (Some(p), _) => Check::fail("config", p),
+        (None, _) if !report.config.unknown_keys.is_empty() => Check::warn(
+            "config",
+            format!(
+                "unknown keys are ignored: {}",
+                report.config.unknown_keys.join(", ")
+            ),
+            Some(format!(
+                "Check the spelling in {}.",
+                report.paths.config_file
+            )),
+        ),
+        (None, true) => Check::ok("config", "config file loaded"),
+        (None, false) => Check::ok("config", "no config file; defaults in use"),
+    });
+
+    for h in &report.hosts {
+        let id = format!("token:{}", h.host);
+        checks.push(match (&h.token_error, h.token_source.as_deref()) {
+            (Some(p), _) if h.host == primary => Check::fail(id, p),
+            (Some(p), _) => Check::warn(id, p.message.clone(), p.remediation.clone()),
+            (None, Some("gh")) => Check::ok(
+                id,
+                match &h.gh_active_login {
+                    Some(login) => format!("token from gh, active account {login}"),
+                    None => "token from gh".into(),
+                },
+            ),
+            (None, Some(var)) => Check::ok(
+                id,
+                format!("token from {var}; it is used instead of gh's accounts"),
+            ),
+            (None, None) => Check::warn(id, "no token lookup ran", None),
+        });
+    }
+
+    checks.push(match (&report.gh.installed, &report.gh.version) {
+        (true, Some(v)) => Check::ok("gh", format!("gh {v}")),
+        (true, None) => Check::ok("gh", "gh is installed"),
+        (false, _) => Check::warn(
+            "gh",
+            "gh is not installed; only tokens from environment variables work",
+            Some("Install gh from https://cli.github.com and run `gh auth login`.".into()),
+        ),
+    });
+
+    if report.accounts.is_empty() {
+        checks.push(Check::ok(
+            "cache",
+            "no cached accounts yet; the first TUI start creates one",
+        ));
+    }
+    for a in &report.accounts {
+        checks.push(cache_check(a, now_ms));
+    }
+
+    if report.online {
+        for h in &report.hosts {
+            if let Some(c) = &h.check {
+                checks.push(online_check(
+                    &format!("online:{}", h.host),
+                    c,
+                    h.host == primary,
+                ));
+            }
+        }
+        for a in &report.accounts {
+            if let Some(c) = &a.check {
+                checks.push(online_check(&format!("online:{}", a.account), c, false));
+            } else if let Some(p) = &a.token_error {
+                checks.push(Check::warn(
+                    format!("online:{}", a.account),
+                    p.message.clone(),
+                    p.remediation.clone(),
+                ));
+            }
+        }
+    }
+
+    report.ok = !checks.iter().any(|c| c.status == Status::Fail);
+    report.checks = checks;
+}
+
+fn cache_check(a: &Account, now_ms: i64) -> Check {
+    let id = format!("cache:{}", a.account);
+    let c = &a.cache;
+    if let Some(p) = &c.error {
+        return Check::fail(id, p);
+    }
+    match c.schema {
+        Some("older") => {
+            return Check::warn(
+                id,
+                "the cache is from an older version; the next start upgrades it",
+                None,
+            );
+        }
+        Some("incompatible") => {
+            return Check::warn(
+                id,
+                "the cache is from an incompatible version; the next start rebuilds it",
+                None,
+            );
+        }
+        _ => {}
+    }
+    let queue = Section::review_queue();
+    let Some(s) = c.sections.iter().find(|s| s.section == queue.key) else {
+        return Check::ok(id, "the review queue was never synced");
+    };
+    let data = match s.last_synced_at_ms {
+        Some(at) => format!("data from {}", ago(now_ms, at)),
+        None => "no data yet".into(),
+    };
+    match (&s.last_error_code, s.last_attempt_at_ms) {
+        (Some(code), Some(at)) => Check::warn(
+            id,
+            format!("the last sync failed ({code}) {}; {data}", ago(now_ms, at)),
+            Some("Run `ngt doctor --online` to test the token and the network.".into()),
+        ),
+        _ => Check::ok(id, format!("review queue {data}")),
+    }
+}
+
+fn online_check(id: &str, c: &OnlineCheck, required: bool) -> Check {
+    if let Some(p) = &c.error {
+        return if required {
+            Check::fail(id, p)
+        } else {
+            Check::warn(id, p.message.clone(), p.remediation.clone())
+        };
+    }
+    let login = c.login.as_deref().unwrap_or("an unknown account");
+    match c.scopes.as_deref() {
+        // Classic tokens list their scopes; without `repo` a token sees no
+        // private repositories. Fine-grained tokens list none.
+        Some(scopes) if !scopes.is_empty() && !scopes.split(',').any(|s| s.trim() == "repo") => {
+            Check::warn(
+                id,
+                format!(
+                    "the token works for {login} but has no `repo` scope ({scopes}); private repositories stay hidden"
+                ),
+                Some("Run `gh auth refresh --scopes repo`.".into()),
+            )
+        }
+        Some(scopes) if !scopes.is_empty() => Check::ok(
+            id,
+            format!("the token works for {login} (scopes: {scopes})"),
+        ),
+        _ => Check::ok(id, format!("the token works for {login}")),
+    }
+}
+
+/// The exit status: 0 when nothing failed, else the first failed check's.
+pub fn exit_status(report: &Report) -> u8 {
+    report
+        .checks
+        .iter()
+        .find(|c| c.status == Status::Fail)
+        .and_then(|c| c.code)
+        .map_or(0, ErrorCode::exit_status)
+}
+
+/// The cache files of every account on this machine, read without change.
+pub fn accounts_from_caches(cache_root: &Path) -> Vec<(PathBuf, crate::Result<CacheInfo>)> {
+    crate::cache::inspect::find(cache_root)
+        .into_iter()
+        .map(|p| {
+            let info = crate::cache::inspect::inspect(&p);
+            (p, info)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

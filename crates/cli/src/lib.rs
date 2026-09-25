@@ -3,6 +3,7 @@
 //! Output rules (brief, "Command grammar"): human text on a terminal, JSON
 //! when `--json` is given or stdout is not a terminal. Errors go to stderr.
 
+pub mod doctor;
 pub mod output;
 
 use clap::Parser;
@@ -37,5 +38,8 @@ pub async fn run(command: &Command) -> Result<()> {
     match command {
         Command::Pr(PrCommand::List(_)) => Err(Error::NotImplemented("pr list (NEX-11)")),
         Command::Pr(PrCommand::Show(_)) => Err(Error::NotImplemented("pr show (NEX-11)")),
+        // Doctor must run even when the config is broken, so the binary
+        // runs it before loading the config (`crates/ngt/src/doctor.rs`).
+        Command::Doctor(_) => Err(Error::Internal("doctor runs before this point".into())),
     }
 }

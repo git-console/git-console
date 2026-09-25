@@ -1,12 +1,13 @@
 //! `ngt`: one binary for the TUI and the headless CLI (ADR 0011).
 
+mod doctor;
 mod log;
 mod mode;
 mod panic;
 mod session;
 
 use std::ffi::OsString;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -53,7 +54,7 @@ fn main() -> ExitCode {
         }
     };
 
-    match run(&cli, stdin_tty, stdout_tty) {
+    match run(&cli, stdin_tty, stdout_tty, out) {
         Ok(status) => ExitCode::from(status),
         Err(err) => fail(&err, out),
     }
@@ -61,7 +62,7 @@ fn main() -> ExitCode {
 
 /// Returns the exit status on success: 0, or 128 + signal number when a
 /// signal stopped the TUI.
-fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<u8> {
+fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<u8> {
     let env_account = std::env::var("NGT_ACCOUNT").ok();
     let account = Selector::from_flag_or_env(cli.account.as_deref(), env_account.as_deref())?;
 
@@ -69,7 +70,12 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<u8> {
     start_logging(&dirs)?;
     debug_panic_switch();
 
-    let loaded = config::load(&dirs.config_file())?;
+    let loaded = config::load(&dirs.config_file());
+    // Doctor reports a broken config instead of stopping at it.
+    if let Some(grammar::Command::Doctor(args)) = &cli.command {
+        return run_doctor(&dirs, &loaded, account.as_ref(), args.online, out);
+    }
+    let loaded = loaded?;
     for key in &loaded.unknown_keys {
         tracing::warn!(
             "unknown config key `{key}` in {}",
@@ -106,6 +112,29 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool) -> Result<u8> {
             "no command given and no terminal attached; the TUI needs a terminal".into(),
         )),
     }
+}
+
+fn run_doctor(
+    dirs: &Dirs,
+    loaded: &Result<config::Loaded>,
+    account: Option<&Selector>,
+    online: bool,
+    out: OutputMode,
+) -> Result<u8> {
+    let world = doctor::World {
+        gh: ngt_github::auth::run_gh,
+        env: |k: &str| std::env::var(k).ok(),
+    };
+    let (mut report, found) = doctor::gather(&world, dirs, loaded, account);
+    if online {
+        runtime(false)?.block_on(doctor::check_online(&mut report, found));
+    }
+    ngt_core::doctor::evaluate(&mut report, ngt_core::time::now_ms());
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let text = ngt_cli::doctor::render(&report, out, home.as_deref());
+    // A closed pipe (`ngt doctor | head -3`) is not an error.
+    let _ = writeln!(std::io::stdout().lock(), "{}", text.trim_end());
+    Ok(ngt_core::doctor::exit_status(&report))
 }
 
 /// Multi-thread for the TUI, so workers never share the render thread;

@@ -157,6 +157,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   in release builds.
 - tmux runs its command through `sh`. Quote paths: this repo's path holds a
   space.
+- `Cache::open` rebuilds a cache whose owner or version does not match. To
+  only look at a cache, use `cache::inspect` (read-only). A read-only WAL
+  reader still creates empty `-wal` and `-shm` files; that changes no data.
+- The CLI contract (output, exit statuses, doctor JSON) is in
+  `docs/specs/cli.md`. Update it with every CLI change.
+- End-to-end tests set `PATH` to an empty directory. A cleared environment
+  is not enough: without `PATH` the system searches /bin and /usr/bin and
+  finds a real, logged-in `gh` (CI has one in /usr/bin).
 - When you break code on purpose to prove a test, restore the saved text.
   Never `git checkout` the file: it also drops your uncommitted fix.
 - GitHub's search `issueCount` can exceed the rows it returns. Claim hidden

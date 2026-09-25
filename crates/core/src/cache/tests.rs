@@ -657,3 +657,136 @@ async fn opening_and_listing_two_thousand_prs_is_fast() {
         "open + first 50 rows took {median:?}"
     );
 }
+
+/// Bytes of the database and its WAL, to prove a reader changed nothing.
+/// A WAL reader creates empty `-wal` and `-shm` files when they are missing,
+/// so a missing WAL counts as empty. The shared-memory file is left out:
+/// readers mark their place in it.
+fn data_bytes(path: &std::path::Path) -> Vec<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    ["", "-wal"]
+        .iter()
+        .map(|suffix| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            let mut h = DefaultHasher::new();
+            std::fs::read(PathBuf::from(name))
+                .unwrap_or_default()
+                .hash(&mut h);
+            h.finish()
+        })
+        .collect()
+}
+
+/// Wait until the cache thread has closed the file: its close folds the
+/// WAL into the database, which is not a change by the reader.
+fn wait_until_closed(path: &std::path::Path) {
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    let wal = PathBuf::from(wal);
+    let end = Instant::now() + std::time::Duration::from_secs(5);
+    while wal.exists() && Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!wal.exists(), "the cache was not closed");
+}
+
+/// NEX-23: doctor reads what the cache says about its owner and freshness,
+/// with the app's own handle open or closed, and changes nothing.
+#[tokio::test]
+async fn inspect_reads_owner_and_freshness_without_changing_the_file() {
+    let dir = Dir::new("inspect");
+    let cache = Cache::open(&dir.0, &owner(7, "read:org,repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    let err = crate::Error::RateLimited {
+        host: "github.com".into(),
+        retry_after_secs: 60,
+    };
+    cache
+        .record_section_failure("s".into(), 200, &err)
+        .await
+        .unwrap();
+    let path = cache.path().to_owned();
+
+    // While the app holds the cache open.
+    let before = data_bytes(&path);
+    let info = inspect::inspect(&path).unwrap();
+    assert_eq!(data_bytes(&path), before, "inspect changed the file");
+    assert_eq!(
+        (
+            info.host.as_deref(),
+            info.user_db_id,
+            info.login.as_deref(),
+            info.scopes.as_deref()
+        ),
+        (
+            Some("github.com"),
+            Some(7),
+            Some("user7"),
+            Some("read:org,repo")
+        )
+    );
+    assert_eq!(info.schema, inspect::SchemaState::Current);
+    assert_eq!(
+        info.sections,
+        vec![inspect::SectionSync {
+            section_key: "s".into(),
+            last_synced_at_ms: Some(100),
+            last_attempt_at_ms: Some(200),
+            last_error_code: Some("rate_limited".into()),
+        }]
+    );
+    assert!(info.bytes > 0);
+    assert_eq!(inspect::find(&dir.0), vec![path.clone()]);
+
+    // After the app closed it.
+    drop(cache);
+    wait_until_closed(&path);
+    let before = data_bytes(&path);
+    assert_eq!(
+        inspect::inspect(&path).unwrap().login.as_deref(),
+        Some("user7")
+    );
+    assert_eq!(data_bytes(&path), before, "inspect changed the closed file");
+    // Side files the reader created are as private as the database.
+    #[cfg(unix)]
+    for suffix in ["-wal", "-shm"] {
+        use std::os::unix::fs::PermissionsExt;
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        if let Ok(meta) = std::fs::metadata(PathBuf::from(name)) {
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{suffix}");
+        }
+    }
+}
+
+/// NEX-23: `Cache::open` rebuilds a file from an incompatible version.
+/// Inspecting it reports that and deletes nothing.
+#[tokio::test]
+async fn inspect_never_rebuilds_an_incompatible_cache() {
+    let dir = Dir::new("inspect-old");
+    let path = {
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    drop(conn);
+    let before = data_bytes(&path);
+    let info = inspect::inspect(&path).unwrap();
+    assert_eq!(info.schema, inspect::SchemaState::Incompatible);
+    assert!(info.sections.is_empty());
+    assert_eq!(data_bytes(&path), before);
+}
+
+#[test]
+fn find_on_a_missing_root_is_empty() {
+    assert!(inspect::find(std::path::Path::new("/nonexistent/ngt-cache")).is_empty());
+}

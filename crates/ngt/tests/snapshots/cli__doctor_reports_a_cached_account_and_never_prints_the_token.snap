@@ -1,0 +1,89 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: "doctor_json(&sb, &out)"
+---
+{
+  "accounts": [
+    {
+      "account": "speed@github.com",
+      "cache": {
+        "bytes": 0,
+        "error": null,
+        "path": "[root]/cache/github.com/4242/cache.db",
+        "schema": "current",
+        "sections": [
+          {
+            "last_attempt_at_ms": "[time]",
+            "last_error_code": null,
+            "last_synced_at_ms": "[time]",
+            "section": "is:pr is:open review-requested:@me archived:false"
+          }
+        ]
+      },
+      "check": null,
+      "token_error": null,
+      "token_source": "gh"
+    }
+  ],
+  "arch": "[arch]",
+  "checks": [
+    {
+      "code": null,
+      "id": "config",
+      "message": "no config file; defaults in use",
+      "remediation": null,
+      "status": "ok"
+    },
+    {
+      "code": null,
+      "id": "token:github.com",
+      "message": "token from gh, active account speed",
+      "remediation": null,
+      "status": "ok"
+    },
+    {
+      "code": null,
+      "id": "gh",
+      "message": "gh 2.100.0",
+      "remediation": null,
+      "status": "ok"
+    },
+    {
+      "code": null,
+      "id": "cache:speed@github.com",
+      "message": "review queue data from just now",
+      "remediation": null,
+      "status": "ok"
+    }
+  ],
+  "config": {
+    "error": null,
+    "exists": false,
+    "unknown_keys": []
+  },
+  "gh": {
+    "installed": true,
+    "version": "2.100.0"
+  },
+  "hosts": [
+    {
+      "check": null,
+      "gh_active_login": "speed",
+      "host": "github.com",
+      "token_error": null,
+      "token_source": "gh"
+    }
+  ],
+  "last_account": "speed@github.com",
+  "ok": true,
+  "online": false,
+  "os": "[os]",
+  "paths": {
+    "cache_dir": "[root]/cache",
+    "config_file": "[root]/config/config.toml",
+    "log_dir": "[root]/state/logs",
+    "state_dir": "[root]/state"
+  },
+  "selected_account": null,
+  "version": "[version]"
+}

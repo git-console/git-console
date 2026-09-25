@@ -7,6 +7,7 @@ pub mod account;
 pub mod accounts;
 pub mod cache;
 pub mod config;
+pub mod doctor;
 pub mod error;
 pub mod grammar;
 pub mod paths;

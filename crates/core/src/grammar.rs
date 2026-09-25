@@ -13,6 +13,28 @@ pub enum Command {
     /// Pull requests.
     #[command(subcommand)]
     Pr(PrCommand),
+    /// Check the setup and print what a bug report needs.
+    #[command(long_about = DOCTOR_HELP)]
+    Doctor(DoctorArgs),
+}
+
+const DOCTOR_HELP: &str = "Check the setup and print what a bug report needs.
+
+Checks the config file, where the token comes from (never the token), the gh
+CLI, and every cached account with its sync age. Nothing is changed and, by
+default, nothing is sent over the network.
+
+The output holds your login and local paths. Read it before you share it.
+
+Exit status: 0 when no check failed. Otherwise the status of the first
+failed check's error code: 1 config, cache, network or host; 3 auth;
+5 rate limited.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct DoctorArgs {
+    /// Also ask the host whose token each one is, and its scopes.
+    #[arg(long)]
+    pub online: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]

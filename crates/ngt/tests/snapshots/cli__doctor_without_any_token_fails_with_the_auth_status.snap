@@ -1,0 +1,72 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: "doctor_json(&sb, &out)"
+---
+{
+  "accounts": [],
+  "arch": "[arch]",
+  "checks": [
+    {
+      "code": null,
+      "id": "config",
+      "message": "no config file; defaults in use",
+      "remediation": null,
+      "status": "ok"
+    },
+    {
+      "code": "auth",
+      "id": "token:github.com",
+      "message": "no GitHub token found and the gh CLI is not installed",
+      "remediation": "Run `gh auth login`, or set GH_TOKEN.",
+      "status": "fail"
+    },
+    {
+      "code": null,
+      "id": "gh",
+      "message": "gh is not installed; only tokens from environment variables work",
+      "remediation": "Install gh from https://cli.github.com and run `gh auth login`.",
+      "status": "warn"
+    },
+    {
+      "code": null,
+      "id": "cache",
+      "message": "no cached accounts yet; the first TUI start creates one",
+      "remediation": null,
+      "status": "ok"
+    }
+  ],
+  "config": {
+    "error": null,
+    "exists": false,
+    "unknown_keys": []
+  },
+  "gh": {
+    "installed": false,
+    "version": null
+  },
+  "hosts": [
+    {
+      "check": null,
+      "gh_active_login": null,
+      "host": "github.com",
+      "token_error": {
+        "code": "auth",
+        "message": "no GitHub token found and the gh CLI is not installed",
+        "remediation": "Run `gh auth login`, or set GH_TOKEN."
+      },
+      "token_source": null
+    }
+  ],
+  "last_account": null,
+  "ok": false,
+  "online": false,
+  "os": "[os]",
+  "paths": {
+    "cache_dir": "[root]/cache",
+    "config_file": "[root]/config/config.toml",
+    "log_dir": "[root]/state/logs",
+    "state_dir": "[root]/state"
+  },
+  "selected_account": null,
+  "version": "[version]"
+}
