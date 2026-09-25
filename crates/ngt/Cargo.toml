@@ -21,7 +21,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["pty", "termios", "process"] }
 serde_json.workspace = true
 vt100.workspace = true
 

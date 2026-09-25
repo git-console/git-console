@@ -20,6 +20,8 @@ pub enum Action {
     Open(Box<PrSummary>),
     /// Ask the session to do something, for example sync now.
     Send(Command),
+    /// Ctrl-Z: give the terminal back to the shell until `fg`.
+    Suspend,
 }
 
 impl std::fmt::Debug for Action {
@@ -31,6 +33,7 @@ impl std::fmt::Debug for Action {
             Self::Back => "Back",
             Self::Open(_) => "Open",
             Self::Send(_) => "Send",
+            Self::Suspend => "Suspend",
         })
     }
 }

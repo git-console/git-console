@@ -80,6 +80,23 @@ fn keyboard_enhancement_supported() -> bool {
     crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
 }
 
+/// Ctrl-Z: give the terminal back to the shell, stop the job as the
+/// terminal would for a normal program, and take the terminal again after
+/// `fg`. The whole process group stops, so `ngt | tee log` stops as one job.
+/// Windows has no job control; there it does nothing.
+pub fn suspend(tui: &mut Tui) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        restore_if_active();
+        // Returns once the job is continued (`fg`, `bg`, SIGCONT).
+        rustix::process::kill_current_process_group(rustix::process::Signal::TSTP)?;
+        *tui = init()?;
+    }
+    #[cfg(not(unix))]
+    let _ = tui;
+    Ok(())
+}
+
 /// Undo every terminal change the TUI made. Idempotent.
 ///
 /// Every step runs even if an earlier one fails. Errors are ignored: there

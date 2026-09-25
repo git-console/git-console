@@ -1270,6 +1270,7 @@ dependencies = [
  "ngt-core",
  "ngt-proto",
  "ratatui",
+ "rustix",
  "tokio",
  "tracing",
 ]

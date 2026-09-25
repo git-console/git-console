@@ -17,6 +17,10 @@ tracing.workspace = true
 ratatui.workspace = true
 tokio.workspace = true
 
+# Ctrl-Z stops the process group (ADR 0016). Windows has no job control.
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
+
 [dev-dependencies]
 gungraun.workspace = true
 insta.workspace = true

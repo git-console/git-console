@@ -9,8 +9,8 @@
 //!
 //! The debug binary is measured. It is within about 25 % of release on this
 //! path (SQLite is always optimized), so passing here means release passes.
-//! This file holds one timing test on purpose: tests in one binary run in
-//! parallel and would compete for the CPU.
+//! Tests in one binary run in parallel and would compete for the CPU with
+//! the timing runs, so every test here holds `SERIAL`.
 
 mod fixture;
 
@@ -29,6 +29,13 @@ const COLS: u16 = 200;
 const ROWS: u16 = 50;
 /// The fixture's section holds 2,000 PRs; the list loads the first 1,000.
 const LOADED: &str = "(1000 of 2000)";
+
+/// One test at a time: the timing test must not share the CPU.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 const RUNS: usize = 30;
 const MEDIAN_BUDGET: Duration = Duration::from_millis(100);
@@ -104,6 +111,9 @@ impl Pty {
         // The app finds its terminal through stdin and stdout; it does not
         // need the pty as its controlling terminal.
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ngt"));
+        // Its own process group, as a shell gives each job: Ctrl-Z stops
+        // the group, and must never stop the test runner.
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         cmd.env_clear()
             .envs(sb.env())
             .stdin(Stdio::from(slave.try_clone().unwrap()))
@@ -189,6 +199,7 @@ fn shows_the_list(screen: &vt100::Screen) -> bool {
 
 #[test]
 fn cold_start_paints_the_cached_list_within_budget() {
+    let _one_at_a_time = serial();
     let sb = Sandbox::new("cold");
     // One warm-up run: the first launch of a new binary is slow on macOS.
     let mut times = Vec::with_capacity(RUNS);
@@ -234,6 +245,52 @@ fn cold_start_paints_the_cached_list_within_budget() {
     assert!(p95 < P95_BUDGET, "p95 {p95:?} ≥ {P95_BUDGET:?}");
 }
 
+/// NEX-22: Ctrl-Z gives the screen back and stops the job; after SIGCONT
+/// (what `fg` sends) the app takes the terminal again, repaints the list and
+/// still quits cleanly.
+#[test]
+fn ctrl_z_suspends_and_resumes() {
+    let _one_at_a_time = serial();
+    use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
+    let sb = Sandbox::new("suspend");
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    let pid = Pid::from_child(&pty.child);
+
+    pty.master.write_all(b"\x1a").unwrap(); // Ctrl-Z
+    let end = Instant::now() + Duration::from_secs(5);
+    let stopped = loop {
+        let status = waitpid(Some(pid), WaitOptions::UNTRACED | WaitOptions::NOHANG).unwrap();
+        if let Some((_, s)) = status {
+            break s.stopped();
+        }
+        assert!(Instant::now() < end, "ngt did not stop");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(stopped, "ngt ended instead of stopping");
+    // It left the alternate screen before it stopped.
+    while let Ok(chunk) = pty.output.recv_timeout(Duration::from_millis(100)) {
+        pty.bytes.extend_from_slice(&chunk);
+        pty.screen.process(&chunk);
+    }
+    let left = find(&pty.bytes, b"\x1b[?1049l").expect("the screen was not given back");
+    assert!(left > find(&pty.bytes, b"\x1b[?1049h").unwrap());
+
+    kill_process(pid, Signal::CONT).unwrap();
+    let resumed_from = pty.bytes.len();
+    assert!(
+        pty.until(Duration::from_secs(5), shows_the_list),
+        "no repaint after fg:\n{}",
+        pty.screen.screen().contents()
+    );
+    assert!(
+        find(&pty.bytes[resumed_from..], b"\x1b[?1049h").is_some(),
+        "alternate screen not re-entered"
+    );
+    let (status, _) = pty.quit();
+    assert_eq!(status, Some(0));
+}
+
 /// Every frame the app draws starts and ends with the DEC 2026 markers.
 fn assert_frames_are_synced(bytes: &[u8]) {
     let mut rest = bytes;
@@ -252,6 +309,7 @@ fn assert_frames_are_synced(bytes: &[u8]) {
 /// tmux answers the keyboard probe differently from a plain terminal.
 #[test]
 fn runs_inside_tmux() {
+    let _one_at_a_time = serial();
     let Some(tmux) = which("tmux") else {
         assert!(
             std::env::var_os("NGT_REQUIRE_TMUX").is_none(),

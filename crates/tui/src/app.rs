@@ -29,6 +29,8 @@ pub struct App {
     stack: Vec<Box<dyn Component>>,
     theme: Theme,
     quit: bool,
+    /// Ctrl-Z was pressed; the main loop owns the terminal and acts on it.
+    suspend: bool,
     /// `login@host` once the session knows it.
     account: Option<String>,
     /// The last session's account, when this session shows another one.
@@ -52,6 +54,7 @@ impl App {
             stack: vec![Box::new(PrListView::new(title))],
             theme,
             quit: false,
+            suspend: false,
             account: None,
             previous_account: None,
             commands,
@@ -66,6 +69,11 @@ impl App {
 
     pub fn should_quit(&self) -> bool {
         self.quit
+    }
+
+    /// True once after Ctrl-Z: the main loop suspends the terminal.
+    pub fn take_suspend(&mut self) -> bool {
+        std::mem::take(&mut self.suspend)
     }
 
     /// The number of views on the drill stack, 1 on the root view.
@@ -106,6 +114,7 @@ impl App {
                 self.send(Command::Open(id));
             }
             Action::Send(cmd) => self.send(cmd),
+            Action::Suspend => self.suspend = true,
         }
     }
 
@@ -200,6 +209,8 @@ fn global_action(key: KeyEvent) -> Action {
         }
         // Raw mode turns Ctrl-C into a key instead of SIGINT.
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Action::Quit,
+        // Raw mode turns Ctrl-Z into a key too; job control is ours to do.
+        KeyCode::Char('z') if key.modifiers.contains(KeyModifiers::CONTROL) => Action::Suspend,
         _ => Action::None,
     }
 }
@@ -313,6 +324,17 @@ mod tests {
         let mut app = app();
         app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(app.should_quit());
+    }
+
+    #[test]
+    fn ctrl_z_asks_to_suspend_once() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('z'));
+        assert!(!app.take_suspend(), "plain z");
+        app.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert!(app.take_suspend());
+        assert!(!app.take_suspend(), "taken");
+        assert!(!app.should_quit());
     }
 
     #[test]

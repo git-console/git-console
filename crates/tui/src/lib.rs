@@ -82,6 +82,10 @@ async fn main_loop(
             Event::Key(key) => {
                 app.set_now(ngt_core::time::now_ms());
                 app.handle_key(key);
+                if app.take_suspend() {
+                    // A fresh terminal repaints every cell after `fg`.
+                    terminal::suspend(tui)?;
+                }
                 events.request_frame();
             }
             Event::Resize => events.request_frame(),
