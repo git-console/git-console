@@ -57,8 +57,11 @@ Stage 1, now:
 2. Word-level changes with `similar` (`inline` feature; already in the
    lockfile through insta), in reverse video: works with `NO_COLOR`, in
    ASCII mode and on light and dark backgrounds. Pair lines only when they
-   are similar; skip lines over 400 characters.
-3. Syntax colour with syntect + two-face (fancy regex, no C), `Ansi` theme
+   are similar; skip lines over 400 characters. Built (NEX-47, ADR 0021),
+   with token diffs instead of the `inline` feature.
+3. (Moved to NEX-71 on 2026-09-27: measured +2.6 MB and an unmaintained
+   dependency; compare alternatives first.) Syntax colour with syntect +
+   two-face (fancy regex, no C), `Ansi` theme
    only: the terminal's own 16 colours, so no truecolor or background
    detection. A worker highlights visible hunks first and posts spans;
    syntaxes load on the first diff open; lines over 400 characters and

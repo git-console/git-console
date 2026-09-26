@@ -8,17 +8,17 @@ use std::cell::Cell;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, ThreadRecord};
-use ngt_core::diff::{FileDiff, LineKind, PrDiff, parse_patch};
+use ngt_core::diff::{Changed, FileDiff, LineKind, PrDiff, pairs, parse_patch, word_changes};
 use ngt_core::session::{Command, Update};
 use ngt_proto::PrId;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use super::input::{LineInput, Outcome};
-use super::text::{clean, clean_code, fit, width};
+use super::text::{clean, clean_code, width};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -110,9 +110,13 @@ enum Row {
         kind: LineKind,
         old: Option<u32>,
         new: Option<u32>,
+        /// The text as shown: cleaned once, when the diff arrives.
         text: String,
         /// A review thread is on this line.
         thread: bool,
+        /// Char ranges of `text` that changed against its paired line
+        /// (NEX-47); empty when the line has no partner.
+        changed: Changed,
     },
 }
 
@@ -300,7 +304,11 @@ impl DiffView {
         let head: String = d.head_oid.chars().take(7).collect();
         let mut spans = vec![
             Span::styled(format!(" {} ", self.pr.pr_ref), t.title),
-            Span::raw(format!("· {} files · ", d.files_total)),
+            Span::raw(format!(
+                "· {} {} · ",
+                d.files_total,
+                if d.files_total == 1 { "file" } else { "files" }
+            )),
             Span::styled(format!("+{adds}"), t.added),
             Span::raw(" "),
             Span::styled(format!("-{dels}"), t.removed),
@@ -373,6 +381,7 @@ impl DiffView {
                 new,
                 text,
                 thread,
+                changed,
             } => {
                 let num = |n: &Option<u32>| n.map_or(String::new(), |n| n.to_string());
                 let (mark, style) = match kind {
@@ -381,31 +390,49 @@ impl DiffView {
                     LineKind::Context => (" ", Style::new()),
                     LineKind::NoNewline => (" ", t.dim),
                 };
-                let mut body: String = clean_code(text).chars().skip(self.left).collect();
                 // A line wider than the screen says so; h/l scroll it
                 // (NEX-55).
                 let prefix = 1 + 2 * num_w + 2 + 2;
                 let room = cols.saturating_sub(prefix);
-                let cut = room > 0 && width(&body) > room;
-                if cut {
-                    body = fit(&body, room - 1, "");
-                    body = body.trim_end().to_owned();
-                }
+                let cut =
+                    room > 0 && width(&text.chars().skip(self.left).collect::<String>()) > room;
+                let max = if cut { room - 1 } else { usize::MAX };
                 let gutter = if *thread {
                     Span::styled(t.icons.pending, t.warn)
                 } else {
                     Span::raw(" ")
                 };
-                Line::from(vec![
+                let mut spans = vec![
                     gutter,
                     Span::styled(format!("{:>num_w$} {:>num_w$} ", num(old), num(new)), t.dim),
-                    Span::styled(format!("{mark} {body}"), style),
-                    if cut {
-                        Span::styled(t.icons.ellipsis, t.dim)
+                    Span::styled(format!("{mark} "), style),
+                ];
+                // Changed words in reverse video: seen without colour, in
+                // ascii, on light and dark backgrounds (NEX-47).
+                let mut body: Vec<Span<'static>> = Vec::new();
+                let mut used = 0;
+                for (i, c) in text.chars().enumerate().skip(self.left) {
+                    let w = width(c.encode_utf8(&mut [0; 4]));
+                    if used + w > max {
+                        break;
+                    }
+                    used += w;
+                    let on = changed.iter().any(|r| r.contains(&i));
+                    let want = if on {
+                        style.add_modifier(Modifier::REVERSED)
                     } else {
-                        Span::raw("")
-                    },
-                ])
+                        style
+                    };
+                    match body.last_mut() {
+                        Some(last) if last.style == want => last.content.to_mut().push(c),
+                        _ => body.push(Span::styled(c.to_string(), want)),
+                    }
+                }
+                spans.extend(body);
+                if cut {
+                    spans.push(Span::styled(t.icons.ellipsis, t.dim));
+                }
+                Line::from(spans)
             }
         }
     }
@@ -481,7 +508,17 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff, marks: &ThreadMarks) {
         Ok(hunks) => {
             for h in hunks {
                 rows.push(Row::Hunk(h.header));
-                for l in h.lines {
+                // Word-level changes of paired lines, on the text as shown
+                // (NEX-47). Computed here, once per diff, never per frame.
+                let shown: Vec<String> = h.lines.iter().map(|l| clean_code(&l.text)).collect();
+                let mut changed: Vec<Changed> = vec![Vec::new(); h.lines.len()];
+                for (r, a) in pairs(&h.lines) {
+                    if let Some((old, new)) = word_changes(&shown[r], &shown[a]) {
+                        changed[r] = old;
+                        changed[a] = new;
+                    }
+                }
+                for ((l, text), changed) in h.lines.into_iter().zip(shown).zip(changed) {
                     let on = |right: bool, n: Option<u32>| {
                         n.is_some_and(|n| {
                             marks.iter().any(|(p, r, line)| {
@@ -494,8 +531,9 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff, marks: &ThreadMarks) {
                         kind: l.kind,
                         old: l.old,
                         new: l.new,
-                        text: l.text,
+                        text,
                         thread,
+                        changed,
                     });
                 }
             }
@@ -774,6 +812,42 @@ mod tests {
         assert_eq!(
             marked(&[thread("LEFT", 2)]),
             (vec![(Context, false), (Removed, true), (Added, false)], 1)
+        );
+    }
+
+    /// NEX-47: word-level changes are found once, when the diff arrives,
+    /// and kept in the rows; a frame only reads them.
+    #[test]
+    fn changed_words_are_found_when_the_diff_arrives() {
+        let mut v = DiffView::new(pr(), &[]);
+        v.set_diff(
+            PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![file("a.rs", "@@ -1,2 +1,2 @@\n x\n-call(a)\n+call(a, b)")],
+                files_total: 1,
+                fetched_at_ms: 0,
+            },
+            true,
+        );
+        let changed: Vec<(LineKind, Vec<(usize, usize)>)> = v
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Line { kind, changed, .. } => {
+                    Some((*kind, changed.iter().map(|r| (r.start, r.end)).collect()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            changed,
+            [
+                (LineKind::Context, vec![]),
+                (LineKind::Removed, vec![]),
+                (LineKind::Added, vec![(6, 9)]),
+            ]
         );
     }
 }

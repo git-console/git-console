@@ -2078,6 +2078,129 @@ mod diff_view {
         h
     }
 
+    /// A diff with one line changed in place: its changed words pair.
+    fn changed_in_place() -> PrDiff {
+        PrDiff {
+            files: vec![file(
+                "src/config.rs",
+                "modified",
+                1,
+                1,
+                Some(
+                    "@@ -10,3 +10,3 @@ fn load() {\n     let path = dir.join(\"config.toml\");\n-    let text = read(&path, 4096)?;\n+    let text = read_to_string(&path)?;\n     parse(&text)",
+                ),
+            )],
+            files_total: 1,
+            ..sample()
+        }
+    }
+
+    /// The screen with reverse-video cells in brackets: text snapshots
+    /// cannot show styles otherwise.
+    fn marked(h: &Harness, w: u16, rows: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(w, rows)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let mut out = String::new();
+        for y in 0..rows {
+            let mut on = false;
+            for x in 0..w {
+                let cell = &buf[(x, y)];
+                let rev = cell.modifier.contains(ratatui::style::Modifier::REVERSED);
+                if rev != on {
+                    out.push(if rev { '[' } else { ']' });
+                    on = rev;
+                }
+                out.push_str(cell.symbol());
+            }
+            if on {
+                out.push(']');
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn open_with(icons: IconSet, color: bool, diff: PrDiff) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        if color {
+            let (tx, commands) = mpsc::channel(8);
+            let mut app = App::new(
+                Theme::new(icons, true),
+                ngt_core::session::Section::defaults(),
+                tx,
+            );
+            app.set_now(NOW);
+            app.update(&Update::Account {
+                label: "torben@github.com".into(),
+                previous: None,
+            });
+            h = Harness { app, commands }.with(normal());
+        }
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('d'));
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("d asks for the diff");
+        h.app.update(&Update::Diff {
+            id,
+            diff: Box::new(diff),
+            current: true,
+        });
+        h
+    }
+
+    /// NEX-47: the changed words of a line changed in place show in
+    /// reverse video, without colour, with colour and in ascii; the rest
+    /// of the line, and lines without a partner, stay plain.
+    #[test]
+    fn changed_words_show_in_reverse_video() {
+        for (icons, color) in [
+            (IconSet::Unicode, false),
+            (IconSet::Unicode, true),
+            (IconSet::Ascii, false),
+        ] {
+            let screen = marked(&open_with(icons, color, changed_in_place()), 80, 24);
+            assert!(
+                screen.contains("- [read](&path[, 4096])?;")
+                    || screen.contains("-     let text = [read](&path[, 4096])?;"),
+                "{icons:?} {color}\n{screen}"
+            );
+            assert!(
+                screen.contains("let text = [read_to_string](&path)?;"),
+                "{screen}"
+            );
+            assert!(!screen.contains("[let"), "unchanged words stay plain");
+        }
+        // The sample's 1-to-2 change does not pair: nothing is reversed.
+        let screen = marked(&open_with(IconSet::Unicode, false, sample()), 120, 40);
+        assert!(!screen.contains('['), "{screen}");
+    }
+
+    #[test]
+    fn changed_words_80x24() {
+        insta::assert_snapshot!(marked(
+            &open_with(IconSet::Unicode, false, changed_in_place()),
+            80,
+            24
+        ));
+    }
+
+    #[test]
+    fn changed_words_ascii_80x24() {
+        insta::assert_snapshot!(marked(
+            &open_with(IconSet::Ascii, false, changed_in_place()),
+            80,
+            24
+        ));
+    }
+
     /// NEX-55: a line wider than the screen ends in the ellipsis glyph
     /// instead of being cut silently.
     #[test]

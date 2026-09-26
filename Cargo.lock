@@ -1318,6 +1318,7 @@ dependencies = [
  "serde_ignored",
  "serde_json",
  "shlex",
+ "similar",
  "thiserror",
  "tokio",
  "toml",

@@ -214,6 +214,122 @@ pub fn parse_patch(patch: &str) -> Result<Vec<Hunk>, String> {
     Ok(hunks)
 }
 
+/// Lines longer than this, in chars, show no word-level changes: the
+/// comparison would cost more than it tells (doc 18).
+pub const WORD_DIFF_MAX: usize = 400;
+
+/// Removed and added lines of a hunk to compare word by word (NEX-47):
+/// a run of removed lines right before a run of added lines of the same
+/// length pairs line by line, as git's diff-highlight does. Returns index
+/// pairs into `lines`: (removed, added).
+pub fn pairs(lines: &[DiffLine]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].kind != LineKind::Removed {
+            i += 1;
+            continue;
+        }
+        let removed = i;
+        while i < lines.len() && lines[i].kind == LineKind::Removed {
+            i += 1;
+        }
+        let added = i;
+        while i < lines.len() && lines[i].kind == LineKind::Added {
+            i += 1;
+        }
+        if i - added == added - removed {
+            out.extend((0..added - removed).map(|k| (removed + k, added + k)));
+        }
+    }
+    out
+}
+
+/// Code split into tokens: a run of letters, digits and `_` is one token;
+/// any other char is a token of its own.
+fn tokens(s: &str) -> Vec<&str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut in_word = false;
+    for (i, c) in s.char_indices() {
+        if in_word && word(c) {
+            continue;
+        }
+        if i > start {
+            out.push(&s[start..i]);
+        }
+        start = i;
+        in_word = word(c);
+        if !in_word {
+            out.push(&s[i..i + c.len_utf8()]);
+            start = i + c.len_utf8();
+        }
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
+/// Char ranges of a line: the parts that changed.
+pub type Changed = Vec<std::ops::Range<usize>>;
+
+/// The changed tokens of two paired lines, as char ranges of each (NEX-47).
+/// `None` when a line is longer than `WORD_DIFF_MAX`, or when less than
+/// half of the tokens are the same: then the whole line is the change.
+pub fn word_changes(old: &str, new: &str) -> Option<(Changed, Changed)> {
+    use similar::{Algorithm, DiffOp, capture_diff_slices, get_diff_ratio};
+    if old.chars().count() > WORD_DIFF_MAX || new.chars().count() > WORD_DIFF_MAX {
+        return None;
+    }
+    let (a, b) = (tokens(old), tokens(new));
+    let ops = capture_diff_slices(Algorithm::Myers, &a, &b);
+    if get_diff_ratio(&ops, a.len(), b.len()) < 0.5 {
+        return None;
+    }
+    // Char offset of each token start, and of the end.
+    let offsets = |t: &[&str]| -> Vec<usize> {
+        let mut at = vec![0];
+        for tok in t {
+            at.push(at.last().copied().unwrap_or(0) + tok.chars().count());
+        }
+        at
+    };
+    let (oa, ob) = (offsets(&a), offsets(&b));
+    let push = |ranges: &mut Changed, r: std::ops::Range<usize>| {
+        if r.is_empty() {
+            return;
+        }
+        match ranges.last_mut() {
+            Some(last) if last.end == r.start => last.end = r.end,
+            _ => ranges.push(r),
+        }
+    };
+    let (mut ca, mut cb) = (Changed::new(), Changed::new());
+    for op in &ops {
+        match *op {
+            DiffOp::Equal { .. } => {}
+            DiffOp::Delete {
+                old_index, old_len, ..
+            } => push(&mut ca, oa[old_index]..oa[old_index + old_len]),
+            DiffOp::Insert {
+                new_index, new_len, ..
+            } => push(&mut cb, ob[new_index]..ob[new_index + new_len]),
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => {
+                push(&mut ca, oa[old_index]..oa[old_index + old_len]);
+                push(&mut cb, ob[new_index]..ob[new_index + new_len]);
+            }
+        }
+    }
+    Some((ca, cb))
+}
+
 /// `@@ -a[,b] +c[,d] @@ …` into ((a, b), (c, d)); a missing count is 1.
 fn hunk_range(line: &str) -> Option<((u32, u32), (u32, u32))> {
     let inner = line.strip_prefix("@@ ")?;
@@ -319,5 +435,37 @@ mod tests {
             "no content change"
         );
         assert_eq!(FileStatus::parse("mystery").letter(), '?');
+    }
+
+    /// NEX-47: runs of removed and added lines of the same length pair
+    /// line by line; runs of other lengths do not pair.
+    #[test]
+    fn removed_and_added_runs_pair_line_by_line() {
+        let hunks = parse_patch("@@ -1,6 +1,7 @@\n a\n-b\n-c\n+B\n+C\n d\n-e\n+E\n+F\n f").unwrap();
+        // b-c pairs with B-C; e does not pair with E-F.
+        assert_eq!(pairs(&hunks[0].lines), [(1, 3), (2, 4)]);
+    }
+
+    /// Only the changed tokens are marked; code splits into identifiers
+    /// and single signs. Too different, or too long, marks nothing.
+    #[test]
+    fn word_changes_mark_the_changed_tokens() {
+        let (a, b) =
+            word_changes("let value = compute(x, 1);", "let value = compute(y, 10);").unwrap();
+        assert_eq!(a, [20..21, 23..24]);
+        assert_eq!(b, [20..21, 23..25]);
+        // An inserted argument: nothing removed, the insertion marked.
+        let (a, b) = word_changes("call(a)", "call(a, b)").unwrap();
+        assert!(a.is_empty());
+        assert_eq!((b.len(), b[0].clone()), (1, 6..9));
+        // Chars, not bytes: a wide char before the change.
+        let (_, b) = word_changes("日本 x", "日本 y").unwrap();
+        assert_eq!((b.len(), b[0].clone()), (1, 3..4));
+        assert_eq!(
+            word_changes("completely different", "nothing alike here at all"),
+            None
+        );
+        let long = "x ".repeat(WORD_DIFF_MAX);
+        assert_eq!(word_changes(&long, &format!("{long}y")), None);
     }
 }

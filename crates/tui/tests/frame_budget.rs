@@ -16,9 +16,18 @@ use ngt_tui::terminal::draw_synced;
 
 const BUDGET: Duration = Duration::from_millis(16);
 
+/// Timing tests run one at a time: in parallel they share the CPU, and a
+/// test measures its neighbours (as in `crates/ngt/tests/terminal.rs`).
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_repaints_within_budget() {
+    let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     // Moves repaint two rows; jumps repaint the whole list.
     let keys = [
@@ -48,6 +57,7 @@ fn a_keystroke_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_filter_keystroke_repaints_within_budget() {
+    let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('/')));
     let text = "refresh path retries 12";
@@ -76,6 +86,7 @@ fn a_filter_keystroke_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_bar_keystroke_repaints_within_budget() {
+    let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let history = (0..ngt_core::history::MAX_LINES)
         .map(|n| format!("pr show org/repo-{n}#{n} --section 'My PRs'"))
@@ -108,33 +119,40 @@ fn a_bar_keystroke_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_large_diff_repaints_within_budget() {
+    let _serial = serial();
     use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
-    // 50 files of 100 lines each: 5,000 lines.
-    let patch: String = std::iter::once("@@ -1,100 +1,100 @@".to_owned())
-        .chain((0..100).map(|i| {
-            let m = if i % 3 == 0 { '+' } else { ' ' };
-            format!("{m}    let value_{i} = compute(input, {i}); // a line of ordinary width")
-        }))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .replace(
-            "@@ -1,100 +1,100 @@",
-            &format!("@@ -1,{} +1,100 @@", 100 - 34),
-        );
+    // 50 files of 100 lines each: 5,000 lines. Two in three are a
+    // removed and an added line changed in place: the worst case for
+    // word-level changes (NEX-47), which are found when the diff arrives.
+    let lines: Vec<String> = (0..100)
+        .map(|i| match i % 3 {
+            0 => format!("     let value_{i} = compute(input, {i}); // a line of ordinary width"),
+            1 => format!("-    let value_{i} = compute(input, {i}); // a line of ordinary width"),
+            _ => {
+                format!("+    let value_{i} = compute(input, {i} + 1); // a line of ordinary width")
+            }
+        })
+        .collect();
+    let (old, new) = (
+        lines.iter().filter(|l| !l.starts_with('+')).count(),
+        lines.iter().filter(|l| !l.starts_with('-')).count(),
+    );
+    let patch = format!("@@ -1,{old} +1,{new} @@\n{}", lines.join("\n"));
     let files = (0..50)
         .map(|i| FileDiff {
             path: format!("src/module_{i}/file.rs"),
             previous_path: None,
             status: FileStatus::Modified,
-            additions: 34,
-            deletions: 0,
+            additions: 33,
+            deletions: 33,
             patch: Some(patch.clone()),
         })
         .collect();
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
     let id = queue::pr(0).id;
+    let start = Instant::now();
     app.update(&ngt_core::session::Update::Diff {
         id,
         diff: Box::new(PrDiff {
@@ -147,6 +165,10 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
         }),
         current: true,
     });
+    // Parsing and word-level changes run once, when the diff arrives.
+    let built = start.elapsed();
+    eprintln!("diff rows built on arrival: {built:?}");
+    assert!(built < BUDGET, "building the rows took {built:?}");
     // The diff is on screen, not "Loading": the timing measures real rows.
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
@@ -179,6 +201,7 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
+    let _serial = serial();
     use ngt_core::events::{EventRecord, FEED_LIMIT, Feed, FeedRow};
     let (mut app, mut term) = queue::app_with_full_list();
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
@@ -245,6 +268,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
+    let _serial = serial();
     use ngt_core::landed::{Ci, FEED_LIMIT, Feed, LandedRow, PrLink, Release};
     let (mut app, mut term) = queue::app_with_full_list();
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
@@ -345,6 +369,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
+    let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     let word = "w".repeat(30);

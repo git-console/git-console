@@ -101,7 +101,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 | Storage | rusqlite bundled, WAL, FTS5 external-content table via triggers (ADR 0010), unicode61 tokenizer, BM25 | Instant offline search; one dedicated DB thread (ADR 0011) |
 | Schema | One cache per account (ADR 0010); tables and rules in `docs/specs/cache-schema.md` | Stable IDs (ADR 0006); invariants live in the schema |
 | Sync | One session worker per account; GraphQL search for sections (ADR 0013) and PR detail (ADR 0017); REST with `If-None-Match` for activity and Actions runs; a shared schedule across processes (ADR 0015); backoff on 403/429 honoring the reset time | GitHub 304s with auth do not count against the primary limit; GraphQL has no ETags; GitLab.com allows about 2,000 req/min |
-| Diffs | Patches from REST (doc 18); highlighting planned in NEX-47: word-level changes, then syntect for visible hunks in a worker | Large agent PRs must stay smooth |
+| Diffs | Patches from REST (doc 18); word-level changes in reverse video (ADR 0021); syntax colour to be decided (NEX-71) | Large agent PRs must stay smooth |
 | Terminal | Kitty keyboard protocol with fallback; mouse optional; test matrix tmux, Ghostty, WezTerm, Alacritty, kitty, Windows Terminal, VS Code terminal | tmux below 3.7 lacks synchronized output (corrected 2026-09-20, was 3.6); VS Code terminal is the slowest renderer |
 | Providers | GitHub in-tree; others as child processes speaking NDJSON-RPC over stdio | Out-of-tree hosts without touching core |
 | Testing | ratatui TestBackend + insta snapshots for views; golden JSON for CLI; schema drift check for MCP and JSON output; VHS tapes for demos | Same approach as Codex CLI |

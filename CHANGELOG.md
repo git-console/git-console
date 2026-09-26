@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff marks the words that changed in a line in reverse video, when a
+  run of removed lines is followed by as many added lines. It works
+  without colour and in ascii.
 - For agents and scripts: `ngt activity` and `ngt landed` print records
   (`--json`, or `--ndjson`, one per line): `meta`, the rows, and `end`.
   They read the cache only, fast and with no network call; `--sync` reads
