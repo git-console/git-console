@@ -221,12 +221,12 @@ mod tests {
     fn root_offers_commands_then_aliases() {
         assert_eq!(
             texts("", &[]),
-            ["pr", "doctor", "sync", "quit", "mine", "sh"]
+            ["pr", "doctor", "sync", "activity", "quit", "mine", "sh"]
         );
         // Prefix, then alias prefix; substring last.
         assert_eq!(texts("s", &[]), ["sync", "sh"]);
         assert_eq!(texts("sh", &[]), ["sh"], "exact");
-        assert_eq!(texts("i", &[]), ["quit", "mine"], "substring");
+        assert_eq!(texts("i", &[]), ["activity", "quit", "mine"], "substring");
     }
 
     #[test]
@@ -236,8 +236,8 @@ mod tests {
             texts("pr ", &["pr show o/r#1", "pr list"]),
             ["show", "list"]
         );
-        assert_eq!(texts("c", &[]), ["doctor", "sync"]);
-        assert_eq!(texts("c", &["sync"]), ["sync", "doctor"]);
+        assert_eq!(texts("c", &[]), ["doctor", "sync", "activity"]);
+        assert_eq!(texts("c", &["sync"]), ["sync", "doctor", "activity"]);
         // Recency never lifts a match over a better tier.
         assert_eq!(texts("s", &["sh"]), ["sync", "sh"]);
     }

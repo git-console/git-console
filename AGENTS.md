@@ -122,7 +122,7 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
 - Do not add a dependency without an ADR. Approved crates, versions and features
-  are listed in ADR 0011 (and 0008, 0014, 0016, 0018); add an entry to `[workspace.dependencies]`
+  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020); add an entry to `[workspace.dependencies]`
   only in the PR that first uses it. cargo-shear fails on unused entries.
 - Docs are part of the product. When behaviour, contracts, setup or scope change,
   update the canonical doc in the same change. One canonical doc per topic; merge
@@ -239,6 +239,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   the ETag costs no rate limit. Use `Client::rest_get_if` for polls.
 - Each new schema step must also be undone in
   `a_step_two_cache_upgrades_and_keeps_its_data`.
+- Local times come from `jiff` (ADR 0020): the App loads the zone before
+  the first frame; views take it at creation. Core and the cache stay UTC.
+  Tests use a fixed offset (`TimeZone::fixed`), with an event near
+  midnight so a UTC day and a local day differ.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 

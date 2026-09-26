@@ -2025,3 +2025,66 @@ mod events {
         );
     }
 }
+
+mod activity {
+    use super::*;
+    use crate::events::{Filter, Since};
+
+    fn filter() -> Filter {
+        Filter {
+            repo: None,
+            actor: None,
+            kinds: vec![],
+            since: Since::LastLooked,
+        }
+    }
+
+    fn looked(u: &Update) -> Option<Option<i64>> {
+        match u {
+            Update::Activity(f) => Some(f.last_looked_ms),
+            _ => None,
+        }
+    }
+
+    /// NEX-49: "since I last looked" is none at first, then the time of
+    /// the look before; a refresh does not count as a look; it survives a
+    /// restart.
+    #[tokio::test(start_paused = true)]
+    async fn last_looked_moves_only_on_a_look_and_survives_a_restart() {
+        fresh_clock();
+        let state_dir = Dir::new("looked-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, _state, dir) = open_session("looked").await;
+        let ask = |look| Command::Activity {
+            filter: filter(),
+            look,
+        };
+        run.send(ask(true)).await;
+        let first_at = clock();
+        let u = run.until(|u| looked(u).is_some()).await;
+        assert_eq!(looked(&u), Some(None));
+        tokio::time::sleep(MIN).await;
+        run.send(ask(false)).await;
+        let u = run.until(|u| looked(u).is_some()).await;
+        assert_eq!(looked(&u), Some(Some(first_at)));
+        let Update::Activity(feed) = &u else {
+            unreachable!()
+        };
+        assert_eq!(
+            feed.since_ms, first_at,
+            "`since last` starts at the last look"
+        );
+        run.send(ask(true)).await;
+        let u = run.until(|u| looked(u).is_some()).await;
+        assert_eq!(looked(&u), Some(Some(first_at)), "a refresh is not a look");
+        let second_at = clock();
+        drop(run);
+
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let (connect, _) = connects(vec![]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        run.send(ask(false)).await;
+        let u = run.until(|u| looked(u).is_some()).await;
+        assert_eq!(looked(&u), Some(Some(second_at)), "kept across a restart");
+    }
+}

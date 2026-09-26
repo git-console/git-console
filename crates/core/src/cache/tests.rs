@@ -1407,4 +1407,100 @@ mod events {
         assert_eq!(cache.repo_id("org/r2".into()).await.unwrap(), None);
         assert_eq!(keys(&cache).await, ["activity:5"]);
     }
+
+    /// NEX-49: the feed hides branch events unless asked, says how many it
+    /// hides, filters by kind, repo and person in any case, keeps the time
+    /// window, and orders newest first.
+    #[tokio::test]
+    async fn the_feed_filters_and_says_what_it_hides() {
+        use crate::events::{Filter, Since};
+        let dir = Dir::new("events-feed");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        for id in [1, 2] {
+            cache
+                .record_repo(
+                    RepoRecord {
+                        db_id: id,
+                        node_id: format!("R_{id}"),
+                        full_name: format!("org/r{id}"),
+                        is_private: false,
+                    },
+                    10,
+                )
+                .await
+                .unwrap();
+        }
+        let e = |id: u64, repo: u64, kind: &str, who: &str, ago: i64| {
+            let mut x = ev(id, NOW - ago);
+            x.repo_db_id = repo;
+            x.kind = kind.into();
+            x.actor_login = Some(who.into());
+            x
+        };
+        let r1 = vec![
+            e(15, 1, "push", "lena", 1),
+            e(14, 1, "branch_deletion", "bot", 2),
+            e(13, 1, "pr_merge", "Lena", 3),
+            e(11, 1, "push", "jdoe", 10_000),
+        ];
+        let r2 = vec![e(12, 2, "force_push", "jdoe", 4)];
+        for (repo, events) in [(1, r1), (2, r2)] {
+            let mut r = run(events, "E", Some(NOW - 100_000));
+            r.repo_db_id = repo;
+            cache.record_repo_events(r, NOW - 5, NOW).await.unwrap();
+        }
+        let feed = |f: Filter, since: i64| {
+            let cache = cache.clone();
+            async move { cache.event_feed(f, since).await.unwrap() }
+        };
+        let all = Filter {
+            repo: None,
+            actor: None,
+            kinds: vec![],
+            since: Since::LastLooked,
+        };
+        let keys = |f: &crate::events::Feed| -> Vec<String> {
+            f.rows.iter().map(|r| r.event.key.clone()).collect()
+        };
+        let got = feed(all.clone(), NOW - 1_000).await;
+        assert_eq!(keys(&got), ["activity:15", "activity:13", "activity:12"]);
+        assert_eq!((got.total, got.hidden), (3, 1));
+        assert_eq!(got.rows[2].repo, "org/r2");
+        assert_eq!((got.repos, got.failing), (2, 0));
+        assert_eq!(got.synced_at_ms, Some(NOW - 5));
+        assert_eq!(got.complete_since_ms, Some(NOW - 100_000));
+
+        let branches = feed(
+            Filter {
+                kinds: vec!["branch_creation".into(), "branch_deletion".into()],
+                ..all.clone()
+            },
+            NOW - 1_000,
+        )
+        .await;
+        assert_eq!(
+            (keys(&branches), branches.hidden),
+            (vec!["activity:14".to_owned()], 0)
+        );
+
+        let lena = feed(
+            Filter {
+                actor: Some("LENA".into()),
+                repo: Some("ORG/R1".into()),
+                ..all.clone()
+            },
+            NOW - 1_000,
+        )
+        .await;
+        assert_eq!(keys(&lena), ["activity:15", "activity:13"]);
+
+        let longer = feed(all.clone(), NOW - 20_000).await;
+        assert_eq!(longer.total, 4, "the older push is in a longer window");
+
+        cache
+            .record_events_failure(2, NOW, "timed out".into())
+            .await
+            .unwrap();
+        assert_eq!(feed(all, NOW - 1_000).await.failing, 1);
+    }
 }

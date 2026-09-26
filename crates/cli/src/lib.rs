@@ -39,6 +39,7 @@ pub async fn run(command: &Command) -> Result<()> {
         Command::Pr(PrCommand::List(_)) => Err(Error::NotImplemented("pr list (NEX-11)")),
         Command::Pr(PrCommand::Show(_)) => Err(Error::NotImplemented("pr show (NEX-11)")),
         Command::Sync => Err(Error::NotImplemented("sync")),
+        Command::Activity(_) => Err(Error::NotImplemented("activity")),
         // Doctor must run even when the config is broken, so the binary
         // runs it before loading the config (`crates/ngt/src/doctor.rs`).
         Command::Doctor(_) => Err(Error::Internal("doctor runs before this point".into())),

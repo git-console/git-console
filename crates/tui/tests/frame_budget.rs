@@ -172,3 +172,67 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
+
+/// NEX-49: the feed at its limit (2,000 rows over 90 days): building the
+/// rows on arrival and every keystroke fit the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
+    use ngt_core::events::{EventRecord, FEED_LIMIT, Feed, FeedRow};
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+    app.handle_key(KeyEvent::from(KeyCode::Char('a')));
+    let step = 90 * 24 * 3_600_000 / FEED_LIMIT as i64;
+    let rows = (0..FEED_LIMIT)
+        .map(|i| FeedRow {
+            event: EventRecord {
+                key: format!("activity:{i}"),
+                repo_db_id: 1,
+                kind: ["push", "pr_merge", "force_push"][i % 3].into(),
+                git_ref: format!("refs/heads/feature-{i}"),
+                before_oid: Some("a".repeat(40)),
+                after_oid: Some("b".repeat(40)),
+                actor_login: Some(format!("user{}", i % 17)),
+                actor_db_id: Some(1),
+                occurred_at: String::new(),
+                occurred_at_ms: queue::NOW - i as i64 * step,
+            },
+            repo: format!("org/repo-{}", i % 23),
+        })
+        .collect();
+    let feed = Feed {
+        rows,
+        total: FEED_LIMIT as u64,
+        repos: 23,
+        synced_at_ms: Some(queue::NOW),
+        since_ms: queue::NOW - 90 * 24 * 3_600_000,
+        ..Feed::default()
+    };
+    let start = Instant::now();
+    app.update(&ngt_core::session::Update::Activity(Box::new(feed)));
+    let built = start.elapsed();
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(check.backend().to_string().contains("org/repo-0"));
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("activity: built in {built:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(built < BUDGET, "building took {built:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}

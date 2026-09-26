@@ -728,7 +728,10 @@ impl Component for PrListView {
             | Update::Written { .. }
             | Update::WriteFailed { .. }
             | Update::Diff { .. }
-            | Update::DiffFailed { .. } => {}
+            | Update::DiffFailed { .. }
+            | Update::Activity(_)
+            | Update::ActivityFailed(_)
+            | Update::EventsChanged => {}
         }
     }
 

@@ -179,6 +179,16 @@ impl Cache {
             .await
     }
 
+    /// A feed of stored events from `since_ms` (NEX-49).
+    pub async fn event_feed(
+        &self,
+        filter: crate::events::Filter,
+        since_ms: i64,
+    ) -> Result<crate::events::Feed> {
+        self.call(move |conn| read::event_feed(conn, &filter, since_ms, crate::events::FEED_LIMIT))
+            .await
+    }
+
     /// Where one repo's stored events stand.
     pub async fn event_state(&self, repo_db_id: u64) -> Result<crate::events::EventState> {
         self.call(move |conn| read::event_state(conn, repo_db_id))

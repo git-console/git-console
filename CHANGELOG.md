@@ -25,6 +25,11 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- `:activity` (or `a`): what happened in your repos, newest first, grouped
+  by local day, with a rule where you last looked. Pushes, force pushes
+  and merges; branch events with `--type branch`. Filters `--repo`,
+  `--actor`, `--type`, `--since 12h|7d|last`. The header says how far to
+  trust it: sync age, failed repos, incomplete history, hidden events.
 - The event store behind the change flow: ngt keeps the pushes, force
   pushes, merges and branch events of the repos in your sections (and
   `[changes] repos`) for 90 days, read every few minutes at no rate-limit

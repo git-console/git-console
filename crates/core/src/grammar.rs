@@ -4,7 +4,7 @@
 //! subcommand. Both parse into [`Command`]. Output flags such as `--json`
 //! belong to the CLI wrapper, not to this grammar.
 
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use ngt_proto::{Host, PrId};
 
 use crate::{Error, Result};
@@ -19,6 +19,46 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Fetch fresh data from the host now.
     Sync,
+    /// What happened in my repos: pushes, force pushes and merges.
+    Activity(ActivityArgs),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
+pub struct ActivityArgs {
+    /// Only this repo (owner/name).
+    #[arg(long, value_name = "OWNER/NAME")]
+    pub repo: Option<String>,
+    /// Only this person (login).
+    #[arg(long, value_name = "LOGIN")]
+    pub actor: Option<String>,
+    /// Only these kinds; repeat for more. Branch events show only when asked.
+    #[arg(long = "type", value_enum, value_name = "TYPE")]
+    pub types: Vec<EventType>,
+    /// How far back: 30m, 12h, 7d, or `last` (since I last looked).
+    /// Default: 7d.
+    #[arg(long, value_name = "WHEN")]
+    pub since: Option<String>,
+}
+
+/// A kind of event, as the grammar names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum EventType {
+    Push,
+    ForcePush,
+    Merge,
+    Branch,
+}
+
+impl EventType {
+    /// The host's activity kinds this type covers.
+    pub fn kinds(self) -> &'static [&'static str] {
+        match self {
+            Self::Push => &["push"],
+            Self::ForcePush => &["force_push"],
+            Self::Merge => &["pr_merge", "merge_queue_merge"],
+            Self::Branch => &["branch_creation", "branch_deletion"],
+        }
+    }
 }
 
 const DOCTOR_HELP: &str = "Check the setup and print what a bug report needs.

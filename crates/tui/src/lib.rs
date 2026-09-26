@@ -64,6 +64,17 @@ pub async fn run(
     let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
     let mut app = App::new(Theme::new(icons, color), sections, commands_tx);
     app.set_aliases(aliases);
+    // Reads the system time-zone database: before the first frame, on the
+    // blocking pool (ADR 0020). UTC if it cannot be read.
+    let tz = tokio::task::spawn_blocking(|| {
+        jiff::tz::TimeZone::try_system().unwrap_or_else(|e| {
+            tracing::warn!("cannot read the time zone, showing UTC: {e}");
+            jiff::tz::TimeZone::UTC
+        })
+    })
+    .await
+    .unwrap_or(jiff::tz::TimeZone::UTC);
+    app.set_time_zone(tz);
     start(updates_tx, commands_rx);
     let mut tui = terminal::init().map_err(|e| Error::io("cannot set up the terminal", e))?;
     let result = main_loop(&mut tui, app, updates_rx).await;

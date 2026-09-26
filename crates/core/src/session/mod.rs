@@ -184,6 +184,12 @@ pub enum Update {
         code: &'static str,
         message: String,
     },
+    /// My world's activity (NEX-49), with when I last looked before now.
+    Activity(Box<crate::events::Feed>),
+    /// Reading the activity failed.
+    ActivityFailed(String),
+    /// New events arrived: an open activity view may read again.
+    EventsChanged,
     /// A PR's diff (NEX-29). `current`: it is for the PR's head as last
     /// fetched; otherwise a newer one is on its way.
     Diff {
@@ -254,6 +260,12 @@ pub enum Command {
     Find(PrTarget),
     /// Add a command-bar line to this account's history.
     Remember(String),
+    /// Read my world's activity. `look`: this counts as looking, so the
+    /// next "since I last looked" starts now; a refresh passes `false`.
+    Activity {
+        filter: crate::events::Filter,
+        look: bool,
+    },
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
@@ -875,6 +887,50 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(u).await
     }
 
+    fn looked_file(&self) -> Option<PathBuf> {
+        let (cache, _) = self.shown.as_ref()?;
+        Some(crate::events::looked::file(
+            self.state_dir.as_ref()?,
+            cache.account(),
+        ))
+    }
+
+    /// The activity feed, and "now" as the last look when `look`.
+    async fn activity_feed(&self, filter: crate::events::Filter, look: bool) -> bool {
+        use crate::events::{DEFAULT_SINCE, Since, looked};
+        let Some((cache, _)) = self.shown.clone() else {
+            return self
+                .send(Update::ActivityFailed("no account yet".into()))
+                .await;
+        };
+        let now = (self.clock)();
+        let file = self.looked_file();
+        let last = match file.clone() {
+            Some(f) => tokio::task::spawn_blocking(move || looked::load(&f))
+                .await
+                .unwrap_or_default(),
+            None => None,
+        };
+        let since_ms = match filter.since {
+            Since::Ago(d) => now - ms(d),
+            Since::LastLooked => last.unwrap_or(now - ms(DEFAULT_SINCE)),
+        };
+        let u = match cache.event_feed(filter, since_ms).await {
+            Ok(mut feed) => {
+                feed.last_looked_ms = last;
+                Update::Activity(Box::new(feed))
+            }
+            Err(e) => Update::ActivityFailed(e.to_string()),
+        };
+        if look && let Some(f) = file {
+            let saved = tokio::task::spawn_blocking(move || looked::save(&f, now)).await;
+            if let Ok(Err(e)) = saved {
+                tracing::warn!("cannot save when I last looked: {e}");
+            }
+        }
+        self.send(u).await
+    }
+
     /// When my world's events are due, if the session can read them now.
     fn events_wake_ms(&self) -> Option<i64> {
         if self.provider.is_none() || self.blocked {
@@ -912,14 +968,18 @@ impl<P: Provider + Send + Sync> Session<P> {
         }))
     }
 
-    fn events_done(&mut self, result: Result<crate::events::WorldSync>) {
+    /// Returns whether new events arrived.
+    fn events_done(&mut self, result: Result<crate::events::WorldSync>) -> bool {
         match result {
-            Ok(w) => tracing::info!(
-                repos = w.repos,
-                new = w.new_events,
-                failed = w.failed.len(),
-                "events synced"
-            ),
+            Ok(w) => {
+                tracing::info!(
+                    repos = w.repos,
+                    new = w.new_events,
+                    failed = w.failed.len(),
+                    "events synced"
+                );
+                return w.new_events > 0;
+            }
             Err(e) => {
                 tracing::warn!(code = e.code().as_str(), "event sync stopped: {e}");
                 if let Error::RateLimited {
@@ -931,6 +991,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }
             }
         }
+        false
     }
 
     /// Show the stored diff, and fetch one if it is not for the current head.
@@ -1247,6 +1308,9 @@ pub async fn run<P, C, F>(
                     s.remember(line).await;
                     true
                 }
+                Some(Command::Activity { filter, look }) => {
+                    s.activity(None).await && s.activity_feed(filter, look).await
+                }
                 Some(Command::OpenDiff(id)) => {
                     let (alive, fetch) = s.open_diff(id).await;
                     if fetch.is_some() {
@@ -1311,10 +1375,13 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::Events(cache, result) => {
                         // A result for an account no longer on screen changes nothing.
-                        if s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache) {
-                            s.events_done(result);
+                        if s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache)
+                            && s.events_done(result)
+                        {
+                            s.send(Update::EventsChanged).await
+                        } else {
+                            true
                         }
-                        true
                     }
                     _ => unreachable!("only event syncs run here"),
                 }

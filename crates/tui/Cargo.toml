@@ -15,6 +15,7 @@ ngt-core.workspace = true
 ngt-proto.workspace = true
 tracing.workspace = true
 ratatui.workspace = true
+jiff.workspace = true
 tokio.workspace = true
 tui-input.workspace = true
 

@@ -15,7 +15,7 @@ use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
 use tokio::sync::mpsc;
 
-const NOW: i64 = 1_790_244_672_000;
+pub const NOW: i64 = 1_790_244_672_000;
 
 pub fn pr(i: u64) -> PrSummary {
     let id = PrId {

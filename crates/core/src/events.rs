@@ -395,3 +395,181 @@ mod tests {
         assert_eq!(got.complete_since_ms, Some(NOW - MAX_PAGES as i64 * 1000));
     }
 }
+
+/// How far back a feed reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    Ago(Duration),
+    /// Since I last looked.
+    LastLooked,
+}
+
+/// The default window of `:activity`.
+pub const DEFAULT_SINCE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+impl Since {
+    /// `30m`, `12h`, `7d` or `last`. At most the retention.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let text = text.trim();
+        if text == "last" {
+            return Ok(Self::LastLooked);
+        }
+        let bad = || format!("`{text}` is not a time; use 30m, 12h, 7d or last");
+        let (n, unit) = text.split_at(text.len().saturating_sub(1));
+        let n: u64 = n.parse().map_err(|_| bad())?;
+        let secs = match unit {
+            "m" => n.checked_mul(60),
+            "h" => n.checked_mul(3600),
+            "d" => n.checked_mul(24 * 3600),
+            _ => None,
+        }
+        .filter(|s| *s > 0)
+        .ok_or_else(bad)?;
+        let d = Duration::from_secs(secs);
+        if d > RETENTION {
+            return Err(format!(
+                "`{text}` is longer than the {} days ngt keeps",
+                RETENTION.as_secs() / 86_400
+            ));
+        }
+        Ok(Self::Ago(d))
+    }
+}
+
+/// Which events a feed shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Filter {
+    pub repo: Option<String>,
+    pub actor: Option<String>,
+    /// Host kinds; empty: every kind except branch events.
+    pub kinds: Vec<String>,
+    pub since: Since,
+}
+
+impl Filter {
+    /// From the grammar's arguments.
+    pub fn from_args(a: &crate::grammar::ActivityArgs) -> Result<Self, String> {
+        let since = match &a.since {
+            Some(s) => Since::parse(s)?,
+            None => Since::Ago(DEFAULT_SINCE),
+        };
+        Ok(Self {
+            repo: a.repo.clone(),
+            actor: a.actor.clone(),
+            kinds: a
+                .types
+                .iter()
+                .flat_map(|t| t.kinds().iter().map(|k| (*k).to_owned()))
+                .collect(),
+            since,
+        })
+    }
+}
+
+/// Kinds hidden unless asked for: frequent, and mostly noise (founder,
+/// 2026-09-26).
+pub const HIDDEN_KINDS: &[&str] = &["branch_creation", "branch_deletion"];
+
+/// One row of a feed: the event and its repo's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedRow {
+    pub event: EventRecord,
+    pub repo: String,
+}
+
+/// A feed and how far it can be trusted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Feed {
+    /// Newest first, at most `FEED_LIMIT`.
+    pub rows: Vec<FeedRow>,
+    /// Events that match, which can exceed `rows.len()`.
+    pub total: u64,
+    /// Branch events in the window that the filter hides.
+    pub hidden: u64,
+    /// Repos with an event sync, and those whose last try failed.
+    pub repos: u64,
+    pub failing: u64,
+    /// The stalest repo's last successful sync; `None` if any never synced.
+    pub synced_at_ms: Option<i64>,
+    /// Every repo's history is complete from here on.
+    pub complete_since_ms: Option<i64>,
+    /// The window's start.
+    pub since_ms: i64,
+    /// When I last looked, before this look.
+    pub last_looked_ms: Option<i64>,
+}
+
+/// Rows a feed holds at most.
+pub const FEED_LIMIT: usize = 2_000;
+
+/// "Since I last looked", per account, in the state directory: local
+/// state, not host data, so it survives a rebuilt cache.
+pub mod looked {
+    use std::path::{Path, PathBuf};
+
+    use ngt_proto::AccountId;
+
+    pub fn file(state_dir: &Path, account: &AccountId) -> PathBuf {
+        let host = account.host.domain().replace(':', "_");
+        state_dir
+            .join("looked")
+            .join(format!("{host}-{}", account.user_db_id))
+    }
+
+    /// `None`: never looked, or the file is unreadable (logged).
+    pub fn load(path: &Path) -> Option<i64> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => text.trim().parse().ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                tracing::warn!("cannot read {}: {e}", path.display());
+                None
+            }
+        }
+    }
+
+    pub fn save(path: &Path, at_ms: i64) -> crate::Result<()> {
+        if let Some(dir) = path.parent() {
+            crate::paths::ensure_private_dir(dir)?;
+        }
+        crate::paths::write_private(path, &format!("{at_ms}\n"))
+    }
+}
+
+#[cfg(test)]
+mod feed_tests {
+    use super::*;
+
+    #[test]
+    fn since_parses_and_stays_within_the_retention() {
+        assert_eq!(
+            Since::parse("30m").unwrap(),
+            Since::Ago(Duration::from_secs(1800))
+        );
+        assert_eq!(Since::parse("7d").unwrap(), Since::Ago(DEFAULT_SINCE));
+        assert_eq!(Since::parse("last").unwrap(), Since::LastLooked);
+        for bad in ["", "0d", "7", "7w", "-1d", "d", "91d"] {
+            assert!(Since::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn types_map_to_the_hosts_kinds() {
+        use crate::grammar::{ActivityArgs, EventType};
+        let f = Filter::from_args(&ActivityArgs {
+            types: vec![EventType::Merge, EventType::Branch],
+            ..ActivityArgs::default()
+        })
+        .unwrap();
+        assert_eq!(
+            f.kinds,
+            [
+                "pr_merge",
+                "merge_queue_merge",
+                "branch_creation",
+                "branch_deletion"
+            ]
+        );
+        assert_eq!(f.since, Since::Ago(DEFAULT_SINCE));
+    }
+}

@@ -4,6 +4,7 @@
 //! `App::handle_action` acts on it. `render` takes `&self`, so it cannot start
 //! work or wait for I/O.
 
+pub mod activity;
 pub mod command_bar;
 pub mod diff;
 pub mod input;
@@ -70,6 +71,12 @@ pub trait Component {
     /// A message about the last write on this view's PR. Only the PR view
     /// shows one.
     fn notice(&mut self, _pr: &ngt_proto::PrId, _text: String, _bad: bool) {}
+
+    /// What to ask the session when new events arrive, if this view shows
+    /// them (the activity feed).
+    fn on_events_changed(&self) -> Option<ngt_core::session::Command> {
+        None
+    }
 
     /// Show section `index`: the `:pr list --section` command. Only the
     /// list has sections.

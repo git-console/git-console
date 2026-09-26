@@ -1755,3 +1755,197 @@ mod diff_view {
         assert!(screen.contains("src/session.rs"), "{screen}");
     }
 }
+
+mod activity_view {
+    use super::*;
+    use ngt_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
+
+    fn row(id: u64, repo: &str, kind: &str, git_ref: &str, who: &str, ago: i64) -> FeedRow {
+        FeedRow {
+            event: EventRecord {
+                key: format!("activity:{id}"),
+                repo_db_id: 1,
+                kind: kind.into(),
+                git_ref: git_ref.into(),
+                before_oid: Some(format!("{id:x}").repeat(40)[..40].to_owned()),
+                after_oid: Some(if kind == "branch_deletion" {
+                    "0".repeat(40)
+                } else {
+                    format!("{:x}", id + 1).repeat(40)[..40].to_owned()
+                }),
+                actor_login: Some(who.into()),
+                actor_db_id: Some(1),
+                occurred_at: String::new(),
+                occurred_at_ms: NOW - ago,
+            },
+            repo: repo.into(),
+        }
+    }
+
+    fn feed() -> Feed {
+        Feed {
+            rows: vec![
+                row(
+                    9,
+                    "cli/cli",
+                    "push",
+                    "refs/heads/trunk",
+                    "BagToad",
+                    20 * MIN,
+                ),
+                row(
+                    8,
+                    "cli/cli",
+                    "pr_merge",
+                    "refs/heads/trunk",
+                    "BagToad",
+                    21 * MIN,
+                ),
+                row(
+                    7,
+                    "org/api-gateway",
+                    "force_push",
+                    "refs/heads/fix-race",
+                    "lena-s",
+                    2 * HOUR,
+                ),
+                // 23:30 UTC yesterday is 01:30 today in UTC+2.
+                row(
+                    3,
+                    "org/api-gateway",
+                    "push",
+                    "refs/heads/night",
+                    "lena-s",
+                    10 * HOUR + 41 * MIN,
+                ),
+                row(
+                    6,
+                    "org/web-app",
+                    "push",
+                    "refs/heads/main",
+                    "mkoenig",
+                    17 * HOUR,
+                ),
+                row(
+                    5,
+                    "org/web-app",
+                    "merge_queue_merge",
+                    "refs/heads/main",
+                    "mkoenig",
+                    18 * HOUR,
+                ),
+                row(
+                    4,
+                    "org/infra",
+                    "push",
+                    "refs/tags/v1.4.0",
+                    "jdoe",
+                    40 * HOUR,
+                ),
+            ],
+            total: 7,
+            hidden: 312,
+            repos: 5,
+            failing: 1,
+            synced_at_ms: Some(NOW - 2 * MIN),
+            complete_since_ms: Some(NOW - 90 * 24 * HOUR),
+            since_ms: NOW - 7 * 24 * HOUR,
+            last_looked_ms: Some(NOW - 3 * HOUR),
+        }
+    }
+
+    /// `a` opens the feed; the answer arrives; UTC+2 as the local zone.
+    fn opened(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('a'));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked
+                .iter()
+                .any(|c| matches!(c, Command::Activity { look: true, .. })),
+            "{asked:?}"
+        );
+        h.app.update(&Update::Activity(Box::new(feed())));
+        h
+    }
+
+    #[test]
+    fn activity_80x24() {
+        insta::assert_snapshot!(opened(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn activity_200x50() {
+        insta::assert_snapshot!(opened(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn activity_ascii_80x24() {
+        insta::assert_snapshot!(opened(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// Local days: "Today" in UTC+2, then "Yesterday", then a date; the
+    /// rule sits between the events after and before the last look.
+    #[test]
+    fn days_are_local_and_the_rule_sits_at_the_last_look() {
+        let screen = opened(IconSet::Unicode).screen(200, 50);
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = |needle: &str| {
+            lines
+                .iter()
+                .position(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("no {needle:?} in\n{screen}"))
+        };
+        // NOW is 12:11 in UTC+2; 20 minutes ago is 11:51.
+        assert!(lines[at("trunk")].contains("11:51"), "{screen}");
+        assert!(at("Today") < at("fix-race"));
+        assert!(at("fix-race") < at("new since you last looked"));
+        assert!(at("new since you last looked") < at("Yesterday"));
+        assert!(lines[at("night")].contains("01:30"), "{screen}");
+        assert!(at("night") < at("Yesterday"), "a local day, not a UTC day");
+        assert!(at("Yesterday") < at("tag v1.4.0"));
+        assert!(screen.contains("Tue 22 Sep"), "{screen}");
+    }
+
+    /// `:activity` takes the grammar's filters; a bad one is an error in
+    /// the bar; new events refresh an open feed without counting as a look.
+    #[test]
+    fn the_bar_opens_it_with_filters_and_new_events_refresh_it() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "activity --since 12h --repo cli/cli --type merge");
+        h.press(KeyCode::Enter);
+        let asked = commands_of(&mut h);
+        let filter = asked
+            .iter()
+            .find_map(|c| match c {
+                Command::Activity { filter, look: true } => Some(filter.clone()),
+                _ => None,
+            })
+            .expect("asked for the feed");
+        assert_eq!(
+            filter,
+            Filter {
+                repo: Some("cli/cli".into()),
+                actor: None,
+                kinds: vec!["pr_merge".into(), "merge_queue_merge".into()],
+                since: Since::Ago(std::time::Duration::from_secs(12 * 3600)),
+            }
+        );
+        h.app.update(&Update::EventsChanged);
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Activity { look: false, .. }))
+        );
+
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "activity --since 2w");
+        h.press(KeyCode::Enter);
+        assert!(h.screen(80, 24).contains("not a time"));
+    }
+}

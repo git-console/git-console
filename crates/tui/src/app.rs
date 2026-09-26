@@ -85,6 +85,12 @@ const GLOBAL: &[Entry] = &[
         label: "last view",
         priority: HELP_ONLY,
     },
+    Entry {
+        keys: &[Key::char('a')],
+        hint: "a",
+        label: "activity",
+        priority: 2,
+    },
 ];
 
 const BACK: usize = 0;
@@ -94,6 +100,7 @@ const COMMAND: usize = 5;
 const BACK_KEY: usize = 6;
 const FORWARD: usize = 7;
 const LAST: usize = 8;
+const ACTIVITY: usize = 9;
 
 /// A write on its way (NEX-37). One at a time; each step waits for the
 /// one before, so nothing is sent that the user did not confirm.
@@ -164,6 +171,8 @@ pub struct App {
     /// open it.
     edit: Option<String>,
     drafts: HashMap<DraftKey, String>,
+    /// Local times in views (ADR 0020); UTC until `set_time_zone`.
+    tz: jiff::tz::TimeZone,
 }
 
 /// A key tells the session "the user is here" at most this often: enough
@@ -194,7 +203,13 @@ impl App {
             flow: None,
             edit: None,
             drafts: HashMap::new(),
+            tz: jiff::tz::TimeZone::UTC,
         }
+    }
+
+    /// The user's time zone, loaded by the main loop off the render path.
+    pub fn set_time_zone(&mut self, tz: jiff::tz::TimeZone) {
+        self.tz = tz;
     }
 
     /// `[aliases]` from the config, checked there.
@@ -418,6 +433,12 @@ impl App {
                 self.bar = None;
                 self.send(Command::Refresh);
             }
+            grammar::Command::Activity(args) => {
+                let filter = ngt_core::events::Filter::from_args(&args)?;
+                self.bar = None;
+                let action = self.activity_view(filter);
+                self.handle_action(action);
+            }
             grammar::Command::Doctor(_) => {
                 return Err("doctor runs in a shell: ngt doctor".into());
             }
@@ -460,6 +481,14 @@ impl App {
         Ok(())
     }
 
+    /// The activity feed with `filter`; the push asks the session for it.
+    fn activity_view(&self, filter: ngt_core::events::Filter) -> Action {
+        Action::Push(Box::new(crate::components::activity::ActivityView::new(
+            filter,
+            self.tz.clone(),
+        )))
+    }
+
     /// Close every view above the list; `]` brings them back in order.
     fn close_to_root(&mut self) {
         if self.stack.len() > 1 {
@@ -487,6 +516,12 @@ impl App {
             // Toggle between the last two views.
             LAST if self.stack.len() > 1 => Action::Back,
             LAST => Action::Forward,
+            ACTIVITY => self.activity_view(ngt_core::events::Filter {
+                repo: None,
+                actor: None,
+                kinds: Vec::new(),
+                since: ngt_core::events::Since::Ago(ngt_core::events::DEFAULT_SINCE),
+            }),
             HELP => {
                 self.help = Some(Help {
                     input: LineInput::default(),
@@ -666,6 +701,11 @@ impl App {
             }
             self.account = Some(label.clone());
             self.previous_account = previous.clone();
+        }
+        if matches!(event, Update::EventsChanged)
+            && let Some(cmd) = self.top().on_events_changed()
+        {
+            self.send(cmd);
         }
         match event {
             Update::Prepared {

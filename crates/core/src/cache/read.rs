@@ -496,6 +496,140 @@ pub(super) fn repo_id(conn: &Connection, full_name: &str) -> Result<Option<u64>>
     id.map(|id| positive(id, "repo ID")).transpose()
 }
 
+/// A feed of stored events (NEX-49): newest first, with the sync state
+/// that says how far it can be trusted. `since_ms` is resolved already.
+pub(super) fn event_feed(
+    conn: &Connection,
+    f: &crate::events::Filter,
+    since_ms: i64,
+    limit: usize,
+) -> Result<crate::events::Feed> {
+    use crate::events::{EventRecord, Feed, FeedRow, HIDDEN_KINDS};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let kinds = serde_json::to_string(&f.kinds).map_err(|e| Error::Internal(e.to_string()))?;
+    let hidden = serde_json::to_string(HIDDEN_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
+    // ?5 lists the kinds asked for; empty: all but the hidden ones (?6).
+    let filter = "e.occurred_at_ms >= ?1
+        AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+        AND (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE)";
+    let wanted = "(CASE WHEN json_array_length(?5) = 0
+          THEN e.kind NOT IN (SELECT value FROM json_each(?6))
+          ELSE e.kind IN (SELECT value FROM json_each(?5)) END)";
+    let sql = format!(
+        "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
+                e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name
+         FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
+         WHERE {filter} AND {wanted} AND ?4 >= 0
+         ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC
+         LIMIT ?4"
+    );
+    let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
+    let args = params![since_ms, f.repo, f.actor, limit_i, kinds, hidden];
+    let mut stmt = tx
+        .prepare(&sql)
+        .map_err(|e| Error::cache("prepare feed", e))?;
+    let rows = stmt
+        .query_map(args, |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<i64>>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, i64>(9)?,
+                r.get::<_, String>(10)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read feed", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (key, repo, kind, git_ref, before, after, login, actor, at, at_ms, name) =
+            row.map_err(|e| Error::cache("read feed row", e))?;
+        out.push(FeedRow {
+            event: EventRecord {
+                key,
+                repo_db_id: positive(repo, "repo ID")?,
+                kind,
+                git_ref,
+                before_oid: before,
+                after_oid: after,
+                actor_login: login,
+                actor_db_id: actor.map(|a| positive(a, "actor ID")).transpose()?,
+                occurred_at: at,
+                occurred_at_ms: at_ms,
+            },
+            repo: name,
+        });
+    }
+    drop(stmt);
+    let count = |cond: &str| -> Result<u64> {
+        let n: i64 = tx
+            .query_row(
+                &format!(
+                    "SELECT count(*) FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
+                     WHERE {filter} AND {cond} AND ?4 >= 0"
+                ),
+                params![since_ms, f.repo, f.actor, limit_i, kinds, hidden],
+                |r| r.get(0),
+            )
+            .map_err(|e| Error::cache("count feed", e))?;
+        Ok(n.max(0) as u64)
+    };
+    let total = count(wanted)?;
+    let hidden_n = if f.kinds.is_empty() {
+        count("e.kind IN (SELECT value FROM json_each(?6)) AND ?5 IS NOT NULL")?
+    } else {
+        0
+    };
+    let (repos, failing, never, synced, complete_never, complete): (
+        i64,
+        i64,
+        i64,
+        Option<i64>,
+        i64,
+        Option<i64>,
+    ) = tx
+        .query_row(
+            "SELECT count(*),
+                    count(*) FILTER (WHERE last_error IS NOT NULL),
+                    count(*) FILTER (WHERE last_success_ms IS NULL),
+                    min(last_success_ms),
+                    count(*) FILTER (WHERE complete_since_ms IS NULL),
+                    max(complete_since_ms)
+             FROM event_sync",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .map_err(|e| Error::cache("read event sync state", e))?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Feed {
+        rows: out,
+        total,
+        hidden: hidden_n,
+        repos: repos.max(0) as u64,
+        failing: failing.max(0) as u64,
+        synced_at_ms: if never == 0 { synced } else { None },
+        complete_since_ms: if complete_never == 0 { complete } else { None },
+        since_ms,
+        last_looked_ms: None,
+    })
+}
+
 /// Where one repo's stored events stand.
 pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::events::EventState> {
     conn.query_row(
