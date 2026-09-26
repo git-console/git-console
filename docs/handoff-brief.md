@@ -122,7 +122,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `l` on a job | `tool ci log <run-id> --tail` (NDJSON stream) | `ci_log` | stream |
 | `/` or `:search <q>` | `tool search "<q>" --json` | `search` | read, local FTS5 |
 | `:xray pr <id>` | `tool pr tree <id> --json` | `pr_tree` | read |
-| `:inbox` | `tool inbox --json` | `inbox` | read |
+| `:next` | `tool next --json` | `next` | read |
 | `:pulse` | `tool pulse --json` | `pulse` | read |
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
 | `v` on a PR (ADR 0019) | `tool pr approve <id> --confirm` | `pr_approve` | write, confirmed |
@@ -183,7 +183,7 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 
 **Launch.** The first public release.
 
-**P1.** The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; MCP server and skill file; `:inbox` (open decision: a derived action queue with reason codes and snooze until change is recommended over a notifications inbox; see doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
+**P1.** The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; MCP server and skill file; `:next`, what waits on me: a derived action queue with a reason per PR and snooze until the PR changes, not a notifications inbox (NEX-64, doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
 
 **P2.** `:fleet` bulk operations with dry-run, per-repo results and undo where the API allows; deployments in the change flow (many teams do not use GitHub Deployments); worktree-per-PR and "send thread to local agent"; Azure DevOps, GitHub Enterprise, Gitea and Forgejo providers; native stacked PR awareness.
 
@@ -218,7 +218,6 @@ Three questions block the launch and should be answered before P0 ends; the rest
 | Is multi-host a core wedge or a later delighter? | P1 priority | Team | All demand evidence is GitHub-first; validate with interviews or launch feedback before building GitLab |
 | Exact SQLite schema and ID scheme across hosts | M1 | Engineering | Stable IDs must survive host migrations and renames |
 | GraphQL point budget for the initial hydrate of large orgs | P0 | Engineering | Load-test against an org with hundreds of repos |
-| How much of the notifications API to mirror in `:inbox` | P1 | Product | GitHub notifications drop after days; local archive and snooze states must be ours |
 | Worktree-per-PR and agent hand-off UX | P2 | Product | Which agents first: Claude Code, Codex, OpenCode? |
 | Fleet operation safety rails | P2 | Product | Preview format, per-repo result table, undo scope |
 | Should `pulse` be team-level (needs shared data) or personal only? | P1 | Product | Team-level needs shared data; keep it personal |

@@ -110,9 +110,7 @@ Options:
   data plus 1–3 searches; snooze until the PR changes; the same rows as
   `ngt next --json`. Recommended.
 
-Open for the founder: (d), (b) or (a); the name (`:inbox` or `:next`); snooze
-kind; issue mentions (out of scope, or a later read-only capability); a
-sandbox test of `isReadByViewer` before rows say "unread"; priority.
+The founder chose (d) as `:next`; see section 5.
 
 ## 5. Decisions (founder, 2026-09-26)
 
@@ -127,7 +125,10 @@ sandbox test of `isReadByViewer` before rows say "unread"; priority.
   tags.
 - CI on main counts `push` and `merge_group` workflows only.
 - Licence: still later (NEX-8).
-- `:inbox`: pending the choices in section 4.
+- The inbox (later the same day): a derived action queue, option (d),
+  named `:next`. Snooze only until the PR changes. Issue mentions and
+  comments are out of scope. Test `isReadByViewer` before any row says
+  "unread" (NEX-64).
 
 ## Sources
 
