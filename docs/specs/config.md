@@ -20,6 +20,11 @@ prints the path.
 |---|---|---|
 | `icons` | `"unicode"`, `"nerd"`, `"ascii"` (ADR 0005) | `"unicode"` |
 
+The `unicode` set avoids glyphs that CJK terminals draw two cells wide
+(NEX-55); only the box-drawing borders are left. If your terminal draws
+those wide too ("ambiguous width: wide"), use `icons = "ascii"`. The `?`
+help lists what each symbol means.
+
 ## `[[sections]]`
 
 The lists the TUI shows, in this order. `1`–`9` and `Tab` switch between

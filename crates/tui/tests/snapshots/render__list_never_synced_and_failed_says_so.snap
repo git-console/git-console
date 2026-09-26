@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
 ---
-" ngt · torben@github.com   <enter> open  <:> command  <?> help  <q> quit        "
-" [1 Needs my review]  2  3  4  ── sort: updated ↓ ──────────────────────────────"
+" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +4  <q> quit "
+" [1 Needs my review]  2  3  4  ── sort: updated ▾ ──────────────────────────────"
 "                                                                                "
 "   Could not load the list: cannot reach github.com: timed out                  "
 "   Press r to retry.                                                            "

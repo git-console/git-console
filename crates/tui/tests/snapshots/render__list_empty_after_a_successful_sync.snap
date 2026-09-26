@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
 ---
-" ngt · torben@github.com   <enter> open  <:> command  <?> help  <q> quit        "
-" [1 Needs my review (0)]  2  3  4  ── sort: updated ↓ ──────────────────────────"
+" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +4  <q> quit "
+" [1 Needs my review (0)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
 "                                                                                "
 "   No pull requests in “Needs my review”.                                       "
 "   Last checked 1m ago on github.com.                                           "
@@ -13,4 +13,4 @@ expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" ✓ synced 1m ago · 0 PRs                                                        "
+" ✓ synced 1m ago · 0 PRs                                      torben@github.com "

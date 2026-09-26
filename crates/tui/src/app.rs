@@ -21,7 +21,7 @@ use crate::components::command_bar::{BarEvent, CommandBar};
 use crate::components::input::{LineInput, Outcome};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
-use crate::components::text::{clean, fit_middle, width, wrap};
+use crate::components::text::{clean, fit_middle, wrap};
 use crate::components::{Component, Ctx};
 use crate::event::AppEvent;
 use crate::keys::{self, Entry, HELP_ONLY, Key};
@@ -52,7 +52,7 @@ const GLOBAL: &[Entry] = &[
     Entry {
         keys: &[Key::ctrl('c')],
         hint: "ctrl-c",
-        label: "quit",
+        label: "quit, or cancel what you type",
         priority: HELP_ONLY,
     },
     Entry {
@@ -99,6 +99,10 @@ const GLOBAL: &[Entry] = &[
     },
 ];
 
+/// From this width the header has room for the account and the whole
+/// breadcrumb (NEX-55).
+const WIDE_HEADER: u16 = 120;
+
 const BACK: usize = 0;
 const HELP: usize = 1;
 const SUSPEND: usize = 4;
@@ -143,6 +147,32 @@ struct Help {
 enum Row {
     View(usize),
     Global(usize),
+    /// A line of the symbol legend (NEX-55); Enter does nothing.
+    Symbol(usize),
+}
+
+/// What each glyph and mark means, from the active icon set (NEX-55). The
+/// difference between "none" and "unknown" is the tool's accuracy promise,
+/// so the legend says it in words.
+fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
+    let i = &t.icons;
+    vec![
+        (i.ok.into(), "passing, or approved"),
+        (i.bad.into(), "failing, or changes requested"),
+        (i.error.into(), "CI error"),
+        (i.pending.into(), "running, or new since you looked"),
+        (i.expected.into(), "expected, or review required"),
+        (i.none.into(), "none: the host reported none"),
+        (i.unknown.into(), "unknown: not fetched yet, or not known"),
+        ("C R".into(), "list columns: CI and Review"),
+        ("[draft]".into(), "a draft PR"),
+        ("[re-review]".into(), "new commits since your review"),
+        ("[merged]".into(), "merged; [closed]: closed"),
+        (
+            "(name)".into(),
+            "the author is a bot; (deleted): a deleted user",
+        ),
+    ]
 }
 
 pub struct App {
@@ -349,7 +379,11 @@ impl App {
             }
             Some(Flow::Confirming(w)) => match key.code {
                 KeyCode::Char('y' | 'Y') if plain => {
-                    self.notify(&w.target.pr, format!("sending: {}…", w.kind.verb()), false);
+                    self.notify(
+                        &w.target.pr,
+                        format!("sending: {}{}", w.kind.verb(), self.theme.icons.ellipsis),
+                        false,
+                    );
                     self.flow = Some(Flow::Sending(w.target.clone(), w.kind));
                     self.send(Command::Write(w));
                 }
@@ -585,7 +619,14 @@ impl App {
             .enumerate()
             .filter(|(i, e)| self.global_available(*i) && *i != HELP && hit(e))
             .map(|(i, _)| Row::Global(i));
-        own.chain(global).collect()
+        let symbols = symbols(&self.theme)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (g, m))| {
+                query.is_empty() || format!("{g} {m}").to_lowercase().contains(&query)
+            })
+            .map(|(i, _)| Row::Symbol(i));
+        own.chain(global).chain(symbols).collect()
     }
 
     /// Keys while the help is open: typing filters, Up/Down choose, Enter
@@ -613,7 +654,7 @@ impl App {
                         self.top_mut().run(*i, key)
                     }
                     Some(Row::Global(i)) => self.run_global(*i),
-                    None => Action::None,
+                    Some(Row::Symbol(_)) | None => Action::None,
                 };
                 self.handle_action(action);
             }
@@ -719,6 +760,9 @@ impl App {
                 self.flow = None;
                 self.edit = None;
                 self.drafts.clear();
+                // The bar and the help belong to the old account's views.
+                self.bar = None;
+                self.help = None;
                 if self.stack.len() > 1 {
                     self.stack.truncate(1);
                     self.send(Command::Close);
@@ -805,6 +849,10 @@ impl App {
         let ctx = Ctx {
             theme: &self.theme,
             now_ms: self.now_ms,
+            account: self
+                .account
+                .as_deref()
+                .filter(|_| frame.area().width < WIDE_HEADER),
         };
         self.top().render(frame, body, &ctx);
         if let Some(bar) = &self.bar {
@@ -858,6 +906,10 @@ impl App {
                             .map(move |part| Line::styled(format!(" {part}"), style))
                     })
                     .collect();
+                // Who sends it: a narrow header leaves the account out (NEX-55).
+                if let Some(account) = &self.account {
+                    lines.insert(1, Line::styled(format!(" as {}", clean(account)), t.dim));
+                }
                 if let Some(body) = &w.body {
                     let bar = t.icons.border.vertical_left;
                     lines.push(Line::raw(""));
@@ -905,10 +957,20 @@ impl App {
         let rows = self.help_rows(help.input.value());
         let mut lines: Vec<(Line<'static>, Option<usize>)> = Vec::new();
         let mut group = None;
+        let legend = symbols(t);
         for (n, row) in rows.iter().enumerate() {
-            let (name, e) = match row {
-                Row::View(i) => (self.top().name(), &self.top().keymap()[*i]),
-                Row::Global(i) => ("Everywhere", &GLOBAL[*i]),
+            let (name, hint, label, style) = match row {
+                Row::View(i) => {
+                    let e = &self.top().keymap()[*i];
+                    (self.top().name(), e.hint.to_owned(), e.label, t.key)
+                }
+                Row::Global(i) => (
+                    "Everywhere",
+                    GLOBAL[*i].hint.to_owned(),
+                    GLOBAL[*i].label,
+                    t.key,
+                ),
+                Row::Symbol(i) => ("Symbols", legend[*i].0.clone(), legend[*i].1, t.title),
             };
             if group != Some(name) {
                 if group.is_some() {
@@ -918,13 +980,13 @@ impl App {
                 group = Some(name);
             }
             let line = Line::from(vec![
-                Span::styled(format!("   {:<10}", e.hint), t.key),
-                Span::raw(format!(" {}", e.label)),
+                Span::styled(format!("   {hint:<10}"), style),
+                Span::raw(format!(" {label}")),
             ]);
             lines.push((line, Some(n)));
         }
         if rows.is_empty() {
-            lines.push((Line::styled(" No key matches.", t.dim), None));
+            lines.push((Line::styled(" Nothing matches.", t.dim), None));
         }
 
         let width = area.width.saturating_sub(4).min(60);
@@ -979,6 +1041,11 @@ impl App {
     /// The title and the keys that work now (k9s pattern), from the key
     /// tables. It never wraps: the view's keys (and `:`) give way first,
     /// from the lowest priority; `back`, `help` and `quit` always stay.
+    /// The header line (NEX-55). Keys come first: the view's keys get the
+    /// room, then the breadcrumb, then the account. Below `WIDE_HEADER`
+    /// the account moves to the status line and the breadcrumb shrinks to
+    /// its last part, or goes where the view shows its own ref. Hidden
+    /// keys are counted on the help hint.
     fn render_header(&self, frame: &mut Frame, area: Rect) {
         let fixed: Vec<&Entry> = GLOBAL
             .iter()
@@ -986,9 +1053,14 @@ impl App {
             .filter(|(i, e)| e.priority == 0 && self.global_available(*i))
             .map(|(_, e)| e)
             .collect();
+        let wide = area.width >= WIDE_HEADER;
+        let top = self.top();
 
         let mut spans = vec![Span::styled(" ngt ", self.theme.title)];
-        if let Some(account) = &self.account {
+        // After an account switch the header always says so.
+        if let Some(account) = &self.account
+            && (wide || self.previous_account.is_some())
+        {
             spans.push(Span::raw(format!("· {account} ")));
             if let Some(previous) = &self.previous_account {
                 spans.push(Span::styled(format!("(was {previous}) "), self.theme.warn));
@@ -998,22 +1070,17 @@ impl App {
         let mut room = usize::from(area.width)
             .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
             .saturating_sub(fixed.iter().map(cells).sum::<usize>());
-        // Where the user is, once a view is open on top of the list; it
-        // goes before the view's hints, cut in the middle when narrow.
-        if self.stack.len() > 1 {
-            let sep = format!(" {} ", self.theme.icons.crumb);
-            let crumbs: Vec<String> = self.stack.iter().filter_map(|v| v.crumb()).collect();
-            let text = fit_middle(
-                &crumbs.join(&sep),
-                room.saturating_sub(3),
-                self.theme.icons.ellipsis,
-            );
-            if !text.is_empty() {
-                room = room.saturating_sub(width(&text) + 3);
-                spans.push(Span::styled(format!("· {text} "), self.theme.title));
-            }
-        }
-        let top = self.top();
+        // Where the user is, once a view is open on top of the list.
+        let crumb = (self.stack.len() > 1 && (wide || !top.shows_its_ref()))
+            .then(|| {
+                let crumbs: Vec<String> = self.stack.iter().filter_map(|v| v.crumb()).collect();
+                if wide {
+                    crumbs.join(&format!(" {} ", self.theme.icons.crumb))
+                } else {
+                    crumbs.last().cloned().unwrap_or_default()
+                }
+            })
+            .filter(|c| !c.is_empty());
         // The view's keys, then global ones that may give way (`:`).
         let mut own: Vec<&Entry> = top
             .keymap()
@@ -1028,13 +1095,31 @@ impl App {
             )
             .collect();
         own.sort_by_key(|e| e.priority);
-        while own.iter().map(cells).sum::<usize>() > room && !own.is_empty() {
+        let mut hidden = 0;
+        // " +N" on the help hint takes room too.
+        while !own.is_empty()
+            && own.iter().map(cells).sum::<usize>() + if hidden > 0 { 4 } else { 0 } > room
+        {
             own.pop();
+            hidden += 1;
+        }
+        room = room
+            .saturating_sub(own.iter().map(cells).sum::<usize>() + if hidden > 0 { 4 } else { 0 });
+        // The breadcrumb gets what the keys left, cut in the middle.
+        if let Some(c) = crumb {
+            let text = fit_middle(&c, room.saturating_sub(3), self.theme.icons.ellipsis);
+            if !text.is_empty() {
+                spans.push(Span::styled(format!("· {text} "), self.theme.title));
+            }
         }
         for e in own.into_iter().chain(fixed) {
             spans.push(Span::raw("  "));
             spans.push(Span::styled(format!("<{}>", e.hint), self.theme.key));
-            spans.push(Span::raw(format!(" {}", e.label)));
+            let label = match (e.hint, hidden) {
+                ("?", n) if n > 0 => format!(" {} +{n}", e.label),
+                _ => format!(" {}", e.label),
+            };
+            spans.push(Span::raw(label));
         }
         frame.render_widget(Line::from(spans), area);
     }

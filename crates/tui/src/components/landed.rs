@@ -130,7 +130,7 @@ impl LandedView {
         let Some(f) = &self.feed else {
             let line = match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
-                None => Line::styled(" Loading what landed…", t.dim),
+                None => Line::styled(format!(" Loading what landed{}", t.icons.ellipsis), t.dim),
             };
             return (line, None);
         };

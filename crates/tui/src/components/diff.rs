@@ -18,7 +18,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use super::input::{LineInput, Outcome};
-use super::text::{clean, clean_code, width};
+use super::text::{clean, clean_code, fit, width};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -76,7 +76,8 @@ const KEYS: &[Entry] = &[
         keys: &[Key::char('h'), Key::char('l'), Key::char('0')],
         hint: "h/l/0",
         label: "scroll sideways",
-        priority: HELP_ONLY,
+        // Shown when there is room: a cut line ends in the ellipsis glyph.
+        priority: 5,
     },
     Entry {
         keys: &[Key::char('r')],
@@ -283,7 +284,13 @@ impl DiffView {
         let Some(d) = &self.diff else {
             return match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
-                None => Line::styled(format!(" Loading the diff of {}…", self.pr.pr_ref), t.dim),
+                None => Line::styled(
+                    format!(
+                        " Loading the diff of {}{}",
+                        self.pr.pr_ref, t.icons.ellipsis
+                    ),
+                    t.dim,
+                ),
             };
         };
         let (adds, dels) = d
@@ -322,7 +329,10 @@ impl DiffView {
             ));
         } else if !self.current {
             spans.push(Span::styled(
-                " · the PR has moved; loading the new diff…",
+                format!(
+                    " · the PR has moved; loading the new diff{}",
+                    t.icons.ellipsis
+                ),
                 t.warn,
             ));
         }
@@ -371,7 +381,16 @@ impl DiffView {
                     LineKind::Context => (" ", Style::new()),
                     LineKind::NoNewline => (" ", t.dim),
                 };
-                let body: String = clean_code(text).chars().skip(self.left).collect();
+                let mut body: String = clean_code(text).chars().skip(self.left).collect();
+                // A line wider than the screen says so; h/l scroll it
+                // (NEX-55).
+                let prefix = 1 + 2 * num_w + 2 + 2;
+                let room = cols.saturating_sub(prefix);
+                let cut = room > 0 && width(&body) > room;
+                if cut {
+                    body = fit(&body, room - 1, "");
+                    body = body.trim_end().to_owned();
+                }
                 let gutter = if *thread {
                     Span::styled(t.icons.pending, t.warn)
                 } else {
@@ -381,6 +400,11 @@ impl DiffView {
                     gutter,
                     Span::styled(format!("{:>num_w$} {:>num_w$} ", num(old), num(new)), t.dim),
                     Span::styled(format!("{mark} {body}"), style),
+                    if cut {
+                        Span::styled(t.icons.ellipsis, t.dim)
+                    } else {
+                        Span::raw("")
+                    },
                 ])
             }
         }
@@ -486,6 +510,10 @@ impl Component for DiffView {
 
     fn crumb(&self) -> Option<String> {
         Some("diff".into())
+    }
+
+    fn shows_its_ref(&self) -> bool {
+        true
     }
 
     fn reopen(&self) -> Option<Command> {

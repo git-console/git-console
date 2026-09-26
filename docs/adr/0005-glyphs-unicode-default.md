@@ -9,9 +9,14 @@ the top-ranked anti-pattern in report 3. Terminals give no reliable way to
 detect which font is installed.
 
 ## Decision
-Ship three icon sets: `unicode` (default, symbols such as ✓ ✗ ● ▶), `nerd`
+Ship three icon sets: `unicode` (default, symbols such as ✓ ✗ ◉ ›), `nerd`
 (opt-in through `icons = "nerd"`), and `ascii` (for limited consoles and
 ssh sessions).
+
+Amended by NEX-55 (founder, 2026-09-26): the `unicode` set uses no East
+Asian Ambiguous glyphs, which terminals set to "ambiguous = wide" (common
+with CJK) draw two cells wide. `●○–↓…▶` became `◉◦-▾⋯›`. Box-drawing borders
+stay, as in every TUI. A test guards it (`theme.rs`).
 
 ## Why
 - gh-dash requires a Nerd Font and users complain. k9s (`noIcons`), yazi

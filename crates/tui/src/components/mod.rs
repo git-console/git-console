@@ -29,6 +29,9 @@ use crate::theme::Theme;
 pub struct Ctx<'a> {
     pub theme: &'a Theme,
     pub now_ms: i64,
+    /// The account, when a narrow header left it out: a view with a status
+    /// line shows it there (NEX-55).
+    pub account: Option<&'a str>,
 }
 
 pub trait Component {
@@ -61,6 +64,12 @@ pub trait Component {
     /// This view's part of the breadcrumb: the section, or the PR.
     fn crumb(&self) -> Option<String> {
         None
+    }
+
+    /// The view shows its own PR ref on screen, so a narrow header can
+    /// leave the breadcrumb out (NEX-55).
+    fn shows_its_ref(&self) -> bool {
+        false
     }
 
     /// What the session must hear when this view comes back with `]`:

@@ -1,6 +1,7 @@
 //! Fitting untrusted host text into cells.
 
-use ratatui::text::Span;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
 
 /// Display width of `s` in terminal cells.
 pub fn width(s: &str) -> usize {
@@ -95,6 +96,85 @@ pub fn wrap(text: &str, room: usize) -> Vec<String> {
     lines
 }
 
+/// A styled line wrapped at word boundaries into rows of at most `room`
+/// cells, styles kept (NEX-55). A word longer than a row is split. The
+/// caller renders the rows without ratatui's `Wrap`, so the rows it counts
+/// are the rows on screen.
+pub fn wrap_line(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
+    let room = room.max(1);
+    let owned = || {
+        Line::from(
+            line.spans
+                .iter()
+                .map(|s| Span::styled(s.content.to_string(), line.style.patch(s.style)))
+                .collect::<Vec<_>>(),
+        )
+    };
+    if line.width() <= room {
+        return vec![owned()];
+    }
+    let cells: Vec<(char, Style, usize)> = line
+        .spans
+        .iter()
+        .flat_map(|s| {
+            let style = line.style.patch(s.style);
+            s.content
+                .chars()
+                .map(move |c| (c, style, width(c.encode_utf8(&mut [0; 4]))))
+        })
+        .collect();
+    let mut rows: Vec<Vec<(char, Style)>> = Vec::new();
+    let mut row: Vec<(char, Style)> = Vec::new();
+    let mut used = 0;
+    let mut i = 0;
+    while i < cells.len() {
+        let start = i;
+        while i < cells.len() && cells[i].0 != ' ' {
+            i += 1;
+        }
+        let word_end = i;
+        while i < cells.len() && cells[i].0 == ' ' {
+            i += 1;
+        }
+        let word: usize = cells[start..word_end].iter().map(|c| c.2).sum();
+        if used > 0 && used + word > room {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
+        }
+        for &(c, style, w) in &cells[start..i] {
+            let space = c == ' ';
+            if !space && used > 0 && used + w > room {
+                rows.push(std::mem::take(&mut row));
+                used = 0;
+            }
+            // Spaces that end a row are dropped.
+            if space && used >= room {
+                continue;
+            }
+            row.push((c, style));
+            used += w;
+        }
+    }
+    rows.push(row);
+    rows.into_iter()
+        .map(|cells| {
+            let mut spans: Vec<Span<'static>> = Vec::new();
+            for (c, style) in cells {
+                match spans.last_mut() {
+                    Some(last) if last.style == style => last.content.to_mut().push(c),
+                    _ => spans.push(Span::styled(c.to_string(), style)),
+                }
+            }
+            // Trailing spaces carry no information.
+            if let Some(last) = spans.last_mut() {
+                let trimmed = last.content.trim_end().to_owned();
+                last.content = trimmed.into();
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
 /// `s` right-aligned in `max` cells (cut from the left side's end if too long).
 pub fn right(s: &str, max: usize, ellipsis: &str) -> String {
     let w = width(s);
@@ -118,6 +198,31 @@ mod tests {
         assert_eq!(fit("日本語テキスト", 6, "…"), "日本… ");
         assert_eq!(width(&fit("日本語テキスト", 6, "…")), 6);
         assert_eq!(right("42", 5, "…"), "   42");
+    }
+
+    /// NEX-55: rows are exact, so a count of them is the screen's count.
+    #[test]
+    fn styled_lines_wrap_at_words_and_keep_their_styles() {
+        let word = "x".repeat(50);
+        let long = Line::raw(format!("{word} {word} {word}"));
+        let rows = wrap_line(&long, 80);
+        assert_eq!(rows.len(), 3, "a word that does not fit starts a row");
+        assert!(rows.iter().all(|r| r.width() <= 80));
+
+        let bold = Style::new().add_modifier(ratatui::style::Modifier::BOLD);
+        let mixed = Line::from(vec![Span::styled("head ", bold), Span::raw("a b c d e")]);
+        let rows = wrap_line(&mixed, 6);
+        let text: Vec<String> = rows.iter().map(|r| r.to_string()).collect();
+        assert_eq!(text, ["head a", "b c d", "e"]);
+        assert_eq!(rows[0].spans[0].style, bold);
+
+        let split = wrap_line(&Line::raw("abcdefgh"), 3);
+        let text: Vec<String> = split.iter().map(|r| r.to_string()).collect();
+        assert_eq!(text, ["abc", "def", "gh"]);
+
+        let wide = wrap_line(&Line::raw("日本語テキスト"), 5);
+        assert!(wide.iter().all(|r| r.width() <= 5), "{wide:?}");
+        assert_eq!(wrap_line(&Line::raw("short"), 80).len(), 1);
     }
 
     #[test]

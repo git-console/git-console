@@ -365,9 +365,16 @@ impl PrListView {
         if f.applied.is_empty() && !f.editing {
             return None;
         }
+        // While the text does not parse, the count is the last good
+        // filter's; say so (NEX-55).
+        let last_good = if f.error.is_some() {
+            "last good filter: "
+        } else {
+            ""
+        };
         Some(Span::styled(
             format!(
-                "/{} ({} of {}) ",
+                "/{} ({last_good}{} of {}) ",
                 clean(f.input.value()),
                 self.shown.len(),
                 self.prs().len()
@@ -439,7 +446,7 @@ impl PrListView {
                 .map_or(String::new(), |at| {
                     format!(" · last synced {}", ago(now, at))
                 });
-            return Line::styled(format!(" syncing…{last}"), t.dim);
+            return Line::styled(format!(" syncing{}{last}", i.ellipsis), t.dim);
         }
         let Some(s) = self.sync() else {
             return Line::raw("");
@@ -499,13 +506,13 @@ impl PrListView {
                 format!("Could not load the list: {message}"),
                 hint.clone().unwrap_or_default(),
             ],
-            (None, None) => vec![format!("Fetching from {host}…")],
+            (None, None) => vec![format!("Fetching from {host}{}", ctx.theme.icons.ellipsis)],
             (Some(s), _) => match (s.last_synced_at_ms, &s.last_error) {
                 (None, Some(err)) => vec![
                     format!("Could not load the list: {}", err.message),
                     "Press r to retry.".into(),
                 ],
-                (None, None) => vec![format!("Fetching from {host}…")],
+                (None, None) => vec![format!("Fetching from {host}{}", ctx.theme.icons.ellipsis)],
                 (Some(at), Some(_)) => vec![
                     format!(
                         "No pull requests matched at the last successful check, {}.",
@@ -762,7 +769,25 @@ impl Component for PrListView {
                     frame.render_widget(Line::styled(err, t.alert), note);
                 }
             }
-            _ => frame.render_widget(self.status_line(ctx), status),
+            _ => {
+                let line = self.status_line(ctx);
+                // A narrow header leaves the account out; it goes at the
+                // right end here, if the status leaves room (NEX-55).
+                let used = line.width();
+                frame.render_widget(line, status);
+                if let Some(account) = ctx.account {
+                    let label = format!("{} ", clean(account));
+                    let w = width(&label);
+                    if used + 2 + w <= usize::from(status.width) {
+                        let at = Rect {
+                            x: status.x + status.width - w as u16,
+                            width: w as u16,
+                            ..status
+                        };
+                        frame.render_widget(Line::styled(label, ctx.theme.dim), at);
+                    }
+                }
+            }
         }
 
         if self.view.is_some() && !self.prs().is_empty() && self.shown.is_empty() {

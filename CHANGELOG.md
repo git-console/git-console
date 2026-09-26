@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Fixed
+- The PR view shows every comment of the chosen thread in full; other
+  threads say how many lines more there are.
+- The end of a long PR description is always reachable with `j`.
+- The PR view shows its head commit, as the write confirmation names it;
+  the confirmation also names the account.
+- At 80–120 columns the header keeps the view's keys: the breadcrumb and
+  the account make room (the account moves to the list's status line),
+  and `<?> help +N` counts the keys still hidden.
+- Default glyphs no longer shift columns in CJK terminals (◉ ◦ - ▾ ⋯ ›).
+- Diff lines wider than the screen end in ⋯; `h`/`l` scroll them.
+- Tabs in a PR description keep their indentation.
 - The cache now drops PRs that left every section and were not opened for
   30 days, once a day, as documented.
 - An old `owner/repo` name still finds a renamed repo (`:pr show`,
@@ -56,6 +67,8 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- `?` help has a Symbols section: what each glyph means, and that `-`
+  (none) is not `?` (unknown).
 - `:landed` (or `L`): what landed on your repos' default branches, newest
   first, by local day. Each commit shows its PR (or "direct") and the CI
   that ran on it after the merge: pass, fail with the failing workflows,

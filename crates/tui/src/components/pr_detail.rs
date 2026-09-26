@@ -10,9 +10,9 @@ use ngt_proto::{CiState, PrState, ReviewDecision};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 
-use super::text::{clean, clean_code};
+use super::text::{clean, clean_code, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -131,6 +131,10 @@ pub struct PrDetailView {
     me: Option<String>,
     /// The last scroll offset that still shows content, from the last draw.
     max_scroll: std::cell::Cell<u16>,
+    /// The description wrapped for a width: wrapping a long body on every
+    /// frame costs more than the frame budget (NEX-55). Cleared when the
+    /// body changes.
+    body_rows: std::cell::RefCell<Option<(usize, std::rc::Rc<Vec<Line<'static>>>)>>,
 }
 
 impl PrDetailView {
@@ -149,6 +153,7 @@ impl PrDetailView {
             since_review: None,
             me: None,
             max_scroll: std::cell::Cell::new(u16::MAX),
+            body_rows: std::cell::RefCell::new(None),
         }
     }
 }
@@ -183,6 +188,26 @@ impl PrDetailView {
     /// Since the viewer's latest review (NEX-38): new commits or force
     /// pushes, the files that differ, and what others wrote. Nothing when
     /// the viewer never reviewed or ngt does not know.
+    /// The description, cleaned and wrapped to `cols`; cached per width.
+    /// Line breaks stay; tabs keep their indentation, as in code (NEX-55).
+    fn body_rows(&self, cols: usize) -> std::rc::Rc<Vec<Line<'static>>> {
+        let Some(b) = self.body.as_deref().filter(|b| !b.trim().is_empty()) else {
+            return std::rc::Rc::new(Vec::new());
+        };
+        if let Some((w, rows)) = self.body_rows.borrow().as_ref()
+            && *w == cols
+        {
+            return rows.clone();
+        }
+        let rows: Vec<Line<'static>> = b
+            .lines()
+            .flat_map(|l| wrap_line(&Line::raw(format!(" {}", clean_code(l))), cols))
+            .collect();
+        let rows = std::rc::Rc::new(rows);
+        self.body_rows.replace(Some((cols, rows.clone())));
+        rows
+    }
+
     fn since_lines(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(Some(mine)) = self.pr.details.as_ref().map(|d| &d.my_review) else {
@@ -207,7 +232,7 @@ impl PrDetailView {
         match (&self.since_review, changed) {
             (_, false) => out.push(Line::raw("   no new commits")),
             (None, true) => out.push(Line::styled(
-                "   new commits · loading what changed…",
+                format!("   new commits · loading what changed{}", t.icons.ellipsis),
                 t.dim,
             )),
             (Some(s), true) => {
@@ -356,7 +381,10 @@ impl PrDetailView {
         }
         let Some(d) = &self.detail else {
             if self.detail_error.is_none() && !self.missing {
-                out.push(Line::styled(" Loading checks and review threads…", t.dim));
+                out.push(Line::styled(
+                    format!(" Loading checks and review threads{}", t.icons.ellipsis),
+                    t.dim,
+                ));
             }
             return (out, None);
         };
@@ -514,17 +542,37 @@ impl PrDetailView {
                     out.push(Line::styled(format!("     {}", clean_code(code)), t.dim));
                 }
             }
+            // The chosen thread shows its comments whole; others show the
+            // first line and say how much more there is (NEX-55).
             for c in &th.comments {
                 let who = c
                     .author_login
                     .as_deref()
                     .map_or("a deleted user".into(), clean);
-                let text = c.body.lines().next().unwrap_or_default();
-                out.push(Line::raw(format!(
+                let body: Vec<&str> = c.body.trim_end().lines().collect();
+                let first = body.first().copied().unwrap_or_default();
+                let mut head = vec![Span::raw(format!(
                     "     {who} · {}: {}",
                     ago(now, c.created_at_ms),
-                    clean(text)
-                )));
+                    clean(first)
+                ))];
+                let rest = body.len().saturating_sub(1);
+                if rest > 0 && !chosen {
+                    head.push(Span::styled(
+                        format!(
+                            "  {} +{rest} {}",
+                            t.icons.ellipsis,
+                            if rest == 1 { "line" } else { "lines" }
+                        ),
+                        t.dim,
+                    ));
+                }
+                out.push(Line::from(head));
+                if chosen {
+                    for l in body.iter().skip(1) {
+                        out.push(Line::raw(format!("       {}", clean(l))));
+                    }
+                }
             }
             out.extend(cut(th.comments.len(), th.comments_total, "comments"));
         }
@@ -556,6 +604,10 @@ impl Component for PrDetailView {
 
     fn crumb(&self) -> Option<String> {
         Some(self.pr.pr_ref.to_string())
+    }
+
+    fn shows_its_ref(&self) -> bool {
+        true
     }
 
     fn reopen(&self) -> Option<Command> {
@@ -639,6 +691,9 @@ impl Component for PrDetailView {
                 self.pr = view.summary.clone();
                 self.node_id = Some(view.node_id.clone());
                 self.since_review = view.since_review.clone();
+                if self.body.as_deref() != Some(view.body.as_str()) {
+                    self.body_rows.replace(None);
+                }
                 self.body = Some(view.body.clone());
                 // A newer snapshot clears an old failure; the same one does not.
                 if view.detail.as_ref().map(|d| d.fetched_at_ms)
@@ -691,7 +746,20 @@ impl Component for PrDetailView {
         }
         lines.extend([
             Line::styled(format!(" {}", clean(&p.title)), t.title),
-            Line::raw(format!(" {} · {state} · by {}", p.pr_ref, clean(&author))),
+            // The head the user sees, as the write confirmation names it
+            // (NEX-55, ADR 0019).
+            Line::raw(format!(
+                " {} · {state} · by {}{}",
+                p.pr_ref,
+                clean(&author),
+                p.details
+                    .as_ref()
+                    .and_then(|d| d.head_sha.as_deref())
+                    .map_or(String::new(), |h| format!(
+                        " · head {}",
+                        h.chars().take(12).collect::<String>()
+                    ))
+            )),
             Line::raw(""),
         ]);
         match &p.details {
@@ -763,21 +831,27 @@ impl Component for PrDetailView {
                 " This PR is not in this account's cache. Go back and press r to sync.",
                 t.alert,
             )),
-            None => lines.push(Line::styled(" Loading the description…", t.dim)),
+            None => lines.push(Line::styled(
+                format!(" Loading the description{}", t.icons.ellipsis),
+                t.dim,
+            )),
             Some(b) if b.trim().is_empty() => lines.push(Line::styled(" No description.", t.dim)),
-            Some(b) => {
-                // Keep line breaks; drop every other control character.
-                for l in b.lines() {
-                    lines.push(Line::raw(format!(" {}", clean(l))));
-                }
-            }
+            // Wrapped once per width: `body_rows`.
+            Some(_) => {}
         }
-        // Rows after wrapping, so `j` stops where the content ends.
+        // Wrap once, here: the rows drawn are the rows counted, so `j`
+        // stops where the content ends (NEX-55).
         let cols = usize::from(area.width.max(1));
-        let rows_of = |l: &Line| l.width().max(1).div_ceil(cols);
-        let thread_row = chosen.map(|at| lines[..at].iter().map(rows_of).sum::<usize>());
-        let rows: usize = lines.iter().map(rows_of).sum();
-        let max = u16::try_from(rows.saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX);
+        let thread_row = chosen.map(|at| {
+            lines[..at]
+                .iter()
+                .map(|l| wrap_line(l, cols).len())
+                .sum::<usize>()
+        });
+        let head: Vec<Line<'static>> = lines.iter().flat_map(|l| wrap_line(l, cols)).collect();
+        let body = self.body_rows(cols);
+        let total = head.len() + body.len();
+        let max = u16::try_from(total.saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX);
         self.max_scroll.set(max);
         if self.follow.take()
             && let Some(row) = thread_row
@@ -786,11 +860,14 @@ impl Component for PrDetailView {
             self.scroll
                 .set(u16::try_from(row.saturating_sub(1)).unwrap_or(u16::MAX));
         }
-        frame.render_widget(
-            Paragraph::new(lines)
-                .wrap(Wrap { trim: false })
-                .scroll((self.scroll.get().min(max), 0)),
-            area,
-        );
+        // Only the rows on screen are built into the frame.
+        let visible: Vec<Line<'static>> = head
+            .iter()
+            .chain(body.iter())
+            .skip(usize::from(self.scroll.get().min(max)))
+            .take(usize::from(area.height))
+            .cloned()
+            .collect();
+        frame.render_widget(Paragraph::new(visible), area);
     }
 }

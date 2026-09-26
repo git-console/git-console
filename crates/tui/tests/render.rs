@@ -923,6 +923,129 @@ fn scrolling_stops_at_the_end_of_the_content() {
     );
 }
 
+/// NEX-55: the chosen thread shows its comments whole; another thread
+/// shows the first line and how many more there are. `n` moves the
+/// choice, and with it the whole text.
+#[test]
+fn the_chosen_thread_shows_whole_comments() {
+    let mut view = with_detail(MIN);
+    let d = view.detail.as_mut().unwrap();
+    d.threads[0].comments[0].body =
+        "This lock is held across the await.\n\nMove it into a block.\n".into();
+    let mut other = d.threads[0].clone();
+    other.node_id = "T_9".into();
+    other.path = "src/other.rs".into();
+    other.comments = vec![comment(
+        9,
+        "jdoe",
+        "Rename this.\nIt reads as a verb.\nSee the style guide.",
+        MIN,
+    )];
+    other.comments_total = 1;
+    d.threads.push(other);
+    let mut h = opened_with(view);
+    let screen = h.screen(100, 50);
+    assert!(screen.contains("Move it into a block."), "{screen}");
+    assert!(
+        screen.contains("jdoe · 1m ago: Rename this.  ⋯ +2 lines"),
+        "{screen}"
+    );
+    assert!(!screen.contains("It reads as a verb."), "{screen}");
+
+    h.press(KeyCode::Char('n'));
+    let screen = h.screen(100, 50);
+    assert!(screen.contains("It reads as a verb."), "{screen}");
+    assert!(
+        screen.contains("This lock is held across the await.  ⋯ +2 lines"),
+        "{screen}"
+    );
+}
+
+/// NEX-55: a body of long words wraps into more rows than a cell count
+/// says. The last line must still be reachable.
+#[test]
+fn the_end_of_a_body_of_long_words_is_reachable() {
+    let mut view = with_detail(MIN);
+    let word = "w".repeat(50);
+    let mut body: Vec<String> = (0..30).map(|_| format!("{word} {word} {word}")).collect();
+    body.push("How to test: run the suite.".into());
+    view.body = body.join("\n");
+    let mut h = opened_with(view);
+    let _ = h.screen(80, 24);
+    for _ in 0..500 {
+        h.press(KeyCode::Char('j'));
+    }
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("How to test: run the suite."), "{screen}");
+}
+
+/// NEX-55: below 120 columns the header gives its room to keys. The PR
+/// view drops the crumb (it shows its ref), the list shows the account on
+/// its status line, and hidden keys are counted.
+#[test]
+fn a_narrow_header_keeps_keys_and_counts_the_rest() {
+    let mut h = opened_with(with_detail(MIN));
+    let screen = h.screen(80, 24);
+    let header = screen.lines().next().unwrap_or_default();
+    for want in ["<j/k> scroll", "<r> sync", "<esc> back", "<q> quit"] {
+        assert!(header.contains(want), "{want}: {header}");
+    }
+    assert!(!header.contains("Needs my review"), "{header}");
+    assert!(!header.contains("torben@github.com"), "{header}");
+    assert!(header.contains("<?> help +"), "{header}");
+    h.press(KeyCode::Esc);
+
+    let list = h.screen(80, 24);
+    let status = list.lines().last().unwrap_or_default();
+    assert!(status.contains("torben@github.com"), "{list}");
+    assert!(
+        list.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("</> filter"),
+        "{list}"
+    );
+
+    let wide = h.screen(200, 50);
+    assert!(
+        wide.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("torben@github.com")
+    );
+    assert!(
+        !wide
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .contains("torben@github.com")
+    );
+}
+
+/// NEX-55: the help's legend says what "none" and "unknown" mean, from
+/// the active icon set, and filters like the keys.
+#[test]
+fn the_help_explains_the_symbols() {
+    for (icons, unknown, none) in [(IconSet::Unicode, "?", "-"), (IconSet::Ascii, "?", "-")] {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "unknown");
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("Symbols"), "{screen}");
+        assert!(
+            screen.contains(&format!("{unknown}          unknown: not fetched yet")),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "none");
+        assert!(
+            h.screen(80, 24)
+                .contains(&format!("{none}          none: the host"))
+        );
+    }
+}
+
 fn commands_of(h: &mut Harness) -> Vec<Command> {
     std::iter::from_fn(|| h.commands.try_recv().ok())
         .filter(|c| *c != Command::Active)
@@ -1783,6 +1906,33 @@ mod diff_view {
         h
     }
 
+    /// NEX-55: a line wider than the screen ends in the ellipsis glyph
+    /// instead of being cut silently.
+    #[test]
+    fn a_cut_diff_line_says_so() {
+        let mut h = diff_open(IconSet::Unicode);
+        let mut d = sample();
+        let long = format!("+let x = \"{}\";", "y".repeat(150));
+        d.files[0].patch = Some(format!("@@ -1,0 +1,1 @@\n{long}"));
+        h.app.update(&Update::Diff {
+            id: queue()[0].id.clone(),
+            diff: Box::new(d),
+            current: true,
+        });
+        let narrow = h.screen(80, 24);
+        assert!(
+            narrow
+                .lines()
+                .any(|l| l.contains("yyyy") && l.ends_with("⋯\"")),
+            "{narrow}"
+        );
+        let wide = h.screen(250, 50);
+        assert!(
+            !wide.lines().any(|l| l.contains("yyyy") && l.contains('⋯')),
+            "{wide}"
+        );
+    }
+
     #[test]
     fn diff_80x24() {
         insta::assert_snapshot!(diff_open(IconSet::Unicode).screen(80, 24));
@@ -2002,7 +2152,7 @@ mod activity_view {
         // New rows carry a mark, wherever their time: event 3 was timed
         // before my look but stored after it (NEX-60).
         // Screen lines come quoted from the test backend.
-        let marked = |needle: &str| lines[at(needle)].starts_with("\" ● ");
+        let marked = |needle: &str| lines[at(needle)].starts_with("\" ◉ ");
         assert!(
             marked("trunk") && marked("fix-race") && marked("night"),
             "{screen}"

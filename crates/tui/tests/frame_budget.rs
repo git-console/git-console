@@ -306,3 +306,46 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
+
+/// NEX-55: the PR view wraps its lines itself on every frame. A long
+/// description (2,000 lines, many wider than the screen) still repaints
+/// within the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let word = "w".repeat(30);
+    let body: Vec<String> = (0..2_000)
+        .map(|i| format!("line {i}: {word} {word} {word} {word} {word} {word} {word} {word}"))
+        .collect();
+    app.update(&ngt_core::session::Update::Pr(Box::new(
+        ngt_core::cache::PrView {
+            summary: queue::pr(0),
+            body: body.join("\n"),
+            node_id: "PR_0".into(),
+            detail: None,
+            since_review: None,
+        },
+    )));
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("pr view: key to frame: median {median:?}, p99 {p99:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
