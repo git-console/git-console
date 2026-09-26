@@ -8,9 +8,28 @@ pub fn width(s: &str) -> usize {
     Span::raw(s).width()
 }
 
-/// Host text cleaning lives in core, so every front-end and the cache
-/// clean it the same way (NEX-52).
-pub use ngt_core::text::{clean, clean_code};
+/// Host text for the screen: cleaned in core, as every front-end cleans
+/// it (NEX-52), then made to take the same cells on every terminal.
+pub fn clean(s: &str) -> String {
+    same_on_every_terminal(&ngt_core::text::clean(s))
+}
+
+/// Code from a diff, the same way.
+pub fn clean_code(s: &str) -> String {
+    same_on_every_terminal(&ngt_core::text::clean_code(s))
+}
+
+/// Emoji sequences take one width on terminals that cluster graphemes and
+/// another on tmux, Terminal.app, Alacritty and xterm; ratatui assumes the
+/// first, so a row shifts on the rest (NEX-67). Skin-tone modifiers and
+/// emoji variation selectors go (👋🏽 → 👋, ❤️ → ❤); the zero-width joiner
+/// is a space already. Then each code point's width is the text's width
+/// everywhere.
+fn same_on_every_terminal(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '\u{1F3FB}'..='\u{1F3FF}' | '\u{FE0E}' | '\u{FE0F}'))
+        .collect()
+}
 
 /// `s` cut to at most `max` cells, ending in `ellipsis` when cut, padded with
 /// spaces to exactly `max` cells.
@@ -244,5 +263,35 @@ mod tests {
         let evil = "fix\u{1b}[2J\u{1b}]52;c;cHduZWQ=\u{7}\nbug";
         let shown = fit(evil, 40, "…");
         assert!(!shown.chars().any(char::is_control), "{shown:?}");
+    }
+
+    /// NEX-67: after cleaning, the width of the text is the sum of its code
+    /// points' widths, as tmux and Terminal.app count it; so a cut or a pad
+    /// by code point matches what ratatui draws, on every terminal.
+    #[test]
+    fn emoji_take_the_same_cells_on_every_terminal() {
+        let per_char =
+            |s: &str| -> usize { s.chars().map(|c| width(c.encode_utf8(&mut [0; 4]))).sum() };
+        for raw in [
+            "👩\u{200d}💻 at work",
+            "👋🏽 hello",
+            "❤\u{fe0f} thanks",
+            "☺\u{fe0e} text style",
+            "1\u{fe0f}\u{20e3} first",
+            "🇩🇪 flag",
+            "e\u{301}t\u{e9}",
+        ] {
+            let shown = clean(raw);
+            assert_eq!(width(&shown), per_char(&shown), "{raw:?} → {shown:?}");
+            let cut = fit(raw, 7, "…");
+            assert_eq!(per_char(&cut), 7, "{raw:?} cut to {cut:?}");
+        }
+        assert_eq!(clean("👋🏽 hi"), "👋 hi");
+        assert_eq!(clean("❤\u{fe0f}"), "❤");
+        assert_eq!(
+            clean("👩\u{200d}💻"),
+            "👩 💻",
+            "the joiner stays a space (NEX-35)"
+        );
     }
 }

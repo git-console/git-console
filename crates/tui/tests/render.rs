@@ -228,6 +228,52 @@ fn list_ascii_80x24() {
     insta::assert_snapshot!(h.screen(80, 24));
 }
 
+/// NEX-67: emoji sequences in titles keep every column in place. The
+/// author column starts at the same cell in each row, as the buffer (and
+/// so every terminal) places it.
+fn emoji_list() -> Harness {
+    let titles = [
+        "👋🏽 Add a greeting for new users of the web app and the docs",
+        "❤\u{fe0f} Thank-you page",
+        "Fix the 👩\u{200d}💻 icon in the header",
+        "Plain title for comparison",
+    ];
+    let prs = titles
+        .iter()
+        .enumerate()
+        .map(|(i, t)| pr("org/web", 10 + i as u64, t, Some("lena"), HOUR, None))
+        .collect();
+    Harness::new(IconSet::Unicode).with(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(synced(MIN, None)),
+        prs,
+    })
+}
+
+#[test]
+fn emoji_keep_the_columns_in_place() {
+    for (w, h) in [(80, 24), (200, 50)] {
+        let harness = emoji_list();
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|f| harness.app.render(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let starts: Vec<u16> = (0..h)
+            .filter_map(|y| {
+                (0..w.saturating_sub(4)).find(|&x| {
+                    (0..4).all(|k| buf[(x + k, y)].symbol() == &"lena"[k as usize..k as usize + 1])
+                })
+            })
+            .collect();
+        assert_eq!(starts.len(), 4, "{w}x{h}: every row shows its author");
+        assert!(
+            starts.iter().all(|x| *x == starts[0]),
+            "{w}x{h}: {starts:?}"
+        );
+    }
+    insta::assert_snapshot!("emoji_list_80x24", emoji_list().screen(80, 24));
+    insta::assert_snapshot!("emoji_list_200x50", emoji_list().screen(200, 50));
+}
+
 #[test]
 fn list_first_run_is_fetching_not_empty() {
     insta::assert_snapshot!(Harness::new(IconSet::Unicode).screen(80, 12));

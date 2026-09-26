@@ -276,6 +276,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Glyphs: the unicode set must stay free of East Asian Ambiguous code
   points (`theme.rs` test). Never guess the width from the locale (k9s
   #1091).
+- Emoji sequences have no single width: terminals with grapheme
+  clustering (Ghostty, WezTerm, iTerm2) draw 👋🏽 in 2 cells, tmux and
+  Terminal.app in 4, while ratatui assumes 2. The TUI's `text::clean`
+  drops skin tones and emoji variation selectors, so every terminal agrees
+  (NEX-67). Test widths per code point, not only in ratatui's buffer.
 - The header gives room to keys first (`WIDE_HEADER` = 120). Views that
   show their own ref return `shows_its_ref() == true`; a narrow header
   passes the account to views through `Ctx::account`.

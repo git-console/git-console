@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: "emoji_list().screen(80, 24)"
+---
+" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +4  <q> quit "
+" [1 Needs my review (4)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" C R REPO                # TITLE                                AUTHOR      UPD "
+" ? ? web               #10 👋 Add a greeting for new users of ⋯ lena         1h " Hidden by multi-width symbols: [(28, " ")]
+" ? ? web               #11 ❤ Thank-you page                     lena         1h "
+" ? ? web               #12 Fix the 👩 💻 icon in the header     lena         1h " Hidden by multi-width symbols: [(36, " "), (39, " ")]
+" ? ? web               #13 Plain title for comparison           lena         1h "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+" ✓ synced 1m ago · 4 PRs                                      torben@github.com "

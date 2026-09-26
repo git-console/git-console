@@ -128,6 +128,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- An emoji with a skin tone or a variation selector (👋🏽, ❤️) in a title
+  no longer shifts the list columns on tmux, Terminal.app, Alacritty or
+  xterm. The TUI shows it without the modifier (👋, ❤), so it takes the
+  same cells on every terminal. JSON output keeps the host text as it is.
 - `ngt --help` lists the exit statuses and the environment variables.
   Commands that only the TUI has say so in `--help`, and their error says
   to run `ngt` on a terminal.
