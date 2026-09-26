@@ -287,6 +287,28 @@ fn list_blocked_without_data() {
     insta::assert_snapshot!(h.screen(80, 12));
 }
 
+/// NEX-52: error text can hold host text; bidi and invisible marks never
+/// reach the status line or the empty-list text.
+#[test]
+fn error_text_is_cleaned_on_the_list() {
+    let blocked = Update::Blocked {
+        code: "host",
+        message: "HTTP 403: evil\u{202E}txt.exe\u{200B}".into(),
+        remediation: Some("see\u{2066}here".into()),
+    };
+    let mut empty = Harness::new(IconSet::Unicode);
+    empty.app.update(&blocked);
+    let mut full = Harness::new(IconSet::Unicode).with(normal());
+    full.app.update(&blocked);
+    for screen in [empty.screen(80, 12), full.screen(80, 24)] {
+        assert!(screen.contains("evil txt.exe"), "{screen}");
+        assert!(
+            !screen.contains(['\u{202E}', '\u{200B}', '\u{2066}']),
+            "{screen}"
+        );
+    }
+}
+
 #[test]
 fn list_incomplete_result_says_how_many() {
     let mut sync = synced(MIN, None);
@@ -1900,6 +1922,7 @@ mod activity_view {
             }),
             new_count: 4,
             cursor: 9,
+            problem: None,
         }
     }
 
@@ -1968,6 +1991,21 @@ mod activity_view {
         assert!(at("night") < at("Yesterday"), "a local day, not a UTC day");
         assert!(at("Yesterday") < at("tag v1.4.0"));
         assert!(screen.contains("Tue 22 Sep"), "{screen}");
+    }
+
+    /// NEX-52: why the last sync stopped heads the notes.
+    #[test]
+    fn a_stopped_sync_is_said_first() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        f.problem = Some("[changes] repos not found or not visible: org/gone".into());
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(200, 50);
+        let notes = screen.lines().nth(2).unwrap_or_default();
+        assert!(
+            notes.starts_with("\" ✗ [changes] repos not found or not visible: org/gone"),
+            "{screen}"
+        );
     }
 
     /// `:activity` takes the grammar's filters; a bad one is an error in
@@ -2129,6 +2167,7 @@ mod landed_view {
             pending: 2,
             unreached: 1,
             gone: 1,
+            problem: None,
         }
     }
 
@@ -2192,6 +2231,21 @@ mod landed_view {
         assert!(screen.contains("1 failed CI"), "{screen}");
         assert!(screen.contains("2 landings not read yet"), "{screen}");
         assert!(screen.contains("1 landing too deep"), "{screen}");
+    }
+
+    /// NEX-52: why the last sync stopped heads the notes.
+    #[test]
+    fn a_stopped_sync_is_said_first() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        f.problem = Some("the last event sync stopped: token revoked".into());
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 50);
+        let notes = screen.lines().nth(2).unwrap_or_default();
+        assert!(
+            notes.starts_with("\" ✗ the last event sync stopped: token revoked"),
+            "{screen}"
+        );
     }
 
     /// `:landed` takes the grammar's filters; `last` and more than 30

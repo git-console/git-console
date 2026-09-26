@@ -630,6 +630,47 @@ async fn a_restart_honours_a_stored_wait() {
     .await;
 }
 
+/// NEX-52: a rate limit on a PR detail fetch binds the account. It is
+/// stored, so the next process waits too.
+#[tokio::test(start_paused = true)]
+async fn a_detail_rate_limit_holds_the_next_process() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("detail-limit");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let first = Arc::new(State::default());
+        *first.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 300,
+            }));
+        let (connect, _) = connects(vec![ok(&first, &cache, "me@github.com")]);
+        let mut a = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        a.sync_done().await;
+        a.send(Command::Open(pr_id(1))).await;
+        a.until(|u| matches!(u, Update::DetailFailed { .. })).await;
+        let limited_at = first.detail_calls.lock().unwrap()[0];
+        drop(a);
+
+        let second = Arc::new(State::default());
+        *second.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, _) = connects(vec![ok(&second, &cache, "me@github.com")]);
+        let mut b = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        b.sync_done().await;
+        let gap = second.calls.lock().unwrap()[0] - limited_at;
+        assert!(
+            gap >= 300_000,
+            "the next process synced {gap} ms after a 300 s rate limit"
+        );
+    })
+    .await;
+}
+
 /// No token: cached data stays and opens; nothing retries on its own; `r`
 /// connects again (for example after `gh auth login`).
 #[tokio::test(start_paused = true)]
@@ -1481,6 +1522,9 @@ fn the_search_query_has_a_stable_sort() {
     assert_eq!(s.key, "is:pr is:open author:@me");
     let own = Section::new("x", "is:open sort:created-asc").unwrap();
     assert_eq!(own.search_query(), own.key);
+    // NEX-52: a word with multi-byte characters does not panic.
+    let words = Section::new("x", "is:open größe label:ärger").unwrap();
+    assert!(words.search_query().ends_with(" sort:updated-desc"));
 }
 
 fn target(name: &str, number: u64) -> PrTarget {
@@ -1762,6 +1806,34 @@ mod writes {
             "{u:?}"
         );
         assert_eq!(state.detail_calls.lock().unwrap().len(), 1);
+
+        // NEX-52: a 502 from GitHub's edge may also have been applied.
+        state.contexts.lock().unwrap().push_back(Ok(context(false)));
+        state
+            .write_results
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 502: bad gateway".into(),
+            }));
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_of(1, "SUCCESS")));
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Resolve,
+        })
+        .await;
+        run.until(is_write_answer).await;
+        run.send(Command::Write(write(WriteKind::Resolve))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(
+            matches!(u, Update::WriteFailed { unknown: true, .. }),
+            "{u:?}"
+        );
     }
 }
 
@@ -2078,6 +2150,63 @@ mod events {
         let stored = cache.event_state(7).await.unwrap();
         assert_eq!(stored.newest_key.as_deref(), Some("activity:2"));
         assert_eq!(stored.etag.as_deref(), Some("E"));
+    }
+
+    /// NEX-52: a stopped event sync reaches the feed, so the view can say
+    /// why it is stale; open views are told to read again.
+    #[tokio::test(start_paused = true)]
+    async fn a_stopped_event_sync_is_shown_in_the_feed() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-stopped").await;
+        state.activity.lock().unwrap().push_back(Err(Error::Auth {
+            message: "the token was revoked".into(),
+            remediation: "Run `gh auth login`.".into(),
+        }));
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.send(Command::Activity {
+            filter: crate::events::Filter {
+                repo: None,
+                actor: None,
+                kinds: vec![],
+                since: crate::events::Since::Ago(crate::events::DEFAULT_SINCE),
+            },
+            look: false,
+            pinned: Some(None),
+        })
+        .await;
+        let Update::Activity(feed) = run.until(|u| matches!(u, Update::Activity(_))).await else {
+            unreachable!()
+        };
+        let problem = feed.problem.expect("the feed says why it is stale");
+        assert!(problem.contains("stopped"), "{problem}");
+    }
+
+    /// NEX-52: a config repo that cannot be looked up is reported by name,
+    /// not only logged; the other repos go on.
+    #[tokio::test(start_paused = true)]
+    async fn a_config_repo_that_cannot_be_found_is_reported() {
+        fresh_clock();
+        let dir = Dir::new("events-unknown-repo");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let state = Arc::new(State::default());
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        let w = crate::events::sync_world(
+            &Fake(state.clone()),
+            &cache,
+            &["org/unknown".to_owned()],
+            clock,
+        )
+        .await
+        .unwrap();
+        let names: Vec<&str> = w.unknown_config.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["org/unknown"]);
+        assert_eq!(w.repos, 1, "repo 7 still synced");
     }
 
     /// A rate limit stops the run: every next request would fail too. A

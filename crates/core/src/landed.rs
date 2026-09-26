@@ -341,6 +341,9 @@ pub struct Feed {
     pub pending: u64,
     pub unreached: u64,
     pub gone: u64,
+    /// Why the last sync of my world stopped or left repos out, if it did
+    /// (NEX-52). Filled in by the session, not the cache.
+    pub problem: Option<String>,
 }
 
 /// Runs-list pages read per event kind in one sync.

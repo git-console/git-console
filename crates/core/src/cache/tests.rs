@@ -1157,6 +1157,12 @@ mod since_review {
             .unwrap();
         let shown = cache.get_pr(id(1, 1)).await.unwrap().unwrap().since_review;
         assert_eq!(shown, Some(changes(B)));
+        // NEX-52: a PR that is not cached is an error, not a silent no-op.
+        let err = cache
+            .record_since_review(id(1, 99), 300, changes(B))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("no cached PR"), "{err}");
 
         // A new push: the stored pair is stale and never shown.
         cache

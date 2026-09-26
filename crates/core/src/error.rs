@@ -125,6 +125,43 @@ pub enum Error {
 }
 
 impl Error {
+    /// Whether a write that failed with this error may still have been
+    /// applied (ADR 0019): the answer was lost, or the host failed after
+    /// the request reached it. A refusal (4xx, a GraphQL error) was not
+    /// applied. The PR is fetched again after any failed write.
+    pub fn may_have_applied(&self) -> bool {
+        match self {
+            Self::Network { .. } => true,
+            Self::Host { message, .. } => {
+                message.starts_with("HTTP 5")
+                    || message.starts_with("unexpected answer")
+                    || message.starts_with("answer larger than")
+            }
+            _ => false,
+        }
+    }
+
+    /// The error for the log file (ADR 0008, NEX-52): our own text and the
+    /// HTTP status, never the host's message, which can hold private repo
+    /// data. The screen and JSON errors keep the full text.
+    pub fn log_text(&self) -> String {
+        match self {
+            Self::Host { host, message } => {
+                let status = message
+                    .strip_prefix("HTTP ")
+                    .and_then(|m| m.get(..3))
+                    .filter(|s| s.bytes().all(|b| b.is_ascii_digit()));
+                match status {
+                    Some(s) => format!("{host} answered HTTP {s}"),
+                    None => format!("{host} returned an error"),
+                }
+            }
+            Self::Network { host, .. } => format!("cannot reach {host}"),
+            Self::NotFound { .. } => "not found".into(),
+            other => other.to_string(),
+        }
+    }
+
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::Usage(_) => ErrorCode::Usage,
@@ -206,5 +243,70 @@ mod tests {
             assert_eq!(code.as_str(), name);
             assert_eq!(code.exit_status(), status, "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod write_outcome_tests {
+    use super::*;
+
+    fn host(message: &str) -> Error {
+        Error::Host {
+            host: "github.com".into(),
+            message: message.into(),
+        }
+    }
+
+    /// NEX-52: an answer lost or garbled after the request reached the host
+    /// may mean the write went through; a refusal means it did not.
+    #[test]
+    fn only_lost_or_failed_answers_may_have_applied_a_write() {
+        let network = Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        };
+        assert!(network.may_have_applied());
+        assert!(host("HTTP 502: bad gateway").may_have_applied());
+        assert!(host("unexpected answer: EOF while parsing").may_have_applied());
+        assert!(host("answer larger than 8192 KiB").may_have_applied());
+        assert!(!host("HTTP 422: Validation Failed").may_have_applied());
+        assert!(!host("GraphQL error: could not resolve").may_have_applied());
+        assert!(!Error::Usage("no".into()).may_have_applied());
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    /// NEX-52: host text never reaches the log; the status does.
+    #[test]
+    fn logs_keep_the_status_and_drop_host_text() {
+        let host = |m: &str| Error::Host {
+            host: "github.com".into(),
+            message: m.into(),
+        };
+        assert_eq!(
+            host("HTTP 403: secret-repo is private").log_text(),
+            "github.com answered HTTP 403"
+        );
+        assert_eq!(
+            host("Could not resolve to a Repository with the name 'org/secret'").log_text(),
+            "github.com returned an error"
+        );
+        let nf = Error::NotFound {
+            what: "org/secret#4".into(),
+        };
+        assert_eq!(nf.log_text(), "not found");
+        let net = Error::Network {
+            host: "github.com".into(),
+            message: "error sending request for url (…/org/secret)".into(),
+        };
+        assert_eq!(net.log_text(), "cannot reach github.com");
+        let limited = Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 30,
+        };
+        assert_eq!(limited.log_text(), limited.to_string());
     }
 }

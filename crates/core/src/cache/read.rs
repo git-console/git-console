@@ -684,6 +684,7 @@ pub(super) fn event_feed(
         last_looked: None,
         new_count,
         cursor,
+        problem: None,
     })
 }
 
@@ -1328,5 +1329,6 @@ pub(super) fn landed_feed(
         pending: n(pending),
         unreached: n(unreached),
         gone: n(gone),
+        problem: None,
     })
 }

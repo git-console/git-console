@@ -308,6 +308,25 @@ pub(super) fn record_section_failure(
     Ok(())
 }
 
+/// Hold every section's next try until `until_ms` or later (NEX-52): a
+/// rate limit binds the whole account, and other processes read this.
+/// A later stored wait stays.
+pub(super) fn hold_sections(conn: &Connection, section_key: &str, until_ms: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO sync_state (scope, next_allowed_at_ms) VALUES (?1, ?2)
+         ON CONFLICT (scope) DO NOTHING",
+        params![section_scope(section_key), until_ms],
+    )
+    .map_err(|e| Error::cache("hold the section", e))?;
+    conn.execute(
+        "UPDATE sync_state SET next_allowed_at_ms = max(coalesce(next_allowed_at_ms, 0), ?1)
+         WHERE scope LIKE 'section:%'",
+        [until_ms],
+    )
+    .map_err(|e| Error::cache("hold the sections", e))?;
+    Ok(())
+}
+
 /// Store one PR detail fetch (NEX-26) in one transaction: the PR row (ordered
 /// by fetch start, as in a section fetch), then its checks, reviews and
 /// threads as a whole. A fetch that started before the stored one changes
@@ -681,6 +700,23 @@ pub(super) fn record_since_review(
         .map(|c| json(serde_json::to_string(c)))
         .transpose()?;
     let files = json(serde_json::to_string(&s.files))?;
+    // A PR that is not cached is an error, as for a diff (NEX-52): the
+    // session must not believe the pair is stored.
+    let cached: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2)",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("look up PR for review changes", e))?;
+    if !cached {
+        return Err(Error::Internal(format!(
+            "no cached PR {id} for its review changes"
+        )));
+    }
     let changed = conn
         .execute(
             "INSERT INTO review_changes (pr_pk, reviewed_oid, reviewed_at_ms, head_oid,
@@ -713,7 +749,7 @@ pub(super) fn record_since_review(
         )
         .map_err(|e| Error::cache("store review changes", e))?;
     if changed == 0 {
-        tracing::debug!("review changes not stored: no such PR, or an older fetch");
+        tracing::debug!("review changes not stored: an older fetch");
     }
     Ok(())
 }

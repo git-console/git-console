@@ -133,16 +133,40 @@ async fn maps_a_search_answer_exactly() {
     assert!(r.prs[2].author_is_bot);
 }
 
+/// A value new to us leaves only that field unknown. NEX-52: the rest of
+/// the answer, such as the viewer's review, stays.
 #[tokio::test]
-async fn unknown_enum_values_make_details_unknown() {
+async fn unknown_enum_values_leave_only_that_field_unknown() {
     let (server, gh) = setup().await;
-    let nodes = vec![pr_node(1, json!({ "reviewDecision": "SOMETHING_NEW" }))];
+    let reviewed = json!({ "submittedAt": "2026-09-25T17:36:04Z", "commit": { "oid": "e1e28e4fbeb92c8201c578cc3cb00877c4d0fad7" } });
+    let nodes = vec![
+        pr_node(
+            1,
+            json!({ "reviewDecision": "SOMETHING_NEW", "viewerLatestReview": reviewed }),
+        ),
+        pr_node(
+            2,
+            json!({
+                "commits": { "nodes": [ { "commit": { "oid": "abc123", "statusCheckRollup": { "state": "SOMETHING_NEW" } } } ] },
+                "viewerLatestReview": null
+            }),
+        ),
+    ];
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(1, nodes, None)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(2, nodes, None)))
         .mount(&server)
         .await;
     let r = gh.search_prs("q").await.unwrap();
-    assert_eq!(r.prs[0].details, None);
+    let first = r.prs[0].details.as_ref().expect("details");
+    assert_eq!(first.review_decision, None);
+    let review = first.my_review.clone().flatten().expect("the review stays");
+    assert_eq!(
+        review.commit_oid,
+        "e1e28e4fbeb92c8201c578cc3cb00877c4d0fad7"
+    );
+    let second = r.prs[1].details.as_ref().expect("details");
+    assert_eq!(second.ci_state, None);
+    assert_eq!(second.my_review, Some(None), "never reviewed stays known");
 }
 
 #[tokio::test]
@@ -505,7 +529,12 @@ async fn ci_of_a_commit_other_than_the_head_is_unknown() {
         .respond_with(ResponseTemplate::new(200).set_body_json(page(1, nodes, None)))
         .mount(&server)
         .await;
-    assert_eq!(gh.search_prs("q").await.unwrap().prs[0].details, None);
+    let d = gh.search_prs("q").await.unwrap().prs[0]
+        .details
+        .clone()
+        .unwrap();
+    assert_eq!(d.ci_state, None, "CI of another commit is not the head's");
+    assert_eq!(d.head_sha.as_deref(), Some("new-head"));
 }
 
 #[tokio::test]

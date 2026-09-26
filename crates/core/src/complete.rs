@@ -67,13 +67,11 @@ fn words(line: &str) -> (Vec<(usize, String)>, bool) {
     (out, open)
 }
 
-/// Quote a value with spaces so the bar's parser reads it as one word.
+/// Quote a value so the bar's parser (`shlex::split`) reads it back as
+/// the same word, spaces and apostrophes included (NEX-52).
 fn quoted(text: &str) -> String {
-    if text.contains(char::is_whitespace) || text.is_empty() {
-        format!("'{}'", text.replace('\'', ""))
-    } else {
-        text.to_owned()
-    }
+    // Only a NUL byte cannot be quoted; config text has none.
+    shlex::try_quote(text).map_or_else(|_| text.to_owned(), |q| q.into_owned())
 }
 
 /// Candidates for the word at the end of `line`.
@@ -257,6 +255,16 @@ mod tests {
         assert_eq!(texts("pr list --section ", &[]), ["'My PRs'", "Involved"]);
         assert_eq!(texts("pr list --section 'my", &[]), ["'My PRs'"]);
         assert_eq!(texts("pr list --section inv", &[]), ["Involved"]);
+    }
+
+    /// NEX-52: a completed title reads back as itself, apostrophes and all.
+    #[test]
+    fn titles_are_quoted_for_the_bar_parser() {
+        for title in ["Lena's PRs", "Lena's", "My PRs", "say \"hi\"", "plain"] {
+            let q = quoted(title);
+            assert_eq!(shlex::split(&q), Some(vec![title.to_owned()]), "{q}");
+        }
+        assert_eq!(quoted("plain"), "plain");
     }
 
     #[test]

@@ -170,6 +170,14 @@ impl LandedView {
         let plural =
             |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         let mut notes: Vec<Span<'static>> = Vec::new();
+        // The last sync stopped or left repos out (NEX-52): first, as it
+        // makes the rest less complete.
+        if let Some(p) = &f.problem {
+            notes.push(Span::styled(
+                format!("{} {}", t.icons.bad, clean(p)),
+                t.alert,
+            ));
+        }
         if f.failing > 0 {
             notes.push(Span::styled(
                 format!(

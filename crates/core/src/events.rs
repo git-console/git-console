@@ -199,6 +199,9 @@ pub struct WorldSync {
     pub landed: usize,
     /// Repos whose sync failed, with the error; their stored events stay.
     pub failed: Vec<(u64, String)>,
+    /// `[changes] repos` that could not be looked up, with the error
+    /// (NEX-52). Nothing of them is read.
+    pub unknown_config: Vec<(String, String)>,
 }
 
 /// Read new events for every repo of my world: the repos of my sections
@@ -213,6 +216,7 @@ pub async fn sync_world<P: crate::provider::Provider>(
 ) -> crate::Result<WorldSync> {
     let now = clock();
     let mut repos = cache.world_repos(now - STAY.as_millis() as i64).await?;
+    let mut unknown_config = Vec::new();
     for name in extra {
         let id = match cache.repo_id(name.clone()).await? {
             Some(id) => id,
@@ -226,7 +230,8 @@ pub async fn sync_world<P: crate::provider::Provider>(
                     }
                     Err(e) if stops_all(&e) => return Err(e),
                     Err(e) => {
-                        tracing::warn!("config repo `{name}`: {e}");
+                        tracing::warn!(code = e.code().as_str(), "a config repo cannot be read");
+                        unknown_config.push((name.clone(), e.to_string()));
                         continue;
                     }
                 }
@@ -239,6 +244,7 @@ pub async fn sync_world<P: crate::provider::Provider>(
     cache.mark_world(repos.clone(), now).await?;
     let mut out = WorldSync {
         repos: repos.len(),
+        unknown_config,
         ..WorldSync::default()
     };
     for repo in repos {
@@ -259,7 +265,11 @@ pub async fn sync_world<P: crate::provider::Provider>(
                         out.landed += cache.record_landed(l, started, clock()).await?;
                     }
                     Err(e) => {
-                        tracing::warn!(code = e.code().as_str(), "landed of repo {repo}: {e}");
+                        tracing::warn!(
+                            code = e.code().as_str(),
+                            "landed of repo {repo}: {}",
+                            e.log_text()
+                        );
                         cache
                             .record_landed_failure(repo, started, e.to_string())
                             .await?;
@@ -271,7 +281,11 @@ pub async fn sync_world<P: crate::provider::Provider>(
                 }
             }
             Err(e) => {
-                tracing::warn!(code = e.code().as_str(), "events of repo {repo}: {e}");
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "events of repo {repo}: {}",
+                    e.log_text()
+                );
                 cache
                     .record_events_failure(repo, started, e.to_string())
                     .await?;
@@ -568,6 +582,9 @@ pub struct Feed {
     pub new_count: u64,
     /// The store's insertion cursor at this read.
     pub cursor: i64,
+    /// Why the last sync of my world's events stopped or left repos out,
+    /// if it did (NEX-52). Filled in by the session, not the cache.
+    pub problem: Option<String>,
 }
 
 /// Rows a feed holds at most.

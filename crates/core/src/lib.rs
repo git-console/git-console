@@ -21,6 +21,7 @@ pub mod paths;
 pub mod provider;
 pub mod review;
 pub mod session;
+pub mod text;
 pub mod time;
 
 pub use error::{Error, ErrorCode, Result};

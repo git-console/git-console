@@ -199,7 +199,7 @@ impl Client {
             match self.send_once(&body).await {
                 Err(e) if retryable(&e) && attempt < self.pacing.retries => {
                     let wait = self.pacing.backoff_base * 2u32.pow(attempt);
-                    tracing::warn!(host = %self.host, attempt, "retrying after {e}");
+                    tracing::warn!(host = %self.host, attempt, "retrying after: {}", e.log_text());
                     tokio::time::sleep(wait).await;
                     attempt += 1;
                 }
@@ -235,7 +235,7 @@ impl Client {
             match self.send_get(&url).await {
                 Err(e) if retryable(&e) && attempt < self.pacing.retries => {
                     let wait = self.pacing.backoff_base * 2u32.pow(attempt);
-                    tracing::warn!(host = %self.host, attempt, "retrying after {e}");
+                    tracing::warn!(host = %self.host, attempt, "retrying after: {}", e.log_text());
                     tokio::time::sleep(wait).await;
                     attempt += 1;
                 }
@@ -446,9 +446,19 @@ fn classify(host: &Host, status: StatusCode, headers: &HeaderMap, body: &[u8]) -
     })
 }
 
+/// The longest wait a host answer can ask for. GitHub's limits reset within
+/// one hour; a later reset is clock skew or a proxy, and must not stop
+/// syncing for longer (NEX-52).
+pub const MAX_WAIT_SECS: u64 = 3_600;
+
 /// Seconds to wait, if this is a rate-limit answer: `retry-after` first, then
 /// the primary limit's reset time, then GitHub's secondary-limit message.
+/// At most `MAX_WAIT_SECS`.
 fn rate_limit_wait(headers: &HeaderMap, body: &[u8]) -> Option<u64> {
+    asked_wait(headers, body).map(|secs| secs.min(MAX_WAIT_SECS))
+}
+
+fn asked_wait(headers: &HeaderMap, body: &[u8]) -> Option<u64> {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     if let Some(secs) = header("retry-after").and_then(|v| v.trim().parse::<u64>().ok()) {
         return Some(secs);
@@ -552,7 +562,9 @@ fn message_of(body: &[u8]) -> String {
 
 /// Host text is data, not instructions: drop control characters and shorten.
 pub(crate) fn host_text(text: &str) -> String {
-    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    // The same cleaning as the screen (NEX-52): bidi and invisible marks
+    // too, since this text reaches the status line, JSON and the cache.
+    let clean = ngt_core::text::clean(text);
     match clean.char_indices().nth(MAX_HOST_TEXT) {
         Some((i, _)) => format!("{}…", &clean[..i]),
         None => clean,
@@ -610,7 +622,9 @@ mod tests {
 
     #[test]
     fn host_text_is_cleaned_and_bounded() {
-        assert_eq!(host_text("a\u{1b}[31mb\nc"), "a[31mbc");
+        assert_eq!(host_text("a\u{1b}[31mb\nc"), "a [31mb c");
+        // NEX-52: bidi and invisible marks go too.
+        assert_eq!(host_text("x\u{202E}y\u{200B}z"), "x y z");
         let long = "x".repeat(500);
         assert_eq!(host_text(&long).chars().count(), MAX_HOST_TEXT + 1);
     }
@@ -627,5 +641,14 @@ mod tests {
             rate_limit_wait(&HeaderMap::new(), br#"{"message":"Forbidden"}"#),
             None
         );
+        // NEX-52: a wait past GitHub's hour (a skewed clock, a proxy) is
+        // capped.
+        let mut far = HeaderMap::new();
+        far.insert("retry-after", HeaderValue::from_static("99999999999"));
+        assert_eq!(rate_limit_wait(&far, b""), Some(MAX_WAIT_SECS));
+        let mut reset = HeaderMap::new();
+        reset.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+        reset.insert("x-ratelimit-reset", HeaderValue::from_static("99999999999"));
+        assert_eq!(rate_limit_wait(&reset, b""), Some(MAX_WAIT_SECS));
     }
 }

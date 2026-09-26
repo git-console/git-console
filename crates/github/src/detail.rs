@@ -204,7 +204,8 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<PrDetailRecord> {
     let base: search::Node = serde_json::from_value(node.clone()).map_err(|_| bad("PR"))?;
     let pr = search::to_record(host, base)?;
     let extra: Extra = serde_json::from_value(node).map_err(|e| {
-        tracing::warn!("PR detail shape: {e}");
+        // The kind only: a serde message can quote host text (NEX-52).
+        tracing::warn!("PR detail shape does not match: {:?}", e.classify());
         bad("detail")
     })?;
 

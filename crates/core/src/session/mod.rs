@@ -106,7 +106,7 @@ impl Section {
         let sorted = self
             .key
             .split_whitespace()
-            .any(|w| w.len() > 5 && w[..5].eq_ignore_ascii_case("sort:"));
+            .any(|w| w.len() > 5 && w.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("sort:")));
         if sorted {
             self.key.clone()
         } else {
@@ -143,6 +143,13 @@ impl Section {
             all
         })
     }
+}
+
+/// A host's wait in milliseconds, without overflow (NEX-52).
+fn wait_ms(secs: u64) -> i64 {
+    i64::try_from(secs)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(1_000)
 }
 
 /// What the front-end should show next.
@@ -343,8 +350,9 @@ pub async fn sync_section<P: Provider>(
         Err(err) => {
             tracing::warn!(
                 code = err.code().as_str(),
-                "sync of `{}` failed: {err}",
-                section.title
+                "sync of `{}` failed: {}",
+                section.title,
+                err.log_text()
             );
             let failure = fail(err);
             let next_allowed_ms = failure.retry_in.map(|d| clock() + ms(d));
@@ -422,6 +430,8 @@ struct Session<P> {
     world_repos: Vec<String>,
     /// When my world's events are due; `None` until connected.
     events_next_ms: Option<i64>,
+    /// Why the last event sync stopped or left repos out (NEX-52).
+    events_problem: Option<String>,
 }
 
 impl<P: Provider + Send + Sync> Session<P> {
@@ -761,7 +771,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                 pr: Box::new(pr),
             },
             Err(e) => {
-                tracing::warn!(code = e.code().as_str(), "finding a PR failed: {e}");
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "finding a PR failed: {}",
+                    e.log_text()
+                );
                 Update::FindFailed {
                     target,
                     code: e.code().as_str(),
@@ -874,7 +888,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     async fn written(&mut self, w: Box<Write>, result: Result<()>, refreshed: Result<()>) -> bool {
         let Write { target, kind, .. } = *w;
         if let Err(e) = &refreshed {
-            tracing::warn!("fetching the PR after a write failed: {e}");
+            tracing::warn!("fetching the PR after a write failed: {}", e.log_text());
         }
         if refreshed.is_ok()
             && let Some((cache, _)) = &self.shown
@@ -886,11 +900,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         let u = match result {
             Ok(()) => Update::Written { target, kind },
             Err(e) => {
-                tracing::warn!(code = e.code().as_str(), "write failed: {e}");
+                tracing::warn!(code = e.code().as_str(), "write failed: {}", e.log_text());
                 Update::WriteFailed {
                     target,
                     kind,
-                    unknown: e.code() == ErrorCode::Network,
+                    unknown: e.may_have_applied(),
                     message: e.to_string(),
                 }
             }
@@ -956,6 +970,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let feed = match cache.event_feed(filter, window, world).await {
             Ok(mut feed) => {
                 feed.last_looked = last;
+                feed.problem = self.events_problem.clone();
                 feed
             }
             Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
@@ -987,7 +1002,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             Err(e) => return self.send(Update::LandedFailed(e.to_string())).await,
         };
         match cache.landed_feed(filter, since, world).await {
-            Ok(feed) => self.send(Update::Landed(Box::new(feed))).await,
+            Ok(mut feed) => {
+                feed.problem = self.events_problem.clone();
+                self.send(Update::Landed(Box::new(feed))).await
+            }
             Err(e) => self.send(Update::LandedFailed(e.to_string())).await,
         }
     }
@@ -1029,8 +1047,10 @@ impl<P: Provider + Send + Sync> Session<P> {
         }))
     }
 
-    /// Returns whether new events arrived.
+    /// Returns whether an open feed should read again: new events, new
+    /// landings, or a changed problem (NEX-52).
     fn events_done(&mut self, result: Result<crate::events::WorldSync>) -> bool {
+        let before = self.events_problem.clone();
         match result {
             Ok(w) => {
                 tracing::info!(
@@ -1040,20 +1060,33 @@ impl<P: Provider + Send + Sync> Session<P> {
                     failed = w.failed.len(),
                     "events synced"
                 );
-                return w.new_events > 0 || w.landed > 0;
+                self.events_problem = (!w.unknown_config.is_empty()).then(|| {
+                    let names: Vec<&str> =
+                        w.unknown_config.iter().map(|(n, _)| n.as_str()).collect();
+                    format!(
+                        "[changes] repos not found or not visible: {}",
+                        names.join(", ")
+                    )
+                });
+                return w.new_events > 0 || w.landed > 0 || self.events_problem != before;
             }
             Err(e) => {
-                tracing::warn!(code = e.code().as_str(), "event sync stopped: {e}");
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "event sync stopped: {}",
+                    e.log_text()
+                );
+                self.events_problem = Some(format!("the last event sync stopped: {e}"));
                 if let Error::RateLimited {
                     retry_after_secs, ..
                 } = &e
                 {
-                    let until = (self.clock)() + 1_000 * *retry_after_secs as i64;
+                    let until = (self.clock)().saturating_add(wait_ms(*retry_after_secs));
                     self.events_next_ms = Some(self.events_next_ms.unwrap_or(until).max(until));
                 }
             }
         }
-        false
+        self.events_problem != before
     }
 
     /// Show the stored diff, and fetch one if it is not for the current head.
@@ -1138,7 +1171,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                 current: true,
             },
             Err(e) => {
-                tracing::warn!(code = e.code().as_str(), "diff fetch failed: {e}");
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "diff fetch failed: {}",
+                    e.log_text()
+                );
                 Update::DiffFailed {
                     id,
                     message: e.to_string(),
@@ -1210,12 +1247,24 @@ impl<P: Provider + Send + Sync> Session<P> {
                 true
             }
             Err(e) => {
-                tracing::warn!(code = e.code().as_str(), "PR detail fetch failed: {e}");
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "PR detail fetch failed: {}",
+                    e.log_text()
+                );
                 if let Error::RateLimited {
                     retry_after_secs, ..
                 } = &e
                 {
-                    self.backoff_until_ms = Some(now + 1_000 * *retry_after_secs as i64);
+                    // The limit binds the whole account: extend the wait,
+                    // never shorten it, and tell other processes (NEX-52).
+                    let until = now.saturating_add(wait_ms(*retry_after_secs));
+                    self.backoff_until_ms = Some(self.backoff_until_ms.unwrap_or(until).max(until));
+                    if let Some((cache, _)) = &self.shown
+                        && let Err(e) = cache.hold_sections(self.section().key.clone(), until).await
+                    {
+                        tracing::warn!("cannot store the rate-limit wait: {e}");
+                    }
                 }
                 if still_open {
                     // A PR that is gone is not asked for again.
@@ -1281,6 +1330,7 @@ pub async fn run<P, C, F>(
         sections,
         world_repos: repos,
         events_next_ms: None,
+        events_problem: None,
         visible: 0,
         updates,
         clock,

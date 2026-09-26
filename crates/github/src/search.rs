@@ -248,40 +248,45 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
         created_at_ms,
         updated_at_ms,
         host_updated_at: updated_raw,
-        details: details(n.review_decision.as_deref(), n.commits, n.head_ref_oid).map(|mut d| {
-            d.my_review = my_review;
-            d.base_ref = n.base_ref_name.filter(|b| !b.is_empty());
-            d
+        details: Some(PrDetails {
+            my_review,
+            base_ref: n.base_ref_name.filter(|b| !b.is_empty()),
+            ..details(n.review_decision.as_deref(), n.commits, n.head_ref_oid)
         }),
     })
 }
 
-/// Review and CI from the same answer. `None` (unknown) if a value is new to us.
+/// Review and CI from the same answer. A value new to us leaves only that
+/// field unknown; the rest of the answer, such as the viewer's review,
+/// stays (NEX-52).
 fn details(
     review: Option<&str>,
     commits: Option<Nodes<CommitNode>>,
     head_sha: Option<String>,
-) -> Option<PrDetails> {
+) -> PrDetails {
     let review_decision = match review {
         None => None,
         Some("APPROVED") => Some(ReviewDecision::Approved),
         Some("CHANGES_REQUESTED") => Some(ReviewDecision::ChangesRequested),
         Some("REVIEW_REQUIRED") => Some(ReviewDecision::ReviewRequired),
         Some(other) => {
-            tracing::warn!("unknown reviewDecision `{other}`; details stay unknown");
-            return None;
+            tracing::warn!("unknown reviewDecision `{other}`; it stays unknown");
+            None
         }
     };
     let last = commits.and_then(|c| c.nodes.into_iter().flatten().next());
     // The CI state must belong to the head commit. The last listed commit is
     // normally the head; if not (for example mid force-push), we do not know.
-    if let (Some(last), Some(head)) = (&last, &head_sha)
-        && &last.commit.oid != head
-    {
-        tracing::warn!("last listed commit is not the head commit; details stay unknown");
-        return None;
-    }
-    let rollup = last.and_then(|c| c.commit.status_check_rollup);
+    let on_head = match (&last, &head_sha) {
+        (Some(last), Some(head)) if &last.commit.oid != head => {
+            tracing::warn!("last listed commit is not the head commit; CI stays unknown");
+            false
+        }
+        _ => true,
+    };
+    let rollup = last
+        .filter(|_| on_head)
+        .and_then(|c| c.commit.status_check_rollup);
     let ci_state = match rollup.as_ref().map(|r| r.state.as_str()) {
         None => None,
         Some("SUCCESS") => Some(CiState::Success),
@@ -290,15 +295,15 @@ fn details(
         Some("ERROR") => Some(CiState::Error),
         Some("EXPECTED") => Some(CiState::Expected),
         Some(other) => {
-            tracing::warn!("unknown statusCheckRollup state `{other}`; details stay unknown");
-            return None;
+            tracing::warn!("unknown statusCheckRollup state `{other}`; it stays unknown");
+            None
         }
     };
-    Some(PrDetails {
+    PrDetails {
         review_decision,
         ci_state,
         head_sha,
         base_ref: None,
         my_review: None,
-    })
+    }
 }

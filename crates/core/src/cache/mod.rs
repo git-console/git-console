@@ -312,6 +312,12 @@ impl Cache {
             .await
     }
 
+    /// Hold every section's next try until `until_ms` or later (NEX-52).
+    pub async fn hold_sections(&self, section_key: String, until_ms: i64) -> Result<()> {
+        self.call(move |conn| write::hold_sections(conn, &section_key, until_ms))
+            .await
+    }
+
     /// Claim the next automatic sync until `until_ms`. See
     /// [`write::claim_sync`].
     pub async fn claim_sync(

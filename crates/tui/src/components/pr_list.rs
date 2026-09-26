@@ -420,9 +420,9 @@ impl PrListView {
             None => "no data yet".into(),
         };
         if let Some((message, hint)) = &self.blocked {
-            let mut text = format!(" {} {message}", i.bad);
+            let mut text = format!(" {} {}", i.bad, clean(message));
             if let Some(h) = hint {
-                text.push_str(&format!(" {} {h}", "·"));
+                text.push_str(&format!(" {} {}", "·", clean(h)));
             }
             return Line::styled(text, t.alert);
         }
@@ -457,7 +457,7 @@ impl PrListView {
                     " {} sync failed {}: {} · {}{next}",
                     i.bad,
                     ago(now, s.last_attempt_at_ms),
-                    err.message,
+                    clean(&err.message),
                     data_age(s)
                 ),
                 t.alert,
@@ -532,7 +532,8 @@ impl PrListView {
             lines
                 .into_iter()
                 .filter(|l| !l.is_empty())
-                .map(|l| Line::raw(format!("   {l}"))),
+                // Messages can hold host text (NEX-52).
+                .map(|l| Line::raw(format!("   {}", clean(&l)))),
         );
         out
     }

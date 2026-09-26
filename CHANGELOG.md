@@ -7,6 +7,18 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Fixed
+- A section query with a word such as `größe` no longer stops the sync.
+- A write whose answer was a server error or could not be read says it
+  may have gone through, so it is not sent twice.
+- A wrong rate-limit reset time from the host holds syncing for at most an
+  hour. A rate limit on a PR's detail now also holds other ngt processes.
+- A new review or CI value from GitHub no longer hides "changed since my
+  review".
+- `[changes] repos` that cannot be found, and an event sync that stopped,
+  are said at the top of `:activity` and `:landed`.
+- Completing a section title with an apostrophe (`Lena's PRs`) works.
+- Error text from the host is cleaned of bidi and invisible characters on
+  the list, and host text no longer reaches the log file.
 - `:activity`: an event that GitHub lists late is no longer lost or shown
   as old. "New" means stored since you last looked; `r` syncs now; a
   refresh keeps the view's "new" marks; a failed read does not move your
