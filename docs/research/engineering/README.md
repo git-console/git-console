@@ -1,7 +1,7 @@
 # Engineering research, September 2026
 
-Focused reports written on 2026-09-20 and 2026-09-24 to prepare M1, M2 and the release
-setup. Each report cites a URL per claim and marks what it could not verify.
+Focused reports written from 2026-09-20 on, to prepare each milestone and
+the issues that follow. Each report cites a URL per claim and marks what it could not verify.
 The "Conclusions" section of each file is what we act on. Decisions that need
 the founder are tracked in Linear, not here.
 
@@ -26,6 +26,7 @@ the founder are tracked in Linear, not here.
 | `18-diff-view-and-highlighting.md` | Diff source, highlighting options, measurements | NEX-29, NEX-47, NEX-61 |
 | `19-change-flow-and-correlation.md` | Change-flow direction, event sources | NEX-48 to NEX-51 |
 | `20-flow-market-and-inbox.md` | Market update, `:landed` design, the inbox question | NEX-50, NEX-51, NEX-62 |
+| `21-agent-interface-and-narrow-ui.md` | Agent output, cursor and skill; narrow header, comments, legend, glyphs | NEX-62, NEX-55 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

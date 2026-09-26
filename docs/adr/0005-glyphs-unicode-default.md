@@ -1,7 +1,7 @@
 # 0005. Unicode glyphs by default, Nerd Font opt-in
 
 Date: 2026-09-24
-Status: Accepted
+Status: Accepted. Amended by NEX-55 (glyphs without ambiguous width).
 
 ## Context
 The brief requires the tool to work without a Nerd Font. Broken glyphs are

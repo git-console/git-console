@@ -118,6 +118,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `cargo test --release -p ngt-tui --test frame_budget`) and
   `crates/tui/benches/frame.rs` (Linux with Valgrind only). A change that needs
   more instructions raises the cap in the bench in the same PR and says why.
+  Every view with a large list or text has a frame-budget test at its limit
+  (list, filter, bar, diff, activity, landed, PR view). A new view adds one.
+  The wall-clock cache test is `#[ignore]`d; CI runs it alone:
+  `cargo test -p ngt-core --lib -- --ignored --exact cache::tests::opening_and_listing_two_thousand_prs_is_fast`.
 - Snapshots: `INSTA_UPDATE=always cargo test`, then read every new `.snap` before committing.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
@@ -254,6 +258,46 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
   can be reused after a delete. Events have `seq` and the cache has
   `cache_id` (NEX-66).
+- ALTER TABLE cannot add a CHECK to an existing table. Add the rule as a
+  `BEFORE INSERT` and `BEFORE UPDATE` trigger with `RAISE(ABORT, …)`
+  (schema step 10).
+- Randomness and IDs in SQL: `lower(hex(randomblob(16)))` (the `cache_id`).
+  Counters that must only grow live in `meta` (`event_seq`).
+- A cache from a newer ngt is rebuilt by an older build on purpose: the old
+  build cannot write the newer rules. Say so in docs; never "accept" it.
+- A list fetch that did not ask for a field keeps the stored value (`CASE
+  WHEN known …`, `coalesce`). "Not asked" is not "none".
+- Pass the fetch start time into every cache write as a parameter; never
+  trust a time the provider echoes back.
+- ratatui's `Wrap` and a row count by cell width disagree: words move to
+  the next row. Wrap with `text::wrap_line`, render without `Wrap`, and
+  draw only the visible rows. Cache the wrapped text per width when it is
+  large; the PR view missed the frame budget until it did.
+- Glyphs: the unicode set must stay free of East Asian Ambiguous code
+  points (`theme.rs` test). Never guess the width from the locale (k9s
+  #1091).
+- The header gives room to keys first (`WIDE_HEADER` = 120). Views that
+  show their own ref return `shows_its_ref() == true`; a narrow header
+  passes the account to views through `Ctx::account`.
+- Show why a feed is stale: the session keeps `events_problem` and puts it
+  into both feeds. A problem that only reaches the log is a silent failure.
+- `Error::may_have_applied()` decides "unknown" after a failed write;
+  `Error::log_text()` is the only form of an error for the log.
+- GitHub facts from `:landed` (NEX-50): `associatedPullRequests` is the slow
+  field (about 4 s for 50 commits); match merged PRs on `mergeCommit.oid`
+  first. Merge-queue runs sit on `gh-readonly-queue/<branch>/…` with the
+  commit that lands. A query over several repos with history timed out
+  (HTTP 502): one repo per query.
+- GitHub notifications need the `repo` or `notifications` scope; fine-grained
+  and App tokens cannot read them. Done or saved states are not in the API.
+- A private repo on the Free plan answers 403 for branch protection and
+  rulesets. Required check names are therefore free to change.
+- CI minutes: each job bills by the started minute (budget in ADR 0009).
+  Add steps to an existing job; add a job only with a reason.
+- macOS has no `timeout` command. A hung session test ends through its own
+  30 s watchdog.
+- `INSTA_UPDATE=always` can leave `.snap.new` files from an earlier failing
+  run. Delete them before you commit; read every changed `.snap`.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 
@@ -275,6 +319,40 @@ refactor, test, perf, build, ci, chore. Reference the Linear issue.
 3. Add a line under `## Unreleased` in `CHANGELOG.md` when behaviour changes.
 4. CI must be green. Squash merge. Linear moves the issue to Done on merge.
 5. Direct pushes to `main` only for typo-sized doc fixes, with `Refs NEX-n`.
+   A PR body that says `Refs NEX-n` moves that issue to "In Progress": move
+   it back if no work started.
+
+### One task, start to end (the flow that worked)
+1. **Start clean.** `git status`, `git worktree list`, `git log -1`: another
+   session may have edited the tree. Branch from an up-to-date `main`.
+2. **Read before building.** The issue, its comments (research and founder
+   decisions live there), the canonical spec, and
+   `docs/research/engineering/`. Do not repeat research that is days old;
+   research only what the next issue needs. A research subagent in the
+   background can run while you fix something else.
+3. **Ask early.** Use a question with options for anything visible to users
+   (glyphs, keys, layout), new dependencies, scope and schema contracts.
+   Record the answer on the issue before you build.
+4. **Test first where you can**, then fix. Prove each test: copy the file to
+   the scratchpad, break the fix, run the test, copy the file back. Never
+   `git checkout` or `git stash` to undo a probe.
+5. **Live check** data paths: build release, run `ngt` in tmux with scratch
+   `NGT_STATE_DIR`, `NGT_CACHE_DIR`, `NGT_CONFIG_DIR` (a config with public
+   repos such as `cli/cli` in `[changes] repos`), then read the cache with
+   `sqlite3 "file:…/cache.db?mode=ro"`. Compare with `gh api`. For private
+   repos print counts and states only, never titles or bodies.
+6. **Gate.** `cargo fmt`, touch a source file, `cargo clippy --workspace
+   --all-targets --locked -- -D warnings`, `cargo test --workspace
+   --locked`; for render changes also the release frame budget. Commit only
+   when clippy passes (`cargo clippy … >/dev/null && git commit …`).
+7. **Docs in the same PR:** the spec, `CHANGELOG.md`, and a line here when
+   you learned something.
+8. **PR and CI.** `gh pr create`, then `gh run watch <id> --exit-status`.
+   A failure your change did not cause: prove it (for example, the same
+   timing on `main`), rerun, and note it on its issue.
+9. **After merge.** A short Linear comment: what changed, how it was proved,
+   what was split out. File follow-ups as new issues; never leave them only
+   in a PR body.
 - CI builds with `--locked`. Update `Cargo.lock` in the same PR as a
   dependency change.
 - The toolchain is pinned in `rust-toolchain.toml`. Keep `rust-version` in

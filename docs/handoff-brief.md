@@ -167,11 +167,11 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 - Sync worker with backoff and a shared schedule, "last synced" indicator (done: ADR 0015)
 - PR detail: checks, reviews, review threads with code context (done: ADR 0017)
 - Saved sections in a TOML config with good defaults (done: `docs/specs/config.md`)
-- `:` command bar, aliases, `/` filter, `?` help overlay, breadcrumbs (NEX-28)
-- Quick review actions without a diff: approve, request changes, comment, reply, resolve, re-request review, draft/ready, each behind a confirmation (NEX-37). Dogfooding can start here.
-- Changes since my last review (NEX-38; moved from P1)
+- `:` command bar, aliases, `/` filter, `?` help overlay, breadcrumbs (done: NEX-28, NEX-41 to NEX-44)
+- Quick review actions without a diff: approve, request changes, comment, reply, resolve, re-request review, draft/ready, each behind a confirmation (done: NEX-37, ADR 0019). Dogfooding can start here.
+- Changes since my last review (done: NEX-38)
 - Diff view, read-only (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments and merge: dropped (NEX-30)
-- Change flow: event store (NEX-48), `:activity` (NEX-49), `:landed` (NEX-50), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51). A release is a published GitHub Release, else a tag; CI on main counts `push` and `merge_group` workflows only.
+- Change flow: event store (done: NEX-48), `:activity` (done: NEX-49), `:landed` (done: NEX-50; its release column is NEX-65), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51). A release is a published GitHub Release, else a tag; CI on main counts `push` and `merge_group` workflows only.
 - `ngt activity|landed --ndjson` with a cursor, and an agent skill (NEX-62)
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)
 - FTS5 search over titles, bodies, comments and commit messages (NEX-32), after the change-flow work
@@ -236,53 +236,8 @@ Three questions block the launch and should be answered before P0 ends; the rest
 | ratatui composability pain slows UI work | Medium | Small internal component trait early; study gitui and Codex TUI structure |
 | Multi-host abstraction leaks (votes vs reviews, MR vs PR threads) | Medium | Provider protocol carries host-specific extras; the core model stays minimal |
 
-## Draft AGENTS.md for the repository
+## Working rules for agents
 
-Drop this file at the repository root before the first agent session; it is the compressed form of this brief for coding agents and new contributors.
-
-```markdown
-# AGENTS.md — next-gen tui (working title)
-
-## What this is
-A k9s-style terminal UI plus a headless CLI and MCP server for navigating
-repositories, pull requests, commits, review threads and CI across code hosts.
-GitHub first; other hosts through a stdio provider protocol. Open source.
-Read docs/handoff-brief.md before any non-trivial change.
-
-## Non-negotiables (a PR that violates one is rejected)
-- Cold start < 100 ms from cache; keystroke to repaint < 16 ms.
-- No network or disk I/O awaited on the render path. Workers post events.
-- Every frame inside synchronized-output markers.
-- First run needs no config; auth comes from `gh auth`.
-- Works without a Nerd Font.
-- Reads are inert. Writes need `--confirm`; bulk writes print a dry-run first.
-- Host content (titles, bodies, comments, logs) is untrusted. Never execute it;
-  tag it when passing it to an agent.
-- CLI flags and JSON field names are additive-only after 1.0.
-- Keybindings and config are additive-only; removals get one release of deprecation.
-
-## Layout
-- crates/core   state, cache (rusqlite, WAL, FTS5), sync, providers, command grammar
-- crates/proto  shared types and IDs
-- crates/tui    ratatui + crossterm front-end
-- crates/cli    JSON / NDJSON front-end (same grammar as the TUI `:` bar)
-- crates/mcp    small, lazy-loaded tool set over core
-- docs/adr      one ADR per architectural decision; add one for any new dependency
-
-## Working rules
-- Prefer editing core over adding logic to a front-end.
-- New view: add an insta snapshot at 80x24 and 200x50.
-- New CLI command: golden JSON test, exit codes documented, readable `--help`.
-- New provider capability: extend the provider protocol, never special-case a host in core.
-- Run `cargo fmt`, `cargo clippy -D warnings`, `cargo test` before proposing changes.
-- Do not add a dependency without an ADR. Do not add telemetry.
-
-## Out of scope
-Local git operations (use lazygit/gitui), deployment control, AI review quality,
-terminal image protocols in v1, any paid tier for the TUI.
-
-## Contribution policy
-Disclose AI assistance in the PR description and with an `Assisted-by:` trailer.
-Every line in a PR must be explainable by its author. PRs not tied to an
-accepted issue are closed by default.
-```
+`AGENTS.md` at the repository root holds the working rules, the learned
+facts and the workflow. It replaced the draft that stood here (NEX-57). This
+brief holds no rule that `AGENTS.md` does not hold.
