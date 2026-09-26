@@ -13,6 +13,32 @@ use ngt_core::{Error, Result};
 
 use crate::output::OutputMode;
 
+/// Exit statuses and environment variables, for scripts and agents
+/// (`docs/specs/cli.md`).
+const AFTER_HELP: &str = "\
+Exit status:
+  0    success
+  1    other error (config, io, cache, network, host, not_implemented)
+  2    usage: a bad command line
+  3    auth: no token, or the host refused it
+  4    not_found
+  5    rate_limited
+  6    refused_write: a write without --confirm
+  7    cursor_gone: list again without --after
+  101  crash; the message names the log
+  128+n  the TUI stopped by signal n
+Errors are one JSON object on stderr when stdout is not a terminal.
+
+Environment:
+  NGT_ACCOUNT      account as login@host (like --account)
+  NGT_CONFIG_DIR   config directory (default ~/.config/ngt)
+  NGT_CACHE_DIR    cache directory (default ~/.cache/ngt)
+  NGT_STATE_DIR    state and logs (default ~/.local/state/ngt)
+  NGT_LOG          log level, for example debug
+  NO_COLOR         set and not empty: no colour
+  GH_TOKEN, GITHUB_TOKEN  a token instead of the gh CLI's
+                   (GH_ENTERPRISE_TOKEN for GitHub Enterprise Server)";
+
 /// The CLI wraps the shared grammar with flags that only make sense here.
 #[derive(Debug, Parser)]
 #[command(
@@ -21,7 +47,8 @@ use crate::output::OutputMode;
     about = "Pull requests, reviews and CI in the terminal",
     long_about = "Pull requests, reviews and CI in the terminal.\n\n\
                   Run without a command on a terminal to open the TUI. \
-                  Commands print JSON when stdout is not a terminal or with --json."
+                  Commands print JSON when stdout is not a terminal or with --json.",
+    after_long_help = AFTER_HELP
 )]
 pub struct Cli {
     /// Account to use, as login@host. Default: the gh CLI's active account.
@@ -58,6 +85,12 @@ pub struct Cli {
 }
 
 impl Cli {
+    /// Output flags need a command: without one, `ngt --json` on a
+    /// terminal would open the TUI and ignore the flag.
+    pub fn output_flags(&self) -> bool {
+        self.json || self.feed_flags()
+    }
+
     fn options(&self) -> feeds::Options {
         feeds::Options {
             after: self.after.clone(),
@@ -94,8 +127,13 @@ where
         ));
     }
     match command {
-        Command::Pr(PrCommand::List(_)) => Err(Error::NotImplemented("pr list (NEX-11)")),
-        Command::Pr(PrCommand::Show(_)) => Err(Error::NotImplemented("pr show (NEX-11)")),
+        Command::Pr(PrCommand::List(_)) => Err(Error::NotImplemented("pr list")),
+        Command::Pr(PrCommand::Show(args)) => {
+            // A bad PR is a usage error, even before the command exists.
+            ngt_core::grammar::PrTarget::parse(&args.pr)
+                .map_err(|e| Error::Usage(e.to_string()))?;
+            Err(Error::NotImplemented("pr show"))
+        }
         Command::Sync => Err(Error::NotImplemented("sync")),
         Command::Activity(args) => {
             let src = source(cli.sync).await?;

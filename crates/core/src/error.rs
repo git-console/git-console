@@ -206,11 +206,10 @@ impl Error {
             Self::Network { .. } => {
                 Some("Check your connection, or https://www.githubstatus.com.".into())
             }
-            Self::Io { .. }
-            | Self::Host { .. }
-            | Self::NotFound { .. }
-            | Self::NotImplemented(_)
-            | Self::Internal(_) => None,
+            Self::NotImplemented(_) => {
+                Some("Run `ngt` on a terminal: the TUI has this command.".into())
+            }
+            Self::Io { .. } | Self::Host { .. } | Self::NotFound { .. } | Self::Internal(_) => None,
         }
     }
 

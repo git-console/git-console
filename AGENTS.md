@@ -310,7 +310,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   event has an old host time. With a cursor, apply no default window.
 - A probe must change behaviour, not break the build: a probe that does
   not compile shows no FAILED line and proves nothing. Grep for `^error`
-  too.
+  too. Check that the probe ran a test: "0 passed; 0 failed" means the
+  filter matched nothing.
 - A `rest_get` path refuses only `.` and `..` segments, so a compare's
   `a...b` passes. Keep building paths from checked parts.
 

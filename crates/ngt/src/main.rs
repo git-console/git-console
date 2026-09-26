@@ -83,6 +83,11 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
         );
     }
 
+    if cli.command.is_none() && cli.output_flags() {
+        return Err(Error::Usage(
+            "--json, --ndjson and the other output flags need a command; see `ngt --help`".into(),
+        ));
+    }
     match (
         launch_mode(cli.command.is_some(), stdin_tty, stdout_tty),
         &cli.command,

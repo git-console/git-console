@@ -7,7 +7,7 @@ additive-only after 1.0.
 ## Output
 
 - Human text on a terminal. JSON when `--json` is given or stdout is not a
-  terminal. `--ndjson` (`activity`, `landed`): one JSON record per line.
+  terminal. An output flag without a command is a usage error. `--ndjson` (`activity`, `landed`): one JSON record per line.
 - Results go to stdout, errors to stderr. A closed stdout pipe
   (`ngt doctor | head -3`) is not an error.
 - An error is one JSON object on stderr:
@@ -30,7 +30,7 @@ additive-only after 1.0.
 | 7 | `cursor_gone` | An `--after` cursor from another cache, or older than the retention: list again without it |
 | 101 | | Crash; the message names the log |
 | 128 + n | | Stopped by signal n (TUI) |
-| 130 | `interrupted` | |
+| 130 | `interrupted` | Reserved: nothing produces it yet |
 
 ## Command grammar
 

@@ -5,7 +5,8 @@ The project is private and pre-alpha. No version is supported yet.
 ## Reporting a vulnerability
 Do not open a public issue. Once the repository is public, use GitHub's
 "Report a vulnerability" button (private vulnerability reporting). Until then,
-contact the maintainer directly.
+only collaborators can read this repository: send the report to the
+maintainer, @torbenlabs97 on GitHub, directly, not in a shared channel.
 
 ## What we treat as security issues
 - Token exposure in logs, errors, config or crash reports.
@@ -17,8 +18,9 @@ contact the maintainer directly.
 
 ## Local data
 - The cache stores titles and bodies of private repos you can read. It lives in
-  `${XDG_CACHE_HOME:-~/.cache}/ngt` (Linux and macOS) or `%LOCALAPPDATA%\ngt`
-  (Windows). Logs live in the state directory.
+  `${XDG_CACHE_HOME:-~/.cache}/ngt` (Linux and macOS) or
+  `%LOCALAPPDATA%\ngt\cache` (Windows). Logs live in the state directory:
+  `${XDG_STATE_HOME:-~/.local/state}/ngt` or `%LOCALAPPDATA%\ngt\state`.
 - Directories are created 0700 and database files 0600 on Unix.
 - The cache is not encrypted. Anyone who can read these files already runs as
   you and can run `gh auth token`. Use disk encryption (FileVault, BitLocker,

@@ -6,67 +6,6 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
-### Fixed
-- REST paths with `...` (a compare of two commits) are no longer refused.
-- The PR view shows every comment of the chosen thread in full; other
-  threads say how many lines more there are.
-- The end of a long PR description is always reachable with `j`.
-- The PR view shows its head commit, as the write confirmation names it;
-  the confirmation also names the account.
-- At 80–120 columns the header keeps the view's keys: the breadcrumb and
-  the account make room (the account moves to the list's status line),
-  and `<?> help +N` counts the keys still hidden.
-- Default glyphs no longer shift columns in CJK terminals (◉ ◦ - ▾ ⋯ ›).
-- Diff lines wider than the screen end in ⋯; `h`/`l` scroll them.
-- Tabs in a PR description keep their indentation.
-- The cache now drops PRs that left every section and were not opened for
-  30 days, once a day, as documented.
-- An old `owner/repo` name still finds a renamed repo (`:pr show`,
-  `[changes] repos`).
-- The PR view says when its checks belong to an older head commit.
-- A list fetch no longer resets a known "my review" to unknown.
-- After a cache rebuild, `:activity --since last` no longer hides new
-  events; it says the last look was lost. An event stored after a repo
-  was removed is still marked new.
-- A section query with a word such as `größe` no longer stops the sync.
-- A write whose answer was a server error or could not be read says it
-  may have gone through, so it is not sent twice.
-- A wrong rate-limit reset time from the host holds syncing for at most an
-  hour. A rate limit on a PR's detail now also holds other ngt processes.
-- A new review or CI value from GitHub no longer hides "changed since my
-  review".
-- `[changes] repos` that cannot be found, and an event sync that stopped,
-  are said at the top of `:activity` and `:landed`.
-- Completing a section title with an apostrophe (`Lena's PRs`) works.
-- Error text from the host is cleaned of bidi and invisible characters on
-  the list, and host text no longer reaches the log file.
-- `:activity`: an event that GitHub lists late is no longer lost or shown
-  as old. "New" means stored since you last looked; `r` syncs now; a
-  refresh keeps the view's "new" marks; a failed read does not move your
-  last look. A repo stays in the feed 14 days after its PRs leave your
-  sections.
-- A retargeted PR fetches its diff again.
-- Approve and request changes say when the PR has new commits since you
-  looked, and, when they submit a pending review, which commit it reviews.
-- "Since your review" marks files that are not in the PR's own diff (from
-  the base branch, or reverted).
-- Closing the terminal window while ngt runs no longer logs a crash: ngt
-  exits quietly.
-- Two sections with the same title are a config error.
-- Repeated rate limits now wait longer each time; unexplained host errors wait
-  at least a minute; a bare 429 counts as a rate limit.
-- A section query for issues is a config error instead of an empty section.
-- Searches use a stable sort, so multi-page results do not shift.
-- A PR that is no longer open says `[merged]` or `[closed]` in any section.
-- One `r` while offline or without a token no longer starts a reconnect loop.
-- After an account switch, a PR opened from the old account is no longer
-  fetched with the new account's token.
-- A PR that is gone on GitHub is reported as not found and not fetched again.
-- Host text can no longer hide code with bidi or invisible characters
-  ("Trojan Source"); tabs in diff lines keep their indentation.
-- `r` in the PR view syncs and fetches the PR's detail now; scrolling stops at
-  the end of the content.
-
 ### Added
 - For agents and scripts: `ngt activity` and `ngt landed` print records
   (`--json`, or `--ndjson`, one per line): `meta`, the rows, and `end`.
@@ -187,3 +126,70 @@ tool copies the matching section into the GitHub release notes.
 - The PR view shows checks (failed and running first, the rest counted),
   reviews, requested reviewers and review threads with their code. It loads
   on open, refreshes every 60 s while open, and says when a fetch failed.
+
+### Fixed
+- `ngt --help` lists the exit statuses and the environment variables.
+  Commands that only the TUI has say so in `--help`, and their error says
+  to run `ngt` on a terminal.
+- `ngt pr show foo` is a usage error (exit 2), not "not implemented".
+- `ngt --json` (or another output flag) without a command is a usage error;
+  on a terminal it opened the TUI and ignored the flag.
+- REST paths with `...` (a compare of two commits) are no longer refused.
+- The PR view shows every comment of the chosen thread in full; other
+  threads say how many lines more there are.
+- The end of a long PR description is always reachable with `j`.
+- The PR view shows its head commit, as the write confirmation names it;
+  the confirmation also names the account.
+- At 80–120 columns the header keeps the view's keys: the breadcrumb and
+  the account make room (the account moves to the list's status line),
+  and `<?> help +N` counts the keys still hidden.
+- Default glyphs no longer shift columns in CJK terminals (◉ ◦ - ▾ ⋯ ›).
+- Diff lines wider than the screen end in ⋯; `h`/`l` scroll them.
+- Tabs in a PR description keep their indentation.
+- The cache now drops PRs that left every section and were not opened for
+  30 days, once a day, as documented.
+- An old `owner/repo` name still finds a renamed repo (`:pr show`,
+  `[changes] repos`).
+- The PR view says when its checks belong to an older head commit.
+- A list fetch no longer resets a known "my review" to unknown.
+- After a cache rebuild, `:activity --since last` no longer hides new
+  events; it says the last look was lost. An event stored after a repo
+  was removed is still marked new.
+- A section query with a word such as `größe` no longer stops the sync.
+- A write whose answer was a server error or could not be read says it
+  may have gone through, so it is not sent twice.
+- A wrong rate-limit reset time from the host holds syncing for at most an
+  hour. A rate limit on a PR's detail now also holds other ngt processes.
+- A new review or CI value from GitHub no longer hides "changed since my
+  review".
+- `[changes] repos` that cannot be found, and an event sync that stopped,
+  are said at the top of `:activity` and `:landed`.
+- Completing a section title with an apostrophe (`Lena's PRs`) works.
+- Error text from the host is cleaned of bidi and invisible characters on
+  the list, and host text no longer reaches the log file.
+- `:activity`: an event that GitHub lists late is no longer lost or shown
+  as old. "New" means stored since you last looked; `r` syncs now; a
+  refresh keeps the view's "new" marks; a failed read does not move your
+  last look. A repo stays in the feed 14 days after its PRs leave your
+  sections.
+- A retargeted PR fetches its diff again.
+- Approve and request changes say when the PR has new commits since you
+  looked, and, when they submit a pending review, which commit it reviews.
+- "Since your review" marks files that are not in the PR's own diff (from
+  the base branch, or reverted).
+- Closing the terminal window while ngt runs no longer logs a crash: ngt
+  exits quietly.
+- Two sections with the same title are a config error.
+- Repeated rate limits now wait longer each time; unexplained host errors wait
+  at least a minute; a bare 429 counts as a rate limit.
+- A section query for issues is a config error instead of an empty section.
+- Searches use a stable sort, so multi-page results do not shift.
+- A PR that is no longer open says `[merged]` or `[closed]` in any section.
+- One `r` while offline or without a token no longer starts a reconnect loop.
+- After an account switch, a PR opened from the old account is no longer
+  fetched with the new account's token.
+- A PR that is gone on GitHub is reported as not found and not fetched again.
+- Host text can no longer hide code with bidi or invisible characters
+  ("Trojan Source"); tabs in diff lines keep their indentation.
+- `r` in the PR view syncs and fetches the PR's detail now; scrolling stops at
+  the end of the content.

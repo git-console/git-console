@@ -1,7 +1,7 @@
 # 0009. Release tooling, CI baseline and change workflow
 
 Date: 2026-09-24
-Status: Accepted. Scheduled checks changed by 0011 (daily advisories). CI jobs and budget changed by NEX-54 (see "CI minutes").
+Status: Accepted. Scheduled checks changed by 0011 (daily advisories). CI jobs and budget changed by NEX-54 (see "CI minutes"). Amended 2026-09-27 (NEX-57): the distributed crate is `crates/ngt` (ADR 0011); releases run on version tags; Pro was declined (NEX-17).
 
 ## Context
 We need release builds for five targets, a CI baseline that protects the
@@ -11,12 +11,12 @@ repo is private on GitHub's Free plan and stays within 20 USD per month.
 ## Decision
 Release:
 - dist 0.33.0, config in `dist-workspace.toml`, version pinned. Only
-  `crates/tui` (binary `ngt`) is distributed (`dist = true`).
+  `crates/ngt` (binary `ngt`) is distributed (`dist = true`).
 - Targets: `aarch64-apple-darwin`, `x86_64-apple-darwin`,
   `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`,
   `x86_64-pc-windows-msvc`. Shell and PowerShell installers.
 - `pr-run-mode = "skip"` (NEX-54), `.tar.gz` archives, `cargo-auditable = true`,
-  sha256 checksums, all actions pinned by SHA. Releases only on `v*` tags.
+  sha256 checksums, all actions pinned by SHA. Releases run on tags that hold a version (`x.y.z`, as dist generates).
 - Release notes from `CHANGELOG.md` (Keep a Changelog, `Unreleased` section).
 
 CI (Linux only, `contents: read`, `--locked`; a newer push cancels a PR's
@@ -59,7 +59,7 @@ Details: `docs/research/engineering/09-release-ci-and-repo-hygiene.md`.
 - zizmor findings in the generated `release.yml` are accepted with reasons
   in `.github/zizmor.yml`. Review at open-sourcing.
 - Rules on `main` are kept by discipline while private: rulesets need GitHub
-  Pro or a public repo. Open decision: pay about 4 USD/month for Pro now.
+  Pro or a public repo. Decided (NEX-17): stay on Free until open-sourcing.
 - At open-sourcing: ruleset on `main`, secret scanning, push protection,
   CodeQL, Scorecard, private vulnerability reporting, attestations,
   immutable releases, Homebrew tap once named.

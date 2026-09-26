@@ -92,6 +92,47 @@ fn unfinished_command_says_so() {
     insta::assert_json_snapshot!(json_error(&out));
 }
 
+/// NEX-57: a bad PR is a usage error before "not implemented", and output
+/// flags without a command are refused (on a terminal they opened the TUI).
+#[test]
+fn bad_input_is_a_usage_error_first() {
+    let sb = Sandbox::new("usage-first");
+    let out = sb.run(&["pr", "show", "foo"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        json_error(&out)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("`foo`")
+    );
+    let out = sb.run(&["--json"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        json_error(&out)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("need a command")
+    );
+}
+
+/// Agents read the exit statuses and the environment from `--help`.
+#[test]
+fn help_names_exit_statuses_and_environment() {
+    let sb = Sandbox::new("help-long");
+    let text = String::from_utf8(sb.run(&["--help"], &[]).stdout).unwrap();
+    for needle in [
+        "Exit status:",
+        "7    cursor_gone",
+        "NGT_ACCOUNT",
+        "NGT_LOG",
+        "GH_TOKEN",
+    ] {
+        assert!(text.contains(needle), "{needle} in\n{text}");
+    }
+    let text = String::from_utf8(sb.run(&["pr", "list", "--help"], &[]).stdout).unwrap();
+    assert!(text.contains("TUI only for now"), "{text}");
+}
+
 #[test]
 fn help_and_version_succeed() {
     let sb = Sandbox::new("help");

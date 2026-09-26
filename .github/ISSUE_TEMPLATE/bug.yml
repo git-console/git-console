@@ -9,6 +9,17 @@ body:
       description: Output of `ngt --version`
     validations:
       required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: ngt doctor
+      description: >-
+        Output of `ngt doctor`. It names where the token comes from, never the
+        token, but it holds your login and local paths: read it before you
+        paste it.
+      render: text
+    validations:
+      required: false
   - type: input
     id: terminal
     attributes:

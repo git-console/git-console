@@ -1,7 +1,7 @@
 # 0008. Own GitHub client on reqwest, with ring
 
 Date: 2026-09-24
-Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint.
+Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once.
 
 ## Context
 The sync design depends on raw response headers: ETags, rate-limit headers,

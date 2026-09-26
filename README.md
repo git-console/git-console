@@ -5,7 +5,24 @@ pull requests, commits, review threads and CI across code hosts. A local cache
 means navigation never waits on the network. A headless CLI and an MCP server
 share the same core, so coding agents can use it too.
 
-**Status:** private, pre-alpha skeleton. Nothing works yet.
+**Status:** private pre-alpha. It works for daily use on GitHub, but
+names, keys and output can still change before 1.0.
+
+What works (see `CHANGELOG.md`):
+- The review queue and your own sections, from a local cache: the first
+  frame shows cached data before any network call.
+- The PR view: checks, reviews, review threads, what changed since your
+  review, and the diff. Approve, request changes and comment, each
+  confirmed before it is sent.
+- `:activity` (`a`): what happened in your repos since you last looked.
+- `:landed` (`L`): what landed on the default branches, with each commit's
+  PR, the CI on it, the first release that holds it, and what changed
+  since a red workflow was last green.
+- A `:` command bar, `/` filter and `?` help.
+- For agents and scripts: `ngt activity` and `ngt landed` print JSON
+  records with a resume cursor; `skills/ngt/SKILL.md` says how to use
+  them.
+- `ngt doctor` checks the setup and prints what a bug report needs.
 
 ## Why
 Agentic coding multiplies pull requests. Human review capacity does not grow.
@@ -29,24 +46,28 @@ crates/proto  shared types and stable IDs
 crates/github GitHub provider and HTTP client
 crates/tui    ratatui + crossterm front-end
 crates/cli    JSON / NDJSON front-end, same grammar as the TUI `:` bar
-crates/mcp    small MCP tool set over core
+crates/mcp    small MCP tool set over core (empty until the MCP milestone)
 docs/         handoff brief, research reports, ADRs
 ```
 
-## Build
+## Use
 ```
-cargo build
-cargo run -p ngt -- --help
+cargo build --release
+./target/release/ngt            # the TUI, on a terminal
+./target/release/ngt doctor     # check the setup
+./target/release/ngt landed --ndjson --since 1d   # records for an agent
 ```
+Sign in with `gh auth login` first: ngt takes the token from the GitHub CLI
+(or `GH_TOKEN`) and never stores it. With several accounts, pick one with
+`--account login@host` or `NGT_ACCOUNT`.
+
 Files live in XDG directories (`~/.config/ngt`, `~/.cache/ngt`,
 `~/.local/state/ngt`); `NGT_CONFIG_DIR`, `NGT_CACHE_DIR` and `NGT_STATE_DIR`
-override them. Logs are in the state directory; `NGT_LOG=debug` raises the level.
+override them. Logs are in the state directory; `NGT_LOG=debug` raises the
+level. The config is described in `docs/specs/config.md`; the CLI, its JSON
+and its exit statuses in `docs/specs/cli.md` and `ngt --help`.
 
-Exit codes: 0 ok, 1 other error, 2 usage, 3 auth, 4 not found, 5 rate limited,
-6 refused write, 101 crash, 128 + signal number when stopped by a signal
-(129 SIGHUP, 130 SIGINT, 143 SIGTERM). Errors go to stderr, as JSON when
-stdout is not a terminal or with `--json`.
-Requires stable Rust 1.89 or newer.
+Requires Rust 1.98.1 (pinned in `rust-toolchain.toml`).
 
 ## Read next
 - `docs/handoff-brief.md` — decisions, non-negotiables, architecture, roadmap.

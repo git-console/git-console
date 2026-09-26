@@ -91,9 +91,11 @@ mod tests {
         assert_eq!(v["error"]["message"], "no command");
         assert!(v["error"]["remediation"].is_string());
 
-        let v: serde_json::Value =
-            serde_json::from_str(&render_error(&Error::NotImplemented("x"), OutputMode::Json))
-                .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&render_error(
+            &Error::Internal("x".into()),
+            OutputMode::Json,
+        ))
+        .unwrap();
         assert!(v["error"].get("remediation").is_none());
     }
 

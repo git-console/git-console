@@ -94,19 +94,19 @@ Every front-end goes through core; providers are the only code that talks to a h
 
 | Concern | Choice | Why |
 | --- | --- | --- |
-| Workspace | `core`, `proto`, `github`, `tui`, `cli`, `mcp` crates (`github` added by ADR 0008) | Shared types in `proto`; front-ends stay thin and testable |
+| Workspace | `core`, `proto`, `github`, `ngt` (the one binary, ADR 0011), `tui`, `cli`, `mcp` crates (`github` added by ADR 0008) | Shared types in `proto`; front-ends stay thin and testable |
 | Runtime | tokio multi-thread; main thread renders; `tokio::select!` over crossterm events, worker results and a render tick | Never block the render loop on I/O |
 | UI | ratatui 0.30+, crossterm backend, small internal component trait | Immediate mode with an Elm-style state store; mitigates the known composability pain |
-| Widgets | tui-tree-widget, ratatui-textarea (ratatui-org fork of tui-textarea, which is stuck on ratatui 0.29; multi-line, Ctrl-U is undo: for comment editing only), tui-input, tui-scrollview, tui-markdown, throbber-widgets-tui | Cover xray trees, comment editing, command bar, long lists, PR bodies |
+| Widgets | tui-input for one-line inputs (command bar, filter); `$EDITOR` for comment text (ADR 0018); lists, scrolling and text are our own components | Few dependencies; a widget crate is added only with an ADR when a view needs it |
 | Storage | rusqlite bundled, WAL, FTS5 external-content table via triggers (ADR 0010), unicode61 tokenizer, BM25 | Instant offline search; one dedicated DB thread (ADR 0011) |
-| Schema | hosts, repos, pull\_requests, commits, review\_threads, review\_comments, ci\_runs, ci\_jobs, notifications, sync\_state | Every row carries a host discriminator and a stable ID |
-| Sync | Background worker per (host, org) context; REST with `If-None-Match`; GraphQL only for initial hydrate and detail views; cursors and `updated_at` watermarks per section; token bucket per host; backoff on 403/429 honoring `Retry-After` | GitHub 304s with auth do not count against the primary limit; GraphQL has no ETags; GitLab.com allows about 2,000 req/min |
-| Diffs | syntect first, tree-sitter later for semantic diffs; highlight only visible hunks; cache spans by blob SHA | Large agent PRs must stay smooth |
+| Schema | One cache per account (ADR 0010); tables and rules in `docs/specs/cache-schema.md` | Stable IDs (ADR 0006); invariants live in the schema |
+| Sync | One session worker per account; GraphQL search for sections (ADR 0013) and PR detail (ADR 0017); REST with `If-None-Match` for activity and Actions runs; a shared schedule across processes (ADR 0015); backoff on 403/429 honoring the reset time | GitHub 304s with auth do not count against the primary limit; GraphQL has no ETags; GitLab.com allows about 2,000 req/min |
+| Diffs | Patches from REST (doc 18); highlighting planned in NEX-47: word-level changes, then syntect for visible hunks in a worker | Large agent PRs must stay smooth |
 | Terminal | Kitty keyboard protocol with fallback; mouse optional; test matrix tmux, Ghostty, WezTerm, Alacritty, kitty, Windows Terminal, VS Code terminal | tmux below 3.7 lacks synchronized output (corrected 2026-09-20, was 3.6); VS Code terminal is the slowest renderer |
 | Providers | GitHub in-tree; others as child processes speaking NDJSON-RPC over stdio | Out-of-tree hosts without touching core |
 | Testing | ratatui TestBackend + insta snapshots for views; golden JSON for CLI; schema drift check for MCP and JSON output; VHS tapes for demos | Same approach as Codex CLI |
-| Distribution | dist 0.33 (ADR 0009) producing static binaries, Homebrew tap, winget, shell installer; crates.io for cargo-binstall; Nix flake | One-line install on every platform |
-| Updates and crashes | Checksum-verified self-update; panic hook restores the terminal then writes a local log; uploads opt-in | Never leave a broken terminal |
+| Distribution | dist 0.33 (ADR 0009): static binaries, shell and PowerShell installers. Homebrew, winget and Nix come at open-sourcing (NEX-19) | One-line install on every platform |
+| Updates and crashes | No self-update (`install-updater = false`); the panic hook restores the terminal, then writes a local log; nothing is uploaded | Never leave a broken terminal |
 
 ## Command grammar
 
@@ -126,14 +126,16 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:pulse` | `tool pulse --json` | `pulse` | read |
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
 | `v` on a PR (ADR 0019) | `tool pr approve <id> --confirm` | `pr_approve` | write, confirmed |
-| `m` on a PR | `tool pr merge <id> --strategy squash --dry-run` then `--confirm` | `pr_merge` | write, confirmed |
 | `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> --confirm` | `pr_resolve` | write, confirmed |
-| `c` on a PR (P2, not P0: NEX-34) | `tool pr checkout <id> [--worktree]` | none | local |
+| `:activity` (`a`) | `tool activity --ndjson [--after <cursor>]` | later | read, built (NEX-49, NEX-62) |
+| `:landed` (`L`) | `tool landed --ndjson` | later | read, built (NEX-50, NEX-62) |
 | `:fleet <filter>` | `tool fleet merge --filter "author:bot ci:pass" --dry-run` | `fleet_preview` | bulk, dry-run first |
 | none | `tool agent-context <id> --format md` | `agent_context` | read, untrusted text tagged |
 | `w` on a PR | `tool watch pr <id>` (NDJSON events) | none | stream |
 
-Output rules for the CLI: human text on a TTY, JSON when piped; `--json`, `--fields`, `--raw` (compact), `--no-color`, `--no-truncate` always available; errors as JSON on stderr with `code` and `remediation`; exit codes 0 ok, 2 usage, 3 auth, 4 not found, 5 rate limited, 6 refused write. The MCP tool list stays small and lazy-loaded; a short skill file and `AGENTS.md` teach agents the entry point and progressive `--help` discovery.
+Merge (`m`) is dropped (NEX-30): the browser does it better. Checkout (`c`) waits for P2, with worktree-per-PR (NEX-34). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`.
+
+Output rules for the CLI: human text on a TTY, JSON when piped; `--json` everywhere, `--ndjson` and `--fields` on the record commands; `NO_COLOR` turns colour off; errors as JSON on stderr with `code` and `remediation`; exit statuses in `docs/specs/cli.md`. The MCP tool list stays small and lazy-loaded; a short skill file and `AGENTS.md` teach agents the entry point and progressive `--help` discovery.
 
 ## Roadmap
 
@@ -216,9 +218,9 @@ Three questions block the launch and should be answered before P0 ends; the rest
 | Licence: MIT OR Apache-2.0 with DCO, or something else? | Launch | Founder | Consider patent grant and contributor friction; a CLA would signal relicensing intent |
 | Name | Launch, crate and org names | Founder | Short, lowercase, typo-proof, non-host-specific; check crates.io, GitHub org, Homebrew formula and a .dev or .sh domain together |
 | Is multi-host a core wedge or a later delighter? | P1 priority | Team | All demand evidence is GitHub-first; validate with interviews or launch feedback before building GitLab |
-| Exact SQLite schema and ID scheme across hosts | M1 | Engineering | Stable IDs must survive host migrations and renames |
+| Exact SQLite schema and ID scheme across hosts | Done | Engineering | ADR 0006, ADR 0010, `docs/specs/cache-schema.md` |
 | GraphQL point budget for the initial hydrate of large orgs | P0 | Engineering | Load-test against an org with hundreds of repos |
-| Worktree-per-PR and agent hand-off UX | P2 | Product | Which agents first: Claude Code, Codex, OpenCode? |
+| Worktree-per-PR and agent hand-off UX | P2 | Product | Checkout left P0 (NEX-34); agents already get records and a skill (NEX-62) |
 | Fleet operation safety rails | P2 | Product | Preview format, per-repo result table, undo scope |
 | Should `pulse` be team-level (needs shared data) or personal only? | P1 | Product | Team-level needs shared data; keep it personal |
 

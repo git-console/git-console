@@ -17,7 +17,7 @@ pub enum Command {
     /// Check the setup and print what a bug report needs.
     #[command(long_about = DOCTOR_HELP)]
     Doctor(DoctorArgs),
-    /// Fetch fresh data from the host now.
+    /// Fetch fresh data from the host now (TUI only for now).
     Sync,
     /// What happened in my repos: pushes, force pushes and merges.
     Activity(ActivityArgs),
@@ -94,9 +94,9 @@ pub struct DoctorArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum PrCommand {
-    /// List pull requests.
+    /// List pull requests (TUI only for now).
     List(PrListArgs),
-    /// Show one pull request.
+    /// Show one pull request (TUI only for now).
     Show(PrShowArgs),
 }
 

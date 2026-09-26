@@ -5,6 +5,7 @@ expression: json_error(&out)
 {
   "error": {
     "code": "not_implemented",
-    "message": "`pr list (NEX-11)` is not implemented yet"
+    "message": "`pr list` is not implemented yet",
+    "remediation": "Run `ngt` on a terminal: the TUI has this command."
   }
 }
