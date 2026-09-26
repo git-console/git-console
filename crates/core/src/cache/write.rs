@@ -926,6 +926,17 @@ pub(super) fn record_repo_events(
     )
     .map_err(|e| Error::cache("store event sync", e))?;
     let oldest = now_ms - crate::events::RETENTION.as_millis() as i64;
+    // An agent's cursor below the highest sequence removed may miss
+    // events: it is gone (NEX-62).
+    tx.execute(
+        "INSERT INTO meta (key, value)
+           SELECT 'events_gone_seq', CAST(max(seq) AS TEXT) FROM events
+           WHERE occurred_at_ms < ?1 HAVING max(seq) IS NOT NULL
+         ON CONFLICT (key) DO UPDATE SET value =
+           CAST(max(CAST(meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)",
+        [oldest],
+    )
+    .map_err(|e| Error::cache("record removed events", e))?;
     tx.execute("DELETE FROM events WHERE occurred_at_ms < ?1", [oldest])
         .map_err(|e| Error::cache("remove old events", e))?;
     tx.commit().map_err(|e| Error::cache("commit events", e))?;

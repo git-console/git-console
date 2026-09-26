@@ -13,6 +13,8 @@ use crate::output::OutputMode;
 pub fn render(report: &Report, mode: OutputMode, home: Option<&Path>) -> String {
     match mode {
         OutputMode::Json => serde_json::to_string_pretty(report).expect("the report is plain data"),
+        // One record, on one line.
+        OutputMode::Ndjson => serde_json::to_string(report).expect("the report is plain data"),
         OutputMode::Human => human(report, home),
     }
 }

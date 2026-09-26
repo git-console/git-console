@@ -87,7 +87,15 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
         launch_mode(cli.command.is_some(), stdin_tty, stdout_tty),
         &cli.command,
     ) {
-        (Mode::Cli, Some(command)) => runtime(false)?.block_on(ngt_cli::run(command)).map(|()| 0),
+        (Mode::Cli, Some(_)) => {
+            let repos = loaded.config.changes.repos.clone();
+            let text = runtime(false)?.block_on(ngt_cli::run(cli, out, |sync| {
+                session::source(dirs.clone(), account.clone(), repos, sync)
+            }))?;
+            // A closed pipe (`ngt landed --ndjson | head -1`) is not an error.
+            let _ = writeln!(std::io::stdout().lock(), "{text}");
+            Ok(0)
+        }
         (Mode::Tui, _) => {
             let rt = runtime(true)?;
             let exit = rt.block_on(ngt_tui::run(

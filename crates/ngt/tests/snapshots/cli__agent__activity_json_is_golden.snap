@@ -1,0 +1,44 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 2,
+    "more": false,
+    "next": "[cursor]",
+    "type": "end"
+  },
+  "items": [
+    {
+      "actor": "lena",
+      "id": "activity:1",
+      "kind": "push",
+      "repo": "org/app",
+      "type": "event"
+    },
+    {
+      "actor": "lena",
+      "id": "activity:2",
+      "kind": "push",
+      "repo": "org/app",
+      "type": "event"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "activity",
+    "complete_since_ms": "[time]",
+    "failing_repos": 0,
+    "read_at_ms": "[time]",
+    "repos": 1,
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "ref",
+      "actor"
+    ]
+  }
+}

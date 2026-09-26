@@ -698,7 +698,36 @@ pub(super) fn event_feed(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|e| Error::cache("read event cursor", e))?;
-    // The state of the repos synced now, narrowed to the filtered repo.
+    let state = event_sync_state(&tx, &world_json, f.repo.as_deref())?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Feed {
+        rows: out,
+        total,
+        hidden: hidden_n,
+        repos: state.repos,
+        failing: state.failing,
+        synced_at_ms: state.synced_at_ms,
+        complete_since_ms: state.complete_since_ms,
+        since_ms: w.since_ms,
+        last_looked: None,
+        new_count,
+        cursor,
+        cache_id,
+        look_lost: false,
+        problem: None,
+    })
+}
+
+/// How far the event history of my world can be trusted.
+struct SyncState {
+    repos: u64,
+    failing: u64,
+    synced_at_ms: Option<i64>,
+    complete_since_ms: Option<i64>,
+}
+
+/// The state of the repos synced now (`world_json`), narrowed to `repo`.
+fn event_sync_state(conn: &Connection, world_json: &str, repo: Option<&str>) -> Result<SyncState> {
     let (repos, failing, never, synced, complete_never, complete): (
         i64,
         i64,
@@ -706,7 +735,7 @@ pub(super) fn event_feed(
         Option<i64>,
         i64,
         Option<i64>,
-    ) = tx
+    ) = conn
         .query_row(
             "SELECT count(*),
                     count(*) FILTER (WHERE s.last_error IS NOT NULL),
@@ -717,7 +746,7 @@ pub(super) fn event_feed(
              FROM event_sync s JOIN repos r ON r.repo_db_id = s.repo_db_id
              WHERE s.repo_db_id IN (SELECT value FROM json_each(?1))
                AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)",
-            params![world_json, f.repo],
+            params![world_json, repo],
             |r| {
                 Ok((
                     r.get(0)?,
@@ -730,22 +759,120 @@ pub(super) fn event_feed(
             },
         )
         .map_err(|e| Error::cache("read event sync state", e))?;
-    tx.commit().map_err(|e| Error::cache("end read", e))?;
-    Ok(Feed {
-        rows: out,
-        total,
-        hidden: hidden_n,
+    Ok(SyncState {
         repos: repos.max(0) as u64,
         failing: failing.max(0) as u64,
         synced_at_ms: if never == 0 { synced } else { None },
         complete_since_ms: if complete_never == 0 { complete } else { None },
-        since_ms: w.since_ms,
-        last_looked: None,
-        new_count,
-        cursor,
+    })
+}
+
+/// One page of events for an agent (NEX-62), in insertion order after
+/// `after`: a row stored late still comes after the cursor, and a page
+/// never skips a row. `since_ms` filters by host time, as asked.
+pub(super) fn event_page(
+    conn: &Connection,
+    f: &crate::events::Filter,
+    since_ms: Option<i64>,
+    after: Option<i64>,
+    world: &[u64],
+    limit: usize,
+) -> Result<crate::events::EventPage> {
+    use crate::events::{EventPage, EventRecord, FeedRow, HIDDEN_KINDS};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let json = |v: &dyn erased::Json| v.json().map_err(|e| Error::Internal(e.to_string()));
+    let world_ids: Vec<i64> = world
+        .iter()
+        .map(|id| to_i64(*id, "repo ID"))
+        .collect::<Result<_>>()?;
+    let world_json = json(&world_ids)?;
+    let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut stmt = tx
+        .prepare(
+            "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
+                    e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
+                    e.seq
+             FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
+             WHERE (?1 IS NULL OR e.occurred_at_ms >= ?1)
+               AND (?2 IS NULL OR e.seq > ?2)
+               AND (?3 IS NULL OR r.full_name = ?3 COLLATE NOCASE)
+               AND (?4 IS NULL OR e.actor_login = ?4 COLLATE NOCASE)
+               AND (CASE WHEN json_array_length(?5) = 0
+                      THEN e.kind NOT IN (SELECT value FROM json_each(?6))
+                      ELSE e.kind IN (SELECT value FROM json_each(?5)) END)
+             ORDER BY e.seq ASC
+             LIMIT ?7 + 1",
+        )
+        .map_err(|e| Error::cache("prepare event page", e))?;
+    let mut rows = stmt
+        .query_map(
+            params![
+                since_ms,
+                after,
+                f.repo,
+                f.actor,
+                json(&f.kinds)?,
+                json(&HIDDEN_KINDS)?,
+                limit_i
+            ],
+            |r| {
+                Ok(FeedRow {
+                    event: EventRecord {
+                        key: r.get(0)?,
+                        repo_db_id: r.get::<_, i64>(1)? as u64,
+                        kind: r.get(2)?,
+                        git_ref: r.get(3)?,
+                        before_oid: r.get(4)?,
+                        after_oid: r.get(5)?,
+                        actor_login: r.get(6)?,
+                        actor_db_id: r.get::<_, Option<i64>>(7)?.map(|a| a as u64),
+                        occurred_at: r.get(8)?,
+                        occurred_at_ms: r.get(9)?,
+                    },
+                    repo: r.get(10)?,
+                    seq: r.get(11)?,
+                    new: false,
+                })
+            },
+        )
+        .map_err(|e| Error::cache("read event page", e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| Error::cache("read event page row", e))?;
+    drop(stmt);
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let meta = |key: &str| -> Result<Option<String>> {
+        tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .optional()
+            .map_err(|e| Error::cache("read meta", e))
+    };
+    let newest: i64 = meta("event_seq")?
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| Error::Internal("the cache has no event sequence".into()))?;
+    let gone: i64 = meta("events_gone_seq")?
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let cache_id =
+        meta("cache_id")?.ok_or_else(|| Error::Internal("the cache has no ID".into()))?;
+    let state = event_sync_state(&tx, &world_json, f.repo.as_deref())?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(EventPage {
+        // A full page goes on after its last row; a page with every match
+        // goes on after everything stored now.
+        next: match (more, rows.last()) {
+            (true, Some(last)) => last.seq,
+            _ => newest.max(after.unwrap_or(0)),
+        },
+        rows,
+        more,
         cache_id,
-        look_lost: false,
-        problem: None,
+        gone,
+        repos: state.repos,
+        failing: state.failing,
+        synced_at_ms: state.synced_at_ms,
+        complete_since_ms: state.complete_since_ms,
     })
 }
 

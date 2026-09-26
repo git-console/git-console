@@ -200,6 +200,20 @@ impl Cache {
         .await
     }
 
+    /// One page of events for an agent, in insertion order after `after`
+    /// (NEX-62).
+    pub async fn event_page(
+        &self,
+        filter: crate::events::Filter,
+        since_ms: Option<i64>,
+        after: Option<i64>,
+        world: Vec<u64>,
+        limit: usize,
+    ) -> Result<crate::events::EventPage> {
+        self.call(move |conn| read::event_page(conn, &filter, since_ms, after, &world, limit))
+            .await
+    }
+
     /// Where one repo's stored events stand.
     pub async fn event_state(&self, repo_db_id: u64) -> Result<crate::events::EventState> {
         self.call(move |conn| read::event_state(conn, repo_db_id))

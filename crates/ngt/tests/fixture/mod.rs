@@ -95,3 +95,73 @@ pub fn write(cache_dir: &Path, state_dir: &Path, n: u64) {
         .unwrap();
     accounts::remember(state_dir, &owner).unwrap();
 }
+
+/// An event store for the agent commands (NEX-62): one repo, `org/app`,
+/// in the account marked as the last one. Only `cli.rs` uses it; the
+/// other test binary compiles it too.
+#[allow(dead_code)]
+pub struct Events {
+    pub cache: Cache,
+    rt: tokio::runtime::Runtime,
+}
+
+#[allow(dead_code)]
+impl Events {
+    pub fn new(cache_dir: &Path, state_dir: &Path) -> Self {
+        let owner = owner();
+        let cache = Cache::open(cache_dir, &owner).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(cache.record_repo(repo(), ngt_core::time::now_ms()))
+            .unwrap();
+        rt.block_on(cache.mark_world(vec![7], ngt_core::time::now_ms()))
+            .unwrap();
+        accounts::remember(state_dir, &owner).unwrap();
+        Self { cache, rt }
+    }
+
+    /// Store pushes to main by activity ID and host time (ms before now),
+    /// as one sync at `now_ms` would. The retention runs too.
+    pub fn store(&self, events: &[(u64, i64)], now_ms: i64) {
+        let records = events
+            .iter()
+            .map(|(id, ago)| ngt_core::events::EventRecord {
+                key: format!("activity:{id}"),
+                repo_db_id: 7,
+                kind: "push".into(),
+                git_ref: "refs/heads/main".into(),
+                before_oid: Some(format!("{:040x}", id * 2)),
+                after_oid: Some(format!("{:040x}", id * 2 + 1)),
+                actor_login: Some("lena".into()),
+                actor_db_id: Some(3),
+                occurred_at: format!("host time {id}"),
+                occurred_at_ms: ngt_core::time::now_ms() - ago,
+            })
+            .collect();
+        self.rt
+            .block_on(self.cache.record_repo_events(
+                ngt_core::events::RepoEvents {
+                    repo_db_id: 7,
+                    events: records,
+                    etag: None,
+                    complete_since_ms: Some(0),
+                    not_modified: false,
+                },
+                now_ms,
+                now_ms,
+            ))
+            .unwrap();
+    }
+}
+
+#[allow(dead_code)]
+fn repo() -> RepoRecord {
+    RepoRecord {
+        db_id: 7,
+        node_id: "R_7".into(),
+        full_name: "org/app".into(),
+        is_private: false,
+    }
+}

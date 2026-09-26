@@ -9,6 +9,8 @@ use ngt_core::Error;
 pub enum OutputMode {
     Human,
     Json,
+    /// One JSON record per line (NEX-62).
+    Ndjson,
 }
 
 impl OutputMode {
@@ -16,7 +18,9 @@ impl OutputMode {
     /// `--json` anywhere, or stdout not a terminal, means JSON.
     pub fn detect(args: &[OsString], stdout_is_terminal: bool) -> Self {
         let json_flag = args.iter().skip(1).any(|a| a == "--json");
-        if json_flag || !stdout_is_terminal {
+        if args.iter().skip(1).any(|a| a == "--ndjson") {
+            Self::Ndjson
+        } else if json_flag || !stdout_is_terminal {
             Self::Json
         } else {
             Self::Human
@@ -28,7 +32,7 @@ impl OutputMode {
 /// `{"error":{"code":"auth","message":"…","remediation":"…"}}`.
 pub fn render_error(err: &Error, mode: OutputMode) -> String {
     match mode {
-        OutputMode::Json => {
+        OutputMode::Json | OutputMode::Ndjson => {
             let mut body = serde_json::Map::new();
             body.insert("code".into(), err.code().as_str().into());
             body.insert("message".into(), err.to_string().into());

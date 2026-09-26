@@ -297,3 +297,196 @@ fn doctor_runs_with_a_broken_config_and_names_it() {
         "config"
     );
 }
+
+mod agent {
+    //! `ngt activity|landed --json|--ndjson` (NEX-62), run as an agent runs
+    //! them: no terminal, no token, the cache only.
+
+    use super::*;
+
+    const HOUR: i64 = 3_600_000;
+
+    fn events(sb: &Sandbox) -> fixture::Events {
+        fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"))
+    }
+
+    fn records(out: &Output) -> Vec<serde_json::Value> {
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout.clone())
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("not JSON ({e}): {l}")))
+            .collect()
+    }
+
+    fn ids(records: &[serde_json::Value]) -> Vec<String> {
+        records
+            .iter()
+            .filter(|r| r["type"] == "event")
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn next(records: &[serde_json::Value]) -> String {
+        let end = records.last().unwrap();
+        assert_eq!(end["type"], "end", "the stream ends with `end`");
+        end["next"].as_str().unwrap().to_owned()
+    }
+
+    /// Done when (NEX-62): pages follow insertion order, and resuming from
+    /// a cursor misses nothing, even an event GitHub listed late with an
+    /// old host time (outside the default 7-day window).
+    #[test]
+    fn resuming_from_a_cursor_misses_no_late_event() {
+        let sb = Sandbox::new("agent-resume");
+        let store = events(&sb);
+        let now = ngt_core::time::now_ms();
+        store.store(&[(1, 2 * HOUR), (2, HOUR)], now);
+
+        let page = records(&sb.run(&["activity", "--ndjson", "--limit", "1"], &[]));
+        assert_eq!(page[0]["type"], "meta");
+        assert_eq!(
+            page[0]["untrusted_fields"],
+            serde_json::json!(["repo", "ref", "actor"])
+        );
+        assert_eq!(ids(&page), ["activity:1"]);
+        assert_eq!(page.last().unwrap()["more"], true);
+
+        let page = records(&sb.run(&["activity", "--ndjson", "--after", &next(&page)], &[]));
+        assert_eq!(ids(&page), ["activity:2"]);
+        assert_eq!(page.last().unwrap()["more"], false);
+        let cursor = next(&page);
+
+        // Listed late: host time 8 days ago, stored now.
+        store.store(&[(3, 8 * 24 * HOUR)], now);
+        let page = records(&sb.run(&["activity", "--ndjson", "--after", &cursor], &[]));
+        assert_eq!(ids(&page), ["activity:3"], "the late event is not lost");
+        // Without a cursor, the default window by host time leaves it out.
+        let window = records(&sb.run(&["activity", "--ndjson"], &[]));
+        assert_eq!(ids(&window), ["activity:1", "activity:2"]);
+        // Nothing new: the same cursor comes back.
+        let again = records(&sb.run(&["activity", "--ndjson", "--after", &next(&page)], &[]));
+        assert!(ids(&again).is_empty());
+        assert_eq!(next(&again), next(&page));
+    }
+
+    /// A cursor from another cache, or one the retention passed, is gone
+    /// (exit 7); one ngt never gave is a usage error (exit 2).
+    #[test]
+    fn a_stale_cursor_is_gone_and_a_bad_one_is_refused() {
+        let sb = Sandbox::new("agent-gone");
+        let store = events(&sb);
+        let now = ngt_core::time::now_ms();
+        store.store(&[(1, HOUR)], now);
+        let cursor = next(&records(&sb.run(&["activity", "--ndjson"], &[])));
+
+        let bad = sb.run(&["activity", "--ndjson", "--after", "v1.nope.1"], &[]);
+        assert_eq!(bad.status.code(), Some(2));
+        assert_eq!(json_error(&bad)["error"]["code"], "usage");
+
+        let other = format!("v1.{}.1", "f".repeat(32));
+        let out = sb.run(&["activity", "--ndjson", "--after", &other], &[]);
+        assert_eq!(out.status.code(), Some(7));
+        let err = json_error(&out);
+        assert_eq!(err["error"]["code"], "cursor_gone");
+        assert!(
+            err["error"]["remediation"]
+                .as_str()
+                .unwrap()
+                .contains("--after")
+        );
+
+        // Events 2 and 3 are stored; a sync 100 days later removes all
+        // three by the retention: the cursor after event 1 is gone.
+        store.store(&[(2, HOUR), (3, HOUR)], now);
+        let late = now + 100 * 24 * HOUR;
+        store.store(&[], late);
+        let out = sb.run(&["activity", "--ndjson", "--after", &cursor], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(7),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// The JSON shape is a contract: golden, with times and IDs masked.
+    #[test]
+    fn activity_json_is_golden() {
+        let sb = Sandbox::new("agent-golden");
+        let store = events(&sb);
+        store.store(&[(1, 2 * HOUR), (2, HOUR)], ngt_core::time::now_ms());
+        let out = sb.run(
+            &["activity", "--json", "--fields", "id,repo,kind,actor"],
+            &[],
+        );
+        assert_eq!(out.status.code(), Some(0));
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for key in ["read_at_ms", "synced_at_ms", "complete_since_ms"] {
+            v["meta"][key] = "[time]".into();
+        }
+        v["end"]["next"] = "[cursor]".into();
+        insta::assert_json_snapshot!(v);
+        // Every field of an event row.
+        let rows = records(&sb.run(&["activity", "--ndjson", "--limit", "1"], &[]));
+        let mut row = rows[1].clone();
+        row["at_ms"] = "[time]".into();
+        insta::assert_json_snapshot!("activity_event_row", row);
+    }
+
+    /// `landed` is a snapshot: its shape without data, and no cursor.
+    #[test]
+    fn landed_is_a_snapshot() {
+        let sb = Sandbox::new("agent-landed");
+        let _store = events(&sb);
+        let out = records(&sb.run(&["landed", "--ndjson"], &[]));
+        assert_eq!(out.len(), 2, "meta and end");
+        assert_eq!(out[0]["command"], "landed");
+        assert_eq!(
+            out[1],
+            serde_json::json!({ "type": "end", "count": 0, "total": 0, "more": false, "next": null })
+        );
+        let refused = sb.run(&["landed", "--ndjson", "--after", "x"], &[]);
+        assert_eq!(refused.status.code(), Some(2));
+    }
+
+    /// Wrong uses say what to do: an unknown field, feed flags on another
+    /// command, no cache yet, and `--sync` without a token.
+    #[test]
+    fn wrong_uses_say_what_to_do() {
+        let sb = Sandbox::new("agent-wrong");
+        let out = sb.run(&["activity", "--ndjson"], &[]);
+        assert_eq!(out.status.code(), Some(4), "no cache yet");
+        assert!(
+            json_error(&out)["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("--sync")
+        );
+        let out = sb.run(&["activity", "--ndjson", "--sync"], &[]);
+        assert_eq!(
+            json_error(&out)["error"]["code"],
+            "auth",
+            "it tried to connect"
+        );
+
+        let _store = events(&sb);
+        let out = sb.run(&["activity", "--fields", "title"], &[]);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(
+            json_error(&out)["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("fields: id")
+        );
+        let out = sb.run(&["pr", "list", "--ndjson"], &[]);
+        assert_eq!(out.status.code(), Some(2));
+        let out = sb.run(&["activity", "--since", "last", "--ndjson"], &[]);
+        assert_eq!(out.status.code(), Some(2));
+    }
+}

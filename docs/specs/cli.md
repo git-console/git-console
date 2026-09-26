@@ -7,7 +7,7 @@ additive-only after 1.0.
 ## Output
 
 - Human text on a terminal. JSON when `--json` is given or stdout is not a
-  terminal.
+  terminal. `--ndjson` (`activity`, `landed`): one JSON record per line.
 - Results go to stdout, errors to stderr. A closed stdout pipe
   (`ngt doctor | head -3`) is not an error.
 - An error is one JSON object on stderr:
@@ -27,6 +27,7 @@ additive-only after 1.0.
 | 4 | `not_found` | |
 | 5 | `rate_limited` | |
 | 6 | `refused_write` | A write without `--confirm` |
+| 7 | `cursor_gone` | An `--after` cursor from another cache, or older than the retention: list again without it |
 | 101 | | Crash; the message names the log |
 | 128 + n | | Stopped by signal n (TUI) |
 | 130 | `interrupted` | |
@@ -43,8 +44,35 @@ show the same text.
 | `pr show <PR>` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | not implemented yet |
 | `sync` | Syncs the section on screen now, like `r` | not implemented yet |
 | `doctor [--online]` | Says to run it in a shell | see below |
-| `activity [--repo R] [--actor LOGIN] [--type T]… [--since WHEN]` | Opens the feed of my world's events (also `a`). `T`: push, force-push, merge, branch (branch events show only when asked). `WHEN`: `30m`, `12h`, `7d` (default) or `last` (since I last looked), at most 90 days | not implemented yet |
-| `landed [--repo R] [--since WHEN]` | Opens what landed on my world's default branches (also `L`): each commit with its PR (`#n`, `direct`, or unknown), its CI (pass, fail, running, cancelled, no runs, unknown) and the first release that holds it (a tag, `unreleased`, `no releases`, or unknown). Enter opens the commit's PR. On a red commit, a footer says per red workflow what changed since it was last green. `WHEN`: `30m`, `12h`, `1d` (default) up to `30d` | not implemented yet |
+| `activity [--repo R] [--actor LOGIN] [--type T]… [--since WHEN]` | Opens the feed of my world's events (also `a`). `T`: push, force-push, merge, branch (branch events show only when asked). `WHEN`: `30m`, `12h`, `7d` (default) or `last` (since I last looked), at most 90 days | Records in insertion order; see "Agents" below. `last` is refused: pass `--after` |
+| `landed [--repo R] [--since WHEN]` | Opens what landed on my world's default branches (also `L`): each commit with its PR (`#n`, `direct`, or unknown), its CI (pass, fail, running, cancelled, no runs, unknown) and the first release that holds it (a tag, `unreleased`, `no releases`, or unknown). Enter opens the commit's PR. On a red commit, a footer says per red workflow what changed since it was last green. `WHEN`: `30m`, `12h`, `1d` (default) up to `30d` | A snapshot of the window as records; see "Agents" below |
+
+## Agents (NEX-62)
+
+`ngt activity` and `ngt landed` print a `meta` record, the rows, and an
+`end` record; a stream without `end` was cut. The record fields are the
+contract in `skills/ngt/references/records.md` (schema 1, additive-only),
+and `skills/ngt/SKILL.md` teaches agents to use them.
+
+- **Cache only** by default, with no network call; `meta.synced_at_ms` says
+  how old the data is. `--sync` reads the host first; a sync that stops
+  (rate limit, refused token) is the command's error. Without a cache for
+  the account yet: `not_found` (exit 4).
+- **Cursor** (`activity` only): `end.next` is an opaque `v1.<cache_id>.<seq>`
+  on the store's insertion order (NEX-66). `--after CURSOR` returns the
+  rows stored after it, oldest first, so an event the host listed late is
+  never skipped; with a cursor, no default time window applies. `--limit N`
+  (1–2000, default 500) cuts a page; `end.more` says to call again. A
+  malformed cursor is `usage` (2); a cursor from another cache (rebuilt) or
+  one older than what the retention removed is `cursor_gone` (7).
+- **`landed`** is a snapshot of its window: no cursor, and `--after` and
+  `--limit` are refused. It prints at most 500 rows; `end.more` says to
+  narrow it with `--repo` or `--since`. `branch` records say, per repo, the CI of the
+  newest landed commit ("is main green").
+- `--fields a,b` keeps only those row fields (`type` stays); an unknown
+  name is `usage`.
+- **Untrusted text:** host text is cleaned of control, bidi and invisible
+  characters, and `meta.untrusted_fields` names the fields that hold it.
 
 `<PR>` is `owner/repo#123` (the account's host), a PR URL
 (`https://github.com/owner/repo/pull/123`, any tail such as `/files`), or a

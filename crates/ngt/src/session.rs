@@ -58,6 +58,66 @@ pub fn start(
     }
 }
 
+/// The account's cache for `ngt activity|landed` (NEX-62). By default the
+/// last session's account, with no network call: fast and inert, and the
+/// output says how old the data is. With `sync`: the token's account, and
+/// a sync of my world first. A sync that stops (rate limit, refused token)
+/// is the command's error; a repo that fails is counted in `meta`.
+pub async fn source(
+    dirs: Dirs,
+    selector: Option<Selector>,
+    repos: Vec<String>,
+    sync: bool,
+) -> Result<ngt_cli::feeds::Source> {
+    let last = {
+        let state = dirs.state.clone();
+        tokio::task::spawn_blocking(move || accounts::last(&state))
+            .await
+            .map_err(|e| Error::Internal(format!("account lookup stopped: {e}")))?
+    };
+    let (cache, account) = if sync {
+        let host = last.map(|o| o.account.host);
+        let c = connect(dirs, selector, host).await?;
+        let w = ngt_core::events::sync_world(&c.provider, &c.cache, &repos, ngt_core::time::now_ms)
+            .await?;
+        tracing::info!(
+            repos = w.repos,
+            new = w.new_events,
+            landed = w.landed,
+            failed = w.failed.len(),
+            "events synced for a command"
+        );
+        (c.cache, c.label)
+    } else {
+        let Some(owner) = last.filter(|o| {
+            selector.as_ref().is_none_or(|s| {
+                s.login.eq_ignore_ascii_case(&o.login) && s.host == o.account.host.domain()
+            })
+        }) else {
+            return Err(Error::NotFound {
+                what: "a local cache for this account; run the command with --sync once, \
+                       or open the TUI"
+                    .into(),
+            });
+        };
+        let label = label(&owner);
+        let root = dirs.cache.clone();
+        let cache = tokio::task::spawn_blocking(move || Cache::open(&root, &owner))
+            .await
+            .map_err(|e| Error::Internal(format!("cache open stopped: {e}")))??;
+        (cache, label)
+    };
+    let now = ngt_core::time::now_ms();
+    let stay = i64::try_from(ngt_core::events::STAY.as_millis()).unwrap_or(i64::MAX);
+    let world = cache.world_repos(now - stay).await?;
+    Ok(ngt_cli::feeds::Source {
+        cache,
+        account,
+        world,
+        now_ms: now,
+    })
+}
+
 /// The last session's account and cache, so the first frame shows data
 /// before any network call. Only if it matches `--account`, when given.
 fn preload(dirs: &Dirs, last: &Owner, selector: Option<&Selector>) -> Option<(Cache, String)> {

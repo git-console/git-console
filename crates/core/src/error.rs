@@ -23,6 +23,8 @@ pub enum ErrorCode {
     Host,
     NotImplemented,
     Internal,
+    /// An agent's cursor points into history ngt no longer holds (NEX-62).
+    CursorGone,
 }
 
 impl serde::Serialize for ErrorCode {
@@ -48,6 +50,7 @@ impl ErrorCode {
             Self::Host => "host",
             Self::NotImplemented => "not_implemented",
             Self::Internal => "internal",
+            Self::CursorGone => "cursor_gone",
         }
     }
 
@@ -59,6 +62,7 @@ impl ErrorCode {
             Self::NotFound => 4,
             Self::RateLimited => 5,
             Self::RefusedWrite => 6,
+            Self::CursorGone => 7,
             Self::Interrupted => 130,
             Self::Config
             | Self::Io
@@ -122,6 +126,10 @@ pub enum Error {
 
     #[error("{0}")]
     Internal(String),
+    /// Events after an agent's cursor were removed (retention), or the
+    /// cursor is from another cache (a rebuilt one). List again.
+    #[error("{0}")]
+    CursorGone(String),
 }
 
 impl Error {
@@ -175,6 +183,7 @@ impl Error {
             Self::NotFound { .. } => ErrorCode::NotFound,
             Self::NotImplemented(_) => ErrorCode::NotImplemented,
             Self::Internal(_) => ErrorCode::Internal,
+            Self::CursorGone(_) => ErrorCode::CursorGone,
         }
     }
 
@@ -190,6 +199,9 @@ impl Error {
                 "The local cache can be rebuilt: close ngt and delete the cache directory.".into(),
             ),
             Self::Auth { remediation, .. } => Some(remediation.clone()),
+            Self::CursorGone(_) => {
+                Some("List again without --after, then go on from the new `next` cursor.".into())
+            }
             Self::RateLimited { .. } => Some("Wait and try again; ngt retries on its own.".into()),
             Self::Network { .. } => {
                 Some("Check your connection, or https://www.githubstatus.com.".into())
@@ -238,6 +250,7 @@ mod tests {
             (ErrorCode::Host, "host", 1),
             (ErrorCode::NotImplemented, "not_implemented", 1),
             (ErrorCode::Internal, "internal", 1),
+            (ErrorCode::CursorGone, "cursor_gone", 7),
         ];
         for (code, name, status) in table {
             assert_eq!(code.as_str(), name);

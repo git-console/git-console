@@ -68,6 +68,15 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- For agents and scripts: `ngt activity` and `ngt landed` print records
+  (`--json`, or `--ndjson`, one per line): `meta`, the rows, and `end`.
+  They read the cache only, fast and with no network call; `--sync` reads
+  GitHub first. `activity` pages follow the store's insertion order, and
+  `--after <cursor>` resumes without losing an event GitHub listed late.
+  `landed` adds a `branch` record per repo ("is main green"). A stale
+  cursor exits with the new status 7 (`cursor_gone`). An agent skill
+  (`skills/ngt/SKILL.md`) says how to use them; host text is named as
+  untrusted.
 - `?` help has a Symbols section: what each glyph means, and that `-`
   (none) is not `?` (unknown).
 - `:landed` (or `L`): what landed on your repos' default branches, newest

@@ -595,6 +595,27 @@ pub struct Feed {
     pub problem: Option<String>,
 }
 
+/// One page of events for an agent (NEX-62), in insertion order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EventPage {
+    pub rows: Vec<FeedRow>,
+    /// More rows match after the last one.
+    pub more: bool,
+    /// The sequence the next page starts after.
+    pub next: i64,
+    pub cache_id: String,
+    /// The highest sequence the retention removed: a cursor below it may
+    /// miss events.
+    pub gone: i64,
+    /// Repos with an event sync, and those whose last try failed.
+    pub repos: u64,
+    pub failing: u64,
+    /// The stalest repo's last successful sync; `None` if any never synced.
+    pub synced_at_ms: Option<i64>,
+    /// Every repo's history is complete from here on.
+    pub complete_since_ms: Option<i64>,
+}
+
 /// Rows a feed holds at most.
 pub const FEED_LIMIT: usize = 2_000;
 

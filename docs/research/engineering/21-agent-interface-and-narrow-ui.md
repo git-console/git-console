@@ -29,7 +29,14 @@ section 3; the NEX-62 decisions are still open (section 2).
   content". The GitHub MCP server strips invisible and bidi characters. No
   standard marker exists; ngt must define and document its own. **H**
 
-## 2. Proposal for NEX-62 (founder decisions open)
+## 2. Proposal for NEX-62 (decided 2026-09-26; built, see `docs/specs/cli.md`)
+
+Founder decisions: cache only with `--sync`; the agent holds the cursor;
+`landed` is a snapshot; `--ndjson` and `--json`; `cursor_gone` exits 7;
+`meta.untrusted_fields` names host text; the skill is `skills/ngt/SKILL.md`.
+Built with one change: a cursor from another (rebuilt) cache is
+`cursor_gone`, not `cursor_invalid`, because the fix is the same (list
+again) and it is not the agent's mistake.
 
 - Records, one per line, each with `type`: `meta` (schema version,
   account, freshness, failing repos, `untrusted_fields`), `event`, `landed`,

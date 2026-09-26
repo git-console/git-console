@@ -1,0 +1,17 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: row
+---
+{
+  "actor": "lena",
+  "after": "0000000000000000000000000000000000000003",
+  "at": "host time 1",
+  "at_ms": "[time]",
+  "before": "0000000000000000000000000000000000000002",
+  "id": "activity:1",
+  "kind": "push",
+  "ref": "refs/heads/main",
+  "repo": "org/app",
+  "seq": 1,
+  "type": "event"
+}
