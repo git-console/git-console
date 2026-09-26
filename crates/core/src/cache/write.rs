@@ -1230,6 +1230,70 @@ pub(super) fn record_landed(
         ],
     )
     .map_err(|e| Error::cache("store landed sync", e))?;
+    if let Some(c) = &l.chain {
+        record_chain(&tx, repo, c)?;
+    }
+    match &l.releases {
+        None => {}
+        Some(crate::landed::ReleasesRead::Failed(error)) => {
+            tx.execute(
+                "UPDATE landed_sync SET tags_attempt_ms = max(coalesce(tags_attempt_ms, ?2), ?2),
+                   tags_error = ?3
+                 WHERE repo_db_id = ?1",
+                params![repo, started_ms, error],
+            )
+            .map_err(|e| Error::cache("store releases failure", e))?;
+        }
+        Some(crate::landed::ReleasesRead::Read {
+            source,
+            tags,
+            complete_from_ms,
+        }) => {
+            // The list read replaces the stored one as a whole.
+            tx.execute("DELETE FROM release_tags WHERE repo_db_id = ?1", [repo])
+                .map_err(|e| Error::cache("remove old releases", e))?;
+            let mut insert = tx
+                .prepare_cached(
+                    "INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease,
+                       moving, base_seq)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )
+                .map_err(|e| Error::cache("prepare releases", e))?;
+            for t in tags {
+                insert
+                    .execute(params![
+                        repo,
+                        t.tag.name,
+                        t.tag.commit_oid,
+                        t.tag.at_ms,
+                        t.tag.prerelease,
+                        t.moving,
+                        t.base_seq
+                    ])
+                    .map_err(|e| Error::cache(format!("store release {}", t.tag.name), e))?;
+            }
+            drop(insert);
+            tx.execute(
+                "UPDATE landed_sync SET tags_source = ?2, tags_complete_from_ms = ?3,
+                   tags_attempt_ms = max(coalesce(tags_attempt_ms, ?4), ?4),
+                   tags_success_ms = ?4, tags_error = NULL
+                 WHERE repo_db_id = ?1",
+                params![repo, source.as_str(), complete_from_ms, started_ms],
+            )
+            .map_err(|e| Error::cache("store releases state", e))?;
+        }
+    }
+    // Chain rows below the oldest commit landed in reach: no answer needs
+    // them any more.
+    tx.execute(
+        "DELETE FROM main_chain WHERE repo_db_id = ?1 AND seq < (
+           SELECT min(mc.seq) FROM main_chain mc
+           JOIN landed_commits c ON c.repo_db_id = mc.repo_db_id AND c.oid = mc.oid
+           JOIN events e ON e.event_key = c.event_key
+           WHERE mc.repo_db_id = ?1 AND e.occurred_at_ms >= ?2)",
+        params![repo, now_ms - crate::landed::REACH.as_millis() as i64],
+    )
+    .map_err(|e| Error::cache("remove old chain rows", e))?;
     // Runs of commits past the reach: no view shows them any more. The
     // list completeness moves with them.
     let oldest = now_ms - crate::landed::REACH.as_millis() as i64 - 86_400_000;
@@ -1247,6 +1311,44 @@ pub(super) fn record_landed(
     .map_err(|e| Error::cache("move runs completeness", e))?;
     tx.commit().map_err(|e| Error::cache("commit landed", e))?;
     Ok(added)
+}
+
+/// Bring the stored first-parent chain up to a read (NEX-65). Tags placed
+/// on rows that go lose their place.
+fn record_chain(
+    tx: &rusqlite::Transaction<'_>,
+    repo: i64,
+    c: &crate::landed::ChainUpdate,
+) -> Result<()> {
+    if c.reset {
+        tx.execute("DELETE FROM main_chain WHERE repo_db_id = ?1", [repo])
+            .map_err(|e| Error::cache("reset the branch chain", e))?;
+        tx.execute(
+            "UPDATE release_tags SET base_seq = NULL WHERE repo_db_id = ?1",
+            [repo],
+        )
+        .map_err(|e| Error::cache("reset release places", e))?;
+    } else if let Some(cut) = c.cut_above {
+        tx.execute(
+            "DELETE FROM main_chain WHERE repo_db_id = ?1 AND seq > ?2",
+            params![repo, cut],
+        )
+        .map_err(|e| Error::cache("cut the branch chain", e))?;
+        tx.execute(
+            "UPDATE release_tags SET base_seq = NULL WHERE repo_db_id = ?1 AND base_seq > ?2",
+            params![repo, cut],
+        )
+        .map_err(|e| Error::cache("reset release places", e))?;
+    }
+    let mut insert = tx
+        .prepare_cached("INSERT INTO main_chain (repo_db_id, oid, seq) VALUES (?1, ?2, ?3)")
+        .map_err(|e| Error::cache("prepare the branch chain", e))?;
+    for (oid, seq) in &c.rows {
+        insert
+            .execute(params![repo, oid, seq])
+            .map_err(|e| Error::cache(format!("store chain commit {oid}"), e))?;
+    }
+    Ok(())
 }
 
 /// A failed landed sync of one repo; what it stored stays.

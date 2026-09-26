@@ -305,6 +305,33 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     run has unknown CI, never "no runs". Runs older than 31 days go. One
     repo's sync is one transaction; a failure keeps everything.
 
+20. The first release that holds a landed commit (schema step 11,
+    NEX-65). A release is a published GitHub Release (pre-releases
+    marked, drafts ignored); a repo without one uses its tags. The list is
+    read after each sync that lands commits, and every 15 minutes while
+    commits landed in the last 30 days. Releases published before those
+    30 days are left out. `release_tags` holds the last list as a whole,
+    with the time each was published, from which time the list is
+    complete (`landed_sync.tags_complete_from_ms`), and where it came from
+    (`releases`, `tags`, or `none`: the repo has neither).
+    `main_chain` numbers the default branch's first-parent chain, older is
+    lower, from the tip down to the oldest commit landed in reach. Each
+    sync that reads history numbers the new commits above the commit
+    where the read meets the stored chain. A force push drops the rows
+    above that commit; a read that meets nothing starts the chain again.
+    Each tag's `base_seq` is the number of its merge base with the branch:
+    its own commit when that is on the chain, else a REST compare
+    `tip...tag`. 0: the base is older than the chain. A commit is in a tag
+    when its number is at or below the tag's `base_seq`. The first release
+    is the earliest published tag that holds it. A tag whose name has no
+    digit, or that was seen at another commit, is `moving` and never
+    counts. A backport (cherry-pick) is "not contained": this goes by
+    ancestry only. The row reads `unknown` when the commit is not on the
+    stored chain, when a tag published after it landed has no place, when
+    it landed before the list's complete time, or when it landed after the
+    last good read; `unreleased` only otherwise. A failed read keeps the
+    stored list and sets `tags_error`.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

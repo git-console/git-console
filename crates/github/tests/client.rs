@@ -1196,8 +1196,8 @@ mod activity {
 /// Actions runs. Shapes cut from real cli/cli answers (2026-09-26).
 mod landed {
     use super::*;
-    use ngt_core::landed::{MainCommit, PrLink, RunsPage};
-    use wiremock::matchers::query_param;
+    use ngt_core::landed::{MainCommit, PrLink, RunsPage, Tag, TagSource};
+    use wiremock::matchers::{body_string_contains, query_param};
 
     const TIP: &str = "9b031151a825bda919203c5202876a725d637368";
     const PARENT: &str = "babd691446b9c935574771ef31e85e88f1362e4a";
@@ -1409,5 +1409,161 @@ mod landed {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("run time"), "{err}");
+    }
+
+    /// Shapes cut from neovim/neovim (2026-09-26). Drafts and releases
+    /// whose tag is gone are skipped; the list stops at the first release
+    /// created before the time asked for, and is complete from there.
+    #[tokio::test]
+    async fn releases_skip_drafts_and_stop_at_the_time_asked_for() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("releases(first"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "__typename": "Repository",
+                "refs": { "totalCount": 63 },
+                "releases": {
+                    "pageInfo": { "hasNextPage": true, "endCursor": "Y3Vyc29y" },
+                    "nodes": [
+                        { "tagName": "nightly", "isDraft": false, "isPrerelease": true,
+                          "createdAt": "2026-09-26T01:36:03Z", "publishedAt": "2026-09-26T05:24:26Z",
+                          "tagCommit": { "oid": "521eddec7c243a8166609bf1734cb940e9510fc5" } },
+                        { "tagName": "v0.13.0", "isDraft": true, "isPrerelease": false,
+                          "createdAt": "2026-09-20T00:00:00Z", "publishedAt": null, "tagCommit": null },
+                        { "tagName": "v0.12.6", "isDraft": false, "isPrerelease": false,
+                          "createdAt": "2026-09-01T00:00:00Z", "publishedAt": "2026-09-01T00:00:00Z",
+                          "tagCommit": null },
+                        { "tagName": "v0.12.5", "isDraft": false, "isPrerelease": false,
+                          "createdAt": "2026-08-23T17:01:55Z", "publishedAt": "2026-08-23T18:27:13Z",
+                          "tagCommit": { "oid": "5885a30e1e1225349079e7a1c4a3848aa8e43e42" } }
+                    ] }
+            } } })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // 2026-08-26T00:00:00Z: v0.12.5 is older, so no second page.
+        let from = 1_787_702_400_000;
+        let got = gh.tags("R_1", from).await.unwrap();
+        assert_eq!(got.source, TagSource::Releases);
+        assert_eq!(got.complete_from_ms, from);
+        assert_eq!(
+            got.tags,
+            [
+                Tag {
+                    name: "nightly".into(),
+                    commit_oid: "521eddec7c243a8166609bf1734cb940e9510fc5".into(),
+                    at_ms: 1_790_400_266_000,
+                    prerelease: true,
+                },
+                Tag {
+                    name: "v0.12.5".into(),
+                    commit_oid: "5885a30e1e1225349079e7a1c4a3848aa8e43e42".into(),
+                    at_ms: 1_787_509_633_000,
+                    prerelease: false,
+                },
+            ]
+        );
+    }
+
+    /// A repo without a published release gives its tags: the commit of a
+    /// lightweight tag, the commit an annotated tag points to; a tag of a
+    /// tree has none. Pages stop at the first commit before the time.
+    #[tokio::test]
+    async fn a_repo_without_releases_gives_its_tags() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("releases(first"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "__typename": "Repository", "refs": { "totalCount": 947 },
+                "releases": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
+            } } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("TAG_COMMIT_DATE"))
+            .and(body_partial_json(json!({ "variables": { "after": null } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "__typename": "Repository",
+                "refs": { "pageInfo": { "hasNextPage": true, "endCursor": "MTAw" }, "nodes": [
+                    { "name": "v6.18-rc7", "target": { "__typename": "Tag", "target": {
+                        "__typename": "Commit", "oid": TIP, "committedDate": "2026-09-20T21:11:04Z" } } },
+                    { "name": "tree-tag", "target": { "__typename": "Tag", "target": { "__typename": "Tree" } } },
+                    { "name": "v6.18-rc6", "target": { "__typename": "Commit", "oid": PARENT,
+                        "committedDate": "2026-09-13T21:10:02Z" } },
+                    { "name": "v6.17", "target": { "__typename": "Commit", "oid": GRAND,
+                        "committedDate": "2026-08-01T00:00:00Z" } }
+                ] }
+            } } })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let from = 1_787_702_400_000;
+        let got = gh.tags("R_1", from).await.unwrap();
+        assert_eq!(got.source, TagSource::Tags);
+        assert_eq!(got.complete_from_ms, from);
+        let names: Vec<(&str, &str)> = got
+            .tags
+            .iter()
+            .map(|t| (t.name.as_str(), t.commit_oid.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [("v6.18-rc7", TIP), ("v6.18-rc6", PARENT), ("v6.17", GRAND)]
+        );
+        assert!(got.tags.iter().all(|t| !t.prerelease));
+    }
+
+    /// No release and no tag: "no releases", with no second query.
+    #[tokio::test]
+    async fn a_repo_with_nothing_to_release_says_so() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "__typename": "Repository", "refs": { "totalCount": 0 },
+                "releases": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
+            } } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let got = gh.tags("R_1", 0).await.unwrap();
+        assert_eq!((got.source, got.tags.len()), (TagSource::None, 0));
+    }
+
+    /// The compare goes tip first, so the answer lists only the changes
+    /// of the tag (none for a tag on the branch). Shape from cli/cli.
+    #[tokio::test]
+    async fn a_merge_base_comes_from_a_compare_from_the_tip() {
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/repositories/212613049/compare/{TIP}...{PARENT}"
+            )))
+            .and(query_param("per_page", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": "behind", "ahead_by": 0, "behind_by": 22, "total_commits": 0,
+                "merge_base_commit": { "sha": PARENT }, "commits": [], "files": [] })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let base = gh.merge_base(212_613_049, TIP, PARENT).await.unwrap();
+        assert_eq!(base, PARENT);
+        // Only object IDs reach a path; a base that is not one is an error.
+        let err = gh.merge_base(5, TIP, "main/../x").await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Internal);
+        Mock::given(method("GET"))
+            .and(path(format!("/repositories/6/compare/{TIP}...{GRAND}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "merge_base_commit": { "sha": "nope" } })),
+            )
+            .mount(&server)
+            .await;
+        let err = gh.merge_base(6, TIP, GRAND).await.unwrap_err();
+        assert!(err.to_string().contains("merge base"), "{err}");
     }
 }

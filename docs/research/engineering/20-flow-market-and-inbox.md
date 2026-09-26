@@ -61,7 +61,11 @@ is main still green?
   `QUEUED` suites. `statusCheckRollup: null` means "no CI", not "passing".
   **H**
 - **First release that holds a commit:** one REST compare
-  `tag...defaultBranchTip` per new tag gives `merge_base_commit`. A main
+  `tag...defaultBranchTip` per new tag gives `merge_base_commit`.
+  (Correction, NEX-65: compare `tip...tag` instead. The merge base is the
+  same, but the answer lists only the tag's own changes: 10 KB against
+  835 KB on cli/cli. A tag whose commit is on the first-parent chain
+  needs no compare. The activity feed has no tag events.) A main
   commit at or before it is in the tag. Cache per `(tag, target_oid)`; a
   tag whose target moves is "moving" and its results are dropped. Use the
   tag's commit, never `target_commitish`. Ignore drafts. **H**

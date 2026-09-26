@@ -46,6 +46,8 @@ pub struct Icons {
     pub ellipsis: &'static str,
     /// Between the parts of the breadcrumb.
     pub crumb: &'static str,
+    /// After a pre-release's tag name (NEX-65). Not one cell in ascii.
+    pub pre: &'static str,
 }
 
 impl Icons {
@@ -64,6 +66,7 @@ impl Icons {
             sort_desc: "▾",
             ellipsis: "⋯",
             crumb: "›",
+            pre: "ᵖ",
         };
         match set {
             IconSet::Unicode => unicode,
@@ -86,6 +89,7 @@ impl Icons {
                 sort_desc: "v",
                 ellipsis: "~",
                 crumb: ">",
+                pre: "+pre",
             },
         }
     }
@@ -200,6 +204,8 @@ mod tests {
             }
             assert_ne!(i.none, i.unknown, "{set:?}");
         }
+        assert_eq!(Span::raw(Icons::for_set(IconSet::Unicode).pre).width(), 1);
+        assert!(Icons::for_set(IconSet::Ascii).pre.is_ascii());
         for g in [
             Icons::for_set(IconSet::Ascii).ok,
             Icons::for_set(IconSet::Ascii).bad,
@@ -402,6 +408,7 @@ mod tests {
                 i.sort_desc,
                 i.ellipsis,
                 i.crumb,
+                i.pre,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }

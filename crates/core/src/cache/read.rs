@@ -1055,12 +1055,21 @@ pub(super) fn landed_work(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read repo for landed", e))?;
-    let (branch, push_etag, queue_etag, push_since_ms, queue_since_ms) = tx
+    let (branch, push_etag, queue_etag, push_since_ms, queue_since_ms, tags_attempt_ms) = tx
         .query_row(
-            "SELECT branch, push_etag, queue_etag, push_since_ms, queue_since_ms
+            "SELECT branch, push_etag, queue_etag, push_since_ms, queue_since_ms, tags_attempt_ms
              FROM landed_sync WHERE repo_db_id = ?1",
             [repo],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()
         .map_err(|e| Error::cache("read landed sync", e))?
@@ -1106,6 +1115,27 @@ pub(super) fn landed_work(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read landed activity", e))?;
+    let landed_oids = tx
+        .prepare(
+            "SELECT c.oid FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+             WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+             ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
+                      c.position ASC",
+        )
+        .and_then(|mut s| {
+            s.query_map(params![repo, from_ms], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()
+        })
+        .map_err(|e| Error::cache("read landed commits in reach", e))?;
+    let chain = tx
+        .prepare("SELECT oid, seq FROM main_chain WHERE repo_db_id = ?1")
+        .and_then(|mut s| {
+            s.query_map([repo], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<std::collections::HashMap<String, i64>>>()
+        })
+        .map_err(|e| Error::cache("read the branch chain", e))?;
+    let chain_top = chain.values().copied().max();
+    let tags = release_tags(&tx, repo)?;
     Ok(LandedWork {
         node_id,
         branch,
@@ -1115,7 +1145,59 @@ pub(super) fn landed_work(
         queue_since_ms,
         unmapped,
         active,
+        landed_oids,
+        chain,
+        chain_top,
+        tags,
+        tags_attempt_ms,
     })
+}
+
+/// Where a repo's stored releases stand (NEX-65).
+fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::TagState> {
+    let (source, synced_ms, complete_from_ms): (Option<String>, _, _) = conn
+        .query_row(
+            "SELECT tags_source, tags_success_ms, tags_complete_from_ms
+             FROM landed_sync WHERE repo_db_id = ?1",
+            [repo],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read release state", e))?
+        .unwrap_or_default();
+    let source = source
+        .map(|s| crate::landed::TagSource::parse(&s).ok_or_else(|| corrupt("release source", &s)))
+        .transpose()?;
+    Ok(crate::landed::TagState {
+        source,
+        synced_ms,
+        complete_from_ms,
+    })
+}
+
+/// A repo's stored releases, earliest first (NEX-65).
+fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::landed::StoredTag>> {
+    use crate::landed::{StoredTag, Tag};
+    conn.prepare_cached(
+        "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq
+         FROM release_tags WHERE repo_db_id = ?1 ORDER BY at_ms, name",
+    )
+    .and_then(|mut s| {
+        s.query_map([repo], |r| {
+            Ok(StoredTag {
+                tag: Tag {
+                    name: r.get(0)?,
+                    commit_oid: r.get(1)?,
+                    at_ms: r.get(2)?,
+                    prerelease: r.get(3)?,
+                },
+                moving: r.get(4)?,
+                base_seq: r.get(5)?,
+            })
+        })?
+        .collect()
+    })
+    .map_err(|e| Error::cache("read releases", e))
 }
 
 /// What landed in my world from `since_ms` on (NEX-50).
@@ -1146,11 +1228,12 @@ pub(super) fn landed_feed(
         .prepare(&format!(
             "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
                     e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
-                    s.push_since_ms, s.queue_since_ms
+                    s.push_since_ms, s.queue_since_ms, mc.seq
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
              LEFT JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
+             LEFT JOIN main_chain mc ON mc.repo_db_id = c.repo_db_id AND mc.oid = c.oid
              WHERE {scope}
              ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
                       c.position ASC
@@ -1174,6 +1257,7 @@ pub(super) fn landed_feed(
             i64,
             Option<i64>,
             Option<i64>,
+            Option<i64>,
         ),
     );
     let raw: Vec<Raw> = stmt
@@ -1195,6 +1279,7 @@ pub(super) fn landed_feed(
                     r.get(10)?,
                     r.get(11)?,
                     r.get(12)?,
+                    r.get(13)?,
                 ),
             ))
         })
@@ -1202,9 +1287,11 @@ pub(super) fn landed_feed(
         .collect::<rusqlite::Result<_>>()
         .map_err(|e| Error::cache("read landed row", e))?;
     let mut rows = Vec::with_capacity(raw.len());
+    type Releases = (Vec<crate::landed::StoredTag>, crate::landed::TagState);
+    let mut releases: std::collections::HashMap<i64, Releases> = Default::default();
     for (
         (repo, oid, headline, author, at, kind),
-        (actor, pos, state, number, repo_id, push, queue),
+        (actor, pos, state, number, repo_id, push, queue, seq),
     ) in raw
     {
         let runs: Vec<WorkflowRun> = runs_of
@@ -1266,6 +1353,15 @@ pub(super) fn landed_feed(
             },
             ci,
             failed,
+            release: {
+                let (tags, state) = match releases.entry(repo_id) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert((release_tags(&tx, repo_id)?, tag_state(&tx, repo_id)?))
+                    }
+                };
+                crate::landed::first_release(seq, at, tags, state)
+            },
         });
     }
     drop(runs_of);
@@ -1301,7 +1397,7 @@ pub(super) fn landed_feed(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(|e| Error::cache("count landed events", e))?;
-    let (repos, failing, unsynced, never, synced, complete_never, complete): (
+    let (repos, failing, unsynced, never, synced, complete_never, complete, releases_failing): (
         i64,
         i64,
         i64,
@@ -1309,6 +1405,7 @@ pub(super) fn landed_feed(
         Option<i64>,
         i64,
         Option<i64>,
+        i64,
     ) = tx
         .query_row(
             "SELECT count(s.repo_db_id),
@@ -1317,7 +1414,8 @@ pub(super) fn landed_feed(
                     count(*) FILTER (WHERE s.repo_db_id IS NOT NULL AND s.last_success_ms IS NULL),
                     min(s.last_success_ms),
                     count(*) FILTER (WHERE es.complete_since_ms IS NULL),
-                    max(es.complete_since_ms)
+                    max(es.complete_since_ms),
+                    count(*) FILTER (WHERE s.tags_error IS NOT NULL)
              FROM repos r
              LEFT JOIN landed_sync s ON s.repo_db_id = r.repo_db_id
              LEFT JOIN event_sync es ON es.repo_db_id = r.repo_db_id
@@ -1333,6 +1431,7 @@ pub(super) fn landed_feed(
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ))
             },
         )
@@ -1344,6 +1443,7 @@ pub(super) fn landed_feed(
         since_ms,
         repos: n(repos),
         failing: n(failing),
+        releases_failing: n(releases_failing),
         unsynced: n(unsynced),
         synced_at_ms: if never > 0 || unsynced > 0 {
             None

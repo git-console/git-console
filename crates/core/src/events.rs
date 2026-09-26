@@ -299,7 +299,8 @@ pub async fn sync_world<P: crate::provider::Provider>(
     Ok(out)
 }
 
-fn stops_all(e: &crate::Error) -> bool {
+/// A rate limit or a refused token: every next request fails too.
+pub(crate) fn stops_all(e: &crate::Error) -> bool {
     matches!(
         e.code(),
         crate::ErrorCode::RateLimited | crate::ErrorCode::Auth

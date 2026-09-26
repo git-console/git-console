@@ -186,6 +186,14 @@ impl Provider for GitHub {
         .await
     }
 
+    async fn tags(&self, repo_node_id: &str, from_ms: i64) -> Result<ngt_core::landed::TagList> {
+        landed::tags(&self.client, repo_node_id, from_ms).await
+    }
+
+    async fn merge_base(&self, repo_db_id: u64, a: &str, b: &str) -> Result<String> {
+        landed::merge_base(&self.client, repo_db_id, a, b).await
+    }
+
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {
         let host = self.client.host().clone();
         let mut prs = Vec::new();

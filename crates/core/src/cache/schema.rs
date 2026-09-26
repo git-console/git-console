@@ -358,6 +358,41 @@ BEGIN
   SELECT RAISE(ABORT, 'sync_state: a success after the last attempt');
 END;
 "#,
+    // Step 11 (NEX-65): the first release that holds each landed commit.
+    // `main_chain` numbers the default branch's first-parent chain, older
+    // is lower. `release_tags` is the last list of releases (or tags), with
+    // the number of each one's merge base with the branch: a commit is in
+    // a tag when its number is at or below that. 0: older than the chain.
+    r#"
+CREATE TABLE main_chain (
+  repo_db_id INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  oid        TEXT NOT NULL CHECK (length(oid) IN (40, 64)),
+  seq        INTEGER NOT NULL CHECK (seq > 0),
+  PRIMARY KEY (repo_db_id, oid),
+  UNIQUE (repo_db_id, seq)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE release_tags (
+  repo_db_id INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  name       TEXT NOT NULL CHECK (name <> ''),
+  commit_oid TEXT NOT NULL CHECK (length(commit_oid) IN (40, 64)),
+  at_ms      INTEGER NOT NULL,
+  prerelease INTEGER NOT NULL CHECK (prerelease IN (0, 1)),
+  moving     INTEGER NOT NULL CHECK (moving IN (0, 1)),
+  base_seq   INTEGER CHECK (base_seq IS NULL OR (base_seq >= 0 AND moving = 0)),
+  PRIMARY KEY (repo_db_id, name)
+) STRICT, WITHOUT ROWID;
+
+ALTER TABLE landed_sync ADD COLUMN tags_source TEXT
+  CHECK (tags_source IS NULL OR tags_source IN ('releases', 'tags', 'none'));
+ALTER TABLE landed_sync ADD COLUMN tags_complete_from_ms INTEGER
+  CHECK (tags_complete_from_ms IS NULL OR tags_source IS NOT NULL);
+ALTER TABLE landed_sync ADD COLUMN tags_attempt_ms INTEGER;
+ALTER TABLE landed_sync ADD COLUMN tags_success_ms INTEGER
+  CHECK (tags_success_ms IS NULL
+         OR (tags_source IS NOT NULL AND tags_success_ms <= tags_attempt_ms));
+ALTER TABLE landed_sync ADD COLUMN tags_error TEXT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

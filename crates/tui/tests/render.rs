@@ -2261,7 +2261,14 @@ mod activity_view {
 
 mod landed_view {
     use super::*;
-    use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink};
+    use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
+
+    fn tag(name: &str, prerelease: bool) -> Release {
+        Release::Tag {
+            name: name.into(),
+            prerelease,
+        }
+    }
 
     #[allow(clippy::too_many_arguments)]
     fn row(
@@ -2272,6 +2279,7 @@ mod landed_view {
         position: u32,
         pr: PrLink,
         ci: Ci,
+        release: Release,
         ago: i64,
     ) -> LandedRow {
         LandedRow {
@@ -2290,6 +2298,7 @@ mod landed_view {
             } else {
                 vec![]
             },
+            release,
         }
     }
 
@@ -2304,6 +2313,7 @@ mod landed_view {
                     0,
                     PrLink::Pr(14437),
                     Ci::Pass,
+                    Release::NotYet,
                     20 * MIN,
                 ),
                 row(
@@ -2314,6 +2324,7 @@ mod landed_view {
                     0,
                     PrLink::Pr(4812),
                     Ci::Fail,
+                    tag("gateway@v3.0.0-rc.1", true),
                     2 * HOUR,
                 ),
                 row(
@@ -2324,6 +2335,7 @@ mod landed_view {
                     0,
                     PrLink::None,
                     Ci::Running,
+                    tag("v2.101.0", false),
                     3 * HOUR,
                 ),
                 row(
@@ -2334,6 +2346,7 @@ mod landed_view {
                     1,
                     PrLink::Unknown,
                     Ci::Unknown,
+                    Release::Unknown,
                     3 * HOUR,
                 ),
                 row(
@@ -2344,6 +2357,7 @@ mod landed_view {
                     0,
                     PrLink::None,
                     Ci::NoRuns,
+                    Release::NoReleases,
                     16 * HOUR,
                 ),
             ],
@@ -2351,6 +2365,7 @@ mod landed_view {
             since_ms: NOW - 24 * HOUR,
             repos: 4,
             failing: 1,
+            releases_failing: 1,
             unsynced: 0,
             synced_at_ms: Some(NOW - 2 * MIN),
             complete_since_ms: Some(NOW - 90 * 24 * HOUR),
@@ -2415,6 +2430,16 @@ mod landed_view {
         assert!(line("Prepare the hotfix").contains("? unknown"));
         assert!(line("deploy script").contains("no runs"));
         assert!(line("deploy script").contains("force push"));
+        // NEX-65: the first release, or why there is none.
+        assert!(line("Fix the lock").contains("unreleased"));
+        assert!(line("TLS crate").contains("gateway@v3⋯ᵖ"), "{screen}");
+        assert!(line("Hotfix").contains("v2.101.0"));
+        assert!(line("Prepare the hotfix").contains("? release"));
+        assert!(line("deploy script").contains("no releases"));
+        assert!(
+            screen.contains("releases of 1 repo failed to sync"),
+            "{screen}"
+        );
         // The later commit of a landing shares its time.
         assert!(line("Hotfix").contains("09:11"));
         assert!(!line("Prepare the hotfix").contains("09:11"));

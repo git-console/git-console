@@ -112,5 +112,9 @@ rate limit. Events are kept for 90 days.
 The same sync reads what landed on each repo's default branch (`:landed`,
 NEX-50): 1 GraphQL point per 100 commits of history when new landings
 arrive, 1 point for their PRs, and two Actions runs lists (REST, free when
-unchanged) while commits landed in the last 30 days.
+unchanged) while commits landed in the last 30 days. For the release that
+holds each commit it reads the repo's releases (1 point; 2 for a repo
+without releases) after new landings and every 15 minutes, 1 history
+page when a release is new, and one REST compare per new release whose
+commit is not on the default branch.
 

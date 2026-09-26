@@ -168,6 +168,7 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         ("[draft]".into(), "a draft PR"),
         ("[re-review]".into(), "new commits since your review"),
         ("[merged]".into(), "merged; [closed]: closed"),
+        (format!("v1.2{}", i.pre), "a pre-release (in :landed)"),
         (
             "(name)".into(),
             "the author is a bot; (deleted): a deleted user",

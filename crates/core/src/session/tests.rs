@@ -88,6 +88,12 @@ struct State {
     commit_pr_calls: Mutex<Vec<Vec<String>>>,
     runs: Mutex<VecDeque<Result<crate::landed::RunsPage>>>,
     runs_calls: Mutex<Vec<RunsCall>>,
+    /// Answers for `tags` (NEX-65); with none queued, a repo with no
+    /// release and no tag. And for `merge_base`, with what each asked.
+    tags: Mutex<VecDeque<Result<crate::landed::TagList>>>,
+    tags_calls: Mutex<Vec<i64>>,
+    bases: Mutex<VecDeque<Result<String>>>,
+    base_calls: Mutex<Vec<(String, String)>>,
 }
 
 /// A `commit_prs` answer.
@@ -253,6 +259,26 @@ impl Provider for Fake {
         ));
         let next = self.0.runs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no runs answer".into())))
+    }
+
+    async fn tags(&self, _repo_node_id: &str, from_ms: i64) -> Result<crate::landed::TagList> {
+        self.0.tags_calls.lock().unwrap().push(from_ms);
+        let next = self.0.tags.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(crate::landed::TagList {
+            source: crate::landed::TagSource::None,
+            tags: Vec::new(),
+            complete_from_ms: from_ms,
+        }))
+    }
+
+    async fn merge_base(&self, _repo_db_id: u64, a: &str, b: &str) -> Result<String> {
+        self.0
+            .base_calls
+            .lock()
+            .unwrap()
+            .push((a.to_owned(), b.to_owned()));
+        let next = self.0.bases.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no merge base answer".into())))
     }
 
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {
@@ -2939,5 +2965,306 @@ mod landed {
             "the push list reaches back only 30 seconds"
         );
         assert_eq!((f.failing, f.pending), (0, 0));
+    }
+
+    fn tag(name: &str, at: char, ago: Duration) -> crate::landed::Tag {
+        crate::landed::Tag {
+            name: name.into(),
+            commit_oid: o(at),
+            at_ms: clock() - ms_of(ago),
+            prerelease: name.contains("rc"),
+        }
+    }
+
+    fn releases(tags: Vec<crate::landed::Tag>) -> Result<crate::landed::TagList> {
+        Ok(crate::landed::TagList {
+            source: crate::landed::TagSource::Releases,
+            tags,
+            complete_from_ms: 0,
+        })
+    }
+
+    fn released(name: &str) -> crate::landed::Release {
+        crate::landed::Release::Tag {
+            name: name.into(),
+            prerelease: name.contains("rc"),
+        }
+    }
+
+    fn release_of(f: &crate::landed::Feed) -> Vec<(String, crate::landed::Release)> {
+        f.rows
+            .iter()
+            .map(|r| (r.oid.clone(), r.release.clone()))
+            .collect()
+    }
+
+    /// Nothing new since the last sync, but the releases are due.
+    fn quiet_sync(state: &State, tip: char, commits: Vec<MainCommit>) {
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o(tip),
+            commits,
+            next: Some("older".into()),
+        }));
+    }
+
+    /// NEX-65: a tag on the chain needs no compare; one off the chain is
+    /// placed by its merge base; a name without a digit moves; the first
+    /// release is the earliest that holds the commit. A tag seen at a new
+    /// commit moves, and a placed tag is not compared again.
+    #[tokio::test(start_paused = true)]
+    async fn each_commit_gets_the_first_release_that_holds_it() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-releases").await;
+        first_sync(&state);
+        state.tags.lock().unwrap().push_back(releases(vec![
+            // Earlier than rc.1: only its moving name keeps it out.
+            tag("nightly", 'c', 50 * MIN),
+            tag("v1.1.0-rc.1", 'r', 20 * MIN),
+            tag("v1.0.0", 'b', 30 * MIN),
+            // Published before the reach: it cannot hold a commit in it,
+            // so it costs no compare.
+            tag("v0.9.0", 'q', 40 * 24 * 60 * MIN),
+        ]));
+        state.bases.lock().unwrap().push_back(Ok(o('c')));
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(
+            release_of(&feed(&cache).await),
+            [
+                (o('c'), released("v1.1.0-rc.1")),
+                (o('b'), released("v1.0.0")),
+            ]
+        );
+        assert_eq!(*state.base_calls.lock().unwrap(), [(o('c'), o('r'))]);
+        let from = clock() - ms_of(crate::landed::REACH) - 86_400_000;
+        assert_eq!(*state.tags_calls.lock().unwrap(), [from]);
+
+        // Fifteen minutes later the list is due again. v1.0.0 now points
+        // at c: it moved, so it holds nothing; rc.1 keeps its place.
+        // v0.9.1 points at a: a first parent below the stored chain, so it
+        // holds no commit in reach and needs no compare.
+        tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+        quiet_sync(
+            &state,
+            'c',
+            vec![commit('c', 'b'), commit('b', 'a'), commit('a', '9')],
+        );
+        state.tags.lock().unwrap().push_back(releases(vec![
+            tag("v1.1.0-rc.1", 'r', 35 * MIN),
+            tag("v1.0.0", 'c', 45 * MIN),
+            tag("v0.9.1", 'a', 70 * MIN),
+        ]));
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(
+            release_of(&feed(&cache).await),
+            [
+                (o('c'), released("v1.1.0-rc.1")),
+                (o('b'), released("v1.1.0-rc.1")),
+            ]
+        );
+        assert_eq!(state.base_calls.lock().unwrap().len(), 1, "no new compare");
+
+        // Later still, the same list: every release is placed, so no
+        // history is read.
+        tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+        let reads = state.history_calls.lock().unwrap().len();
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        state.tags.lock().unwrap().push_back(releases(vec![
+            tag("v1.1.0-rc.1", 'r', 65 * MIN),
+            tag("v1.0.0", 'c', 75 * MIN),
+            tag("v0.9.1", 'a', 100 * MIN),
+        ]));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(state.history_calls.lock().unwrap().len(), reads);
+        let f = feed(&cache).await;
+        assert_eq!(f.releases_failing, 0);
+        assert_eq!(
+            release_of(&f),
+            [
+                (o('c'), released("v1.1.0-rc.1")),
+                (o('b'), released("v1.1.0-rc.1")),
+            ]
+        );
+    }
+
+    /// "Unreleased" needs a list read after the landing. A failed read
+    /// keeps the stored list and says so; a commit that landed after the
+    /// last good read is unknown.
+    #[tokio::test(start_paused = true)]
+    async fn unreleased_needs_a_good_read_and_a_failed_one_keeps_the_last() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-unreleased").await;
+        first_sync(&state);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(releases(vec![tag("v1.0.0", 'a', 180 * MIN)]));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let f = feed(&cache).await;
+        assert_eq!(
+            release_of(&f),
+            [
+                (o('c'), crate::landed::Release::NotYet),
+                (o('b'), crate::landed::Release::NotYet),
+            ]
+        );
+        assert_eq!(f.releases_failing, 0);
+
+        // A push lands e; the list fails to read. The CI and the commit
+        // are stored; c and b keep their answer, e is unknown.
+        tokio::time::sleep(5 * MIN).await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(4, "push", "refs/heads/main", 'c', 'e', MIN)],
+                next: None,
+                etag: Some("E2".into()),
+            }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('e'),
+            commits: vec![commit('e', 'c'), commit('c', 'b')],
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('e'), PrLink::None)]));
+        state.runs.lock().unwrap().extend([
+            Ok(RunsPage::Page {
+                runs: vec![run(21, 1, 'e', "success", 30 * SEC)],
+                last: true,
+                etag: None,
+            }),
+            Ok(RunsPage::NotModified),
+        ]);
+        state.tags.lock().unwrap().push_back(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let f = feed(&cache).await;
+        assert_eq!(
+            release_of(&f),
+            [
+                (o('e'), crate::landed::Release::Unknown),
+                (o('c'), crate::landed::Release::NotYet),
+                (o('b'), crate::landed::Release::NotYet),
+            ]
+        );
+        assert_eq!(f.rows[0].ci, Ci::Pass, "the rest is stored");
+        assert_eq!((f.releases_failing, f.failing), (1, 0));
+    }
+
+    /// A force push drops the chain above the commit it starts from, and
+    /// tags placed there are placed again: c left the branch, so its
+    /// release is unknown; v1.1.0 still holds b by ancestry.
+    #[tokio::test(start_paused = true)]
+    async fn a_force_push_places_the_tags_above_it_again() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-force").await;
+        first_sync(&state);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(releases(vec![tag("v1.1.0", 'c', 10 * MIN)]));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(
+            release_of(&feed(&cache).await)[0],
+            (o('c'), released("v1.1.0"))
+        );
+
+        tokio::time::sleep(5 * MIN).await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(5, "force_push", "refs/heads/main", 'c', 'x', MIN)],
+                next: None,
+                etag: Some("E3".into()),
+            }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('x'),
+            commits: vec![commit('x', 'b'), commit('b', 'a')],
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('x'), PrLink::None)]));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(releases(vec![tag("v1.1.0", 'c', 15 * MIN)]));
+        state.bases.lock().unwrap().push_back(Ok(o('b')));
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(*state.base_calls.lock().unwrap(), [(o('x'), o('c'))]);
+        assert_eq!(
+            release_of(&feed(&cache).await),
+            [
+                (o('x'), crate::landed::Release::NotYet),
+                (o('c'), crate::landed::Release::Unknown),
+                (o('b'), released("v1.1.0")),
+            ]
+        );
     }
 }

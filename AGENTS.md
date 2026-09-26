@@ -300,6 +300,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   run. Delete them before you commit; read every changed `.snap`.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
+- Releases (NEX-65): the activity feed has no tag events; poll the list.
+  Compare `tip...tag`, never `tag...tip`: both give the merge base, but
+  the second lists every file changed since the tag (835 KB on cli/cli).
+  A release page of 50 reaches years back: drop what was published
+  before the reach, or each old release costs a compare.
+- A `rest_get` path refuses only `.` and `..` segments, so a compare's
+  `a...b` passes. Keep building paths from checked parts.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

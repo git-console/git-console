@@ -1,20 +1,21 @@
 //! `:landed` (NEX-50): what landed on my repos' default branches, newest
-//! first, grouped by local day. Each commit shows its PR and the CI on
-//! it (`push` and `merge_group` workflows). What is not known says so; the
-//! header says how far to trust the list.
+//! first, grouped by local day. Each commit shows its PR, the CI on it
+//! (`push` and `merge_group` workflows) and the first release that holds
+//! it (NEX-65). What is not known says so; the header says how far to
+//! trust the list.
 
 use crossterm::event::KeyCode;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink};
+use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
 use ngt_core::session::{Command, Update};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::text::{clean, fit};
+use super::text::{clean, fit, width};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -61,6 +62,9 @@ const KEYS: &[Entry] = &[
         priority: 2,
     },
 ];
+
+/// Cells of the release column.
+const RELEASE_W: usize = 12;
 
 const SCROLL: usize = 0;
 const PAGE: usize = 1;
@@ -188,6 +192,16 @@ impl LandedView {
                 t.alert,
             ));
         }
+        if f.releases_failing > 0 {
+            notes.push(Span::styled(
+                format!(
+                    "{} releases of {} failed to sync",
+                    t.icons.bad,
+                    plural(f.releases_failing, "repo", "repos")
+                ),
+                t.alert,
+            ));
+        }
         if f.complete_since_ms.is_none_or(|from| from > f.since_ms) {
             notes.push(Span::styled(
                 match f.complete_since_ms {
@@ -271,6 +285,17 @@ impl LandedView {
             Ci::NoRuns => (t.icons.none, "no runs", t.dim),
             Ci::Unknown => (t.icons.unknown, "unknown", t.dim),
         };
+        let (release, release_style) = match &r.release {
+            Release::Tag { name, prerelease } => {
+                let mark = if *prerelease { t.icons.pre } else { "" };
+                let room = RELEASE_W.saturating_sub(width(mark));
+                let name = fit(name, room, t.icons.ellipsis);
+                (format!("{}{mark}", name.trim_end()), t.good)
+            }
+            Release::NotYet => ("unreleased".into(), t.warn),
+            Release::NoReleases => ("no releases".into(), t.dim),
+            Release::Unknown => (format!("{} release", t.icons.unknown), t.dim),
+        };
         let oid: String = r.oid.chars().take(7).collect();
         let mut spans = vec![
             Span::styled(format!("   {time}  "), t.dim),
@@ -279,6 +304,8 @@ impl LandedView {
             Span::raw(fit(&pr, 8, t.icons.ellipsis)),
             Span::raw(" "),
             Span::styled(fit(&format!("{icon} {word}"), 11, t.icons.ellipsis), style),
+            Span::raw(" "),
+            Span::styled(fit(&release, RELEASE_W, t.icons.ellipsis), release_style),
             Span::styled(format!(" {oid} "), t.dim),
             Span::raw(clean(&r.headline)),
         ];

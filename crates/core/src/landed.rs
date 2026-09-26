@@ -11,6 +11,12 @@
 //!   "no CI": other CI apps are not read.
 //! - What is not known reads unknown: a PR list that stopped early, a
 //!   runs list that does not reach back to the landing.
+//! - The first release that holds a commit (NEX-65): published releases,
+//!   or tags in a repo without releases. The store keeps the branch's
+//!   first-parent chain with a number per commit, older is lower. A tag
+//!   holds a commit when the commit's number is at or below the number of
+//!   the tag's merge base with the branch. A tag that moves is never "the"
+//!   release; backports go by ancestry only.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -316,6 +322,8 @@ pub struct LandedRow {
     pub ci: Ci,
     /// The workflows whose newest run failed, by name.
     pub failed: Vec<String>,
+    /// The first release that holds it (NEX-65).
+    pub release: Release,
 }
 
 /// What `:landed` shows, and how far to trust it.
@@ -330,6 +338,8 @@ pub struct Feed {
     /// Repos with a landed sync, and those whose last try failed.
     pub repos: u64,
     pub failing: u64,
+    /// Repos whose last read of releases failed (NEX-65).
+    pub releases_failing: u64,
     /// Repos of my world with no landed sync yet.
     pub unsynced: u64,
     /// The stalest repo's last successful landed sync.
@@ -395,6 +405,14 @@ pub struct LandedWork {
     pub unmapped: Vec<EventRecord>,
     /// Commits landed in reach: their CI may still change.
     pub active: bool,
+    /// Landed commits in reach, newest first (NEX-65).
+    pub landed_oids: Vec<String>,
+    /// The stored first-parent chain: oid to number, and the top number.
+    pub chain: HashMap<String, i64>,
+    pub chain_top: Option<i64>,
+    pub tags: Vec<StoredTag>,
+    /// The last read of the tag list, successful or not.
+    pub tags_attempt_ms: Option<i64>,
 }
 
 /// One repo's landed sync, to store in one transaction.
@@ -408,6 +426,24 @@ pub struct RepoLanded {
     /// `None`: the list was not read, or answered 304; keep what is stored.
     pub push: Option<RunsRead>,
     pub queue: Option<RunsRead>,
+    /// The first-parent chain read in this sync, if any (NEX-65).
+    pub chain: Option<ChainUpdate>,
+    /// The releases read in this sync, if any.
+    pub releases: Option<ReleasesRead>,
+}
+
+/// One read of a repo's releases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleasesRead {
+    /// Every tag listed, placed where it could be. When the list is
+    /// complete it replaces the stored one.
+    Read {
+        source: TagSource,
+        tags: Vec<StoredTag>,
+        complete_from_ms: i64,
+    },
+    /// The read failed; what is stored stays.
+    Failed(String),
 }
 
 /// One runs list, read.
@@ -416,6 +452,187 @@ pub struct RunsRead {
     pub etag: Option<String>,
     /// The stored runs hold every run created from here on.
     pub since_ms: Option<i64>,
+}
+
+/// Tags and releases are read again this often while commits landed in
+/// reach, and after every sync that lands new commits.
+pub const TAGS_EVERY: Duration = Duration::from_secs(15 * 60);
+
+/// Where a repo's releases come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagSource {
+    /// Published GitHub Releases; drafts are ignored.
+    Releases,
+    /// Git tags: the repo has no published release.
+    Tags,
+    /// The repo has no release and no tag.
+    None,
+}
+
+impl TagSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Releases => "releases",
+            Self::Tags => "tags",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "releases" => Some(Self::Releases),
+            "tags" => Some(Self::Tags),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
+/// One published release, or one tag of a repo without releases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tag {
+    pub name: String,
+    /// The commit the tag points to, never `target_commitish`.
+    pub commit_oid: String,
+    /// A release's publish time; a tag's commit time.
+    pub at_ms: i64,
+    pub prerelease: bool,
+}
+
+/// A repo's releases (or tags), newest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagList {
+    pub source: TagSource,
+    pub tags: Vec<Tag>,
+    /// The list holds every release published from here on.
+    pub complete_from_ms: i64,
+}
+
+/// A tag as stored, with where its merge base sits on the chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredTag {
+    pub tag: Tag,
+    /// It pointed at another commit before, or its name has no digit
+    /// (nightly, stable, latest): never "the" release.
+    pub moving: bool,
+    /// The chain number of its merge base with the branch; 0 when the base
+    /// is older than the stored chain. `None`: not placed (not tried yet,
+    /// or the base is off the first-parent chain).
+    pub base_seq: Option<i64>,
+}
+
+/// A tag that has no digit in its name moves (founder, 2026-09-26):
+/// version tags always carry one.
+pub fn moving_name(name: &str) -> bool {
+    !name.bytes().any(|b| b.is_ascii_digit())
+}
+
+/// The first release that holds a landed commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Release {
+    Tag {
+        name: String,
+        prerelease: bool,
+    },
+    /// Checked against a complete list of releases: none holds it yet.
+    NotYet,
+    /// The repo has no release and no tag.
+    NoReleases,
+    Unknown,
+}
+
+/// What the store knows about a repo's releases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagState {
+    pub source: Option<TagSource>,
+    /// The last successful read of the list.
+    pub synced_ms: Option<i64>,
+    pub complete_from_ms: Option<i64>,
+}
+
+/// The first release that holds a commit with chain number `seq`, landed
+/// at `landed_ms`. `tags` are the repo's tags, earliest first.
+pub fn first_release(
+    seq: Option<i64>,
+    landed_ms: i64,
+    tags: &[StoredTag],
+    state: &TagState,
+) -> Release {
+    let Some(synced) = state.synced_ms else {
+        return Release::Unknown;
+    };
+    if state.source == Some(TagSource::None) {
+        return Release::NoReleases;
+    }
+    let Some(seq) = seq else {
+        return Release::Unknown;
+    };
+    // Tags missing from a cut list are older than every listed one: they
+    // cannot hold a commit that landed after the cut.
+    if state.complete_from_ms.is_none_or(|from| landed_ms < from) {
+        return Release::Unknown;
+    }
+    for t in tags.iter().filter(|t| !t.moving) {
+        match t.base_seq {
+            Some(base) if base >= seq => {
+                return Release::Tag {
+                    name: t.tag.name.clone(),
+                    prerelease: t.tag.prerelease,
+                };
+            }
+            Some(_) => {}
+            // A tag published before the commit landed cannot hold it.
+            None if t.tag.at_ms < landed_ms => {}
+            None => return Release::Unknown,
+        }
+    }
+    // A release published after the last read may hold it.
+    if landed_ms > synced {
+        Release::Unknown
+    } else {
+        Release::NotYet
+    }
+}
+
+/// How to bring the stored chain up to a chain read from the tip.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChainUpdate {
+    /// Drop every stored row first: the read does not meet the stored
+    /// chain. Every tag's place goes with it.
+    pub reset: bool,
+    /// Drop rows numbered above this: a force push replaced them. Tags
+    /// placed above it lose their place.
+    pub cut_above: Option<i64>,
+    /// New rows, `(oid, number)`.
+    pub rows: Vec<(String, i64)>,
+}
+
+/// Number the commits of `read` (first parents from the tip) above the
+/// stored chain. `stored`: oid to number; `top`: the highest number. A
+/// read that meets no stored commit replaces the chain.
+pub fn extend_chain(
+    stored: &HashMap<String, i64>,
+    top: Option<i64>,
+    read: &[MainCommit],
+) -> ChainUpdate {
+    let meet = read
+        .iter()
+        .enumerate()
+        .find_map(|(i, c)| stored.get(&c.oid).map(|s| (i, *s)));
+    let (new, base, reset) = match meet {
+        Some((i, s)) => (&read[..i], s, false),
+        None => (read, 0, !stored.is_empty()),
+    };
+    let n = new.len() as i64;
+    ChainUpdate {
+        reset,
+        cut_above: meet.and_then(|(_, s)| (top.is_some_and(|t| t > s)).then_some(s)),
+        rows: new
+            .iter()
+            .enumerate()
+            .map(|(j, c)| (c.oid.clone(), base + n - j as i64))
+            .collect(),
+    }
 }
 
 /// The UTC day of `ms` as `YYYY-MM-DD`, and its first millisecond.
@@ -434,9 +651,67 @@ pub fn utc_day(ms: i64) -> (String, i64) {
     (format!("{y:04}-{m:02}-{d:02}"), days * 86_400_000)
 }
 
+/// The default branch's history, read page by page from its tip.
+struct Reader {
+    branch: String,
+    tip: String,
+    history: Vec<MainCommit>,
+    next: Option<String>,
+    pages: usize,
+}
+
+impl Reader {
+    async fn start<P: crate::provider::Provider>(
+        provider: &P,
+        node_id: &str,
+    ) -> crate::Result<Self> {
+        let page = provider.main_history(node_id, None).await?;
+        Ok(Self {
+            branch: page.branch,
+            tip: page.tip,
+            history: page.commits,
+            next: page.next,
+            pages: 1,
+        })
+    }
+
+    /// Read the next, older page. `false`: the history ended, or the page
+    /// cap came first.
+    async fn more<P: crate::provider::Provider>(
+        &mut self,
+        provider: &P,
+        node_id: &str,
+        host: &str,
+    ) -> crate::Result<bool> {
+        let Some(next) = self.next.clone() else {
+            return Ok(false);
+        };
+        if self.pages == MAX_HISTORY_PAGES {
+            return Ok(false);
+        }
+        let mut page = provider.main_history(node_id, Some(next)).await?;
+        if page.tip != self.tip {
+            return Err(crate::Error::Host {
+                host: host.to_owned(),
+                message: "the default branch moved during the sync; trying again later".into(),
+            });
+        }
+        self.history.append(&mut page.commits);
+        self.next = page.next;
+        self.pages += 1;
+        Ok(true)
+    }
+
+    fn chain(&self) -> Vec<MainCommit> {
+        first_parents(&self.tip, &self.history)
+    }
+}
+
 /// Sync what landed in one repo: map new landing events to commits, find
-/// their PRs, and read the Actions runs on the branch. Nothing is stored
-/// on an error; the caller records the failure.
+/// their PRs, read the Actions runs on the branch, and the releases that
+/// hold its commits. Nothing is stored on an error; the caller records the
+/// failure. A failed read of releases is recorded on its own, and the rest
+/// is stored.
 pub async fn sync_repo<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -445,6 +720,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
 ) -> crate::Result<RepoLanded> {
     let from = now_ms - REACH.as_millis() as i64;
     let work = cache.landed_work(repo_db_id, from).await?;
+    let host = cache.account().host.to_string();
     let on = |branch: &str| {
         let r = format!("refs/heads/{branch}");
         work.unmapped
@@ -465,38 +741,25 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         runs: Vec::new(),
         push: None,
         queue: None,
+        chain: None,
+        releases: None,
     };
     // Nothing landed in reach: record the sync, so the view knows this
     // repo is read and not waiting.
     if !needs_history && !work.active {
         return Ok(out);
     }
+    let mut reader = None;
     if needs_history {
-        let mut page = provider.main_history(&work.node_id, None).await?;
-        let (branch, tip) = (page.branch.clone(), page.tip.clone());
-        let events = on(&branch);
-        let mut history = std::mem::take(&mut page.commits);
-        let mut pages = 1;
-        let mapped = loop {
-            let chain = first_parents(&tip, &history);
-            let m = landings(&chain, &events, page.next.is_none());
-            let Some(next) = page.next.clone().filter(|_| !m.cut.is_empty()) else {
-                break (m, chain);
-            };
-            if pages == MAX_HISTORY_PAGES {
+        let mut r = Reader::start(provider, &work.node_id).await?;
+        let events = on(&r.branch);
+        let (m, chain) = loop {
+            let chain = r.chain();
+            let m = landings(&chain, &events, r.next.is_none());
+            if m.cut.is_empty() || !r.more(provider, &work.node_id, &host).await? {
                 break (m, chain);
             }
-            page = provider.main_history(&work.node_id, Some(next)).await?;
-            if page.tip != tip {
-                return Err(crate::Error::Host {
-                    host: cache.account().host.to_string(),
-                    message: "the default branch moved during the sync; trying again later".into(),
-                });
-            }
-            history.append(&mut page.commits);
-            pages += 1;
         };
-        let (m, chain) = mapped;
         let by: HashMap<&str, &MainCommit> = chain.iter().map(|c| (c.oid.as_str(), c)).collect();
         let cut: HashSet<&str> = m.cut.iter().map(String::as_str).collect();
         let landed: Vec<&Landing> = m
@@ -513,7 +776,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
                 .min()
                 .unwrap_or(now_ms);
             let since = oldest - crate::events::OVERLAP.as_millis() as i64;
-            pr_links(provider, &work.node_id, &branch, since, &landed).await?
+            pr_links(provider, &work.node_id, &r.branch, since, &landed).await?
         };
         for l in landed {
             let c = by[l.oid.as_str()];
@@ -532,7 +795,8 @@ pub async fn sync_repo<P: crate::provider::Provider>(
             .extend(m.gone.into_iter().map(|k| (k, EventState::Gone)));
         out.events
             .extend(m.cut.into_iter().map(|k| (k, EventState::Unreached)));
-        out.branch = Some(branch);
+        out.branch = Some(r.branch.clone());
+        reader = Some(r);
     }
     if let Some(branch) = out.branch.clone()
         && (work.active || !out.commits.is_empty())
@@ -549,8 +813,169 @@ pub async fn sync_repo<P: crate::provider::Provider>(
                 }) = Some(read);
             }
         }
+        let due = !out.commits.is_empty()
+            || work
+                .tags_attempt_ms
+                .is_none_or(|at| now_ms - at >= TAGS_EVERY.as_millis() as i64);
+        if due {
+            match releases(
+                provider,
+                repo_db_id,
+                &work,
+                &out.commits,
+                reader,
+                now_ms,
+                &host,
+            )
+            .await
+            {
+                Ok((chain, read)) => {
+                    out.chain = Some(chain);
+                    out.releases = Some(read);
+                }
+                Err(e) if crate::events::stops_all(&e) => return Err(e),
+                Err(e) => {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "releases of repo {repo_db_id}: {}",
+                        e.log_text()
+                    );
+                    out.releases = Some(ReleasesRead::Failed(e.to_string()));
+                }
+            }
+        }
     }
     Ok(out)
+}
+
+/// Read the repo's releases, bring the stored chain up to the branch tip,
+/// and place each release's merge base on it (NEX-65).
+async fn releases<P: crate::provider::Provider>(
+    provider: &P,
+    repo_db_id: u64,
+    work: &LandedWork,
+    new: &[LandedCommit],
+    reader: Option<Reader>,
+    now_ms: i64,
+    host: &str,
+) -> crate::Result<(ChainUpdate, ReleasesRead)> {
+    let from = now_ms - REACH.as_millis() as i64 - 86_400_000;
+    let mut list = provider.tags(&work.node_id, from).await?;
+    // A release published before the reach cannot hold a commit that
+    // landed in it; placing it would cost a compare for nothing.
+    list.tags.retain(|t| t.at_ms >= from);
+    let stored: HashMap<&str, &StoredTag> =
+        work.tags.iter().map(|t| (t.tag.name.as_str(), t)).collect();
+    // A name without a digit, or a tag seen at another commit before.
+    let moves = |t: &Tag| {
+        moving_name(&t.name)
+            || stored
+                .get(t.name.as_str())
+                .is_some_and(|b| b.moving || b.tag.commit_oid != t.commit_oid)
+    };
+    let placed = |t: &Tag| stored.get(t.name.as_str()).and_then(|b| b.base_seq);
+    // Nothing to place and nothing new read: keep the chain as it is.
+    if reader.is_none()
+        && !work.chain.is_empty()
+        && list.tags.iter().all(|t| moves(t) || placed(t).is_some())
+    {
+        let tags = list
+            .tags
+            .into_iter()
+            .map(|tag| {
+                let moving = moves(&tag);
+                StoredTag {
+                    base_seq: placed(&tag).filter(|_| !moving),
+                    tag,
+                    moving,
+                }
+            })
+            .collect();
+        return Ok((
+            ChainUpdate::default(),
+            ReleasesRead::Read {
+                source: list.source,
+                tags,
+                complete_from_ms: list.complete_from_ms,
+            },
+        ));
+    }
+    // Read from the tip until the read meets the stored chain, or, with no
+    // chain stored, until it holds every landed commit in reach.
+    let mut r = match reader {
+        Some(r) => r,
+        None => Reader::start(provider, &work.node_id).await?,
+    };
+    let chain = loop {
+        let chain = r.chain();
+        let read: HashSet<&str> = chain.iter().map(|c| c.oid.as_str()).collect();
+        let met = chain.iter().any(|c| work.chain.contains_key(&c.oid));
+        let covered = work
+            .landed_oids
+            .iter()
+            .chain(new.iter().map(|c| &c.oid))
+            .all(|o| read.contains(o.as_str()));
+        if met || covered || !r.more(provider, &work.node_id, host).await? {
+            break chain;
+        }
+    };
+    let update = extend_chain(&work.chain, work.chain_top, &chain);
+    let mut seqs: HashMap<&str, i64> = if update.reset {
+        HashMap::new()
+    } else {
+        work.chain
+            .iter()
+            .filter(|(_, s)| update.cut_above.is_none_or(|c| **s <= c))
+            .map(|(o, s)| (o.as_str(), *s))
+            .collect()
+    };
+    seqs.extend(update.rows.iter().map(|(o, s)| (o.as_str(), *s)));
+    let first: HashSet<&str> = chain.iter().map(|c| c.oid.as_str()).collect();
+    let seen: HashSet<&str> = r.history.iter().map(|c| c.oid.as_str()).collect();
+    let mut tags = Vec::with_capacity(list.tags.len());
+    for tag in list.tags {
+        let moving = moves(&tag);
+        let kept = placed(&tag)
+            .filter(|s| !moving && !update.reset && update.cut_above.is_none_or(|c| *s <= c));
+        let base_seq = if moving {
+            None
+        } else if kept.is_some() {
+            kept
+        } else {
+            // A tag on the first-parent chain is its own merge base.
+            let base = if first.contains(tag.commit_oid.as_str())
+                || seqs.contains_key(tag.commit_oid.as_str())
+            {
+                tag.commit_oid.clone()
+            } else {
+                provider
+                    .merge_base(repo_db_id, &r.tip, &tag.commit_oid)
+                    .await?
+            };
+            match seqs.get(base.as_str()) {
+                Some(s) => Some(*s),
+                // Read, but not a first parent: which commits it holds is
+                // not known.
+                None if seen.contains(base.as_str()) && !first.contains(base.as_str()) => None,
+                // A first parent below the stored chain, or older than
+                // every commit read: older than the chain.
+                None => Some(0),
+            }
+        };
+        tags.push(StoredTag {
+            tag,
+            moving,
+            base_seq,
+        });
+    }
+    Ok((
+        update,
+        ReleasesRead::Read {
+            source: list.source,
+            tags,
+            complete_from_ms: list.complete_from_ms,
+        },
+    ))
 }
 
 /// The PR of each landed commit: merged PRs matched on their merge
@@ -830,5 +1255,136 @@ mod tests {
         again.attempt = 2;
         again.conclusion = s.map(str::to_owned);
         assert_eq!(ci_of(&[&fail, &again], true), Ci::Pass);
+    }
+
+    fn stored(name: &str, at: i64, base: Option<i64>, moving: bool) -> StoredTag {
+        StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: "c".repeat(40),
+                at_ms: at,
+                prerelease: name.contains("rc"),
+            },
+            moving,
+            base_seq: base,
+        }
+    }
+
+    fn tagged(name: &str, prerelease: bool) -> Release {
+        Release::Tag {
+            name: name.into(),
+            prerelease,
+        }
+    }
+
+    /// The earliest tag whose base is at or above the commit holds it; a
+    /// moving tag never does; "not yet" needs a list read after the
+    /// landing that reaches back to it.
+    #[test]
+    fn the_first_release_is_the_earliest_that_holds_the_commit() {
+        let state = TagState {
+            source: Some(TagSource::Releases),
+            synced_ms: Some(100),
+            complete_from_ms: Some(0),
+        };
+        let tags = [
+            stored("v1.0.0", 10, Some(5), false),
+            stored("nightly", 20, Some(99), true),
+            stored("v1.1.0-rc1", 30, Some(8), false),
+            stored("v1.1.0", 40, Some(9), false),
+            // A patch on a release branch: its base is older than the chain.
+            stored("v1.0.1", 50, Some(0), false),
+        ];
+        let first = |seq, at| first_release(Some(seq), at, &tags, &state);
+        assert_eq!(first(5, 5), tagged("v1.0.0", false));
+        assert_eq!(first(6, 12), tagged("v1.1.0-rc1", true));
+        assert_eq!(first(9, 35), tagged("v1.1.0", false));
+        assert_eq!(first(10, 60), Release::NotYet, "only nightly holds it");
+        // Landed after the last read: a newer release may hold it.
+        assert_eq!(first(10, 120), Release::Unknown);
+        // Not on the stored chain.
+        assert_eq!(first_release(None, 60, &tags, &state), Release::Unknown);
+        // A cut list: tags older than its end are missing.
+        let cut = TagState {
+            complete_from_ms: Some(40),
+            ..state.clone()
+        };
+        assert_eq!(first_release(Some(6), 12, &tags, &cut), Release::Unknown);
+        assert_eq!(first_release(Some(10), 60, &tags, &cut), Release::NotYet);
+        // A tag not placed yet, published after the landing, may hold it.
+        let mut unplaced = tags.to_vec();
+        unplaced[2].base_seq = None;
+        assert_eq!(
+            first_release(Some(6), 12, &unplaced, &state),
+            Release::Unknown
+        );
+        // One published before the landing cannot.
+        assert_eq!(
+            first_release(Some(9), 35, &unplaced, &state),
+            tagged("v1.1.0", false)
+        );
+        // Never read, or a repo with nothing to release.
+        let never = TagState {
+            source: None,
+            synced_ms: None,
+            complete_from_ms: None,
+        };
+        assert_eq!(first_release(Some(5), 5, &tags, &never), Release::Unknown);
+        let none = TagState {
+            source: Some(TagSource::None),
+            ..state
+        };
+        assert_eq!(first_release(None, 5, &[], &none), Release::NoReleases);
+    }
+
+    #[test]
+    fn names_without_a_digit_move() {
+        for name in ["nightly", "stable", "latest", "canary", "edge"] {
+            assert!(moving_name(name), "{name}");
+        }
+        for name in ["v1.2.3", "2026-09-26", "release-7", "next@15.0.0-canary.3"] {
+            assert!(!moving_name(name), "{name}");
+        }
+    }
+
+    /// New commits are numbered above the commit where the read meets the
+    /// stored chain; a force push cuts the rows above that commit; a read
+    /// that meets nothing replaces the chain.
+    #[test]
+    fn the_chain_grows_from_the_commit_where_the_read_meets_it() {
+        let stored: HashMap<String, i64> = [
+            ("a".repeat(40), 1),
+            ("b".repeat(40), 2),
+            ("c".repeat(40), 3),
+        ]
+        .into_iter()
+        .collect();
+        let o = |c: char| c.to_string().repeat(40);
+        let read =
+            |oids: &str| -> Vec<MainCommit> { oids.chars().map(|x| c(&o(x), None)).collect() };
+        // Two commits on top of c.
+        let u = extend_chain(&stored, Some(3), &read("edc"));
+        assert_eq!(
+            (u.reset, u.cut_above, u.rows),
+            (false, None, vec![(o('e'), 5), (o('d'), 4)])
+        );
+        // A force push from b: c goes.
+        let u = extend_chain(&stored, Some(3), &read("xb"));
+        assert_eq!(
+            (u.reset, u.cut_above, u.rows),
+            (false, Some(2), vec![(o('x'), 3)])
+        );
+        // Nothing new.
+        let u = extend_chain(&stored, Some(3), &read("cb"));
+        assert_eq!(u, ChainUpdate::default());
+        // No stored commit in the read: start again from 1.
+        let u = extend_chain(&stored, Some(3), &read("zy"));
+        assert_eq!(
+            (u.reset, u.cut_above, u.rows),
+            (true, None, vec![(o('z'), 2), (o('y'), 1)])
+        );
+        let u = extend_chain(&HashMap::new(), None, &read("zy"));
+        assert!(!u.reset);
+        assert_eq!(u.rows, vec![(o('z'), 2), (o('y'), 1)]);
     }
 }

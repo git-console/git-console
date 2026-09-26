@@ -7,6 +7,7 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Fixed
+- REST paths with `...` (a compare of two commits) are no longer refused.
 - The PR view shows every comment of the chosen thread in full; other
   threads say how many lines more there are.
 - The end of a long PR description is always reachable with `j`.
@@ -75,6 +76,11 @@ tool copies the matching section into the GitHub release notes.
   running, no runs, or unknown. `--repo`, `--since 12h|7d` (up to 30 days).
   The header says how far to trust it: sync age, failed repos, landings
   not read yet or removed by a force push.
+- `:landed` shows the first release that holds each commit: its tag
+  (`ᵖ` marks a pre-release), `unreleased`, `no releases`, or `? release`
+  when it is not known. A release is a published GitHub Release, or a tag
+  in a repo without releases. Tags that move, such as `nightly` or
+  `stable`, never count. A cherry-picked backport does not count either.
 - `:activity` (or `a`): what happened in your repos, newest first, grouped
   by local day. Events stored since you last looked are marked, and the
   header counts them. Pushes, force pushes

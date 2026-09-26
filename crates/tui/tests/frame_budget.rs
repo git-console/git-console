@@ -245,7 +245,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
-    use ngt_core::landed::{Ci, FEED_LIMIT, Feed, LandedRow, PrLink};
+    use ngt_core::landed::{Ci, FEED_LIMIT, Feed, LandedRow, PrLink, Release};
     let (mut app, mut term) = queue::app_with_full_list();
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('L')));
@@ -266,6 +266,15 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
                 vec!["Lint".into(), "Tests".into()]
             } else {
                 vec![]
+            },
+            release: match i % 4 {
+                0 => Release::Tag {
+                    name: format!("v1.{}.0-rc.{i}", i / 40),
+                    prerelease: i % 8 == 0,
+                },
+                1 => Release::NotYet,
+                2 => Release::NoReleases,
+                _ => Release::Unknown,
             },
         })
         .collect();

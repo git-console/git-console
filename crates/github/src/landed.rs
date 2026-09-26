@@ -6,9 +6,16 @@
 //! Check suites per commit are not used: issue and comment workflows add
 //! dozens of suites to a commit, and a 100-commit query with them failed
 //! with HTTP 502. The REST runs list filters by event on the host.
+//!
+//! Releases (NEX-65), measured on neovim and cli/cli (2026-09-26): a page
+//! of releases or tags costs 1 point. The activity feed has no tag events,
+//! so the list is polled. A merge base comes from REST compare
+//! `tip...tag`: the reverse order (`tag...tip`) lists the files of every
+//! change since the tag (835 KB on cli/cli against 10 KB).
 
 use ngt_core::landed::{
-    MainCommit, MainHistory, MergedPr, MergedPrs, PrLink, RunsPage, WorkflowRun,
+    MainCommit, MainHistory, MergedPr, MergedPrs, PrLink, RunsPage, Tag, TagList, TagSource,
+    WorkflowRun,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
@@ -51,6 +58,44 @@ pub const MERGED: &str = "query ($id: ID!, $branch: String!, $after: String) {
     }
   }
 }";
+
+/// 1 point per page. `refs … first: 0` only counts the tags.
+pub const RELEASES: &str = "query ($id: ID!, $after: String) {
+  node(id: $id) {
+    __typename
+    ... on Repository {
+      releases(first: 50, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
+        pageInfo { hasNextPage endCursor }
+        nodes { tagName isDraft isPrerelease createdAt publishedAt tagCommit { oid } }
+      }
+      refs(refPrefix: \"refs/tags/\", first: 0) { totalCount }
+    }
+  }
+}";
+
+/// 1 point per page.
+pub const TAGS: &str = "query ($id: ID!, $after: String) {
+  node(id: $id) {
+    __typename
+    ... on Repository {
+      refs(refPrefix: \"refs/tags/\", first: 100, after: $after,
+           orderBy: { field: TAG_COMMIT_DATE, direction: DESC }) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          name
+          target {
+            __typename
+            ... on Commit { oid committedDate }
+            ... on Tag { target { __typename ... on Commit { oid committedDate } } }
+          }
+        }
+      }
+    }
+  }
+}";
+
+/// Release and tag pages read at most.
+const TAG_PAGES: usize = 4;
 
 /// Merged-PR pages read at most.
 const MERGED_PAGES: usize = 10;
@@ -440,6 +485,242 @@ pub async fn runs(
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(RunsPage::Page { runs, last, etag })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleasesRepo {
+    #[serde(rename = "__typename")]
+    typename: String,
+    releases: Option<ReleasePage>,
+    refs: Option<Count>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Count {
+    total_count: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleasePage {
+    page_info: PageInfo,
+    nodes: Vec<Option<ReleaseNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleaseNode {
+    tag_name: String,
+    is_draft: bool,
+    is_prerelease: bool,
+    created_at: String,
+    published_at: Option<String>,
+    tag_commit: Option<Oid>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TagsRepo {
+    refs: Option<TagPage>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TagPage {
+    page_info: PageInfo,
+    nodes: Vec<Option<TagRef>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TagRef {
+    name: String,
+    target: Option<Target>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Target {
+    #[serde(rename = "__typename")]
+    typename: String,
+    oid: Option<String>,
+    committed_date: Option<String>,
+    target: Option<Box<Target>>,
+}
+
+impl Target {
+    /// The commit an annotated tag or a lightweight one points to. A tag
+    /// of a tree or a blob has none.
+    fn commit(self) -> Option<(String, String)> {
+        match self.typename.as_str() {
+            "Commit" => Some((self.oid?, self.committed_date?)),
+            "Tag" => self.target?.commit(),
+            _ => None,
+        }
+    }
+}
+
+/// Published releases, newest created first, until one was created before
+/// `from_ms`. A repo without a published release gives its tags instead,
+/// newest commit first.
+pub async fn tags(client: &Client, repo_node_id: &str, from_ms: i64) -> Result<TagList> {
+    let mut out = Vec::new();
+    let mut after: Option<String> = None;
+    let mut tag_count = 0;
+    let mut oldest = i64::MAX;
+    let mut reached = false;
+    for _ in 0..TAG_PAGES {
+        let answer = client
+            .graphql::<NodeData<ReleasesRepo>>(
+                RELEASES,
+                serde_json::json!({ "id": repo_node_id, "after": after }),
+            )
+            .await?;
+        let repo = answer.data.node.ok_or_else(gone)?;
+        if repo.typename != "Repository" {
+            return Err(bad(client, "type"));
+        }
+        tag_count = repo
+            .refs
+            .ok_or_else(|| bad(client, "tag count"))?
+            .total_count;
+        let page = repo.releases.ok_or_else(|| bad(client, "release list"))?;
+        for r in page.nodes.into_iter().flatten() {
+            let created = parse_ms(&r.created_at).ok_or_else(|| bad(client, "release time"))?;
+            oldest = oldest.min(created);
+            reached |= created < from_ms;
+            // Drafts are not releases. A release whose tag is gone holds
+            // nothing we can check.
+            let (false, Some(published), Some(commit)) = (r.is_draft, r.published_at, r.tag_commit)
+            else {
+                continue;
+            };
+            if !is_oid(&commit.oid) || r.tag_name.is_empty() {
+                return Err(bad(client, "release"));
+            }
+            out.push(Tag {
+                name: r.tag_name,
+                commit_oid: commit.oid,
+                at_ms: parse_ms(&published).ok_or_else(|| bad(client, "release time"))?,
+                prerelease: r.is_prerelease,
+            });
+        }
+        if reached || !page.page_info.has_next_page {
+            reached = true;
+            break;
+        }
+        after = Some(
+            page.page_info
+                .end_cursor
+                .ok_or_else(|| bad(client, "release cursor"))?,
+        );
+    }
+    if !out.is_empty() {
+        return Ok(TagList {
+            source: TagSource::Releases,
+            tags: out,
+            complete_from_ms: if reached { from_ms } else { oldest },
+        });
+    }
+    if !reached {
+        // Only drafts in the pages read: whether a release follows is not
+        // known.
+        return Err(bad(
+            client,
+            "release list (only drafts in the newest pages)",
+        ));
+    }
+    if tag_count == 0 {
+        return Ok(TagList {
+            source: TagSource::None,
+            tags: Vec::new(),
+            complete_from_ms: from_ms,
+        });
+    }
+    let mut after: Option<String> = None;
+    let mut oldest = i64::MAX;
+    for _ in 0..TAG_PAGES {
+        let answer = client
+            .graphql::<NodeData<TagsRepo>>(
+                TAGS,
+                serde_json::json!({ "id": repo_node_id, "after": after }),
+            )
+            .await?;
+        let page = answer
+            .data
+            .node
+            .ok_or_else(gone)?
+            .refs
+            .ok_or_else(|| bad(client, "tag list"))?;
+        let mut reached = false;
+        for t in page.nodes.into_iter().flatten() {
+            let Some((oid, date)) = t.target.and_then(Target::commit) else {
+                continue;
+            };
+            if !is_oid(&oid) || t.name.is_empty() {
+                return Err(bad(client, "tag"));
+            }
+            let at = parse_ms(&date).ok_or_else(|| bad(client, "tag time"))?;
+            oldest = oldest.min(at);
+            reached |= at < from_ms;
+            out.push(Tag {
+                name: t.name,
+                commit_oid: oid,
+                at_ms: at,
+                prerelease: false,
+            });
+        }
+        if reached || !page.page_info.has_next_page {
+            return Ok(TagList {
+                source: TagSource::Tags,
+                tags: out,
+                complete_from_ms: from_ms,
+            });
+        }
+        after = Some(
+            page.page_info
+                .end_cursor
+                .ok_or_else(|| bad(client, "tag cursor"))?,
+        );
+    }
+    Ok(TagList {
+        source: TagSource::Tags,
+        tags: out,
+        complete_from_ms: oldest,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct Compare {
+    merge_base_commit: Sha,
+}
+
+#[derive(Debug, Deserialize)]
+struct Sha {
+    sha: String,
+}
+
+/// The merge base of `tip` and `other`. `tip...other` lists only the
+/// changes from the base to `other`: none for a tag on the branch.
+pub async fn merge_base(
+    client: &Client,
+    repo_db_id: u64,
+    tip: &str,
+    other: &str,
+) -> Result<String> {
+    if !is_oid(tip) || !is_oid(other) {
+        return Err(Error::Internal("a merge base of a non-commit".into()));
+    }
+    let (c, _) = client
+        .rest_get::<Compare>(&format!(
+            "/repositories/{repo_db_id}/compare/{tip}...{other}?per_page=1"
+        ))
+        .await?;
+    if !is_oid(&c.merge_base_commit.sha) {
+        return Err(bad(client, "merge base"));
+    }
+    Ok(c.merge_base_commit.sha)
 }
 
 #[cfg(test)]

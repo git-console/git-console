@@ -70,6 +70,26 @@ pub enum Conditional<T> {
     },
 }
 
+/// A REST path below the root: it starts with `/`, names no other host,
+/// and has no `.` or `..` segment, also percent-encoded. A compare's
+/// `a...b` is one segment and passes. The URL parser reads `\` as `/`,
+/// so a path with one is refused too.
+fn checked_path(path: &str) -> Result<()> {
+    let route = path.split('?').next().unwrap_or_default();
+    let dots = |seg: &str| {
+        let seg = seg.to_ascii_lowercase().replace("%2e", ".");
+        seg == "." || seg == ".."
+    };
+    if !path.starts_with('/')
+        || path.contains("://")
+        || route.contains('\\')
+        || route.split('/').any(dots)
+    {
+        return Err(Error::Internal(format!("bad REST path `{path}`")));
+    }
+    Ok(())
+}
+
 /// The `after` cursor of the `rel="next"` link. Only cursor characters
 /// pass, so nothing else reaches a URL.
 pub fn next_cursor(link: &str) -> Option<String> {
@@ -226,9 +246,7 @@ impl Client {
     /// `/`). Retried like a query: a GET changes nothing. A 404 is
     /// `NotFound`. Returns the JSON and whether a next page exists.
     pub async fn rest_get<T: DeserializeOwned>(&self, path: &str) -> Result<(T, bool)> {
-        if !path.starts_with('/') || path.contains("..") || path.contains("://") {
-            return Err(Error::Internal(format!("bad REST path `{path}`")));
-        }
+        checked_path(path)?;
         let url = format!("{}{path}", self.rest_base);
         let mut attempt = 0;
         loop {
@@ -273,9 +291,7 @@ impl Client {
         path: &str,
         etag: Option<&str>,
     ) -> Result<Conditional<T>> {
-        if !path.starts_with('/') || path.contains("..") || path.contains("://") {
-            return Err(Error::Internal(format!("bad REST path `{path}`")));
-        }
+        checked_path(path)?;
         let url = format!("{}{path}", self.rest_base);
         let etag_value = etag
             .map(HeaderValue::from_str)
@@ -600,6 +616,29 @@ fn install_crypto_provider() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Traversal segments are refused, also encoded; a compare's three
+    /// dots inside a segment are not traversal.
+    #[test]
+    fn rest_paths_refuse_dot_segments() {
+        for bad in [
+            "repos/x",
+            "/repos/../user",
+            "/repos/x/..",
+            "/repos/./x",
+            "/repos/%2E%2e/user",
+            "/repos\\..\\user",
+            "/repos/x?u=https://evil",
+        ] {
+            assert!(checked_path(bad).is_err(), "{bad}");
+        }
+        for good in [
+            "/repositories/5/compare/abc...def?per_page=1",
+            "/repositories/5/activity?after=a..b",
+        ] {
+            assert!(checked_path(good).is_ok(), "{good}");
+        }
+    }
 
     #[test]
     fn endpoints_per_host_kind() {

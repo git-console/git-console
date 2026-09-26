@@ -126,4 +126,20 @@ pub trait Provider {
         page: u32,
         etag: Option<String>,
     ) -> impl Future<Output = Result<crate::landed::RunsPage>> + Send;
+
+    /// A repo's published releases, newest first, back to `from_ms`; its
+    /// tags if it has no published release (NEX-65).
+    fn tags(
+        &self,
+        repo_node_id: &str,
+        from_ms: i64,
+    ) -> impl Future<Output = Result<crate::landed::TagList>> + Send;
+
+    /// The merge base of two commits of a repo: the best common ancestor.
+    fn merge_base(
+        &self,
+        repo_db_id: u64,
+        a: &str,
+        b: &str,
+    ) -> impl Future<Output = Result<String>> + Send;
 }

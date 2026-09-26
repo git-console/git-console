@@ -1030,6 +1030,52 @@ async fn the_detail_schema_rejects_bad_rows() {
     }
 }
 
+/// NEX-65: the chain and release tables reject rows the code must never
+/// write: a moving tag with a place, two commits with one number, a
+/// release state without its source.
+#[tokio::test]
+async fn the_release_schema_rejects_bad_rows() {
+    let dir = Dir::new("release-schema");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let a = "a".repeat(40);
+    let b = "b".repeat(40);
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys = ON;
+         INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1);
+         INSERT INTO main_chain (repo_db_id, oid, seq) VALUES (7, '{a}', 1);
+         INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
+           VALUES (7, 'v1', '{a}', 1, 0, 0, 1);
+         INSERT INTO landed_sync (repo_db_id, last_attempt_ms) VALUES (7, 1);"
+    ))
+    .unwrap();
+    for sql in [
+        format!("INSERT INTO main_chain (repo_db_id, oid, seq) VALUES (7, '{b}', 1)"),
+        format!("INSERT INTO main_chain (repo_db_id, oid, seq) VALUES (7, '{b}', 0)"),
+        "INSERT INTO main_chain (repo_db_id, oid, seq) VALUES (7, 'short', 2)".into(),
+        format!("INSERT INTO main_chain (repo_db_id, oid, seq) VALUES (8, '{b}', 2)"),
+        format!(
+            "INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
+             VALUES (7, 'nightly', '{b}', 1, 0, 1, 3)"
+        ),
+        format!(
+            "INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
+             VALUES (7, 'v2', '{b}', 1, 0, 0, -1)"
+        ),
+        "UPDATE landed_sync SET tags_success_ms = 1, tags_attempt_ms = 1".into(),
+        "UPDATE landed_sync SET tags_source = 'tags', tags_attempt_ms = 1, tags_success_ms = 2"
+            .into(),
+        "UPDATE landed_sync SET tags_source = 'maybe'".into(),
+    ] {
+        assert!(conn.execute(&sql, []).is_err(), "accepted: {sql}");
+    }
+}
+
 /// A cache from before step 3 upgrades in place and keeps its rows.
 #[tokio::test]
 async fn a_step_two_cache_upgrades_and_keeps_its_data() {
@@ -1043,10 +1089,16 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 10 to 3, as a cache from an older release would be.
+    // Undo steps 11 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TRIGGER pr_head_is_an_oid; DROP TRIGGER pr_head_stays_an_oid;
+        "DROP TABLE main_chain; DROP TABLE release_tags;
+         ALTER TABLE landed_sync DROP COLUMN tags_error;
+         ALTER TABLE landed_sync DROP COLUMN tags_success_ms;
+         ALTER TABLE landed_sync DROP COLUMN tags_attempt_ms;
+         ALTER TABLE landed_sync DROP COLUMN tags_complete_from_ms;
+         ALTER TABLE landed_sync DROP COLUMN tags_source;
+         DROP TRIGGER pr_head_is_an_oid; DROP TRIGGER pr_head_stays_an_oid;
          DROP TRIGGER sync_success_after_attempt; DROP TRIGGER sync_success_stays_after_attempt;
          ALTER TABLE pr_detail_state DROP COLUMN head_oid;
          DROP TRIGGER events_seq_required; DROP INDEX events_seq;
