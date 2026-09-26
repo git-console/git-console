@@ -843,12 +843,21 @@ pub(super) fn record_repo_events(
         .map_err(|e| Error::cache("begin write", e))?;
     let repo = to_i64(r.repo_db_id, "repo ID")?;
     let mut added = 0;
+    // The last sequence number given out: it only grows, also when events
+    // are deleted (NEX-66).
+    let mut seq: i64 = tx
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'event_seq'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read the event sequence", e))?;
     {
         let mut insert = tx
             .prepare_cached(
                 "INSERT INTO events (event_key, repo_db_id, kind, git_ref, before_oid, after_oid,
-                   actor_login, actor_db_id, occurred_at, occurred_at_ms, fetched_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                   actor_login, actor_db_id, occurred_at, occurred_at_ms, fetched_at_ms, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT (event_key) DO NOTHING",
             )
             .map_err(|e| Error::cache("prepare events", e))?;
@@ -856,7 +865,7 @@ pub(super) fn record_repo_events(
             if e.repo_db_id != r.repo_db_id {
                 return Err(Error::Internal("an event of another repo".into()));
             }
-            added += insert
+            let stored = insert
                 .execute(params![
                     e.key,
                     repo,
@@ -869,10 +878,18 @@ pub(super) fn record_repo_events(
                     e.occurred_at,
                     e.occurred_at_ms,
                     started_ms,
+                    seq + 1,
                 ])
                 .map_err(|err| Error::cache(format!("store event {}", e.key), err))?;
+            seq += stored as i64;
+            added += stored;
         }
     }
+    tx.execute(
+        "UPDATE meta SET value = CAST(?1 AS TEXT) WHERE key = 'event_seq'",
+        [seq],
+    )
+    .map_err(|e| Error::cache("store the event sequence", e))?;
     let newest = r.events.first().map(|e| e.key.as_str());
     tx.execute(
         "INSERT INTO event_sync (repo_db_id, etag, newest_key, complete_since_ms,

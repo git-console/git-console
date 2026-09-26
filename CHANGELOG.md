@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Fixed
+- After a cache rebuild, `:activity --since last` no longer hides new
+  events; it says the last look was lost. An event stored after a repo
+  was removed is still marked new.
 - A section query with a word such as `größe` no longer stops the sync.
 - A write whose answer was a server error or could not be read says it
   may have gone through, so it is not sent twice.

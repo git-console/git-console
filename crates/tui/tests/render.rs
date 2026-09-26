@@ -1919,9 +1919,12 @@ mod activity_view {
             last_looked: Some(ngt_core::events::Look {
                 at_ms: NOW - 3 * HOUR,
                 cursor: 6,
+                cache_id: "c1".into(),
             }),
             new_count: 4,
             cursor: 9,
+            cache_id: "c1".into(),
+            look_lost: false,
             problem: None,
         }
     }
@@ -2004,6 +2007,21 @@ mod activity_view {
         let notes = screen.lines().nth(2).unwrap_or_default();
         assert!(
             notes.starts_with("\" ✗ [changes] repos not found or not visible: org/gone"),
+            "{screen}"
+        );
+    }
+
+    /// NEX-66: a look from a rebuilt cache is said, not silently dropped.
+    #[test]
+    fn a_lost_look_is_said() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        f.last_looked = None;
+        f.look_lost = true;
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("the cache was rebuilt since you last looked"),
             "{screen}"
         );
     }

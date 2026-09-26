@@ -312,6 +312,17 @@ impl Cache {
             .await
     }
 
+    /// This cache's random ID, made when it was created (NEX-66).
+    pub async fn cache_id(&self) -> Result<String> {
+        self.call(|conn| {
+            conn.query_row("SELECT value FROM meta WHERE key = 'cache_id'", [], |r| {
+                r.get(0)
+            })
+            .map_err(|e| Error::cache("read the cache ID", e))
+        })
+        .await
+    }
+
     /// Hold every section's next try until `until_ms` or later (NEX-52).
     pub async fn hold_sections(&self, section_key: String, until_ms: i64) -> Result<()> {
         self.call(move |conn| write::hold_sections(conn, &section_key, until_ms))

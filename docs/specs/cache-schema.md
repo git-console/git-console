@@ -265,10 +265,14 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     events or a `world` row.
 
 18. "New since I last looked" (`:activity`) is by insertion order, not by
-    event time: an event the host lists late is still new. The look is
-    the time and the highest event `rowid` seen, saved in the state
-    directory only after a successful read. A refresh keeps the look the
-    view opened with.
+    event time: an event the host lists late is still new. Each event gets
+    `seq` from the `meta` counter `event_seq`, which only grows (schema
+    step 9, NEX-66); never use `rowid` as a cursor, as SQLite can reuse it
+    after a delete. The look is the time, the highest `seq` seen and the
+    cache's random `cache_id` (`meta`), saved in the state directory only
+    after a successful read. A look from another cache ID (a rebuilt
+    cache) reads as never looked, and the view says so. A refresh keeps the
+    look the view opened with.
 
 19. What landed (schema step 8, NEX-50). Each landing event on the default
     branch (push, merge, merge-queue merge, force push; last 30 days) is

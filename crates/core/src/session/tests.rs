@@ -2275,9 +2275,13 @@ mod activity {
     /// Store one event of repo 7 (the section's repo) with a host time
     /// `ago` before now.
     async fn store(cache: &Cache, id: u64, ago: Duration) {
+        store_in(cache, 7, id, ago).await;
+    }
+
+    async fn store_in(cache: &Cache, repo: u64, id: u64, ago: Duration) {
         let e = EventRecord {
             key: format!("activity:{id}"),
-            repo_db_id: 7,
+            repo_db_id: repo,
             kind: "push".into(),
             git_ref: "refs/heads/main".into(),
             before_oid: None,
@@ -2290,7 +2294,7 @@ mod activity {
         cache
             .record_repo_events(
                 RepoEvents {
-                    repo_db_id: 7,
+                    repo_db_id: repo,
                     events: vec![e],
                     etag: None,
                     complete_since_ms: None,
@@ -2329,6 +2333,7 @@ mod activity {
         let first_look = Look {
             at_ms: clock(),
             cursor: first.cursor,
+            cache_id: first.cache_id.clone(),
         };
 
         // Pushed 10 minutes ago, stored only now: after my look.
@@ -2337,7 +2342,7 @@ mod activity {
         run.send(ask(true, None)).await;
         let second = run.until(|u| feed(u).is_some()).await;
         let second = feed(&second).unwrap().clone();
-        assert_eq!(second.last_looked, Some(first_look));
+        assert_eq!(second.last_looked, Some(first_look.clone()));
         let keys: Vec<(&str, bool)> = second
             .rows
             .iter()
@@ -2353,7 +2358,7 @@ mod activity {
         // A refresh pinned to the look this view opened with keeps it,
         // although the saved look moved on.
         store(&cache, 3, 30 * MIN).await;
-        run.send(ask(false, Some(Some(first_look)))).await;
+        run.send(ask(false, Some(Some(first_look.clone())))).await;
         let refresh = run.until(|u| feed(u).is_some()).await;
         let refresh = feed(&refresh).unwrap();
         assert_eq!(refresh.last_looked, Some(first_look));
@@ -2368,11 +2373,102 @@ mod activity {
         let u = run.until(|u| feed(u).is_some()).await;
         let restarted = feed(&u).unwrap();
         assert_eq!(
-            restarted.last_looked.map(|l| l.cursor),
+            restarted.last_looked.as_ref().map(|l| l.cursor),
             Some(second_look_cursor),
             "kept across a restart"
         );
         assert_eq!(restarted.new_count, 1, "only event 3 is new since then");
+    }
+
+    /// NEX-66: a rebuilt cache starts its sequence again. A look from the
+    /// old cache must not hide the new events; the feed says the look is
+    /// lost.
+    #[tokio::test(start_paused = true)]
+    async fn a_look_from_a_rebuilt_cache_hides_nothing() {
+        fresh_clock();
+        let state_dir = Dir::new("looked-rebuild-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, _state, dir) = open_session("looked-rebuild").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        for id in 1..=3 {
+            store(&cache, id, MIN).await;
+        }
+        let ask = Command::Activity {
+            filter: filter(Since::LastLooked),
+            look: true,
+            pinned: None,
+        };
+        run.send(ask.clone()).await;
+        run.until(|u| feed(u).is_some()).await;
+        drop(run);
+
+        // The cache is rebuilt (a new version, a new owner): new file, new
+        // sequence. One event arrives.
+        let path = cache.path().to_owned();
+        drop(cache);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        let rebuilt = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&rebuilt, vec![pr(1)], MIN).await;
+        store(&rebuilt, 9, MIN).await;
+        let (connect, _) = connects(vec![]);
+        let mut run = Run::start(Some((rebuilt, "me@github.com".into())), connect);
+        run.send(ask).await;
+        let u = run.until(|u| feed(u).is_some()).await;
+        let f = feed(&u).unwrap();
+        assert!(f.look_lost);
+        assert_eq!(f.last_looked, None);
+        let keys: Vec<&str> = f.rows.iter().map(|r| r.event.key.as_str()).collect();
+        assert_eq!(keys, ["activity:9"], "the new event shows");
+    }
+
+    /// NEX-66: deleting the repo that holds the newest event must not make
+    /// the next event reuse its number and read as seen.
+    #[tokio::test(start_paused = true)]
+    async fn an_event_after_a_repo_delete_is_still_new() {
+        fresh_clock();
+        let state_dir = Dir::new("looked-prune-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, _state, dir) = open_session("looked-prune").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 8,
+                    node_id: "R_8".into(),
+                    full_name: "org/gone".into(),
+                    is_private: false,
+                },
+                clock(),
+            )
+            .await
+            .unwrap();
+        store(&cache, 1, MIN).await;
+        store_in(&cache, 8, 2, MIN).await;
+        let ask = |look| Command::Activity {
+            filter: filter(Since::Ago(crate::events::DEFAULT_SINCE)),
+            look,
+            pinned: None,
+        };
+        run.send(ask(true)).await;
+        run.until(|u| feed(u).is_some()).await;
+
+        // The repo with the newest event goes (a prune does this).
+        let conn = rusqlite::Connection::open(cache.path()).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON; DELETE FROM repos WHERE repo_db_id = 8;")
+            .unwrap();
+        drop(conn);
+        store(&cache, 3, MIN).await;
+        run.send(ask(false)).await;
+        let u = run.until(|u| feed(u).is_some()).await;
+        let f = feed(&u).unwrap();
+        let rows: Vec<(&str, bool)> = f
+            .rows
+            .iter()
+            .map(|r| (r.event.key.as_str(), r.new))
+            .collect();
+        assert_eq!(rows, [("activity:3", true), ("activity:1", false)]);
     }
 }
 

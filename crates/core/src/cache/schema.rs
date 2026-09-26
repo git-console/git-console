@@ -310,6 +310,25 @@ CREATE TABLE workflow_runs (
 ) STRICT;
 CREATE INDEX runs_by_commit ON workflow_runs (repo_db_id, head_sha);
 "#,
+    // Step 9 (NEX-66): an insertion sequence that is never reused, and an
+    // ID per cache. "Since I last looked" and agent cursors use both: a
+    // rowid can be reused after a delete and restarts in a rebuilt cache.
+    // Existing rows keep their rowid as their sequence, so looks saved
+    // before stay valid.
+    r#"
+ALTER TABLE events ADD COLUMN seq INTEGER CHECK (seq IS NULL OR seq > 0);
+UPDATE events SET seq = rowid;
+CREATE UNIQUE INDEX events_seq ON events (seq);
+CREATE TRIGGER events_seq_required BEFORE INSERT ON events WHEN NEW.seq IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'events.seq is required');
+END;
+INSERT INTO meta (key, value)
+  VALUES ('event_seq', CAST((SELECT coalesce(max(rowid), 0) FROM events) AS TEXT))
+  ON CONFLICT (key) DO UPDATE SET value = excluded.value;
+INSERT INTO meta (key, value) VALUES ('cache_id', lower(hex(randomblob(16))))
+  ON CONFLICT (key) DO NOTHING;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

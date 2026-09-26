@@ -251,6 +251,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   100-commit query with suites fails with HTTP 502.
 - GraphQL `history` cursors hold a space (`<oid> 1`). Send them only as
   query variables.
+- Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
+  can be reused after a delete. Events have `seq` and the cache has
+  `cache_id` (NEX-66).
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 

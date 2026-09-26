@@ -939,18 +939,26 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let now = (self.clock)();
         let file = self.looked_file();
-        let last = match (pinned, file.clone()) {
+        let loaded = match (pinned, file.clone()) {
             (Some(p), _) => p,
             (None, Some(f)) => tokio::task::spawn_blocking(move || looked::load(&f))
                 .await
                 .unwrap_or_default(),
             (None, None) => None,
         };
-        let window = match (filter.since, last) {
+        // A look's cursor means something only in the cache that gave it
+        // (NEX-66): after a rebuild it would hide every new event.
+        let cache_id = match cache.cache_id().await {
+            Ok(id) => id,
+            Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
+        };
+        let look_lost = loaded.as_ref().is_some_and(|l| l.cache_id != cache_id);
+        let last = loaded.filter(|_| !look_lost);
+        let window = match (filter.since, &last) {
             (Since::Ago(d), _) => Window {
                 since_ms: Some(now - ms(d)),
                 after: None,
-                mark_after: last.map(|l| l.cursor),
+                mark_after: last.as_ref().map(|l| l.cursor),
             },
             (Since::LastLooked, Some(l)) => Window {
                 since_ms: None,
@@ -970,6 +978,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let feed = match cache.event_feed(filter, window, world).await {
             Ok(mut feed) => {
                 feed.last_looked = last;
+                feed.look_lost = look_lost;
                 feed.problem = self.events_problem.clone();
                 feed
             }
@@ -979,8 +988,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             let seen = Look {
                 at_ms: now,
                 cursor: feed.cursor,
+                cache_id: feed.cache_id.clone(),
             };
-            let saved = tokio::task::spawn_blocking(move || looked::save(&f, seen)).await;
+            let saved = tokio::task::spawn_blocking(move || looked::save(&f, &seen)).await;
             if let Ok(Err(e)) = saved {
                 tracing::warn!("cannot save when I last looked: {e}");
             }

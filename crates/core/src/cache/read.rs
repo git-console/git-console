@@ -539,7 +539,7 @@ pub(super) fn event_feed(
         .collect::<Result<_>>()?;
     let world_json = json(&world_ids)?;
     let filter = "(?1 IS NULL OR e.occurred_at_ms >= ?1)
-        AND (?7 IS NULL OR e.rowid > ?7)
+        AND (?7 IS NULL OR e.seq > ?7)
         AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
         AND (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE)";
     // ?5 lists the kinds asked for; empty: all but the hidden ones (?6).
@@ -556,7 +556,7 @@ pub(super) fn event_feed(
     let sql = format!(
         "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
                 e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
-                e.rowid
+                e.seq
          FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
          WHERE {filter} AND {wanted} AND ?4 >= 0
          ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC
@@ -631,13 +631,17 @@ pub(super) fn event_feed(
         0
     };
     let new_count = match w.mark_after {
-        Some(m) => count(&format!("{wanted} AND e.rowid > {m}"))?,
+        Some(m) => count(&format!("{wanted} AND e.seq > {m}"))?,
         None => 0,
     };
-    let cursor: i64 = tx
-        .query_row("SELECT coalesce(max(rowid), 0) FROM events", [], |r| {
-            r.get(0)
-        })
+    // The last sequence number given out, and which cache gave it (NEX-66).
+    let (cursor, cache_id): (i64, String) = tx
+        .query_row(
+            "SELECT (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'event_seq'),
+                    (SELECT value FROM meta WHERE key = 'cache_id')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .map_err(|e| Error::cache("read event cursor", e))?;
     // The state of the repos synced now, narrowed to the filtered repo.
     let (repos, failing, never, synced, complete_never, complete): (
@@ -684,6 +688,8 @@ pub(super) fn event_feed(
         last_looked: None,
         new_count,
         cursor,
+        cache_id,
+        look_lost: false,
         problem: None,
     })
 }

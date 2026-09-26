@@ -113,7 +113,7 @@ impl ActivityView {
         Command::Activity {
             filter: self.filter.clone(),
             look: false,
-            pinned: self.pinned,
+            pinned: self.pinned.clone(),
         }
     }
 
@@ -162,7 +162,7 @@ impl ActivityView {
         };
         let mut spans = vec![Span::styled(" Activity ", t.title)];
         // First, so a narrow terminal cuts the counts, not this.
-        if let Some(look) = f.last_looked {
+        if let Some(look) = &f.last_looked {
             let style = if f.new_count > 0 { t.warn } else { t.dim };
             spans.push(Span::styled(
                 format!(
@@ -198,6 +198,14 @@ impl ActivityView {
             notes.push(Span::styled(
                 format!("{} {}", t.icons.bad, clean(p)),
                 t.alert,
+            ));
+        }
+        // The last look was in another cache, so nothing can be marked
+        // new (NEX-66).
+        if f.look_lost {
+            notes.push(Span::styled(
+                "the cache was rebuilt since you last looked: nothing is marked new",
+                t.warn,
             ));
         }
         if f.failing > 0 {
@@ -322,7 +330,7 @@ impl Component for ActivityView {
         Some(Command::Activity {
             filter: self.filter.clone(),
             look: self.pinned.is_none(),
-            pinned: self.pinned,
+            pinned: self.pinned.clone(),
         })
     }
 
@@ -355,7 +363,7 @@ impl Component for ActivityView {
         match event {
             Update::Activity(feed) => {
                 if self.pinned.is_none() {
-                    self.pinned = Some(feed.last_looked);
+                    self.pinned = Some(feed.last_looked.clone());
                 }
                 self.feed = Some((**feed).clone());
                 self.error = None;

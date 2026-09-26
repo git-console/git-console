@@ -550,11 +550,13 @@ pub struct FeedRow {
 }
 
 /// One look at the feed: when, and the store's insertion cursor then.
-/// Events stored later are new.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Events stored later are new. The cursor means something only in the
+/// cache that gave it (NEX-66).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Look {
     pub at_ms: i64,
     pub cursor: i64,
+    pub cache_id: String,
 }
 
 /// A feed and how far it can be trusted.
@@ -580,8 +582,13 @@ pub struct Feed {
     pub last_looked: Option<Look>,
     /// Rows stored after that look.
     pub new_count: u64,
-    /// The store's insertion cursor at this read.
+    /// The store's insertion cursor at this read, and the cache it belongs
+    /// to (NEX-66).
     pub cursor: i64,
+    pub cache_id: String,
+    /// My last look was for another cache (rebuilt, or new): nothing can
+    /// be marked new.
+    pub look_lost: bool,
     /// Why the last sync of my world's events stopped or left repos out,
     /// if it did (NEX-52). Filled in by the session, not the cache.
     pub problem: Option<String>,
@@ -605,14 +612,19 @@ pub mod looked {
     }
 
     /// `None`: never looked, or the file is unreadable (logged). A file
-    /// from before NEX-60 (a time only) counts as never looked.
+    /// from before NEX-66 (no cache ID) counts as never looked.
     pub fn load(path: &Path) -> Option<super::Look> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 let mut parts = text.split_whitespace();
                 let at_ms = parts.next()?.parse().ok()?;
                 let cursor = parts.next()?.parse().ok()?;
-                Some(super::Look { at_ms, cursor })
+                let cache_id = parts.next()?.to_owned();
+                Some(super::Look {
+                    at_ms,
+                    cursor,
+                    cache_id,
+                })
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => {
@@ -622,11 +634,14 @@ pub mod looked {
         }
     }
 
-    pub fn save(path: &Path, look: super::Look) -> crate::Result<()> {
+    pub fn save(path: &Path, look: &super::Look) -> crate::Result<()> {
         if let Some(dir) = path.parent() {
             crate::paths::ensure_private_dir(dir)?;
         }
-        crate::paths::write_private(path, &format!("{} {}\n", look.at_ms, look.cursor))
+        crate::paths::write_private(
+            path,
+            &format!("{} {} {}\n", look.at_ms, look.cursor, look.cache_id),
+        )
     }
 }
 
