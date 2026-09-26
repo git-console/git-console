@@ -731,6 +731,8 @@ impl Component for PrListView {
             | Update::DiffFailed { .. }
             | Update::Activity(_)
             | Update::ActivityFailed(_)
+            | Update::Landed(_)
+            | Update::LandedFailed(_)
             | Update::EventsChanged => {}
         }
     }

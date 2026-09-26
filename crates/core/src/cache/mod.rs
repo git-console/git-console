@@ -228,6 +228,51 @@ impl Cache {
             .await
     }
 
+    /// Where one repo's landed data stands (NEX-50).
+    pub async fn landed_work(
+        &self,
+        repo_db_id: u64,
+        from_ms: i64,
+    ) -> Result<crate::landed::LandedWork> {
+        self.call(move |conn| read::landed_work(conn, repo_db_id, from_ms))
+            .await
+    }
+
+    /// Store one repo's landed sync. Returns the commit and run rows written.
+    pub async fn record_landed(
+        &self,
+        landed: crate::landed::RepoLanded,
+        started_ms: i64,
+        now_ms: i64,
+    ) -> Result<usize> {
+        self.call(move |conn| write::record_landed(conn, &landed, started_ms, now_ms))
+            .await
+    }
+
+    /// A failed landed sync of one repo; what it stored stays.
+    pub async fn record_landed_failure(
+        &self,
+        repo_db_id: u64,
+        started_ms: i64,
+        error: String,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_landed_failure(conn, repo_db_id, started_ms, &error))
+            .await
+    }
+
+    /// What landed in my world from `since_ms` on (NEX-50).
+    pub async fn landed_feed(
+        &self,
+        filter: crate::landed::Filter,
+        since_ms: i64,
+        world: Vec<u64>,
+    ) -> Result<crate::landed::Feed> {
+        self.call(move |conn| {
+            read::landed_feed(conn, &filter, since_ms, &world, crate::landed::FEED_LIMIT)
+        })
+        .await
+    }
+
     /// Claim the shared event sync until `until_ms` (ADR 0015's claim, for
     /// the scope `events`).
     pub async fn claim_events(&self, now_ms: i64, until_ms: i64) -> Result<bool> {

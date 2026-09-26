@@ -88,4 +88,42 @@ pub trait Provider {
     /// Send one confirmed write. Sent once, never retried: after a network
     /// error the host may or may not have applied it.
     fn write(&self, write: &Write) -> impl Future<Output = Result<()>> + Send;
+
+    /// One page of a repo's default-branch history, newest first, by the
+    /// repo's node ID (NEX-50). `after`: the cursor of an older page.
+    fn main_history(
+        &self,
+        repo_node_id: &str,
+        after: Option<String>,
+    ) -> impl Future<Output = Result<crate::landed::MainHistory>> + Send;
+
+    /// PRs merged into `branch`, newest updated first, back to `since_ms`.
+    fn merged_prs(
+        &self,
+        repo_node_id: &str,
+        branch: &str,
+        since_ms: i64,
+    ) -> impl Future<Output = Result<crate::landed::MergedPrs>> + Send;
+
+    /// The merged PR into `branch` of each commit, for commits the merged
+    /// list did not match.
+    fn commit_prs(
+        &self,
+        repo_node_id: &str,
+        branch: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, crate::landed::PrLink)>>> + Send;
+
+    /// One page (from 1) of a repo's Actions runs of `event` created from
+    /// `from_day` (`YYYY-MM-DD`, UTC) on; `push` runs of `branch` only.
+    /// `etag` for the first page only.
+    fn workflow_runs(
+        &self,
+        repo_db_id: u64,
+        event: &str,
+        branch: &str,
+        from_day: &str,
+        page: u32,
+        etag: Option<String>,
+    ) -> impl Future<Output = Result<crate::landed::RunsPage>> + Send;
 }

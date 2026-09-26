@@ -195,6 +195,8 @@ pub fn interval(presence: crate::session::schedule::Presence) -> Option<Duration
 pub struct WorldSync {
     pub repos: usize,
     pub new_events: usize,
+    /// Landed commits and runs written (NEX-50).
+    pub landed: usize,
     /// Repos whose sync failed, with the error; their stored events stay.
     pub failed: Vec<(u64, String)>,
 }
@@ -249,6 +251,24 @@ pub async fn sync_world<P: crate::provider::Provider>(
         match read {
             Ok(r) => {
                 out.new_events += cache.record_repo_events(r, started, clock()).await?;
+                // What landed on the default branch (NEX-50), from the events
+                // just stored.
+                let started = clock();
+                match crate::landed::sync_repo(provider, cache, repo, started).await {
+                    Ok(l) => {
+                        out.landed += cache.record_landed(l, started, clock()).await?;
+                    }
+                    Err(e) => {
+                        tracing::warn!(code = e.code().as_str(), "landed of repo {repo}: {e}");
+                        cache
+                            .record_landed_failure(repo, started, e.to_string())
+                            .await?;
+                        if stops_all(&e) {
+                            return Err(e);
+                        }
+                        out.failed.push((repo, e.to_string()));
+                    }
+                }
             }
             Err(e) => {
                 tracing::warn!(code = e.code().as_str(), "events of repo {repo}: {e}");

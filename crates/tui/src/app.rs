@@ -91,6 +91,12 @@ const GLOBAL: &[Entry] = &[
         label: "activity",
         priority: 2,
     },
+    Entry {
+        keys: &[Key::char('L')],
+        hint: "L",
+        label: "landed",
+        priority: 2,
+    },
 ];
 
 const BACK: usize = 0;
@@ -101,6 +107,7 @@ const BACK_KEY: usize = 6;
 const FORWARD: usize = 7;
 const LAST: usize = 8;
 const ACTIVITY: usize = 9;
+const LANDED: usize = 10;
 
 /// A write on its way (NEX-37). One at a time; each step waits for the
 /// one before, so nothing is sent that the user did not confirm.
@@ -439,6 +446,12 @@ impl App {
                 let action = self.activity_view(filter);
                 self.handle_action(action);
             }
+            grammar::Command::Landed(args) => {
+                let filter = ngt_core::landed::Filter::from_args(&args)?;
+                self.bar = None;
+                let action = self.landed_view(filter);
+                self.handle_action(action);
+            }
             grammar::Command::Doctor(_) => {
                 return Err("doctor runs in a shell: ngt doctor".into());
             }
@@ -489,6 +502,14 @@ impl App {
         )))
     }
 
+    /// What landed, with `filter`; the push asks the session for it.
+    fn landed_view(&self, filter: ngt_core::landed::Filter) -> Action {
+        Action::Push(Box::new(crate::components::landed::LandedView::new(
+            filter,
+            self.tz.clone(),
+        )))
+    }
+
     /// Close every view above the list; `]` brings them back in order.
     fn close_to_root(&mut self) {
         if self.stack.len() > 1 {
@@ -521,6 +542,10 @@ impl App {
                 actor: None,
                 kinds: Vec::new(),
                 since: ngt_core::events::Since::Ago(ngt_core::events::DEFAULT_SINCE),
+            }),
+            LANDED => self.landed_view(ngt_core::landed::Filter {
+                repo: None,
+                since: ngt_core::landed::DEFAULT_SINCE,
             }),
             HELP => {
                 self.help = Some(Help {

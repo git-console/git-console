@@ -992,3 +992,160 @@ pub(super) fn to_i64(value: u64, what: &str) -> Result<i64> {
     i64::try_from(value)
         .map_err(|_| Error::Internal(format!("{what} {value} is too large to store")))
 }
+
+/// Store one repo's landed sync in one transaction (NEX-50): the mapped
+/// events, the landed commits, the runs, and where the runs lists stand.
+/// Runs older than the reach go. Returns the commit and run rows written.
+pub(super) fn record_landed(
+    conn: &mut Connection,
+    l: &crate::landed::RepoLanded,
+    started_ms: i64,
+    now_ms: i64,
+) -> Result<usize> {
+    use crate::landed::PrLink;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let repo = to_i64(l.repo_db_id, "repo ID")?;
+    let mut added = 0;
+    {
+        let mut commit = tx
+            .prepare_cached(
+                "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
+                   author_login, pr_state, pr_number)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT (repo_db_id, oid) DO UPDATE SET
+                   event_key = excluded.event_key, position = excluded.position,
+                   headline = excluded.headline, author_login = excluded.author_login,
+                   pr_state = excluded.pr_state, pr_number = excluded.pr_number",
+            )
+            .map_err(|e| Error::cache("prepare landed commits", e))?;
+        for c in &l.commits {
+            let (state, number) = match c.pr {
+                PrLink::Pr(n) => ("pr", Some(to_i64(n, "PR number")?)),
+                PrLink::None => ("none", None),
+                PrLink::Unknown => ("unknown", None),
+            };
+            added += commit
+                .execute(params![
+                    repo,
+                    c.oid,
+                    c.event_key,
+                    i64::from(c.position),
+                    c.headline,
+                    c.author_login,
+                    state,
+                    number
+                ])
+                .map_err(|e| Error::cache(format!("store landed commit {}", c.oid), e))?;
+        }
+        let mut event = tx
+            .prepare_cached(
+                "INSERT INTO landed_events (event_key, state) VALUES (?1, ?2)
+                 ON CONFLICT (event_key) DO UPDATE SET state = excluded.state",
+            )
+            .map_err(|e| Error::cache("prepare landed events", e))?;
+        for (key, state) in &l.events {
+            event
+                .execute(params![key, state.as_str()])
+                .map_err(|e| Error::cache(format!("store landed event {key}"), e))?;
+        }
+        let mut run = tx
+            .prepare_cached(
+                "INSERT INTO workflow_runs (run_id, repo_db_id, workflow_id, name, event, head_sha,
+                   status, conclusion, attempt, created_at_ms, fetched_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT (run_id) DO UPDATE SET
+                   status = excluded.status, conclusion = excluded.conclusion,
+                   attempt = excluded.attempt, name = excluded.name,
+                   fetched_at_ms = excluded.fetched_at_ms
+                 WHERE excluded.fetched_at_ms >= workflow_runs.fetched_at_ms",
+            )
+            .map_err(|e| Error::cache("prepare runs", e))?;
+        for r in &l.runs {
+            added += run
+                .execute(params![
+                    to_i64(r.run_id, "run ID")?,
+                    repo,
+                    to_i64(r.workflow_id, "workflow ID")?,
+                    r.name,
+                    r.event,
+                    r.head_sha,
+                    r.status,
+                    r.conclusion,
+                    i64::from(r.attempt),
+                    r.created_at_ms,
+                    started_ms
+                ])
+                .map_err(|e| Error::cache(format!("store run {}", r.run_id), e))?;
+        }
+    }
+    let (push_etag, push_since) = l
+        .push
+        .as_ref()
+        .map_or((None, None), |r| (r.etag.clone(), r.since_ms));
+    let (queue_etag, queue_since) = l
+        .queue
+        .as_ref()
+        .map_or((None, None), |r| (r.etag.clone(), r.since_ms));
+    tx.execute(
+        "INSERT INTO landed_sync (repo_db_id, branch, push_etag, queue_etag, push_since_ms,
+           queue_since_ms, last_attempt_ms, last_success_ms, last_error)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL)
+         ON CONFLICT (repo_db_id) DO UPDATE SET
+           branch = coalesce(excluded.branch, landed_sync.branch),
+           push_etag = CASE WHEN ?8 THEN excluded.push_etag ELSE landed_sync.push_etag END,
+           push_since_ms = CASE WHEN ?8 THEN excluded.push_since_ms ELSE landed_sync.push_since_ms END,
+           queue_etag = CASE WHEN ?9 THEN excluded.queue_etag ELSE landed_sync.queue_etag END,
+           queue_since_ms = CASE WHEN ?9 THEN excluded.queue_since_ms ELSE landed_sync.queue_since_ms END,
+           last_attempt_ms = max(landed_sync.last_attempt_ms, excluded.last_attempt_ms),
+           last_success_ms = excluded.last_success_ms, last_error = NULL",
+        params![
+            repo,
+            l.branch,
+            push_etag,
+            queue_etag,
+            push_since,
+            queue_since,
+            started_ms,
+            l.push.is_some(),
+            l.queue.is_some()
+        ],
+    )
+    .map_err(|e| Error::cache("store landed sync", e))?;
+    // Runs of commits past the reach: no view shows them any more. The
+    // list completeness moves with them.
+    let oldest = now_ms - crate::landed::REACH.as_millis() as i64 - 86_400_000;
+    tx.execute(
+        "DELETE FROM workflow_runs WHERE repo_db_id = ?1 AND created_at_ms < ?2",
+        params![repo, oldest],
+    )
+    .map_err(|e| Error::cache("remove old runs", e))?;
+    tx.execute(
+        "UPDATE landed_sync SET push_since_ms = max(push_since_ms, ?2),
+           queue_since_ms = max(queue_since_ms, ?2)
+         WHERE repo_db_id = ?1",
+        params![repo, oldest],
+    )
+    .map_err(|e| Error::cache("move runs completeness", e))?;
+    tx.commit().map_err(|e| Error::cache("commit landed", e))?;
+    Ok(added)
+}
+
+/// A failed landed sync of one repo; what it stored stays.
+pub(super) fn record_landed_failure(
+    conn: &Connection,
+    repo_db_id: u64,
+    started_ms: i64,
+    error: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO landed_sync (repo_db_id, last_attempt_ms, last_error) VALUES (?1, ?2, ?3)
+         ON CONFLICT (repo_db_id) DO UPDATE SET
+           last_attempt_ms = max(landed_sync.last_attempt_ms, excluded.last_attempt_ms),
+           last_error = excluded.last_error",
+        params![to_i64(repo_db_id, "repo ID")?, started_ms, error],
+    )
+    .map_err(|e| Error::cache("store landed sync failure", e))?;
+    Ok(())
+}

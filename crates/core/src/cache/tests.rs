@@ -1034,10 +1034,12 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 7 to 3, as a cache from an older release would be.
+    // Undo steps 8 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE world; ALTER TABLE pull_requests DROP COLUMN base_ref;
+        "DROP TABLE workflow_runs; DROP TABLE landed_commits; DROP TABLE landed_events;
+         DROP TABLE landed_sync;
+         DROP TABLE world; ALTER TABLE pull_requests DROP COLUMN base_ref;
          DROP TABLE event_sync; DROP TABLE events;
          DROP TABLE pr_diff_files; DROP TABLE pr_diffs;
          DROP TABLE review_changes;

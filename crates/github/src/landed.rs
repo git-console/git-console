@@ -1,0 +1,454 @@
+//! What landed on a repo's default branch (NEX-50): its history, the PRs
+//! merged into it, and the Actions runs on its commits.
+//!
+//! Measured on cli/cli, rust-analyzer and next.js (2026-09-26): a history
+//! page of 100 commits costs 1 point; the merged-PR list 1 point per page.
+//! Check suites per commit are not used: issue and comment workflows add
+//! dozens of suites to a commit, and a 100-commit query with them failed
+//! with HTTP 502. The REST runs list filters by event on the host.
+
+use ngt_core::landed::{
+    MainCommit, MainHistory, MergedPr, MergedPrs, PrLink, RunsPage, WorkflowRun,
+};
+use ngt_core::{Error, Result};
+use serde::Deserialize;
+
+use crate::client::{Client, Conditional};
+use crate::since::is_oid;
+use crate::time::parse_ms;
+
+/// 1 point per page.
+pub const HISTORY: &str = "query ($id: ID!, $after: String) {
+  node(id: $id) {
+    __typename
+    ... on Repository {
+      defaultBranchRef {
+        name
+        target {
+          ... on Commit {
+            oid
+            history(first: 100, after: $after) {
+              pageInfo { hasNextPage endCursor }
+              nodes { oid messageHeadline parents(first: 1) { nodes { oid } } author { user { login } } }
+            }
+          }
+        }
+      }
+    }
+  }
+}";
+
+/// 1 point per page.
+pub const MERGED: &str = "query ($id: ID!, $branch: String!, $after: String) {
+  node(id: $id) {
+    __typename
+    ... on Repository {
+      pullRequests(states: MERGED, baseRefName: $branch, first: 50, after: $after,
+                   orderBy: { field: UPDATED_AT, direction: DESC }) {
+        pageInfo { hasNextPage endCursor }
+        nodes { number updatedAt mergeCommit { oid } }
+      }
+    }
+  }
+}";
+
+/// Merged-PR pages read at most.
+const MERGED_PAGES: usize = 10;
+/// Commits asked in one `commit_prs` query: `associatedPullRequests` is
+/// the slow field (about 4 s for 50 commits on next.js).
+pub const COMMITS_PER_QUERY: usize = 25;
+/// Runs per page.
+const RUNS_PER_PAGE: usize = 100;
+
+#[derive(Debug, Deserialize)]
+struct NodeData<T> {
+    node: Option<T>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryRepo {
+    #[serde(rename = "__typename")]
+    typename: String,
+    default_branch_ref: Option<BranchRef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BranchRef {
+    name: String,
+    target: Option<Tip>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Tip {
+    oid: Option<String>,
+    history: Option<History>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct History {
+    page_info: PageInfo,
+    nodes: Vec<Option<HistoryCommit>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryCommit {
+    oid: String,
+    message_headline: String,
+    parents: Nodes<Oid>,
+    author: Option<Author>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Author {
+    user: Option<Login>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Login {
+    login: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Nodes<T> {
+    nodes: Vec<Option<T>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Oid {
+    oid: String,
+}
+
+fn bad(client: &Client, what: &str) -> Error {
+    Error::Host {
+        host: client.host().to_string(),
+        message: format!("landed answer is missing or has an invalid {what}"),
+    }
+}
+
+fn gone() -> Error {
+    Error::NotFound {
+        what: "the repository (deleted, or not visible to this token)".into(),
+    }
+}
+
+pub async fn history(
+    client: &Client,
+    repo_node_id: &str,
+    after: Option<String>,
+) -> Result<MainHistory> {
+    let answer = client
+        .graphql::<NodeData<HistoryRepo>>(
+            HISTORY,
+            serde_json::json!({ "id": repo_node_id, "after": after }),
+        )
+        .await?;
+    let repo = answer.data.node.ok_or_else(gone)?;
+    if repo.typename != "Repository" {
+        return Err(bad(client, "type"));
+    }
+    let branch = repo
+        .default_branch_ref
+        .ok_or_else(|| bad(client, "default branch"))?;
+    let tip = branch.target.ok_or_else(|| bad(client, "branch tip"))?;
+    let oid = tip.oid.ok_or_else(|| bad(client, "branch tip"))?;
+    let h = tip.history.ok_or_else(|| bad(client, "history"))?;
+    let commits = h
+        .nodes
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            if !is_oid(&c.oid) {
+                return Err(bad(client, "commit ID"));
+            }
+            Ok(MainCommit {
+                parent: c.parents.nodes.into_iter().flatten().next().map(|p| p.oid),
+                oid: c.oid,
+                headline: c.message_headline,
+                author_login: c.author.and_then(|a| a.user).map(|u| u.login),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let next = match (h.page_info.has_next_page, h.page_info.end_cursor) {
+        (false, _) => None,
+        (true, Some(c)) => Some(c),
+        (true, None) => return Err(bad(client, "history cursor")),
+    };
+    Ok(MainHistory {
+        branch: branch.name,
+        tip: oid,
+        commits,
+        next,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergedRepo {
+    pull_requests: Option<PrPage>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrPage {
+    page_info: PageInfo,
+    nodes: Vec<Option<PrNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrNode {
+    number: u64,
+    updated_at: String,
+    merge_commit: Option<Oid>,
+}
+
+/// Merged PRs, newest updated first, until one was last updated before
+/// `since_ms`: a PR's update time is never before its merge.
+pub async fn merged(
+    client: &Client,
+    repo_node_id: &str,
+    branch: &str,
+    since_ms: i64,
+) -> Result<MergedPrs> {
+    let mut prs = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MERGED_PAGES {
+        let answer = client
+            .graphql::<NodeData<MergedRepo>>(
+                MERGED,
+                serde_json::json!({ "id": repo_node_id, "branch": branch, "after": after }),
+            )
+            .await?;
+        let page = answer
+            .data
+            .node
+            .ok_or_else(gone)?
+            .pull_requests
+            .ok_or_else(|| bad(client, "PR list"))?;
+        let mut reached = false;
+        for pr in page.nodes.into_iter().flatten() {
+            let updated = parse_ms(&pr.updated_at).ok_or_else(|| bad(client, "PR time"))?;
+            if updated < since_ms {
+                reached = true;
+                break;
+            }
+            if let Some(m) = pr.merge_commit {
+                prs.push(MergedPr {
+                    number: pr.number,
+                    merge_oid: m.oid,
+                });
+            }
+        }
+        if reached || !page.page_info.has_next_page {
+            return Ok(MergedPrs {
+                prs,
+                complete: true,
+            });
+        }
+        after = Some(
+            page.page_info
+                .end_cursor
+                .ok_or_else(|| bad(client, "PR cursor"))?,
+        );
+    }
+    Ok(MergedPrs {
+        prs,
+        complete: false,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Associated {
+    associated_pull_requests: Option<Nodes<AssocPr>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AssocPr {
+    number: u64,
+    merged: bool,
+    base_ref_name: String,
+}
+
+/// The merged PR into `branch` of each commit. A commit with no merged
+/// PR into the branch was pushed directly; a commit the host does not
+/// find is unknown.
+pub async fn commit_prs(
+    client: &Client,
+    repo_node_id: &str,
+    branch: &str,
+    oids: &[String],
+) -> Result<Vec<(String, PrLink)>> {
+    let mut out = Vec::new();
+    for chunk in oids.chunks(COMMITS_PER_QUERY) {
+        let mut vars = vec!["$id: ID!".to_owned()];
+        let mut fields = String::new();
+        let mut values = serde_json::Map::new();
+        values.insert("id".into(), repo_node_id.into());
+        for (i, oid) in chunk.iter().enumerate() {
+            if !is_oid(oid) {
+                return Err(Error::Internal(
+                    "a landed commit is not an object ID".into(),
+                ));
+            }
+            vars.push(format!("$o{i}: GitObjectID!"));
+            fields.push_str(&format!(
+                "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName }} }} }} }}\n"
+            ));
+            values.insert(format!("o{i}"), oid.as_str().into());
+        }
+        let query = format!(
+            "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
+            vars.join(", ")
+        );
+        let answer = client
+            .graphql::<NodeData<serde_json::Map<String, serde_json::Value>>>(
+                &query,
+                serde_json::Value::Object(values),
+            )
+            .await?;
+        let repo = answer.data.node.ok_or_else(gone)?;
+        for (i, oid) in chunk.iter().enumerate() {
+            let link = match repo.get(&format!("c{i}")) {
+                Some(serde_json::Value::Null) | None => PrLink::Unknown,
+                Some(v) => {
+                    let a: Associated =
+                        serde_json::from_value(v.clone()).map_err(|_| bad(client, "commit PRs"))?;
+                    let prs = a
+                        .associated_pull_requests
+                        .ok_or_else(|| bad(client, "commit PRs"))?;
+                    prs.nodes
+                        .into_iter()
+                        .flatten()
+                        .find(|p| p.merged && p.base_ref_name == branch)
+                        .map_or(PrLink::None, |p| PrLink::Pr(p.number))
+                }
+            };
+            out.push((oid.clone(), link));
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Deserialize)]
+struct Runs {
+    workflow_runs: Vec<Run>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Run {
+    id: u64,
+    workflow_id: u64,
+    name: Option<String>,
+    event: String,
+    head_sha: String,
+    head_branch: Option<String>,
+    status: Option<String>,
+    conclusion: Option<String>,
+    run_attempt: Option<u32>,
+    created_at: String,
+}
+
+/// Percent-encode a query value: only unreserved characters pass.
+fn encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+pub async fn runs(
+    client: &Client,
+    repo_db_id: u64,
+    event: &str,
+    branch: &str,
+    from_day: &str,
+    page: u32,
+    etag: Option<String>,
+) -> Result<RunsPage> {
+    let day_ok = from_day.len() == 10
+        && from_day.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    if !matches!(event, "push" | "merge_group") || !day_ok || page == 0 {
+        return Err(Error::Internal("bad workflow runs request".into()));
+    }
+    let mut path = format!(
+        "/repositories/{repo_db_id}/actions/runs?event={event}&per_page={RUNS_PER_PAGE}&page={page}&created=%3E%3D{from_day}"
+    );
+    if event == "push" {
+        path.push_str("&branch=");
+        path.push_str(&encode(branch));
+    }
+    let (data, etag) = match client.rest_get_if::<Runs>(&path, etag.as_deref()).await? {
+        Conditional::NotModified => return Ok(RunsPage::NotModified),
+        Conditional::Page { data, etag, .. } => (data, etag),
+    };
+    let last = data.workflow_runs.len() < RUNS_PER_PAGE;
+    // Merge-queue runs run on `gh-readonly-queue/<branch>/…`; their commit
+    // is the one that lands on the branch.
+    let queue = format!("gh-readonly-queue/{branch}/");
+    let runs = data
+        .workflow_runs
+        .into_iter()
+        .filter(|r| match r.event.as_str() {
+            "push" => r.head_branch.as_deref() == Some(branch),
+            "merge_group" => r
+                .head_branch
+                .as_deref()
+                .is_some_and(|b| b.starts_with(&queue)),
+            _ => false,
+        })
+        .map(|r| {
+            if !is_oid(&r.head_sha) || r.id == 0 || r.workflow_id == 0 {
+                return Err(bad(client, "workflow run"));
+            }
+            Ok(WorkflowRun {
+                created_at_ms: parse_ms(&r.created_at).ok_or_else(|| bad(client, "run time"))?,
+                run_id: r.id,
+                workflow_id: r.workflow_id,
+                name: r.name.unwrap_or_default(),
+                event: r.event,
+                head_sha: r.head_sha,
+                status: r
+                    .status
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| bad(client, "run status"))?,
+                conclusion: r.conclusion.filter(|c| !c.is_empty()),
+                attempt: r.run_attempt.unwrap_or(1).max(1),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(RunsPage::Page { runs, last, etag })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_names_are_encoded() {
+        assert_eq!(encode("main"), "main");
+        assert_eq!(encode("release/1.0+x&y=z"), "release%2F1.0%2Bx%26y%3Dz");
+    }
+}

@@ -104,3 +104,8 @@ Events are read every 5 minutes while you use ngt, every 15 while you are
 away, and not at all after 30 minutes idle. An unchanged feed costs no
 rate limit. Events are kept for 90 days.
 
+The same sync reads what landed on each repo's default branch (`:landed`,
+NEX-50): 1 GraphQL point per 100 commits of history when new landings
+arrive, 1 point for their PRs, and two Actions runs lists (REST, free when
+unchanged) while commits landed in the last 30 days.
+

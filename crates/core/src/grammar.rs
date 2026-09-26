@@ -21,6 +21,18 @@ pub enum Command {
     Sync,
     /// What happened in my repos: pushes, force pushes and merges.
     Activity(ActivityArgs),
+    /// What landed on my repos' default branches, with its PR and CI.
+    Landed(LandedArgs),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
+pub struct LandedArgs {
+    /// Only this repo (owner/name).
+    #[arg(long, value_name = "OWNER/NAME")]
+    pub repo: Option<String>,
+    /// How far back: 30m, 12h or 7d, at most 30d. Default: 1d.
+    #[arg(long, value_name = "WHEN")]
+    pub since: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]

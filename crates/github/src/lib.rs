@@ -5,6 +5,7 @@ pub mod auth;
 pub mod client;
 pub mod detail;
 pub mod files;
+pub mod landed;
 pub mod search;
 pub mod since;
 mod time;
@@ -136,6 +137,53 @@ impl Provider for GitHub {
             .mutate::<serde_json::Value>(query, variables)
             .await?;
         write::check_answer(self.client.host(), &answer.data, field)
+    }
+
+    async fn main_history(
+        &self,
+        repo_node_id: &str,
+        after: Option<String>,
+    ) -> Result<ngt_core::landed::MainHistory> {
+        landed::history(&self.client, repo_node_id, after).await
+    }
+
+    async fn merged_prs(
+        &self,
+        repo_node_id: &str,
+        branch: &str,
+        since_ms: i64,
+    ) -> Result<ngt_core::landed::MergedPrs> {
+        landed::merged(&self.client, repo_node_id, branch, since_ms).await
+    }
+
+    async fn commit_prs(
+        &self,
+        repo_node_id: &str,
+        branch: &str,
+        oids: &[String],
+    ) -> Result<Vec<(String, ngt_core::landed::PrLink)>> {
+        landed::commit_prs(&self.client, repo_node_id, branch, oids).await
+    }
+
+    async fn workflow_runs(
+        &self,
+        repo_db_id: u64,
+        event: &str,
+        branch: &str,
+        from_day: &str,
+        page: u32,
+        etag: Option<String>,
+    ) -> Result<ngt_core::landed::RunsPage> {
+        landed::runs(
+            &self.client,
+            repo_db_id,
+            event,
+            branch,
+            from_day,
+            page,
+            etag,
+        )
+        .await
     }
 
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {

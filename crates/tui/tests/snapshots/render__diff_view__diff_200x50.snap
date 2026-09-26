@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "diff_open(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · Needs my review › org/api-gateway#4812 › diff   <j/k> scroll  <:> command  <}/{> next/previous file  <a> activity  <f> files  <r> sync  <esc> back  <?> help  <q> quit       "
+" ngt · torben@github.com · Needs my review › org/api-gateway#4812 › diff   <j/k> scroll  <:> command  <}/{> next/previous file  <a> activity  <L> landed  <f> files  <esc> back  <?> help  <q> quit     "
 " org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f · fetched 2m ago                                                                                                                           "
 "─ M src/session.rs  +2 -1 · 1 thread ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " @@ -82,4 +82,5 @@ impl Session {                                                                                                                                                                       "

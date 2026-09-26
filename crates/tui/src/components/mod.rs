@@ -8,6 +8,7 @@ pub mod activity;
 pub mod command_bar;
 pub mod diff;
 pub mod input;
+pub mod landed;
 pub mod list_view;
 pub mod pr_detail;
 pub mod pr_list;

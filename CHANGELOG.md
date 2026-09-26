@@ -35,6 +35,12 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Added
+- `:landed` (or `L`): what landed on your repos' default branches, newest
+  first, by local day. Each commit shows its PR (or "direct") and the CI
+  that ran on it after the merge: pass, fail with the failing workflows,
+  running, no runs, or unknown. `--repo`, `--since 12h|7d` (up to 30 days).
+  The header says how far to trust it: sync age, failed repos, landings
+  not read yet or removed by a force push.
 - `:activity` (or `a`): what happened in your repos, newest first, grouped
   by local day. Events stored since you last looked are marked, and the
   header counts them. Pushes, force pushes

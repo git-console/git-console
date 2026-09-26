@@ -239,3 +239,70 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
+
+/// NEX-50: the landed list at its limit (500 commits over 30 days):
+/// building the rows on arrival and every keystroke fit the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
+    use ngt_core::landed::{Ci, FEED_LIMIT, Feed, LandedRow, PrLink};
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+    app.handle_key(KeyEvent::from(KeyCode::Char('L')));
+    let step = 30 * 24 * 3_600_000 / FEED_LIMIT as i64;
+    let rows = (0..FEED_LIMIT)
+        .map(|i| LandedRow {
+            repo: format!("org/repo-{}", i % 23),
+            oid: format!("{:040x}", i),
+            headline: format!("Change number {i} to the service layer"),
+            author_login: Some(format!("user{}", i % 17)),
+            landed_at_ms: queue::NOW - i as i64 * step,
+            kind: ["push", "pr_merge", "merge_queue_merge"][i % 3].into(),
+            actor_login: Some(format!("user{}", i % 17)),
+            position: (i % 2) as u32,
+            pr: [PrLink::Pr(i as u64 + 1), PrLink::None, PrLink::Unknown][i % 3],
+            ci: [Ci::Pass, Ci::Fail, Ci::Running, Ci::Unknown][i % 4],
+            failed: if i % 4 == 1 {
+                vec!["Lint".into(), "Tests".into()]
+            } else {
+                vec![]
+            },
+        })
+        .collect();
+    let feed = Feed {
+        rows,
+        total: FEED_LIMIT as u64,
+        repos: 23,
+        synced_at_ms: Some(queue::NOW),
+        since_ms: queue::NOW - 30 * 24 * 3_600_000,
+        complete_since_ms: Some(queue::NOW - 90 * 24 * 3_600_000),
+        ..Feed::default()
+    };
+    let start = Instant::now();
+    app.update(&ngt_core::session::Update::Landed(Box::new(feed)));
+    let built = start.elapsed();
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(check.backend().to_string().contains("org/repo-0"));
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("landed: built in {built:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(built < BUDGET, "building took {built:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}

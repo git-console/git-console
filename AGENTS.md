@@ -243,6 +243,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   the first frame; views take it at creation. Core and the cache stay UTC.
   Tests use a fixed offset (`TimeZone::fixed`), with an event near
   midnight so a UTC day and a local day differ.
+- CI of a commit: read the Actions runs list (`event=push&branch=`,
+  `event=merge_group`), not check suites. Issue and comment workflows add
+  dozens of suites to a commit (160 on one cli/cli commit), and a
+  100-commit query with suites fails with HTTP 502.
+- GraphQL `history` cursors hold a space (`<oid> 1`). Send them only as
+  query variables.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 

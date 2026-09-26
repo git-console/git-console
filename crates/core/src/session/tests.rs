@@ -79,7 +79,22 @@ struct State {
     detail_calls: Mutex<Vec<i64>>,
     /// The query of every search call.
     queries: Mutex<Vec<String>>,
+    /// Answers for the landed calls (NEX-50), and what each asked for.
+    history: Mutex<VecDeque<Result<crate::landed::MainHistory>>>,
+    history_calls: Mutex<Vec<Option<String>>>,
+    merged: Mutex<VecDeque<Result<crate::landed::MergedPrs>>>,
+    merged_calls: Mutex<Vec<i64>>,
+    commit_prs: Mutex<VecDeque<Result<CommitLinks>>>,
+    commit_pr_calls: Mutex<Vec<Vec<String>>>,
+    runs: Mutex<VecDeque<Result<crate::landed::RunsPage>>>,
+    runs_calls: Mutex<Vec<RunsCall>>,
 }
+
+/// A `commit_prs` answer.
+type CommitLinks = Vec<(String, crate::landed::PrLink)>;
+
+/// One `workflow_runs` call: event, branch, day, page, ETag.
+type RunsCall = (String, String, String, u32, Option<String>);
 
 thread_local! {
     /// The sections the next `Run` starts with; one by default.
@@ -186,6 +201,58 @@ impl Provider for Fake {
             .push((full_name.to_owned(), number));
         let next = self.0.by_number.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no by-number answer".into())))
+    }
+
+    async fn main_history(
+        &self,
+        _repo_node_id: &str,
+        after: Option<String>,
+    ) -> Result<crate::landed::MainHistory> {
+        self.0.history_calls.lock().unwrap().push(after);
+        let next = self.0.history.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no history answer".into())))
+    }
+
+    async fn merged_prs(
+        &self,
+        _repo_node_id: &str,
+        _branch: &str,
+        since_ms: i64,
+    ) -> Result<crate::landed::MergedPrs> {
+        self.0.merged_calls.lock().unwrap().push(since_ms);
+        let next = self.0.merged.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no merged answer".into())))
+    }
+
+    async fn commit_prs(
+        &self,
+        _repo_node_id: &str,
+        _branch: &str,
+        oids: &[String],
+    ) -> Result<Vec<(String, crate::landed::PrLink)>> {
+        self.0.commit_pr_calls.lock().unwrap().push(oids.to_vec());
+        let next = self.0.commit_prs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no commit PR answer".into())))
+    }
+
+    async fn workflow_runs(
+        &self,
+        _repo_db_id: u64,
+        event: &str,
+        branch: &str,
+        from_day: &str,
+        page: u32,
+        etag: Option<String>,
+    ) -> Result<crate::landed::RunsPage> {
+        self.0.runs_calls.lock().unwrap().push((
+            event.into(),
+            branch.into(),
+            from_day.into(),
+            page,
+            etag,
+        ));
+        let next = self.0.runs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no runs answer".into())))
     }
 
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {
@@ -2177,5 +2244,424 @@ mod activity {
             "kept across a restart"
         );
         assert_eq!(restarted.new_count, 1, "only event 3 is new since then");
+    }
+}
+
+mod landed {
+    use super::*;
+    use crate::events::{ActivityPage, EventRecord};
+    use crate::landed::{
+        Ci, Filter, MainCommit, MainHistory, MergedPr, MergedPrs, PrLink, RunsPage, WorkflowRun,
+    };
+
+    fn o(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn ev(
+        id: u64,
+        kind: &str,
+        git_ref: &str,
+        before: char,
+        after: char,
+        ago: Duration,
+    ) -> EventRecord {
+        EventRecord {
+            key: format!("activity:{id}"),
+            repo_db_id: 7,
+            kind: kind.into(),
+            git_ref: git_ref.into(),
+            before_oid: Some(o(before)),
+            after_oid: Some(o(after)),
+            actor_login: Some("lena".into()),
+            actor_db_id: Some(3),
+            occurred_at: "2026-09-26T10:00:00Z".into(),
+            occurred_at_ms: clock() - ms_of(ago),
+        }
+    }
+
+    fn commit(oid: char, parent: char) -> MainCommit {
+        MainCommit {
+            oid: o(oid),
+            parent: Some(o(parent)),
+            headline: format!("commit {oid}"),
+            author_login: Some("lena".into()),
+        }
+    }
+
+    fn run(id: u64, workflow: u64, sha: char, conclusion: &str, ago: Duration) -> WorkflowRun {
+        WorkflowRun {
+            run_id: id,
+            workflow_id: workflow,
+            name: format!("w{workflow}"),
+            event: "push".into(),
+            head_sha: o(sha),
+            status: "completed".into(),
+            conclusion: Some(conclusion.into()),
+            attempt: 1,
+            created_at_ms: clock() - ms_of(ago),
+        }
+    }
+
+    async fn setup(name: &str) -> (Dir, Cache, Arc<State>) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        (dir, cache, Arc::new(State::default()))
+    }
+
+    async fn feed(cache: &Cache) -> crate::landed::Feed {
+        let since = Duration::from_secs(24 * 3600);
+        cache
+            .landed_feed(
+                Filter { repo: None, since },
+                clock() - ms_of(since),
+                vec![7],
+            )
+            .await
+            .unwrap()
+    }
+
+    /// The first sync of a repo with a merge and a push on main: history
+    /// maps each event to its commits (first parents only, the feature
+    /// branch ignored), the merge's PR comes from the merged list, the
+    /// push's from the host's association, and CI from the runs lists.
+    fn first_sync(state: &State) {
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![
+                    ev(3, "pr_merge", "refs/heads/main", 'b', 'c', 60 * MIN),
+                    ev(2, "push", "refs/heads/feature", 'x', 'y', 90 * MIN),
+                    ev(1, "push", "refs/heads/main", 'a', 'b', 120 * MIN),
+                ],
+                next: None,
+                etag: Some("E".into()),
+            }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('c'),
+            commits: vec![
+                commit('c', 'b'),
+                commit('d', 'a'),
+                commit('b', 'a'),
+                commit('a', '9'),
+            ],
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![MergedPr {
+                number: 42,
+                merge_oid: o('c'),
+            }],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('b'), PrLink::None)]));
+        state.runs.lock().unwrap().extend([
+            Ok(RunsPage::Page {
+                runs: vec![
+                    run(11, 1, 'c', "success", 50 * MIN),
+                    run(12, 2, 'c', "failure", 50 * MIN),
+                    run(13, 1, 'b', "success", 110 * MIN),
+                ],
+                last: true,
+                etag: Some("P".into()),
+            }),
+            Ok(RunsPage::Page {
+                runs: vec![],
+                last: true,
+                etag: Some("Q".into()),
+            }),
+        ]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn landings_get_their_commits_prs_and_ci_and_a_poll_is_free() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed").await;
+        first_sync(&state);
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let f = feed(&cache).await;
+        let rows: Vec<(String, PrLink, Ci, Vec<String>, u32)> = f
+            .rows
+            .iter()
+            .map(|r| (r.oid.clone(), r.pr, r.ci, r.failed.clone(), r.position))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (o('c'), PrLink::Pr(42), Ci::Fail, vec!["w2".to_owned()], 0),
+                (o('b'), PrLink::None, Ci::Pass, vec![], 0),
+            ]
+        );
+        assert_eq!((f.total, f.pending, f.unreached, f.gone), (2, 0, 0, 0));
+        assert_eq!(f.rows[0].kind, "pr_merge");
+        // The merged list reaches back past the oldest landing.
+        let oldest = clock() - ms_of(120 * MIN) - ms_of(crate::events::OVERLAP);
+        assert_eq!(*state.merged_calls.lock().unwrap(), [oldest]);
+        assert_eq!(*state.commit_pr_calls.lock().unwrap(), [vec![o('b')]]);
+
+        // Minutes later: no new events, both runs lists unchanged. No
+        // history or PR query; the runs lists are asked with their ETags.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        tokio::time::sleep(5 * MIN).await;
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!((w.new_events, w.landed), (0, 0));
+        assert_eq!(state.history_calls.lock().unwrap().len(), 1);
+        let calls = state.runs_calls.lock().unwrap().clone();
+        let etags: Vec<Option<String>> = calls[2..].iter().map(|c| c.4.clone()).collect();
+        assert_eq!(etags, [Some("P".into()), Some("Q".into())]);
+        assert_eq!(calls[0].0, "push");
+        assert_eq!(calls[1].0, "merge_group");
+        assert_eq!(feed(&cache).await.rows.len(), 2, "kept");
+
+        // A 304 keeps the stored ETags for the next poll.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        tokio::time::sleep(5 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let calls = state.runs_calls.lock().unwrap().clone();
+        let etags: Vec<Option<String>> = calls[4..].iter().map(|c| c.4.clone()).collect();
+        assert_eq!(etags, [Some("P".into()), Some("Q".into())]);
+    }
+
+    /// A repo where nothing landed in reach is read, not waiting: the
+    /// view does not say "not all repos synced yet" for ever.
+    #[tokio::test(start_paused = true)]
+    async fn a_repo_with_nothing_landed_counts_as_synced() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-quiet").await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(1, "push", "refs/heads/feature", 'a', 'b', MIN)],
+                next: None,
+                etag: None,
+            }));
+        // The first sync learns the default branch; nothing landed on it.
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('m'),
+            commits: vec![commit('m', 'l')],
+            next: Some("older".into()),
+        }));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let f = feed(&cache).await;
+        assert_eq!((f.repos, f.unsynced, f.failing, f.pending), (1, 0, 0, 0));
+        assert!(f.synced_at_ms.is_some());
+        // Later syncs know the branch: a feature push needs no query.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        tokio::time::sleep(5 * MIN).await;
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(state.history_calls.lock().unwrap().len(), 1);
+        assert!(
+            state.runs_calls.lock().unwrap().is_empty(),
+            "nothing landed"
+        );
+    }
+
+    /// An event whose commits lie past the first history page is read
+    /// from the next page, with the cursor.
+    #[tokio::test(start_paused = true)]
+    async fn history_is_read_until_every_landing_is_found() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-deep").await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![
+                    ev(3, "pr_merge", "refs/heads/main", 'b', 'c', 60 * MIN),
+                    ev(1, "push", "refs/heads/main", 'a', 'b', 120 * MIN),
+                ],
+                next: None,
+                etag: None,
+            }));
+        state.history.lock().unwrap().extend([
+            Ok(MainHistory {
+                branch: "main".into(),
+                tip: o('c'),
+                commits: vec![commit('c', 'b')],
+                next: Some("p2".into()),
+            }),
+            Ok(MainHistory {
+                branch: "main".into(),
+                tip: o('c'),
+                commits: vec![commit('b', 'a'), commit('a', '9')],
+                next: Some("p3".into()),
+            }),
+        ]);
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('c'), PrLink::None), (o('b'), PrLink::None)]));
+        state.runs.lock().unwrap().extend([
+            Ok(RunsPage::Page {
+                runs: vec![],
+                last: true,
+                etag: None,
+            }),
+            Ok(RunsPage::Page {
+                runs: vec![],
+                last: true,
+                etag: None,
+            }),
+        ]);
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(
+            *state.history_calls.lock().unwrap(),
+            [None, Some("p2".to_owned())]
+        );
+        let oids: Vec<String> = feed(&cache).await.rows.into_iter().map(|r| r.oid).collect();
+        assert_eq!(oids, [o('c'), o('b')]);
+    }
+
+    /// A failed sync stores nothing and keeps what is there; the feed
+    /// says the repo is failing. A runs list that does not reach back to
+    /// a landing leaves its CI unknown, not "no runs".
+    #[tokio::test(start_paused = true)]
+    async fn failures_keep_the_data_and_short_runs_lists_mean_unknown() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-fail").await;
+        first_sync(&state);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let before = feed(&cache).await;
+
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(4, "push", "refs/heads/main", 'c', 'e', MIN)],
+                next: None,
+                etag: Some("E2".into()),
+            }));
+        state.history.lock().unwrap().push_back(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(w.failed.len(), 1);
+        let after = feed(&cache).await;
+        assert_eq!(after.rows, before.rows, "nothing lost");
+        assert_eq!((after.failing, after.pending), (1, 1));
+
+        // The next try maps the push. Five full pages of runs, all newer
+        // than the push: with no run stored for e, its CI is unknown, not
+        // "no runs". Runs stored earlier for c and b still count.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('e'),
+            commits: vec![commit('e', 'c'), commit('c', 'b')],
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('e'), PrLink::Unknown)]));
+        for page in 0..crate::landed::MAX_RUN_PAGES {
+            let runs = (0..100)
+                .map(|i| {
+                    run(
+                        1_000 + u64::from(page) * 100 + i,
+                        9,
+                        'f',
+                        "success",
+                        30 * SEC,
+                    )
+                })
+                .collect();
+            state.runs.lock().unwrap().push_back(Ok(RunsPage::Page {
+                runs,
+                last: false,
+                etag: None,
+            }));
+        }
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .push_back(Ok(RunsPage::NotModified));
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let f = feed(&cache).await;
+        let rows: Vec<(String, PrLink, Ci)> =
+            f.rows.iter().map(|r| (r.oid.clone(), r.pr, r.ci)).collect();
+        assert_eq!(
+            rows,
+            [
+                (o('e'), PrLink::Unknown, Ci::Unknown),
+                (o('c'), PrLink::Pr(42), Ci::Fail),
+                (o('b'), PrLink::None, Ci::Pass),
+            ],
+            "the push list reaches back only 30 seconds"
+        );
+        assert_eq!((f.failing, f.pending), (0, 0));
     }
 }

@@ -188,7 +188,12 @@ pub enum Update {
     Activity(Box<crate::events::Feed>),
     /// Reading the activity failed.
     ActivityFailed(String),
-    /// New events arrived: an open activity view may read again.
+    /// What landed in my world (NEX-50).
+    Landed(Box<crate::landed::Feed>),
+    /// Reading what landed failed.
+    LandedFailed(String),
+    /// New events, landed commits or runs arrived: an open activity or
+    /// landed view may read again.
     EventsChanged,
     /// A PR's diff (NEX-29). `current`: it is for the PR's head as last
     /// fetched; otherwise a newer one is on its way.
@@ -268,8 +273,10 @@ pub enum Command {
         /// The look the view opened with; `None`: load my last look.
         pinned: Option<Option<crate::events::Look>>,
     },
-    /// Read my world's events now (`r` in the activity view).
+    /// Read my world's events now (`r` in the activity or landed view).
     SyncEvents,
+    /// Read what landed in my world (NEX-50).
+    Landed(crate::landed::Filter),
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
@@ -966,6 +973,25 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(Update::Activity(Box::new(feed))).await
     }
 
+    /// What landed in my world, over the window the filter asks for.
+    async fn landed_feed(&self, filter: crate::landed::Filter) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return self
+                .send(Update::LandedFailed("no account yet".into()))
+                .await;
+        };
+        let now = (self.clock)();
+        let since = now - ms(filter.since);
+        let world = match cache.world_repos(now - ms(crate::events::STAY)).await {
+            Ok(w) => w,
+            Err(e) => return self.send(Update::LandedFailed(e.to_string())).await,
+        };
+        match cache.landed_feed(filter, since, world).await {
+            Ok(feed) => self.send(Update::Landed(Box::new(feed))).await,
+            Err(e) => self.send(Update::LandedFailed(e.to_string())).await,
+        }
+    }
+
     /// When my world's events are due, if the session can read them now.
     fn events_wake_ms(&self) -> Option<i64> {
         if self.provider.is_none() || self.blocked {
@@ -1010,10 +1036,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                 tracing::info!(
                     repos = w.repos,
                     new = w.new_events,
+                    landed = w.landed,
                     failed = w.failed.len(),
                     "events synced"
                 );
-                return w.new_events > 0;
+                return w.new_events > 0 || w.landed > 0;
             }
             Err(e) => {
                 tracing::warn!(code = e.code().as_str(), "event sync stopped: {e}");
@@ -1356,6 +1383,9 @@ pub async fn run<P, C, F>(
                     look,
                     pinned,
                 }) => s.activity(None).await && s.activity_feed(filter, look, pinned).await,
+                Some(Command::Landed(filter)) => {
+                    s.activity(None).await && s.landed_feed(filter).await
+                }
                 Some(Command::SyncEvents) => {
                     if s.provider.is_some() {
                         s.events_next_ms = Some(clock());

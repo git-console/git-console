@@ -1009,3 +1009,324 @@ fn parse_labels(json: &str) -> Result<Vec<Label>> {
         })
         .collect()
 }
+
+/// Where one repo's landed data stands (NEX-50): landing events from
+/// `from_ms` on that no sync mapped yet, and whether commits landed then.
+pub(super) fn landed_work(
+    conn: &Connection,
+    repo_db_id: u64,
+    from_ms: i64,
+) -> Result<crate::landed::LandedWork> {
+    use crate::landed::{LANDING_KINDS, LandedWork};
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let node_id: String = tx
+        .query_row(
+            "SELECT node_id FROM repos WHERE repo_db_id = ?1",
+            [repo],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read repo for landed", e))?;
+    let (branch, push_etag, queue_etag, push_since_ms, queue_since_ms) = tx
+        .query_row(
+            "SELECT branch, push_etag, queue_etag, push_since_ms, queue_since_ms
+             FROM landed_sync WHERE repo_db_id = ?1",
+            [repo],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read landed sync", e))?
+        .unwrap_or_default();
+    let kinds =
+        serde_json::to_string(&LANDING_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
+    let mut stmt = tx
+        .prepare(
+            "SELECT e.event_key, e.kind, e.git_ref, e.before_oid, e.after_oid, e.actor_login,
+                    e.actor_db_id, e.occurred_at, e.occurred_at_ms
+             FROM events e
+             WHERE e.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+               AND e.kind IN (SELECT value FROM json_each(?3))
+               AND (?4 IS NULL OR e.git_ref = 'refs/heads/' || ?4)
+               AND NOT EXISTS (SELECT 1 FROM landed_events l WHERE l.event_key = e.event_key)
+             ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC",
+        )
+        .map_err(|e| Error::cache("prepare landed work", e))?;
+    let unmapped = stmt
+        .query_map(params![repo, from_ms, kinds, branch], |r| {
+            Ok(crate::events::EventRecord {
+                key: r.get(0)?,
+                repo_db_id,
+                kind: r.get(1)?,
+                git_ref: r.get(2)?,
+                before_oid: r.get(3)?,
+                after_oid: r.get(4)?,
+                actor_login: r.get(5)?,
+                actor_db_id: r.get::<_, Option<i64>>(6)?.map(|a| a as u64),
+                occurred_at: r.get(7)?,
+                occurred_at_ms: r.get(8)?,
+            })
+        })
+        .map_err(|e| Error::cache("read landed work", e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| Error::cache("read landed work row", e))?;
+    drop(stmt);
+    let active: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+                            WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2)",
+            params![repo, from_ms],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read landed activity", e))?;
+    Ok(LandedWork {
+        node_id,
+        branch,
+        push_etag,
+        queue_etag,
+        push_since_ms,
+        queue_since_ms,
+        unmapped,
+        active,
+    })
+}
+
+/// What landed in my world from `since_ms` on (NEX-50).
+pub(super) fn landed_feed(
+    conn: &Connection,
+    f: &crate::landed::Filter,
+    since_ms: i64,
+    world: &[u64],
+    limit: usize,
+) -> Result<crate::landed::Feed> {
+    use crate::landed::{Ci, Feed, LANDING_KINDS, LandedRow, PrLink, WorkflowRun, ci_of};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let world_ids: Vec<i64> = world
+        .iter()
+        .map(|id| to_i64(*id, "repo ID"))
+        .collect::<Result<_>>()?;
+    let world_json =
+        serde_json::to_string(&world_ids).map_err(|e| Error::Internal(e.to_string()))?;
+    let kinds =
+        serde_json::to_string(&LANDING_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
+    let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
+    let scope = "c.repo_db_id IN (SELECT value FROM json_each(?1))
+        AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+        AND e.occurred_at_ms >= ?3";
+    let mut stmt = tx
+        .prepare(&format!(
+            "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
+                    e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
+                    s.push_since_ms, s.queue_since_ms
+             FROM landed_commits c
+             JOIN events e ON e.event_key = c.event_key
+             JOIN repos r ON r.repo_db_id = c.repo_db_id
+             LEFT JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
+             WHERE {scope}
+             ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
+                      c.position ASC
+             LIMIT ?4"
+        ))
+        .map_err(|e| Error::cache("prepare landed feed", e))?;
+    let mut runs_of = tx
+        .prepare_cached(
+            "SELECT run_id, workflow_id, name, event, head_sha, status, conclusion, attempt,
+                    created_at_ms
+             FROM workflow_runs WHERE repo_db_id = ?1 AND head_sha = ?2",
+        )
+        .map_err(|e| Error::cache("prepare landed runs", e))?;
+    type Raw = (
+        (String, String, String, Option<String>, i64, String),
+        (
+            Option<String>,
+            i64,
+            String,
+            Option<i64>,
+            i64,
+            Option<i64>,
+            Option<i64>,
+        ),
+    );
+    let raw: Vec<Raw> = stmt
+        .query_map(params![world_json, f.repo, since_ms, limit_i], |r| {
+            Ok((
+                (
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ),
+                (
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                    r.get(11)?,
+                    r.get(12)?,
+                ),
+            ))
+        })
+        .map_err(|e| Error::cache("read landed feed", e))?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|e| Error::cache("read landed row", e))?;
+    let mut rows = Vec::with_capacity(raw.len());
+    for (
+        (repo, oid, headline, author, at, kind),
+        (actor, pos, state, number, repo_id, push, queue),
+    ) in raw
+    {
+        let runs: Vec<WorkflowRun> = runs_of
+            .query_map(params![repo_id, oid], |r| {
+                Ok(WorkflowRun {
+                    run_id: r.get::<_, i64>(0)? as u64,
+                    workflow_id: r.get::<_, i64>(1)? as u64,
+                    name: r.get(2)?,
+                    event: r.get(3)?,
+                    head_sha: r.get(4)?,
+                    status: r.get(5)?,
+                    conclusion: r.get(6)?,
+                    attempt: r.get::<_, i64>(7)? as u32,
+                    created_at_ms: r.get(8)?,
+                })
+            })
+            .map_err(|e| Error::cache("read landed runs", e))?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(|e| Error::cache("read landed run", e))?;
+        // Runs are created after the landing: a list complete from before
+        // it holds them all.
+        let complete = matches!((push, queue), (Some(p), Some(q)) if at >= p.max(q));
+        let refs: Vec<&WorkflowRun> = runs.iter().collect();
+        let ci = ci_of(&refs, complete);
+        let mut failed: Vec<String> = Vec::new();
+        if ci == Ci::Fail {
+            let mut newest: std::collections::HashMap<u64, &WorkflowRun> = Default::default();
+            for r in &runs {
+                let e = newest.entry(r.workflow_id).or_insert(r);
+                if (r.created_at_ms, r.run_id) > (e.created_at_ms, e.run_id) {
+                    *e = r;
+                }
+            }
+            failed = newest
+                .values()
+                .filter(|r| {
+                    matches!(
+                        r.conclusion.as_deref(),
+                        Some("failure" | "timed_out" | "startup_failure")
+                    )
+                })
+                .map(|r| r.name.clone())
+                .collect();
+            failed.sort();
+        }
+        rows.push(LandedRow {
+            repo,
+            oid,
+            headline,
+            author_login: author,
+            landed_at_ms: at,
+            kind,
+            actor_login: actor,
+            position: u32::try_from(pos).map_err(|_| Error::Internal("bad position".into()))?,
+            pr: match (state.as_str(), number) {
+                ("pr", Some(n)) => PrLink::Pr(positive(n, "PR number")?),
+                ("none", _) => PrLink::None,
+                _ => PrLink::Unknown,
+            },
+            ci,
+            failed,
+        });
+    }
+    drop(runs_of);
+    drop(stmt);
+    let total: i64 = tx
+        .query_row(
+            &format!(
+                "SELECT count(*) FROM landed_commits c
+                 JOIN events e ON e.event_key = c.event_key
+                 JOIN repos r ON r.repo_db_id = c.repo_db_id
+                 WHERE {scope}"
+            ),
+            params![world_json, f.repo, since_ms],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("count landed", e))?;
+    // Landing events on known default branches in the window, by state.
+    let (pending, unreached, gone): (i64, i64, i64) = tx
+        .query_row(
+            "SELECT count(*) FILTER (WHERE l.state IS NULL),
+                    count(*) FILTER (WHERE l.state = 'unreached'),
+                    count(*) FILTER (WHERE l.state = 'gone')
+             FROM events e
+             JOIN landed_sync s ON s.repo_db_id = e.repo_db_id
+             JOIN repos r ON r.repo_db_id = e.repo_db_id
+             LEFT JOIN landed_events l ON l.event_key = e.event_key
+             WHERE e.repo_db_id IN (SELECT value FROM json_each(?1))
+               AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+               AND e.occurred_at_ms >= ?3
+               AND e.git_ref = 'refs/heads/' || s.branch
+               AND e.kind IN (SELECT value FROM json_each(?4))",
+            params![world_json, f.repo, since_ms, kinds],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|e| Error::cache("count landed events", e))?;
+    let (repos, failing, unsynced, never, synced, complete_never, complete): (
+        i64,
+        i64,
+        i64,
+        i64,
+        Option<i64>,
+        i64,
+        Option<i64>,
+    ) = tx
+        .query_row(
+            "SELECT count(s.repo_db_id),
+                    count(*) FILTER (WHERE s.last_error IS NOT NULL),
+                    count(*) FILTER (WHERE s.repo_db_id IS NULL),
+                    count(*) FILTER (WHERE s.repo_db_id IS NOT NULL AND s.last_success_ms IS NULL),
+                    min(s.last_success_ms),
+                    count(*) FILTER (WHERE es.complete_since_ms IS NULL),
+                    max(es.complete_since_ms)
+             FROM repos r
+             LEFT JOIN landed_sync s ON s.repo_db_id = r.repo_db_id
+             LEFT JOIN event_sync es ON es.repo_db_id = r.repo_db_id
+             WHERE r.repo_db_id IN (SELECT value FROM json_each(?1))
+               AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)",
+            params![world_json, f.repo],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .map_err(|e| Error::cache("read landed sync state", e))?;
+    let n = |v: i64| v.max(0) as u64;
+    Ok(Feed {
+        rows,
+        total: n(total),
+        since_ms,
+        repos: n(repos),
+        failing: n(failing),
+        unsynced: n(unsynced),
+        synced_at_ms: if never > 0 || unsynced > 0 {
+            None
+        } else {
+            synced
+        },
+        complete_since_ms: if complete_never > 0 { None } else { complete },
+        pending: n(pending),
+        unreached: n(unreached),
+        gone: n(gone),
+    })
+}

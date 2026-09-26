@@ -2030,3 +2030,201 @@ mod activity_view {
         assert_eq!(pinned, Some(Some(feed().last_looked)));
     }
 }
+
+mod landed_view {
+    use super::*;
+    use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink};
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        repo: &str,
+        oid: char,
+        headline: &str,
+        kind: &str,
+        position: u32,
+        pr: PrLink,
+        ci: Ci,
+        ago: i64,
+    ) -> LandedRow {
+        LandedRow {
+            repo: repo.into(),
+            oid: oid.to_string().repeat(40),
+            headline: headline.into(),
+            author_login: Some("lena-s".into()),
+            landed_at_ms: NOW - ago,
+            kind: kind.into(),
+            actor_login: Some("lena-s".into()),
+            position,
+            pr,
+            ci,
+            failed: if ci == Ci::Fail {
+                vec!["Lint".into(), "Tests".into()]
+            } else {
+                vec![]
+            },
+        }
+    }
+
+    fn feed() -> Feed {
+        Feed {
+            rows: vec![
+                row(
+                    "cli/cli",
+                    'a',
+                    "Fix the lock in refresh",
+                    "pr_merge",
+                    0,
+                    PrLink::Pr(14437),
+                    Ci::Pass,
+                    20 * MIN,
+                ),
+                row(
+                    "org/api-gateway",
+                    'b',
+                    "Bump the TLS crate",
+                    "merge_queue_merge",
+                    0,
+                    PrLink::Pr(4812),
+                    Ci::Fail,
+                    2 * HOUR,
+                ),
+                row(
+                    "org/web-app",
+                    'c',
+                    "Hotfix: header height",
+                    "push",
+                    0,
+                    PrLink::None,
+                    Ci::Running,
+                    3 * HOUR,
+                ),
+                row(
+                    "org/web-app",
+                    'd',
+                    "Prepare the hotfix",
+                    "push",
+                    1,
+                    PrLink::Unknown,
+                    Ci::Unknown,
+                    3 * HOUR,
+                ),
+                row(
+                    "org/infra",
+                    'e',
+                    "Rewrite the deploy script",
+                    "force_push",
+                    0,
+                    PrLink::None,
+                    Ci::NoRuns,
+                    16 * HOUR,
+                ),
+            ],
+            total: 5,
+            since_ms: NOW - 24 * HOUR,
+            repos: 4,
+            failing: 1,
+            unsynced: 0,
+            synced_at_ms: Some(NOW - 2 * MIN),
+            complete_since_ms: Some(NOW - 90 * 24 * HOUR),
+            pending: 2,
+            unreached: 1,
+            gone: 1,
+        }
+    }
+
+    /// `L` opens it for the last 24 hours; the answer arrives; UTC+2.
+    fn opened(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('L'));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.contains(&Command::Landed(Filter {
+                repo: None,
+                since: ngt_core::landed::DEFAULT_SINCE,
+            })),
+            "{asked:?}"
+        );
+        h.app.update(&Update::Landed(Box::new(feed())));
+        h
+    }
+
+    #[test]
+    fn landed_80x24() {
+        insta::assert_snapshot!(opened(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn landed_200x50() {
+        insta::assert_snapshot!(opened(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn landed_ascii_80x24() {
+        insta::assert_snapshot!(opened(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// Each state reads as itself: unknown is never shown as passing or
+    /// as a direct push; a failing commit names its workflows.
+    #[test]
+    fn unknown_states_say_unknown() {
+        let screen = opened(IconSet::Unicode).screen(200, 50);
+        let line = |needle: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("no {needle:?} in\n{screen}"))
+        };
+        assert!(line("Fix the lock").contains("#14437"));
+        assert!(line("Fix the lock").contains("✓ pass"));
+        assert!(line("TLS crate").contains("✗ fail"));
+        assert!(line("TLS crate").contains("(Lint, Tests)"));
+        assert!(line("Hotfix").contains("direct"));
+        assert!(line("Prepare the hotfix").contains("? PR"));
+        assert!(line("Prepare the hotfix").contains("? unknown"));
+        assert!(line("deploy script").contains("no runs"));
+        assert!(line("deploy script").contains("force push"));
+        // The later commit of a landing shares its time.
+        assert!(line("Hotfix").contains("09:11"));
+        assert!(!line("Prepare the hotfix").contains("09:11"));
+        assert!(screen.contains("1 failed CI"), "{screen}");
+        assert!(screen.contains("2 landings not read yet"), "{screen}");
+        assert!(screen.contains("1 landing too deep"), "{screen}");
+    }
+
+    /// `:landed` takes the grammar's filters; `last` and more than 30
+    /// days are errors in the bar; new data refreshes an open view.
+    #[test]
+    fn the_bar_opens_it_with_filters_and_new_data_refreshes_it() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "landed --since 7d --repo cli/cli");
+        h.press(KeyCode::Enter);
+        let want = Command::Landed(Filter {
+            repo: Some("cli/cli".into()),
+            since: std::time::Duration::from_secs(7 * 24 * 3600),
+        });
+        assert!(commands_of(&mut h).contains(&want));
+        h.app.update(&Update::EventsChanged);
+        assert!(commands_of(&mut h).contains(&want));
+        h.press(KeyCode::Char('r'));
+        assert!(commands_of(&mut h).contains(&Command::SyncEvents));
+
+        for bad in ["landed --since last", "landed --since 31d"] {
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, bad);
+            h.press(KeyCode::Enter);
+            assert!(
+                !commands_of(&mut h)
+                    .iter()
+                    .any(|c| matches!(c, Command::Landed(_))),
+                "{bad}"
+            );
+            assert!(h.app.bar_open(), "{bad}: the bar stays open with the error");
+            h.press(KeyCode::Esc);
+        }
+    }
+}

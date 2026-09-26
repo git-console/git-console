@@ -1162,3 +1162,223 @@ mod activity {
         assert!(err.to_string().contains("invalid time"), "{err}");
     }
 }
+
+/// NEX-50: the default branch's history, merged PRs, commit PRs and
+/// Actions runs. Shapes cut from real cli/cli answers (2026-09-26).
+mod landed {
+    use super::*;
+    use ngt_core::landed::{MainCommit, PrLink, RunsPage};
+    use wiremock::matchers::query_param;
+
+    const TIP: &str = "9b031151a825bda919203c5202876a725d637368";
+    const PARENT: &str = "babd691446b9c935574771ef31e85e88f1362e4a";
+    const GRAND: &str = "b6770c8bc54c72e74e785c307850446b8e10be9d";
+
+    #[tokio::test]
+    async fn a_history_page_is_mapped_with_its_cursor() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "__typename": "Repository",
+                "defaultBranchRef": { "name": "trunk", "target": { "oid": TIP, "history": {
+                    "pageInfo": { "hasNextPage": true, "endCursor": format!("{TIP} 1") },
+                    "nodes": [
+                        { "oid": TIP, "messageHeadline": "Merge pull request #14516 from cli/bagtoad/allow-ghu-tokens-for-attach",
+                          "parents": { "nodes": [ { "oid": PARENT } ] }, "author": { "user": { "login": "BagToad" } } },
+                        { "oid": PARENT, "messageHeadline": "Merge pull request #14517 from cli/bagtoad/readme-seo",
+                          "parents": { "nodes": [ { "oid": GRAND } ] }, "author": { "user": null } }
+                    ] } } }
+            } } })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let h = gh.main_history("R_1", None).await.unwrap();
+        assert_eq!((h.branch.as_str(), h.tip.as_str()), ("trunk", TIP));
+        assert_eq!(h.next.as_deref(), Some(format!("{TIP} 1").as_str()));
+        assert_eq!(
+            h.commits[1],
+            MainCommit {
+                oid: PARENT.into(),
+                parent: Some(GRAND.into()),
+                headline: "Merge pull request #14517 from cli/bagtoad/readme-seo".into(),
+                author_login: None,
+            }
+        );
+    }
+
+    /// Pages go on until a PR was updated before the time asked for; that
+    /// PR and older ones are left out, and the list is complete.
+    #[tokio::test]
+    async fn merged_prs_stop_at_the_time_asked_for() {
+        let (server, gh) = setup().await;
+        let page = |nodes: Value, next: bool| {
+            json!({ "data": { "node": { "__typename": "Repository", "pullRequests": {
+                "pageInfo": { "hasNextPage": next, "endCursor": if next { json!("C1") } else { Value::Null } },
+                "nodes": nodes } } } })
+        };
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "after": null, "branch": "trunk" } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                json!([
+                    { "number": 14337, "updatedAt": "2026-09-25T08:18:47Z", "mergeCommit": { "oid": "45437bc7eeeb3359bbfddd1742f79de7652fd3e2" } },
+                    { "number": 14400, "updatedAt": "2026-09-25T08:00:00Z", "mergeCommit": null }
+                ]),
+                true,
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "after": "C1" } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                json!([
+                    { "number": 14516, "updatedAt": "2026-09-25T07:51:37Z", "mergeCommit": { "oid": TIP } },
+                    { "number": 14000, "updatedAt": "2026-09-24T07:00:00Z", "mergeCommit": { "oid": GRAND } }
+                ]),
+                true,
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // 2026-09-25T07:00:00Z
+        let got = gh
+            .merged_prs("R_1", "trunk", 1_790_319_600_000)
+            .await
+            .unwrap();
+        let numbers: Vec<u64> = got.prs.iter().map(|p| p.number).collect();
+        assert_eq!(numbers, [14337, 14516]);
+        assert!(got.complete);
+    }
+
+    /// A merged PR into the branch links; none, or only PRs into other
+    /// branches, is a direct push; a commit the host does not find is
+    /// unknown.
+    #[tokio::test]
+    async fn commit_prs_link_merged_prs_into_the_branch() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "c0": { "associatedPullRequests": { "nodes": [
+                    { "number": 7, "merged": false, "baseRefName": "trunk" },
+                    { "number": 14516, "merged": true, "baseRefName": "trunk" } ] } },
+                "c1": { "associatedPullRequests": { "nodes": [] } },
+                "c2": null,
+                "c3": { "associatedPullRequests": { "nodes": [
+                    { "number": 9, "merged": true, "baseRefName": "release" } ] } }
+            } } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let oids: Vec<String> = ['a', 'b', 'c', 'd']
+            .iter()
+            .map(|c| c.to_string().repeat(40))
+            .collect();
+        let got = gh.commit_prs("R_1", "trunk", &oids).await.unwrap();
+        let links: Vec<PrLink> = got.into_iter().map(|(_, l)| l).collect();
+        assert_eq!(
+            links,
+            [
+                PrLink::Pr(14516),
+                PrLink::None,
+                PrLink::Unknown,
+                PrLink::None
+            ]
+        );
+        // Only object IDs reach a query.
+        let err = gh
+            .commit_prs("R_1", "trunk", &["x\") { y".into()])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Internal);
+    }
+
+    /// The query filters on the host; runs of other branches are dropped;
+    /// merge-queue runs of the branch are kept.
+    #[tokio::test]
+    async fn runs_are_filtered_and_paged() {
+        let (server, gh) = setup().await;
+        let run = |id: u64, event: &str, branch: &str| {
+            json!({ "conclusion": "success", "created_at": "2026-09-25T07:51:38Z", "event": event,
+                    "head_branch": branch, "head_sha": TIP, "id": id, "name": "Lint",
+                    "run_attempt": 1, "status": "completed", "workflow_id": 925645 })
+        };
+        Mock::given(method("GET"))
+            .and(path("/repositories/212613049/actions/runs"))
+            .and(query_param("event", "push"))
+            .and(query_param("branch", "release/1.0"))
+            .and(query_param("created", ">=2026-09-01"))
+            .and(query_param("page", "2"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("etag", "W/\"r\"")
+                    .set_body_json(json!({ "total_count": 1611, "workflow_runs": [
+                        run(1, "push", "release/1.0"), run(2, "push", "other") ] })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let RunsPage::Page { runs, last, etag } = gh
+            .workflow_runs(212_613_049, "push", "release/1.0", "2026-09-01", 2, None)
+            .await
+            .unwrap()
+        else {
+            panic!("a page");
+        };
+        let ids: Vec<u64> = runs.iter().map(|r| r.run_id).collect();
+        assert_eq!(ids, [1]);
+        assert!(last, "fewer than 100 runs: the last page");
+        assert_eq!(etag.as_deref(), Some("W/\"r\""));
+
+        Mock::given(method("GET"))
+            .and(path("/repositories/212613049/actions/runs"))
+            .and(query_param("event", "merge_group"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "total_count": 2, "workflow_runs": [
+                run(3, "merge_group", "gh-readonly-queue/trunk/pr-1-abc"),
+                run(4, "merge_group", "gh-readonly-queue/trunkx/pr-2-abc") ] }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let RunsPage::Page { runs, .. } = gh
+            .workflow_runs(212_613_049, "merge_group", "trunk", "2026-09-01", 1, None)
+            .await
+            .unwrap()
+        else {
+            panic!("a page");
+        };
+        assert_eq!(runs.iter().map(|r| r.run_id).collect::<Vec<_>>(), [3]);
+    }
+
+    /// A 304 is "not modified"; a malformed answer is an error.
+    #[tokio::test]
+    async fn runs_answer_304_or_fail_whole() {
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path("/repositories/5/actions/runs"))
+            .and(header("if-none-match", "W/\"r\""))
+            .respond_with(ResponseTemplate::new(304))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let got = gh
+            .workflow_runs(5, "push", "main", "2026-09-01", 1, Some("W/\"r\"".into()))
+            .await
+            .unwrap();
+        assert_eq!(got, RunsPage::NotModified);
+        Mock::given(method("GET"))
+            .and(path("/repositories/6/actions/runs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "workflow_runs": [
+                { "id": 1, "workflow_id": 2, "event": "push", "head_branch": "main", "head_sha": TIP,
+                  "status": "completed", "created_at": "soon" } ] })))
+            .mount(&server)
+            .await;
+        let err = gh
+            .workflow_runs(6, "push", "main", "2026-09-01", 1, None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("run time"), "{err}");
+    }
+}

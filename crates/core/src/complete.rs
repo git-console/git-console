@@ -221,7 +221,9 @@ mod tests {
     fn root_offers_commands_then_aliases() {
         assert_eq!(
             texts("", &[]),
-            ["pr", "doctor", "sync", "activity", "quit", "mine", "sh"]
+            [
+                "pr", "doctor", "sync", "activity", "landed", "quit", "mine", "sh"
+            ]
         );
         // Prefix, then alias prefix; substring last.
         assert_eq!(texts("s", &[]), ["sync", "sh"]);

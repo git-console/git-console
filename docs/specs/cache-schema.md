@@ -270,6 +270,21 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     directory only after a successful read. A refresh keeps the look the
     view opened with.
 
+19. What landed (schema step 8, NEX-50). Each landing event on the default
+    branch (push, merge, merge-queue merge, force push; last 30 days) is
+    mapped once to the commits it put there: the first-parent chain from
+    its `after` back to its `before`. A force push lands only its `after`.
+    `landed_events` records each mapped event as `done`, `gone` (its
+    commit left the branch) or `unreached` (deeper than 10 history
+    pages). `landed_commits` holds one row per commit (the newest event
+    wins) with its PR: `pr` with a number, `none` (a direct push) or
+    `unknown`. `workflow_runs` holds the Actions runs of `push` (default
+    branch only) and `merge_group` (its queue branches), upserted by run
+    ID. `landed_sync` keeps each list's ETag and the time from which it
+    holds every run; a commit that landed before that and has no stored
+    run has unknown CI, never "no runs". Runs older than 31 days go. One
+    repo's sync is one transaction; a failure keeps everything.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

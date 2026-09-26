@@ -124,7 +124,7 @@ struct TreeNode {
 }
 
 /// A 40- or 64-character hex object ID. Only such text reaches a query.
-fn is_oid(s: &str) -> bool {
+pub(crate) fn is_oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 

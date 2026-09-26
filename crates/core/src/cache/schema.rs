@@ -260,6 +260,56 @@ ALTER TABLE pull_requests ADD COLUMN base_ref TEXT
   CHECK (base_ref IS NULL OR (base_ref <> '' AND detail_fetched_at_ms IS NOT NULL));
 ALTER TABLE pr_diffs ADD COLUMN base_ref TEXT CHECK (base_ref IS NULL OR base_ref <> '');
 "#,
+    // Step 8 (NEX-50): what landed on each default branch, the PR of each
+    // landed commit, and the Actions runs on those commits.
+    r#"
+CREATE TABLE landed_sync (
+  repo_db_id             INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+  branch                 TEXT CHECK (branch IS NULL OR branch <> ''),
+  push_etag              TEXT,
+  queue_etag             TEXT,
+  push_since_ms          INTEGER,
+  queue_since_ms         INTEGER,
+  last_attempt_ms        INTEGER NOT NULL,
+  last_success_ms        INTEGER,
+  last_error             TEXT,
+  CHECK (last_success_ms IS NULL OR last_success_ms <= last_attempt_ms)
+) STRICT;
+
+CREATE TABLE landed_events (
+  event_key TEXT PRIMARY KEY REFERENCES events ON DELETE CASCADE,
+  state     TEXT NOT NULL CHECK (state IN ('done', 'gone', 'unreached'))
+) STRICT;
+
+CREATE TABLE landed_commits (
+  repo_db_id   INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  oid          TEXT NOT NULL CHECK (length(oid) IN (40, 64)),
+  event_key    TEXT NOT NULL REFERENCES events ON DELETE CASCADE,
+  position     INTEGER NOT NULL CHECK (position >= 0),
+  headline     TEXT NOT NULL,
+  author_login TEXT,
+  pr_state     TEXT NOT NULL CHECK (pr_state IN ('pr', 'none', 'unknown')),
+  pr_number    INTEGER CHECK (pr_number IS NULL OR pr_number > 0),
+  CHECK ((pr_state = 'pr') = (pr_number IS NOT NULL)),
+  PRIMARY KEY (repo_db_id, oid)
+) STRICT;
+CREATE INDEX landed_by_event ON landed_commits (event_key);
+
+CREATE TABLE workflow_runs (
+  run_id        INTEGER PRIMARY KEY CHECK (run_id > 0),
+  repo_db_id    INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  workflow_id   INTEGER NOT NULL CHECK (workflow_id > 0),
+  name          TEXT NOT NULL,
+  event         TEXT NOT NULL CHECK (event IN ('push', 'merge_group')),
+  head_sha      TEXT NOT NULL CHECK (length(head_sha) IN (40, 64)),
+  status        TEXT NOT NULL CHECK (status <> ''),
+  conclusion    TEXT CHECK (conclusion IS NULL OR conclusion <> ''),
+  attempt       INTEGER NOT NULL CHECK (attempt >= 1),
+  created_at_ms INTEGER NOT NULL,
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX runs_by_commit ON workflow_runs (repo_db_id, head_sha);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.
