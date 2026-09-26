@@ -136,7 +136,10 @@ fn run_doctor(
         runtime(false)?.block_on(doctor::check_online(&mut report, found));
     }
     ngt_core::doctor::evaluate(&mut report, ngt_core::time::now_ms());
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    // Windows sets USERPROFILE, not HOME.
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from);
     let text = ngt_cli::doctor::render(&report, out, home.as_deref());
     // A closed pipe (`ngt doctor | head -3`) is not an error.
     let _ = writeln!(std::io::stdout().lock(), "{}", text.trim_end());

@@ -3,6 +3,8 @@ name: Scheduled
 on:
   schedule:
     - cron: "17 6 * * *" # daily: new advisories appear between PRs
+    # cargo-shear runs on every PR (ci.yml), so it needs no schedule.
+    - cron: "41 6 * * 1" # Mondays: the Windows build
   workflow_dispatch:
 
 permissions:
@@ -11,6 +13,7 @@ permissions:
 jobs:
   advisories:
     name: cargo-deny advisories
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 6 * * *'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,14 +23,16 @@ jobs:
         with:
           command: check advisories
 
-  unused-deps:
-    name: cargo-shear
-    runs-on: ubuntu-latest
+  # Releases include Windows, which no other job compiles (NEX-54). macOS
+  # is left out: its minutes cost 10x on private repos, and local builds
+  # run on macOS.
+  windows:
+    name: cargo check on Windows
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 6 * * 1'
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
-        with:
-          tool: cargo-shear
-      - run: cargo shear
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo check --workspace --all-targets --locked

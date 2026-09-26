@@ -1,7 +1,7 @@
 # 0009. Release tooling, CI baseline and change workflow
 
 Date: 2026-09-24
-Status: Accepted. Scheduled checks changed by 0011 (daily advisories, cargo-shear in `scheduled.yml`).
+Status: Accepted. Scheduled checks changed by 0011 (daily advisories). CI jobs and budget changed by NEX-54 (see "CI minutes").
 
 ## Context
 We need release builds for five targets, a CI baseline that protects the
@@ -15,13 +15,24 @@ Release:
 - Targets: `aarch64-apple-darwin`, `x86_64-apple-darwin`,
   `aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`,
   `x86_64-pc-windows-msvc`. Shell and PowerShell installers.
-- `pr-run-mode = "plan"`, `.tar.gz` archives, `cargo-auditable = true`,
+- `pr-run-mode = "skip"` (NEX-54), `.tar.gz` archives, `cargo-auditable = true`,
   sha256 checksums, all actions pinned by SHA. Releases only on `v*` tags.
 - Release notes from `CHANGELOG.md` (Keep a Changelog, `Unreleased` section).
 
-CI (`ci.yml`, Linux only, `contents: read`, cancel superseded runs, `--locked`):
-fmt, clippy, test; cargo-deny; gitleaks; zizmor. `weekly.yml`: advisories and
-cargo-machete. Dependabot for actions, cargo and the toolchain.
+CI (Linux only, `contents: read`, `--locked`; a newer push cancels a PR's
+older run, never a run on `main`):
+- `ci.yml`, skipped for changes to docs only: one `check` job (fmt,
+  cargo-shear, cargo-deny, clippy, test) and the `speed` job (ADR 0014).
+- `audit.yml`, always: one job with gitleaks and zizmor.
+- `scheduled.yml`: advisories daily, `cargo check` on Windows on Mondays.
+Dependabot for actions, cargo and the toolchain.
+
+CI minutes (NEX-54): GitHub bills each job by the started minute, and the
+Free plan gives 2,000 Linux minutes a month on private repos. So jobs that
+share a build are one job. Budget: about 5 billed minutes per PR push
+(check 2, speed 2, audit 1) and 1 for a change to docs only. Windows adds
+about 8 a week (2x rate). macOS stays off CI: its minutes cost 10x, and
+local builds run on macOS.
 
 Toolchain: exact `1.98.1` in `rust-toolchain.toml`; `rust-version = "1.98"`.
 
@@ -53,4 +64,4 @@ Details: `docs/research/engineering/09-release-ci-and-repo-hygiene.md`.
   CodeQL, Scorecard, private vulnerability reporting, attestations,
   immutable releases, Homebrew tap once named.
 - Not doing: release-plz, cargo-udeps, feature powerset, MSRV job, sccache,
-  signed commits, Renovate, macOS or Windows on PRs.
+  signed commits, Renovate, macOS or Windows on PRs, `dist plan` on PRs.

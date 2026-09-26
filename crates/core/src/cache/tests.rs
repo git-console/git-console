@@ -634,7 +634,10 @@ async fn database_files_are_private() {
     assert_eq!(mode(db.parent().unwrap()), 0o700);
 }
 
+/// Wall clock: it runs alone in the speed gates job (NEX-54). Beside the
+/// other tests it shares the CPU, and shared runners vary.
 #[tokio::test]
+#[ignore = "wall clock: runs alone in the speed gates job"]
 async fn opening_and_listing_two_thousand_prs_is_fast() {
     let dir = Dir::new("perf");
     {
@@ -658,8 +661,11 @@ async fn opening_and_listing_two_thousand_prs_is_fast() {
     }
     times.sort();
     let median = times[2];
+    // About 3 ms on an M-series laptop. The cold start budget is 100 ms;
+    // 20 ms leaves room for a slower runner and still catches a 5x
+    // regression.
     assert!(
-        median.as_millis() < 10,
+        median.as_millis() < 20,
         "open + first 50 rows took {median:?}"
     );
 }

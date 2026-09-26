@@ -11,6 +11,9 @@
 //! path (SQLite is always optimized), so passing here means release passes.
 //! Tests in one binary run in parallel and would compete for the CPU with
 //! the timing runs, so every test here holds `SERIAL`.
+//!
+//! Unix only: it drives a pty.
+#![cfg(unix)]
 
 mod fixture;
 

@@ -15,8 +15,9 @@ targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux
 install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
-# PRs run `dist plan` on Linux only. No macOS or Windows minutes on PRs.
-pr-run-mode = "plan"
+# No release job on PRs: the plan adds nothing the CI job does not check,
+# and each job costs a billed minute (NEX-54). Releases run on tags.
+pr-run-mode = "skip"
 # .tar.gz so cargo-binstall finds assets without extra config
 unix-archive = ".tar.gz"
 # Embed the dependency list so `cargo audit bin` can check shipped binaries
