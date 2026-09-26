@@ -160,7 +160,7 @@ Each box ends with a gate; the dogfood phase is the one that decides whether the
 
 **P0 — MVP, GitHub only (weeks 5–10).**
 
-P0 order (founder, 2026-09-25, after `docs/research/engineering/19-change-flow-and-correlation.md`; Linear is the source of truth).
+P0 order (founder, 2026-09-25, after `docs/research/engineering/19-change-flow-and-correlation.md`; Linear is the source of truth). Next, in order (founder, 2026-09-26, after `20-flow-market-and-inbox.md`): `:landed` (NEX-50), correlation links (NEX-51), `ngt activity|landed --ndjson` with an agent skill (NEX-62, moved from P1), then diff highlighting (NEX-47).
 
 Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a stellar overview of change flow: what changed, merged, was committed or pushed, when, and how it correlates, designed for an agentic future. Line comments and merge stay in the browser.
 
@@ -171,7 +171,8 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 - Quick review actions without a diff: approve, request changes, comment, reply, resolve, re-request review, draft/ready, each behind a confirmation (NEX-37). Dogfooding can start here.
 - Changes since my last review (NEX-38; moved from P1)
 - Diff view, read-only (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments and merge: dropped (NEX-30)
-- Change flow: event store (NEX-48), `:activity` (NEX-49), `:landed` (NEX-50), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51)
+- Change flow: event store (NEX-48), `:activity` (NEX-49), `:landed` (NEX-50), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51). A release is a published GitHub Release, else a tag; CI on main counts `push` and `merge_group` workflows only.
+- `ngt activity|landed --ndjson` with a cursor, and an agent skill (NEX-62)
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)
 - FTS5 search over titles, bodies, comments and commit messages (NEX-32), after the change-flow work
 - `:xray pr` tree: deferred until after dogfooding (NEX-33). Checkout: P2 with worktree-per-PR (NEX-34)
@@ -182,7 +183,7 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 
 **Launch.** The first public release.
 
-**P1.** `ngt activity|landed --ndjson` and the matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; MCP server and skill file; `:inbox` with archive, snooze and mute; `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
+**P1.** The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; MCP server and skill file; `:inbox` (open decision: a derived action queue with reason codes and snooze until change is recommended over a notifications inbox; see doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
 
 **P2.** `:fleet` bulk operations with dry-run, per-repo results and undo where the API allows; deployments in the change flow (many teams do not use GitHub Deployments); worktree-per-PR and "send thread to local agent"; Azure DevOps, GitHub Enterprise, Gitea and Forgejo providers; native stacked PR awareness.
 

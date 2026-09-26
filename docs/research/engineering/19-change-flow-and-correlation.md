@@ -50,7 +50,7 @@ that links push, PR, merge, CI and release.
 |---|---|---|
 | REST `GET /repos/{o}/{r}/activity` | push, force_push, pr_merge, merge_queue_merge, branch creation and deletion; before/after SHAs, ref, actor, time, stable ID | ETag (304 free), cursor paging; the only source for the time of a normal push |
 | GraphQL PR `timelineItems` | force pushed, merged, deployed, auto-merge, merge queue, review requested, ready for review | per PR; cheap nested |
-| GraphQL `Commit` | `associatedPullRequests`, `statusCheckRollup`, `checkSuites`, deployments | 5 repos × 50 commits with PRs, CI and 5 releases: 3 points (dry run) |
+| GraphQL `Commit` | `associatedPullRequests`, `statusCheckRollup`, `checkSuites`, deployments | 5 repos × 50 commits with PRs, CI and 5 releases: 3 points (dry run); the real query fails with HTTP 502, so query one repo per request (doc 20) |
 | Events API | 300 events, 30 days, 30 s–6 h latency | too lossy to trust |
 | `Commit.pushedDate` | deprecated | — |
 | Webhooks | real time | need admin rights and a public endpoint: not for a local tool |

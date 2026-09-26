@@ -22,6 +22,10 @@ the founder are tracked in Linear, not here.
 | `13-dependency-vetting.md` | Health, alternatives and measurements for ADR 0011 dependencies | NEX-20 |
 | `14-entrypoint.md` | Startup, agent output, first-run, crashes, logs, tests | NEX-20 |
 | `15-pr-list-ux.md` | Review-queue list layout, states, accuracy rules, measurements | NEX-11 |
+| `17-command-bar-filter-ux.md` | `:` bar, `/` filter, help | NEX-28 |
+| `18-diff-view-and-highlighting.md` | Diff source, highlighting options, measurements | NEX-29, NEX-47, NEX-61 |
+| `19-change-flow-and-correlation.md` | Change-flow direction, event sources | NEX-48 to NEX-51 |
+| `20-flow-market-and-inbox.md` | Market update, `:landed` design, the inbox question | NEX-50, NEX-51, NEX-62 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

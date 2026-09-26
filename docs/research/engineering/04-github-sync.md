@@ -25,7 +25,7 @@ Date: 2026-09-20. For NEX-11.
   https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests
 - GraphQL `search(query:, type: ISSUE)`: cost is unique connections ÷ 100, minimum 1 point; no ETags.
 - Per-repo `pulls` has no "review requested by me" filter. Not viable across orgs.
-- Notifications API (`reason: review_requested`) supports `If-Modified-Since` and `X-Poll-Interval`, but it is a delta feed, not a queue, and needs a classic token with `notifications` scope.
+- Notifications API (`reason: review_requested`) supports `If-Modified-Since` and `X-Poll-Interval`, but it is a delta feed, not a queue. It needs `notifications` or `repo` scope, so `gh`'s default token works; fine-grained PATs and App tokens cannot use it (corrected 2026-09-26, doc 20).
   https://docs.github.com/en/rest/activity/notifications
 
 ## 3. Conditional requests and limits
@@ -53,7 +53,7 @@ Date: 2026-09-20. For NEX-11.
 
 ## 6. Token types and scopes
 
-- `gh auth login` requests `repo`, `read:org`, `gist` by default. `repo` covers private repos and commit statuses. `notifications` is separate.
+- `gh auth login` requests `repo`, `read:org`, `gist` by default. `repo` covers private repos, commit statuses and the Notifications API (tested 2026-09-26, doc 20).
   https://cli.github.com/manual/gh_auth_login
 - Fine-grained PATs: "Pull requests" read for list and reviews, write for approve; "Contents" write for merge. They cannot use the Notifications API or the Checks API and cannot span orgs.
   https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens
