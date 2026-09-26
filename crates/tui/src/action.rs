@@ -2,6 +2,7 @@
 //! Only `App::handle_action` changes the drill stack.
 
 use ngt_core::cache::PrSummary;
+use ngt_core::grammar::PrTarget;
 use ngt_core::session::Command;
 
 use crate::components::Component;
@@ -23,6 +24,9 @@ pub enum Action {
     Forward,
     /// Open one PR: show its detail view and load its body.
     Open(Box<PrSummary>),
+    /// Find a PR in the cache or on the host, then open it on top of the
+    /// current view (NEX-51).
+    Find(PrTarget),
     /// Ask the session to do something, for example sync now.
     Send(Command),
     /// Ctrl-Z: give the terminal back to the shell until `fg`.
@@ -39,6 +43,7 @@ impl std::fmt::Debug for Action {
             Self::Back => "Back",
             Self::Forward => "Forward",
             Self::Open(_) => "Open",
+            Self::Find(_) => "Find",
             Self::Send(_) => "Send",
             Self::Suspend => "Suspend",
         })

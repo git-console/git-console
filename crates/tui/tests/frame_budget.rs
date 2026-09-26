@@ -335,6 +335,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
             node_id: "PR_0".into(),
             detail: None,
             since_review: None,
+            landing: None,
         },
     )));
     let keys = [

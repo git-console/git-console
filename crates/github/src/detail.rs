@@ -64,10 +64,16 @@ impl From<ByNumberData> for DetailData {
 #[serde(rename_all = "camelCase")]
 struct Extra {
     head_ref_oid: Option<String>,
+    merge_commit: Option<MergeCommit>,
     commits: Option<Nodes<CommitNode>>,
     latest_reviews: Option<Page<GqlReview>>,
     review_requests: Option<Page<GqlRequest>>,
     review_threads: Option<Page<GqlThread>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MergeCommit {
+    oid: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -239,8 +245,16 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<PrDetailRecord> {
         .review_requests
         .ok_or_else(|| bad("review requests"))?;
     let threads = extra.review_threads.ok_or_else(|| bad("review threads"))?;
+    let merge_oid = extra.merge_commit.map(|m| m.oid);
+    if merge_oid
+        .as_deref()
+        .is_some_and(|o| !crate::since::is_oid(o))
+    {
+        return Err(bad("merge commit"));
+    }
     Ok(PrDetailRecord {
         pr,
+        merge_oid,
         checks,
         checks_total,
         reviews: reviews
@@ -379,6 +393,12 @@ mod tests {
             (d.pr.number, d.pr.repo.full_name.as_str()),
             (14318, "cli/cli")
         );
+        // NEX-51: the commit its merge put on trunk (cli/cli uses merge
+        // commits). An open PR has none.
+        assert_eq!(
+            d.merge_oid.as_deref(),
+            Some("a82d1e998dc0369a16975a074e2eecdd272cc026")
+        );
         assert_eq!((d.checks.len(), d.checks_total), (23, 23));
         assert!(
             d.checks
@@ -470,6 +490,18 @@ mod tests {
                 .to_string()
                 .contains("head commit changed")
         );
+    }
+
+    /// A merge commit that is not an object ID fails the fetch; an open
+    /// PR's `null` is no merge commit.
+    #[test]
+    fn a_bad_merge_commit_fails_the_fetch() {
+        let mut data = fixture("cli_14318");
+        data["node"]["mergeCommit"]["oid"] = "main".into();
+        assert!(map(data).unwrap_err().to_string().contains("merge commit"));
+        let mut data = fixture("cli_13788");
+        data["node"]["mergeCommit"] = serde_json::Value::Null;
+        assert_eq!(map(data).unwrap().merge_oid, None);
     }
 
     #[test]

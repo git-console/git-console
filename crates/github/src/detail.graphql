@@ -10,6 +10,7 @@ fragment Detail on PullRequest {
   viewerLatestReview { submittedAt commit { oid } }
   baseRefName
   headRefOid
+  mergeCommit { oid }
   commits(last: 1) {
     nodes {
       commit {

@@ -8,10 +8,12 @@ use crossterm::event::KeyCode;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use ngt_core::grammar::PrTarget;
 use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
 use ngt_core::session::{Command, Update};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -21,6 +23,7 @@ use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{Entry, HELP_ONLY, Key};
+use crate::theme::Theme;
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -31,7 +34,13 @@ const KEYS: &[Entry] = &[
             Key::plain(KeyCode::Up),
         ],
         hint: "j/k",
-        label: "scroll",
+        label: "move",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "open PR",
         priority: 1,
     },
     Entry {
@@ -66,10 +75,11 @@ const KEYS: &[Entry] = &[
 /// Cells of the release column.
 const RELEASE_W: usize = 12;
 
-const SCROLL: usize = 0;
-const PAGE: usize = 1;
-const ENDS: usize = 2;
-const SYNC: usize = 3;
+const MOVE: usize = 0;
+const OPEN: usize = 1;
+const PAGE: usize = 2;
+const ENDS: usize = 3;
+const SYNC: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -82,10 +92,45 @@ pub struct LandedView {
     feed: Option<Feed>,
     error: Option<String>,
     rows: Vec<Row>,
+    /// The first row on screen, and the chosen commit's row.
     top: usize,
+    sel: usize,
     page: std::cell::Cell<usize>,
+    /// The PR that Enter asked for, until it opens or fails (NEX-51).
+    finding: Option<PrTarget>,
+    /// Why Enter did not open a PR.
+    note: Option<String>,
     /// The user's time zone: days and clock times are local.
     tz: TimeZone,
+}
+
+/// A landed commit's CI, as a glyph and a word (also in the PR view).
+pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
+    let (icon, word, style) = match ci {
+        Ci::Pass => (t.icons.ok, "pass", t.good),
+        Ci::Fail => (t.icons.bad, "fail", t.alert),
+        Ci::Running => (t.icons.pending, "running", t.warn),
+        Ci::Cancelled => (t.icons.none, "cancelled", t.dim),
+        Ci::NoRuns => (t.icons.none, "no runs", t.dim),
+        Ci::Unknown => (t.icons.unknown, "unknown", t.dim),
+    };
+    (format!("{icon} {word}"), style)
+}
+
+/// A landed commit's first release in at most `max` cells (NEX-65). A
+/// pre-release keeps its mark when its name is cut.
+pub(crate) fn release_label(r: &Release, max: usize, t: &Theme) -> (String, Style) {
+    match r {
+        Release::Tag { name, prerelease } => {
+            let mark = if *prerelease { t.icons.pre } else { "" };
+            let room = max.saturating_sub(width(mark));
+            let name = fit(name, room, t.icons.ellipsis);
+            (format!("{}{mark}", name.trim_end()), t.good)
+        }
+        Release::NotYet => ("unreleased".into(), t.warn),
+        Release::NoReleases => ("no releases".into(), t.dim),
+        Release::Unknown => (format!("{} release", t.icons.unknown), t.dim),
+    }
 }
 
 fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
@@ -102,13 +147,56 @@ impl LandedView {
             error: None,
             rows: Vec::new(),
             top: 0,
+            sel: 0,
             page: std::cell::Cell::new(20),
+            finding: None,
+            note: None,
             tz,
         }
     }
 
-    /// Day headers between the commits.
-    fn build(&mut self) {
+    /// The commit the cursor is on.
+    fn chosen(&self) -> Option<&LandedRow> {
+        match self.rows.get(self.sel)? {
+            Row::Commit(i) => self.feed.as_ref()?.rows.get(*i),
+            Row::Day(_) => None,
+        }
+    }
+
+    /// Move the cursor to the commit row nearest `to`, looking in the
+    /// direction of `down` first, and keep it on screen.
+    fn select(&mut self, to: usize, down: bool) {
+        let last = self.rows.len().saturating_sub(1);
+        let to = to.min(last);
+        let commit = |i: &usize| matches!(self.rows.get(*i), Some(Row::Commit(_)));
+        let near = if down {
+            (to..=last)
+                .find(commit)
+                .or_else(|| (0..to).rev().find(commit))
+        } else {
+            (0..=to)
+                .rev()
+                .find(commit)
+                .or_else(|| (to..=last).find(commit))
+        };
+        self.sel = near.unwrap_or(0);
+        let page = self.page.get().max(1);
+        // Keep the day header above the first commit of a day in view.
+        let head = if self.sel > 0 && matches!(self.rows[self.sel - 1], Row::Day(_)) {
+            self.sel - 1
+        } else {
+            self.sel
+        };
+        if head < self.top {
+            self.top = head;
+        } else if self.sel >= self.top + page {
+            self.top = self.sel + 1 - page;
+        }
+    }
+
+    /// Day headers between the commits. The cursor stays on `keep`, the
+    /// commit it was on before the feed changed.
+    fn build(&mut self, keep: Option<(String, String)>) {
         let Some(feed) = &self.feed else {
             return;
         };
@@ -125,6 +213,15 @@ impl LandedView {
         }
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
+        let at = keep
+            .and_then(|(repo, oid)| {
+                self.rows.iter().position(|row| match row {
+                    Row::Commit(i) => feed.rows[*i].repo == repo && feed.rows[*i].oid == oid,
+                    Row::Day(_) => false,
+                })
+            })
+            .unwrap_or(self.sel);
+        self.select(at, true);
     }
 
     /// The summary line, and the notes that say how far to trust it,
@@ -174,6 +271,15 @@ impl LandedView {
         let plural =
             |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         let mut notes: Vec<Span<'static>> = Vec::new();
+        // What Enter did (NEX-51): the answer to the last key comes first.
+        if let Some(n) = &self.note {
+            notes.push(Span::styled(clean(n), t.warn));
+        } else if let Some(PrTarget::Ref { number, .. }) = &self.finding {
+            notes.push(Span::styled(
+                format!("opening #{number}{}", t.icons.ellipsis),
+                t.dim,
+            ));
+        }
         // The last sync stopped or left repos out (NEX-52): first, as it
         // makes the rest less complete.
         if let Some(p) = &f.problem {
@@ -277,25 +383,8 @@ impl LandedView {
             PrLink::None => "direct".into(),
             PrLink::Unknown => format!("{} PR", t.icons.unknown),
         };
-        let (icon, word, style) = match r.ci {
-            Ci::Pass => (t.icons.ok, "pass", t.good),
-            Ci::Fail => (t.icons.bad, "fail", t.alert),
-            Ci::Running => (t.icons.pending, "running", t.warn),
-            Ci::Cancelled => (t.icons.none, "cancelled", t.dim),
-            Ci::NoRuns => (t.icons.none, "no runs", t.dim),
-            Ci::Unknown => (t.icons.unknown, "unknown", t.dim),
-        };
-        let (release, release_style) = match &r.release {
-            Release::Tag { name, prerelease } => {
-                let mark = if *prerelease { t.icons.pre } else { "" };
-                let room = RELEASE_W.saturating_sub(width(mark));
-                let name = fit(name, room, t.icons.ellipsis);
-                (format!("{}{mark}", name.trim_end()), t.good)
-            }
-            Release::NotYet => ("unreleased".into(), t.warn),
-            Release::NoReleases => ("no releases".into(), t.dim),
-            Release::Unknown => (format!("{} release", t.icons.unknown), t.dim),
-        };
+        let (ci, style) = ci_label(r.ci, t);
+        let (release, release_style) = release_label(&r.release, RELEASE_W, t);
         let oid: String = r.oid.chars().take(7).collect();
         let mut spans = vec![
             Span::styled(format!("   {time}  "), t.dim),
@@ -303,7 +392,7 @@ impl LandedView {
             Span::raw("  "),
             Span::raw(fit(&pr, 8, t.icons.ellipsis)),
             Span::raw(" "),
-            Span::styled(fit(&format!("{icon} {word}"), 11, t.icons.ellipsis), style),
+            Span::styled(fit(&ci, 11, t.icons.ellipsis), style),
             Span::raw(" "),
             Span::styled(fit(&release, RELEASE_W, t.icons.ellipsis), release_style),
             Span::styled(format!(" {oid} "), t.dim),
@@ -342,15 +431,37 @@ impl Component for LandedView {
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
-        let last = self.rows.len().saturating_sub(1);
         let page = self.page.get().max(1);
+        self.note = None;
         match (index, key.code) {
-            (SCROLL, KeyCode::Char('k') | KeyCode::Up) => self.top = self.top.saturating_sub(1),
-            (SCROLL, _) => self.top = (self.top + 1).min(last),
-            (PAGE, KeyCode::PageUp) => self.top = self.top.saturating_sub(page),
-            (PAGE, _) => self.top = (self.top + page).min(last),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
-            (ENDS, _) => self.top = self.rows.len().saturating_sub(page),
+            (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
+                self.select(self.sel.saturating_sub(1), false);
+            }
+            (MOVE, _) => self.select(self.sel + 1, true),
+            (PAGE, KeyCode::PageUp) => self.select(self.sel.saturating_sub(page), false),
+            (PAGE, _) => self.select(self.sel + page, true),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
+            (ENDS, _) => self.select(usize::MAX, false),
+            (OPEN, _) => {
+                let Some(row) = self.chosen() else {
+                    return Action::Consumed;
+                };
+                match row.pr {
+                    PrLink::Pr(number) => {
+                        let target = PrTarget::Ref {
+                            host: None,
+                            full_name: row.repo.clone(),
+                            number,
+                        };
+                        self.finding = Some(target.clone());
+                        return Action::Find(target);
+                    }
+                    PrLink::None => self.note = Some("a direct push: this commit has no PR".into()),
+                    PrLink::Unknown => {
+                        self.note = Some("this commit's PR is not known".into());
+                    }
+                }
+            }
             // New data comes back through `on_events_changed`.
             (SYNC, _) => return Action::Send(Command::SyncEvents),
             _ => return Action::None,
@@ -361,11 +472,21 @@ impl Component for LandedView {
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::Landed(feed) => {
+                let keep = self.chosen().map(|r| (r.repo.clone(), r.oid.clone()));
                 self.feed = Some((**feed).clone());
                 self.error = None;
-                self.build();
+                self.build(keep);
             }
             Update::LandedFailed(e) => self.error = Some(e.clone()),
+            Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
+                self.finding = None;
+            }
+            Update::FindFailed {
+                target, message, ..
+            } if self.finding.as_ref() == Some(target) => {
+                self.finding = None;
+                self.note = Some(message.clone());
+            }
             _ => {}
         }
     }
@@ -403,11 +524,15 @@ impl Component for LandedView {
         let lines: Vec<Line> = self
             .rows
             .iter()
+            .enumerate()
             .skip(self.top)
             .take(height)
-            .map(|row| match row {
+            .map(|(at, row)| match row {
                 Row::Day(d) => {
                     Line::styled(format!(" {}", Self::day_label(*d, ctx, &self.tz)), t.title)
+                }
+                Row::Commit(i) if at == self.sel => {
+                    Self::commit_line(&feed.rows[*i], ctx, &self.tz, repo_w).style(t.selected)
                 }
                 Row::Commit(i) => Self::commit_line(&feed.rows[*i], ctx, &self.tz, repo_w),
             })

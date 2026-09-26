@@ -1151,6 +1151,7 @@ async fn opening_an_unknown_pr_says_it_is_missing() {
 fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
     PrDetailRecord {
         pr: pr(number),
+        merge_oid: None,
         checks: vec![crate::cache::CheckRecord {
             key: "run:1".into(),
             kind: crate::cache::CheckKind::Run,
@@ -3266,5 +3267,83 @@ mod landed {
                 (o('b'), released("v1.1.0")),
             ]
         );
+    }
+
+    /// A merged PR as a detail fetch stores it, with the host's merge
+    /// commit.
+    async fn merged(cache: &Cache, number: u64, merge: Option<char>) {
+        let mut d = detail_of(number, "SUCCESS");
+        d.pr.state = PrState::Merged;
+        d.merge_oid = merge.map(o);
+        cache.record_pr_detail(clock(), d).await.unwrap();
+    }
+
+    /// NEX-51: a merged PR's view holds its commits on the default branch
+    /// with their CI and release, found by its number or by the host's
+    /// merge commit. A merged PR not in the landed history has none; an
+    /// open PR has no landing at all.
+    #[tokio::test(start_paused = true)]
+    async fn a_merged_pr_shows_where_it_landed() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-pr").await;
+        first_sync(&state);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(releases(vec![tag("v1.0.0", 'c', 10 * MIN)]));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        // #42 is c's PR in the landed history; the host names b as #43's
+        // merge commit, though the landed history found no PR for b.
+        merged(&cache, 42, Some('c')).await;
+        merged(&cache, 43, Some('b')).await;
+        merged(&cache, 44, None).await;
+        let landing = |n| {
+            let cache = cache.clone();
+            async move { cache.get_pr(pr_id(n)).await.unwrap().unwrap().landing }
+        };
+        let l = landing(42).await.expect("merged");
+        let rows: Vec<(String, Ci, crate::landed::Release)> = l
+            .commits
+            .iter()
+            .map(|r| (r.oid.clone(), r.ci, r.release.clone()))
+            .collect();
+        assert_eq!(rows, [(o('c'), Ci::Fail, released("v1.0.0"))]);
+        assert_eq!((l.branch.as_deref(), l.synced), (Some("main"), true));
+        let l = landing(43).await.expect("merged");
+        assert_eq!(l.commits.len(), 1);
+        assert_eq!(l.commits[0].oid, o('b'));
+        assert!(landing(44).await.expect("merged").commits.is_empty());
+        assert_eq!(landing(1).await, None, "open");
+    }
+
+    /// A rebase merge lands several commits of one PR: all are its, newest
+    /// first.
+    #[tokio::test(start_paused = true)]
+    async fn a_rebase_merge_shows_each_commit_it_landed() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-rebase").await;
+        first_sync(&state);
+        // b's PR is #42 too: the host associates both commits with it.
+        state.commit_prs.lock().unwrap().clear();
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('b'), PrLink::Pr(42))]));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        merged(&cache, 42, Some('c')).await;
+        let l = cache.get_pr(pr_id(42)).await.unwrap().unwrap().landing;
+        let oids: Vec<String> = l
+            .expect("merged")
+            .commits
+            .into_iter()
+            .map(|r| r.oid)
+            .collect();
+        assert_eq!(oids, [o('c'), o('b')]);
     }
 }

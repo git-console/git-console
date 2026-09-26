@@ -76,6 +76,12 @@ tool copies the matching section into the GitHub release notes.
   running, no runs, or unknown. `--repo`, `--since 12h|7d` (up to 30 days).
   The header says how far to trust it: sync age, failed repos, landings
   not read yet or removed by a force push.
+- `:landed` has a cursor: Enter opens the commit's PR on top, and `esc`
+  comes back. A direct push or an unknown PR says why nothing opens.
+- The PR view of a merged PR says where it landed: the branch, when, as
+  which commit (and how many more for a rebase merge), the CI on that
+  commit and the first release that holds it. If the landing is not in
+  ngt's 30 days of history, it says why.
 - `:landed` shows the first release that holds each commit: its tag
   (`ᵖ` marks a pre-release), `unreleased`, `no releases`, or `? release`
   when it is not known. A release is a published GitHub Release, or a tag

@@ -393,6 +393,15 @@ ALTER TABLE landed_sync ADD COLUMN tags_success_ms INTEGER
          OR (tags_source IS NOT NULL AND tags_success_ms <= tags_attempt_ms));
 ALTER TABLE landed_sync ADD COLUMN tags_error TEXT;
 "#,
+    // Step 12 (NEX-51): the merge commit a detail fetch got from the host.
+    // `merge_known` is 0 on snapshots from before this step: not asked,
+    // which is not "no merge commit".
+    r#"
+ALTER TABLE pr_detail_state ADD COLUMN merge_known INTEGER NOT NULL DEFAULT 0
+  CHECK (merge_known IN (0, 1));
+ALTER TABLE pr_detail_state ADD COLUMN merge_oid TEXT
+  CHECK (merge_oid IS NULL OR (merge_known = 1 AND length(merge_oid) IN (40, 64)));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

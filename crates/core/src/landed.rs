@@ -326,6 +326,18 @@ pub struct LandedRow {
     pub release: Release,
 }
 
+/// Where a merged PR went on its repo's default branch (NEX-51).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrLanding {
+    /// Its landed commits, newest first: a rebase merge lands several.
+    /// Matched on the PR number and on the host's merge commit.
+    pub commits: Vec<LandedRow>,
+    /// The repo's default branch, once a landed sync learned it.
+    pub branch: Option<String>,
+    /// A landed sync of the repo succeeded at least once.
+    pub synced: bool,
+}
+
 /// What `:landed` shows, and how far to trust it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Feed {

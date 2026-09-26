@@ -103,6 +103,9 @@ pub struct PrView {
     /// review commit and head this row holds. `None`: not fetched for this
     /// pair (or no review, or the head did not move).
     pub since_review: Option<crate::review::SinceReview>,
+    /// For a merged PR: its commits on the default branch, with CI and
+    /// release (NEX-51). `None` for a PR that is not merged.
+    pub landing: Option<crate::landed::PrLanding>,
 }
 
 /// What the last detail fetch stored (NEX-26).
@@ -121,6 +124,9 @@ pub struct PrDetailView {
     pub requested_total: u64,
     pub threads: Vec<ThreadRecord>,
     pub threads_total: u64,
+    /// The merge commit the host gave (NEX-51). `None`: not asked (a
+    /// snapshot from before NEX-51); `Some(None)`: the host gave none.
+    pub merge_oid: Option<Option<String>>,
 }
 
 const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
@@ -323,15 +329,54 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 )
                 .map_err(|e| Error::cache("read pull request", e))?;
             let since_review = since_review(conn, pk, summary.details.as_ref())?;
+            let detail = pr_detail(conn, pk)?;
+            let landing = if summary.state == PrState::Merged {
+                let merge = detail.as_ref().and_then(|d| d.merge_oid.clone()).flatten();
+                Some(pr_landing(conn, id, merge.as_deref())?)
+            } else {
+                None
+            };
             Ok(Some(PrView {
                 summary,
                 body,
                 node_id,
-                detail: pr_detail(conn, pk)?,
+                detail,
                 since_review,
+                landing,
             }))
         }
     }
+}
+
+/// A merged PR's landed commits (NEX-51): by its number, or by the merge
+/// commit the host gave.
+fn pr_landing(
+    conn: &Connection,
+    id: &PrId,
+    merge: Option<&str>,
+) -> Result<crate::landed::PrLanding> {
+    let repo = to_i64(id.repo_db_id, "repo ID")?;
+    let commits = landed_rows(
+        conn,
+        "WHERE c.repo_db_id = ?1
+           AND ((c.pr_state = 'pr' AND c.pr_number = ?2) OR c.oid = ?3)",
+        "",
+        params![repo, to_i64(id.number, "PR number")?, merge],
+    )?;
+    let (branch, synced) = conn
+        .query_row(
+            "SELECT branch, last_success_ms IS NOT NULL FROM landed_sync WHERE repo_db_id = ?1",
+            [repo],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read landed sync", e))?
+        .unwrap_or((None, false));
+    Ok(crate::landed::PrLanding {
+        commits,
+        branch,
+        synced,
+    })
 }
 
 /// The stored changes, only if they are for the review commit and head the
@@ -743,11 +788,11 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
     let Some((
         (fetched_at_ms, checks_total, threads_total, requested_total),
-        (requested, reviews, head_sha),
+        (requested, reviews, head_sha, merge_known, merge_oid),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
-                    requested_json, reviews_json, head_oid
+                    requested_json, reviews_json, head_oid, merge_known, merge_oid
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -762,6 +807,8 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, String>(4)?,
                         r.get::<_, String>(5)?,
                         r.get::<_, Option<String>>(6)?,
+                        r.get::<_, bool>(7)?,
+                        r.get::<_, Option<String>>(8)?,
                     ),
                 ))
             },
@@ -892,6 +939,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         requested_total: count(requested_total)?,
         threads,
         threads_total: count(threads_total)?,
+        merge_oid: merge_known.then_some(merge_oid),
     }))
 }
 
@@ -1153,78 +1201,17 @@ pub(super) fn landed_work(
     })
 }
 
-/// Where a repo's stored releases stand (NEX-65).
-fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::TagState> {
-    let (source, synced_ms, complete_from_ms): (Option<String>, _, _) = conn
-        .query_row(
-            "SELECT tags_source, tags_success_ms, tags_complete_from_ms
-             FROM landed_sync WHERE repo_db_id = ?1",
-            [repo],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(|e| Error::cache("read release state", e))?
-        .unwrap_or_default();
-    let source = source
-        .map(|s| crate::landed::TagSource::parse(&s).ok_or_else(|| corrupt("release source", &s)))
-        .transpose()?;
-    Ok(crate::landed::TagState {
-        source,
-        synced_ms,
-        complete_from_ms,
-    })
-}
-
-/// A repo's stored releases, earliest first (NEX-65).
-fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::landed::StoredTag>> {
-    use crate::landed::{StoredTag, Tag};
-    conn.prepare_cached(
-        "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq
-         FROM release_tags WHERE repo_db_id = ?1 ORDER BY at_ms, name",
-    )
-    .and_then(|mut s| {
-        s.query_map([repo], |r| {
-            Ok(StoredTag {
-                tag: Tag {
-                    name: r.get(0)?,
-                    commit_oid: r.get(1)?,
-                    at_ms: r.get(2)?,
-                    prerelease: r.get(3)?,
-                },
-                moving: r.get(4)?,
-                base_seq: r.get(5)?,
-            })
-        })?
-        .collect()
-    })
-    .map_err(|e| Error::cache("read releases", e))
-}
-
-/// What landed in my world from `since_ms` on (NEX-50).
-pub(super) fn landed_feed(
+/// Landed commits with their CI and release, newest landing first
+/// (NEX-50, NEX-51). `filter` is a `WHERE` over `landed_commits c`,
+/// `events e` and `repos r`; `limit` a `LIMIT` clause or nothing.
+fn landed_rows<P: rusqlite::Params>(
     conn: &Connection,
-    f: &crate::landed::Filter,
-    since_ms: i64,
-    world: &[u64],
-    limit: usize,
-) -> Result<crate::landed::Feed> {
-    use crate::landed::{Ci, Feed, LANDING_KINDS, LandedRow, PrLink, WorkflowRun, ci_of};
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| Error::cache("begin read", e))?;
-    let world_ids: Vec<i64> = world
-        .iter()
-        .map(|id| to_i64(*id, "repo ID"))
-        .collect::<Result<_>>()?;
-    let world_json =
-        serde_json::to_string(&world_ids).map_err(|e| Error::Internal(e.to_string()))?;
-    let kinds =
-        serde_json::to_string(&LANDING_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
-    let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
-    let scope = "c.repo_db_id IN (SELECT value FROM json_each(?1))
-        AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
-        AND e.occurred_at_ms >= ?3";
-    let mut stmt = tx
+    filter: &str,
+    limit: &str,
+    values: P,
+) -> Result<Vec<crate::landed::LandedRow>> {
+    use crate::landed::{Ci, LandedRow, PrLink, WorkflowRun, ci_of};
+    let mut stmt = conn
         .prepare(&format!(
             "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
                     e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
@@ -1234,13 +1221,13 @@ pub(super) fn landed_feed(
              JOIN repos r ON r.repo_db_id = c.repo_db_id
              LEFT JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
              LEFT JOIN main_chain mc ON mc.repo_db_id = c.repo_db_id AND mc.oid = c.oid
-             WHERE {scope}
+             {filter}
              ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
                       c.position ASC
-             LIMIT ?4"
+             {limit}"
         ))
         .map_err(|e| Error::cache("prepare landed feed", e))?;
-    let mut runs_of = tx
+    let mut runs_of = conn
         .prepare_cached(
             "SELECT run_id, workflow_id, name, event, head_sha, status, conclusion, attempt,
                     created_at_ms
@@ -1261,7 +1248,7 @@ pub(super) fn landed_feed(
         ),
     );
     let raw: Vec<Raw> = stmt
-        .query_map(params![world_json, f.repo, since_ms, limit_i], |r| {
+        .query_map(values, |r| {
             Ok((
                 (
                     r.get(0)?,
@@ -1357,15 +1344,93 @@ pub(super) fn landed_feed(
                 let (tags, state) = match releases.entry(repo_id) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                     std::collections::hash_map::Entry::Vacant(e) => {
-                        e.insert((release_tags(&tx, repo_id)?, tag_state(&tx, repo_id)?))
+                        e.insert((release_tags(conn, repo_id)?, tag_state(conn, repo_id)?))
                     }
                 };
                 crate::landed::first_release(seq, at, tags, state)
             },
         });
     }
-    drop(runs_of);
-    drop(stmt);
+    Ok(rows)
+}
+
+/// Where a repo's stored releases stand (NEX-65).
+fn tag_state(conn: &Connection, repo: i64) -> Result<crate::landed::TagState> {
+    let (source, synced_ms, complete_from_ms): (Option<String>, _, _) = conn
+        .query_row(
+            "SELECT tags_source, tags_success_ms, tags_complete_from_ms
+             FROM landed_sync WHERE repo_db_id = ?1",
+            [repo],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read release state", e))?
+        .unwrap_or_default();
+    let source = source
+        .map(|s| crate::landed::TagSource::parse(&s).ok_or_else(|| corrupt("release source", &s)))
+        .transpose()?;
+    Ok(crate::landed::TagState {
+        source,
+        synced_ms,
+        complete_from_ms,
+    })
+}
+
+/// A repo's stored releases, earliest first (NEX-65).
+fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::landed::StoredTag>> {
+    use crate::landed::{StoredTag, Tag};
+    conn.prepare_cached(
+        "SELECT name, commit_oid, at_ms, prerelease, moving, base_seq
+         FROM release_tags WHERE repo_db_id = ?1 ORDER BY at_ms, name",
+    )
+    .and_then(|mut s| {
+        s.query_map([repo], |r| {
+            Ok(StoredTag {
+                tag: Tag {
+                    name: r.get(0)?,
+                    commit_oid: r.get(1)?,
+                    at_ms: r.get(2)?,
+                    prerelease: r.get(3)?,
+                },
+                moving: r.get(4)?,
+                base_seq: r.get(5)?,
+            })
+        })?
+        .collect()
+    })
+    .map_err(|e| Error::cache("read releases", e))
+}
+
+/// What landed in my world from `since_ms` on (NEX-50).
+pub(super) fn landed_feed(
+    conn: &Connection,
+    f: &crate::landed::Filter,
+    since_ms: i64,
+    world: &[u64],
+    limit: usize,
+) -> Result<crate::landed::Feed> {
+    use crate::landed::{Feed, LANDING_KINDS};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let world_ids: Vec<i64> = world
+        .iter()
+        .map(|id| to_i64(*id, "repo ID"))
+        .collect::<Result<_>>()?;
+    let world_json =
+        serde_json::to_string(&world_ids).map_err(|e| Error::Internal(e.to_string()))?;
+    let kinds =
+        serde_json::to_string(&LANDING_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
+    let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
+    let scope = "c.repo_db_id IN (SELECT value FROM json_each(?1))
+        AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+        AND e.occurred_at_ms >= ?3";
+    let rows = landed_rows(
+        &tx,
+        &format!("WHERE {scope}"),
+        "LIMIT ?4",
+        params![world_json, f.repo, since_ms, limit_i],
+    )?;
     let total: i64 = tx
         .query_row(
             &format!(

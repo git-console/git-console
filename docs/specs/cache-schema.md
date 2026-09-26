@@ -239,6 +239,11 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     Rules ALTER TABLE cannot add are triggers (schema step 10): `head_sha` is
     an object ID, and `sync_state.last_synced_at_ms` is never after
     `last_attempt_at_ms`.
+    The snapshot also holds the host's merge commit (`merge_oid`, schema
+    step 12, NEX-51). `merge_known = 0` marks snapshots from before that
+    step: not asked, which is not "no merge commit". The PR view of a
+    merged PR finds its landed commits by its number or by that commit
+    (a rebase merge lands several), each with its CI and first release.
 
 14. The viewer's latest submitted review (schema step 4, NEX-38) is part of
     the details: `my_review_known`, `my_review_oid`, `my_review_at_ms`, written

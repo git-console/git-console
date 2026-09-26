@@ -885,6 +885,7 @@ fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
 fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecord {
     PrDetailRecord {
         pr: pr(1, 1, "a", 10),
+        merge_oid: None,
         checks_total: checks.len() as u64,
         checks,
         reviews: vec![ReviewRecord {
@@ -1089,10 +1090,12 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 11 to 3, as a cache from an older release would be.
+    // Undo steps 12 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE main_chain; DROP TABLE release_tags;
+        "ALTER TABLE pr_detail_state DROP COLUMN merge_oid;
+         ALTER TABLE pr_detail_state DROP COLUMN merge_known;
+         DROP TABLE main_chain; DROP TABLE release_tags;
          ALTER TABLE landed_sync DROP COLUMN tags_error;
          ALTER TABLE landed_sync DROP COLUMN tags_success_ms;
          ALTER TABLE landed_sync DROP COLUMN tags_attempt_ms;

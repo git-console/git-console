@@ -410,6 +410,7 @@ fn detail_80x24_with_body() {
         node_id: "PR_1".into(),
         since_review: None,
         detail: None,
+        landing: None,
     })));
     insta::assert_snapshot!(h.screen(80, 24));
 }
@@ -710,7 +711,9 @@ fn with_detail(fetched_ago: i64) -> PrView {
         body: "Adds a mutex around the refresh.".into(),
         node_id: "PR_1".into(),
         since_review: None,
+        landing: None,
         detail: Some(PrDetailView {
+            merge_oid: Some(None),
             head_sha: None,
             fetched_at_ms: NOW - fetched_ago,
             checks: vec![
@@ -779,6 +782,128 @@ fn opened_with(view: PrView) -> Harness {
     let mut h = opened();
     h.app.update(&Update::Pr(Box::new(view)));
     h
+}
+
+mod merged_pr {
+    use super::*;
+    use ngt_core::landed::{Ci, LandedRow, PrLanding, PrLink, Release};
+
+    fn landed(oid: char, ci: Ci, release: Release) -> LandedRow {
+        LandedRow {
+            repo: "cli/cli".into(),
+            oid: oid.to_string().repeat(40),
+            headline: "Fix the lock in refresh".into(),
+            author_login: Some("lena-s".into()),
+            landed_at_ms: NOW - 3 * HOUR,
+            kind: "pr_merge".into(),
+            actor_login: Some("lena-s".into()),
+            position: 0,
+            pr: PrLink::Pr(1),
+            failed: if ci == Ci::Fail {
+                vec!["Lint".into()]
+            } else {
+                vec![]
+            },
+            ci,
+            release,
+        }
+    }
+
+    /// The first PR of the queue, merged, with a landing and the host's
+    /// merge commit.
+    fn merged(commits: Vec<LandedRow>, merge: Option<Option<String>>) -> PrView {
+        let mut v = with_detail(MIN);
+        v.summary.state = PrState::Merged;
+        v.detail.as_mut().unwrap().merge_oid = merge;
+        v.landing = Some(PrLanding {
+            commits,
+            branch: Some("trunk".into()),
+            synced: true,
+        });
+        v
+    }
+
+    fn tagged() -> Release {
+        Release::Tag {
+            name: "v2.101.0".into(),
+            prerelease: false,
+        }
+    }
+
+    fn line(screen: &str) -> String {
+        screen
+            .lines()
+            .find(|l| l.contains(" Landed "))
+            .unwrap_or_else(|| panic!("no Landed line in\n{screen}"))
+            .trim_matches([' ', '"'])
+            .to_owned()
+    }
+
+    #[test]
+    fn merged_pr_80x24() {
+        let v = merged(vec![landed('a', Ci::Pass, tagged())], None);
+        insta::assert_snapshot!(opened_with(v).screen(80, 24));
+    }
+
+    #[test]
+    fn merged_pr_200x50() {
+        let v = merged(vec![landed('a', Ci::Pass, tagged())], None);
+        insta::assert_snapshot!(opened_with(v).screen(200, 50));
+    }
+
+    #[test]
+    fn merged_pr_ascii_80x24() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        let pre = Release::Tag {
+            name: "v2.102.0-rc.1".into(),
+            prerelease: true,
+        };
+        h.app.update(&Update::Pr(Box::new(merged(
+            vec![landed('a', Ci::Fail, pre)],
+            None,
+        ))));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-51: where a merged PR went, in GitHub's words; the CI and the
+    /// release of its newest landed commit; each unknown says so, and a
+    /// missing landing says why.
+    #[test]
+    fn a_merged_pr_says_where_it_landed() {
+        let screen = |v: PrView| opened_with(v).screen(200, 50);
+        let three = vec![
+            landed('c', Ci::Fail, Release::NotYet),
+            landed('b', Ci::Pass, Release::NotYet),
+            landed('a', Ci::Pass, Release::NotYet),
+        ];
+        assert_eq!(
+            line(&screen(merged(three, None))),
+            "Landed into trunk 3h ago as ccccccc and 2 more · CI ✗ fail (Lint) · release unreleased"
+        );
+        let unknown = vec![landed('a', Ci::Unknown, Release::Unknown)];
+        assert!(line(&screen(merged(unknown, None))).ends_with("CI ? unknown · release ? release"));
+        assert_eq!(
+            line(&screen(merged(vec![], Some(Some("d".repeat(40)))))),
+            "Landed merged as ddddddd · not in :landed, which holds 30 days of your repos"
+        );
+        assert!(
+            line(&screen(merged(vec![], Some(None))))
+                .contains("GitHub gives no merge commit · not in :landed")
+        );
+        let mut v = merged(vec![], Some(Some("d".repeat(40))));
+        v.summary.details.as_mut().unwrap().base_ref = Some("release-1.0".into());
+        assert!(line(&screen(v)).ends_with("merged into release-1.0, not trunk"));
+        let mut v = merged(vec![], None);
+        v.landing.as_mut().unwrap().synced = false;
+        assert!(line(&screen(v)).contains("its repo's default branch is not synced"));
+        // An open PR has no Landed line.
+        assert!(
+            !opened_with(with_detail(MIN))
+                .screen(200, 50)
+                .contains(" Landed ")
+        );
+    }
 }
 
 /// NEX-53: checks from a snapshot of an older head say so.
@@ -2495,5 +2620,103 @@ mod landed_view {
             assert!(h.app.bar_open(), "{bad}: the bar stays open with the error");
             h.press(KeyCode::Esc);
         }
+    }
+
+    fn target(repo: &str, number: u64) -> ngt_core::grammar::PrTarget {
+        ngt_core::grammar::PrTarget::Ref {
+            host: None,
+            full_name: repo.into(),
+            number,
+        }
+    }
+
+    /// NEX-51: Enter on a commit with a PR finds the PR and opens it on
+    /// top of `:landed`; `esc` comes back and stops the PR's refresh.
+    #[test]
+    fn enter_opens_the_commits_pr_and_esc_comes_back() {
+        let mut h = opened(IconSet::Unicode);
+        let depth = h.app.depth();
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        let want = target("cli/cli", 14437);
+        assert!(commands_of(&mut h).contains(&Command::Find(want.clone())));
+        assert!(h.screen(200, 50).contains("opening #14437"));
+        h.app.update(&Update::Found {
+            target: want,
+            pr: Box::new(queue()[0].clone()),
+        });
+        assert_eq!(h.app.depth(), depth + 1, "on top of :landed");
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Open(_)))
+        );
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), depth);
+        assert!(commands_of(&mut h).contains(&Command::Close));
+        assert!(h.screen(200, 50).contains("Fix the lock in refresh"));
+    }
+
+    /// The cursor skips day headers. A direct push or an unknown PR opens
+    /// nothing and says why; a failed find says why.
+    #[test]
+    fn enter_on_a_commit_without_a_pr_says_why() {
+        let mut h = opened(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        let notes = |h: &Harness| {
+            h.screen(200, 50)
+                .lines()
+                .nth(2)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert!(
+            notes(&h).contains("a direct push: this commit has no PR"),
+            "{}",
+            notes(&h)
+        );
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert!(notes(&h).contains("this commit's PR is not known"));
+        // Past the day header to the force push, then back up to #4812.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert!(notes(&h).contains("a direct push"));
+        for _ in 0..3 {
+            h.press(KeyCode::Char('k'));
+        }
+        h.press(KeyCode::Enter);
+        let want = target("org/api-gateway", 4812);
+        assert!(commands_of(&mut h).contains(&Command::Find(want.clone())));
+        h.app.update(&Update::FindFailed {
+            target: want,
+            code: "not_found",
+            message: "org/api-gateway#4812 was not found".into(),
+        });
+        assert!(notes(&h).contains("#4812 was not found"), "{}", notes(&h));
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Open(_)))
+        );
+    }
+
+    /// New landings arrive at the top: the cursor stays on its commit.
+    #[test]
+    fn the_cursor_stays_on_its_commit_when_new_data_arrives() {
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let mut f = feed();
+        let mut fresh = f.rows[0].clone();
+        fresh.oid = "f".repeat(40);
+        fresh.headline = "A newer change".into();
+        f.rows.insert(0, fresh);
+        h.app.update(&Update::Landed(Box::new(f)));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).contains(&Command::Find(target("org/api-gateway", 4812))));
     }
 }

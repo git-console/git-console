@@ -4,6 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrSummary, ThreadRecord};
 use ngt_core::checks::{Outcome, outcome, raw};
+use ngt_core::landed::PrLanding;
 use ngt_core::review::{FileChangeKind, SinceReview, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Update};
 use ngt_proto::{CiState, PrState, ReviewDecision};
@@ -12,12 +13,16 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::landed::{ci_label, release_label};
 use super::text::{clean, clean_code, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{Entry, HELP_ONLY, Key};
+
+/// The view's name; the app closes a PR's refresh when it leaves one.
+pub const NAME: &str = "Pull request";
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -127,6 +132,8 @@ pub struct PrDetailView {
     notice: Option<(String, bool)>,
     /// What changed since the viewer's latest review, when fetched.
     since_review: Option<SinceReview>,
+    /// Where a merged PR landed, with CI and release (NEX-51).
+    landing: Option<PrLanding>,
     /// The viewer's login: their own comments are not news to them.
     me: Option<String>,
     /// The last scroll offset that still shows content, from the last draw.
@@ -151,6 +158,7 @@ impl PrDetailView {
             node_id: None,
             notice: None,
             since_review: None,
+            landing: None,
             me: None,
             max_scroll: std::cell::Cell::new(u16::MAX),
             body_rows: std::cell::RefCell::new(None),
@@ -366,6 +374,57 @@ impl PrDetailView {
         }
     }
 
+    /// Where a merged PR went (NEX-51): the branch, when, as which
+    /// commit, the CI on that commit and the first release that holds it,
+    /// as GitHub words a merge ("merged commit … into trunk"). Without a
+    /// landing in the store, it says why.
+    fn landed_line(&self, l: &PrLanding, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let short = |s: &str| s.chars().take(7).collect::<String>();
+        let mut spans = vec![Span::styled(" Landed ", t.title)];
+        let Some(tip) = l.commits.first() else {
+            let merge = self.detail.as_ref().and_then(|d| d.merge_oid.clone());
+            let base = self.pr.details.as_ref().and_then(|d| d.base_ref.clone());
+            let merged = match merge {
+                Some(Some(oid)) => format!("merged as {} · ", short(&oid)),
+                Some(None) => "GitHub gives no merge commit · ".into(),
+                None => String::new(),
+            };
+            let why = match (&base, &l.branch) {
+                (Some(b), Some(main)) if b != main => {
+                    format!("merged into {}, not {}", clean(b), clean(main))
+                }
+                _ if !l.synced => "not read yet: its repo's default branch is not synced".into(),
+                _ => "not in :landed, which holds 30 days of your repos".into(),
+            };
+            spans.push(Span::styled(format!("{merged}{why}"), t.dim));
+            return Line::from(spans);
+        };
+        let more = match l.commits.len() {
+            1 => String::new(),
+            n => format!(" and {} more", n - 1),
+        };
+        let branch = l
+            .branch
+            .as_deref()
+            .map_or("the default branch".into(), clean);
+        spans.push(Span::raw(format!(
+            "into {branch} {} as {}{more} · CI ",
+            ago(ctx.now_ms, tip.landed_at_ms),
+            short(&tip.oid)
+        )));
+        let (ci, ci_style) = ci_label(tip.ci, t);
+        spans.push(Span::styled(ci, ci_style));
+        if !tip.failed.is_empty() {
+            let names: Vec<String> = tip.failed.iter().map(|n| clean(n)).collect();
+            spans.push(Span::styled(format!(" ({})", names.join(", ")), t.alert));
+        }
+        spans.push(Span::raw(" · release "));
+        let (release, release_style) = release_label(&tip.release, 40, t);
+        spans.push(Span::styled(release, release_style));
+        Line::from(spans)
+    }
+
     /// Checks, reviews and threads. Every part says how old it is; a list
     /// the host cut says so; unknown states stay unknown.
     /// Also returns the line of the chosen thread, if one is listed.
@@ -379,7 +438,10 @@ impl PrDetailView {
                 t.alert,
             ));
         }
+        let landed = self.landing.as_ref().map(|l| self.landed_line(l, ctx));
         let Some(d) = &self.detail else {
+            // Before the checks load, the landing still shows.
+            out.extend(landed);
             if self.detail_error.is_none() && !self.missing {
                 out.push(Line::styled(
                     format!(" Loading checks and review threads{}", t.icons.ellipsis),
@@ -464,6 +526,7 @@ impl PrDetailView {
             ]));
         }
         out.extend(cut(d.checks.len(), d.checks_total, "checks"));
+        out.extend(landed);
 
         // Reviews: each reviewer's latest, then who is still asked.
         let mut review: Vec<String> = d
@@ -599,7 +662,7 @@ const CODE_LINES: usize = 3;
 
 impl Component for PrDetailView {
     fn name(&self) -> &'static str {
-        "Pull request"
+        NAME
     }
 
     fn crumb(&self) -> Option<String> {
@@ -691,6 +754,7 @@ impl Component for PrDetailView {
                 self.pr = view.summary.clone();
                 self.node_id = Some(view.node_id.clone());
                 self.since_review = view.since_review.clone();
+                self.landing = view.landing.clone();
                 if self.body.as_deref() != Some(view.body.as_str()) {
                     self.body_rows.replace(None);
                 }

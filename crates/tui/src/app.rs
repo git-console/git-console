@@ -205,6 +205,9 @@ pub struct App {
     /// This account's command-bar history, newest first.
     history: Vec<String>,
     flow: Option<Flow>,
+    /// The PR a view asked to open (Enter in `:landed`), until it is found
+    /// or fails. A newer ask replaces it.
+    finding: Option<PrTarget>,
     /// The text the editor should start with, when the main loop should
     /// open it.
     edit: Option<String>,
@@ -239,6 +242,7 @@ impl App {
             aliases: BTreeMap::new(),
             history: Vec::new(),
             flow: None,
+            finding: None,
             edit: None,
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
@@ -695,9 +699,11 @@ impl App {
             Action::Back => {
                 if self.stack.len() > 1 {
                     let view = self.stack.pop().expect("more than one view");
+                    // Back on the list, or out of a PR opened from another
+                    // view: no PR is open, stop its refresh.
+                    let was_pr = view.name() == crate::components::pr_detail::NAME;
                     self.forward.push(view);
-                    // Back on the list: no PR is open, stop its refresh.
-                    if self.stack.len() == 1 {
+                    if self.stack.len() == 1 || was_pr {
                         self.send(Command::Close);
                     }
                 }
@@ -730,6 +736,10 @@ impl App {
                 }
                 self.flow = Some(Flow::Preparing(target.clone(), kind));
                 self.send(Command::Prepare { target, kind });
+            }
+            Action::Find(target) => {
+                self.finding = Some(target.clone());
+                self.send(Command::Find(target));
             }
             Action::Send(cmd) => self.send(cmd),
             Action::Suspend => self.suspend = true,
@@ -827,6 +837,11 @@ impl App {
                     self.bar = None;
                     self.close_to_root();
                     self.handle_action(Action::Open(pr.clone()));
+                } else if self.finding.as_ref() == Some(target) {
+                    // A view asked (Enter in `:landed`): open it on top, so
+                    // Esc goes back there.
+                    self.finding = None;
+                    self.handle_action(Action::Open(pr.clone()));
                 }
             }
             Update::FindFailed {
@@ -834,6 +849,10 @@ impl App {
             } => {
                 if let Some(bar) = self.bar.as_mut().filter(|b| b.waits_for() == Some(target)) {
                     bar.show_error(message.clone());
+                }
+                // The view that asked shows the message.
+                if self.finding.as_ref() == Some(target) {
+                    self.finding = None;
                 }
             }
             _ => {}

@@ -152,6 +152,9 @@ pub struct ReviewRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetailRecord {
     pub pr: PrRecord,
+    /// The commit its merge put on the base branch; `None` when the host
+    /// gives none (not merged) (NEX-51).
+    pub merge_oid: Option<String>,
     pub checks: Vec<CheckRecord>,
     /// Checks the host reported; can exceed `checks.len()`.
     pub checks_total: u64,
@@ -366,13 +369,14 @@ pub(super) fn record_pr_detail(
     );
     tx.execute(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
-                                      requested_total, requested_json, reviews_json, head_oid)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                                      requested_total, requested_json, reviews_json, head_oid,
+                                      merge_known, merge_oid)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms, checks_total = excluded.checks_total,
            threads_total = excluded.threads_total, requested_total = excluded.requested_total,
            requested_json = excluded.requested_json, reviews_json = excluded.reviews_json,
-           head_oid = excluded.head_oid",
+           head_oid = excluded.head_oid, merge_known = 1, merge_oid = excluded.merge_oid",
         params![
             pk,
             started,
@@ -383,6 +387,7 @@ pub(super) fn record_pr_detail(
             reviews.to_string(),
             // The head these checks belong to (NEX-53).
             d.pr.details.as_ref().and_then(|x| x.head_sha.clone()),
+            d.merge_oid,
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;
