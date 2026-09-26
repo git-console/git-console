@@ -790,6 +790,75 @@ async fn no_token_blocks_until_r() {
     .await;
 }
 
+/// NEX-59: the token is refused mid-session (revoked). The next sync
+/// blocks; cached data stays; the section, detail and event timers all
+/// stop, so nothing hammers the host with a dead token; `r` connects
+/// again and syncs.
+#[tokio::test(start_paused = true)]
+async fn a_token_refused_mid_session_stops_every_timer_until_r() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("revoked");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        let revoked = || {
+            Err(Error::Auth {
+                message: "the token was revoked".into(),
+                remediation: "Run `gh auth login` again.".into(),
+            })
+        };
+        state.answers.lock().unwrap().extend([
+            found(vec![pr(1)]),
+            revoked(),
+            found(vec![pr(1), pr(2)]),
+        ]);
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_of(1, "SUCCESS")));
+        let (connect, count) = connects(vec![
+            ok(&state, &cache, "me@github.com"),
+            ok(&state, &cache, "me@github.com"),
+        ]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.sync_done().await;
+        run.send(Command::Open(pr_id(1))).await;
+        run.until(|u| matches!(u, Update::Pr(p) if p.detail.is_some()))
+            .await;
+
+        run.until(|u| matches!(u, Update::Blocked { code: "auth", .. }))
+            .await;
+        assert_eq!(numbers(last_section(&run.seen)), vec![1], "the data stays");
+        let (searches, details, activity) = (
+            state.calls.lock().unwrap().len(),
+            state.detail_calls.lock().unwrap().len(),
+            state.activity_calls.lock().unwrap().len(),
+        );
+        tokio::time::sleep(30 * MIN).await;
+        run.drain();
+        assert_eq!(state.calls.lock().unwrap().len(), searches, "section timer");
+        assert_eq!(
+            state.detail_calls.lock().unwrap().len(),
+            details,
+            "detail timer"
+        );
+        assert_eq!(
+            state.activity_calls.lock().unwrap().len(),
+            activity,
+            "event timer"
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 1, "no reconnect on its own");
+
+        run.send(Command::Refresh).await;
+        run.sync_done().await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        assert_eq!(numbers(last_section(&run.seen)), vec![2, 1]);
+    })
+    .await;
+}
+
 /// A network failure while connecting is retried on backoff, without `r`.
 #[tokio::test(start_paused = true)]
 async fn a_network_failure_at_connect_retries_by_itself() {

@@ -34,6 +34,12 @@ pub struct Pacing {
     pub min_gap: Duration,
     pub retries: u32,
     pub backoff_base: Duration,
+    /// Connect, read and whole-request timeouts (ADR 0008).
+    pub connect_timeout: Duration,
+    pub read_timeout: Duration,
+    pub request_timeout: Duration,
+    /// The largest answer body read, counted chunk by chunk.
+    pub body_cap: usize,
 }
 
 impl Default for Pacing {
@@ -42,6 +48,10 @@ impl Default for Pacing {
             min_gap: Duration::from_millis(250),
             retries: 3,
             backoff_base: Duration::from_secs(1),
+            connect_timeout: Duration::from_secs(5),
+            read_timeout: Duration::from_secs(15),
+            request_timeout: Duration::from_secs(30),
+            body_cap: BODY_CAP,
         }
     }
 }
@@ -176,9 +186,9 @@ impl Client {
             .default_headers(headers)
             .redirect(reqwest::redirect::Policy::none())
             .https_only(https_only)
-            .connect_timeout(Duration::from_secs(5))
-            .read_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(30))
+            .connect_timeout(pacing.connect_timeout)
+            .read_timeout(pacing.read_timeout)
+            .timeout(pacing.request_timeout)
             .build()
             .map_err(|e| Error::Internal(format!("cannot build HTTP client: {e}")))?;
         let rest_base = endpoint
@@ -376,10 +386,11 @@ impl Client {
         let status = resp.status();
         tracing::debug!(host = %self.host, %status, ms = start.elapsed().as_millis() as u64, "{what}");
         let headers = resp.headers().clone();
-        let bytes = read_capped(resp, BODY_CAP).await.map_err(|e| match e {
+        let cap = self.pacing.body_cap;
+        let bytes = read_capped(resp, cap).await.map_err(|e| match e {
             ReadError::TooLarge => Error::Host {
                 host: self.host.to_string(),
-                message: format!("answer larger than {} KiB", BODY_CAP / 1024),
+                message: format!("answer larger than {} KiB", cap / 1024),
             },
             ReadError::Network(e) => self.network(&e),
         })?;

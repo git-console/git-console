@@ -19,6 +19,7 @@ fn fast() -> Pacing {
         min_gap: Duration::ZERO,
         retries: 2,
         backoff_base: Duration::from_millis(1),
+        ..Pacing::default()
     }
 }
 
@@ -1565,5 +1566,155 @@ mod landed {
             .await;
         let err = gh.merge_base(6, TIP, GRAND).await.unwrap_err();
         assert!(err.to_string().contains("merge base"), "{err}");
+    }
+}
+
+mod failure_paths {
+    //! NEX-59: the failure paths AGENTS.md lists, each against the real
+    //! client: a timeout, malformed JSON, the chunk-counting body cap, a
+    //! search whose second page fails, and a conditional GET on 5xx.
+
+    use super::*;
+
+    fn client_with(server: &str, pacing: Pacing) -> GitHub {
+        GitHub::new(
+            Client::for_local_test(
+                &format!("{server}/graphql"),
+                SecretString::from(TOKEN.to_owned()),
+                pacing,
+            )
+            .unwrap(),
+        )
+    }
+
+    /// A host that does not answer in time is a network error that says
+    /// so, after the retries.
+    #[tokio::test]
+    async fn a_slow_answer_times_out() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page(0, vec![], None))
+                    .set_delay(Duration::from_secs(1)),
+            )
+            .expect(3)
+            .mount(&server)
+            .await;
+        let gh = client_with(
+            &server.uri(),
+            Pacing {
+                request_timeout: Duration::from_millis(150),
+                ..fast()
+            },
+        );
+        let err = gh.search_prs("q").await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Network);
+        assert!(err.to_string().contains("timed out"), "{err}");
+    }
+
+    /// HTTP 200 with a body that is not JSON fails the call, on GraphQL
+    /// and on REST.
+    #[tokio::test]
+    async fn malformed_json_is_a_host_error() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("{\"data\": {\"search\": "))
+            .mount(&server)
+            .await;
+        let err = gh.search_prs("q").await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host);
+        assert!(err.to_string().contains("unexpected answer"), "{err}");
+
+        let tip = "a".repeat(40);
+        let other = "b".repeat(40);
+        Mock::given(method("GET"))
+            .and(path(format!("/repositories/5/compare/{tip}...{other}")))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<html>oops</html>"))
+            .mount(&server)
+            .await;
+        let err = gh.merge_base(5, &tip, &other).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host);
+        assert!(err.to_string().contains("unexpected answer"), "{err}");
+    }
+
+    /// GitHub's gzip answers carry no Content-Length: the cap must count
+    /// the chunks as they arrive. A raw server sends a chunked answer
+    /// larger than the cap, without Content-Length.
+    #[tokio::test]
+    async fn a_chunked_answer_over_the_cap_is_refused() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let _ = sock.read(&mut buf);
+            let _ = sock.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n",
+            );
+            let chunk = vec![b' '; 1024];
+            for _ in 0..64 {
+                let _ = sock.write_all(format!("{:x}\r\n", chunk.len()).as_bytes());
+                let _ = sock.write_all(&chunk);
+                let _ = sock.write_all(b"\r\n");
+            }
+            let _ = sock.write_all(b"0\r\n\r\n");
+        });
+        let gh = client_with(
+            &format!("http://127.0.0.1:{port}"),
+            Pacing {
+                body_cap: 16 * 1024,
+                retries: 0,
+                ..fast()
+            },
+        );
+        let err = gh.search_prs("q").await.unwrap_err();
+        assert!(
+            err.to_string().contains("answer larger than 16 KiB"),
+            "{err}"
+        );
+    }
+
+    /// Page 2 of a search fails after its retries: the whole search fails,
+    /// so no partial list can reach the cache or prune a section.
+    #[tokio::test]
+    async fn a_search_whose_second_page_fails_fails_whole() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "after": null } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                2,
+                vec![pr_node(1, json!({}))],
+                Some("c1"),
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "after": "c1" } })))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(3)
+            .mount(&server)
+            .await;
+        let err = gh.search_prs("q").await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host);
+    }
+
+    /// A conditional GET is not retried on 5xx: the next poll tries again.
+    #[tokio::test]
+    async fn a_conditional_get_is_not_retried_on_5xx() {
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path("/repositories/5/activity"))
+            .respond_with(ResponseTemplate::new(502))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let err = gh
+            .repo_activity(5, None, Some("W/\"e\"".into()))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host);
     }
 }

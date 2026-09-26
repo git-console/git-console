@@ -1077,6 +1077,40 @@ async fn the_release_schema_rejects_bad_rows() {
     }
 }
 
+/// NEX-59: a failed sync of a section changes its members and PR rows in
+/// no way; only the attempt and the error are new.
+#[tokio::test]
+async fn a_failed_section_sync_keeps_its_members_and_rows() {
+    let dir = Dir::new("section-failure");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            100,
+            true,
+            vec![pr(1, 1, "a", 10), pr(1, 2, "b", 20)],
+        ))
+        .await
+        .unwrap();
+    let before = cache.section("s".into(), 10).await.unwrap();
+    let err = crate::Error::Host {
+        host: "github.com".into(),
+        message: "HTTP 502".into(),
+    };
+    cache
+        .record_section_failure("s".into(), 200, &err, None)
+        .await
+        .unwrap();
+    let after = cache.section("s".into(), 10).await.unwrap();
+    assert_eq!(after.prs, before.prs, "members and rows unchanged");
+    let sync = after.sync.unwrap();
+    assert_eq!(
+        (sync.last_synced_at_ms, sync.last_attempt_at_ms),
+        (Some(100), 200)
+    );
+    assert_eq!(sync.last_error.unwrap().code, "host");
+}
+
 /// A cache from before step 3 upgrades in place and keeps its rows.
 #[tokio::test]
 async fn a_step_two_cache_upgrades_and_keeps_its_data() {
@@ -1414,6 +1448,46 @@ mod events {
         })
         .await
         .unwrap()
+    }
+
+    /// NEX-59: a batch that fails part way (an event of another repo)
+    /// stores nothing: the events and the sync state stay as they were.
+    /// A later good sync whose history is complete only from a newer time
+    /// (the page cap left a gap) moves `complete_since_ms` forward.
+    #[tokio::test]
+    async fn a_failed_batch_changes_nothing_and_completeness_moves_forward() {
+        let dir = Dir::new("events-batch");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        cache
+            .record_repo_events(run(vec![ev(1, NOW - 50)], "E1", Some(NOW - 90)), 50, NOW)
+            .await
+            .unwrap();
+        let before = cache.event_state(1).await.unwrap();
+
+        let mut foreign = ev(3, NOW - 10);
+        foreign.repo_db_id = 2;
+        let bad = run(vec![ev(2, NOW - 20), foreign], "E2", Some(NOW - 30));
+        assert!(cache.record_repo_events(bad, 60, NOW).await.is_err());
+        assert_eq!(
+            keys(&cache).await,
+            ["activity:1"],
+            "event 2 was rolled back"
+        );
+        assert_eq!(cache.event_state(1).await.unwrap(), before);
+
+        cache
+            .record_repo_events(run(vec![ev(4, NOW - 5)], "E3", Some(NOW - 40)), 70, NOW)
+            .await
+            .unwrap();
+        assert_eq!(
+            cache.event_state(1).await.unwrap().complete_since_ms,
+            Some(NOW - 40),
+            "complete only from the newer time"
+        );
     }
 
     /// NEX-48: events are stored once; a known event never changes; a 304

@@ -149,6 +149,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   the `x-ratelimit-reset` header. Cursor pages are not one snapshot.
 - The test server always sends Content-Length; real GitHub answers are gzip,
   so the chunk-counting body cap is the check that matters in production.
+  Test it with a raw `std::net` server that sends a chunked answer
+  (`failure_paths` in `crates/github/tests/client.rs`). Timeouts and the
+  cap are `Pacing` fields, so tests make them small.
 - `.claude/` holds agent worktrees and local settings and is git-ignored.
   Check `git status` before committing; never commit a nested repository.
 - macOS scans a freshly built binary on its first launch (about 1 s, even for
