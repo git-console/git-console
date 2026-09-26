@@ -73,6 +73,7 @@ The `speed gates` CI job runs on `ubuntu-24.04`, not `ubuntu-latest`.
 - The gungraun gate runs on Linux only; local runs on macOS use the wall-time
   test.
 - The CI job adds about 2 billed minutes per PR (Valgrind, tmux, a release
-  build). It also runs the one wall-clock cache test
-  (`opening_and_listing_two_thousand_prs_is_fast`, 20 ms) alone, so no
-  other test shares the CPU; the normal test job ignores it (NEX-54).
+  build).
+- The one wall-clock cache test (`opening_and_listing_two_thousand_prs_is_fast`,
+  20 ms) is ignored by `cargo test`; the check job runs it alone, after the
+  other tests, so no other test shares the CPU (NEX-54).

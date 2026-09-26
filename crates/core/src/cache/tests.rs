@@ -634,10 +634,10 @@ async fn database_files_are_private() {
     assert_eq!(mode(db.parent().unwrap()), 0o700);
 }
 
-/// Wall clock: it runs alone in the speed gates job (NEX-54). Beside the
-/// other tests it shares the CPU, and shared runners vary.
+/// Wall clock: CI runs it alone, after the other tests (NEX-54). Beside
+/// them it shares the CPU, and shared runners vary.
 #[tokio::test]
-#[ignore = "wall clock: runs alone in the speed gates job"]
+#[ignore = "wall clock: CI runs it alone after the other tests"]
 async fn opening_and_listing_two_thousand_prs_is_fast() {
     let dir = Dir::new("perf");
     {

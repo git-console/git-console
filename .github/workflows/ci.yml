@@ -42,6 +42,10 @@ jobs:
       - run: cargo deny --locked check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # Wall clock: alone after the other tests, so nothing shares the CPU.
+      # Its test binary is built by the step above (NEX-54).
+      - name: Cache open and first 50 rows (20 ms)
+        run: cargo test --locked -p ngt-core --lib -- --ignored --exact cache::tests::opening_and_listing_two_thousand_prs_is_fast
 
   # Speed gates (NEX-12, ADR 0014). Pinned to 24.04: instruction counts
   # depend on the OS, libc and Valgrind; move on purpose and reset the caps.
@@ -73,9 +77,6 @@ jobs:
           fi
       - name: Wall time per keystroke and frame (16 ms)
         run: cargo test --locked --release -p ngt-tui --test frame_budget
-      # Alone, so no other test shares the CPU (NEX-54).
-      - name: Cache open and first 50 rows (20 ms)
-        run: cargo test --locked -p ngt-core --lib -- --ignored --exact cache::tests::opening_and_listing_two_thousand_prs_is_fast
       - name: Cold start and terminal smoke, also inside tmux
         run: cargo test --locked -p ngt --test terminal -- --nocapture
         env:
