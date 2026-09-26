@@ -70,7 +70,7 @@ fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>)
         my_review: None,
         review_decision: review,
         ci_state: ci,
-        head_sha: Some("sha".into()),
+        head_sha: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
     });
     p
 }
@@ -181,7 +181,10 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
     let d = s.details.unwrap();
     assert_eq!(d.review_decision, Some(ReviewDecision::Approved));
     assert_eq!(d.ci_state, Some(CiState::Success));
-    assert_eq!(d.head_sha.as_deref(), Some("sha"));
+    assert_eq!(
+        d.head_sha.as_deref(),
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    );
     assert_eq!(d.fetched_at_ms, 200);
 
     // "No checks" is a real answer, different from unknown.
@@ -1040,10 +1043,13 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 9 to 3, as a cache from an older release would be.
+    // Undo steps 10 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TRIGGER events_seq_required; DROP INDEX events_seq;
+        "DROP TRIGGER pr_head_is_an_oid; DROP TRIGGER pr_head_stays_an_oid;
+         DROP TRIGGER sync_success_after_attempt; DROP TRIGGER sync_success_stays_after_attempt;
+         ALTER TABLE pr_detail_state DROP COLUMN head_oid;
+         DROP TRIGGER events_seq_required; DROP INDEX events_seq;
          ALTER TABLE events DROP COLUMN seq;
          DELETE FROM meta WHERE key IN ('event_seq', 'cache_id');
          DROP TABLE workflow_runs; DROP TABLE landed_commits; DROP TABLE landed_events;
@@ -1080,6 +1086,33 @@ mod since_review {
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+    /// NEX-53: a fetch that did not ask for the viewer's review (or the
+    /// base) keeps what is stored: not asked is not "never reviewed".
+    #[tokio::test]
+    async fn a_fetch_that_did_not_ask_keeps_the_review() {
+        let dir = Dir::new("review-not-asked");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let store = |p: PrRecord, at: i64| fetch("s", at, true, vec![p]);
+        let mut first = reviewed_on(B, Some(Some(A)));
+        first.details.as_mut().unwrap().base_ref = Some("main".into());
+        cache.record_section_fetch(store(first, 100)).await.unwrap();
+        cache
+            .record_section_fetch(store(reviewed_on(C, None), 200))
+            .await
+            .unwrap();
+        let d = summary(&cache, 1, 1).await.details.unwrap();
+        assert_eq!(
+            d.head_sha.as_deref(),
+            Some(C),
+            "the fetch's own fields apply"
+        );
+        assert_eq!(
+            d.my_review.flatten().map(|r| r.commit_oid).as_deref(),
+            Some(A)
+        );
+        assert_eq!(d.base_ref.as_deref(), Some("main"));
+    }
 
     fn reviewed_on(head: &str, mine: Option<Option<&str>>) -> PrRecord {
         let mut p = pr(1, 1, "a", 10);
@@ -1258,22 +1291,22 @@ mod diffs {
             .unwrap();
         assert_eq!(cache.get_pr_diff(id(1, 1)).await.unwrap(), None);
         cache
-            .record_pr_diff(id(1, 1), diff("a", 200, &["x.rs", "y.rs", "z.rs"]))
+            .record_pr_diff(id(1, 1), 200, diff("a", 200, &["x.rs", "y.rs", "z.rs"]))
             .await
             .unwrap();
         cache
-            .record_pr_diff(id(1, 1), diff("c", 300, &["b.rs", "a.rs"]))
+            .record_pr_diff(id(1, 1), 300, diff("c", 300, &["b.rs", "a.rs"]))
             .await
             .unwrap();
         cache
-            .record_pr_diff(id(1, 1), diff("d", 250, &["old.rs"]))
+            .record_pr_diff(id(1, 1), 250, diff("d", 250, &["old.rs"]))
             .await
             .unwrap();
         let stored = cache.get_pr_diff(id(1, 1)).await.unwrap().unwrap();
         assert_eq!(stored, diff("c", 300, &["b.rs", "a.rs"]));
         assert!(
             cache
-                .record_pr_diff(id(9, 9), diff("a", 400, &["x"]))
+                .record_pr_diff(id(9, 9), 400, diff("a", 400, &["x"]))
                 .await
                 .is_err(),
             "a diff for a PR the cache does not hold"
@@ -1594,4 +1627,111 @@ mod events {
             "repo 2 is not in my world"
         );
     }
+}
+
+/// NEX-53: after a rename, the old name still finds the repo and its PRs
+/// (ADR 0006). A repo that has the name now wins over one that had it.
+#[tokio::test]
+async fn old_repo_names_still_resolve() {
+    let dir = Dir::new("repo-rename");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 7, "a", 10)]))
+        .await
+        .unwrap();
+    let mut moved = pr(1, 7, "a", 20);
+    moved.repo.full_name = "org/renamed".into();
+    cache
+        .record_section_fetch(fetch("s", 200, true, vec![moved]))
+        .await
+        .unwrap();
+    let id = |name: &str| cache.find_pr(name.into(), 7);
+    assert_eq!(
+        id("org/repo1").await.unwrap().map(|p| p.repo_db_id),
+        Some(1)
+    );
+    assert_eq!(
+        id("ORG/renamed").await.unwrap().map(|p| p.repo_db_id),
+        Some(1)
+    );
+    assert_eq!(cache.repo_id("org/repo1".into()).await.unwrap(), Some(1));
+
+    // A new repo takes the old name: the name now means the new repo.
+    cache
+        .record_repo(
+            RepoRecord {
+                db_id: 2,
+                node_id: "R_2".into(),
+                full_name: "org/repo1".into(),
+                is_private: false,
+            },
+            300,
+        )
+        .await
+        .unwrap();
+    assert_eq!(cache.repo_id("org/repo1".into()).await.unwrap(), Some(2));
+    assert_eq!(cache.repo_id("org/renamed".into()).await.unwrap(), Some(1));
+}
+
+/// NEX-53: a detail snapshot keeps the head its checks belong to, also
+/// when a newer list fetch moves the PR row's head.
+#[tokio::test]
+async fn a_detail_snapshot_keeps_its_own_head() {
+    let dir = Dir::new("detail-head");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let a = "a".repeat(40);
+    let b = "b".repeat(40);
+    let mut d = detail(vec![check("run:1", "SUCCESS")], vec![]);
+    d.pr = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+    cache.record_pr_detail(100, d).await.unwrap();
+    let mut newer = with_ci(pr(1, 1, "a", 20), Some(CiState::Pending), None);
+    newer.details.as_mut().unwrap().head_sha = Some(b.clone());
+    cache
+        .record_section_fetch(fetch("s", 200, true, vec![newer]))
+        .await
+        .unwrap();
+    let v = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert_eq!(v.detail.unwrap().head_sha, Some(a));
+    assert_eq!(v.summary.details.unwrap().head_sha, Some(b));
+}
+
+/// NEX-53: rules ALTER TABLE cannot add are triggers: a head that is not
+/// an object ID, or a success after the last attempt, is refused.
+#[tokio::test]
+async fn the_schema_refuses_bad_heads_and_sync_times() {
+    let dir = Dir::new("schema-triggers");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut bad = with_ci(pr(1, 1, "a", 10), None, None);
+    bad.details.as_mut().unwrap().head_sha = Some("abc".into());
+    assert!(
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![bad]))
+            .await
+            .is_err()
+    );
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    let path = cache.path().to_owned();
+    drop(cache);
+    let conn = Connection::open(&path).unwrap();
+    for sql in [
+        "UPDATE pull_requests SET head_sha = 'short'",
+        "UPDATE sync_state SET last_synced_at_ms = last_attempt_at_ms + 1",
+    ] {
+        assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
+    }
+}
+
+/// NEX-53: marking a PR of another host as opened is an error, not a
+/// silent no-op.
+#[tokio::test]
+async fn marking_another_hosts_pr_is_an_error() {
+    let dir = Dir::new("mark-opened-host");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut other = id(1, 1);
+    other.host = Host::parse("ghe.example.com").unwrap();
+    assert!(cache.mark_opened(other, 100).await.is_err());
+    assert!(cache.mark_opened(id(1, 1), 100).await.is_ok());
 }

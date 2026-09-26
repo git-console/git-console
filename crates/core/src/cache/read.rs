@@ -110,6 +110,9 @@ pub struct PrView {
 pub struct PrDetailView {
     /// Start of the fetch that stored this.
     pub fetched_at_ms: i64,
+    /// The head commit this snapshot (its checks) belongs to; `None` for
+    /// snapshots from before NEX-53.
+    pub head_sha: Option<String>,
     pub checks: Vec<CheckRecord>,
     /// The host's count; more than `checks.len()` when the list was cut.
     pub checks_total: u64,
@@ -252,12 +255,16 @@ pub(super) fn find_pr(
     full_name: &str,
     number: u64,
 ) -> Result<Option<PrId>> {
+    // Old names resolve too (ADR 0006, NEX-53); a repo that has the name
+    // now wins over one that had it before.
     let repo: Option<i64> = conn
         .query_row(
             "SELECT p.repo_db_id FROM pull_requests p
              JOIN repos r ON r.repo_db_id = p.repo_db_id
-             WHERE r.full_name = ?1 COLLATE NOCASE AND p.number = ?2
-             ORDER BY r.fetched_at_ms DESC LIMIT 1",
+             JOIN repo_names n ON n.repo_db_id = p.repo_db_id
+             WHERE n.full_name = ?1 COLLATE NOCASE AND p.number = ?2
+             ORDER BY r.full_name = ?1 COLLATE NOCASE DESC, n.last_seen_ms DESC
+             LIMIT 1",
             params![full_name, to_i64(number, "PR number")?],
             |r| r.get(0),
         )
@@ -494,8 +501,11 @@ pub(super) fn world_repos(conn: &Connection, since_ms: i64) -> Result<Vec<u64>> 
 pub(super) fn repo_id(conn: &Connection, full_name: &str) -> Result<Option<u64>> {
     let id: Option<i64> = conn
         .query_row(
-            "SELECT repo_db_id FROM repos WHERE full_name = ?1 COLLATE NOCASE
-             ORDER BY fetched_at_ms DESC LIMIT 1",
+            "SELECT r.repo_db_id FROM repos r
+             JOIN repo_names n ON n.repo_db_id = r.repo_db_id
+             WHERE n.full_name = ?1 COLLATE NOCASE
+             ORDER BY r.full_name = ?1 COLLATE NOCASE DESC, n.last_seen_ms DESC
+             LIMIT 1",
             [full_name],
             |r| r.get(0),
         )
@@ -731,20 +741,28 @@ pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::e
 
 fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
-    let Some((fetched_at_ms, checks_total, threads_total, requested_total, requested, reviews)) =
-        conn.query_row(
+    let Some((
+        (fetched_at_ms, checks_total, threads_total, requested_total),
+        (requested, reviews, head_sha),
+    )) = conn
+        .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
-                    requested_json, reviews_json
+                    requested_json, reviews_json, head_oid
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
                 Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
+                    (
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ),
+                    (
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, Option<String>>(6)?,
+                    ),
                 ))
             },
         )
@@ -865,6 +883,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         });
     }
     Ok(Some(PrDetailView {
+        head_sha,
         fetched_at_ms,
         checks,
         checks_total: count(checks_total)?,

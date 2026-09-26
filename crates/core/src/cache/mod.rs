@@ -281,9 +281,16 @@ impl Cache {
     }
 
     /// Store a PR's diff, replacing the old one (NEX-29).
-    pub async fn record_pr_diff(&self, id: PrId, diff: crate::diff::PrDiff) -> Result<()> {
+    /// `started_ms` is when the fetch started: it orders the writes, as
+    /// for every other fetch (NEX-53).
+    pub async fn record_pr_diff(
+        &self,
+        id: PrId,
+        started_ms: i64,
+        diff: crate::diff::PrDiff,
+    ) -> Result<()> {
         let host = self.account.host.clone();
-        self.call(move |conn| write::record_pr_diff(conn, &host, &id, &diff))
+        self.call(move |conn| write::record_pr_diff(conn, &host, &id, started_ms, &diff))
             .await
     }
 
@@ -374,6 +381,12 @@ impl Cache {
     pub async fn prune(&self, now_ms: i64) -> Result<usize> {
         self.call(move |conn| write::prune(conn, now_ms)).await
     }
+
+    /// `prune`, at most once a day across processes (NEX-53).
+    pub async fn prune_if_due(&self, now_ms: i64) -> Result<Option<usize>> {
+        self.call(move |conn| write::prune_if_due(conn, now_ms))
+            .await
+    }
 }
 
 /// Open, check fit and owner, rebuild if needed, migrate, record the owner.
@@ -381,10 +394,17 @@ fn open_connection(path: &Path, owner: &Owner) -> Result<Connection> {
     let dir = path.parent().expect("cache path has a parent");
     paths::ensure_private_dir(dir)?;
     let mut conn = connect(path)?;
-    let rebuild =
-        schema::check_fit(&conn)? == schema::Fit::Rebuild || !owner_matches(&conn, owner)?;
-    if rebuild {
-        tracing::info!(path = %path.display(), "rebuilding cache");
+    let fit = schema::check_fit(&conn)?;
+    let owned = owner_matches(&conn, owner)?;
+    if fit == schema::Fit::Rebuild || !owned {
+        // A newer ngt's cache is rebuilt too: this build cannot write its
+        // newer tables and rules (NEX-53, `docs/specs/cache-schema.md`).
+        let why = if owned {
+            "another cache version, or a newer ngt"
+        } else {
+            "another account or token scopes"
+        };
+        tracing::warn!(path = %path.display(), "rebuilding the cache: {why}");
         drop(conn);
         delete_files(path)?;
         conn = connect(path)?;

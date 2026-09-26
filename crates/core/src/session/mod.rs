@@ -336,17 +336,26 @@ pub async fn sync_section<P: Provider>(
         Failure { error, retry_in }
     };
     match provider.search_prs(&section.search_query()).await {
-        Ok(found) => cache
-            .record_section_fetch(SectionFetch {
-                section_key: section.key.clone(),
-                started_ms,
-                complete: found.complete,
-                total: found.total,
-                prs: found.prs,
-            })
-            .await
-            .map(|_| ())
-            .map_err(fail),
+        Ok(found) => {
+            cache
+                .record_section_fetch(SectionFetch {
+                    section_key: section.key.clone(),
+                    started_ms,
+                    complete: found.complete,
+                    total: found.total,
+                    prs: found.prs,
+                })
+                .await
+                .map_err(fail)?;
+            // Retention, once a day, after a good sync (NEX-53). A failure
+            // here keeps the rows; it does not fail the sync.
+            match cache.prune_if_due(clock()).await {
+                Ok(Some(n)) => tracing::info!(deleted = n, "pruned the cache"),
+                Ok(None) => {}
+                Err(e) => tracing::warn!("cannot prune the cache: {}", e.log_text()),
+            }
+            Ok(())
+        }
         Err(err) => {
             tracing::warn!(
                 code = err.code().as_str(),
@@ -634,7 +643,10 @@ impl<P: Provider + Send + Sync> Session<P> {
         let Some((cache, _)) = &self.shown else {
             return self.send(Update::PrMissing(id)).await;
         };
-        let _ = cache.mark_opened(id.clone(), (self.clock)()).await;
+        // Retention keeps a PR opened recently; a failure only costs that.
+        if let Err(e) = cache.mark_opened(id.clone(), (self.clock)()).await {
+            tracing::warn!("cannot mark the PR as opened: {}", e.log_text());
+        }
         match cache.get_pr(id.clone()).await {
             Ok(Some(pr)) => {
                 // Cached detail first; fetch again if it is older than 30 s.
@@ -1157,8 +1169,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (full_name, number, clock) = (pr.summary.pr_ref.full_name, id.number, self.clock);
         let fetch = Box::pin(async move {
             let result = async {
-                let diff = provider.pr_diff(&full_name, number, clock()).await?;
-                cache.record_pr_diff(id.clone(), diff).await?;
+                let started = clock();
+                let diff = provider.pr_diff(&full_name, number, started).await?;
+                cache.record_pr_diff(id.clone(), started, diff).await?;
                 cache
                     .get_pr_diff(id.clone())
                     .await?

@@ -366,12 +366,13 @@ pub(super) fn record_pr_detail(
     );
     tx.execute(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
-                                      requested_total, requested_json, reviews_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                                      requested_total, requested_json, reviews_json, head_oid)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms, checks_total = excluded.checks_total,
            threads_total = excluded.threads_total, requested_total = excluded.requested_total,
-           requested_json = excluded.requested_json, reviews_json = excluded.reviews_json",
+           requested_json = excluded.requested_json, reviews_json = excluded.reviews_json,
+           head_oid = excluded.head_oid",
         params![
             pk,
             started,
@@ -380,6 +381,8 @@ pub(super) fn record_pr_detail(
             to_i64(d.requested_total, "request total")?,
             serde_json::to_string(&d.requested_reviewers).expect("strings serialize"),
             reviews.to_string(),
+            // The head these checks belong to (NEX-53).
+            d.pr.details.as_ref().and_then(|x| x.head_sha.clone()),
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;
@@ -630,9 +633,14 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
         let (known, mine, mine_at) = my_review_params(pr.details.as_ref());
         tx.execute(
+            // A fetch that did not ask for the viewer's review or the base
+            // keeps what is stored: not asked is not "none" (NEX-53).
             "UPDATE pull_requests SET review_decision = ?2, ci_state = ?3, head_sha = ?4,
-               detail_fetched_at_ms = ?5, my_review_known = ?6, my_review_oid = ?7,
-               my_review_at_ms = ?8, base_ref = ?9
+               detail_fetched_at_ms = ?5,
+               my_review_oid = CASE WHEN ?6 THEN ?7 ELSE my_review_oid END,
+               my_review_at_ms = CASE WHEN ?6 THEN ?8 ELSE my_review_at_ms END,
+               my_review_known = CASE WHEN ?6 THEN ?6 ELSE my_review_known END,
+               base_ref = coalesce(?9, base_ref)
              WHERE pk = ?1",
             params![
                 pk,
@@ -760,6 +768,7 @@ pub(super) fn record_pr_diff(
     conn: &mut Connection,
     host: &Host,
     id: &PrId,
+    started_ms: i64,
     d: &crate::diff::PrDiff,
 ) -> Result<()> {
     if &id.host != host {
@@ -796,7 +805,7 @@ pub(super) fn record_pr_diff(
                 d.head_oid,
                 d.base_oid,
                 to_i64(d.files_total, "file count")?,
-                d.fetched_at_ms,
+                started_ms,
                 d.base_ref
             ],
         )
@@ -955,7 +964,10 @@ pub(super) fn record_events_failure(
 
 /// Store a repo seen outside a PR (a repo listed in the config).
 pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64) -> Result<()> {
-    conn.execute(
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin write", e))?;
+    tx.execute(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
          VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (repo_db_id) DO UPDATE SET
@@ -971,6 +983,17 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
         ],
     )
     .map_err(|e| Error::cache(format!("store repo {}", repo.full_name), e))?;
+    // Its name, so an old name still finds it (ADR 0006, NEX-53).
+    tx.execute(
+        "INSERT INTO repo_names (full_name, repo_db_id, first_seen_ms, last_seen_ms)
+         VALUES (?1, ?2, ?3, ?3)
+         ON CONFLICT (full_name, repo_db_id) DO UPDATE SET
+           first_seen_ms = min(first_seen_ms, excluded.first_seen_ms),
+           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)",
+        params![repo.full_name, to_i64(repo.db_id, "repo ID")?, started_ms],
+    )
+    .map_err(|e| Error::cache(format!("store repo name {}", repo.full_name), e))?;
+    tx.commit().map_err(|e| Error::cache("commit repo", e))?;
     Ok(())
 }
 
@@ -991,7 +1014,7 @@ fn my_review_params(details: Option<&PrDetails>) -> (bool, Option<&str>, Option<
 
 pub(super) fn mark_opened(conn: &Connection, host: &Host, id: &PrId, now_ms: i64) -> Result<()> {
     if &id.host != host {
-        return Ok(());
+        return Err(Error::Internal("a PR of another host".into()));
     }
     conn.execute(
         "UPDATE pull_requests SET last_opened_ms = ?3 WHERE repo_db_id = ?1 AND number = ?2",
@@ -1006,10 +1029,52 @@ pub(super) fn mark_opened(conn: &Connection, host: &Host, id: &PrId, now_ms: i64
 }
 
 pub(super) fn prune(conn: &mut Connection, now_ms: i64) -> Result<usize> {
-    let cutoff = now_ms - RETENTION_MS;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin prune", e))?;
+    let deleted = prune_in(&tx, now_ms)?;
+    tx.commit().map_err(|e| Error::cache("commit prune", e))?;
+    Ok(deleted)
+}
+
+/// Run `prune` if no process ran it in the last day (NEX-53). The time of
+/// the last run is in `meta`, so every process on this cache shares it.
+/// Returns the PRs deleted, or `None` when it was not due.
+pub(super) fn prune_if_due(conn: &mut Connection, now_ms: i64) -> Result<Option<usize>> {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin prune", e))?;
+    let last: Option<i64> = tx
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'last_prune_ms'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the last prune", e))?;
+    if last.is_some_and(|at| now_ms - at < DAY_MS) {
+        return Ok(None);
+    }
+    let deleted = prune_in(&tx, now_ms)?;
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES ('last_prune_ms', CAST(?1 AS TEXT))
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        [now_ms],
+    )
+    .map_err(|e| Error::cache("store the last prune", e))?;
+    tx.commit().map_err(|e| Error::cache("commit prune", e))?;
+    Ok(Some(deleted))
+}
+
+fn prune_in(tx: &rusqlite::Transaction<'_>, now_ms: i64) -> Result<usize> {
+    let cutoff = now_ms - RETENTION_MS;
+    // A repo leaves my world `STAY` after its last PR left my sections.
+    tx.execute(
+        "DELETE FROM world WHERE last_in_world_ms < ?1",
+        [now_ms - crate::events::STAY.as_millis() as i64],
+    )
+    .map_err(|e| Error::cache("prune the world", e))?;
     let deleted = tx
         .execute(
             "DELETE FROM pull_requests
@@ -1025,7 +1090,6 @@ pub(super) fn prune(conn: &mut Connection, now_ms: i64) -> Result<usize> {
         [],
     )
     .map_err(|e| Error::cache("prune repos", e))?;
-    tx.commit().map_err(|e| Error::cache("commit prune", e))?;
     Ok(deleted)
 }
 

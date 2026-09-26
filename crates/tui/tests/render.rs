@@ -711,6 +711,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         node_id: "PR_1".into(),
         since_review: None,
         detail: Some(PrDetailView {
+            head_sha: None,
             fetched_at_ms: NOW - fetched_ago,
             checks: vec![
                 check("run:1", "build", "COMPLETED", Some("SUCCESS"), 3 * MIN),
@@ -778,6 +779,27 @@ fn opened_with(view: PrView) -> Harness {
     let mut h = opened();
     h.app.update(&Update::Pr(Box::new(view)));
     h
+}
+
+/// NEX-53: checks from a snapshot of an older head say so.
+#[test]
+fn checks_of_an_older_head_say_so() {
+    let mut view = with_detail(MIN);
+    view.summary.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+    view.detail.as_mut().unwrap().head_sha = Some("a".repeat(40));
+    let screen = opened_with(view).screen(200, 50);
+    assert!(
+        screen.contains("these checks are for commit aaaaaaa; the PR's head is bbbbbbb now"),
+        "{screen}"
+    );
+    let mut same = with_detail(MIN);
+    let head = same.summary.details.as_ref().unwrap().head_sha.clone();
+    same.detail.as_mut().unwrap().head_sha = head;
+    assert!(
+        !opened_with(same)
+            .screen(200, 50)
+            .contains("these checks are for")
+    );
 }
 
 #[test]

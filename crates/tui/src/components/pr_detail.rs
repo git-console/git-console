@@ -391,6 +391,22 @@ impl PrDetailView {
             }),
             Span::styled(format!(" · as of {}", ago(now, d.fetched_at_ms)), t.dim),
         ]));
+        // The PR row can be newer than this snapshot (NEX-53): say whose
+        // checks these are.
+        let head = self.pr.details.as_ref().and_then(|x| x.head_sha.as_deref());
+        if let (Some(snap), Some(head)) = (d.head_sha.as_deref(), head)
+            && snap != head
+        {
+            let short = |s: &str| s.chars().take(7).collect::<String>();
+            out.push(Line::styled(
+                format!(
+                    "   these checks are for commit {}; the PR's head is {} now",
+                    short(snap),
+                    short(head)
+                ),
+                t.warn,
+            ));
+        }
         for (o, c) in checks
             .iter()
             .filter(|(o, _)| matches!(o, Outcome::Failed | Outcome::Running | Outcome::Unknown))

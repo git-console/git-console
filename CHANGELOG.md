@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Fixed
+- The cache now drops PRs that left every section and were not opened for
+  30 days, once a day, as documented.
+- An old `owner/repo` name still finds a renamed repo (`:pr show`,
+  `[changes] repos`).
+- The PR view says when its checks belong to an older head commit.
+- A list fetch no longer resets a known "my review" to unknown.
 - After a cache rebuild, `:activity --since last` no longer hides new
   events; it says the last look was lost. An event stored after a repo
   was removed is still marked new.

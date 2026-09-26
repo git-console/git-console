@@ -58,7 +58,7 @@ Design rules that keep the later step open:
 1. Stable IDs stay account-free. `proto` gets an `AccountId { host, user_db_id }`.
 2. Core APIs take an explicit context; no global "current account"; several
    caches may be open at once.
-3. `meta` stores the login and a fingerprint of the token's scopes. A change
+3. `meta` stores the login and the token's scope list (`scopes`). A change
    clears the cache, because the same account can see different data with a
    different token (SAML SSO authorization).
 4. List sort keys compare across files (`updated_at_ms`), so a merged view is a
@@ -75,7 +75,12 @@ Design rules that keep the later step open:
 - Migrations: `PRAGMA user_version` plus an ordered list of SQL steps in one
   transaction (ADR 0011), then `PRAGMA foreign_key_check`.
 - `cache.db` may be dropped and rebuilt on an incompatible version, with the
-  `meta.cache_version` key as the check. `state.db` only migrates forward and
+  `meta.cache_version` key as the check. A cache from a newer ngt (more
+  schema steps than this build knows) is rebuilt too: an older build cannot
+  write the newer tables and rules (for example the `events.seq` trigger).
+  Going back to an older ngt therefore empties the cache once; the next
+  syncs fill it again, but events older than the host's activity history
+  do not come back. The log says why a cache was rebuilt. `state.db` only migrates forward and
   keys on the stable text ID, never on the cache's integer `pk`.
 
 ## Tables
@@ -88,7 +93,7 @@ code wins and this file must be fixed in the same change.
 
 ```sql
 CREATE TABLE meta (
-  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, token_scopes_fingerprint, cache_version
+  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, cache_id, last_prune_ms
   value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
@@ -135,7 +140,7 @@ CREATE TABLE pull_requests (
 CREATE INDEX pr_updated ON pull_requests (updated_at_ms);
 
 CREATE TABLE section_members (         -- which PRs a saved section currently shows
-  section_key   TEXT NOT NULL,         -- hash of the normalized query
+  section_key   TEXT NOT NULL,         -- the normalized query itself
   pr_pk         INTEGER NOT NULL REFERENCES pull_requests (pk) ON DELETE CASCADE,
   first_seen_ms INTEGER NOT NULL,
   last_seen_ms  INTEGER NOT NULL,
@@ -196,8 +201,11 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
    members this fetch did not see. Never by comparing clocks (NEX-25).
    A fetch that started before the section's last successful fetch changes
    no membership and no freshness.
-7. Retention, once a day: delete PRs that are in no section and were neither
-   fetched nor opened in the last 30 days. Then delete repos no PR references.
+7. Retention, once a day across processes (`meta.last_prune_ms`), after a
+   successful section sync (NEX-53): delete PRs that are in no section and
+   were neither fetched nor opened in the last 30 days, and `world` rows
+   older than 14 days. Then delete repos that no PR, event or `world` row
+   references. A failed prune keeps every row and does not fail the sync.
 8. A PR shown outside any section shows its fetch age and refreshes on open.
 9. The stable ID `pr:gh:<repo_db_id>:<number>` and the `ref` are built in `proto`
    from these columns. `pk` never leaves the database.
@@ -207,22 +215,30 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     and the last error. A failure keeps the last good data and its time; a
     failure older than the last success is ignored. Reads return a section's
     PRs together with this status (`Cache::section`).
+11. The PR row's key is `(repo_db_id, number)`; `node_id` is data.
 12. The sync schedule is shared through `sync_state` (ADR 0015).
     `next_due_at_ms`: the slot is claimed until then; a process claims it
     only if the old value is in the past, in one statement (`claim_sync`).
     `next_allowed_at_ms`: no try before then (backoff or the host's rate
-    limit); set with a failure, cleared by the next success. A row holding
+    limit); set with a failure, cleared by the next success. A rate limit
+    on any fetch holds every section (`hold_sections`, NEX-52). A row holding
     only a claim reads as "never attempted". `lease_owner` and
     `lease_until_ms` are unused.
-11. The PR row's key is `(repo_db_id, number)`; `node_id` is data.
 
 13. A PR's detail (ADR 0017, schema step 3) is a snapshot: `pr_detail_state`
-    (fetch start, the host's totals, reviews and requested reviewers as JSON),
+    (fetch start, the host's totals, reviews and requested reviewers as JSON,
+    and `head_oid`, the head its checks belong to: the PR view marks checks
+    of an older head, schema step 10),
     `pr_checks` (key `run:<id>` or `status:<node id>`; status and conclusion
     verbatim), `review_threads` (key: node ID) and `review_comments` (key:
     database ID). One fetch replaces them in one transaction; a fetch that
     started earlier than the stored one never replaces it. No row means
-    "never fetched", shown as unknown.
+    "never fetched", shown as unknown. A list fetch that did not ask for the
+    viewer's review or the base branch keeps the stored values: not asked is
+    not "none" (NEX-53).
+    Rules ALTER TABLE cannot add are triggers (schema step 10): `head_sha` is
+    an object ID, and `sync_state.last_synced_at_ms` is never after
+    `last_attempt_at_ms`.
 
 14. The viewer's latest submitted review (schema step 4, NEX-38) is part of
     the details: `my_review_known`, `my_review_oid`, `my_review_at_ms`, written

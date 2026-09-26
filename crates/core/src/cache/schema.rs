@@ -329,6 +329,35 @@ INSERT INTO meta (key, value)
 INSERT INTO meta (key, value) VALUES ('cache_id', lower(hex(randomblob(16))))
   ON CONFLICT (key) DO NOTHING;
 "#,
+    // Step 10 (NEX-53): the head commit a detail snapshot was fetched for,
+    // so checks of an older head are marked; and rules that ALTER TABLE
+    // cannot add as CHECKs, as triggers.
+    r#"
+ALTER TABLE pr_detail_state ADD COLUMN head_oid TEXT
+  CHECK (head_oid IS NULL OR length(head_oid) IN (40, 64));
+
+CREATE TRIGGER pr_head_is_an_oid BEFORE INSERT ON pull_requests
+  WHEN NEW.head_sha IS NOT NULL AND length(NEW.head_sha) NOT IN (40, 64)
+BEGIN
+  SELECT RAISE(ABORT, 'pull_requests.head_sha is not an object ID');
+END;
+CREATE TRIGGER pr_head_stays_an_oid BEFORE UPDATE OF head_sha ON pull_requests
+  WHEN NEW.head_sha IS NOT NULL AND length(NEW.head_sha) NOT IN (40, 64)
+BEGIN
+  SELECT RAISE(ABORT, 'pull_requests.head_sha is not an object ID');
+END;
+
+CREATE TRIGGER sync_success_after_attempt BEFORE INSERT ON sync_state
+  WHEN NEW.last_synced_at_ms > NEW.last_attempt_at_ms
+BEGIN
+  SELECT RAISE(ABORT, 'sync_state: a success after the last attempt');
+END;
+CREATE TRIGGER sync_success_stays_after_attempt BEFORE UPDATE ON sync_state
+  WHEN NEW.last_synced_at_ms > NEW.last_attempt_at_ms
+BEGIN
+  SELECT RAISE(ABORT, 'sync_state: a success after the last attempt');
+END;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

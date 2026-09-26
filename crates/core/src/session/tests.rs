@@ -630,6 +630,56 @@ async fn a_restart_honours_a_stored_wait() {
     .await;
 }
 
+/// Store `number` as a PR that is in no section, last fetched `ago`.
+async fn orphan(cache: &Cache, number: u64, ago: Duration) {
+    let key = format!("gone-{number}");
+    for prs in [vec![pr(number)], vec![]] {
+        cache
+            .record_section_fetch(SectionFetch {
+                section_key: key.clone(),
+                started_ms: clock() - ms_of(ago),
+                complete: true,
+                total: prs.len() as u64,
+                prs,
+            })
+            .await
+            .unwrap();
+    }
+}
+
+/// NEX-53: retention runs once a day, after a good sync: a PR in no
+/// section, not fetched or opened for 30 days, goes. A second sync that
+/// day does not prune again.
+#[tokio::test(start_paused = true)]
+async fn retention_runs_once_a_day_after_a_good_sync() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("prune-daily");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        orphan(&cache, 90, Duration::from_secs(40 * 24 * 3600)).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.sync_done().await;
+        assert!(cache.get_pr(pr_id(90)).await.unwrap().is_none(), "pruned");
+        assert!(
+            cache.get_pr(pr_id(1)).await.unwrap().is_some(),
+            "in a section"
+        );
+
+        orphan(&cache, 91, Duration::from_secs(40 * 24 * 3600)).await;
+        run.send(Command::Refresh).await;
+        run.sync_done().await;
+        assert!(
+            cache.get_pr(pr_id(91)).await.unwrap().is_some(),
+            "not again the same day"
+        );
+    })
+    .await;
+}
+
 /// NEX-52: a rate limit on a PR detail fetch binds the account. It is
 /// stored, so the next process waits too.
 #[tokio::test(start_paused = true)]
@@ -1034,7 +1084,7 @@ async fn ci_state_refreshes_when_updated_at_does_not_change() {
                 my_review: None,
                 review_decision: None,
                 ci_state: Some(ci),
-                head_sha: Some("abc".into()),
+                head_sha: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
             });
             p
         };
@@ -2047,7 +2097,7 @@ mod diffs {
             .await
             .unwrap();
         cache
-            .record_pr_diff(pr_id(1), diff(&"1".repeat(40)))
+            .record_pr_diff(pr_id(1), clock(), diff(&"1".repeat(40)))
             .await
             .unwrap();
         state.diffs.lock().unwrap().extend([
@@ -2088,7 +2138,8 @@ mod diffs {
         cache.record_pr_detail(clock(), detail).await.unwrap();
         let mut stored = diff(HEAD);
         stored.base_ref = Some("feature-a".into());
-        cache.record_pr_diff(pr_id(1), stored).await.unwrap();
+        let at = stored.fetched_at_ms;
+        cache.record_pr_diff(pr_id(1), at, stored).await.unwrap();
         let mut fresh = diff(HEAD);
         fresh.base_ref = Some("release".into());
         state.diffs.lock().unwrap().push_back(Ok(fresh));
