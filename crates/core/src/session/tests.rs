@@ -3346,4 +3346,100 @@ mod landed {
             .collect();
         assert_eq!(oids, [o('c'), o('b')]);
     }
+
+    /// NEX-68: a red workflow on a landed commit says what changed since
+    /// it was last green (commits without a run join the range), and
+    /// where it was green again. A workflow that is green stays quiet.
+    #[tokio::test(start_paused = true)]
+    async fn a_red_commit_shows_the_changes_since_the_last_green_run() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-red").await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(1, "push", "refs/heads/main", 'a', 'e', 60 * MIN)],
+                next: None,
+                etag: None,
+            }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('e'),
+            commits: vec![
+                commit('e', 'd'),
+                commit('d', 'c'),
+                commit('c', 'b'),
+                commit('b', 'a'),
+                commit('a', '9'),
+            ],
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state.commit_prs.lock().unwrap().push_back(Ok(vec![
+            (o('e'), PrLink::Pr(9)),
+            (o('d'), PrLink::Pr(8)),
+            (o('c'), PrLink::None),
+            (o('b'), PrLink::Pr(6)),
+        ]));
+        // Workflow 2: green on b, cancelled on c (no result), red on d,
+        // green on e.
+        state.runs.lock().unwrap().extend([
+            Ok(RunsPage::Page {
+                runs: vec![
+                    run(21, 2, 'b', "success", 50 * MIN),
+                    run(25, 2, 'c', "cancelled", 45 * MIN),
+                    run(22, 2, 'd', "failure", 40 * MIN),
+                    run(23, 2, 'e', "success", 30 * MIN),
+                    run(24, 1, 'd', "success", 40 * MIN),
+                ],
+                last: true,
+                etag: None,
+            }),
+            Ok(RunsPage::Page {
+                runs: vec![],
+                last: true,
+                etag: None,
+            }),
+        ]);
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let f = feed(&cache).await;
+        let d = f.rows.iter().find(|r| r.oid == o('d')).expect("d landed");
+        assert_eq!(d.ci, Ci::Fail);
+        assert_eq!(
+            d.red,
+            [crate::landed::RedWorkflow {
+                name: "w2".into(),
+                red_since: None,
+                last_green: Some(o('b')),
+                runs_from_ms: d.red[0].runs_from_ms,
+                changes: vec![
+                    crate::landed::Change {
+                        oid: o('d'),
+                        pr: PrLink::Pr(8),
+                    },
+                    crate::landed::Change {
+                        oid: o('c'),
+                        pr: PrLink::None,
+                    },
+                ],
+                changes_total: 2,
+                green_again: Some(o('e')),
+                still_red: false,
+            }]
+        );
+        assert!(d.red[0].runs_from_ms.is_some());
+        assert!(
+            f.rows
+                .iter()
+                .filter(|r| r.oid != o('d'))
+                .all(|r| r.red.is_empty())
+        );
+    }
 }

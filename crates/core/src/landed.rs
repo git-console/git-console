@@ -324,6 +324,100 @@ pub struct LandedRow {
     pub failed: Vec<String>,
     /// The first release that holds it (NEX-65).
     pub release: Release,
+    /// Its red workflows and what changed since each was green (NEX-68).
+    pub red: Vec<RedWorkflow>,
+}
+
+/// Changes listed per red workflow at most; the rest are counted.
+pub const CHANGES_SHOWN: usize = 5;
+
+/// The newest finished run of one workflow on one commit of the chain
+/// (NEX-68). Cancelled, skipped and unfinished runs are not results: the
+/// commit joins the range, as in LUCI's blamelist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finished {
+    pub green: bool,
+    pub created_at_ms: i64,
+}
+
+/// Where a red workflow on one commit stands along the chain, as chain
+/// numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Streak {
+    /// The first red commit after the last green run: this one, or older.
+    pub first_red: i64,
+    /// The last green run before it; `None` when the complete stored runs
+    /// reach no green one.
+    pub last_green: Option<i64>,
+    /// The first green run after this commit.
+    pub green_again: Option<i64>,
+    /// Newer finished runs exist, and all are red.
+    pub still_red: bool,
+}
+
+/// The streak around the red run at `at`. `runs`: one workflow's results
+/// by chain number. Runs created before `complete_ms` may miss others, so
+/// the walk back stops there.
+pub fn streak(
+    runs: &std::collections::BTreeMap<i64, Finished>,
+    at: i64,
+    complete_ms: i64,
+) -> Streak {
+    let mut first_red = at;
+    let mut last_green = None;
+    for (seq, r) in runs.range(..at).rev() {
+        if r.created_at_ms < complete_ms {
+            break;
+        }
+        if r.green {
+            last_green = Some(*seq);
+            break;
+        }
+        first_red = *seq;
+    }
+    let mut green_again = None;
+    let mut red_after = false;
+    for (seq, r) in runs.range(at + 1..) {
+        if r.green {
+            green_again = Some(*seq);
+            break;
+        }
+        red_after = true;
+    }
+    Streak {
+        first_red,
+        last_green,
+        green_again,
+        still_red: green_again.is_none() && red_after,
+    }
+}
+
+/// One commit in a red range: its ID and its PR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub oid: String,
+    pub pr: PrLink,
+}
+
+/// A workflow that is red on a landed commit, and what changed since it
+/// was last green (NEX-68). It says where CI changed, never who.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedWorkflow {
+    pub name: String,
+    /// The first red commit of the streak, when older than this one;
+    /// `None`: this commit is where it turned red.
+    pub red_since: Option<String>,
+    /// The last green commit before the streak; `None` when the stored
+    /// runs reach no green one.
+    pub last_green: Option<String>,
+    /// From when the stored runs are complete, for "no green run since".
+    pub runs_from_ms: Option<i64>,
+    /// The commits after the last green run up to the first red one,
+    /// newest first, at most `CHANGES_SHOWN`; `changes_total` counts all.
+    pub changes: Vec<Change>,
+    pub changes_total: u64,
+    pub green_again: Option<String>,
+    pub still_red: bool,
 }
 
 /// Where a merged PR went on its repo's default branch (NEX-51).
@@ -1398,5 +1492,76 @@ mod tests {
         let u = extend_chain(&HashMap::new(), None, &read("zy"));
         assert!(!u.reset);
         assert_eq!(u.rows, vec![(o('z'), 2), (o('y'), 1)]);
+    }
+
+    fn results(line: &str) -> std::collections::BTreeMap<i64, Finished> {
+        // One char per chain number from 1: `+` green, `x` red, `.` no run.
+        line.chars()
+            .enumerate()
+            .filter(|(_, c)| *c != '.')
+            .map(|(i, c)| {
+                (
+                    i as i64 + 1,
+                    Finished {
+                        green: c == '+',
+                        created_at_ms: 100 + i as i64,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// NEX-68: the range runs from the last green run to the first red
+    /// one; commits without a run join it; the walk back stops where the
+    /// stored runs stop being complete; "green again" is the first green
+    /// run after.
+    #[test]
+    fn a_streak_reaches_back_to_the_last_green_run() {
+        let r = results("++.x.xx+x");
+        // 1 2 3 4 5 6 7 8 9
+        assert_eq!(
+            streak(&r, 4, 0),
+            Streak {
+                first_red: 4,
+                last_green: Some(2),
+                green_again: Some(8),
+                still_red: false,
+            },
+            "first failure at 4, the commit without a run joins the range"
+        );
+        assert_eq!(
+            streak(&r, 7, 0),
+            Streak {
+                first_red: 4,
+                last_green: Some(2),
+                green_again: Some(8),
+                still_red: false,
+            },
+            "red since 4"
+        );
+        assert_eq!(
+            streak(&r, 9, 0),
+            Streak {
+                first_red: 9,
+                last_green: Some(8),
+                green_again: None,
+                still_red: false,
+            },
+            "no newer run: neither green again nor still red"
+        );
+        // Runs created before 105 may miss others: 4 is the oldest
+        // trusted, so no green run is known.
+        assert_eq!(
+            streak(&r, 7, 105),
+            Streak {
+                first_red: 6,
+                last_green: None,
+                green_again: Some(8),
+                still_red: false,
+            }
+        );
+        let r = results("+xxx");
+        assert!(streak(&r, 2, 0).still_red);
+        assert_eq!(streak(&results("xx"), 2, 0).last_green, None, "never green");
     }
 }

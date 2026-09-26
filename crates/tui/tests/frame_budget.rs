@@ -267,6 +267,29 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
             } else {
                 vec![]
             },
+            // Red rows explain themselves in a footer (NEX-68).
+            red: if i % 4 == 1 {
+                ["Lint", "Tests"]
+                    .iter()
+                    .map(|name| ngt_core::landed::RedWorkflow {
+                        name: (*name).into(),
+                        red_since: Some(format!("{:040x}", i + 2)),
+                        last_green: Some(format!("{:040x}", i + 5)),
+                        runs_from_ms: Some(queue::NOW - 30 * 24 * 3_600_000),
+                        changes: (0..5)
+                            .map(|k| ngt_core::landed::Change {
+                                oid: format!("{:040x}", i + k),
+                                pr: PrLink::Pr(i as u64 + k as u64 + 1),
+                            })
+                            .collect(),
+                        changes_total: 12,
+                        green_again: Some(format!("{:040x}", i.saturating_sub(1))),
+                        still_red: false,
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
             release: match i % 4 {
                 0 => Release::Tag {
                     name: format!("v1.{}.0-rc.{i}", i / 40),

@@ -76,6 +76,12 @@ tool copies the matching section into the GitHub release notes.
   running, no runs, or unknown. `--repo`, `--since 12h|7d` (up to 30 days).
   The header says how far to trust it: sync age, failed repos, landings
   not read yet or removed by a force push.
+- `:landed` explains a red commit: a footer under the list says, per red
+  workflow, whether it first failed on this commit or was red since an
+  earlier one, the changes since it was last green (with their PRs), and
+  whether it was green again. It names changes, never people, and makes no
+  flake claim. Cancelled and skipped runs are not results; those commits
+  join the range.
 - `:landed` has a cursor: Enter opens the commit's PR on top, and `esc`
   comes back. A direct push or an unknown PR says why nothing opens.
 - The PR view of a merged PR says where it landed: the branch, when, as

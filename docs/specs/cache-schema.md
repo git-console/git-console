@@ -337,6 +337,18 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     last good read; `unreleased` only otherwise. A failed read keeps the
     stored list and sets `tags_error`.
 
+21. What changed since a red workflow was green (NEX-68), read from
+    `workflow_runs` and `main_chain`, with no host call. A workflow's result
+    on a commit is its newest finished run that passed (`success`,
+    `neutral`) or failed (`failure`, `timed_out`, `startup_failure`).
+    Cancelled, skipped and unfinished runs are no result, so that commit
+    joins the range (LUCI's blamelist). From a red commit, the walk goes
+    back over red results to the last green one; the range is the commits
+    after it, up to the first red one. The walk stops at runs created
+    before both runs lists are complete: past that, "no green run stored
+    since <date>", and no range. "Green again" is the first green result
+    after the commit.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

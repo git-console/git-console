@@ -17,7 +17,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::text::{clean, fit, width};
+use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -74,6 +74,9 @@ const KEYS: &[Entry] = &[
 
 /// Cells of the release column.
 const RELEASE_W: usize = 12;
+
+/// Red workflows the footer explains at most (NEX-68).
+const RED_SHOWN: usize = 3;
 
 const MOVE: usize = 0;
 const OPEN: usize = 1;
@@ -360,6 +363,72 @@ impl LandedView {
         (Line::from(spans), notes)
     }
 
+    /// Under the list, for a red commit (NEX-68): per red workflow, where
+    /// it turned red, the changes since it was last green, and whether it
+    /// was green again. It says where CI changed, never who.
+    fn footer(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let Some(row) = self.chosen() else {
+            return Vec::new();
+        };
+        let short = |s: &str| s.chars().take(7).collect::<String>();
+        let mut out: Vec<Line<'static>> = row
+            .red
+            .iter()
+            .take(RED_SHOWN)
+            .map(|w| {
+                let mut spans = vec![Span::styled(format!(" {}", clean(&w.name)), t.alert)];
+                let mut text = match (&w.last_green, &w.red_since) {
+                    (None, _) => match w.runs_from_ms.and_then(|ms| local(ms, &self.tz)) {
+                        Some(z) => {
+                            format!(" has no green run stored since {}", z.strftime("%-d %b"))
+                        }
+                        None => " has no green run stored".into(),
+                    },
+                    (Some(_), None) => " first failed here".into(),
+                    (Some(_), Some(first)) => format!(" red since {}", short(first)),
+                };
+                if let Some(green) = &w.last_green {
+                    let n = w.changes_total;
+                    let names: Vec<String> = w
+                        .changes
+                        .iter()
+                        .map(|c| match c.pr {
+                            PrLink::Pr(n) => format!("#{n}"),
+                            _ => short(&c.oid),
+                        })
+                        .collect();
+                    let more = n.saturating_sub(w.changes.len() as u64);
+                    text.push_str(&format!(
+                        " · {n} {} since green at {}: {}{}",
+                        if n == 1 { "change" } else { "changes" },
+                        short(green),
+                        names.join(", "),
+                        if more > 0 {
+                            format!(" and {more} more")
+                        } else {
+                            String::new()
+                        }
+                    ));
+                }
+                match (&w.green_again, w.still_red) {
+                    (Some(g), _) => text.push_str(&format!(" · green again at {}", short(g))),
+                    (None, true) => text.push_str(" · still red at the newest run"),
+                    (None, false) => {}
+                }
+                spans.push(Span::raw(text));
+                Line::from(spans)
+            })
+            .collect();
+        if row.red.len() > RED_SHOWN {
+            out.push(Line::styled(
+                format!(" and {} more red workflows", row.red.len() - RED_SHOWN),
+                t.dim,
+            ));
+        }
+        out
+    }
+
     fn day_label(d: Date, ctx: &Ctx<'_>, tz: &TimeZone) -> String {
         let today = local(ctx.now_ms, tz).map(|z| z.date());
         match today {
@@ -499,11 +568,37 @@ impl Component for LandedView {
         let mut head_lines = vec![summary];
         head_lines.extend(notes);
         frame.render_widget(Paragraph::new(head_lines), head);
-        let height = usize::from(body.height);
-        self.page.set(height.saturating_sub(1).max(1));
         let Some(feed) = &self.feed else {
             return;
         };
+        // The footer of a red commit (NEX-68), wrapped, at most half the
+        // body; the list keeps the rest.
+        let cols = usize::from(body.width.max(1));
+        let foot: Vec<Line<'static>> = self
+            .footer(ctx)
+            .iter()
+            .flat_map(|l| wrap_line(l, cols))
+            .collect();
+        let foot_h = if foot.is_empty() {
+            0
+        } else {
+            (foot.len() + 1).min(usize::from(body.height) / 2)
+        };
+        let [body, foot_area] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(u16::try_from(foot_h).unwrap_or(0)),
+        ])
+        .areas(body);
+        if foot_h > 0 {
+            let mut lines = vec![Line::styled(
+                format!(" {}", ctx.theme.icons.rule.repeat(cols.saturating_sub(2))),
+                ctx.theme.dim,
+            )];
+            lines.extend(foot.into_iter().take(foot_h - 1));
+            frame.render_widget(Paragraph::new(lines), foot_area);
+        }
+        let height = usize::from(body.height);
+        self.page.set(height.saturating_sub(1).max(1));
         if feed.rows.is_empty() {
             let text = if feed.repos == 0 {
                 "   Nothing read yet. ngt reads the default branches of your sections' repos."
@@ -521,11 +616,18 @@ impl Component for LandedView {
             .unwrap_or(0)
             .min(28);
         let t = ctx.theme;
+        // A footer that just appeared can cover the chosen row: draw from
+        // further down so it stays in view.
+        let top = if self.sel >= self.top + height {
+            self.sel + 1 - height
+        } else {
+            self.top
+        };
         let lines: Vec<Line> = self
             .rows
             .iter()
             .enumerate()
-            .skip(self.top)
+            .skip(top)
             .take(height)
             .map(|(at, row)| match row {
                 Row::Day(d) => {

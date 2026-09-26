@@ -1274,6 +1274,7 @@ fn landed_rows<P: rusqlite::Params>(
         .collect::<rusqlite::Result<_>>()
         .map_err(|e| Error::cache("read landed row", e))?;
     let mut rows = Vec::with_capacity(raw.len());
+    let mut results: std::collections::HashMap<i64, Results> = Default::default();
     type Releases = (Vec<crate::landed::StoredTag>, crate::landed::TagState);
     let mut releases: std::collections::HashMap<i64, Releases> = Default::default();
     for (
@@ -1304,6 +1305,7 @@ fn landed_rows<P: rusqlite::Params>(
         let refs: Vec<&WorkflowRun> = runs.iter().collect();
         let ci = ci_of(&refs, complete);
         let mut failed: Vec<String> = Vec::new();
+        let mut red = Vec::new();
         if ci == Ci::Fail {
             let mut newest: std::collections::HashMap<u64, &WorkflowRun> = Default::default();
             for r in &runs {
@@ -1312,17 +1314,44 @@ fn landed_rows<P: rusqlite::Params>(
                     *e = r;
                 }
             }
-            failed = newest
-                .values()
+            let mut red_runs: Vec<&WorkflowRun> = newest
+                .into_values()
                 .filter(|r| {
                     matches!(
                         r.conclusion.as_deref(),
                         Some("failure" | "timed_out" | "startup_failure")
                     )
                 })
-                .map(|r| r.name.clone())
                 .collect();
-            failed.sort();
+            red_runs.sort_by(|a, b| a.name.cmp(&b.name).then(a.workflow_id.cmp(&b.workflow_id)));
+            failed = red_runs.iter().map(|r| r.name.clone()).collect();
+            // What changed since each was green (NEX-68): only on the chain.
+            if let Some(at_seq) = seq {
+                let results = match results.entry(repo_id) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(workflow_results(conn, repo_id)?)
+                    }
+                };
+                // Both lists must be complete, as for a commit's CI.
+                let complete_ms = match (push, queue) {
+                    (Some(p), Some(q)) => Some(p.max(q)),
+                    _ => None,
+                };
+                for r in red_runs {
+                    let Some(runs) = results.get(&r.workflow_id) else {
+                        continue;
+                    };
+                    red.push(red_workflow(
+                        conn,
+                        repo_id,
+                        &r.name,
+                        runs,
+                        at_seq,
+                        complete_ms,
+                    )?);
+                }
+            }
         }
         rows.push(LandedRow {
             repo,
@@ -1340,6 +1369,7 @@ fn landed_rows<P: rusqlite::Params>(
             },
             ci,
             failed,
+            red,
             release: {
                 let (tags, state) = match releases.entry(repo_id) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
@@ -1352,6 +1382,133 @@ fn landed_rows<P: rusqlite::Params>(
         });
     }
     Ok(rows)
+}
+
+/// One repo's workflow results on its chain, by workflow ID and chain
+/// number (NEX-68).
+type Results =
+    std::collections::HashMap<u64, std::collections::BTreeMap<i64, crate::landed::Finished>>;
+
+/// The newest finished result of each workflow on each chain commit.
+/// Cancelled, skipped and unfinished runs are no result.
+fn workflow_results(conn: &Connection, repo: i64) -> Result<Results> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT w.workflow_id, m.seq, w.conclusion, w.created_at_ms
+             FROM workflow_runs w
+             JOIN main_chain m ON m.repo_db_id = w.repo_db_id AND m.oid = w.head_sha
+             WHERE w.repo_db_id = ?1 AND w.status = 'completed'
+               AND w.conclusion IN ('success', 'neutral', 'failure', 'timed_out', 'startup_failure')
+             ORDER BY w.created_at_ms, w.run_id, w.attempt",
+        )
+        .map_err(|e| Error::cache("prepare workflow results", e))?;
+    let rows = stmt
+        .query_map([repo], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read workflow results", e))?;
+    let mut out = Results::new();
+    for row in rows {
+        let (workflow, seq, conclusion, created_at_ms) =
+            row.map_err(|e| Error::cache("read workflow result", e))?;
+        // Newest last: a later run of the same commit replaces an earlier one.
+        out.entry(workflow as u64).or_default().insert(
+            seq,
+            crate::landed::Finished {
+                green: matches!(conclusion.as_str(), "success" | "neutral"),
+                created_at_ms,
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// A red workflow at chain number `at`: its streak, and the commits
+/// between the last green run and the first red one (NEX-68).
+fn red_workflow(
+    conn: &Connection,
+    repo: i64,
+    name: &str,
+    runs: &std::collections::BTreeMap<i64, crate::landed::Finished>,
+    at: i64,
+    complete_ms: Option<i64>,
+) -> Result<crate::landed::RedWorkflow> {
+    use crate::landed::{CHANGES_SHOWN, Change, PrLink, RedWorkflow, streak};
+    // Without complete lists, nothing before this run is known.
+    let s = streak(runs, at, complete_ms.unwrap_or(i64::MAX));
+    let oid_at = |seq: i64| -> Result<String> {
+        conn.query_row(
+            "SELECT oid FROM main_chain WHERE repo_db_id = ?1 AND seq = ?2",
+            params![repo, seq],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read chain commit", e))
+    };
+    let (changes, changes_total) = match s.last_green {
+        None => (Vec::new(), 0),
+        Some(green) => {
+            let total: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM main_chain WHERE repo_db_id = ?1 AND seq > ?2 AND seq <= ?3",
+                    params![repo, green, s.first_red],
+                    |r| r.get(0),
+                )
+                .map_err(|e| Error::cache("count red range", e))?;
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT m.oid, c.pr_state, c.pr_number FROM main_chain m
+                     LEFT JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                     WHERE m.repo_db_id = ?1 AND m.seq > ?2 AND m.seq <= ?3
+                     ORDER BY m.seq DESC LIMIT ?4",
+                )
+                .map_err(|e| Error::cache("prepare red range", e))?;
+            let changes = stmt
+                .query_map(
+                    params![repo, green, s.first_red, CHANGES_SHOWN as i64],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, Option<i64>>(2)?,
+                        ))
+                    },
+                )
+                .map_err(|e| Error::cache("read red range", e))?
+                .map(|row| {
+                    let (oid, state, number) =
+                        row.map_err(|e| Error::cache("read red range", e))?;
+                    Ok(Change {
+                        oid,
+                        pr: match (state.as_deref(), number) {
+                            (Some("pr"), Some(n)) => PrLink::Pr(positive(n, "PR number")?),
+                            (Some("none"), _) => PrLink::None,
+                            _ => PrLink::Unknown,
+                        },
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            (changes, total.max(0) as u64)
+        }
+    };
+    Ok(RedWorkflow {
+        name: name.to_owned(),
+        red_since: if s.first_red < at && s.last_green.is_some() {
+            Some(oid_at(s.first_red)?)
+        } else {
+            None
+        },
+        last_green: s.last_green.map(oid_at).transpose()?,
+        runs_from_ms: complete_ms,
+        changes,
+        changes_total,
+        green_again: s.green_again.map(oid_at).transpose()?,
+        still_red: s.still_red,
+    })
 }
 
 /// Where a repo's stored releases stand (NEX-65).

@@ -305,6 +305,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   the second lists every file changed since the tag (835 KB on cli/cli).
   A release page of 50 reaches years back: drop what was published
   before the reach, or each old release costs a compare.
+- A probe must change behaviour, not break the build: a probe that does
+  not compile shows no FAILED line and proves nothing. Grep for `^error`
+  too.
 - A `rest_get` path refuses only `.` and `..` segments, so a compare's
   `a...b` passes. Keep building paths from checked parts.
 

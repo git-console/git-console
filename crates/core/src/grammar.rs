@@ -21,7 +21,7 @@ pub enum Command {
     Sync,
     /// What happened in my repos: pushes, force pushes and merges.
     Activity(ActivityArgs),
-    /// What landed on my repos' default branches, with its PR and CI.
+    /// What landed on my repos' default branches, with its PR, CI and release.
     Landed(LandedArgs),
 }
 

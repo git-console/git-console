@@ -806,6 +806,7 @@ mod merged_pr {
             },
             ci,
             release,
+            red: vec![],
         }
     }
 
@@ -2423,8 +2424,62 @@ mod landed_view {
             } else {
                 vec![]
             },
+            red: if ci == Ci::Fail { red() } else { vec![] },
             release,
         }
+    }
+
+    /// NEX-68: Lint turned red on this commit; Tests was red before and is
+    /// still red; a third workflow has no green run stored.
+    fn red() -> Vec<ngt_core::landed::RedWorkflow> {
+        use ngt_core::landed::{Change, RedWorkflow};
+        let sha = |c: char| c.to_string().repeat(40);
+        vec![
+            RedWorkflow {
+                name: "Lint".into(),
+                red_since: None,
+                last_green: Some(sha('9')),
+                runs_from_ms: Some(NOW - 30 * DAY),
+                changes: vec![
+                    Change {
+                        oid: sha('b'),
+                        pr: PrLink::Pr(4812),
+                    },
+                    Change {
+                        oid: sha('8'),
+                        pr: PrLink::None,
+                    },
+                ],
+                changes_total: 2,
+                green_again: Some(sha('a')),
+                still_red: false,
+            },
+            RedWorkflow {
+                name: "Tests".into(),
+                red_since: Some(sha('7')),
+                last_green: Some(sha('6')),
+                runs_from_ms: Some(NOW - 30 * DAY),
+                changes: (0..5)
+                    .map(|k| Change {
+                        oid: sha('7'),
+                        pr: PrLink::Pr(4800 + k),
+                    })
+                    .collect(),
+                changes_total: 9,
+                green_again: None,
+                still_red: true,
+            },
+            RedWorkflow {
+                name: "Deploy".into(),
+                red_since: None,
+                last_green: None,
+                runs_from_ms: Some(NOW - 30 * DAY),
+                changes: vec![],
+                changes_total: 0,
+                green_again: None,
+                still_red: false,
+            },
+        ]
     }
 
     fn feed() -> Feed {
@@ -2718,5 +2773,74 @@ mod landed_view {
         let _ = commands_of(&mut h);
         h.press(KeyCode::Enter);
         assert!(commands_of(&mut h).contains(&Command::Find(target("org/api-gateway", 4812))));
+    }
+
+    /// NEX-68: on a red commit, a footer says per red workflow where it
+    /// turned red, what changed since it was last green, and whether it
+    /// was green again. Rows above do not move.
+    #[test]
+    fn a_red_commit_explains_what_changed_since_green() {
+        let mut h = opened(IconSet::Unicode);
+        assert!(
+            !h.screen(200, 50).contains("since green"),
+            "no footer on a green row"
+        );
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        let line = |needle: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("no {needle:?} in\n{screen}"))
+                .trim_matches([' ', '"'])
+                .to_owned()
+        };
+        assert_eq!(
+            line(" Lint first"),
+            "Lint first failed here · 2 changes since green at 9999999: #4812, 8888888 · green again at aaaaaaa"
+        );
+        assert_eq!(
+            line(" Tests red"),
+            "Tests red since 7777777 · 9 changes since green at 6666666: #4800, #4801, #4802, #4803, #4804 and 4 more · still red at the newest run"
+        );
+        assert_eq!(
+            line(" Deploy"),
+            "Deploy has no green run stored since 25 Aug"
+        );
+        // The list keeps its place: the first row is still on screen.
+        assert!(screen.contains("Fix the lock in refresh"));
+        h.press(KeyCode::Char('j'));
+        assert!(
+            !h.screen(200, 50).contains("since green"),
+            "gone on a green row"
+        );
+    }
+
+    #[test]
+    fn landed_red_80x24() {
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn landed_red_ascii_80x24() {
+        let mut h = opened(IconSet::Ascii);
+        h.press(KeyCode::Char('j'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// The footer that opens on the last row never covers it.
+    #[test]
+    fn the_footer_never_covers_the_chosen_row() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        let red = f.rows.remove(1);
+        f.rows.push(red);
+        h.app.update(&Update::Landed(Box::new(f)));
+        h.press(KeyCode::Char('G'));
+        let screen = h.screen(200, 12);
+        assert!(screen.contains("Bump the TLS crate"), "{screen}");
+        assert!(screen.contains("Lint first failed here"), "{screen}");
     }
 }
