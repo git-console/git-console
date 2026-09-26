@@ -19,7 +19,7 @@ pub const CONTEXT: &str = "query ($id: ID!) {
       headRefOid isDraft viewerDidAuthor
       author { login }
       reviews(first: 1, states: PENDING) {
-        nodes { id viewerDidAuthor comments { totalCount } }
+        nodes { id viewerDidAuthor comments { totalCount } commit { oid } }
       }
       latestReviews(first: 100) {
         nodes { author { __typename login ... on User { id } } }
@@ -63,6 +63,12 @@ struct GqlPending {
     id: String,
     viewer_did_author: bool,
     comments: Count,
+    commit: Option<Oid>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Oid {
+    oid: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,6 +116,7 @@ pub fn to_context(host: &Host, data: ContextData) -> Result<WriteContext> {
         .map(|r| PendingReview {
             id: r.id,
             comments: r.comments.total_count,
+            commit_oid: r.commit.map(|c| c.oid),
         });
     let reviewers = node
         .latest_reviews

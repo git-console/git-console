@@ -647,6 +647,7 @@ mod tests {
             PrDiff {
                 head_oid: "a".repeat(40),
                 base_oid: "b".repeat(40),
+                base_ref: None,
                 files: vec![
                     file("a.rs", "@@ -1,2 +1,2 @@\n x\n-y\n+z"),
                     file("b.rs", "@@ -5 +5 @@\n-p\n+q"),

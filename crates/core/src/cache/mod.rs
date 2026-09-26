@@ -12,6 +12,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
+pub use read::Window;
 pub use read::{
     PrDetailView, PrDetailsView, PrSummary, PrView, ScheduleState, SectionView, SyncError,
     SyncStatus,
@@ -164,8 +165,15 @@ impl Cache {
     }
 
     /// The repos of my world: every repo with a PR in a section (NEX-48).
-    pub async fn world_repos(&self) -> Result<Vec<u64>> {
-        self.call(|conn| read::world_repos(conn)).await
+    pub async fn world_repos(&self, since_ms: i64) -> Result<Vec<u64>> {
+        self.call(move |conn| read::world_repos(conn, since_ms))
+            .await
+    }
+
+    /// Record that these repos are in my world now.
+    pub async fn mark_world(&self, repos: Vec<u64>, now_ms: i64) -> Result<()> {
+        self.call(move |conn| write::mark_world(conn, &repos, now_ms))
+            .await
     }
 
     /// A cached repo's ID by `owner/repo`.
@@ -183,10 +191,13 @@ impl Cache {
     pub async fn event_feed(
         &self,
         filter: crate::events::Filter,
-        since_ms: i64,
+        window: read::Window,
+        world: Vec<u64>,
     ) -> Result<crate::events::Feed> {
-        self.call(move |conn| read::event_feed(conn, &filter, since_ms, crate::events::FEED_LIMIT))
-            .await
+        self.call(move |conn| {
+            read::event_feed(conn, &filter, window, &world, crate::events::FEED_LIMIT)
+        })
+        .await
     }
 
     /// Where one repo's stored events stand.
@@ -201,7 +212,7 @@ impl Cache {
         events: crate::events::RepoEvents,
         started_ms: i64,
         now_ms: i64,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         self.call(move |conn| write::record_repo_events(conn, &events, started_ms, now_ms))
             .await
     }

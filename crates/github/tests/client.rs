@@ -633,6 +633,7 @@ mod writes {
                 },
                 node_id: "PR_1".into(),
                 thread: Some("PRRT_1".into()),
+                seen_head: None,
             },
             kind,
             context: WriteContext {
@@ -662,7 +663,7 @@ mod writes {
                 "node": {
                     "__typename": "PullRequest", "headRefOid": "abc123", "isDraft": false,
                     "viewerDidAuthor": false, "author": { "login": "octocat" },
-                    "reviews": { "nodes": [ { "id": "PRR_9", "viewerDidAuthor": true, "comments": { "totalCount": 2 } } ] },
+                    "reviews": { "nodes": [ { "id": "PRR_9", "viewerDidAuthor": true, "comments": { "totalCount": 2 }, "commit": { "oid": "def456" } } ] },
                     "latestReviews": { "nodes": [
                         { "author": { "__typename": "User", "login": "lena", "id": "U_1" } },
                         { "author": { "__typename": "User", "login": "me", "id": "U_me" } },
@@ -679,7 +680,8 @@ mod writes {
             ctx.pending,
             Some(PendingReview {
                 id: "PRR_9".into(),
-                comments: 2
+                comments: 2,
+                commit_oid: Some("def456".into()),
             })
         );
         assert_eq!(
@@ -716,6 +718,7 @@ mod writes {
         let pending = PendingReview {
             id: "PRR_9".into(),
             comments: 1,
+            commit_oid: None,
         };
         gh.write(&write(WriteKind::Approve, Some(pending)))
             .await
@@ -813,6 +816,7 @@ mod since_review {
             "commits": { "nodes": commits.iter().map(|(c, msg)| json!({ "commit": {
                 "oid": oid(*c), "messageHeadline": msg, "tree": { "oid": oid('b') }
             } })).collect::<Vec<_>>() },
+            "files": { "totalCount": 1, "nodes": [ { "path": "src/lib.rs", "changeType": "MODIFIED" } ] },
             "timelineItems": { "nodes": pushes.iter().map(|at| json!({ "createdAt": at })).collect::<Vec<_>>() }
         } } })
     }
@@ -881,13 +885,17 @@ mod since_review {
             .map(|c| c.headline.as_str())
             .collect();
         assert_eq!(commits, ["fix race", "add test"]);
-        let files: Vec<(&str, FileChangeKind)> =
-            s.files.iter().map(|f| (f.path.as_str(), f.kind)).collect();
+        // lock.rs is not in the PR's own diff: it came from the base.
+        let files: Vec<(&str, FileChangeKind, Option<bool>)> = s
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.kind, f.in_pr))
+            .collect();
         assert_eq!(
             files,
             [
-                ("src/lib.rs", FileChangeKind::Modified),
-                ("src/lock.rs", FileChangeKind::Added)
+                ("src/lib.rs", FileChangeKind::Modified, Some(true)),
+                ("src/lock.rs", FileChangeKind::Added, Some(false))
             ]
         );
         assert!(s.files_complete && s.reviewed_found);

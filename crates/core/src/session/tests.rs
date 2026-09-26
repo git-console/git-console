@@ -922,6 +922,7 @@ async fn ci_state_refreshes_when_updated_at_does_not_change() {
         let with_ci = |ci| {
             let mut p = pr(1);
             p.details = Some(PrDetails {
+                base_ref: None,
                 my_review: None,
                 review_decision: None,
                 ci_state: Some(ci),
@@ -1558,6 +1559,7 @@ mod writes {
             },
             node_id: "PR_1".into(),
             thread: None,
+            seen_head: None,
         }
     }
 
@@ -1714,6 +1716,7 @@ mod since_review {
     fn detail_at(head: &str) -> PrDetailRecord {
         let mut d = detail_of(1, "SUCCESS");
         d.pr.details = Some(PrDetails {
+            base_ref: None,
             my_review: Some(Some(reviewed())),
             review_decision: None,
             ci_state: None,
@@ -1733,6 +1736,7 @@ mod since_review {
                 path: "src/a.rs".into(),
                 kind: FileChangeKind::Modified,
                 dir: false,
+                in_pr: None,
             }],
             files_complete: true,
         }
@@ -1828,6 +1832,7 @@ mod diffs {
         PrDiff {
             head_oid: head.into(),
             base_oid: "b".repeat(40),
+            base_ref: None,
             files: vec![FileDiff {
                 path: "a.rs".into(),
                 previous_path: None,
@@ -1844,6 +1849,7 @@ mod diffs {
     fn with_head(head: &str) -> PrDetailRecord {
         let mut d = detail_of(1, "SUCCESS");
         d.pr.details = Some(PrDetails {
+            base_ref: None,
             my_review: Some(None),
             review_decision: None,
             ci_state: None,
@@ -1929,6 +1935,30 @@ mod diffs {
             HEAD,
             "a failed fetch keeps the stored diff"
         );
+    }
+
+    /// NEX-60 (P7): a stacked PR retargeted to another base keeps its
+    /// head, but its files change: the stored diff is not current.
+    #[tokio::test(start_paused = true)]
+    async fn a_retargeted_pr_fetches_its_diff_again() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("diff-retarget").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let mut detail = with_head(HEAD);
+        detail.pr.details.as_mut().unwrap().base_ref = Some("release".into());
+        cache.record_pr_detail(clock(), detail).await.unwrap();
+        let mut stored = diff(HEAD);
+        stored.base_ref = Some("feature-a".into());
+        cache.record_pr_diff(pr_id(1), stored).await.unwrap();
+        let mut fresh = diff(HEAD);
+        fresh.base_ref = Some("release".into());
+        state.diffs.lock().unwrap().push_back(Ok(fresh));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let first = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&first), Some((HEAD.to_owned(), false)), "not current");
+        let second = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&second), Some((HEAD.to_owned(), true)));
+        assert_eq!(state.diff_calls.load(Ordering::SeqCst), 1);
     }
 }
 
@@ -2028,63 +2058,124 @@ mod events {
 
 mod activity {
     use super::*;
-    use crate::events::{Filter, Since};
+    use crate::events::{EventRecord, Feed, Filter, Look, RepoEvents, Since};
 
-    fn filter() -> Filter {
+    fn filter(since: Since) -> Filter {
         Filter {
             repo: None,
             actor: None,
             kinds: vec![],
-            since: Since::LastLooked,
+            since,
         }
     }
 
-    fn looked(u: &Update) -> Option<Option<i64>> {
+    fn feed(u: &Update) -> Option<&Feed> {
         match u {
-            Update::Activity(f) => Some(f.last_looked_ms),
+            Update::Activity(f) => Some(f),
             _ => None,
         }
     }
 
-    /// NEX-49: "since I last looked" is none at first, then the time of
-    /// the look before; a refresh does not count as a look; it survives a
-    /// restart.
+    /// Store one event of repo 7 (the section's repo) with a host time
+    /// `ago` before now.
+    async fn store(cache: &Cache, id: u64, ago: Duration) {
+        let e = EventRecord {
+            key: format!("activity:{id}"),
+            repo_db_id: 7,
+            kind: "push".into(),
+            git_ref: "refs/heads/main".into(),
+            before_oid: None,
+            after_oid: None,
+            actor_login: Some("lena".into()),
+            actor_db_id: Some(3),
+            occurred_at: "2026-09-26T10:00:00Z".into(),
+            occurred_at_ms: clock() - ms_of(ago),
+        };
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: 7,
+                    events: vec![e],
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                },
+                clock(),
+                clock(),
+            )
+            .await
+            .unwrap();
+    }
+
+    /// NEX-60: "new since I last looked" is by insertion: an event GitHub
+    /// timed before my look but that ngt stored after it is new (P2). A
+    /// refresh with the pinned look keeps the window (P1). The look
+    /// survives a restart.
     #[tokio::test(start_paused = true)]
-    async fn last_looked_moves_only_on_a_look_and_survives_a_restart() {
+    async fn new_means_stored_after_my_look_and_refreshes_keep_the_window() {
         fresh_clock();
         let state_dir = Dir::new("looked-state");
         STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
         let (mut run, _state, dir) = open_session("looked").await;
-        let ask = |look| Command::Activity {
-            filter: filter(),
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        store(&cache, 1, MIN).await;
+        let ask = |look, pinned| Command::Activity {
+            filter: filter(Since::LastLooked),
             look,
+            pinned,
         };
-        run.send(ask(true)).await;
-        let first_at = clock();
-        let u = run.until(|u| looked(u).is_some()).await;
-        assert_eq!(looked(&u), Some(None));
+
+        run.send(ask(true, None)).await;
+        let first = run.until(|u| feed(u).is_some()).await;
+        let first = feed(&first).unwrap().clone();
+        assert_eq!(first.last_looked, None, "never looked before");
+        assert_eq!(first.rows.len(), 1, "no look yet: the default window");
+        let first_look = Look {
+            at_ms: clock(),
+            cursor: first.cursor,
+        };
+
+        // Pushed 10 minutes ago, stored only now: after my look.
         tokio::time::sleep(MIN).await;
-        run.send(ask(false)).await;
-        let u = run.until(|u| looked(u).is_some()).await;
-        assert_eq!(looked(&u), Some(Some(first_at)));
-        let Update::Activity(feed) = &u else {
-            unreachable!()
-        };
+        store(&cache, 2, 10 * MIN).await;
+        run.send(ask(true, None)).await;
+        let second = run.until(|u| feed(u).is_some()).await;
+        let second = feed(&second).unwrap().clone();
+        assert_eq!(second.last_looked, Some(first_look));
+        let keys: Vec<(&str, bool)> = second
+            .rows
+            .iter()
+            .map(|r| (r.event.key.as_str(), r.new))
+            .collect();
         assert_eq!(
-            feed.since_ms, first_at,
-            "`since last` starts at the last look"
+            keys,
+            [("activity:2", true)],
+            "stored after the look, whatever its time"
         );
-        run.send(ask(true)).await;
-        let u = run.until(|u| looked(u).is_some()).await;
-        assert_eq!(looked(&u), Some(Some(first_at)), "a refresh is not a look");
-        let second_at = clock();
+        assert_eq!(second.new_count, 1);
+
+        // A refresh pinned to the look this view opened with keeps it,
+        // although the saved look moved on.
+        store(&cache, 3, 30 * MIN).await;
+        run.send(ask(false, Some(Some(first_look)))).await;
+        let refresh = run.until(|u| feed(u).is_some()).await;
+        let refresh = feed(&refresh).unwrap();
+        assert_eq!(refresh.last_looked, Some(first_look));
+        assert_eq!(refresh.new_count, 2, "events 2 and 3 are still new");
+        let second_look_cursor = second.cursor;
         drop(run);
 
-        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let cache2 = Cache::open(&dir.0, &owner()).unwrap();
         let (connect, _) = connects(vec![]);
-        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
-        run.send(ask(false)).await;
-        let u = run.until(|u| looked(u).is_some()).await;
-        assert_eq!(looked(&u), Some(Some(second_at)), "kept across a restart");
+        let mut run = Run::start(Some((cache2, "me@github.com".into())), connect);
+        run.send(ask(false, None)).await;
+        let u = run.until(|u| feed(u).is_some()).await;
+        let restarted = feed(&u).unwrap();
+        assert_eq!(
+            restarted.last_looked.map(|l| l.cursor),
+            Some(second_look_cursor),
+            "kept across a restart"
+        );
+        assert_eq!(restarted.new_count, 1, "only event 3 is new since then");
     }
 }

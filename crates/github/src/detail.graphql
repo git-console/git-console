@@ -8,6 +8,7 @@ fragment Detail on PullRequest {
   comments { totalCount }
   reviewDecision
   viewerLatestReview { submittedAt commit { oid } }
+  baseRefName
   headRefOid
   commits(last: 1) {
     nodes {

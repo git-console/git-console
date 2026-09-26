@@ -66,6 +66,7 @@ fn pr(repo: u64, number: u64, title: &str, updated: i64) -> PrRecord {
 
 fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>) -> PrRecord {
     p.details = Some(PrDetails {
+        base_ref: None,
         my_review: None,
         review_decision: review,
         ci_state: ci,
@@ -1033,10 +1034,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 6 to 3, as a cache from an older release would be.
+    // Undo steps 7 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE event_sync; DROP TABLE events;
+        "DROP TABLE world; ALTER TABLE pull_requests DROP COLUMN base_ref;
+         DROP TABLE event_sync; DROP TABLE events;
          DROP TABLE pr_diff_files; DROP TABLE pr_diffs;
          DROP TABLE review_changes;
          ALTER TABLE pull_requests DROP COLUMN my_review_at_ms;
@@ -1071,6 +1073,7 @@ mod since_review {
     fn reviewed_on(head: &str, mine: Option<Option<&str>>) -> PrRecord {
         let mut p = pr(1, 1, "a", 10);
         p.details = Some(PrDetails {
+            base_ref: None,
             my_review: mine.map(|m| {
                 m.map(|oid| ReviewedAt {
                     commit_oid: oid.into(),
@@ -1098,6 +1101,7 @@ mod since_review {
                 path: "x".into(),
                 kind: FileChangeKind::Added,
                 dir: false,
+                in_pr: None,
             }],
             files_complete: true,
         }
@@ -1208,6 +1212,7 @@ mod diffs {
         PrDiff {
             head_oid: head.repeat(40),
             base_oid: "b".repeat(40),
+            base_ref: None,
             files: paths
                 .iter()
                 .map(|p| FileDiff {
@@ -1317,7 +1322,7 @@ mod events {
             .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
             .await
             .unwrap();
-        assert_eq!(cache.world_repos().await.unwrap(), [1]);
+        assert_eq!(cache.world_repos(NOW).await.unwrap(), [1]);
 
         let old = NOW - RETENTION.as_millis() as i64 - 1;
         cache
@@ -1451,7 +1456,12 @@ mod events {
         }
         let feed = |f: Filter, since: i64| {
             let cache = cache.clone();
-            async move { cache.event_feed(f, since).await.unwrap() }
+            let window = crate::cache::Window {
+                since_ms: Some(since),
+                after: None,
+                mark_after: None,
+            };
+            async move { cache.event_feed(f, window, vec![1, 2]).await.unwrap() }
         };
         let all = Filter {
             repo: None,
@@ -1502,5 +1512,69 @@ mod events {
             .await
             .unwrap();
         assert_eq!(feed(all, NOW - 1_000).await.failing, 1);
+    }
+
+    /// NEX-60 (P5): a repo stays in my world for 14 days after its last
+    /// PR leaves my sections, then goes; the feed's sync state counts only
+    /// my world, so a dropped repo's failure or age does not show.
+    #[tokio::test]
+    async fn the_world_is_sticky_and_scopes_the_feed_state() {
+        use crate::events::{Filter, STAY, Since};
+        let dir = Dir::new("events-world");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", NOW - 20, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let stay = STAY.as_millis() as i64;
+        cache.mark_world(vec![1], NOW).await.unwrap();
+        // The PR leaves the section.
+        cache
+            .record_section_fetch(fetch("s", NOW - 10, true, vec![]))
+            .await
+            .unwrap();
+        assert_eq!(cache.world_repos(NOW + 1_000 - stay).await.unwrap(), [1]);
+        assert!(
+            cache.world_repos(NOW + 1_000).await.unwrap().is_empty(),
+            "gone once the stay is over"
+        );
+
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 2,
+                    node_id: "R_2".into(),
+                    full_name: "org/r2".into(),
+                    is_private: false,
+                },
+                10,
+            )
+            .await
+            .unwrap();
+        cache
+            .record_repo_events(run(vec![ev(1, NOW - 5)], "E", Some(NOW - 9)), NOW - 5, NOW)
+            .await
+            .unwrap();
+        cache
+            .record_events_failure(2, NOW, "timed out".into())
+            .await
+            .unwrap();
+        let window = crate::cache::Window {
+            since_ms: Some(NOW - 1_000),
+            after: None,
+            mark_after: None,
+        };
+        let all = Filter {
+            repo: None,
+            actor: None,
+            kinds: vec![],
+            since: Since::LastLooked,
+        };
+        let feed = cache.event_feed(all, window, vec![1]).await.unwrap();
+        assert_eq!(
+            (feed.repos, feed.failing),
+            (1, 0),
+            "repo 2 is not in my world"
+        );
     }
 }

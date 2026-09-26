@@ -140,6 +140,7 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
         diff: Box::new(PrDiff {
             head_oid: "a".repeat(40),
             base_oid: "b".repeat(40),
+            base_ref: None,
             files,
             files_total: 50,
             fetched_at_ms: 0,
@@ -198,6 +199,8 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
                 occurred_at_ms: queue::NOW - i as i64 * step,
             },
             repo: format!("org/repo-{}", i % 23),
+            seq: i as i64,
+            new: i % 5 == 0,
         })
         .collect();
     let feed = Feed {
@@ -205,7 +208,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
         total: FEED_LIMIT as u64,
         repos: 23,
         synced_at_ms: Some(queue::NOW),
-        since_ms: queue::NOW - 90 * 24 * 3_600_000,
+        since_ms: Some(queue::NOW - 90 * 24 * 3_600_000),
         ..Feed::default()
     };
     let start = Instant::now();

@@ -71,6 +71,8 @@ pub struct PrDetails {
     pub review_decision: Option<ReviewDecision>,
     pub ci_state: Option<CiState>,
     pub head_sha: Option<String>,
+    /// The branch the PR targets; `None` when not asked for.
+    pub base_ref: Option<String>,
     /// The viewer's latest submitted review. Outer `None`: not asked for
     /// (unknown); inner `None`: never reviewed.
     pub my_review: Option<Option<crate::review::ReviewedAt>>,
@@ -535,9 +537,10 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                repo_db_id, number, node_id, title, body, author_login, author_is_bot,
                state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
                host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
-               detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms)
+               detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms,
+               base_ref)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
                 repo_id,
                 number,
@@ -561,6 +564,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 known,
                 mine,
                 mine_at,
+                pr.details.as_ref().and_then(|d| d.base_ref.as_deref()),
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
@@ -609,9 +613,19 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         tx.execute(
             "UPDATE pull_requests SET review_decision = ?2, ci_state = ?3, head_sha = ?4,
                detail_fetched_at_ms = ?5, my_review_known = ?6, my_review_oid = ?7,
-               my_review_at_ms = ?8
+               my_review_at_ms = ?8, base_ref = ?9
              WHERE pk = ?1",
-            params![pk, review, ci, sha, detail_at, known, mine, mine_at],
+            params![
+                pk,
+                review,
+                ci,
+                sha,
+                detail_at,
+                known,
+                mine,
+                mine_at,
+                pr.details.as_ref().and_then(|d| d.base_ref.as_deref())
+            ],
         )
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
     }
@@ -734,10 +748,11 @@ pub(super) fn record_pr_diff(
     };
     let changed = tx
         .execute(
-            "INSERT INTO pr_diffs (pr_pk, head_oid, base_oid, files_total, fetched_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO pr_diffs (pr_pk, head_oid, base_oid, files_total, fetched_at_ms, base_ref)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (pr_pk) DO UPDATE SET
                head_oid = excluded.head_oid, base_oid = excluded.base_oid,
+               base_ref = excluded.base_ref,
                files_total = excluded.files_total, fetched_at_ms = excluded.fetched_at_ms
              WHERE excluded.fetched_at_ms >= pr_diffs.fetched_at_ms",
             params![
@@ -745,7 +760,8 @@ pub(super) fn record_pr_diff(
                 d.head_oid,
                 d.base_oid,
                 to_i64(d.files_total, "file count")?,
-                d.fetched_at_ms
+                d.fetched_at_ms,
+                d.base_ref
             ],
         )
         .map_err(|e| Error::cache("store diff", e))?;
@@ -785,11 +801,12 @@ pub(super) fn record_repo_events(
     r: &crate::events::RepoEvents,
     started_ms: i64,
     now_ms: i64,
-) -> Result<()> {
+) -> Result<usize> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
     let repo = to_i64(r.repo_db_id, "repo ID")?;
+    let mut added = 0;
     {
         let mut insert = tx
             .prepare_cached(
@@ -803,7 +820,7 @@ pub(super) fn record_repo_events(
             if e.repo_db_id != r.repo_db_id {
                 return Err(Error::Internal("an event of another repo".into()));
             }
-            insert
+            added += insert
                 .execute(params![
                     e.key,
                     repo,
@@ -844,7 +861,25 @@ pub(super) fn record_repo_events(
     let oldest = now_ms - crate::events::RETENTION.as_millis() as i64;
     tx.execute("DELETE FROM events WHERE occurred_at_ms < ?1", [oldest])
         .map_err(|e| Error::cache("remove old events", e))?;
-    tx.commit().map_err(|e| Error::cache("commit events", e))
+    tx.commit().map_err(|e| Error::cache("commit events", e))?;
+    Ok(added)
+}
+
+/// Record that these repos are in my world now.
+pub(super) fn mark_world(conn: &mut Connection, repos: &[u64], now_ms: i64) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    for id in repos {
+        tx.execute(
+            "INSERT INTO world (repo_db_id, last_in_world_ms) VALUES (?1, ?2)
+             ON CONFLICT (repo_db_id) DO UPDATE SET
+               last_in_world_ms = max(world.last_in_world_ms, excluded.last_in_world_ms)",
+            params![to_i64(*id, "repo ID")?, now_ms],
+        )
+        .map_err(|e| Error::cache("mark world", e))?;
+    }
+    tx.commit().map_err(|e| Error::cache("commit world", e))
 }
 
 /// A failed event sync: the stored events and their state stay.
@@ -932,7 +967,8 @@ pub(super) fn prune(conn: &mut Connection, now_ms: i64) -> Result<usize> {
         .map_err(|e| Error::cache("prune pull requests", e))?;
     tx.execute(
         "DELETE FROM repos WHERE repo_db_id NOT IN (SELECT repo_db_id FROM pull_requests)
-           AND repo_db_id NOT IN (SELECT repo_db_id FROM events)",
+           AND repo_db_id NOT IN (SELECT repo_db_id FROM events)
+           AND repo_db_id NOT IN (SELECT repo_db_id FROM world)",
         [],
     )
     .map_err(|e| Error::cache("prune repos", e))?;

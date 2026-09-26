@@ -99,6 +99,8 @@ impl FileDiff {
 pub struct PrDiff {
     pub head_oid: String,
     pub base_oid: String,
+    /// The branch the PR targeted at this fetch.
+    pub base_ref: Option<String>,
     pub files: Vec<FileDiff>,
     /// Files the PR changes, as GitHub counts them.
     pub files_total: u64,

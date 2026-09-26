@@ -71,8 +71,6 @@ const SYNC: usize = 3;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
     Day(Date),
-    /// Where I last looked; events above it are new.
-    Looked(i64),
     Event(usize),
 }
 
@@ -85,6 +83,9 @@ pub struct ActivityView {
     page: std::cell::Cell<usize>,
     /// The user's time zone: days and clock times are local.
     tz: TimeZone,
+    /// The look this view opened with: refreshes keep its window and
+    /// marks (NEX-60). `None` until the first answer.
+    pinned: Option<Option<ngt_core::events::Look>>,
 }
 
 fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
@@ -103,10 +104,20 @@ impl ActivityView {
             top: 0,
             page: std::cell::Cell::new(20),
             tz,
+            pinned: None,
         }
     }
 
-    /// Day headers and the "last looked" rule between the events.
+    /// Read again with the same window and marks.
+    fn refresh(&self) -> Command {
+        Command::Activity {
+            filter: self.filter.clone(),
+            look: false,
+            pinned: self.pinned,
+        }
+    }
+
+    /// Day headers between the events.
     fn build(&mut self) {
         let tz = &self.tz;
         let Some(feed) = &self.feed else {
@@ -114,19 +125,7 @@ impl ActivityView {
         };
         let mut rows = Vec::new();
         let mut day = None;
-        let mut looked = feed.last_looked_ms.filter(|at| {
-            // Only a rule with new events above it says anything.
-            feed.rows
-                .first()
-                .is_some_and(|r| r.event.occurred_at_ms > *at)
-        });
         for (i, r) in feed.rows.iter().enumerate() {
-            if let Some(at) = looked
-                && r.event.occurred_at_ms <= at
-            {
-                rows.push(Row::Looked(at));
-                looked = None;
-            }
             if let Some(d) = local(r.event.occurred_at_ms, tz).map(|z| z.date())
                 && Some(d) != day
             {
@@ -161,13 +160,24 @@ impl ActivityView {
                 }
             }
         };
-        let mut spans = vec![
-            Span::styled(" Activity ", t.title),
-            Span::raw(format!(
-                "· {window} · {} events · {} repos",
-                f.total, f.repos
-            )),
-        ];
+        let mut spans = vec![Span::styled(" Activity ", t.title)];
+        // First, so a narrow terminal cuts the counts, not this.
+        if let Some(look) = f.last_looked {
+            let style = if f.new_count > 0 { t.warn } else { t.dim };
+            spans.push(Span::styled(
+                format!(
+                    "· {} {} new since you looked {} ",
+                    t.icons.pending,
+                    f.new_count,
+                    ago(ctx.now_ms, look.at_ms)
+                ),
+                style,
+            ));
+        }
+        spans.extend([Span::raw(format!(
+            "· {window} · {} events · {} repos",
+            f.total, f.repos
+        ))]);
         if let Some(r) = &self.filter.repo {
             spans.push(Span::raw(format!(" · repo {}", clean(r))));
         }
@@ -189,7 +199,10 @@ impl ActivityView {
                 t.alert,
             ));
         }
-        if let Some(from) = f.complete_since_ms.filter(|from| *from > f.since_ms) {
+        if let Some(from) = f
+            .complete_since_ms
+            .filter(|from| f.since_ms.is_some_and(|since| *from > since))
+        {
             notes.push(Span::styled(
                 format!("complete only from {}", ago(ctx.now_ms, from)),
                 t.warn,
@@ -269,7 +282,13 @@ impl ActivityView {
             .as_deref()
             .map_or("a deleted user".into(), clean);
         Line::from(vec![
-            Span::styled(format!("   {time}  "), t.dim),
+            // New since my last look: stored after it, wherever its time.
+            if r.new {
+                Span::styled(format!(" {} ", t.icons.pending), t.warn)
+            } else {
+                Span::raw("   ")
+            },
+            Span::styled(format!("{time}  "), t.dim),
             Span::raw(fit(&r.repo, repo_w, t.icons.ellipsis)),
             Span::raw("  "),
             Span::styled(fit(word, 14, t.icons.ellipsis), style),
@@ -294,15 +313,13 @@ impl Component for ActivityView {
     fn reopen(&self) -> Option<Command> {
         Some(Command::Activity {
             filter: self.filter.clone(),
-            look: true,
+            look: self.pinned.is_none(),
+            pinned: self.pinned,
         })
     }
 
     fn on_events_changed(&self) -> Option<Command> {
-        Some(Command::Activity {
-            filter: self.filter.clone(),
-            look: false,
-        })
+        Some(self.refresh())
     }
 
     fn keymap(&self) -> &'static [Entry] {
@@ -319,12 +336,8 @@ impl Component for ActivityView {
             (PAGE, _) => self.top = (self.top + page).min(last),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
             (ENDS, _) => self.top = self.rows.len().saturating_sub(page),
-            (SYNC, _) => {
-                return Action::Send(Command::Activity {
-                    filter: self.filter.clone(),
-                    look: false,
-                });
-            }
+            // New events come back through `on_events_changed`.
+            (SYNC, _) => return Action::Send(Command::SyncEvents),
             _ => return Action::None,
         }
         Action::Consumed
@@ -333,6 +346,9 @@ impl Component for ActivityView {
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::Activity(feed) => {
+                if self.pinned.is_none() {
+                    self.pinned = Some(feed.last_looked);
+                }
                 self.feed = Some((**feed).clone());
                 self.error = None;
                 self.build();
@@ -380,17 +396,6 @@ impl Component for ActivityView {
             .map(|row| match row {
                 Row::Day(d) => {
                     Line::styled(format!(" {}", Self::day_label(*d, ctx, &self.tz)), t.title)
-                }
-                Row::Looked(at) => {
-                    let when = local(*at, &self.tz)
-                        .map_or_else(String::new, |z| z.strftime("%H:%M").to_string());
-                    let text = format!(
-                        " {} new since you last looked ({}, {when}) ",
-                        t.icons.rule.repeat(2),
-                        ago(ctx.now_ms, *at)
-                    );
-                    let fill = usize::from(body.width).saturating_sub(text.chars().count());
-                    Line::styled(format!("{text}{}", t.icons.rule.repeat(fill)), t.warn)
                 }
                 Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w),
             })

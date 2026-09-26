@@ -16,6 +16,8 @@ pub struct PrDetailsView {
     pub review_decision: Option<ReviewDecision>,
     pub ci_state: Option<CiState>,
     pub head_sha: Option<String>,
+    /// The branch the PR targets; `None` when not known.
+    pub base_ref: Option<String>,
     pub fetched_at_ms: i64,
     /// The viewer's latest submitted review. Outer `None`: not known (data
     /// from before ngt fetched it); inner `None`: never reviewed.
@@ -122,7 +124,7 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.author_is_bot, p.state, p.is_draft, p.labels_json, p.comments_count,
     p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
     p.head_sha, p.detail_fetched_at_ms, p.body, p.my_review_known, p.my_review_oid,
-    p.my_review_at_ms";
+    p.my_review_at_ms, p.base_ref";
 
 pub(super) fn section(
     conn: &Connection,
@@ -398,7 +400,7 @@ pub(super) fn get_pr_diff(
         .map_err(|e| Error::cache("begin read", e))?;
     let head = tx
         .query_row(
-            "SELECT d.pr_pk, d.head_oid, d.base_oid, d.files_total, d.fetched_at_ms
+            "SELECT d.pr_pk, d.head_oid, d.base_oid, d.files_total, d.fetched_at_ms, d.base_ref
              FROM pr_diffs d JOIN pull_requests p ON p.pk = d.pr_pk
              WHERE p.repo_db_id = ?1 AND p.number = ?2",
             params![
@@ -412,12 +414,13 @@ pub(super) fn get_pr_diff(
                     r.get::<_, String>(2)?,
                     r.get::<_, i64>(3)?,
                     r.get::<_, i64>(4)?,
+                    r.get::<_, Option<String>>(5)?,
                 ))
             },
         )
         .optional()
         .map_err(|e| Error::cache("read diff", e))?;
-    let Some((pk, head_oid, base_oid, total, fetched_at_ms)) = head else {
+    let Some((pk, head_oid, base_oid, total, fetched_at_ms, base_ref)) = head else {
         return Ok(None);
     };
     let mut stmt = tx
@@ -457,22 +460,27 @@ pub(super) fn get_pr_diff(
     Ok(Some(PrDiff {
         head_oid,
         base_oid,
+        base_ref,
         files,
         files_total: count(total, "file count")?,
         fetched_at_ms,
     }))
 }
 
-/// The repos of my world: every repo with a PR in a section (NEX-48).
-pub(super) fn world_repos(conn: &Connection) -> Result<Vec<u64>> {
+/// The repos of my world (NEX-48): every repo with a PR in a section, and
+/// every repo that was in my world since `since_ms` (NEX-60).
+pub(super) fn world_repos(conn: &Connection, since_ms: i64) -> Result<Vec<u64>> {
     let mut stmt = conn
         .prepare_cached(
-            "SELECT DISTINCT p.repo_db_id FROM section_members m
-             JOIN pull_requests p ON p.pk = m.pr_pk ORDER BY p.repo_db_id",
+            "SELECT p.repo_db_id FROM section_members m
+               JOIN pull_requests p ON p.pk = m.pr_pk
+             UNION
+             SELECT repo_db_id FROM world WHERE last_in_world_ms >= ?1
+             ORDER BY 1",
         )
         .map_err(|e| Error::cache("prepare world repos", e))?;
     let rows = stmt
-        .query_map([], |r| r.get::<_, i64>(0))
+        .query_map([since_ms], |r| r.get::<_, i64>(0))
         .map_err(|e| Error::cache("read world repos", e))?;
     rows.map(|r| {
         let id = r.map_err(|e| Error::cache("read world repo", e))?;
@@ -496,60 +504,92 @@ pub(super) fn repo_id(conn: &Connection, full_name: &str) -> Result<Option<u64>>
     id.map(|id| positive(id, "repo ID")).transpose()
 }
 
+/// Which part of the store a feed reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// From this host time on.
+    pub since_ms: Option<i64>,
+    /// Only rows stored after this insertion cursor ("since I last
+    /// looked").
+    pub after: Option<i64>,
+    /// Rows stored after this cursor are marked new.
+    pub mark_after: Option<i64>,
+}
+
 /// A feed of stored events (NEX-49): newest first, with the sync state
-/// that says how far it can be trusted. `since_ms` is resolved already.
+/// that says how far it can be trusted. The state covers only `world`
+/// (the repos synced now) and the filtered repo (NEX-60).
 pub(super) fn event_feed(
     conn: &Connection,
     f: &crate::events::Filter,
-    since_ms: i64,
+    w: Window,
+    world: &[u64],
     limit: usize,
 ) -> Result<crate::events::Feed> {
     use crate::events::{EventRecord, Feed, FeedRow, HIDDEN_KINDS};
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let kinds = serde_json::to_string(&f.kinds).map_err(|e| Error::Internal(e.to_string()))?;
-    let hidden = serde_json::to_string(HIDDEN_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
-    // ?5 lists the kinds asked for; empty: all but the hidden ones (?6).
-    let filter = "e.occurred_at_ms >= ?1
+    let json = |v: &dyn erased::Json| v.json().map_err(|e| Error::Internal(e.to_string()));
+    let kinds = json(&f.kinds)?;
+    let hidden = json(&HIDDEN_KINDS)?;
+    let world_ids: Vec<i64> = world
+        .iter()
+        .map(|id| to_i64(*id, "repo ID"))
+        .collect::<Result<_>>()?;
+    let world_json = json(&world_ids)?;
+    let filter = "(?1 IS NULL OR e.occurred_at_ms >= ?1)
+        AND (?7 IS NULL OR e.rowid > ?7)
         AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
         AND (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE)";
+    // ?5 lists the kinds asked for; empty: all but the hidden ones (?6).
     let wanted = "(CASE WHEN json_array_length(?5) = 0
           THEN e.kind NOT IN (SELECT value FROM json_each(?6))
           ELSE e.kind IN (SELECT value FROM json_each(?5)) END)";
+    let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
+    // The same parameters for the rows and every count.
+    macro_rules! args {
+        () => {
+            params![w.since_ms, f.repo, f.actor, limit_i, kinds, hidden, w.after]
+        };
+    }
     let sql = format!(
         "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
-                e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name
+                e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
+                e.rowid
          FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
          WHERE {filter} AND {wanted} AND ?4 >= 0
          ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC
          LIMIT ?4"
     );
-    let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
-    let args = params![since_ms, f.repo, f.actor, limit_i, kinds, hidden];
     let mut stmt = tx
         .prepare(&sql)
         .map_err(|e| Error::cache("prepare feed", e))?;
     let rows = stmt
-        .query_map(args, |r| {
+        .query_map(args!(), |r| {
             Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, Option<String>>(4)?,
-                r.get::<_, Option<String>>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, Option<i64>>(7)?,
-                r.get::<_, String>(8)?,
-                r.get::<_, i64>(9)?,
-                r.get::<_, String>(10)?,
+                (
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                ),
+                (
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<i64>>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, String>(10)?,
+                    r.get::<_, i64>(11)?,
+                ),
             ))
         })
         .map_err(|e| Error::cache("read feed", e))?;
     let mut out = Vec::new();
     for row in rows {
-        let (key, repo, kind, git_ref, before, after, login, actor, at, at_ms, name) =
+        let ((key, repo, kind, git_ref, before, after), (login, actor, at, at_ms, name, seq)) =
             row.map_err(|e| Error::cache("read feed row", e))?;
         out.push(FeedRow {
             event: EventRecord {
@@ -565,6 +605,8 @@ pub(super) fn event_feed(
                 occurred_at_ms: at_ms,
             },
             repo: name,
+            seq,
+            new: w.mark_after.is_some_and(|m| seq > m),
         });
     }
     drop(stmt);
@@ -573,9 +615,10 @@ pub(super) fn event_feed(
             .query_row(
                 &format!(
                     "SELECT count(*) FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
-                     WHERE {filter} AND {cond} AND ?4 >= 0"
+                     WHERE {filter} AND {cond} AND ?4 >= 0 AND ?5 IS NOT NULL
+                       AND ?6 IS NOT NULL"
                 ),
-                params![since_ms, f.repo, f.actor, limit_i, kinds, hidden],
+                args!(),
                 |r| r.get(0),
             )
             .map_err(|e| Error::cache("count feed", e))?;
@@ -583,10 +626,20 @@ pub(super) fn event_feed(
     };
     let total = count(wanted)?;
     let hidden_n = if f.kinds.is_empty() {
-        count("e.kind IN (SELECT value FROM json_each(?6)) AND ?5 IS NOT NULL")?
+        count("e.kind IN (SELECT value FROM json_each(?6))")?
     } else {
         0
     };
+    let new_count = match w.mark_after {
+        Some(m) => count(&format!("{wanted} AND e.rowid > {m}"))?,
+        None => 0,
+    };
+    let cursor: i64 = tx
+        .query_row("SELECT coalesce(max(rowid), 0) FROM events", [], |r| {
+            r.get(0)
+        })
+        .map_err(|e| Error::cache("read event cursor", e))?;
+    // The state of the repos synced now, narrowed to the filtered repo.
     let (repos, failing, never, synced, complete_never, complete): (
         i64,
         i64,
@@ -597,13 +650,15 @@ pub(super) fn event_feed(
     ) = tx
         .query_row(
             "SELECT count(*),
-                    count(*) FILTER (WHERE last_error IS NOT NULL),
-                    count(*) FILTER (WHERE last_success_ms IS NULL),
-                    min(last_success_ms),
-                    count(*) FILTER (WHERE complete_since_ms IS NULL),
-                    max(complete_since_ms)
-             FROM event_sync",
-            [],
+                    count(*) FILTER (WHERE s.last_error IS NOT NULL),
+                    count(*) FILTER (WHERE s.last_success_ms IS NULL),
+                    min(s.last_success_ms),
+                    count(*) FILTER (WHERE s.complete_since_ms IS NULL),
+                    max(s.complete_since_ms)
+             FROM event_sync s JOIN repos r ON r.repo_db_id = s.repo_db_id
+             WHERE s.repo_db_id IN (SELECT value FROM json_each(?1))
+               AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)",
+            params![world_json, f.repo],
             |r| {
                 Ok((
                     r.get(0)?,
@@ -625,15 +680,31 @@ pub(super) fn event_feed(
         failing: failing.max(0) as u64,
         synced_at_ms: if never == 0 { synced } else { None },
         complete_since_ms: if complete_never == 0 { complete } else { None },
-        since_ms,
-        last_looked_ms: None,
+        since_ms: w.since_ms,
+        last_looked: None,
+        new_count,
+        cursor,
     })
+}
+
+/// JSON text for SQL `json_each`, from any serializable list.
+mod erased {
+    pub trait Json {
+        fn json(&self) -> serde_json::Result<String>;
+    }
+
+    impl<T: serde::Serialize> Json for T {
+        fn json(&self) -> serde_json::Result<String> {
+            serde_json::to_string(self)
+        }
+    }
 }
 
 /// Where one repo's stored events stand.
 pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::events::EventState> {
     conn.query_row(
-        "SELECT etag, newest_key, complete_since_ms, last_success_ms
+        "SELECT etag, newest_key, complete_since_ms, last_success_ms,
+                (SELECT max(occurred_at_ms) FROM events WHERE repo_db_id = ?1)
          FROM event_sync WHERE repo_db_id = ?1",
         [to_i64(repo_db_id, "repo ID")?],
         |r| {
@@ -642,6 +713,7 @@ pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::e
                 newest_key: r.get(1)?,
                 complete_since_ms: r.get(2)?,
                 last_success_ms: r.get(3)?,
+                newest_at_ms: r.get(4)?,
             })
         },
     )
@@ -819,6 +891,7 @@ struct Raw {
     my_review_known: bool,
     my_review_oid: Option<String>,
     my_review_at_ms: Option<i64>,
+    base_ref: Option<String>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -845,6 +918,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         my_review_known: row.get(18).map_err(e)?,
         my_review_oid: row.get(19).map_err(e)?,
         my_review_at_ms: row.get(20).map_err(e)?,
+        base_ref: row.get(21).map_err(e)?,
     })
 }
 
@@ -878,6 +952,7 @@ impl Raw {
                     .map(|v| CiState::parse(&v).ok_or_else(|| corrupt("CI state", &v)))
                     .transpose()?,
                 head_sha: self.head_sha,
+                base_ref: self.base_ref,
                 fetched_at_ms,
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(

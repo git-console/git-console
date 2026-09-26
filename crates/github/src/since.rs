@@ -24,6 +24,7 @@ pub const START: &str = "query ($id: ID!, $reviewed: GitObjectID!) {
       headRefOid
       repository { id reviewed: object(oid: $reviewed) { ... on Commit { tree { oid } } } }
       commits(last: 100) { nodes { commit { oid messageHeadline tree { oid } } } }
+      files(first: 100) { totalCount nodes { path changeType } }
       timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
         nodes { ... on HeadRefForcePushedEvent { createdAt } }
       }
@@ -51,6 +52,7 @@ struct StartNode {
     head_ref_oid: Option<String>,
     repository: Option<Repo>,
     commits: Option<Nodes<CommitNode>>,
+    files: Option<PrFiles>,
     timeline_items: Option<Nodes<Pushed>>,
 }
 
@@ -73,6 +75,20 @@ struct Oid {
 #[derive(Debug, Deserialize)]
 struct Nodes<T> {
     nodes: Vec<Option<T>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrFiles {
+    total_count: usize,
+    nodes: Vec<Option<PrFile>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrFile {
+    path: String,
+    change_type: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,10 +199,11 @@ pub async fn since_review(
         }
     }
     let reviewed_tree = repo.reviewed.and_then(|c| c.tree).map(|t| t.oid);
-    let (files, files_complete) = match &reviewed_tree {
+    let (mut files, files_complete) = match &reviewed_tree {
         Some(a) => walk(client, &repo.id, a, &head_tree).await?,
         None => (Vec::new(), false),
     };
+    mark_in_pr(&mut files, node.files.ok_or_else(|| bad("file list"))?);
     Ok(SinceReview {
         reviewed: reviewed.clone(),
         head_oid,
@@ -196,6 +213,33 @@ pub async fn since_review(
         files,
         files_complete,
     })
+}
+
+/// Mark each change that is in the PR's own diff. The host lists at most
+/// 100 files; past that, nothing is known. A removal outside the list can
+/// be the old side of a rename, whose old path the host does not give.
+fn mark_in_pr(files: &mut [FileChange], pr: PrFiles) {
+    let listed: Vec<PrFile> = pr.nodes.into_iter().flatten().collect();
+    if pr.total_count > listed.len() {
+        return;
+    }
+    let renames = listed.iter().any(|f| f.change_type == "RENAMED");
+    for f in files {
+        let inside = |p: &str| {
+            if f.dir {
+                p.strip_prefix(f.path.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            } else {
+                p == f.path
+            }
+        };
+        let hit = listed.iter().any(|p| inside(&p.path));
+        f.in_pr = if hit || f.kind != FileChangeKind::Removed || !renames {
+            Some(hit)
+        } else {
+            None
+        };
+    }
 }
 
 /// Pairs of trees still to compare: the directory and both tree IDs.
@@ -302,6 +346,7 @@ fn diff(
         path: path(name),
         kind,
         dir: e.kind == "tree",
+        in_pr: None,
     };
     for (name, pair) in both {
         match pair {
@@ -374,6 +419,62 @@ mod tests {
             ]
         );
         assert_eq!(frontier, [("src/deep".into(), "5".into(), "5b".into())]);
+    }
+
+    /// NEX-60 (P8): a path outside the PR's own diff is marked; an
+    /// answer that cannot tell leaves the mark unknown.
+    #[test]
+    fn changes_outside_the_pr_diff_are_marked() {
+        let change = |path: &str, kind, dir| FileChange {
+            path: path.into(),
+            kind,
+            dir,
+            in_pr: None,
+        };
+        let pr = |total: usize, files: &[(&str, &str)]| PrFiles {
+            total_count: total,
+            nodes: files
+                .iter()
+                .map(|(p, t)| {
+                    Some(PrFile {
+                        path: (*p).into(),
+                        change_type: (*t).into(),
+                    })
+                })
+                .collect(),
+        };
+        use FileChangeKind::*;
+        let mut files = vec![
+            change("src/a.rs", Modified, false),
+            change("main.rs", Modified, false),
+            change("docs", Added, true),
+            change("doc", Added, true),
+            change("old.rs", Removed, false),
+        ];
+        let listed = [("src/a.rs", "MODIFIED"), ("docs/x.md", "ADDED")];
+        mark_in_pr(&mut files, pr(2, &listed));
+        let marks: Vec<_> = files.iter().map(|f| f.in_pr).collect();
+        assert_eq!(
+            marks,
+            [
+                Some(true),
+                Some(false),
+                Some(true),
+                Some(false),
+                Some(false)
+            ]
+        );
+
+        // A rename hides its old path: a removal is not known.
+        let renamed = [("src/a.rs", "MODIFIED"), ("new.rs", "RENAMED")];
+        mark_in_pr(&mut files, pr(2, &renamed));
+        assert_eq!(files[4].in_pr, None);
+        assert_eq!(files[1].in_pr, Some(false));
+
+        // More files than listed: nothing is known.
+        let mut files = vec![change("main.rs", Modified, false)];
+        mark_in_pr(&mut files, pr(101, &listed));
+        assert_eq!(files[0].in_pr, None);
     }
 
     #[test]

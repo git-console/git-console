@@ -265,7 +265,11 @@ pub enum Command {
     Activity {
         filter: crate::events::Filter,
         look: bool,
+        /// The look the view opened with; `None`: load my last look.
+        pinned: Option<Option<crate::events::Look>>,
     },
+    /// Read my world's events now (`r` in the activity view).
+    SyncEvents,
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
@@ -896,8 +900,17 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// The activity feed, and "now" as the last look when `look`.
-    async fn activity_feed(&self, filter: crate::events::Filter, look: bool) -> bool {
-        use crate::events::{DEFAULT_SINCE, Since, looked};
+    /// Read the feed. `pinned`: the look a view opened with, so a refresh
+    /// keeps the same window and marks (NEX-60); `None` loads my last look.
+    /// `look`: save this read as my new last look, after it succeeded.
+    async fn activity_feed(
+        &self,
+        filter: crate::events::Filter,
+        look: bool,
+        pinned: Option<Option<crate::events::Look>>,
+    ) -> bool {
+        use crate::cache::Window;
+        use crate::events::{DEFAULT_SINCE, Look, STAY, Since, looked};
         let Some((cache, _)) = self.shown.clone() else {
             return self
                 .send(Update::ActivityFailed("no account yet".into()))
@@ -905,30 +918,52 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let now = (self.clock)();
         let file = self.looked_file();
-        let last = match file.clone() {
-            Some(f) => tokio::task::spawn_blocking(move || looked::load(&f))
+        let last = match (pinned, file.clone()) {
+            (Some(p), _) => p,
+            (None, Some(f)) => tokio::task::spawn_blocking(move || looked::load(&f))
                 .await
                 .unwrap_or_default(),
-            None => None,
+            (None, None) => None,
         };
-        let since_ms = match filter.since {
-            Since::Ago(d) => now - ms(d),
-            Since::LastLooked => last.unwrap_or(now - ms(DEFAULT_SINCE)),
+        let window = match (filter.since, last) {
+            (Since::Ago(d), _) => Window {
+                since_ms: Some(now - ms(d)),
+                after: None,
+                mark_after: last.map(|l| l.cursor),
+            },
+            (Since::LastLooked, Some(l)) => Window {
+                since_ms: None,
+                after: Some(l.cursor),
+                mark_after: Some(l.cursor),
+            },
+            (Since::LastLooked, None) => Window {
+                since_ms: Some(now - ms(DEFAULT_SINCE)),
+                after: None,
+                mark_after: None,
+            },
         };
-        let u = match cache.event_feed(filter, since_ms).await {
+        let world = match cache.world_repos(now - ms(STAY)).await {
+            Ok(w) => w,
+            Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
+        };
+        let feed = match cache.event_feed(filter, window, world).await {
             Ok(mut feed) => {
-                feed.last_looked_ms = last;
-                Update::Activity(Box::new(feed))
+                feed.last_looked = last;
+                feed
             }
-            Err(e) => Update::ActivityFailed(e.to_string()),
+            Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
         };
         if look && let Some(f) = file {
-            let saved = tokio::task::spawn_blocking(move || looked::save(&f, now)).await;
+            let seen = Look {
+                at_ms: now,
+                cursor: feed.cursor,
+            };
+            let saved = tokio::task::spawn_blocking(move || looked::save(&f, seen)).await;
             if let Ok(Err(e)) = saved {
                 tracing::warn!("cannot save when I last looked: {e}");
             }
         }
-        self.send(u).await
+        self.send(Update::Activity(Box::new(feed))).await
     }
 
     /// When my world's events are due, if the session can read them now.
@@ -1016,10 +1051,18 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
             Err(e) => return (self.send(failed(e.to_string())).await, None),
         };
-        let head = pr.summary.details.as_ref().and_then(|d| d.head_sha.clone());
+        let details = pr.summary.details.as_ref();
+        let head = details.and_then(|d| d.head_sha.clone());
+        let base = details.and_then(|d| d.base_ref.clone());
         match cache.get_pr_diff(id.clone()).await {
             Ok(Some(diff)) => {
-                let current = head.as_deref() == Some(diff.head_oid.as_str());
+                // Head and base (NEX-60): a retargeted PR's files change
+                // although its head does not. An unknown base checks the
+                // head only.
+                let current = head.as_deref() == Some(diff.head_oid.as_str())
+                    && base
+                        .as_ref()
+                        .is_none_or(|b| diff.base_ref.as_ref() == Some(b));
                 let u = Update::Diff {
                     id: id.clone(),
                     diff: Box::new(diff),
@@ -1308,8 +1351,16 @@ pub async fn run<P, C, F>(
                     s.remember(line).await;
                     true
                 }
-                Some(Command::Activity { filter, look }) => {
-                    s.activity(None).await && s.activity_feed(filter, look).await
+                Some(Command::Activity {
+                    filter,
+                    look,
+                    pinned,
+                }) => s.activity(None).await && s.activity_feed(filter, look, pinned).await,
+                Some(Command::SyncEvents) => {
+                    if s.provider.is_some() {
+                        s.events_next_ms = Some(clock());
+                    }
+                    s.activity(None).await
                 }
                 Some(Command::OpenDiff(id)) => {
                     let (alive, fetch) = s.open_diff(id).await;

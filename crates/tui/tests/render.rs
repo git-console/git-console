@@ -59,6 +59,7 @@ fn pr(
         updated_at_ms: NOW - updated_ago,
         fetched_at_ms: NOW - 2 * MIN,
         details: details.map(|(ci, review)| PrDetailsView {
+            base_ref: None,
             my_review: None,
             review_decision: review,
             ci_state: ci,
@@ -1356,10 +1357,44 @@ mod writes {
             .collect()
     }
 
+    /// The PR as the user sees it: its head is the one the host reports.
+    fn seen(head: &str) -> PrView {
+        let mut v = with_detail(MIN);
+        v.summary.details.as_mut().unwrap().head_sha = Some(head.into());
+        v
+    }
+
     fn loaded() -> Harness {
-        let mut h = opened_with(with_detail(MIN));
+        let mut h = opened_with(seen("0123456789abcdef"));
         let _ = commands_of(&mut h);
         h
+    }
+
+    /// NEX-60 (P6): the prepare carries the head the user saw. If the PR
+    /// moved since, the confirmation says so before anything is sent.
+    #[test]
+    fn the_confirmation_says_when_the_pr_moved_since_you_looked() {
+        let mut h = opened_with(seen("aaaaaaaaaaaaaaaa"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('v'));
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Prepare { target, .. } => Some(target),
+                _ => None,
+            })
+            .expect("a prepare");
+        assert_eq!(target.seen_head.as_deref(), Some("aaaaaaaaaaaaaaaa"));
+        h.app.update(&Update::Prepared {
+            target,
+            kind: WriteKind::Approve,
+            context: context(vec![]),
+        });
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("The PR has new commits since you looked"),
+            "{screen}"
+        );
     }
 
     /// Nothing is sent without `y`: Enter, `n` and Esc cancel. `y` sends
@@ -1450,7 +1485,8 @@ mod writes {
         insta::assert_snapshot!("confirm_rerequest_ascii_80x24", {
             let mut a = Harness::new(IconSet::Ascii).with(normal());
             a.press(KeyCode::Enter);
-            a.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+            a.app
+                .update(&Update::Pr(Box::new(seen("0123456789abcdef"))));
             let _ = commands_of(&mut a);
             a.press(KeyCode::Char('R'));
             prepared(&mut a, context(vec![r("lena"), r("jdoe")]));
@@ -1536,11 +1572,13 @@ mod since_review {
                     path: "src/session.rs".into(),
                     kind: FileChangeKind::Modified,
                     dir: false,
+                    in_pr: Some(true),
                 },
                 FileChange {
                     path: "src/lock".into(),
                     kind: FileChangeKind::Added,
                     dir: true,
+                    in_pr: Some(false),
                 },
             ],
             files_complete: true,
@@ -1596,6 +1634,7 @@ mod since_review {
         let mut view = normal();
         for (i, pr) in view.prs.iter_mut().enumerate().take(2) {
             let d = pr.details.get_or_insert(PrDetailsView {
+                base_ref: None,
                 my_review: None,
                 review_decision: None,
                 ci_state: None,
@@ -1651,6 +1690,7 @@ mod diff_view {
         PrDiff {
             head_oid: "3f7d57f23ba50c5c93879881cfeb27835e4934b6".into(),
             base_oid: "05e3f23fd5449f4c511d68442c76aeb9f1845322".into(),
+            base_ref: None,
             files: vec![
                 file(
                     "src/session.rs",
@@ -1779,6 +1819,10 @@ mod activity_view {
                 occurred_at_ms: NOW - ago,
             },
             repo: repo.into(),
+            seq: id as i64,
+            // Stored after my last look: the newest ones, and event 3,
+            // which GitHub timed earlier but ngt stored late.
+            new: id >= 7 || id == 3,
         }
     }
 
@@ -1849,8 +1893,13 @@ mod activity_view {
             failing: 1,
             synced_at_ms: Some(NOW - 2 * MIN),
             complete_since_ms: Some(NOW - 90 * 24 * HOUR),
-            since_ms: NOW - 7 * 24 * HOUR,
-            last_looked_ms: Some(NOW - 3 * HOUR),
+            since_ms: Some(NOW - 7 * 24 * HOUR),
+            last_looked: Some(ngt_core::events::Look {
+                at_ms: NOW - 3 * HOUR,
+                cursor: 6,
+            }),
+            new_count: 4,
+            cursor: 9,
         }
     }
 
@@ -1890,7 +1939,7 @@ mod activity_view {
     /// Local days: "Today" in UTC+2, then "Yesterday", then a date; the
     /// rule sits between the events after and before the last look.
     #[test]
-    fn days_are_local_and_the_rule_sits_at_the_last_look() {
+    fn days_are_local_and_new_rows_are_marked_by_insertion() {
         let screen = opened(IconSet::Unicode).screen(200, 50);
         let lines: Vec<&str> = screen.lines().collect();
         let at = |needle: &str| {
@@ -1902,8 +1951,19 @@ mod activity_view {
         // NOW is 12:11 in UTC+2; 20 minutes ago is 11:51.
         assert!(lines[at("trunk")].contains("11:51"), "{screen}");
         assert!(at("Today") < at("fix-race"));
-        assert!(at("fix-race") < at("new since you last looked"));
-        assert!(at("new since you last looked") < at("Yesterday"));
+        // New rows carry a mark, wherever their time: event 3 was timed
+        // before my look but stored after it (NEX-60).
+        // Screen lines come quoted from the test backend.
+        let marked = |needle: &str| lines[at(needle)].starts_with("\" ● ");
+        assert!(
+            marked("trunk") && marked("fix-race") && marked("night"),
+            "{screen}"
+        );
+        assert!(!marked("tag v1.4.0"), "{screen}");
+        assert!(
+            lines[1].contains("4 new since you looked 3h ago"),
+            "{screen}"
+        );
         assert!(lines[at("night")].contains("01:30"), "{screen}");
         assert!(at("night") < at("Yesterday"), "a local day, not a UTC day");
         assert!(at("Yesterday") < at("tag v1.4.0"));
@@ -1923,7 +1983,9 @@ mod activity_view {
         let filter = asked
             .iter()
             .find_map(|c| match c {
-                Command::Activity { filter, look: true } => Some(filter.clone()),
+                Command::Activity {
+                    filter, look: true, ..
+                } => Some(filter.clone()),
                 _ => None,
             })
             .expect("asked for the feed");
@@ -1947,5 +2009,24 @@ mod activity_view {
         type_text(&mut h, "activity --since 2w");
         h.press(KeyCode::Enter);
         assert!(h.screen(80, 24).contains("not a time"));
+    }
+
+    /// `r` asks for an event sync (P9); a refresh after new events keeps
+    /// the look the view opened with (P1).
+    #[test]
+    fn r_syncs_and_refreshes_keep_the_opening_look() {
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('r'));
+        assert!(commands_of(&mut h).contains(&Command::SyncEvents));
+        h.app.update(&Update::EventsChanged);
+        let pinned = commands_of(&mut h).into_iter().find_map(|c| match c {
+            Command::Activity {
+                look: false,
+                pinned,
+                ..
+            } => Some(pinned),
+            _ => None,
+        });
+        assert_eq!(pinned, Some(Some(feed().last_looked)));
     }
 }

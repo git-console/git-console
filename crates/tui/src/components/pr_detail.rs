@@ -270,7 +270,12 @@ impl PrDetailView {
                             FileChangeKind::Removed => "D",
                         };
                         let slash = if f.dir { "/" } else { "" };
-                        out.push(Line::raw(format!("     {kind} {}{slash}", clean(&f.path))));
+                        let mut line = Line::raw(format!("     {kind} {}{slash}", clean(&f.path)));
+                        // The base branch brought it in, or the PR reverted it.
+                        if f.in_pr == Some(false) {
+                            line.push_span(Span::styled("  not in the PR's diff", t.dim));
+                        }
+                        out.push(line);
                     }
                     if s.files.len() > FILE_LINES {
                         out.push(Line::styled(
@@ -317,6 +322,7 @@ impl PrDetailView {
             pr_ref: self.pr.pr_ref.clone(),
             node_id: self.node_id.clone()?,
             thread,
+            seen_head: self.pr.details.as_ref().and_then(|d| d.head_sha.clone()),
         })
     }
 

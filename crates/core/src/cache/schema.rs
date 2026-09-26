@@ -246,6 +246,20 @@ CREATE TABLE event_sync (
   CHECK (last_success_ms IS NULL OR last_success_ms <= last_attempt_ms)
 ) STRICT;
 "#,
+    // Step 7 (NEX-60): when each repo was last in my world, so a repo
+    // stays for a while after its last PR leaves my sections.
+    r#"
+CREATE TABLE world (
+  repo_db_id       INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+  last_in_world_ms INTEGER NOT NULL
+) STRICT;
+
+-- The base branch a PR targets, with the other details, and the one a
+-- stored diff was made against: a retargeted PR's diff is stale.
+ALTER TABLE pull_requests ADD COLUMN base_ref TEXT
+  CHECK (base_ref IS NULL OR (base_ref <> '' AND detail_fetched_at_ms IS NOT NULL));
+ALTER TABLE pr_diffs ADD COLUMN base_ref TEXT CHECK (base_ref IS NULL OR base_ref <> '');
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -17,6 +17,14 @@ use std::time::Duration;
 /// Events are kept this long (founder, 2026-09-25).
 pub const RETENTION: Duration = Duration::from_secs(90 * 24 * 3600);
 
+/// A sync reads this far back past the newest stored event, for events
+/// that GitHub indexes after their time (NEX-60).
+pub const OVERLAP: Duration = Duration::from_secs(10 * 60);
+
+/// A repo stays in my world this long after its last PR leaves my
+/// sections (NEX-60): its merge is when its events matter most.
+pub const STAY: Duration = Duration::from_secs(14 * 24 * 3600);
+
 /// Pages read in one sync of one repo, at most (100 events each).
 pub const MAX_PAGES: usize = 10;
 
@@ -73,8 +81,9 @@ pub struct RepoEvents {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EventState {
     pub etag: Option<String>,
-    /// The newest stored event.
+    /// The newest stored event, and its time.
     pub newest_key: Option<String>,
+    pub newest_at_ms: Option<i64>,
     pub complete_since_ms: Option<i64>,
     pub last_success_ms: Option<i64>,
 }
@@ -93,6 +102,7 @@ where
     Fut: std::future::Future<Output = crate::Result<ActivityPage>>,
 {
     let oldest_kept = now_ms - RETENTION.as_millis() as i64;
+    let overlap_from = state.newest_at_ms.map(|t| t - OVERLAP.as_millis() as i64);
     // Only a store with events can say "unchanged".
     let etag = state.newest_key.as_ref().and(state.etag.clone());
     let mut events: Vec<EventRecord> = Vec::new();
@@ -123,12 +133,15 @@ where
         let mut reached_known = false;
         let mut reached_old = false;
         for e in batch {
-            if Some(&e.key) == state.newest_key.as_ref() {
-                reached_known = true;
-                break;
-            }
             if e.occurred_at_ms < oldest_kept {
                 reached_old = true;
+                break;
+            }
+            // Past the stored history, with a margin: GitHub may index an
+            // event later than its time (NEX-60). Known keys are ignored
+            // when stored.
+            if overlap_from.is_some_and(|from| e.occurred_at_ms < from) {
+                reached_known = true;
                 break;
             }
             events.push(e);
@@ -196,7 +209,8 @@ pub async fn sync_world<P: crate::provider::Provider>(
     extra: &[String],
     clock: crate::session::Clock,
 ) -> crate::Result<WorldSync> {
-    let mut repos = cache.world_repos().await?;
+    let now = clock();
+    let mut repos = cache.world_repos(now - STAY.as_millis() as i64).await?;
     for name in extra {
         let id = match cache.repo_id(name.clone()).await? {
             Some(id) => id,
@@ -220,6 +234,7 @@ pub async fn sync_world<P: crate::provider::Provider>(
             repos.push(id);
         }
     }
+    cache.mark_world(repos.clone(), now).await?;
     let mut out = WorldSync {
         repos: repos.len(),
         ..WorldSync::default()
@@ -233,8 +248,7 @@ pub async fn sync_world<P: crate::provider::Provider>(
         .await;
         match read {
             Ok(r) => {
-                out.new_events += r.events.len();
-                cache.record_repo_events(r, started, clock()).await?;
+                out.new_events += cache.record_repo_events(r, started, clock()).await?;
             }
             Err(e) => {
                 tracing::warn!(code = e.code().as_str(), "events of repo {repo}: {e}");
@@ -343,16 +357,34 @@ mod tests {
     }
 
     #[test]
-    fn a_later_sync_stops_at_the_known_event_and_sends_the_etag() {
-        let feed = Feed::new(vec![page(&[(12, 1), (11, 2), (9, 3), (8, 4)], Some("c1"))]);
+    fn a_later_sync_reads_past_the_known_event_by_the_overlap() {
+        let min = 60_000;
+        // Event 9 is the newest stored (20 min ago). Event 10 was indexed
+        // late: older than 9, not stored yet (NEX-60). Event 8 is past
+        // the 10-minute overlap.
+        let feed = Feed::new(vec![page(
+            &[
+                (12, min),
+                (11, 2 * min),
+                (9, 20 * min),
+                (10, 25 * min),
+                (8, 40 * min),
+            ],
+            Some("c1"),
+        )]);
         let state = EventState {
             etag: Some("old".into()),
             newest_key: Some("activity:9".into()),
+            newest_at_ms: Some(NOW - 20 * min),
             complete_since_ms: Some(NOW - 50),
             last_success_ms: None,
         };
         let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();
-        assert_eq!(got.events.len(), 2);
+        let keys: Vec<&str> = got.events.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["activity:12", "activity:11", "activity:9", "activity:10"]
+        );
         assert_eq!(
             got.complete_since_ms,
             Some(NOW - 50),
@@ -367,6 +399,7 @@ mod tests {
         let state = EventState {
             etag: Some("old".into()),
             newest_key: Some("activity:9".into()),
+            newest_at_ms: Some(NOW - 3),
             complete_since_ms: Some(NOW - 50),
             last_success_ms: None,
         };
@@ -475,6 +508,19 @@ pub const HIDDEN_KINDS: &[&str] = &["branch_creation", "branch_deletion"];
 pub struct FeedRow {
     pub event: EventRecord,
     pub repo: String,
+    /// The store's insertion order: grows with every stored event.
+    pub seq: i64,
+    /// Stored after my last look (NEX-60: by insertion, not by the host's
+    /// time, so a late event still counts as new).
+    pub new: bool,
+}
+
+/// One look at the feed: when, and the store's insertion cursor then.
+/// Events stored later are new.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub at_ms: i64,
+    pub cursor: i64,
 }
 
 /// A feed and how far it can be trusted.
@@ -493,10 +539,15 @@ pub struct Feed {
     pub synced_at_ms: Option<i64>,
     /// Every repo's history is complete from here on.
     pub complete_since_ms: Option<i64>,
-    /// The window's start.
-    pub since_ms: i64,
-    /// When I last looked, before this look.
-    pub last_looked_ms: Option<i64>,
+    /// The window's start by host time; `None` when the window is "since
+    /// I last looked" (by insertion).
+    pub since_ms: Option<i64>,
+    /// My look before this one.
+    pub last_looked: Option<Look>,
+    /// Rows stored after that look.
+    pub new_count: u64,
+    /// The store's insertion cursor at this read.
+    pub cursor: i64,
 }
 
 /// Rows a feed holds at most.
@@ -516,10 +567,16 @@ pub mod looked {
             .join(format!("{host}-{}", account.user_db_id))
     }
 
-    /// `None`: never looked, or the file is unreadable (logged).
-    pub fn load(path: &Path) -> Option<i64> {
+    /// `None`: never looked, or the file is unreadable (logged). A file
+    /// from before NEX-60 (a time only) counts as never looked.
+    pub fn load(path: &Path) -> Option<super::Look> {
         match std::fs::read_to_string(path) {
-            Ok(text) => text.trim().parse().ok(),
+            Ok(text) => {
+                let mut parts = text.split_whitespace();
+                let at_ms = parts.next()?.parse().ok()?;
+                let cursor = parts.next()?.parse().ok()?;
+                Some(super::Look { at_ms, cursor })
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => {
                 tracing::warn!("cannot read {}: {e}", path.display());
@@ -528,11 +585,11 @@ pub mod looked {
         }
     }
 
-    pub fn save(path: &Path, at_ms: i64) -> crate::Result<()> {
+    pub fn save(path: &Path, look: super::Look) -> crate::Result<()> {
         if let Some(dir) = path.parent() {
             crate::paths::ensure_private_dir(dir)?;
         }
-        crate::paths::write_private(path, &format!("{at_ms}\n"))
+        crate::paths::write_private(path, &format!("{} {}\n", look.at_ms, look.cursor))
     }
 }
 

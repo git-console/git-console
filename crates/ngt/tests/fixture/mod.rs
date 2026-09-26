@@ -65,6 +65,7 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
         host_updated_at: "2026-09-25T10:00:00Z".into(),
         // Every 10th PR has no details: the list shows "?" for it.
         details: (!i.is_multiple_of(10)).then(|| PrDetails {
+            base_ref: None,
             my_review: None,
             review_decision: review,
             ci_state: ci,

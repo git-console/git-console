@@ -235,24 +235,40 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     force pushes after the review, and the paths that differ (JSON). One row
     per PR, for one pair of commits. The pair decides the content, so it is
     fetched once per pair; a read shows it only if the pair equals the PR
-    row's review commit and head now.
+    row's review commit and head now. Each path carries `in_pr` (NEX-60):
+    whether the PR's own diff has it. `false` means the base branch brought
+    the change in, or the PR reverted it. It is unknown when the PR has
+    more than 100 files, for a removal when the PR has renames (the host
+    gives no old path), and on rows from before NEX-60.
 
 16. A PR's diff (schema step 5, NEX-29) is `pr_diffs` (head and base
     commits, the host's file count, fetch start) and `pr_diff_files` (in
     GitHub's order; `patch` NULL when GitHub sent none). One fetch replaces
     the set in one transaction; an older fetch changes nothing. It is
-    fetched again only when the PR's head differs from the stored one.
+    fetched again when the PR's head or base branch differs from the
+    stored one (`base_ref`, schema step 7: a retargeted PR has a new diff
+    on the same head).
 
 17. Events (schema step 6, NEX-48) come from each world repo's activity
     feed: `events` (key `activity:<host id>`; kind, ref and times verbatim;
     stored once, never changed) and `event_sync` (the first page's ETag,
     the newest stored event, and `complete_since_ms`: from then on the
     store holds every event). One repo's sync is one transaction, which
-    also removes events older than 90 days (founder). A sync stops at the
-    first event it already holds; if it stops at 10 pages first, the store
-    is complete only from the oldest event it read. A failure keeps
-    everything. "My world" is the repos of the PRs in my sections plus
-    `[changes] repos`. The prune keeps repos that still have events.
+    also removes events older than 90 days (founder). A sync reads 10
+    minutes past the newest event it holds, because the host can list an
+    event late (NEX-60); stored events are skipped. If it stops at 10 pages
+    first, the store is complete only from the oldest event it read. A
+    failure keeps everything. "My world" is the repos of the PRs in my
+    sections, the repos in `world` (schema step 7: in the world within the
+    last 14 days, so a PR that leaves a section does not drop its repo at
+    once), and `[changes] repos`. The prune keeps repos that still have
+    events or a `world` row.
+
+18. "New since I last looked" (`:activity`) is by insertion order, not by
+    event time: an event the host lists late is still new. The look is
+    the time and the highest event `rowid` seen, saved in the state
+    directory only after a successful read. A refresh keeps the look the
+    view opened with.
 
 ## Tests the implementation must have
 

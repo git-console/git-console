@@ -32,6 +32,7 @@ pub const QUERY: &str = r#"query ($q: String!, $after: String) {
         headRefOid
         commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
         viewerLatestReview { submittedAt commit { oid } }
+        baseRefName
       }
     }
   }
@@ -76,6 +77,7 @@ pub struct Node {
     comments: Option<Count>,
     review_decision: Option<String>,
     head_ref_oid: Option<String>,
+    base_ref_name: Option<String>,
     commits: Option<Nodes<CommitNode>>,
     /// Missing: not asked for (unknown). `null`: never reviewed.
     #[serde(default, deserialize_with = "present")]
@@ -248,6 +250,7 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
         host_updated_at: updated_raw,
         details: details(n.review_decision.as_deref(), n.commits, n.head_ref_oid).map(|mut d| {
             d.my_review = my_review;
+            d.base_ref = n.base_ref_name.filter(|b| !b.is_empty());
             d
         }),
     })
@@ -295,6 +298,7 @@ fn details(
         review_decision,
         ci_state,
         head_sha,
+        base_ref: None,
         my_review: None,
     })
 }

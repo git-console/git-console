@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Fixed
+- `:activity`: an event that GitHub lists late is no longer lost or shown
+  as old. "New" means stored since you last looked; `r` syncs now; a
+  refresh keeps the view's "new" marks; a failed read does not move your
+  last look. A repo stays in the feed 14 days after its PRs leave your
+  sections.
+- A retargeted PR fetches its diff again.
+- Approve and request changes say when the PR has new commits since you
+  looked, and, when they submit a pending review, which commit it reviews.
+- "Since your review" marks files that are not in the PR's own diff (from
+  the base branch, or reverted).
 - Closing the terminal window while ngt runs no longer logs a crash: ngt
   exits quietly.
 - Two sections with the same title are a config error.
@@ -26,7 +36,8 @@ tool copies the matching section into the GitHub release notes.
 
 ### Added
 - `:activity` (or `a`): what happened in your repos, newest first, grouped
-  by local day, with a rule where you last looked. Pushes, force pushes
+  by local day. Events stored since you last looked are marked, and the
+  header counts them. Pushes, force pushes
   and merges; branch events with `--type branch`. Filters `--repo`,
   `--actor`, `--type`, `--since 12h|7d|last`. The header says how far to
   trust it: sync age, failed repos, incomplete history, hidden events.

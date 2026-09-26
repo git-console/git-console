@@ -23,6 +23,8 @@ struct Pull {
 #[derive(Debug, Deserialize)]
 struct Sha {
     sha: String,
+    #[serde(rename = "ref")]
+    git_ref: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,6 +93,7 @@ pub async fn pr_diff(
     Ok(PrDiff {
         head_oid: before.head.sha,
         base_oid: before.base.sha,
+        base_ref: before.base.git_ref,
         files,
         files_total: before.changed_files,
         fetched_at_ms: started_ms,

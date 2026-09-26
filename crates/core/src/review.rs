@@ -48,6 +48,12 @@ pub struct FileChange {
     pub path: String,
     pub kind: FileChangeKind,
     pub dir: bool,
+    /// Whether the path is in the PR's own diff (NEX-60). `Some(false)`:
+    /// the change came from the base branch, or the PR reverted it.
+    /// `None` when the host's answer cannot tell; rows stored before
+    /// NEX-60 read as `None`.
+    #[serde(default)]
+    pub in_pr: Option<bool>,
 }
 
 /// What changed between the viewer's last review and the head (NEX-38).
@@ -157,6 +163,9 @@ pub struct WriteTarget {
     pub node_id: String,
     /// The thread's node ID, for thread writes.
     pub thread: Option<String>,
+    /// The head commit the user saw when choosing the write (NEX-60): the
+    /// confirmation says if the PR moved since.
+    pub seen_head: Option<String>,
 }
 
 /// The viewer's review that is pending on the host (started on the web,
@@ -166,6 +175,8 @@ pub struct PendingReview {
     pub id: String,
     /// Comments in it, as the host reported.
     pub comments: u64,
+    /// The commit it was started on: submitting it reviews that commit.
+    pub commit_oid: Option<String>,
 }
 
 /// A user who reviewed the PR.
@@ -239,9 +250,27 @@ pub fn check_body(text: &str) -> Result<String, String> {
 /// The lines of the confirmation: the exact action, the target, the head
 /// commit, and what the host will do beyond the obvious.
 pub fn describe(w: &Write) -> Vec<String> {
+    let short = |oid: &str| oid.chars().take(12).collect::<String>();
     let mut lines = vec![format!("{} {}", capitalize(w.kind.verb()), w.target.pr_ref)];
-    let head: String = w.context.head_oid.chars().take(12).collect();
-    lines.push(format!("head commit {head}"));
+    let submits_pending = w.context.pending.is_some()
+        && matches!(w.kind, WriteKind::Approve | WriteKind::RequestChanges);
+    match (&w.context.pending, submits_pending) {
+        // GitHub keeps the commit a pending review was started on.
+        (Some(p), true) => lines.push(match &p.commit_oid {
+            Some(c) => format!("on commit {} (your pending review's)", short(c)),
+            None => "on the commit of your pending review".into(),
+        }),
+        _ => lines.push(format!("head commit {}", short(&w.context.head_oid))),
+    }
+    if let Some(seen) = &w.target.seen_head
+        && *seen != w.context.head_oid
+    {
+        lines.push(format!(
+            "The PR has new commits since you looked ({} → {}).",
+            short(seen),
+            short(&w.context.head_oid)
+        ));
+    }
     if let Some(r) = &w.reviewer {
         lines.push(format!("reviewer {}", r.login));
     }
@@ -349,6 +378,7 @@ mod tests {
                 },
                 node_id: "PR_1".into(),
                 thread: None,
+                seen_head: None,
             },
             kind,
             context: ctx,
@@ -479,15 +509,28 @@ mod tests {
             pending: Some(PendingReview {
                 id: "PRR_1".into(),
                 comments: 2,
+                commit_oid: Some("fedcba9876543210".into()),
             }),
             ..ctx()
         };
         let lines = describe(&write(WriteKind::Approve, pending.clone()));
         assert_eq!(lines[0], "Approve o/r#7");
-        assert_eq!(lines[1], "head commit 0123456789ab");
+        assert_eq!(lines[1], "on commit fedcba987654 (your pending review's)");
         assert!(lines[2].contains("pending review from GitHub (2 comments)"));
         let reply = describe(&write(WriteKind::Reply, pending));
         assert!(reply.last().unwrap().contains("stays hidden"));
-        assert_eq!(describe(&write(WriteKind::Comment, ctx())).len(), 2);
+        let plain = describe(&write(WriteKind::Comment, ctx()));
+        assert_eq!(plain[1], "head commit 0123456789ab");
+        assert_eq!(plain.len(), 2);
+        // NEX-60 (P6): the PR moved since the user looked.
+        let mut moved = write(WriteKind::Approve, ctx());
+        moved.target.seen_head = Some("aaaaaaaaaaaaaaaa".into());
+        let lines = describe(&moved);
+        assert_eq!(
+            lines[2],
+            "The PR has new commits since you looked (aaaaaaaaaaaa → 0123456789ab)."
+        );
+        moved.target.seen_head = Some("0123456789abcdef".into());
+        assert_eq!(describe(&moved).len(), 2, "not moved: no warning");
     }
 }
