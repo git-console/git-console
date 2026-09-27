@@ -1215,6 +1215,7 @@ async fn ci_state_refreshes_when_updated_at_does_not_change() {
                 head_sha: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
                 ci_known: true,
                 head_at_ms: None,
+                review_known: true,
             });
             p
         };
@@ -2043,6 +2044,7 @@ mod since_review {
             head_sha: Some(head.into()),
             ci_known: true,
             head_at_ms: None,
+            review_known: true,
         });
         d
     }
@@ -2180,6 +2182,7 @@ mod diffs {
             head_sha: Some(head.into()),
             ci_known: true,
             head_at_ms: None,
+            review_known: true,
         });
         d
     }

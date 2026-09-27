@@ -194,6 +194,9 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
    start alone, because finished CI does not change `updatedAt`. A record
    without details keeps the old details and their time. Never-fetched
    details read as unknown. CI of a commit other than the head is unknown.
+   A review decision or CI state the answer did not say (a value ngt does
+   not know, or CI not for the head) is stored as unknown (`review_known`
+   = 0, schema step 17, NEX-90; `ci_known` = 0, step 16), never as "none".
 4. Write rows only with `INSERT … ON CONFLICT DO UPDATE`. Never `INSERT OR REPLACE`:
    external-content FTS does not support REPLACE.
 5. A PR leaves a section by losing its `section_members` row. The PR row stays.

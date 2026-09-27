@@ -13,7 +13,10 @@ use crate::{Error, Result};
 /// `None` when it was never fetched: show "unknown", not a state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetailsView {
+    /// Read it through `review`: a decision ngt could not read is unknown.
     pub review_decision: Option<ReviewDecision>,
+    /// The last answer gave a decision ngt can read (NEX-90).
+    pub review_known: bool,
     /// Read it through `ci`, which knows when "no checks" may be expired
     /// history (NEX-75).
     pub ci_state: Option<CiState>,
@@ -35,6 +38,12 @@ pub struct PrDetailsView {
 }
 
 impl PrDetailsView {
+    /// The review decision: `None` when not known (NEX-90); `Some(None)`
+    /// when the repo requires no review.
+    pub fn review(&self) -> Option<Option<ReviewDecision>> {
+        self.review_known.then_some(self.review_decision)
+    }
+
     /// The head's CI as of `now_ms` (NEX-75): no checks on a head older
     /// than the repo keeps CI history is unknown, not "none".
     pub fn ci(&self, now_ms: i64) -> crate::ci::CiNow {
@@ -163,7 +172,7 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
     p.head_sha, p.detail_fetched_at_ms, p.body, p.my_review_known, p.my_review_oid,
     p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
-    p.head_at_ms, r.is_private, r.ci_retention_days";
+    p.head_at_ms, r.is_private, r.ci_retention_days, p.review_known";
 
 pub(super) fn section(
     conn: &Connection,
@@ -1189,6 +1198,7 @@ struct Raw {
     head_at_ms: Option<i64>,
     is_private: bool,
     ci_retention_days: Option<i64>,
+    review_known: bool,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -1221,6 +1231,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         head_at_ms: row.get(24).map_err(e)?,
         is_private: row.get(25).map_err(e)?,
         ci_retention_days: row.get(26).map_err(e)?,
+        review_known: row.get(27).map_err(e)?,
     })
 }
 
@@ -1256,6 +1267,7 @@ impl Raw {
                 head_sha: self.head_sha,
                 base_ref: self.base_ref,
                 fetched_at_ms,
+                review_known: self.review_known,
                 ci_known: self.ci_known,
                 ci_at_ms: self.ci_at_ms.unwrap_or(fetched_at_ms),
                 head_at_ms: self.head_at_ms,

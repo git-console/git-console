@@ -73,6 +73,7 @@ fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>)
         head_sha: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
         ci_known: true,
         head_at_ms: None,
+        review_known: true,
     });
     p
 }
@@ -297,6 +298,48 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
         d.ci(600),
         crate::ci::CiNow::Unknown(crate::ci::Why::NotRead)
     );
+}
+
+/// NEX-90: a review decision or CI the answer did not say is stored and
+/// read as unknown, never as "no review required" or "no checks".
+#[tokio::test]
+async fn what_the_answer_did_not_say_is_stored_as_unknown() {
+    let dir = Dir::new("unknown-said");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut p = with_ci(pr(1, 1, "a", 10), None, None);
+    let d = p.details.as_mut().unwrap();
+    d.review_known = false;
+    d.ci_known = false;
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![p]))
+        .await
+        .unwrap();
+    let d = summary(&cache, 1, 1).await.details.unwrap();
+    assert_eq!(d.review(), None);
+    assert_eq!(
+        d.ci(100),
+        crate::ci::CiNow::Unknown(crate::ci::Why::NotRead)
+    );
+    // The next answer that says "no review required" is a real none.
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            200,
+            true,
+            vec![with_ci(pr(1, 1, "a", 20), None, None)],
+        ))
+        .await
+        .unwrap();
+    let d = summary(&cache, 1, 1).await.details.unwrap();
+    assert_eq!(d.review(), Some(None));
+    // An update that cannot say replaces it with unknown again.
+    let mut p = with_ci(pr(1, 1, "a", 30), None, None);
+    p.details.as_mut().unwrap().review_known = false;
+    cache
+        .record_section_fetch(fetch("s", 300, true, vec![p]))
+        .await
+        .unwrap();
+    assert_eq!(summary(&cache, 1, 1).await.details.unwrap().review(), None);
 }
 
 #[tokio::test]
@@ -1095,6 +1138,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         ci_at_ms: NOW,
         head_at_ms: head_ago.map(|d| NOW - d * DAY_MS),
         retention,
+        review_known: true,
     };
     let public = Retention::default();
     let private = Retention {
@@ -1304,10 +1348,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 16 to 3, as a cache from an older release would be.
+    // Undo steps 17 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE repos DROP COLUMN ci_retention_checked_ms;
+        "ALTER TABLE pull_requests DROP COLUMN review_known;
+         ALTER TABLE repos DROP COLUMN ci_retention_checked_ms;
          ALTER TABLE repos DROP COLUMN ci_retention_days;
          ALTER TABLE pr_detail_state DROP COLUMN checks_at_ms;
          ALTER TABLE pull_requests DROP COLUMN head_at_ms;
@@ -1413,6 +1458,7 @@ mod since_review {
             head_sha: Some(head.into()),
             ci_known: true,
             head_at_ms: None,
+            review_known: true,
         });
         p
     }

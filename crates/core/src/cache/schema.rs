@@ -464,6 +464,13 @@ ALTER TABLE repos ADD COLUMN ci_retention_days INTEGER
 ALTER TABLE repos ADD COLUMN ci_retention_checked_ms INTEGER
   CHECK (ci_retention_checked_ms IS NOT NULL OR ci_retention_days IS NULL);
 "#,
+    // Step 17 (NEX-90): `review_known` is 0 when the last answer gave a
+    // review decision ngt cannot read; then there is no decision, which is
+    // not "no review required".
+    r#"
+ALTER TABLE pull_requests ADD COLUMN review_known INTEGER NOT NULL DEFAULT 1
+  CHECK (review_known IN (0, 1) AND (review_known = 1 OR review_decision IS NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -160,6 +160,10 @@ async fn unknown_enum_values_leave_only_that_field_unknown() {
     let r = gh.search_prs("q").await.unwrap();
     let first = r.prs[0].details.as_ref().expect("details");
     assert_eq!(first.review_decision, None);
+    assert!(
+        !first.review_known,
+        "a decision new to ngt is unknown, not none"
+    );
     let review = first.my_review.clone().flatten().expect("the review stays");
     assert_eq!(
         review.commit_oid,

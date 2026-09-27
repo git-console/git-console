@@ -558,11 +558,16 @@ impl PrDetailView {
             }
             Some(d) => {
                 let when = format!(" (as of {})", ago(now, d.fetched_at_ms));
-                let (g, s) = t.review(Some(d.review_decision));
+                let (g, s) = t.review(d.review());
+                let words = match d.review() {
+                    Some(decision) => format!(" {}{when}", review_word(decision)),
+                    // NEX-90: a decision ngt could not read.
+                    None => format!(" unknown ({})", ngt_core::ci::Why::NotRead.words()),
+                };
                 lines.push(Line::from(vec![
                     Span::raw(" Review "),
                     Span::styled(g, s),
-                    Span::raw(format!(" {}{when}", review_word(d.review_decision))),
+                    Span::raw(words),
                 ]));
                 // A kept state shows when it was seen (NEX-75).
                 let (glyph, words) = match d.ci(now) {

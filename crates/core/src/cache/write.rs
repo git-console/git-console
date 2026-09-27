@@ -69,6 +69,9 @@ pub struct PrRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetails {
     pub review_decision: Option<ReviewDecision>,
+    /// `false`: the answer gave a decision ngt cannot read (then
+    /// `review_decision` is `None`, and means nothing) (NEX-90).
+    pub review_known: bool,
     pub ci_state: Option<CiState>,
     /// `false`: the answer did not say what the head's CI is (then
     /// `ci_state` is `None`, and means nothing) (NEX-75).
@@ -604,9 +607,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
                host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
                detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms,
-               base_ref, ci_known, ci_at_ms, head_at_ms)
+               base_ref, ci_known, ci_at_ms, head_at_ms, review_known)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?19, ?25)",
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?19, ?25, ?26)",
             params![
                 repo_id,
                 number,
@@ -633,6 +636,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 pr.details.as_ref().and_then(|d| d.base_ref.as_deref()),
                 pr.details.as_ref().is_none_or(|d| d.ci_known),
                 pr.details.as_ref().and_then(|d| d.head_at_ms),
+                pr.details.as_ref().is_none_or(|d| d.review_known),
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
@@ -686,7 +690,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
             // keeps that state and the time it was seen. From 2026-10-01
             // the host deletes old CI history; it never un-runs a check.
             // (SET reads the row as it was before this update.)
-            "UPDATE pull_requests SET review_decision = ?2,
+            "UPDATE pull_requests SET review_decision = ?2, review_known = ?12,
                ci_state = CASE WHEN ?3 IS NULL AND ci_state IS NOT NULL AND head_sha IS ?4
                                THEN ci_state ELSE ?3 END,
                ci_at_ms = CASE WHEN ?3 IS NULL AND ci_state IS NOT NULL AND head_sha IS ?4
@@ -713,6 +717,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 pr.details.as_ref().and_then(|d| d.base_ref.as_deref()),
                 pr.details.as_ref().is_none_or(|d| d.ci_known),
                 pr.details.as_ref().and_then(|d| d.head_at_ms),
+                pr.details.as_ref().is_none_or(|d| d.review_known),
             ],
         )
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;

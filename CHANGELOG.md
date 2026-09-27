@@ -160,6 +160,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A review decision ngt cannot read (a value new to it) shows as unknown
+  (`?`), not as "no review required".
 - CI history expires: from 2026-10-01 GitHub deletes checks and runs
   older than a repo's retention (90 days by default). A PR whose head is
   older than that, with no checks, now reads "unknown (CI history may have

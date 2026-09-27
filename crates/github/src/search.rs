@@ -266,14 +266,15 @@ fn details(
     commits: Option<Nodes<CommitNode>>,
     head_sha: Option<String>,
 ) -> PrDetails {
-    let review_decision = match review {
-        None => None,
-        Some("APPROVED") => Some(ReviewDecision::Approved),
-        Some("CHANGES_REQUESTED") => Some(ReviewDecision::ChangesRequested),
-        Some("REVIEW_REQUIRED") => Some(ReviewDecision::ReviewRequired),
+    // A value new to us is unknown, never "no review required" (NEX-90).
+    let (review_decision, review_known) = match review {
+        None => (None, true),
+        Some("APPROVED") => (Some(ReviewDecision::Approved), true),
+        Some("CHANGES_REQUESTED") => (Some(ReviewDecision::ChangesRequested), true),
+        Some("REVIEW_REQUIRED") => (Some(ReviewDecision::ReviewRequired), true),
         Some(other) => {
             tracing::warn!("unknown reviewDecision `{other}`; it stays unknown");
-            None
+            (None, false)
         }
     };
     let last = commits.and_then(|c| c.nodes.into_iter().flatten().next());
@@ -311,6 +312,7 @@ fn details(
     };
     PrDetails {
         review_decision,
+        review_known,
         ci_state,
         head_sha,
         base_ref: None,

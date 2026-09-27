@@ -69,6 +69,7 @@ fn pr(
             ci_at_ms: NOW - 2 * MIN,
             head_at_ms: Some(NOW - 2 * MIN),
             retention: ngt_core::ci::Retention::default(),
+            review_known: true,
         }),
     }
 }
@@ -1660,6 +1661,36 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
     );
 }
 
+/// NEX-90: a review decision ngt could not read is `?` in the list and
+/// "unknown" in the PR view, never "no review required".
+#[test]
+fn a_review_ngt_could_not_read_is_unknown() {
+    let mut p = pr(
+        "org/app",
+        7,
+        "Change",
+        Some("lena"),
+        MIN,
+        Some((Some(CiState::Success), None)),
+    );
+    p.details.as_mut().unwrap().review_known = false;
+    let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(synced(MIN, None)),
+        prs: vec![p.clone()],
+    };
+    let screen = Harness::new(IconSet::Ascii).with(view).screen(80, 6);
+    let row = screen.lines().nth(3).unwrap_or_default();
+    assert!(row.starts_with("\" + ? "), "{screen}");
+    let mut v = with_detail(MIN);
+    v.summary.details.as_mut().unwrap().review_known = false;
+    let screen = opened_with(v).screen(120, 30);
+    assert!(
+        screen.contains("Review ? unknown (the host's answer did not say)"),
+        "{screen}"
+    );
+}
+
 /// NEX-63: PRs an organization keeps from the token: the list keeps the
 /// rest and says why and what to do; an empty list never says "no pull
 /// requests" when some are hidden.
@@ -2263,6 +2294,7 @@ mod since_review {
                 ci_at_ms: NOW,
                 head_at_ms: Some(NOW),
                 retention: ngt_core::ci::Retention::default(),
+                review_known: true,
             });
             d.head_sha = Some(HEAD.into());
             d.my_review = Some(Some(ReviewedAt {

@@ -990,7 +990,7 @@ fn row(
         ngt_core::ci::CiNow::Known(state) => Some(state),
         ngt_core::ci::CiNow::Unknown(_) => None,
     }));
-    let (rv, rv_style) = t.review(pr.details.as_ref().map(|d| d.review_decision));
+    let (rv, rv_style) = t.review(pr.details.as_ref().and_then(|d| d.review()));
     let mut spans = vec![
         Span::raw(" "),
         Span::styled(ci, ci_style),
