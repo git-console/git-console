@@ -475,7 +475,7 @@ impl LandedView {
             PrLink::None => "direct".into(),
             PrLink::Unknown => format!("{} PR", t.icons.unknown),
         };
-        let (ci, style) = ci_label(r.ci, t);
+        let (ci, style) = ci_label(r.ci_at(ctx.now_ms), t);
         let (release, release_style) = release_label(&r.release, RELEASE_W, t);
         let oid: String = r.oid.chars().take(7).collect();
         let mut spans = vec![

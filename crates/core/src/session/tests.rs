@@ -72,6 +72,9 @@ struct State {
     /// Answers for `blobs` (NEX-72), and the oids each call asked for.
     blobs: Mutex<VecDeque<Result<BlobAnswer>>>,
     blob_calls: Mutex<Vec<Vec<String>>>,
+    /// Answers for `ci_retention` (NEX-75), and the repos it was asked for.
+    retention: Mutex<VecDeque<Result<Option<u32>>>>,
+    retention_calls: Mutex<Vec<String>>,
     /// Answers for `since_review`.
     since: Mutex<VecDeque<Result<crate::review::SinceReview>>>,
     /// Answers for `write_context`.
@@ -194,6 +197,16 @@ impl Provider for Fake {
         self.0.blob_calls.lock().unwrap().push(oids.to_vec());
         let next = self.0.blobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no blobs answer".into())))
+    }
+
+    async fn ci_retention(&self, full_name: &str) -> Result<Option<u32>> {
+        self.0
+            .retention_calls
+            .lock()
+            .unwrap()
+            .push(full_name.into());
+        let next = self.0.retention.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(None))
     }
 
     async fn since_review(
@@ -1200,6 +1213,8 @@ async fn ci_state_refreshes_when_updated_at_does_not_change() {
                 review_decision: None,
                 ci_state: Some(ci),
                 head_sha: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+                ci_known: true,
+                head_at_ms: None,
             });
             p
         };
@@ -2026,6 +2041,8 @@ mod since_review {
             review_decision: None,
             ci_state: None,
             head_sha: Some(head.into()),
+            ci_known: true,
+            head_at_ms: None,
         });
         d
     }
@@ -2161,6 +2178,8 @@ mod diffs {
             review_decision: None,
             ci_state: None,
             head_sha: Some(head.into()),
+            ci_known: true,
+            head_at_ms: None,
         });
         d
     }
@@ -3024,6 +3043,44 @@ mod landed {
         assert_eq!(f.rows[0].reverts, RevertLink::Unknown);
         assert_eq!(f.rows[1].reverted_by, RevertLink::Unknown);
         drop(dir);
+    }
+
+    /// NEX-75: each world repo's CI retention is read once a day and kept
+    /// with its rows; "no runs" past it reads unknown.
+    #[tokio::test(start_paused = true)]
+    async fn ci_retention_is_read_once_a_day() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-retention").await;
+        first_sync(&state);
+        state.retention.lock().unwrap().push_back(Ok(Some(30)));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(state.retention_calls.lock().unwrap().len(), 1);
+        let f = feed(&cache).await;
+        assert_eq!(f.rows[0].retention.days, Some(30));
+        // The same day: not asked again.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        tokio::time::sleep(5 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(state.retention_calls.lock().unwrap().len(), 1);
+        // 31 days on, a commit with no runs would be unknown.
+        let mut row = f.rows[1].clone();
+        row.ci = Ci::NoRuns;
+        assert_eq!(
+            row.ci_at(row.landed_at_ms + 29 * crate::ci::DAY_MS),
+            Ci::NoRuns
+        );
+        assert_eq!(
+            row.ci_at(row.landed_at_ms + 31 * crate::ci::DAY_MS),
+            Ci::Unknown
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -57,6 +57,10 @@ pub fn pr(i: u64) -> PrSummary {
             ][(i % 4) as usize],
             head_sha: None,
             fetched_at_ms: NOW,
+            ci_known: true,
+            ci_at_ms: NOW,
+            head_at_ms: Some(NOW),
+            retention: ngt_core::ci::Retention::default(),
         }),
     }
 }
@@ -164,6 +168,7 @@ pub fn app_with_every_thread() -> (App, Sink) {
             threads,
             threads_total: 100,
             merge_oid: Some(None),
+            checks_at_ms: NOW,
         }),
         since_review: None,
         landing: None,

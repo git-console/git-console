@@ -155,6 +155,11 @@ pub trait Provider {
         oids: &[String],
     ) -> impl Future<Output = Result<Vec<(String, Option<crate::diff::Blob>)>>> + Send;
 
+    /// How many days the host keeps a repo's CI history (NEX-75). `None`:
+    /// the token may not read it (a public repo you do not belong to
+    /// answers 403).
+    fn ci_retention(&self, full_name: &str) -> impl Future<Output = Result<Option<u32>>> + Send;
+
     /// The merge base of two commits of a repo: the best common ancestor.
     fn merge_base(
         &self,

@@ -65,6 +65,10 @@ fn pr(
             ci_state: ci,
             head_sha: Some("abc".into()),
             fetched_at_ms: NOW - 2 * MIN,
+            ci_known: true,
+            ci_at_ms: NOW - 2 * MIN,
+            head_at_ms: Some(NOW - 2 * MIN),
+            retention: ngt_core::ci::Retention::default(),
         }),
     }
 }
@@ -827,6 +831,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                 },
             ],
             threads_total: 2,
+            checks_at_ms: NOW - fetched_ago,
         }),
     }
 }
@@ -862,6 +867,7 @@ mod merged_pr {
             red: vec![],
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
+            retention: ngt_core::ci::Retention::default(),
         }
     }
 
@@ -1253,7 +1259,9 @@ fn the_help_explains_the_symbols() {
         let screen = h.screen(80, 24);
         assert!(screen.contains("Symbols"), "{screen}");
         assert!(
-            screen.contains(&format!("{unknown}          unknown: not fetched yet")),
+            screen.contains(&format!(
+                "{unknown}          unknown: not known, or CI history expired"
+            )),
             "{screen}"
         );
         h.press(KeyCode::Esc);
@@ -1580,6 +1588,76 @@ fn help_ascii_80x24() {
     let mut h = Harness::new(IconSet::Ascii).with(normal());
     h.press(KeyCode::Char('?'));
     insta::assert_snapshot!(h.screen(80, 24));
+}
+
+/// NEX-75: from 2026-10-01 GitHub deletes CI history older than a repo's
+/// retention. No checks on an old head reads unknown in the list and the
+/// PR view; a state kept from before says how old it is.
+#[test]
+fn old_ci_history_reads_unknown_and_kept_states_their_age() {
+    let old = |ci| {
+        let mut p = pr(
+            "org/app",
+            7,
+            "Stale change",
+            Some("lena"),
+            MIN,
+            Some((ci, None)),
+        );
+        p.details.as_mut().unwrap().head_at_ms = Some(NOW - 120 * DAY);
+        p
+    };
+    let list = |p: PrSummary| {
+        let view = SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(synced(MIN, None)),
+            prs: vec![p],
+        };
+        Harness::new(IconSet::Ascii).with(view).screen(80, 6)
+    };
+    let expired = list(old(None));
+    let row = expired.lines().nth(3).unwrap_or_default();
+    assert!(
+        row.starts_with("\" ? "),
+        "no checks on an old head is unknown: {expired}"
+    );
+    let fresh = list(pr(
+        "org/app",
+        7,
+        "New change",
+        Some("lena"),
+        MIN,
+        Some((None, None)),
+    ));
+    let row = fresh.lines().nth(3).unwrap_or_default();
+    assert!(
+        row.starts_with("\" - "),
+        "a young head has no checks: {fresh}"
+    );
+
+    let mut v = with_detail(MIN);
+    v.summary.details = old(None).details;
+    v.detail.as_mut().unwrap().checks.clear();
+    v.detail.as_mut().unwrap().checks_total = 0;
+    let screen = opened_with(v).screen(120, 30);
+    assert!(
+        screen.contains("CI     ? unknown (CI history may have expired)"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("Checks unknown (CI history may have expired)"),
+        "{screen}"
+    );
+
+    let mut v = with_detail(MIN);
+    let mut kept = old(Some(CiState::Success));
+    kept.details.as_mut().unwrap().ci_at_ms = NOW - 95 * DAY;
+    v.summary.details = kept.details;
+    let screen = opened_with(v).screen(120, 30);
+    assert!(
+        screen.contains("passing (as of 95d ago)") || screen.contains("passing (as of 3mo ago)"),
+        "{screen}"
+    );
 }
 
 /// NEX-63: PRs an organization keeps from the token: the list keeps the
@@ -2181,6 +2259,10 @@ mod since_review {
                 ci_state: None,
                 head_sha: None,
                 fetched_at_ms: NOW,
+                ci_known: true,
+                ci_at_ms: NOW,
+                head_at_ms: Some(NOW),
+                retention: ngt_core::ci::Retention::default(),
             });
             d.head_sha = Some(HEAD.into());
             d.my_review = Some(Some(ReviewedAt {
@@ -2981,6 +3063,7 @@ mod landed_view {
             release,
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
+            retention: ngt_core::ci::Retention::default(),
         }
     }
 

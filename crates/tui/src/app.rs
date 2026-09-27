@@ -171,7 +171,11 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         (i.pending.into(), "running, or new since you looked"),
         (i.expected.into(), "expected, or review required"),
         (i.none.into(), "none: the host reported none"),
-        (i.unknown.into(), "unknown: not fetched yet, or not known"),
+        // CI history the host may have deleted is unknown too (NEX-75).
+        (
+            i.unknown.into(),
+            "unknown: not known, or CI history expired",
+        ),
         ("C R".into(), "list columns: CI and Review"),
         ("[draft]".into(), "a draft PR"),
         ("[re-review]".into(), "new commits since your review"),
@@ -1443,6 +1447,7 @@ mod tests {
             red: vec![],
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
+            retention: ngt_core::ci::Retention::default(),
         };
         view.update(&Update::Landed(Box::new(Feed {
             rows: vec![row('a', PrLink::Pr(1)), row('b', PrLink::None)],

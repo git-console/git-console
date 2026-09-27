@@ -8,6 +8,7 @@ pub mod accounts;
 pub mod agent;
 pub mod cache;
 pub mod checks;
+pub mod ci;
 pub mod complete;
 pub mod config;
 pub mod diff;

@@ -447,6 +447,23 @@ ALTER TABLE sync_state ADD COLUMN hidden_why TEXT
 ALTER TABLE sync_state ADD COLUMN hidden_hint TEXT
   CHECK ((hidden_count IS NULL) = (hidden_hint IS NULL));
 "#,
+    // Step 16 (NEX-75): CI history expires. `ci_known` is 0 when the last
+    // answer did not say (then no state); `ci_at_ms` is when the stored
+    // state was last seen, kept when a later answer for the same head is
+    // empty; `head_at_ms` is the head commit's date. `checks_at_ms` does
+    // the same for the stored checks. A repo's retention is read once a
+    // day; `ci_retention_days` NULL after a check: it could not be read.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN ci_known INTEGER NOT NULL DEFAULT 1
+  CHECK (ci_known IN (0, 1) AND (ci_known = 1 OR ci_state IS NULL));
+ALTER TABLE pull_requests ADD COLUMN ci_at_ms INTEGER;
+ALTER TABLE pull_requests ADD COLUMN head_at_ms INTEGER;
+ALTER TABLE pr_detail_state ADD COLUMN checks_at_ms INTEGER;
+ALTER TABLE repos ADD COLUMN ci_retention_days INTEGER
+  CHECK (ci_retention_days IS NULL OR ci_retention_days BETWEEN 1 AND 400);
+ALTER TABLE repos ADD COLUMN ci_retention_checked_ms INTEGER
+  CHECK (ci_retention_checked_ms IS NOT NULL OR ci_retention_days IS NULL);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

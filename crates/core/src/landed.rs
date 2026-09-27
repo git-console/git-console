@@ -357,6 +357,25 @@ pub struct LandedRow {
     /// The landed commit it reverts, and the one that reverts it (NEX-69).
     pub reverts: RevertLink,
     pub reverted_by: RevertLink,
+    /// How long its repo keeps CI history (NEX-75).
+    pub retention: crate::ci::Retention,
+}
+
+impl LandedRow {
+    /// Its CI as of `now_ms`: "no runs" on a commit older than its repo
+    /// keeps CI history is unknown (NEX-75). Show this, not `ci`.
+    pub fn ci_at(&self, now_ms: i64) -> Ci {
+        match self.ci {
+            Ci::NoRuns
+                if self
+                    .retention
+                    .may_have_expired(Some(self.landed_at_ms), now_ms) =>
+            {
+                Ci::Unknown
+            }
+            ci => ci,
+        }
+    }
 }
 
 /// Changes listed per red workflow at most; the rest are counted.

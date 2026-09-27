@@ -200,6 +200,26 @@ impl Provider for GitHub {
         blobs::blobs(&self.client, full_name, oids).await
     }
 
+    async fn ci_retention(&self, full_name: &str) -> Result<Option<u32>> {
+        #[derive(Deserialize)]
+        struct Retention {
+            days: u32,
+        }
+        let name = files::checked_name(full_name)?;
+        let path = format!("/repos/{name}/actions/permissions/artifact-and-log-retention");
+        match self.client.rest_get::<Retention>(&path).await {
+            Ok((r, _)) if (1..=400).contains(&r.days) => Ok(Some(r.days)),
+            Ok(_) => Err(Error::Host {
+                host: self.client.host().to_string(),
+                message: "the retention answer is out of range".into(),
+            }),
+            // Not readable with this token: the caller falls back.
+            Err(Error::Host { message, .. }) if message.starts_with("HTTP 403") => Ok(None),
+            Err(Error::NotFound { .. } | Error::Auth { .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     async fn merge_base(&self, repo_db_id: u64, a: &str, b: &str) -> Result<String> {
         landed::merge_base(&self.client, repo_db_id, a, b).await
     }

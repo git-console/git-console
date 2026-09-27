@@ -30,7 +30,7 @@ pub const QUERY: &str = r#"query ($q: String!, $after: String) {
         comments { totalCount }
         reviewDecision
         headRefOid
-        commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+        commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
         viewerLatestReview { submittedAt commit { oid } }
         baseRefName
       }
@@ -147,6 +147,8 @@ struct CommitNode {
 #[serde(rename_all = "camelCase")]
 struct Commit {
     oid: String,
+    /// For "CI history may have expired" (NEX-75).
+    committed_date: Option<String>,
     status_check_rollup: Option<Rollup>,
 }
 
@@ -284,19 +286,27 @@ fn details(
         }
         _ => true,
     };
-    let rollup = last
-        .filter(|_| on_head)
-        .and_then(|c| c.commit.status_check_rollup);
-    let ci_state = match rollup.as_ref().map(|r| r.state.as_str()) {
-        None => None,
-        Some("SUCCESS") => Some(CiState::Success),
-        Some("FAILURE") => Some(CiState::Failure),
-        Some("PENDING") => Some(CiState::Pending),
-        Some("ERROR") => Some(CiState::Error),
-        Some("EXPECTED") => Some(CiState::Expected),
-        Some(other) => {
+    // No commit listed, or not the head: CI is unknown, never "none"
+    // (NEX-75); stored as `ci_known = false`.
+    let head = last.filter(|_| on_head).map(|c| c.commit);
+    let head_at_ms = head
+        .as_ref()
+        .and_then(|c| c.committed_date.as_deref())
+        .and_then(parse_ms);
+    let (ci_state, ci_known) = match head
+        .as_ref()
+        .map(|c| c.status_check_rollup.as_ref().map(|r| r.state.as_str()))
+    {
+        None => (None, false),
+        Some(None) => (None, true),
+        Some(Some("SUCCESS")) => (Some(CiState::Success), true),
+        Some(Some("FAILURE")) => (Some(CiState::Failure), true),
+        Some(Some("PENDING")) => (Some(CiState::Pending), true),
+        Some(Some("ERROR")) => (Some(CiState::Error), true),
+        Some(Some("EXPECTED")) => (Some(CiState::Expected), true),
+        Some(Some(other)) => {
             tracing::warn!("unknown statusCheckRollup state `{other}`; it stays unknown");
-            None
+            (None, false)
         }
     };
     PrDetails {
@@ -305,5 +315,7 @@ fn details(
         head_sha,
         base_ref: None,
         my_review: None,
+        ci_known,
+        head_at_ms,
     }
 }

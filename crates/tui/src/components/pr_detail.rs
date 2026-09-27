@@ -459,7 +459,7 @@ impl PrDetailView {
             ago(ctx.now_ms, tip.landed_at_ms),
             short(&tip.oid)
         )));
-        let (ci, ci_style) = ci_label(tip.ci, t);
+        let (ci, ci_style) = ci_label(tip.ci_at(ctx.now_ms), t);
         spans.push(Span::styled(ci, ci_style));
         if !tip.failed.is_empty() {
             let names: Vec<String> = tip.failed.iter().map(|n| clean(n)).collect();
@@ -564,11 +564,20 @@ impl PrDetailView {
                     Span::styled(g, s),
                     Span::raw(format!(" {}{when}", review_word(d.review_decision))),
                 ]));
-                let (g, s) = t.ci(Some(d.ci_state));
+                // A kept state shows when it was seen (NEX-75).
+                let (glyph, words) = match d.ci(now) {
+                    ngt_core::ci::CiNow::Known(state) => (
+                        t.ci(Some(state)),
+                        format!(" {} (as of {})", ci_word(state), ago(now, d.ci_at_ms)),
+                    ),
+                    ngt_core::ci::CiNow::Unknown(why) => {
+                        (t.ci(None), format!(" unknown ({})", why.words()))
+                    }
+                };
                 lines.push(Line::from(vec![
                     Span::raw(" CI     "),
-                    Span::styled(g, s),
-                    Span::raw(format!(" {}{when}", ci_word(d.ci_state))),
+                    Span::styled(glyph.0, glyph.1),
+                    Span::raw(words),
                 ]));
             }
         }
@@ -676,14 +685,20 @@ impl PrDetailView {
         .filter(|o| count(*o) > 0)
         .map(|o| format!("{} {}", count(o), o.word()))
         .collect();
+        // No checks on an old head may be expired history (NEX-75).
+        let expired = self
+            .pr
+            .details
+            .as_ref()
+            .is_none_or(|x| x.retention.may_have_expired(x.head_at_ms, now));
         out.push(Line::from(vec![
             Span::styled(" Checks ", t.title),
-            Span::raw(if summary.is_empty() {
-                "none".to_owned()
-            } else {
-                summary.join(", ")
+            Span::raw(match (summary.is_empty(), expired) {
+                (true, true) => "unknown (CI history may have expired)".to_owned(),
+                (true, false) => "none".to_owned(),
+                (false, _) => summary.join(", "),
             }),
-            Span::styled(format!(" · as of {}", ago(now, d.fetched_at_ms)), t.dim),
+            Span::styled(format!(" · as of {}", ago(now, d.checks_at_ms)), t.dim),
         ]));
         // The PR row can be newer than this snapshot (NEX-53): say whose
         // checks these are.

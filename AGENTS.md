@@ -359,6 +359,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - From 2026-10-01 GitHub deletes checks, runs and statuses older than the
   repo's retention (default 90 days). No CI data for an old commit is
   "unknown", never "none" (NEX-75).
+- A repo's CI retention (`/repos/{o}/{r}/actions/permissions/artifact-and-log-retention`)
+  answers only for repos you belong to; a public repo you do not belong
+  to answers 403 (NEX-75). Resolve "no checks" through
+  `PrDetailsView::ci(now)` and a landed row through `LandedRow::ci_at(now)`,
+  never from the stored field alone.
 - gh sends usage telemetry for most commands (not `gh auth`). Run gh with
   `GH_TELEMETRY=0`; check with `GH_TELEMETRY=log` (NEX-77).
 

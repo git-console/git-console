@@ -70,6 +70,8 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
             review_decision: review,
             ci_state: ci,
             head_sha: Some(format!("{i:040x}")),
+            ci_known: true,
+            head_at_ms: None,
         }),
     }
 }

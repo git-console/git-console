@@ -352,6 +352,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
             },
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
+            retention: ngt_core::ci::Retention::default(),
         })
         .collect();
     let feed = Feed {

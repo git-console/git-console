@@ -985,7 +985,11 @@ fn row(
 ) -> Line<'static> {
     let t = ctx.theme;
     let ell = t.icons.ellipsis;
-    let (ci, ci_style) = t.ci(pr.details.as_ref().map(|d| d.ci_state));
+    // No checks on an old head may be expired history: unknown (NEX-75).
+    let (ci, ci_style) = t.ci(pr.details.as_ref().and_then(|d| match d.ci(ctx.now_ms) {
+        ngt_core::ci::CiNow::Known(state) => Some(state),
+        ngt_core::ci::CiNow::Unknown(_) => None,
+    }));
     let (rv, rv_style) = t.review(pr.details.as_ref().map(|d| d.review_decision));
     let mut spans = vec![
         Span::raw(" "),

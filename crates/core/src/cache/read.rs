@@ -14,7 +14,17 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetailsView {
     pub review_decision: Option<ReviewDecision>,
+    /// Read it through `ci`, which knows when "no checks" may be expired
+    /// history (NEX-75).
     pub ci_state: Option<CiState>,
+    /// The last answer said what the head's CI is.
+    pub ci_known: bool,
+    /// When the stored CI state was last seen.
+    pub ci_at_ms: i64,
+    /// The head commit's date; `None` when not known.
+    pub head_at_ms: Option<i64>,
+    /// How long the repo keeps CI history.
+    pub retention: crate::ci::Retention,
     pub head_sha: Option<String>,
     /// The branch the PR targets; `None` when not known.
     pub base_ref: Option<String>,
@@ -25,6 +35,20 @@ pub struct PrDetailsView {
 }
 
 impl PrDetailsView {
+    /// The head's CI as of `now_ms` (NEX-75): no checks on a head older
+    /// than the repo keeps CI history is unknown, not "none".
+    pub fn ci(&self, now_ms: i64) -> crate::ci::CiNow {
+        use crate::ci::{CiNow, Why};
+        match self.ci_state {
+            _ if !self.ci_known => CiNow::Unknown(Why::NotRead),
+            Some(s) => CiNow::Known(Some(s)),
+            None if self.retention.may_have_expired(self.head_at_ms, now_ms) => {
+                CiNow::Unknown(Why::MayHaveExpired)
+            }
+            None => CiNow::Known(None),
+        }
+    }
+
     /// The head moved since the viewer's review: new commits or a force
     /// push. `false` when either side is unknown.
     pub fn changed_since_my_review(&self) -> bool {
@@ -115,6 +139,9 @@ pub struct PrView {
 pub struct PrDetailView {
     /// Start of the fetch that stored this.
     pub fetched_at_ms: i64,
+    /// When the stored checks were last seen: older than `fetched_at_ms`
+    /// when a later answer for the same head had none (NEX-75).
+    pub checks_at_ms: i64,
     /// The head commit this snapshot (its checks) belongs to; `None` for
     /// snapshots from before NEX-53.
     pub head_sha: Option<String>,
@@ -135,7 +162,8 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.author_is_bot, p.state, p.is_draft, p.labels_json, p.comments_count,
     p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
     p.head_sha, p.detail_fetched_at_ms, p.body, p.my_review_known, p.my_review_oid,
-    p.my_review_at_ms, p.base_ref";
+    p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
+    p.head_at_ms, r.is_private, r.ci_retention_days";
 
 pub(super) fn section(
     conn: &Connection,
@@ -975,11 +1003,12 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
     let Some((
         (fetched_at_ms, checks_total, threads_total, requested_total),
-        (requested, reviews, head_sha, merge_known, merge_oid),
+        (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
-                    requested_json, reviews_json, head_oid, merge_known, merge_oid
+                    requested_json, reviews_json, head_oid, merge_known, merge_oid,
+                    coalesce(checks_at_ms, fetched_at_ms)
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -996,6 +1025,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, Option<String>>(6)?,
                         r.get::<_, bool>(7)?,
                         r.get::<_, Option<String>>(8)?,
+                        r.get::<_, i64>(9)?,
                     ),
                 ))
             },
@@ -1119,6 +1149,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     Ok(Some(PrDetailView {
         head_sha,
         fetched_at_ms,
+        checks_at_ms,
         checks,
         checks_total: count(checks_total)?,
         reviews,
@@ -1153,6 +1184,11 @@ struct Raw {
     my_review_oid: Option<String>,
     my_review_at_ms: Option<i64>,
     base_ref: Option<String>,
+    ci_known: bool,
+    ci_at_ms: Option<i64>,
+    head_at_ms: Option<i64>,
+    is_private: bool,
+    ci_retention_days: Option<i64>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -1180,6 +1216,11 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         my_review_oid: row.get(19).map_err(e)?,
         my_review_at_ms: row.get(20).map_err(e)?,
         base_ref: row.get(21).map_err(e)?,
+        ci_known: row.get(22).map_err(e)?,
+        ci_at_ms: row.get(23).map_err(e)?,
+        head_at_ms: row.get(24).map_err(e)?,
+        is_private: row.get(25).map_err(e)?,
+        ci_retention_days: row.get(26).map_err(e)?,
     })
 }
 
@@ -1215,6 +1256,16 @@ impl Raw {
                 head_sha: self.head_sha,
                 base_ref: self.base_ref,
                 fetched_at_ms,
+                ci_known: self.ci_known,
+                ci_at_ms: self.ci_at_ms.unwrap_or(fetched_at_ms),
+                head_at_ms: self.head_at_ms,
+                retention: crate::ci::Retention {
+                    days: self
+                        .ci_retention_days
+                        .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
+                        .transpose()?,
+                    private: self.is_private,
+                },
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(
                         |(commit_oid, submitted_at_ms)| crate::review::ReviewedAt {
@@ -1402,7 +1453,7 @@ fn landed_rows<P: rusqlite::Params>(
         .prepare(&format!(
             "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
                     e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
-                    s.push_since_ms, s.queue_since_ms, mc.seq
+                    s.push_since_ms, s.queue_since_ms, mc.seq, r.is_private, r.ci_retention_days
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -1465,6 +1516,7 @@ fn landed_rows<P: rusqlite::Params>(
             Option<i64>,
             Option<i64>,
         ),
+        (bool, Option<i64>),
     );
     let raw: Vec<Raw> = stmt
         .query_map(values, |r| {
@@ -1487,6 +1539,7 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(12)?,
                     r.get(13)?,
                 ),
+                (r.get(14)?, r.get(15)?),
             ))
         })
         .map_err(|e| Error::cache("read landed feed", e))?
@@ -1501,6 +1554,7 @@ fn landed_rows<P: rusqlite::Params>(
     for (
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
+        (private, retention_days),
     ) in raw
     {
         let runs: Vec<WorkflowRun> = runs_of
@@ -1622,6 +1676,12 @@ fn landed_rows<P: rusqlite::Params>(
             }
         };
         rows.push(LandedRow {
+            retention: crate::ci::Retention {
+                days: retention_days
+                    .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
+                    .transpose()?,
+                private,
+            },
             reverts,
             reverted_by,
             repo,
@@ -1948,4 +2008,34 @@ pub(super) fn landed_feed(
         gone: n(gone),
         problem: None,
     })
+}
+
+/// Repos of `ids` whose CI retention was not read since `checked_before_ms`
+/// (NEX-75), longest unread first, at most `limit`.
+pub(super) fn retention_due(
+    conn: &Connection,
+    ids: &[u64],
+    checked_before_ms: i64,
+    limit: usize,
+) -> Result<Vec<(u64, String)>> {
+    let ids = serde_json::to_string(ids).expect("numbers serialize");
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT repo_db_id, full_name FROM repos
+             WHERE repo_db_id IN (SELECT value FROM json_each(?1))
+               AND coalesce(ci_retention_checked_ms, 0) < ?2
+             ORDER BY coalesce(ci_retention_checked_ms, 0), repo_db_id
+             LIMIT ?3",
+        )
+        .map_err(|e| Error::cache("prepare retention due", e))?;
+    let rows = stmt
+        .query_map(params![ids, checked_before_ms, limit as i64], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| Error::cache("read retention due", e))?;
+    rows.map(|r| {
+        let (id, name) = r.map_err(|e| Error::cache("read retention due", e))?;
+        Ok((positive(id, "repo ID")?, name))
+    })
+    .collect()
 }

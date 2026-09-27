@@ -160,6 +160,16 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- CI history expires: from 2026-10-01 GitHub deletes checks and runs
+  older than a repo's retention (90 days by default). A PR whose head is
+  older than that, with no checks, now reads "unknown (CI history may have
+  expired)" in the list and the PR view, not "no checks"; so does a
+  landed commit with no runs. A CI state or checks ngt saw before are
+  kept, with the time they were seen, when a later answer for the same
+  head is empty. Each repo's retention is read once a day.
+- CI reads "unknown" where the host's answer did not say (its last commit
+  was not the head, or a rollup value ngt does not know). Before, it read
+  "no checks".
 - The header's hidden-key count (`help +10`) no longer pushes `q quit`
   off a narrow terminal, and a breadcrumb cut to a letter or two is left
   out.

@@ -242,6 +242,7 @@ pub async fn sync_world<P: crate::provider::Provider>(
         }
     }
     cache.mark_world(repos.clone(), now).await?;
+    let world = repos.clone();
     let mut out = WorldSync {
         repos: repos.len(),
         unknown_config,
@@ -296,8 +297,27 @@ pub async fn sync_world<P: crate::provider::Provider>(
             }
         }
     }
+    // How long each repo keeps CI history (NEX-75): once a day per repo,
+    // a few repos per run. A failure leaves it for a later run.
+    let due = cache
+        .retention_due(world, now - crate::ci::DAY_MS, RETENTION_PER_RUN)
+        .await?;
+    for (repo, name) in due {
+        match provider.ci_retention(&name).await {
+            Ok(days) => cache.record_retention(repo, days, clock()).await?,
+            Err(e) if stops_all(&e) => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "CI retention of repo {repo}: {}",
+                e.log_text()
+            ),
+        }
+    }
     Ok(out)
 }
+
+/// Repos whose CI retention one world sync reads at most.
+pub const RETENTION_PER_RUN: usize = 20;
 
 /// A rate limit or a refused token: every next request fails too.
 pub(crate) fn stops_all(e: &crate::Error) -> bool {

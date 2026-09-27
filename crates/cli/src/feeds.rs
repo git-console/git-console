@@ -116,9 +116,9 @@ pub async fn landed(
     let mut rows: Vec<Value> = feed
         .rows
         .iter()
-        .map(|r| agent::project(agent::landed(r), opts.fields.as_deref()))
+        .map(|r| agent::project(agent::landed(r, src.now_ms), opts.fields.as_deref()))
         .collect();
-    rows.extend(agent::branches(&feed.rows));
+    rows.extend(agent::branches(&feed.rows, src.now_ms));
     Ok(render(
         out,
         agent::landed_meta(&src.account, &feed, src.now_ms),

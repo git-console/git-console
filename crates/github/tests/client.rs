@@ -167,7 +167,80 @@ async fn unknown_enum_values_leave_only_that_field_unknown() {
     );
     let second = r.prs[1].details.as_ref().expect("details");
     assert_eq!(second.ci_state, None);
+    assert!(
+        !second.ci_known,
+        "an unknown rollup is unknown, not no checks"
+    );
     assert_eq!(second.my_review, Some(None), "never reviewed stays known");
+}
+
+/// NEX-75: the head's date comes with its CI; no rollup is "no checks";
+/// a last commit that is not the head says nothing, and is unknown.
+#[tokio::test]
+async fn ci_of_the_head_is_dated_and_unknown_when_not_the_head() {
+    let (server, gh) = setup().await;
+    let nodes = vec![
+        pr_node(
+            1,
+            json!({ "commits": { "nodes": [ { "commit": {
+                "oid": "abc123", "committedDate": "2026-06-01T00:00:00Z", "statusCheckRollup": null
+            } } ] } }),
+        ),
+        pr_node(
+            2,
+            json!({ "commits": { "nodes": [ { "commit": {
+                "oid": "other", "committedDate": "2026-06-01T00:00:00Z",
+                "statusCheckRollup": { "state": "SUCCESS" }
+            } } ] } }),
+        ),
+    ];
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(2, nodes, None)))
+        .mount(&server)
+        .await;
+    let r = gh.search_prs("q").await.unwrap();
+    let first = r.prs[0].details.as_ref().unwrap();
+    assert_eq!(
+        (first.ci_state, first.ci_known, first.head_at_ms),
+        (None, true, Some(1_780_272_000_000))
+    );
+    let second = r.prs[1].details.as_ref().unwrap();
+    assert_eq!((second.ci_state, second.ci_known), (None, false));
+}
+
+/// NEX-75: a repo's CI retention; a token that may not read it gets
+/// `None` (the caller falls back), other failures are errors.
+#[tokio::test]
+async fn ci_retention_is_read_or_left_to_the_fallback() {
+    use wiremock::matchers::path as at;
+    let (server, gh) = setup().await;
+    let url = |r: &str| format!("/repos/{r}/actions/permissions/artifact-and-log-retention");
+    Mock::given(method("GET"))
+        .and(at(url("me/mine")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "days": 30, "maximum_allowed_days": 400 })),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(at(url("cli/cli")))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "message": "You must have repository read permissions or have the repository Actions policies fine-grained permission.",
+            "status": "403"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(at(url("o/odd")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "days": 0 })))
+        .mount(&server)
+        .await;
+    assert_eq!(gh.ci_retention("me/mine").await.unwrap(), Some(30));
+    assert_eq!(gh.ci_retention("cli/cli").await.unwrap(), None);
+    assert_eq!(gh.ci_retention("gone/repo").await.unwrap(), None);
+    assert!(gh.ci_retention("o/odd").await.is_err());
+    assert!(gh.ci_retention("../x").await.is_err());
 }
 
 #[tokio::test]

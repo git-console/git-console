@@ -71,6 +71,8 @@ fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>)
         review_decision: review,
         ci_state: ci,
         head_sha: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+        ci_known: true,
+        head_at_ms: None,
     });
     p
 }
@@ -240,7 +242,9 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
     );
     assert_eq!(d.fetched_at_ms, 200);
 
-    // "No checks" is a real answer, different from unknown.
+    // NEX-75: no checks for the head a known state belongs to keeps that
+    // state, with the time it was seen: the host deletes old CI history,
+    // it never un-runs a check.
     let none = with_ci(pr(1, 1, "a", 30), None, None);
     cache
         .record_section_fetch(fetch("s", 400, true, vec![none]))
@@ -248,8 +252,50 @@ async fn unknown_details_stay_unknown_and_old_details_keep_their_age() {
         .unwrap();
     let d = summary(&cache, 1, 1).await.details.unwrap();
     assert_eq!(
-        (d.ci_state, d.review_decision, d.fetched_at_ms),
-        (None, None, 400)
+        (d.ci_state, d.ci_at_ms, d.review_decision, d.fetched_at_ms),
+        (Some(CiState::Success), 200, None, 400)
+    );
+    // An answer that does not say keeps it too.
+    let mut unsure = with_ci(pr(1, 1, "a", 35), None, None);
+    unsure.details.as_mut().unwrap().ci_known = false;
+    cache
+        .record_section_fetch(fetch("s", 450, true, vec![unsure]))
+        .await
+        .unwrap();
+    let d = summary(&cache, 1, 1).await.details.unwrap();
+    assert_eq!(
+        (d.ci_state, d.ci_known, d.ci_at_ms),
+        (Some(CiState::Success), true, 200)
+    );
+    // A new head starts again: "no checks" is a real answer there, and
+    // "does not say" is unknown, never "none".
+    let mut moved = with_ci(pr(1, 1, "a", 40), None, None);
+    moved.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+    moved.details.as_mut().unwrap().head_at_ms = Some(123);
+    cache
+        .record_section_fetch(fetch("s", 500, true, vec![moved]))
+        .await
+        .unwrap();
+    let d = summary(&cache, 1, 1).await.details.unwrap();
+    assert_eq!((d.ci_state, d.ci_known, d.ci_at_ms), (None, true, 500));
+    assert_eq!(
+        d.head_at_ms,
+        Some(123),
+        "the head's date is kept for expiry"
+    );
+    let mut unsure = with_ci(pr(1, 1, "a", 50), None, None);
+    let x = unsure.details.as_mut().unwrap();
+    x.head_sha = Some("c".repeat(40));
+    x.ci_known = false;
+    cache
+        .record_section_fetch(fetch("s", 600, true, vec![unsure]))
+        .await
+        .unwrap();
+    let d = summary(&cache, 1, 1).await.details.unwrap();
+    assert_eq!((d.ci_state, d.ci_known), (None, false));
+    assert_eq!(
+        d.ci(600),
+        crate::ci::CiNow::Unknown(crate::ci::Why::NotRead)
     );
 }
 
@@ -996,6 +1042,86 @@ async fn a_pr_detail_round_trips() {
     );
 }
 
+/// NEX-75: an answer with no checks for the head the stored checks belong
+/// to keeps them, with the time they were seen; a new head replaces them.
+#[tokio::test]
+async fn checks_stay_when_a_later_answer_for_the_head_has_none() {
+    let dir = Dir::new("detail-keep-checks");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let at_head = |head: &str, checks| {
+        let mut d = detail(checks, vec![]);
+        d.pr = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+        d.pr.details.as_mut().unwrap().head_sha = Some(head.repeat(40));
+        d
+    };
+    let first = at_head("a", vec![check("run:1", "SUCCESS")]);
+    cache.record_pr_detail(200, first.clone()).await.unwrap();
+    cache
+        .record_pr_detail(300, at_head("a", vec![]))
+        .await
+        .unwrap();
+    let got = stored(&cache).await;
+    assert_eq!(
+        (
+            got.checks,
+            got.checks_total,
+            got.checks_at_ms,
+            got.fetched_at_ms
+        ),
+        (first.checks, 1, 200, 300)
+    );
+    cache
+        .record_pr_detail(400, at_head("b", vec![]))
+        .await
+        .unwrap();
+    let got = stored(&cache).await;
+    assert_eq!((got.checks.len(), got.checks_at_ms), (0, 400));
+}
+
+/// NEX-75: "no checks" holds only while the head is younger than its
+/// repo keeps CI history; unread retention is 90 days public, 1 private.
+#[test]
+fn no_checks_on_an_old_head_is_unknown() {
+    use crate::ci::{CiNow, DAY_MS, Retention, Why};
+    const NOW: i64 = 1_800_000_000_000;
+    let view = |head_ago: Option<i64>, retention| PrDetailsView {
+        review_decision: None,
+        ci_state: None,
+        head_sha: Some("a".repeat(40)),
+        base_ref: None,
+        fetched_at_ms: NOW,
+        my_review: None,
+        ci_known: true,
+        ci_at_ms: NOW,
+        head_at_ms: head_ago.map(|d| NOW - d * DAY_MS),
+        retention,
+    };
+    let public = Retention::default();
+    let private = Retention {
+        days: None,
+        private: true,
+    };
+    let thirty = Retention {
+        days: Some(30),
+        private: true,
+    };
+    let expired = CiNow::Unknown(Why::MayHaveExpired);
+    assert_eq!(view(Some(10), public).ci(NOW), CiNow::Known(None));
+    assert_eq!(view(Some(100), public).ci(NOW), expired);
+    assert_eq!(view(Some(2), private).ci(NOW), expired);
+    assert_eq!(view(Some(20), thirty).ci(NOW), CiNow::Known(None));
+    assert_eq!(view(Some(31), thirty).ci(NOW), expired);
+    assert_eq!(
+        view(None, public).ci(NOW),
+        expired,
+        "an unknown date may be old"
+    );
+    // A state is a state, however old.
+    let mut v = view(Some(400), public);
+    v.ci_state = Some(CiState::Failure);
+    assert_eq!(v.ci(NOW), CiNow::Known(Some(CiState::Failure)));
+}
+
 /// A newer fetch replaces checks and threads as a whole: a thread that is
 /// gone on the host is gone here; an older fetch never overwrites it.
 #[tokio::test]
@@ -1178,10 +1304,16 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 15 to 3, as a cache from an older release would be.
+    // Undo steps 16 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE sync_state DROP COLUMN hidden_hint;
+        "ALTER TABLE repos DROP COLUMN ci_retention_checked_ms;
+         ALTER TABLE repos DROP COLUMN ci_retention_days;
+         ALTER TABLE pr_detail_state DROP COLUMN checks_at_ms;
+         ALTER TABLE pull_requests DROP COLUMN head_at_ms;
+         ALTER TABLE pull_requests DROP COLUMN ci_at_ms;
+         ALTER TABLE pull_requests DROP COLUMN ci_known;
+         ALTER TABLE sync_state DROP COLUMN hidden_hint;
          ALTER TABLE sync_state DROP COLUMN hidden_why;
          ALTER TABLE sync_state DROP COLUMN hidden_count;
          DROP INDEX landed_reverts;
@@ -1279,6 +1411,8 @@ mod since_review {
             review_decision: None,
             ci_state: None,
             head_sha: Some(head.into()),
+            ci_known: true,
+            head_at_ms: None,
         });
         p
     }

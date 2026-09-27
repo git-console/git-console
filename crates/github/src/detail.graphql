@@ -15,6 +15,7 @@ fragment Detail on PullRequest {
     nodes {
       commit {
         oid
+        committedDate
         statusCheckRollup {
           state
           contexts(first: 100) {

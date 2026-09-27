@@ -380,6 +380,21 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     or the authorize link) in `sync_state`. The next good fetch replaces
     them; a failure keeps them with the data they describe.
 
+25. CI history expires (schema step 16, NEX-75). From 2026-10-01 the host
+    deletes checks, runs and statuses older than a repo's retention.
+    - A PR's CI only moves forward: an answer with no checks, or one that
+      does not say (`ci_known = 0`), for the head a stored state belongs to
+      keeps that state and `ci_at_ms`, when it was seen. The same holds for
+      the stored checks (`pr_detail_state.checks_at_ms`).
+    - "No checks" holds only while the head (`head_at_ms`, its commit
+      date) is younger than the repo's retention; else it reads unknown.
+      The same holds for a landed commit's "no runs".
+    - `repos.ci_retention_days` is read once a day per world repo
+      (`/repos/{o}/{r}/actions/permissions/artifact-and-log-retention`).
+      NULL after a check means the token may not read it (a public repo
+      you do not belong to answers 403): then 90 days for a public repo
+      (its maximum), 1 day for a private one (its minimum).
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

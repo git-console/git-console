@@ -251,7 +251,9 @@ fn red(w: &RedWorkflow) -> Value {
 
 /// One landed commit with its PR, CI, first release and, when red, what
 /// changed since each red workflow was green.
-pub fn landed(row: &LandedRow) -> Value {
+/// `now_ms`: "no runs" on a commit older than its repo keeps CI history is
+/// "unknown" (NEX-75).
+pub fn landed(row: &LandedRow, now_ms: i64) -> Value {
     json!({
         "type": "landed",
         "repo": clean(&row.repo),
@@ -263,7 +265,7 @@ pub fn landed(row: &LandedRow) -> Value {
         "actor": opt(row.actor_login.as_deref()),
         "position": row.position,
         "pr": pr(row.pr),
-        "ci": ci(row.ci),
+        "ci": ci(row.ci_at(now_ms)),
         "failed": row.failed.iter().map(|n| clean(n)).collect::<Vec<_>>(),
         "release": release(&row.release),
         "red": row.red.iter().map(red).collect::<Vec<_>>(),
@@ -284,7 +286,7 @@ fn revert(link: &crate::landed::RevertLink) -> Value {
 
 /// "Is main green?": per repo, its newest landed commit and the CI on it.
 /// `rows` are newest first.
-pub fn branches(rows: &[LandedRow]) -> Vec<Value> {
+pub fn branches(rows: &[LandedRow], now_ms: i64) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     rows.iter()
         .filter(|r| seen.insert(r.repo.clone()))
@@ -294,7 +296,7 @@ pub fn branches(rows: &[LandedRow]) -> Vec<Value> {
                 "repo": clean(&r.repo),
                 "tip": r.oid,
                 "landed_at_ms": r.landed_at_ms,
-                "ci": ci(r.ci),
+                "ci": ci(r.ci_at(now_ms)),
                 "failed": r.failed.iter().map(|n| clean(n)).collect::<Vec<_>>(),
             })
         })
@@ -419,9 +421,10 @@ mod tests {
                 pr: PrLink::Pr(41),
             },
             reverted_by: crate::landed::RevertLink::Unknown,
+            retention: crate::ci::Retention::default(),
         };
         assert_eq!(
-            landed(&row),
+            landed(&row, 5),
             json!({
                 "type": "landed", "repo": "org/app", "oid": "c".repeat(40),
                 "headline": "Fix  it", "author": null, "landed_at_ms": 5, "kind": "pr_merge",
@@ -440,13 +443,17 @@ mod tests {
         direct.pr = PrLink::None;
         direct.ci = Ci::NoRuns;
         direct.release = Release::Unknown;
-        let v = landed(&direct);
+        let v = landed(&direct, 5);
         assert_eq!(
             (&v["pr"], &v["ci"], &v["release"]),
             (&json!("direct"), &json!("no_runs"), &json!("unknown"))
         );
+        // NEX-75: past the repo's CI retention, "no runs" may be deleted
+        // history: unknown.
+        let later = 5 + 90 * crate::ci::DAY_MS;
+        assert_eq!(landed(&direct, later)["ci"], json!("unknown"));
         assert_eq!(
-            branches(&[row.clone(), direct])[0],
+            branches(&[row.clone(), direct], 5)[0],
             json!({ "type": "branch", "repo": "org/app", "tip": "c".repeat(40),
                     "landed_at_ms": 5, "ci": "fail", "failed": ["Lint"] })
         );

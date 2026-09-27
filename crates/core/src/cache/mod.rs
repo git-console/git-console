@@ -325,6 +325,29 @@ impl Cache {
             .await
     }
 
+    /// Repos of `ids` whose CI retention was not read since `checked_before_ms`,
+    /// at most `limit`, with their `owner/name` (NEX-75).
+    pub async fn retention_due(
+        &self,
+        ids: Vec<u64>,
+        checked_before_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<(u64, String)>> {
+        self.call(move |conn| read::retention_due(conn, &ids, checked_before_ms, limit))
+            .await
+    }
+
+    /// A repo's CI retention as read at `checked_ms`; `None`: not readable.
+    pub async fn record_retention(
+        &self,
+        repo_db_id: u64,
+        days: Option<u32>,
+        checked_ms: i64,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_retention(conn, repo_db_id, days, checked_ms))
+            .await
+    }
+
     /// Stored blobs among `oids`.
     pub async fn get_blobs(&self, oids: Vec<String>) -> Result<Vec<(String, crate::diff::Blob)>> {
         self.call(move |conn| read::get_blobs(conn, &oids)).await

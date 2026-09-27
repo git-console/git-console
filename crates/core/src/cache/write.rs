@@ -70,6 +70,11 @@ pub struct PrRecord {
 pub struct PrDetails {
     pub review_decision: Option<ReviewDecision>,
     pub ci_state: Option<CiState>,
+    /// `false`: the answer did not say what the head's CI is (then
+    /// `ci_state` is `None`, and means nothing) (NEX-75).
+    pub ci_known: bool,
+    /// The head commit's date, for "CI history may have expired".
+    pub head_at_ms: Option<i64>,
     pub head_sha: Option<String>,
     /// The branch the PR targets; `None` when not asked for.
     pub base_ref: Option<String>,
@@ -362,14 +367,24 @@ pub(super) fn record_pr_detail(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
     let pk = upsert_pr(&tx, host, &d.pr, started)?.pk;
-    let stored: Option<i64> = tx
+    let stored: Option<(i64, Option<String>, i64)> = tx
         .query_row(
-            "SELECT fetched_at_ms FROM pr_detail_state WHERE pr_pk = ?1",
+            "SELECT fetched_at_ms, head_oid,
+                    EXISTS (SELECT 1 FROM pr_checks WHERE pr_pk = ?1)
+             FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(|e| Error::cache("read detail state", e))?;
+    // Checks only move forward (NEX-75): no checks for the head the stored
+    // checks belong to keeps them, with the time they were seen.
+    let new_head = d.pr.details.as_ref().and_then(|x| x.head_sha.clone());
+    let keep_checks = d.checks.is_empty()
+        && stored
+            .as_ref()
+            .is_some_and(|(_, head, any)| *any != 0 && head.is_some() && *head == new_head);
+    let stored = stored.map(|(at, _, _)| at);
     if stored.is_some_and(|s| started < s) {
         tx.commit().map_err(|e| Error::cache("commit write", e))?;
         return Ok(());
@@ -388,10 +403,13 @@ pub(super) fn record_pr_detail(
     tx.execute(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
                                       requested_total, requested_json, reviews_json, head_oid,
-                                      merge_known, merge_oid)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
+                                      merge_known, merge_oid, checks_at_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2)
          ON CONFLICT (pr_pk) DO UPDATE SET
-           fetched_at_ms = excluded.fetched_at_ms, checks_total = excluded.checks_total,
+           fetched_at_ms = excluded.fetched_at_ms,
+           checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
+           checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
+                               ELSE excluded.checks_at_ms END,
            threads_total = excluded.threads_total, requested_total = excluded.requested_total,
            requested_json = excluded.requested_json, reviews_json = excluded.reviews_json,
            head_oid = excluded.head_oid, merge_known = 1, merge_oid = excluded.merge_oid",
@@ -406,12 +424,15 @@ pub(super) fn record_pr_detail(
             // The head these checks belong to (NEX-53).
             d.pr.details.as_ref().and_then(|x| x.head_sha.clone()),
             d.merge_oid,
+            keep_checks,
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;
 
-    tx.execute("DELETE FROM pr_checks WHERE pr_pk = ?1", [pk])
-        .map_err(|e| Error::cache("replace checks", e))?;
+    if !keep_checks {
+        tx.execute("DELETE FROM pr_checks WHERE pr_pk = ?1", [pk])
+            .map_err(|e| Error::cache("replace checks", e))?;
+    }
     for c in &d.checks {
         tx.execute(
             "INSERT INTO pr_checks (pr_pk, check_key, kind, name, workflow, status, conclusion,
@@ -583,9 +604,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
                host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
                detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms,
-               base_ref)
+               base_ref, ci_known, ci_at_ms, head_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?19, ?25)",
             params![
                 repo_id,
                 number,
@@ -610,6 +631,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 mine,
                 mine_at,
                 pr.details.as_ref().and_then(|d| d.base_ref.as_deref()),
+                pr.details.as_ref().is_none_or(|d| d.ci_known),
+                pr.details.as_ref().and_then(|d| d.head_at_ms),
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
@@ -658,7 +681,20 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         tx.execute(
             // A fetch that did not ask for the viewer's review or the base
             // keeps what is stored: not asked is not "none" (NEX-53).
-            "UPDATE pull_requests SET review_decision = ?2, ci_state = ?3, head_sha = ?4,
+            // CI only moves forward (NEX-75): an answer that says no
+            // checks, or nothing, for the head a stored state belongs to
+            // keeps that state and the time it was seen. From 2026-10-01
+            // the host deletes old CI history; it never un-runs a check.
+            // (SET reads the row as it was before this update.)
+            "UPDATE pull_requests SET review_decision = ?2,
+               ci_state = CASE WHEN ?3 IS NULL AND ci_state IS NOT NULL AND head_sha IS ?4
+                               THEN ci_state ELSE ?3 END,
+               ci_at_ms = CASE WHEN ?3 IS NULL AND ci_state IS NOT NULL AND head_sha IS ?4
+                               THEN coalesce(ci_at_ms, detail_fetched_at_ms) ELSE ?5 END,
+               ci_known = CASE WHEN ?3 IS NULL AND ci_state IS NOT NULL AND head_sha IS ?4
+                               THEN 1 ELSE ?10 END,
+               head_at_ms = CASE WHEN head_sha IS ?4 THEN coalesce(?11, head_at_ms) ELSE ?11 END,
+               head_sha = ?4,
                detail_fetched_at_ms = ?5,
                my_review_oid = CASE WHEN ?6 THEN ?7 ELSE my_review_oid END,
                my_review_at_ms = CASE WHEN ?6 THEN ?8 ELSE my_review_at_ms END,
@@ -674,7 +710,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 known,
                 mine,
                 mine_at,
-                pr.details.as_ref().and_then(|d| d.base_ref.as_deref())
+                pr.details.as_ref().and_then(|d| d.base_ref.as_deref()),
+                pr.details.as_ref().is_none_or(|d| d.ci_known),
+                pr.details.as_ref().and_then(|d| d.head_at_ms),
             ],
         )
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
@@ -1449,5 +1487,22 @@ pub(super) fn record_landed_failure(
         params![to_i64(repo_db_id, "repo ID")?, started_ms, error],
     )
     .map_err(|e| Error::cache("store landed sync failure", e))?;
+    Ok(())
+}
+
+/// A repo's CI retention as read (NEX-75). `None`: the token may not read
+/// it; the views then fall back (90 days public, 1 day private).
+pub(super) fn record_retention(
+    conn: &mut Connection,
+    repo_db_id: u64,
+    days: Option<u32>,
+    checked_ms: i64,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE repos SET ci_retention_days = ?2, ci_retention_checked_ms = ?3
+         WHERE repo_db_id = ?1",
+        params![to_i64(repo_db_id, "repo ID")?, days, checked_ms],
+    )
+    .map_err(|e| Error::cache("store CI retention", e))?;
     Ok(())
 }
