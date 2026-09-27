@@ -4,6 +4,12 @@ all-features = true
 
 [advisories]
 yanked = "deny"
+ignore = [
+    # bincode 1.x is unmaintained. syntect uses it only to read the syntax
+    # and theme data built into the binary, never host data (ADR 0022).
+    # Review by 2027-03-27; drop this when syntect ships its PR #694.
+    { id = "RUSTSEC-2025-0141", reason = "syntect reads only built-in data with bincode (ADR 0022)" },
+]
 
 [licenses]
 # Permissive licences only. Add one here only with a reason in the commit.

@@ -22,6 +22,7 @@ pub mod paths;
 pub mod provider;
 pub mod review;
 pub mod session;
+pub mod syntax;
 pub mod text;
 pub mod time;
 

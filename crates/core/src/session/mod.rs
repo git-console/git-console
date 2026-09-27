@@ -211,6 +211,16 @@ pub enum Update {
     },
     /// Fetching a diff failed; a stored one, if any, stays on screen.
     DiffFailed { id: PrId, message: String },
+    /// Syntax colour for files of the stored diff for `head_oid` (NEX-72):
+    /// per file, the colours of its hunk lines in order. A file left out
+    /// stays plain (no known language, binary, too large).
+    Colours {
+        id: PrId,
+        head_oid: String,
+        files: Vec<(String, Vec<crate::syntax::LineColours>)>,
+    },
+    /// Reading the files for syntax colour failed: the diff stays plain.
+    ColoursFailed { id: PrId, message: String },
     /// A write is ready to confirm: what it depends on, read just now.
     Prepared {
         target: WriteTarget,
@@ -287,6 +297,10 @@ pub enum Command {
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
+    /// Colour these files of the PR's stored diff (NEX-72): read their
+    /// text (stored, else from the host), then colour it in a worker.
+    /// Answered with `Colours` or `ColoursFailed`.
+    Colour { id: PrId, paths: Vec<String> },
     /// Read what a write depends on; answered with `Prepared` or
     /// `WriteFailed`. Nothing is written.
     Prepare {
@@ -393,10 +407,103 @@ enum Done<P> {
     Events(PathBuf, Result<crate::events::WorldSync>),
     /// A diff fetch, and the cache of the account it wrote to.
     Diffed(PrId, PathBuf, Result<crate::diff::PrDiff>),
+    /// Syntax colour, and the cache of the account it read.
+    Coloured(PrId, PathBuf, Result<Coloured>),
     /// A prepare, and the cache of the account it read for.
     Prepared(WriteTarget, WriteKind, PathBuf, Result<WriteContext>),
     /// A write, the result, and whether fetching the PR again worked.
     Written(Box<Write>, Result<()>, Result<()>),
+}
+
+/// The colours of some files of one stored diff.
+struct Coloured {
+    head_oid: String,
+    files: Vec<(String, Vec<crate::syntax::LineColours>)>,
+}
+
+/// Read the text `paths` of the stored diff need, stored blobs first and
+/// the rest from the host (stored before use), then colour them in a
+/// blocking worker. A failed read changes nothing in the cache.
+async fn colour_files<P: Provider + Send + Sync>(
+    provider: Option<Arc<P>>,
+    cache: &Cache,
+    id: &PrId,
+    paths: Vec<String>,
+    clock: Clock,
+) -> Result<Coloured> {
+    use crate::diff::{Blob, needs_text, parse_patch};
+    let started = clock();
+    let diff = cache
+        .get_pr_diff(id.clone())
+        .await?
+        .ok_or_else(|| Error::Internal("no stored diff to colour".into()))?;
+    // Each asked file with its hunks and the blob it needs, if any.
+    let files: Vec<(String, Vec<crate::diff::Hunk>, Option<String>)> = diff
+        .files
+        .into_iter()
+        .filter(|f| paths.contains(&f.path))
+        .filter_map(|f| {
+            let hunks = parse_patch(f.patch.as_deref()?).ok()?;
+            let oid = if needs_text(&hunks) {
+                // A file with no blob named stays plain.
+                Some(f.blob_oid?)
+            } else {
+                None
+            };
+            Some((f.path, hunks, oid))
+        })
+        .collect();
+    let mut oids: Vec<String> = files.iter().filter_map(|(_, _, o)| o.clone()).collect();
+    oids.sort();
+    oids.dedup();
+    let mut blobs: std::collections::HashMap<String, Blob> =
+        cache.get_blobs(oids.clone()).await?.into_iter().collect();
+    let missing: Vec<String> = oids
+        .into_iter()
+        .filter(|o| !blobs.contains_key(o))
+        .collect();
+    if !missing.is_empty() {
+        let provider =
+            provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
+        let pr = cache
+            .get_pr(id.clone())
+            .await?
+            .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
+        let read: Vec<(String, Blob)> = provider
+            .blobs(&pr.summary.pr_ref.full_name, &missing)
+            .await?
+            .into_iter()
+            .filter_map(|(oid, blob)| Some((oid, blob?)))
+            .collect();
+        cache.record_blobs(started, read.clone()).await?;
+        blobs.extend(read);
+    }
+    let head_oid = diff.head_oid;
+    let files = tokio::task::spawn_blocking(move || {
+        files
+            .into_iter()
+            .filter_map(|(path, hunks, oid)| {
+                let text = match oid.map(|o| blobs.get(&o)) {
+                    None => None,
+                    Some(Some(Blob::Text(t))) => Some(t.as_str()),
+                    // Binary, too large, or not on the host: plain.
+                    Some(_) => return None,
+                };
+                match crate::syntax::colour_file(&path, &hunks, text) {
+                    Ok(colours) => colours.map(|c| (path, c)),
+                    Err(e) => {
+                        // Never expected: the host's text does not match
+                        // its own diff. The file stays plain.
+                        tracing::warn!("no syntax colour for a file: {e}");
+                        None
+                    }
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| Error::Internal(format!("the colour worker stopped: {e}")))?;
+    Ok(Coloured { head_oid, files })
 }
 
 /// A PR detail older than this is fetched again when opened.
@@ -1140,11 +1247,13 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(Some(diff)) => {
                 // Head and base (NEX-60): a retargeted PR's files change
                 // although its head does not. An unknown base checks the
-                // head only.
+                // head only. A diff stored before NEX-72 names no blobs:
+                // fetch it again once, for syntax colour.
                 let current = head.as_deref() == Some(diff.head_oid.as_str())
                     && base
                         .as_ref()
-                        .is_none_or(|b| diff.base_ref.as_ref() == Some(b));
+                        .is_none_or(|b| diff.base_ref.as_ref() == Some(b))
+                    && diff.blob_oids_known;
                 let u = Update::Diff {
                     id: id.clone(),
                     diff: Box::new(diff),
@@ -1200,6 +1309,53 @@ impl<P: Provider + Send + Sync> Session<P> {
                     e.log_text()
                 );
                 Update::DiffFailed {
+                    id,
+                    message: e.to_string(),
+                }
+            }
+        };
+        self.send(u).await
+    }
+
+    /// Colour files of the stored diff (NEX-72). Runs as one job; the loop
+    /// queues the next request until it ends.
+    fn colour<'a>(&self, id: PrId, paths: Vec<String>) -> Pending<'a, P>
+    where
+        P: 'a,
+    {
+        let shown = self.shown.clone();
+        let provider = self.provider.clone();
+        let clock = self.clock;
+        Box::pin(async move {
+            let Some((cache, _)) = shown else {
+                return Done::Coloured(
+                    id,
+                    PathBuf::new(),
+                    Err(Error::Internal("no account yet".into())),
+                );
+            };
+            let result = colour_files(provider, &cache, &id, paths, clock).await;
+            Done::Coloured(id, cache.path().to_owned(), result)
+        })
+    }
+
+    async fn coloured(&self, id: PrId, cache: PathBuf, result: Result<Coloured>) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
+        }
+        let u = match result {
+            Ok(c) => Update::Colours {
+                id,
+                head_oid: c.head_oid,
+                files: c.files,
+            },
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "reading files for syntax colour failed: {}",
+                    e.log_text()
+                );
+                Update::ColoursFailed {
                     id,
                     message: e.to_string(),
                 }
@@ -1391,6 +1547,10 @@ pub async fn run<P, C, F>(
     let mut find_pending: Option<Pending<'_, P>> = None;
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
+    // One colour job at a time; later requests wait in order (NEX-72).
+    let mut colour_pending: Option<Pending<'_, P>> = None;
+    let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>)> =
+        std::collections::VecDeque::new();
     let mut events_pending: Option<Pending<'_, P>> = None;
     let mut due_ms: Option<i64> = None;
     loop {
@@ -1473,6 +1633,14 @@ pub async fn run<P, C, F>(
                     }
                     alive && s.activity(None).await
                 }
+                Some(Command::Colour { id, paths }) => {
+                    if colour_pending.is_none() {
+                        colour_pending = Some(s.colour(id, paths));
+                    } else {
+                        colour_queue.push_back((id, paths));
+                    }
+                    true
+                }
                 Some(Command::Prepare { target, kind }) => {
                     if write_pending.is_some() {
                         s.send(Session::<P>::write_failed(target, kind, "another write is still running".into())).await
@@ -1511,6 +1679,7 @@ pub async fn run<P, C, F>(
                     | Done::Prepared(..)
                     | Done::Written(..)
                     | Done::Diffed(..)
+                    | Done::Coloured(..)
                     | Done::Events(..) => {
                         unreachable!("finds and writes run in their own slots")
                     }
@@ -1545,6 +1714,13 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::Diffed(id, cache, result) => s.diffed(id, cache, result).await,
                     _ => unreachable!("only diffs run here"),
+                }
+            },
+            done = async { colour_pending.as_mut().expect("guarded").await }, if colour_pending.is_some() => {
+                colour_pending = colour_queue.pop_front().map(|(id, paths)| s.colour(id, paths));
+                match done {
+                    Done::Coloured(id, cache, result) => s.coloured(id, cache, result).await,
+                    _ => unreachable!("only colours run here"),
                 }
             },
             done = async { find_pending.as_mut().expect("guarded").await }, if find_pending.is_some() => {

@@ -798,12 +798,14 @@ pub(super) fn record_pr_diff(
     };
     let changed = tx
         .execute(
-            "INSERT INTO pr_diffs (pr_pk, head_oid, base_oid, files_total, fetched_at_ms, base_ref)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO pr_diffs (pr_pk, head_oid, base_oid, files_total, fetched_at_ms,
+               base_ref, blob_oids_known)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (pr_pk) DO UPDATE SET
                head_oid = excluded.head_oid, base_oid = excluded.base_oid,
                base_ref = excluded.base_ref,
-               files_total = excluded.files_total, fetched_at_ms = excluded.fetched_at_ms
+               files_total = excluded.files_total, fetched_at_ms = excluded.fetched_at_ms,
+               blob_oids_known = excluded.blob_oids_known
              WHERE excluded.fetched_at_ms >= pr_diffs.fetched_at_ms",
             params![
                 pk,
@@ -811,7 +813,8 @@ pub(super) fn record_pr_diff(
                 d.base_oid,
                 to_i64(d.files_total, "file count")?,
                 started_ms,
-                d.base_ref
+                d.base_ref,
+                d.blob_oids_known
             ],
         )
         .map_err(|e| Error::cache("store diff", e))?;
@@ -821,8 +824,8 @@ pub(super) fn record_pr_diff(
         let mut insert = tx
             .prepare_cached(
                 "INSERT INTO pr_diff_files (pr_pk, position, path, previous_path, status,
-                   additions, deletions, patch)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                   additions, deletions, patch, blob_oid)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )
             .map_err(|e| Error::cache("prepare diff files", e))?;
         for (i, f) in d.files.iter().enumerate() {
@@ -836,11 +839,55 @@ pub(super) fn record_pr_diff(
                     to_i64(f.additions, "additions")?,
                     to_i64(f.deletions, "deletions")?,
                     f.patch,
+                    f.blob_oid,
                 ])
                 .map_err(|e| Error::cache(format!("store diff file {}", f.path), e))?;
         }
+        drop(insert);
+        // Blobs only a replaced diff named go with it (NEX-72).
+        tx.execute(
+            "DELETE FROM blobs WHERE oid NOT IN
+               (SELECT blob_oid FROM pr_diff_files WHERE blob_oid IS NOT NULL)",
+            [],
+        )
+        .map_err(|e| Error::cache("remove old blobs", e))?;
     }
     tx.commit().map_err(|e| Error::cache("commit diff", e))
+}
+
+/// Store blobs read for syntax colour (NEX-72), those a stored diff still
+/// names; a blob another fetch removed meanwhile is not kept. A stored
+/// blob never changes.
+pub(super) fn record_blobs(
+    conn: &mut Connection,
+    started_ms: i64,
+    blobs: &[(String, crate::diff::Blob)],
+) -> Result<()> {
+    use crate::diff::Blob;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    {
+        let mut insert = tx
+            .prepare_cached(
+                "INSERT INTO blobs (oid, kind, text, fetched_at_ms)
+                 SELECT ?1, ?2, ?3, ?4
+                 WHERE EXISTS (SELECT 1 FROM pr_diff_files WHERE blob_oid = ?1)
+                 ON CONFLICT (oid) DO NOTHING",
+            )
+            .map_err(|e| Error::cache("prepare blobs", e))?;
+        for (oid, blob) in blobs {
+            let (kind, text) = match blob {
+                Blob::Text(t) => ("text", Some(t.as_str())),
+                Blob::Binary => ("binary", None),
+                Blob::TooLarge => ("too_large", None),
+            };
+            insert
+                .execute(params![oid, kind, text, started_ms])
+                .map_err(|e| Error::cache("store blob", e))?;
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("commit blobs", e))
 }
 
 /// Store one repo's event sync in one transaction: new events (stored

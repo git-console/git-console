@@ -51,7 +51,9 @@ loses all colour.
   reason and a review date; drop the ignore when syntect ships PR #694.
 - Colour from the file text from the start: read the old and new blob of
   each opened file by SHA, cache it for ever, highlight in a worker.
-- Built in NEX-72. Word-level changes (NEX-47, ADR 0021) stay on top.
+- Built in NEX-72 (ADR 0022). Word-level changes (NEX-47, ADR 0021) stay on top.
+  The build reads only the new blob: the old side is the new text with the
+  hunks undone, so no merge base is needed (measured in NEX-72).
 
 ## Sources
 

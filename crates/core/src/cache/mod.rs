@@ -315,6 +315,21 @@ impl Cache {
             .await
     }
 
+    /// Store blobs read for syntax colour (NEX-72).
+    pub async fn record_blobs(
+        &self,
+        started_ms: i64,
+        blobs: Vec<(String, crate::diff::Blob)>,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_blobs(conn, started_ms, &blobs))
+            .await
+    }
+
+    /// Stored blobs among `oids`.
+    pub async fn get_blobs(&self, oids: Vec<String>) -> Result<Vec<(String, crate::diff::Blob)>> {
+        self.call(move |conn| read::get_blobs(conn, &oids)).await
+    }
+
     /// Store what changed since the viewer's review of one PR (NEX-38).
     pub async fn record_since_review(
         &self,

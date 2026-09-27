@@ -35,6 +35,8 @@ struct GhFile {
     deletions: u64,
     patch: Option<String>,
     previous_filename: Option<String>,
+    /// The file's blob at the head; for a removed file, the old blob.
+    sha: Option<String>,
 }
 
 /// `owner/repo` with only the characters GitHub allows, so nothing else
@@ -71,13 +73,20 @@ pub async fn pr_diff(
         let (batch, next) = client
             .rest_get::<Vec<GhFile>>(&format!("{pull_path}/files?per_page={PAGE}&page={page}"))
             .await?;
-        files.extend(batch.into_iter().map(|f| FileDiff {
-            path: f.filename,
-            previous_path: f.previous_filename,
-            status: FileStatus::parse(&f.status),
-            additions: f.additions,
-            deletions: f.deletions,
-            patch: f.patch,
+        files.extend(batch.into_iter().map(|f| {
+            FileDiff {
+                path: f.filename,
+                previous_path: f.previous_filename,
+                status: FileStatus::parse(&f.status),
+                additions: f.additions,
+                deletions: f.deletions,
+                patch: f.patch,
+                // Only a checked oid reaches the cache and a query (NEX-72).
+                blob_oid: f
+                    .sha
+                    .filter(|sha| f.status != "removed" && crate::since::is_oid(sha))
+                    .map(|sha| sha.to_ascii_lowercase()),
+            }
         }));
         if !next {
             break;
@@ -97,6 +106,7 @@ pub async fn pr_diff(
         files,
         files_total: before.changed_files,
         fetched_at_ms: started_ms,
+        blob_oids_known: true,
     })
 }
 

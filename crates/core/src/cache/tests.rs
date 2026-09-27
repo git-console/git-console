@@ -1124,10 +1124,13 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 12 to 3, as a cache from an older release would be.
+    // Undo steps 13 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pr_detail_state DROP COLUMN merge_oid;
+        "DROP TABLE blobs; DROP INDEX pr_diff_files_blob;
+         ALTER TABLE pr_diff_files DROP COLUMN blob_oid;
+         ALTER TABLE pr_diffs DROP COLUMN blob_oids_known;
+         ALTER TABLE pr_detail_state DROP COLUMN merge_oid;
          ALTER TABLE pr_detail_state DROP COLUMN merge_known;
          DROP TABLE main_chain; DROP TABLE release_tags;
          ALTER TABLE landed_sync DROP COLUMN tags_error;
@@ -1361,10 +1364,12 @@ mod diffs {
                     additions: 1,
                     deletions: 0,
                     patch: Some("@@ -1 +1,2 @@\n a\n+b".into()),
+                    blob_oid: None,
                 })
                 .collect(),
             files_total: paths.len() as u64,
             fetched_at_ms: at,
+            blob_oids_known: true,
         }
     }
 
@@ -1399,6 +1404,78 @@ mod diffs {
                 .await
                 .is_err(),
             "a diff for a PR the cache does not hold"
+        );
+    }
+
+    /// NEX-72: a blob is kept while a stored diff names it, and goes when
+    /// the diff that named it is replaced. A blob no diff names is not
+    /// stored. The schema refuses what is not an object ID.
+    #[tokio::test]
+    async fn blobs_live_as_long_as_a_stored_diff_names_them() {
+        use crate::diff::Blob;
+        let dir = Dir::new("diff-blobs");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let named = |oid: &str, at| {
+            let mut d = diff("1", at, &["x.rs"]);
+            d.files[0].blob_oid = Some(oid.to_owned());
+            d
+        };
+        cache
+            .record_pr_diff(id(1, 1), 200, named(&a, 200))
+            .await
+            .unwrap();
+        let blobs = vec![
+            (a.clone(), Blob::Text("fn a() {}\n".into())),
+            (b.clone(), Blob::Binary),
+        ];
+        cache.record_blobs(210, blobs).await.unwrap();
+        let both = vec![a.clone(), b.clone()];
+        assert_eq!(
+            cache.get_blobs(both.clone()).await.unwrap(),
+            [(a.clone(), Blob::Text("fn a() {}\n".into()))],
+            "b is named by no diff"
+        );
+        // A stored blob never changes.
+        cache
+            .record_blobs(220, vec![(a.clone(), Blob::TooLarge)])
+            .await
+            .unwrap();
+        assert_eq!(
+            cache.get_blobs(vec![a.clone()]).await.unwrap(),
+            [(a.clone(), Blob::Text("fn a() {}\n".into()))]
+        );
+        // The diff moves on to b: a goes, b can be stored.
+        cache
+            .record_pr_diff(id(1, 1), 300, named(&b, 300))
+            .await
+            .unwrap();
+        cache
+            .record_blobs(310, vec![(b.clone(), Blob::TooLarge)])
+            .await
+            .unwrap();
+        assert_eq!(
+            cache.get_blobs(both).await.unwrap(),
+            [(b.clone(), Blob::TooLarge)]
+        );
+        assert_eq!(
+            cache.get_pr_diff(id(1, 1)).await.unwrap().unwrap(),
+            named(&b, 300)
+        );
+        // Not an object ID: refused, and the stored diff stays.
+        assert!(
+            cache
+                .record_pr_diff(id(1, 1), 400, named("not-an-oid", 400))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            cache.get_pr_diff(id(1, 1)).await.unwrap().unwrap(),
+            named(&b, 300)
         );
     }
 }

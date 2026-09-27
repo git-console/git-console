@@ -150,6 +150,7 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
             additions: 33,
             deletions: 33,
             patch: Some(patch.clone()),
+            blob_oid: None,
         })
         .collect();
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
@@ -164,6 +165,7 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
             files,
             files_total: 50,
             fetched_at_ms: 0,
+            blob_oids_known: true,
         }),
         current: true,
     });
@@ -171,6 +173,29 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     let built = start.elapsed();
     eprintln!("diff rows built on arrival: {built:?}");
     assert!(built < BUDGET, "building the rows took {built:?}");
+    // Syntax colour for every line (NEX-72), as the session sends it:
+    // taking it in fits the budget too. The worker's own time is not on
+    // this thread.
+    let text: String = lines
+        .iter()
+        .filter(|l| !l.starts_with('-'))
+        .map(|l| format!("{}\n", &l[1..]))
+        .collect();
+    let hunks = ngt_core::diff::parse_patch(&patch).unwrap();
+    let colours = ngt_core::syntax::colour_file("file.rs", &hunks, Some(&text))
+        .unwrap()
+        .unwrap();
+    let start = Instant::now();
+    app.update(&ngt_core::session::Update::Colours {
+        id: queue::pr(0).id,
+        head_oid: "a".repeat(40),
+        files: (0..50)
+            .map(|i| (format!("src/module_{i}/file.rs"), colours.clone()))
+            .collect(),
+    });
+    let painted = start.elapsed();
+    eprintln!("syntax colour taken in: {painted:?}");
+    assert!(painted < BUDGET, "taking in the colours took {painted:?}");
     // The diff is on screen, not "Loading": the timing measures real rows.
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();

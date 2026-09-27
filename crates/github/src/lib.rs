@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod auth;
+pub mod blobs;
 pub mod client;
 pub mod detail;
 pub mod files;
@@ -188,6 +189,14 @@ impl Provider for GitHub {
 
     async fn tags(&self, repo_node_id: &str, from_ms: i64) -> Result<ngt_core::landed::TagList> {
         landed::tags(&self.client, repo_node_id, from_ms).await
+    }
+
+    async fn blobs(
+        &self,
+        full_name: &str,
+        oids: &[String],
+    ) -> Result<Vec<(String, Option<ngt_core::diff::Blob>)>> {
+        blobs::blobs(&self.client, full_name, oids).await
     }
 
     async fn merge_base(&self, repo_db_id: u64, a: &str, b: &str) -> Result<String> {

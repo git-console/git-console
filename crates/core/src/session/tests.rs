@@ -69,6 +69,9 @@ struct State {
     /// Answers for `pr_diff`, and how many calls came.
     diffs: Mutex<VecDeque<Result<crate::diff::PrDiff>>>,
     diff_calls: AtomicU32,
+    /// Answers for `blobs` (NEX-72), and the oids each call asked for.
+    blobs: Mutex<VecDeque<Result<BlobAnswer>>>,
+    blob_calls: Mutex<Vec<Vec<String>>>,
     /// Answers for `since_review`.
     since: Mutex<VecDeque<Result<crate::review::SinceReview>>>,
     /// Answers for `write_context`.
@@ -134,6 +137,9 @@ async fn seed_in(cache: &Cache, section: &Section, prs: Vec<PrRecord>, ago: Dura
         .unwrap();
 }
 
+/// One `blobs` answer: each oid and its blob, if the host has it.
+type BlobAnswer = Vec<(String, Option<crate::diff::Blob>)>;
+
 struct Fake(Arc<State>);
 
 impl Provider for Fake {
@@ -177,6 +183,16 @@ impl Provider for Fake {
         self.0.diff_calls.fetch_add(1, Ordering::SeqCst);
         let next = self.0.diffs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no diff answer".into())))
+    }
+
+    async fn blobs(
+        &self,
+        _full_name: &str,
+        oids: &[String],
+    ) -> Result<Vec<(String, Option<crate::diff::Blob>)>> {
+        self.0.blob_calls.lock().unwrap().push(oids.to_vec());
+        let next = self.0.blobs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no blobs answer".into())))
     }
 
     async fn since_review(
@@ -2125,9 +2141,11 @@ mod diffs {
                 additions: 1,
                 deletions: 0,
                 patch: Some("@@ -1 +1,2 @@\n a\n+b".into()),
+                blob_oid: None,
             }],
             files_total: 1,
             fetched_at_ms: 0,
+            blob_oids_known: true,
         }
     }
 
@@ -2220,6 +2238,154 @@ mod diffs {
             HEAD,
             "a failed fetch keeps the stored diff"
         );
+    }
+
+    const OID: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// A diff whose `a.rs` needs its text (blob `OID`) and whose added
+    /// `b.rs` does not: its hunk is the whole file.
+    fn named_diff() -> PrDiff {
+        let mut d = diff(HEAD);
+        d.files[0].patch = Some("@@ -2 +2 @@\n-let x = 1;\n+let x = 2;".into());
+        d.files[0].blob_oid = Some(OID.into());
+        d.files.push(FileDiff {
+            path: "b.rs".into(),
+            previous_path: None,
+            status: FileStatus::Added,
+            additions: 1,
+            deletions: 0,
+            patch: Some("@@ -0,0 +1 @@\n+fn b() {}".into()),
+            blob_oid: Some("f".repeat(40)),
+        });
+        d
+    }
+
+    fn colours(u: &Update) -> Option<Vec<(String, usize)>> {
+        match u {
+            Update::Colours {
+                head_oid, files, ..
+            } if head_oid == HEAD => Some(
+                files
+                    .iter()
+                    .map(|(p, lines)| (p.clone(), lines.iter().flatten().count()))
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    /// NEX-72: the host is asked for a blob once; after that it comes from
+    /// the cache. A file whose hunk is the whole file needs no blob.
+    #[tokio::test(start_paused = true)]
+    async fn colour_reads_each_blob_once() {
+        use crate::diff::Blob;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("colour-once").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(pr_id(1), clock(), named_diff())
+            .await
+            .unwrap();
+        state.blobs.lock().unwrap().push_back(Ok(vec![(
+            OID.into(),
+            Some(Blob::Text("fn a() {}\nlet x = 2;\n".into())),
+        )]));
+        let paths = vec!["a.rs".to_owned(), "b.rs".to_owned()];
+        for _ in 0..2 {
+            run.send(Command::Colour {
+                id: pr_id(1),
+                paths: paths.clone(),
+            })
+            .await;
+            let u = run
+                .until(|u| colours(u).is_some() || matches!(u, Update::ColoursFailed { .. }))
+                .await;
+            // Every line of both files has colours.
+            assert_eq!(
+                colours(&u),
+                Some(vec![("a.rs".into(), 2), ("b.rs".into(), 1)]),
+                "{u:?}"
+            );
+        }
+        assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
+    }
+
+    /// NEX-72: a refused, missing or rate-limited blob read says so; the
+    /// stored diff and blobs stay as they were.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_blob_read_says_so_and_changes_nothing() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("colour-fails").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(pr_id(1), clock(), named_diff())
+            .await
+            .unwrap();
+        let stored = cache.get_pr_diff(pr_id(1)).await.unwrap();
+        let host = || "github.com".to_owned();
+        state.blobs.lock().unwrap().extend([
+            Err(Error::Host {
+                host: host(),
+                message: "HTTP 403: Resource not accessible".into(),
+            }),
+            Err(Error::NotFound {
+                what: "repository org/repo".into(),
+            }),
+            Err(Error::RateLimited {
+                host: host(),
+                retry_after_secs: 60,
+            }),
+        ]);
+        for want in ["403", "not found", "rate limited"] {
+            run.send(Command::Colour {
+                id: pr_id(1),
+                paths: vec!["a.rs".into()],
+            })
+            .await;
+            let u = run
+                .until(|u| colours(u).is_some() || matches!(u, Update::ColoursFailed { .. }))
+                .await;
+            match &u {
+                Update::ColoursFailed { message, .. } => {
+                    assert!(message.contains(want), "{message}");
+                }
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(cache.get_pr_diff(pr_id(1)).await.unwrap(), stored);
+            assert_eq!(cache.get_blobs(vec![OID.into()]).await.unwrap(), []);
+        }
+    }
+
+    /// NEX-72: a diff stored before blob oids were asked for is shown,
+    /// then fetched again once.
+    #[tokio::test(start_paused = true)]
+    async fn a_diff_without_blob_oids_is_fetched_again() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("diff-no-oids").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let mut old = diff(HEAD);
+        old.blob_oids_known = false;
+        cache.record_pr_diff(pr_id(1), clock(), old).await.unwrap();
+        state.diffs.lock().unwrap().push_back(Ok(named_diff()));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let first = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&first), Some((HEAD.to_owned(), false)));
+        let second = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&second), Some((HEAD.to_owned(), true)));
+        let now = cache.get_pr_diff(pr_id(1)).await.unwrap().unwrap();
+        assert_eq!((now.files, now.blob_oids_known), (named_diff().files, true));
     }
 
     /// NEX-60 (P7): a stacked PR retargeted to another base keeps its

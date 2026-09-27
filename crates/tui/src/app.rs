@@ -312,6 +312,16 @@ impl App {
             action => action,
         };
         self.handle_action(action);
+        self.ask_colour();
+    }
+
+    /// Send the top view's syntax colour request, if it has one (NEX-72).
+    fn ask_colour(&mut self) {
+        if self.theme.syntax
+            && let Some(cmd) = self.top_mut().wants_colour()
+        {
+            self.send(cmd);
+        }
     }
 
     /// Whether the help is open.
@@ -880,6 +890,7 @@ impl App {
         for view in &mut self.stack {
             view.update(event);
         }
+        self.ask_colour();
     }
 
     pub fn render(&self, frame: &mut Frame) {
@@ -1382,10 +1393,12 @@ mod tests {
                             additions: 1,
                             deletions: 1,
                             patch: Some("@@ -1,2 +1,2 @@\n x\n-y\n+z".into()),
+                            blob_oid: None,
                         })
                         .collect(),
                     files_total: 2,
                     fetched_at_ms: 0,
+                    blob_oids_known: true,
                 }),
                 current: true,
             });

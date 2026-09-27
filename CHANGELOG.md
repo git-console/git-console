@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff shows syntax colour in the terminal's own 16 colours. Each file
+  is coloured from its first line, so a hunk that starts inside a comment
+  or a string is right. The `+` and `-` signs keep green and red; changed
+  words stay in reverse video. Only files that come on screen are read,
+  one GraphQL query for up to 10 files, and the text is kept in the cache
+  while a stored diff needs it. No syntax colour with `NO_COLOR` or the
+  ascii icon set. A failed read leaves the diff plain and says so in its
+  header.
 - The diff marks the words that changed in a line in reverse video, when a
   run of removed lines is followed by as many added lines. It works
   without colour and in ascii.

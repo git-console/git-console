@@ -72,6 +72,9 @@ pub struct FileDiff {
     pub deletions: u64,
     /// Unified hunks as GitHub sent them. `None`: GitHub sent none.
     pub patch: Option<String>,
+    /// The file's blob at the head, as the host names it: its text gives
+    /// the diff syntax colour (NEX-72). `None` for a removed file.
+    pub blob_oid: Option<String>,
 }
 
 impl FileDiff {
@@ -106,6 +109,9 @@ pub struct PrDiff {
     pub files_total: u64,
     /// When the fetch started.
     pub fetched_at_ms: i64,
+    /// The fetch asked for `blob_oid`. A diff stored before NEX-72 did
+    /// not: its files have none, which is not "no blob".
+    pub blob_oids_known: bool,
 }
 
 impl PrDiff {
@@ -114,6 +120,17 @@ impl PrDiff {
     pub fn complete(&self) -> bool {
         self.files.len() as u64 >= self.files_total
     }
+}
+
+/// A blob as the host gave it, for syntax colour (NEX-72). Its content
+/// never changes, so it is stored by its oid for as long as a stored diff
+/// names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Blob {
+    Text(String),
+    Binary,
+    /// Larger than the host sends as text.
+    TooLarge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,6 +348,103 @@ pub fn word_changes(old: &str, new: &str) -> Option<(Changed, Changed)> {
 }
 
 /// `@@ -a[,b] +c[,d] @@ …` into ((a, b), (c, d)); a missing count is 1.
+/// The lines of both sides of a file, as far as the hunks reach (NEX-72).
+/// Lines outside the hunks are the same on both sides, so the old side is
+/// the new text with the hunks undone: no second file to read, and no
+/// merge base to find. Checks every context and added line against `new`:
+/// a text that does not match the diff is an error, never used.
+///
+/// `new` is the file's text at the head. A file whose hunk has an empty
+/// side (added or removed whole) needs none: the hunk is the whole file.
+pub fn sides<'a>(hunks: &'a [Hunk], new: Option<&'a str>) -> Result<Sides<'a>, String> {
+    if let Some(h) = whole(hunks) {
+        let side = |kind: LineKind| {
+            h.lines
+                .iter()
+                .filter(|l| l.kind == kind || l.kind == LineKind::Context)
+                .map(|l| l.text.as_str())
+                .collect()
+        };
+        return Ok(Sides {
+            old: side(LineKind::Removed),
+            new: side(LineKind::Added),
+        });
+    }
+    let text = new.ok_or("the file's text is needed")?;
+    // `split` keeps a `\r`, as the patch lines do; a final newline ends
+    // the last line and starts none.
+    let mut new: Vec<&str> = text.split('\n').collect();
+    if text.ends_with('\n') {
+        new.pop();
+    }
+    let mut old: Vec<&str> = Vec::new();
+    let mut at = 0usize;
+    // Errors name hunks by number: the log gets them, and host text (a
+    // hunk header holds code) must never reach the log (ADR 0008).
+    for (n, h) in hunks.iter().enumerate() {
+        let misfit = || format!("hunk {} does not fit the file", n + 1);
+        let ((old_start, old_len), (new_start, new_len)) =
+            hunk_range(&h.header).ok_or_else(misfit)?;
+        // The index of the hunk's first line on a side. A side with no
+        // lines in the hunk names the line before it.
+        let first = |start: u32, len: u32| {
+            if len == 0 {
+                Some(start as usize)
+            } else {
+                start.checked_sub(1).map(|s| s as usize)
+            }
+        };
+        let start = first(new_start, new_len)
+            .filter(|s| *s >= at && *s <= new.len())
+            .ok_or_else(misfit)?;
+        old.extend_from_slice(&new[at..start]);
+        at = start;
+        if Some(old.len()) != first(old_start, old_len) {
+            return Err(misfit());
+        }
+        for l in &h.lines {
+            match l.kind {
+                LineKind::Context | LineKind::Added => {
+                    if new.get(at) != Some(&l.text.as_str()) {
+                        return Err(format!("line {} differs from the diff", at + 1));
+                    }
+                    if l.kind == LineKind::Context {
+                        old.push(&l.text);
+                    }
+                    at += 1;
+                }
+                LineKind::Removed => old.push(&l.text),
+                LineKind::NoNewline => {}
+            }
+        }
+    }
+    old.extend_from_slice(&new[at..]);
+    Ok(Sides { old, new })
+}
+
+/// The hunk that is a whole file: one hunk with an empty side (`-0,0`
+/// or `+0,0`), as for an added or removed file.
+fn whole(hunks: &[Hunk]) -> Option<&Hunk> {
+    match hunks {
+        [h] => hunk_range(&h.header)
+            .filter(|(old, new)| *old == (0, 0) || *new == (0, 0))
+            .map(|_| h),
+        _ => None,
+    }
+}
+
+/// `sides` needs the file's text at the head for these hunks.
+pub fn needs_text(hunks: &[Hunk]) -> bool {
+    whole(hunks).is_none()
+}
+
+/// Both sides of a file, line by line, without line ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sides<'a> {
+    pub old: Vec<&'a str>,
+    pub new: Vec<&'a str>,
+}
+
 fn hunk_range(line: &str) -> Option<((u32, u32), (u32, u32))> {
     let inner = line.strip_prefix("@@ ")?;
     let (ranges, _) = inner.split_once(" @@")?;
@@ -421,6 +535,7 @@ mod tests {
             additions: adds,
             deletions: dels,
             patch: None,
+            blob_oid: None,
         };
         assert_eq!(
             file("added", 0, 0).no_patch_reason().unwrap(),
@@ -435,6 +550,50 @@ mod tests {
             "no content change"
         );
         assert_eq!(FileStatus::parse("mystery").letter(), '?');
+    }
+
+    /// NEX-72: the old side is the new text with the hunks undone. A
+    /// text that does not match the diff is refused, never used.
+    #[test]
+    fn the_old_side_is_the_new_text_with_the_hunks_undone() {
+        let old = "a\nb\nc\nd\ne\nf\ng\n";
+        let new = "a\nB\nc\nd\ne\nf\nG\nh\n";
+        let patch = "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -6,2 +6,3 @@\n f\n-g\n+G\n+h";
+        let hunks = parse_patch(patch).unwrap();
+        let got = sides(&hunks, Some(new)).unwrap();
+        assert_eq!(got.old, old.lines().collect::<Vec<_>>());
+        assert_eq!(got.new, new.lines().collect::<Vec<_>>());
+        // A pure insertion names the line before it.
+        let hunks = parse_patch("@@ -2,0 +3,1 @@\n+x").unwrap();
+        let got = sides(&hunks, Some("a\nb\nx\nc")).unwrap();
+        assert_eq!(got.old, ["a", "b", "c"]);
+        // Without a final newline, and with a CR kept on both sides.
+        let hunks = parse_patch("@@ -1 +1 @@\n-a\r\n+b\r").unwrap();
+        assert_eq!(sides(&hunks, Some("b\r")).unwrap().old, ["a\r"]);
+        // A text that does not match: a changed line, or too short.
+        let hunks = parse_patch(patch).unwrap();
+        assert!(sides(&hunks, Some("a\nX\nc\nd\ne\nf\nG\nh\n")).is_err());
+        assert!(sides(&hunks, Some("a\nB\nc\n")).is_err());
+        assert!(sides(&hunks, None).is_err());
+        // A hunk that starts at line 0 with lines is refused.
+        let bad = [Hunk {
+            header: "@@ -0,1 +0,1 @@".into(),
+            lines: vec![],
+        }];
+        assert!(sides(&bad, Some("a")).is_err());
+    }
+
+    /// An added or removed file needs no text: its hunk is the file.
+    #[test]
+    fn a_whole_file_hunk_is_its_own_text() {
+        let hunks = parse_patch("@@ -0,0 +1,2 @@\n+a\n+b").unwrap();
+        let got = sides(&hunks, None).unwrap();
+        assert_eq!((got.old.len(), got.new), (0, vec!["a", "b"]));
+        let hunks = parse_patch("@@ -1,2 +0,0 @@\n-a\n-b").unwrap();
+        assert_eq!(sides(&hunks, None).unwrap().old, ["a", "b"]);
+        // An insertion into a modified file is not a whole file.
+        let hunks = parse_patch("@@ -5,0 +6,1 @@\n+x").unwrap();
+        assert!(sides(&hunks, None).is_err());
     }
 
     /// NEX-47: runs of removed and added lines of the same length pair

@@ -126,7 +126,7 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
 - Do not add a dependency without an ADR. Approved crates, versions and features
-  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021); add an entry to `[workspace.dependencies]`
+  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022); add an entry to `[workspace.dependencies]`
   only in the PR that first uses it. cargo-shear fails on unused entries.
 - Docs are part of the product. When behaviour, contracts, setup or scope change,
   update the canonical doc in the same change. One canonical doc per topic; merge
@@ -325,6 +325,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `every_key_an_overlay_takes_is_in_its_hints` presses every key and
   checks. A view with a text input returns `typing() == true`, so the
   header hides the letter keys.
+- `pulls/{n}/files` diffs from the merge base, not from `base.sha` (the
+  base tip). The old side of a file is the new text with the hunks undone
+  (`diff::sides`, NEX-72). Each file's `sha` is its blob at the head; for
+  a removed file it is the old blob.
+- GraphQL `Blob.text` stops at about 512 KB and sets `isTruncated`.
+  `object(oid:)` gives `{}` for a non-blob and `null` for a missing oid.
+- Text snapshots do not show colour. Use `painted` (colour letters under
+  each row) or `marked` (reverse video) in `crates/tui/tests/render.rs`.
 - A `rest_get` path refuses only `.` and `..` segments, so a compare's
   `a...b` passes. Keep building paths from checked parts.
 

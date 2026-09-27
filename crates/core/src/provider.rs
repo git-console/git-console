@@ -135,6 +135,14 @@ pub trait Provider {
         from_ms: i64,
     ) -> impl Future<Output = Result<crate::landed::TagList>> + Send;
 
+    /// Blobs of a repo by oid, for diff syntax colour (NEX-72). An oid the
+    /// host does not have, or that is not a blob, is `None`.
+    fn blobs(
+        &self,
+        full_name: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, Option<crate::diff::Blob>)>>> + Send;
+
     /// The merge base of two commits of a repo: the best common ancestor.
     fn merge_base(
         &self,

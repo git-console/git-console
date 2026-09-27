@@ -1067,6 +1067,20 @@ mod files {
             ]
         );
         assert_eq!(d.files[0].previous_path.as_deref(), Some("README.md"));
+        // NEX-72: each file names its blob at the head; a removed file has
+        // none there (its `sha` is the old blob).
+        let oids: Vec<Option<&str>> = d.files.iter().map(|f| f.blob_oid.as_deref()).collect();
+        assert_eq!(
+            oids,
+            [
+                Some("4573f148bf2180971a7c24ec129e2838e12daa0c"),
+                Some("824074bcd6fa65bed3b32c9d35418c12a0f42767"),
+                Some("e303e4e4a1e74b7ccbccda82bfe3936d88704760"),
+                None,
+                Some("4fdc7972303377ff9a10ece892550f37056b9439"),
+            ]
+        );
+        assert!(d.blob_oids_known);
         for f in &d.files {
             if let Some(p) = &f.patch {
                 ngt_core::diff::parse_patch(p).unwrap();
@@ -1108,6 +1122,114 @@ mod files {
             .await;
         let err = gh.pr_diff("o/r", 9, 7).await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+    }
+}
+
+mod blobs {
+    //! NEX-72: blob text for syntax colour, in GitHub's real shapes
+    //! (cli/cli, 2026-09-27): text, binary, `{}` for an object that is not
+    //! a blob, `null` for a missing one, and a truncated text.
+
+    use super::*;
+    use ngt_core::diff::Blob;
+
+    fn oid(n: u32) -> String {
+        format!("{n:040x}")
+    }
+
+    #[tokio::test]
+    async fn every_blob_shape_maps_and_oids_go_as_variables() {
+        let (server, gh) = setup().await;
+        let answer: Value = serde_json::from_str(include_str!("fixtures/blobs_cli.json")).unwrap();
+        let text = answer["data"]["repository"]["b0"]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({
+                "variables": { "owner": "cli", "name": "cli", "o0": oid(0), "o4": oid(4) }
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let oids: Vec<String> = (0..5).map(oid).collect();
+        let got = gh.blobs("cli/cli", &oids).await.unwrap();
+        assert_eq!(
+            got,
+            [
+                (oid(0), Some(Blob::Text(text))),
+                (oid(1), Some(Blob::Binary)),
+                (oid(2), None),
+                (oid(3), None),
+                (oid(4), Some(Blob::TooLarge)),
+            ]
+        );
+        let body = &server.received_requests().await.unwrap()[0].body;
+        let query = serde_json::from_slice::<Value>(body).unwrap()["query"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(!query.contains(&oid(0)), "an oid in the query text");
+    }
+
+    /// Ten blobs per query; nothing that is not an object ID is sent.
+    #[tokio::test]
+    async fn blobs_are_read_in_batches_and_only_by_object_id() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "repository": {} } })),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let oids: Vec<String> = (0..12).map(oid).collect();
+        let got = gh.blobs("cli/cli", &oids).await.unwrap();
+        assert_eq!(got.len(), 12);
+        assert!(got.iter().all(|(_, b)| b.is_none()));
+        for bad in ["main", "HEAD:src/lib.rs", "../x"] {
+            assert!(gh.blobs("cli/cli", &[bad.to_owned()]).await.is_err());
+        }
+        assert!(gh.blobs("cli/../x", &oids).await.is_err());
+    }
+
+    /// A refused read, a repo that is gone, and a rate limit are errors;
+    /// nothing is made up.
+    #[tokio::test]
+    async fn a_refused_missing_or_limited_read_is_an_error() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "repository": null },
+                "errors": [{ "type": "NOT_FOUND", "path": ["repository"],
+                             "message": "Could not resolve to a Repository with the name 'o/r'." }]
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({ "message": "Resource not accessible by integration" })),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(429).set_body_json(json!({ "message": "slow down" })),
+            )
+            .mount(&server)
+            .await;
+        let mut got = Vec::new();
+        for _ in 0..3 {
+            got.push(gh.blobs("o/r", &[oid(1)]).await.unwrap_err().code());
+        }
+        assert_eq!(
+            got,
+            [ErrorCode::NotFound, ErrorCode::Host, ErrorCode::RateLimited]
+        );
     }
 }
 

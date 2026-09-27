@@ -68,6 +68,13 @@ pub trait Component {
         false
     }
 
+    /// Syntax colour to ask the session for now (the diff, NEX-72). The
+    /// app asks after each key and update, only when the theme shows
+    /// syntax colour.
+    fn wants_colour(&mut self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
     /// This view's part of the breadcrumb: the section, or the PR.
     fn crumb(&self) -> Option<String> {
         None

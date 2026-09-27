@@ -452,7 +452,8 @@ pub(super) fn get_pr_diff(
         .map_err(|e| Error::cache("begin read", e))?;
     let head = tx
         .query_row(
-            "SELECT d.pr_pk, d.head_oid, d.base_oid, d.files_total, d.fetched_at_ms, d.base_ref
+            "SELECT d.pr_pk, d.head_oid, d.base_oid, d.files_total, d.fetched_at_ms, d.base_ref,
+               d.blob_oids_known
              FROM pr_diffs d JOIN pull_requests p ON p.pk = d.pr_pk
              WHERE p.repo_db_id = ?1 AND p.number = ?2",
             params![
@@ -467,17 +468,19 @@ pub(super) fn get_pr_diff(
                     r.get::<_, i64>(3)?,
                     r.get::<_, i64>(4)?,
                     r.get::<_, Option<String>>(5)?,
+                    r.get::<_, bool>(6)?,
                 ))
             },
         )
         .optional()
         .map_err(|e| Error::cache("read diff", e))?;
-    let Some((pk, head_oid, base_oid, total, fetched_at_ms, base_ref)) = head else {
+    let Some((pk, head_oid, base_oid, total, fetched_at_ms, base_ref, blob_oids_known)) = head
+    else {
         return Ok(None);
     };
     let mut stmt = tx
         .prepare_cached(
-            "SELECT path, previous_path, status, additions, deletions, patch
+            "SELECT path, previous_path, status, additions, deletions, patch, blob_oid
              FROM pr_diff_files WHERE pr_pk = ?1 ORDER BY position",
         )
         .map_err(|e| Error::cache("prepare diff files", e))?;
@@ -490,13 +493,14 @@ pub(super) fn get_pr_diff(
                 r.get::<_, i64>(3)?,
                 r.get::<_, i64>(4)?,
                 r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
             ))
         })
         .map_err(|e| Error::cache("read diff files", e))?;
     let count = |v: i64, what: &str| u64::try_from(v).map_err(|_| corrupt(what, &v.to_string()));
     let mut files = Vec::new();
     for row in rows {
-        let (path, previous_path, status, adds, dels, patch) =
+        let (path, previous_path, status, adds, dels, patch, blob_oid) =
             row.map_err(|e| Error::cache("read diff file", e))?;
         files.push(FileDiff {
             path,
@@ -505,6 +509,7 @@ pub(super) fn get_pr_diff(
             additions: count(adds, "additions")?,
             deletions: count(dels, "deletions")?,
             patch,
+            blob_oid,
         });
     }
     drop(stmt);
@@ -516,7 +521,39 @@ pub(super) fn get_pr_diff(
         files,
         files_total: count(total, "file count")?,
         fetched_at_ms,
+        blob_oids_known,
     }))
+}
+
+/// Stored blobs among `oids` (NEX-72); an oid not stored is left out.
+pub(super) fn get_blobs(
+    conn: &Connection,
+    oids: &[String],
+) -> Result<Vec<(String, crate::diff::Blob)>> {
+    use crate::diff::Blob;
+    let mut stmt = conn
+        .prepare_cached("SELECT kind, text FROM blobs WHERE oid = ?1")
+        .map_err(|e| Error::cache("prepare blobs", e))?;
+    let mut out = Vec::new();
+    for oid in oids {
+        let row = stmt
+            .query_row([oid], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })
+            .optional()
+            .map_err(|e| Error::cache("read blob", e))?;
+        let blob = match row {
+            None => continue,
+            Some((kind, text)) => match (kind.as_str(), text) {
+                ("text", Some(t)) => Blob::Text(t),
+                ("binary", None) => Blob::Binary,
+                ("too_large", None) => Blob::TooLarge,
+                (k, _) => return Err(corrupt("blob kind", k)),
+            },
+        };
+        out.push((oid.clone(), blob));
+    }
+    Ok(out)
 }
 
 /// The repos of my world (NEX-48): every repo with a PR in a section, and

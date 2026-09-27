@@ -2106,6 +2106,7 @@ mod diff_view {
             additions: adds,
             deletions: dels,
             patch: patch.map(str::to_owned),
+            blob_oid: None,
         }
     }
 
@@ -2147,6 +2148,7 @@ mod diff_view {
             ],
             files_total: 5,
             fetched_at_ms: NOW - 2 * MIN,
+            blob_oids_known: true,
         }
     }
 
@@ -2275,6 +2277,140 @@ mod diff_view {
         // The sample's 1-to-2 change does not pair: nothing is reversed.
         let screen = marked(&open_with(IconSet::Unicode, false, sample()), 120, 40);
         assert!(!screen.contains('['), "{screen}");
+    }
+
+    /// The screen with a row of colour letters under each row: one per
+    /// cell (`.` the terminal's own colour, `r` red, `R` light red, …).
+    fn painted(h: &Harness, w: u16, rows: u16) -> String {
+        use ratatui::style::Color;
+        let mut terminal = Terminal::new(TestBackend::new(w, rows)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let mut out = String::new();
+        for y in 0..rows {
+            let mut text = String::new();
+            let mut marks = String::new();
+            for x in 0..w {
+                let cell = &buf[(x, y)];
+                text.push_str(cell.symbol());
+                marks.push(match cell.fg {
+                    Color::Reset => '.',
+                    Color::Black => 'k',
+                    Color::Red => 'r',
+                    Color::Green => 'g',
+                    Color::Yellow => 'y',
+                    Color::Blue => 'b',
+                    Color::Magenta => 'm',
+                    Color::Cyan => 'c',
+                    Color::Gray => 'w',
+                    Color::DarkGray => 'K',
+                    Color::LightRed => 'R',
+                    Color::LightGreen => 'G',
+                    Color::LightYellow => 'Y',
+                    Color::LightBlue => 'B',
+                    Color::LightMagenta => 'M',
+                    Color::LightCyan => 'C',
+                    Color::White => 'W',
+                    _ => '*',
+                });
+            }
+            out.push_str(text.trim_end());
+            out.push('\n');
+            if !marks.trim_end_matches('.').is_empty() {
+                out.push_str(marks.trim_end_matches('.'));
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// `changed_in_place`'s file at the head: the hunk starts at line 10.
+    const CONFIG_RS: &str = "use std::path::Path;\n\n/// Reads the config.\n///\n/// It fails when the file\n/// is missing.\nfn load(dir: &Path) -> Result<Config> {\n    // Next to the binary.\n    let _ = 0;\n    let path = dir.join(\"config.toml\");\n    let text = read_to_string(&path)?;\n    parse(&text)\n}\n";
+
+    fn colour_requests(h: &mut Harness) -> Vec<(PrId, Vec<String>)> {
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Colour { id, paths } => Some((id, paths)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The colours the session would send for `changed_in_place`.
+    fn config_colours(id: &PrId, head: &str) -> Update {
+        let patch = changed_in_place().files[0].patch.clone().unwrap();
+        let hunks = ngt_core::diff::parse_patch(&patch).unwrap();
+        let lines = ngt_core::syntax::colour_file("src/config.rs", &hunks, Some(CONFIG_RS))
+            .unwrap()
+            .unwrap();
+        Update::Colours {
+            id: id.clone(),
+            head_oid: head.into(),
+            files: vec![("src/config.rs".into(), lines)],
+        }
+    }
+
+    /// NEX-72: with colour, the diff asks for the files on screen once;
+    /// their lines take the syntax colours, the signs keep green and red,
+    /// and changed words stay in reverse video.
+    #[test]
+    fn syntax_colour_paints_the_lines_and_keeps_the_signs() {
+        let mut h = open_with(IconSet::Unicode, true, changed_in_place());
+        let asked = colour_requests(&mut h);
+        assert_eq!(asked.len(), 1);
+        let (id, paths) = &asked[0];
+        assert_eq!(paths, &["src/config.rs"]);
+        let before = painted(&h, 80, 12);
+        h.app.update(&config_colours(id, &"9".repeat(40)));
+        assert_eq!(painted(&h, 80, 12), before, "colours of another head");
+        h.app
+            .update(&config_colours(id, &changed_in_place().head_oid));
+        let after = painted(&h, 80, 12);
+        assert_ne!(after, before);
+        insta::assert_snapshot!("syntax_colour_80x12", after);
+        let screen = marked(&h, 80, 24);
+        assert!(screen.contains("[read_to_string]"), "{screen}");
+        // Scrolling asks for nothing new: the only file was asked.
+        h.press(KeyCode::Char('j'));
+        assert!(colour_requests(&mut h).is_empty());
+    }
+
+    /// Without colour (NO_COLOR) and in ascii, nothing is asked and
+    /// nothing changes. A failed read says so; the lines stay as they are.
+    #[test]
+    fn no_colour_asks_nothing_and_a_failure_says_so() {
+        // The PR the diff shows, from a view that asks.
+        let id = colour_requests(&mut open_with(IconSet::Unicode, true, changed_in_place()))
+            .remove(0)
+            .0;
+        for (icons, color) in [(IconSet::Unicode, false), (IconSet::Ascii, true)] {
+            let mut h = open_with(icons, color, changed_in_place());
+            assert!(colour_requests(&mut h).is_empty(), "{icons:?} {color}");
+            let before = painted(&h, 80, 12);
+            h.app
+                .update(&config_colours(&id, &changed_in_place().head_oid));
+            assert_eq!(painted(&h, 80, 12), before, "{icons:?} {color}");
+        }
+        let mut h = open_with(IconSet::Unicode, true, changed_in_place());
+        let before = painted(&h, 80, 12);
+        h.app.update(&Update::ColoursFailed {
+            id,
+            message: "rate limited by github.com; retry in 60 s".into(),
+        });
+        let after = painted(&h, 200, 12);
+        assert!(
+            after.contains("no syntax colour: rate limited by github.com"),
+            "{after}"
+        );
+        // Only the header changed.
+        let rows = |s: &str| {
+            s.lines()
+                .skip_while(|l| !l.contains("src/config.rs"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&painted(&h, 80, 12)), rows(&before));
     }
 
     #[test]

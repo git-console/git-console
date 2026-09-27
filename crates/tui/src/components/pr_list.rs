@@ -741,6 +741,8 @@ impl Component for PrListView {
             | Update::WriteFailed { .. }
             | Update::Diff { .. }
             | Update::DiffFailed { .. }
+            | Update::Colours { .. }
+            | Update::ColoursFailed { .. }
             | Update::Activity(_)
             | Update::ActivityFailed(_)
             | Update::Landed(_)

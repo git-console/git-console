@@ -114,11 +114,15 @@ pub struct Theme {
     pub added: Style,
     pub removed: Style,
     pub hunk: Style,
+    /// Diff syntax colour is on (NEX-72): not with `NO_COLOR`, not in the
+    /// ascii set.
+    pub syntax: bool,
 }
 
 impl Theme {
     /// `color: false` when `NO_COLOR` is set; glyphs still tell every state.
     pub fn new(set: IconSet, color: bool) -> Self {
+        let syntax = color && set != IconSet::Ascii;
         let fg = |c: Color| {
             if color {
                 Style::new().fg(c)
@@ -140,7 +144,35 @@ impl Theme {
             added: fg(Color::Green),
             removed: fg(Color::Red),
             hunk: fg(Color::Cyan),
+            syntax,
         }
+    }
+
+    /// Syntax colour `index` of the terminal's palette (NEX-72): 0–15 as
+    /// the 16 named colours, so the terminal's theme applies.
+    pub fn syntax_colour(index: u8) -> Style {
+        const NAMED: [Color; 16] = [
+            Color::Black,
+            Color::Red,
+            Color::Green,
+            Color::Yellow,
+            Color::Blue,
+            Color::Magenta,
+            Color::Cyan,
+            Color::Gray,
+            Color::DarkGray,
+            Color::LightRed,
+            Color::LightGreen,
+            Color::LightYellow,
+            Color::LightBlue,
+            Color::LightMagenta,
+            Color::LightCyan,
+            Color::White,
+        ];
+        Style::new().fg(NAMED
+            .get(usize::from(index))
+            .copied()
+            .unwrap_or(Color::Indexed(index)))
     }
 
     /// A bordered block with a title, drawn with this theme's border glyphs.

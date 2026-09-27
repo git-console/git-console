@@ -268,7 +268,9 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     the set in one transaction; an older fetch changes nothing. It is
     fetched again when the PR's head or base branch differs from the
     stored one (`base_ref`, schema step 7: a retargeted PR has a new diff
-    on the same head).
+    on the same head). Each file keeps its blob at the head (`blob_oid`,
+    schema step 13, NEX-72; none for a removed file). A diff stored before
+    that step has `blob_oids_known = 0` and is fetched again once.
 
 17. Events (schema step 6, NEX-48) come from each world repo's activity
     feed: `events` (key `activity:<host id>`; kind, ref and times verbatim;
@@ -348,6 +350,16 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     before both runs lists are complete: past that, "no green run stored
     since <date>", and no range. "Green again" is the first green result
     after the commit.
+
+22. Blobs for diff syntax colour (schema step 13, NEX-72). `blobs` holds
+    a file's text at the head by its object ID, or that it is `binary` or
+    `too_large` (GitHub sends at most about 512 KB of text). A blob's
+    content never changes: a stored row is never updated. A blob is stored
+    only while a stored diff names it, and goes in the same transaction
+    that stores a diff that no longer names it. A failed read stores
+    nothing. The old side of a file is not stored: it is the new text with
+    the hunks undone (`diff::sides`), which also checks the text against
+    the diff.
 
 ## Tests the implementation must have
 

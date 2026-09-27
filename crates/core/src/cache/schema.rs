@@ -402,6 +402,26 @@ ALTER TABLE pr_detail_state ADD COLUMN merge_known INTEGER NOT NULL DEFAULT 0
 ALTER TABLE pr_detail_state ADD COLUMN merge_oid TEXT
   CHECK (merge_oid IS NULL OR (merge_known = 1 AND length(merge_oid) IN (40, 64)));
 "#,
+    // Step 13 (NEX-72): each diff file's blob at the head, and the blobs
+    // read for syntax colour. A blob's content never changes, so a row is
+    // never updated; blobs no stored diff names are removed when a diff
+    // is stored. `blob_oids_known` is 0 on diffs from before this step.
+    r#"
+ALTER TABLE pr_diffs ADD COLUMN blob_oids_known INTEGER NOT NULL DEFAULT 0
+  CHECK (blob_oids_known IN (0, 1));
+ALTER TABLE pr_diff_files ADD COLUMN blob_oid TEXT
+  CHECK (blob_oid IS NULL
+         OR (length(blob_oid) IN (40, 64) AND blob_oid NOT GLOB '*[^0-9a-f]*'));
+CREATE INDEX pr_diff_files_blob ON pr_diff_files (blob_oid) WHERE blob_oid IS NOT NULL;
+
+CREATE TABLE blobs (
+  oid           TEXT PRIMARY KEY
+                CHECK (length(oid) IN (40, 64) AND oid NOT GLOB '*[^0-9a-f]*'),
+  kind          TEXT NOT NULL CHECK (kind IN ('text', 'binary', 'too_large')),
+  text          TEXT CHECK ((kind = 'text') = (text IS NOT NULL)),
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

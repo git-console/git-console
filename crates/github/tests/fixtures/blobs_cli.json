@@ -1,0 +1,23 @@
+{
+ "data": {
+  "repository": {
+   "b0": {
+    "isBinary": false,
+    "isTruncated": false,
+    "text": "package fontutil\n\nimport (\n\t\"image\"\n\t\"image/color\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n\t\"golang.org/x/image/font/gofont/gomono\"\n\t\"golang.org/x/image/font/gofont/gomonobold\"\n\t\"golang.org/x/image/font/gofont/gomonobolditalic\"\n\t\"golang.org/x/image/font/gofont/gomonoitalic\"\n\t\"golang.org/x/image/font/gofont/goregular\"\n)\n\nfunc TestOpen(t *testing.T) {\n\tfor _, tc := range []struct {\n\t\tname string\n\t\tfont []byte\n\t\terr  string\n\t}{\n\t\t{name: \"monospaced font\", font: gomono.TTF},\n\t\t{name: \"proportional font\", font: goregular.TTF, err: \"not monospaced\"},\n\t\t{name: \"invalid font\", font: []byte(\"not a font\"), err: \"parse selected\"},\n\t} {\n\t\tt.Run(tc.name, func(t *testing.T) {\n\t\t\tpath := filepath.Join(t.TempDir(), \"font.ttf\")\n\t\t\trequire.NoError(t, os.WriteFile(path, tc.font, 0o600))\n\t\t\tinfo, err := Probe(path)\n\t\t\tif tc.err != \"\" {\n\t\t\t\trequire.ErrorContains(t, err, tc.err)\n\t\t\t\treturn\n\t\t\t}\n\t\t\trequire.NoError(t, err)\n\t\t\trequire.NotEmpty(t, info.Family)\n\t\t\trequire.Len(t, info.SHA256, 64)\n\t\t})\n\t}\n}\n\nfunc TestDraw(t *testing.T) {\n\troot := t.TempDir()\n\tfor name, data := range map[string][]byte{\n\t\t\"Mono-Regular.ttf\": gomono.TTF, \"Mono-Bold.ttf\": gomonobold.TTF,\n\t\t\"Mono-Italic.ttf\": gomonoitalic.TTF, \"Mono-BoldItalic.ttf\": gomonobolditalic.TTF,\n\t} {\n\t\trequire.NoError(t, os.WriteFile(filepath.Join(root, name), data, 0o600))\n\t}\n\tfor _, tc := range []struct {\n\t\tname  string\n\t\ttext  string\n\t\tflags int\n\t\terr   string\n\t}{\n\t\t{name: \"regular\", text: \"Mona\"},\n\t\t{name: \"bold\", text: \"Mona\", flags: 1},\n\t\t{name: \"italic\", text: \"Mona\", flags: 2},\n\t\t{name: \"bold italic\", text: \"Mona\", flags: 3},\n\t\t{name: \"missing glyph is not fabricated\", text: \"\\U0010ffff\", err: \"no selected font\"},\n\t} {\n\t\tt.Run(tc.name, func(t *testing.T) {\n\t\t\tset, err := Open(filepath.Join(root, \"Mono-Regular.ttf\"), 18, nil)\n\t\t\trequire.NoError(t, err)\n\t\t\tdefer func() { require.NoError(t, set.Close()) }()\n\t\t\tcanvas := image.NewRGBA(image.Rect(0, 0, 8*set.CellWidth, set.CellHeight))\n\t\t\terr = set.DrawCells(canvas, 0, set.Ascent, tc.text, tc.flags, color.White)\n\t\t\tif tc.err != \"\" {\n\t\t\t\trequire.ErrorContains(t, err, tc.err)\n\t\t\t\treturn\n\t\t\t}\n\t\t\trequire.NoError(t, err)\n\t\t\trequire.NotEqual(t, make([]byte, len(canvas.Pix)), canvas.Pix)\n\t\t\tadvance, err := set.Measure(tc.text)\n\t\t\trequire.NoError(t, err)\n\t\t\trequire.Greater(t, advance, float64(0))\n\t\t})\n\t}\n\trequire.Equal(t, 0, Cells('\\u0301'))\n\trequire.Equal(t, 2, Cells('\\u754c'))\n\trequire.Equal(t, 1, Cells('M'))\n}\n"
+   },
+   "b1": {
+    "isBinary": true,
+    "isTruncated": false,
+    "text": null
+   },
+   "b2": {},
+   "b3": null,
+   "b4": {
+    "isBinary": false,
+    "isTruncated": true,
+    "text": "// the first 512 KB, cut for this fixture\n"
+   }
+  }
+ }
+}

@@ -60,7 +60,7 @@ Stage 1, now:
    are similar; skip lines over 400 characters. Built (NEX-47, ADR 0021),
    with token diffs instead of the `inline` feature.
 3. (Moved to NEX-71 on 2026-09-27; decided after doc 23: syntect +
-   two-face, coloured from the file text, built in NEX-72.) Syntax colour with syntect +
+   two-face, coloured from the file text, built in NEX-72, ADR 0022.) Syntax colour with syntect +
    two-face (fancy regex, no C), `Ansi` theme
    only: the terminal's own 16 colours, so no truecolor or background
    detection. A worker highlights visible hunks first and posts spans;
