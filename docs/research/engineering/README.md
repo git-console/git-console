@@ -29,6 +29,7 @@ the founder are tracked in Linear, not here.
 | `21-agent-interface-and-narrow-ui.md` | Agent output, cursor and skill; narrow header, comments, legend, glyphs | NEX-62, NEX-55 |
 | `22-correlation-and-broke-main.md` | PR to landing, CI and release; "what broke main"; reverts; drill-down keys | NEX-51, NEX-68, NEX-69 |
 | `23-syntax-colour-options.md` | Diff syntax colour: syntect, giallo, tree-sitter, arborium measured; a hunk needs the file | NEX-71, NEX-72 |
+| `25-speed-and-accuracy-patterns.md` | How Codex, Claude Code, helix, yazi, lazygit, k9s, fzf, client-go, Replicache and others stay fast and true; ngt's gaps | NEX-90 to NEX-94 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

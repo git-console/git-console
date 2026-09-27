@@ -261,9 +261,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
   can be reused after a delete. Events have `seq` and the cache has
   `cache_id` (NEX-66).
-- ALTER TABLE cannot add a CHECK to an existing table. Add the rule as a
-  `BEFORE INSERT` and `BEFORE UPDATE` trigger with `RAISE(ABORT, …)`
-  (schema step 10).
+- SQLite 3.53.0 (we bundle 3.53.2) adds `ALTER TABLE … ADD CONSTRAINT …
+  CHECK (…)` and `DROP CONSTRAINT`; the ADD fails if a stored row breaks
+  the rule. Use it for new rules; schema step 10 used triggers with
+  `RAISE(ABORT, …)` because older SQLite could not (doc 25).
 - Randomness and IDs in SQL: `lower(hex(randomblob(16)))` (the `cache_id`).
   Counters that must only grow live in `meta` (`event_seq`).
 - A cache from a newer ngt is rebuilt by an older build on purpose: the old
@@ -366,6 +367,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   never from the stored field alone.
 - gh sends usage telemetry for most commands (not `gh auth`). Run gh with
   `GH_TELEMETRY=0`; check with `GH_TELEMETRY=log` (NEX-77).
+- Wall time on shared CI runners varies by up to about 50% with no code
+  change. Gate precision with instruction counts (gungraun); keep
+  wall-clock tests as coarse smoke gates (doc 25, NEX-74).
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,
