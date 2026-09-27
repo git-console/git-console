@@ -350,6 +350,8 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
                 2 => Release::NoReleases,
                 _ => Release::Unknown,
             },
+            reverts: ngt_core::landed::RevertLink::None,
+            reverted_by: ngt_core::landed::RevertLink::None,
         })
         .collect();
     let feed = Feed {

@@ -1192,12 +1192,13 @@ pub(super) fn record_landed(
         let mut commit = tx
             .prepare_cached(
                 "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
-                   author_login, pr_state, pr_number)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                   author_login, pr_state, pr_number, reverts_known, reverts_oid)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
                  ON CONFLICT (repo_db_id, oid) DO UPDATE SET
                    event_key = excluded.event_key, position = excluded.position,
                    headline = excluded.headline, author_login = excluded.author_login,
-                   pr_state = excluded.pr_state, pr_number = excluded.pr_number",
+                   pr_state = excluded.pr_state, pr_number = excluded.pr_number,
+                   reverts_known = 1, reverts_oid = excluded.reverts_oid",
             )
             .map_err(|e| Error::cache("prepare landed commits", e))?;
         for c in &l.commits {
@@ -1215,7 +1216,8 @@ pub(super) fn record_landed(
                     c.headline,
                     c.author_login,
                     state,
-                    number
+                    number,
+                    c.reverts
                 ])
                 .map_err(|e| Error::cache(format!("store landed commit {}", c.oid), e))?;
         }

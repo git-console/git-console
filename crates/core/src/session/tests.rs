@@ -2853,6 +2853,7 @@ mod landed {
             parent: Some(o(parent)),
             headline: format!("commit {oid}"),
             author_login: Some("lena".into()),
+            reverts: None,
         }
     }
 
@@ -2946,6 +2947,79 @@ mod landed {
                 etag: Some("Q".into()),
             }),
         ]);
+    }
+
+    /// NEX-69: the merge `c` reverts the push `b`: `c` says what it
+    /// reverts, `b` what reverted it. A commit off the stored branch is
+    /// no link. A row stored before revert links makes "reverted by"
+    /// unknown, never "none".
+    #[tokio::test(start_paused = true)]
+    async fn a_revert_links_both_landed_commits() {
+        use crate::landed::RevertLink;
+        fresh_clock();
+        let (dir, cache, state) = setup("landed-revert").await;
+        first_sync(&state);
+        {
+            let mut h = state.history.lock().unwrap();
+            let page = h.front_mut().unwrap().as_mut().unwrap();
+            page.commits[0].reverts = Some(o('b'));
+            // `d` is on the feature branch, not the default branch.
+            page.commits[2].reverts = Some(o('d'));
+        }
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let f = feed(&cache).await;
+        let links: Vec<(char, RevertLink, RevertLink)> = f
+            .rows
+            .iter()
+            .map(|r| {
+                (
+                    r.oid.chars().next().unwrap(),
+                    r.reverts.clone(),
+                    r.reverted_by.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            links,
+            [
+                (
+                    'c',
+                    RevertLink::Commit {
+                        oid: o('b'),
+                        pr: PrLink::None
+                    },
+                    RevertLink::None
+                ),
+                (
+                    'b',
+                    RevertLink::None,
+                    RevertLink::Commit {
+                        oid: o('c'),
+                        pr: PrLink::Pr(42)
+                    }
+                ),
+            ]
+        );
+        // A row from before this step: nothing it names is known.
+        let path = cache.path().to_owned();
+        tokio::task::spawn_blocking(move || {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .execute(
+                    "UPDATE landed_commits SET reverts_known = 0, reverts_oid = NULL
+                     WHERE oid = ?1",
+                    [o('c')],
+                )
+                .unwrap();
+        })
+        .await
+        .unwrap();
+        let f = feed(&cache).await;
+        assert_eq!(f.rows[0].reverts, RevertLink::Unknown);
+        assert_eq!(f.rows[1].reverted_by, RevertLink::Unknown);
+        drop(dir);
     }
 
     #[tokio::test(start_paused = true)]

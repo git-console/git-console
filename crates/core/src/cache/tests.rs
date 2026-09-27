@@ -1124,10 +1124,13 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 13 to 3, as a cache from an older release would be.
+    // Undo steps 14 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE blobs; DROP INDEX pr_diff_files_blob;
+        "DROP INDEX landed_reverts;
+         ALTER TABLE landed_commits DROP COLUMN reverts_oid;
+         ALTER TABLE landed_commits DROP COLUMN reverts_known;
+         DROP TABLE blobs; DROP INDEX pr_diff_files_blob;
          ALTER TABLE pr_diff_files DROP COLUMN blob_oid;
          ALTER TABLE pr_diffs DROP COLUMN blob_oids_known;
          ALTER TABLE pr_detail_state DROP COLUMN merge_oid;

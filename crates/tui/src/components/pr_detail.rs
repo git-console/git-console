@@ -468,6 +468,14 @@ impl PrDetailView {
         spans.push(Span::raw(" · release "));
         let (release, release_style) = release_label(&tip.release, 40, t);
         spans.push(Span::styled(release, release_style));
+        // A rebase merge lands several commits; a revert can undo any.
+        if let Some(words) = l
+            .commits
+            .iter()
+            .find_map(|c| super::landed::revert_words("reverted by", &c.reverted_by))
+        {
+            spans.push(Span::styled(format!(" · {words}"), t.warn));
+        }
         Line::from(spans)
     }
 

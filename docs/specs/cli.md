@@ -45,7 +45,7 @@ show the same text.
 | `sync` | Syncs the section on screen now, like `r` | not implemented yet |
 | `doctor [--online]` | Says to run it in a shell | see below |
 | `activity [--repo R] [--actor LOGIN] [--type T]… [--since WHEN]` | Opens the feed of my world's events (also `a`). `T`: push, force-push, merge, branch (branch events show only when asked). `WHEN`: `30m`, `12h`, `7d` (default) or `last` (since I last looked), at most 90 days | Records in insertion order; see "Agents" below. `last` is refused: pass `--after` |
-| `landed [--repo R] [--since WHEN]` | Opens what landed on my world's default branches (also `L`): each commit with its PR (`#n`, `direct`, or unknown), its CI (pass, fail, running, cancelled, no runs, unknown) and the first release that holds it (a tag, `unreleased`, `no releases`, or unknown). Enter opens the commit's PR. On a red commit, a footer says per red workflow what changed since it was last green. `WHEN`: `30m`, `12h`, `1d` (default) up to `30d` | A snapshot of the window as records; see "Agents" below |
+| `landed [--repo R] [--since WHEN]` | Opens what landed on my world's default branches (also `L`): each commit with its PR (`#n`, `direct`, or unknown), its CI (pass, fail, running, cancelled, no runs, unknown) and the first release that holds it (a tag, `unreleased`, `no releases`, or unknown). Enter opens the commit's PR. A revert says what it reverts, and a reverted commit what reverted it. On a red commit, a footer says per red workflow what changed since it was last green. `WHEN`: `30m`, `12h`, `1d` (default) up to `30d` | A snapshot of the window as records; see "Agents" below |
 
 ## Agents (NEX-62)
 
@@ -69,6 +69,12 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `--limit` are refused. It prints at most 500 rows; `end.more` says to
   narrow it with `--repo` or `--since`. `branch` records say, per repo, the CI of the
   newest landed commit ("is main green").
+- A `landed` row's `reverts` and `reverted_by` (NEX-69) name the landed
+  commit it reverts and the one that reverts it: `{ "oid", "pr" }`, `null`
+  for none, or `"unknown"` while rows stored before ngt read commit
+  messages are in the window. The link comes from git's "This reverts
+  commit <oid>" in the commit's message, or in a merge's merged branch tip,
+  and only to a commit on the default branch.
 - `--fields a,b` keeps only those row fields (`type` stays); an unknown
   name is `usage`.
 - **Untrusted text:** host text is cleaned of control, bidi and invisible

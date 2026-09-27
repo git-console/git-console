@@ -40,6 +40,34 @@ pub struct MainCommit {
     pub parent: Option<String>,
     pub headline: String,
     pub author_login: Option<String>,
+    /// The commit it reverts, from its message or, for a merge, from its
+    /// merged branch tip's (NEX-69). See `reverted_oid`.
+    pub reverts: Option<String>,
+}
+
+/// The commit a message reverts: the object ID after "This reverts commit"
+/// (git's own words, also GitHub's revert button's). The message is host
+/// text: only a whole 40- or 64-hex ID is taken, never anything else.
+pub fn reverted_oid(message: &str) -> Option<String> {
+    const MARK: &str = "This reverts commit ";
+    message.match_indices(MARK).find_map(|(at, _)| {
+        let rest = &message[at + MARK.len()..];
+        let hex: String = rest.chars().take_while(char::is_ascii_hexdigit).collect();
+        matches!(hex.len(), 40 | 64).then(|| hex.to_ascii_lowercase())
+    })
+}
+
+/// A revert link between two commits of one branch (NEX-69).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevertLink {
+    /// Not known: stored before ngt read commit messages.
+    Unknown,
+    None,
+    /// That commit, on the branch, with its PR as stored.
+    Commit {
+        oid: String,
+        pr: PrLink,
+    },
 }
 
 /// One page of the default branch's history, newest first. It holds
@@ -326,6 +354,9 @@ pub struct LandedRow {
     pub release: Release,
     /// Its red workflows and what changed since each was green (NEX-68).
     pub red: Vec<RedWorkflow>,
+    /// The landed commit it reverts, and the one that reverts it (NEX-69).
+    pub reverts: RevertLink,
+    pub reverted_by: RevertLink,
 }
 
 /// Changes listed per red workflow at most; the rest are counted.
@@ -474,6 +505,8 @@ pub struct LandedCommit {
     pub headline: String,
     pub author_login: Option<String>,
     pub pr: PrLink,
+    /// The commit it reverts, if its message names one (NEX-69).
+    pub reverts: Option<String>,
 }
 
 /// What an event's mapping ended in.
@@ -893,6 +926,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
                 headline: c.headline.clone(),
                 author_login: c.author_login.clone(),
                 pr: prs.get(l.oid.as_str()).copied().unwrap_or(PrLink::Unknown),
+                reverts: c.reverts.clone(),
             });
         }
         out.events
@@ -1181,12 +1215,52 @@ fn is_zero(oid: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// NEX-69: only a whole object ID after git's words is taken; the
+    /// message is host text.
+    #[test]
+    fn a_revert_names_only_a_whole_object_id() {
+        let oid = "38316c1c4f275030e3df6666382922e75410d68b";
+        assert_eq!(
+            reverted_oid(&format!("Revert \"x\"\n\nThis reverts commit {oid}.")).as_deref(),
+            Some(oid)
+        );
+        // git's message for a merge: the first ID is the reverted one.
+        let merge = format!(
+            "This reverts commit {oid}, reversing\nchanges made to {}.",
+            "a".repeat(40)
+        );
+        assert_eq!(reverted_oid(&merge).as_deref(), Some(oid));
+        let upper = oid.to_ascii_uppercase();
+        assert_eq!(
+            reverted_oid(&format!("This reverts commit {upper}")).as_deref(),
+            Some(oid)
+        );
+        for bad in [
+            "This reverts commit 38316c1.".to_owned(),
+            format!("This reverts commit {oid}ab"),
+            format!("this reverts commit {oid}"),
+            format!("This reverts commit  {oid}"),
+            "Reverts cli/cli#14437".to_owned(),
+        ] {
+            assert_eq!(reverted_oid(&bad), None, "{bad}");
+        }
+        // A later mark counts when the first is not a whole ID.
+        assert_eq!(
+            reverted_oid(&format!(
+                "This reverts commit abc.\nThis reverts commit {oid}."
+            ))
+            .as_deref(),
+            Some(oid)
+        );
+    }
+
     fn c(oid: &str, parent: Option<&str>) -> MainCommit {
         MainCommit {
             oid: oid.into(),
             parent: parent.map(str::to_owned),
             headline: format!("commit {oid}"),
             author_login: None,
+            reverts: None,
         }
     }
 

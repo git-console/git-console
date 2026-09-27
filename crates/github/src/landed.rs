@@ -15,7 +15,7 @@
 
 use ngt_core::landed::{
     MainCommit, MainHistory, MergedPr, MergedPrs, PrLink, RunsPage, Tag, TagList, TagSource,
-    WorkflowRun,
+    WorkflowRun, reverted_oid,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
@@ -24,7 +24,8 @@ use crate::client::{Client, Conditional};
 use crate::since::is_oid;
 use crate::time::parse_ms;
 
-/// 1 point per page.
+/// 1 point per page. The bodies are for revert links (NEX-69): same cost,
+/// about 5 times the bytes (59 KB for 100 cli/cli commits).
 pub const HISTORY: &str = "query ($id: ID!, $after: String) {
   node(id: $id) {
     __typename
@@ -36,7 +37,11 @@ pub const HISTORY: &str = "query ($id: ID!, $after: String) {
             oid
             history(first: 100, after: $after) {
               pageInfo { hasNextPage endCursor }
-              nodes { oid messageHeadline parents(first: 1) { nodes { oid } } author { user { login } } }
+              nodes {
+                oid messageHeadline messageBody
+                parents(first: 2) { nodes { oid messageBody } }
+                author { user { login } }
+              }
             }
           }
         }
@@ -149,8 +154,16 @@ struct History {
 struct HistoryCommit {
     oid: String,
     message_headline: String,
-    parents: Nodes<Oid>,
+    message_body: String,
+    parents: Nodes<Parent>,
     author: Option<Author>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Parent {
+    oid: String,
+    message_body: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -215,8 +228,13 @@ pub async fn history(
             if !is_oid(&c.oid) {
                 return Err(bad(client, "commit ID"));
             }
+            let parents: Vec<Parent> = c.parents.nodes.into_iter().flatten().collect();
+            // A merge's revert is on its merged branch tip (cli/cli#14462).
+            let reverts = reverted_oid(&c.message_body)
+                .or_else(|| parents.get(1).and_then(|p| reverted_oid(&p.message_body)));
             Ok(MainCommit {
-                parent: c.parents.nodes.into_iter().flatten().next().map(|p| p.oid),
+                parent: parents.into_iter().next().map(|p| p.oid),
+                reverts,
                 oid: c.oid,
                 headline: c.message_headline,
                 author_login: c.author.and_then(|a| a.user).map(|u| u.login),

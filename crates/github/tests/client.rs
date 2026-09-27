@@ -1336,9 +1336,11 @@ mod landed {
                     "pageInfo": { "hasNextPage": true, "endCursor": format!("{TIP} 1") },
                     "nodes": [
                         { "oid": TIP, "messageHeadline": "Merge pull request #14516 from cli/bagtoad/allow-ghu-tokens-for-attach",
-                          "parents": { "nodes": [ { "oid": PARENT } ] }, "author": { "user": { "login": "BagToad" } } },
+                          "messageBody": "Allow ghu tokens for attach",
+                          "parents": { "nodes": [ { "oid": PARENT, "messageBody": "" } ] }, "author": { "user": { "login": "BagToad" } } },
                         { "oid": PARENT, "messageHeadline": "Merge pull request #14517 from cli/bagtoad/readme-seo",
-                          "parents": { "nodes": [ { "oid": GRAND } ] }, "author": { "user": null } }
+                          "messageBody": "",
+                          "parents": { "nodes": [ { "oid": GRAND, "messageBody": "" } ] }, "author": { "user": null } }
                     ] } } }
             } } })))
             .expect(1)
@@ -1354,7 +1356,42 @@ mod landed {
                 parent: Some(GRAND.into()),
                 headline: "Merge pull request #14517 from cli/bagtoad/readme-seo".into(),
                 author_login: None,
+                reverts: None,
             }
+        );
+    }
+
+    /// NEX-69: the revert of cli/cli#14437 by #14462 (2026-09-15, real
+    /// answer). #14462 was merged with a merge commit: its message says
+    /// nothing, its merged branch tip says "This reverts commit 38316c1…".
+    #[tokio::test]
+    async fn a_revert_is_read_from_the_commit_or_its_merged_tip() {
+        let (server, gh) = setup().await;
+        let answer: Value =
+            serde_json::from_str(include_str!("fixtures/history_cli_revert.json")).unwrap();
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let h = gh.main_history("R_1", None).await.unwrap();
+        let reverts: Vec<(&str, Option<&str>)> = h
+            .commits
+            .iter()
+            .map(|c| (&c.oid[..7], c.reverts.as_deref()))
+            .collect();
+        let reverted = Some("38316c1c4f275030e3df6666382922e75410d68b");
+        assert_eq!(
+            reverts,
+            [
+                ("0cf1092", reverted),
+                ("189706b", reverted),
+                ("9eb4db2", None)
+            ]
+        );
+        // The merge's first parent stays its first parent.
+        assert_eq!(
+            h.commits[0].parent.as_deref(),
+            Some("9eb4db2ba89017ea9dbcaed4f712dc4881f7f37b")
         );
     }
 

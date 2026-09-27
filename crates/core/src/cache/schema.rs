@@ -422,6 +422,20 @@ CREATE TABLE blobs (
   fetched_at_ms INTEGER NOT NULL
 ) STRICT;
 "#,
+    // Step 14 (NEX-69): the commit a landed commit reverts, from its
+    // message ("This reverts commit <oid>"), or its merged branch tip's.
+    // `reverts_known` is 0 on rows from before this step: not read, which
+    // is not "reverts nothing".
+    r#"
+ALTER TABLE landed_commits ADD COLUMN reverts_known INTEGER NOT NULL DEFAULT 0
+  CHECK (reverts_known IN (0, 1));
+ALTER TABLE landed_commits ADD COLUMN reverts_oid TEXT
+  CHECK (reverts_oid IS NULL
+         OR (reverts_known = 1 AND length(reverts_oid) IN (40, 64)
+             AND reverts_oid NOT GLOB '*[^0-9a-f]*'));
+CREATE INDEX landed_reverts ON landed_commits (repo_db_id, reverts_oid)
+  WHERE reverts_oid IS NOT NULL;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

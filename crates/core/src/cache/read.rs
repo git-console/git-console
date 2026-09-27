@@ -1374,7 +1374,7 @@ fn landed_rows<P: rusqlite::Params>(
     limit: &str,
     values: P,
 ) -> Result<Vec<crate::landed::LandedRow>> {
-    use crate::landed::{Ci, LandedRow, PrLink, WorkflowRun, ci_of};
+    use crate::landed::{Ci, LandedRow, PrLink, RevertLink, WorkflowRun, ci_of};
     let mut stmt = conn
         .prepare(&format!(
             "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
@@ -1398,6 +1398,38 @@ fn landed_rows<P: rusqlite::Params>(
              FROM workflow_runs WHERE repo_db_id = ?1 AND head_sha = ?2",
         )
         .map_err(|e| Error::cache("prepare landed runs", e))?;
+    // Revert links (NEX-69): only to a commit on the stored branch.
+    let mut reverts_of = conn
+        .prepare_cached(
+            "SELECT c.reverts_known, c.reverts_oid, t.pr_state, t.pr_number,
+                    t.oid IS NOT NULL OR m.oid IS NOT NULL
+             FROM landed_commits c
+             LEFT JOIN landed_commits t ON t.repo_db_id = c.repo_db_id AND t.oid = c.reverts_oid
+             LEFT JOIN main_chain m ON m.repo_db_id = c.repo_db_id AND m.oid = c.reverts_oid
+             WHERE c.repo_db_id = ?1 AND c.oid = ?2",
+        )
+        .map_err(|e| Error::cache("prepare landed reverts", e))?;
+    let mut reverted_by_of = conn
+        .prepare_cached(
+            "SELECT r.oid, r.pr_state, r.pr_number
+             FROM landed_commits r JOIN events e ON e.event_key = r.event_key
+             WHERE r.repo_db_id = ?1 AND r.reverts_oid = ?2
+             ORDER BY e.occurred_at_ms DESC, r.oid LIMIT 1",
+        )
+        .map_err(|e| Error::cache("prepare landed reverted by", e))?;
+    let mut unread_of = conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM landed_commits
+                            WHERE repo_db_id = ?1 AND reverts_known = 0)",
+        )
+        .map_err(|e| Error::cache("prepare landed unread", e))?;
+    let pr_link = |state: Option<String>, number: Option<i64>| -> Result<PrLink> {
+        Ok(match (state.as_deref(), number) {
+            (Some("pr"), Some(n)) => PrLink::Pr(positive(n, "PR number")?),
+            (Some("none"), _) => PrLink::None,
+            _ => PrLink::Unknown,
+        })
+    };
     type Raw = (
         (String, String, String, Option<String>, i64, String),
         (
@@ -1439,6 +1471,8 @@ fn landed_rows<P: rusqlite::Params>(
         .map_err(|e| Error::cache("read landed row", e))?;
     let mut rows = Vec::with_capacity(raw.len());
     let mut results: std::collections::HashMap<i64, Results> = Default::default();
+    // Per repo: a row stored before revert links exists (NEX-69).
+    let mut unread: std::collections::HashMap<i64, bool> = Default::default();
     type Releases = (Vec<crate::landed::StoredTag>, crate::landed::TagState);
     let mut releases: std::collections::HashMap<i64, Releases> = Default::default();
     for (
@@ -1517,7 +1551,56 @@ fn landed_rows<P: rusqlite::Params>(
                 }
             }
         }
+        let (known, target, t_state, t_number, on_branch): (
+            bool,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            bool,
+        ) = reverts_of
+            .query_row(params![repo_id, oid], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .map_err(|e| Error::cache("read landed reverts", e))?;
+        let reverts = match (known, target) {
+            (false, _) => RevertLink::Unknown,
+            (true, Some(t)) if on_branch => RevertLink::Commit {
+                oid: t,
+                pr: pr_link(t_state, t_number)?,
+            },
+            (true, _) => RevertLink::None,
+        };
+        let by: Option<(String, String, Option<i64>)> = reverted_by_of
+            .query_row(params![repo_id, oid], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()
+            .map_err(|e| Error::cache("read landed reverted by", e))?;
+        let reverted_by = match by {
+            Some((o, state, number)) => RevertLink::Commit {
+                oid: o,
+                pr: pr_link(Some(state), number)?,
+            },
+            // A row not read yet could name it: unknown, not "none".
+            None => {
+                let unread = match unread.entry(repo_id) {
+                    std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+                    std::collections::hash_map::Entry::Vacant(e) => *e.insert(
+                        unread_of
+                            .query_row([repo_id], |r| r.get::<_, bool>(0))
+                            .map_err(|e| Error::cache("read landed unread", e))?,
+                    ),
+                };
+                if unread {
+                    RevertLink::Unknown
+                } else {
+                    RevertLink::None
+                }
+            }
+        };
         rows.push(LandedRow {
+            reverts,
+            reverted_by,
             repo,
             oid,
             headline,

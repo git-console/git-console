@@ -1441,6 +1441,8 @@ mod tests {
             failed: vec![],
             release: Release::Unknown,
             red: vec![],
+            reverts: ngt_core::landed::RevertLink::None,
+            reverted_by: ngt_core::landed::RevertLink::None,
         };
         view.update(&Update::Landed(Box::new(Feed {
             rows: vec![row('a', PrLink::Pr(1)), row('b', PrLink::None)],

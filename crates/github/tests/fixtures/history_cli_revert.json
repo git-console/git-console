@@ -1,0 +1,83 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Repository",
+   "defaultBranchRef": {
+    "name": "trunk",
+    "target": {
+     "oid": "0cf1092493af067646fc5f3db9421c6a6ec9c938",
+     "history": {
+      "pageInfo": {
+       "hasNextPage": true,
+       "endCursor": "0cf1092493af067646fc5f3db9421c6a6ec9c938 3"
+      },
+      "nodes": [
+       {
+        "oid": "0cf1092493af067646fc5f3db9421c6a6ec9c938",
+        "messageHeadline": "Merge pull request #14462 from cli/revert-14437-williammartin-apple-c\u2026",
+        "messageBody": "\u2026odesign-action\n\nRevert \"Use internal Apple codesign action\"",
+        "parents": {
+         "nodes": [
+          {
+           "oid": "9eb4db2ba89017ea9dbcaed4f712dc4881f7f37b",
+           "messageBody": "Bump github.com/cli/go-gh/v2 to v2.16.1"
+          },
+          {
+           "oid": "189706bccb1686c68fb73c5bd9013358320a9e71",
+           "messageBody": "This reverts commit 38316c1c4f275030e3df6666382922e75410d68b."
+          }
+         ]
+        },
+        "author": {
+         "user": {
+          "login": "williammartin"
+         }
+        }
+       },
+       {
+        "oid": "189706bccb1686c68fb73c5bd9013358320a9e71",
+        "messageHeadline": "Revert \"Use internal Apple codesign action (#14437)\"",
+        "messageBody": "This reverts commit 38316c1c4f275030e3df6666382922e75410d68b.",
+        "parents": {
+         "nodes": [
+          {
+           "oid": "9eb4db2ba89017ea9dbcaed4f712dc4881f7f37b",
+           "messageBody": "Bump github.com/cli/go-gh/v2 to v2.16.1"
+          }
+         ]
+        },
+        "author": {
+         "user": {
+          "login": "williammartin"
+         }
+        }
+       },
+       {
+        "oid": "9eb4db2ba89017ea9dbcaed4f712dc4881f7f37b",
+        "messageHeadline": "Merge pull request #14461 from cli/bump-go-gh",
+        "messageBody": "Bump github.com/cli/go-gh/v2 to v2.16.1",
+        "parents": {
+         "nodes": [
+          {
+           "oid": "adeb51e2f094d848111100a543dd1941b4f4255d",
+           "messageBody": "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
+          },
+          {
+           "oid": "e09f1b1ca1176d8cef524adb8dfad0872d4b5620",
+           "messageBody": "Update the go-gh/v2 dependency from v2.16.0 to v2.16.1 in go.mod and go.sum."
+          }
+         ]
+        },
+        "author": {
+         "user": {
+          "login": "williammartin"
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

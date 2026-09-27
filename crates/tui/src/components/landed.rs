@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ngt_core::grammar::PrTarget;
-use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
+use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release, RevertLink};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -126,6 +126,21 @@ pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
         Ci::Unknown => (t.icons.unknown, "unknown", t.dim),
     };
     (format!("{icon} {word}"), style)
+}
+
+/// A revert link in words (NEX-69): `reverts #14437`, `reverted by
+/// 0cf1092`. Nothing when there is no link or it is not known: the view
+/// never claims "not reverted".
+pub(crate) fn revert_words(what: &str, link: &RevertLink) -> Option<String> {
+    let RevertLink::Commit { oid, pr } = link else {
+        return None;
+    };
+    Some(match pr {
+        PrLink::Pr(n) => format!("{what} #{n}"),
+        PrLink::None | PrLink::Unknown => {
+            format!("{what} {}", oid.chars().take(7).collect::<String>())
+        }
+    })
 }
 
 /// A landed commit's first release in at most `max` cells (NEX-65). A
@@ -481,6 +496,15 @@ impl LandedView {
         }
         if r.kind == "force_push" {
             spans.push(Span::styled("  force push", t.warn));
+        }
+        for words in [
+            revert_words("reverts", &r.reverts),
+            revert_words("reverted by", &r.reverted_by),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            spans.push(Span::styled(format!("  {words}"), t.warn));
         }
         Line::from(spans)
     }

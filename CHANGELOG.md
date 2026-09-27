@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:landed` links a revert to the change it reverts: the revert row says
+  "reverts #14437", the reverted row "reverted by #14462", and the PR view
+  of a reverted PR says so on its "Landed into" line. The link comes from
+  git's "This reverts commit <oid>" in the commit, or in a merge's merged
+  branch tip, and only to a commit on the default branch. `ngt landed`
+  rows gain `reverts` and `reverted_by`.
 - `o` opens the item in the browser: the PR in the list and the PR view,
   the PR's Files tab in the diff, the commit's PR (or the commit) in
   `:landed`. In `:activity`, a push opens what it changed (a compare), a

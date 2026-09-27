@@ -858,6 +858,8 @@ mod merged_pr {
             ci,
             release,
             red: vec![],
+            reverts: ngt_core::landed::RevertLink::None,
+            reverted_by: ngt_core::landed::RevertLink::None,
         }
     }
 
@@ -897,9 +899,15 @@ mod merged_pr {
         insta::assert_snapshot!(opened_with(v).screen(80, 24));
     }
 
+    /// NEX-69: a reverted PR says so on its landing line.
     #[test]
     fn merged_pr_200x50() {
-        let v = merged(vec![landed('a', Ci::Pass, tagged())], None);
+        let mut row = landed('a', Ci::Pass, tagged());
+        row.reverted_by = ngt_core::landed::RevertLink::Commit {
+            oid: "f".repeat(40),
+            pr: PrLink::Pr(4815),
+        };
+        let v = merged(vec![row], None);
         insta::assert_snapshot!(opened_with(v).screen(200, 50));
     }
 
@@ -2928,6 +2936,8 @@ mod landed_view {
             },
             red: if ci == Ci::Fail { red() } else { vec![] },
             release,
+            reverts: ngt_core::landed::RevertLink::None,
+            reverted_by: ngt_core::landed::RevertLink::None,
         }
     }
 
@@ -2984,7 +2994,22 @@ mod landed_view {
         ]
     }
 
+    /// NEX-69: the first commit was reverted, and the fourth reverts the
+    /// third (a direct push, so it names the commit).
     fn feed() -> Feed {
+        let mut f = base_feed();
+        f.rows[0].reverted_by = ngt_core::landed::RevertLink::Commit {
+            oid: "f".repeat(40),
+            pr: PrLink::Pr(14462),
+        };
+        f.rows[3].reverts = ngt_core::landed::RevertLink::Commit {
+            oid: f.rows[2].oid.clone(),
+            pr: PrLink::None,
+        };
+        f
+    }
+
+    fn base_feed() -> Feed {
         Feed {
             rows: vec![
                 row(

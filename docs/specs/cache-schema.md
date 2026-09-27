@@ -361,6 +361,16 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     the hunks undone (`diff::sides`), which also checks the text against
     the diff.
 
+23. Revert links (schema step 14, NEX-69). Each landed commit keeps the
+    commit its message reverts (`reverts_oid`): the 40/64-hex ID after
+    "This reverts commit", from its own message or, for a merge, from its
+    merged branch tip's (cli/cli#14462 was merged with a merge commit whose
+    own message names nothing). Only the ID is stored, never the message.
+    A link shows only to a commit on the stored branch (a landed row or the
+    main chain). `reverts_known = 0` marks rows from before the step: their
+    link is unknown, and while one is stored, "reverted by" is unknown too,
+    never "none".
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

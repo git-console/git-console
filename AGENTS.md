@@ -338,6 +338,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (`:landed --repo cli/cli`) first.
 - Never start a real browser in a test or live check: set `GH_BROWSER`
   to a script that logs its arguments (NEX-70).
+- Another session can switch branches in the main checkout while you
+  work: a commit once went straight to `main`. Build each issue in its own
+  worktree (`git worktree add .claude/worktrees/<issue> -b <branch>
+  origin/main`), check `git branch --show-current` in the commit command,
+  and push with `origin <branch>`.
+- A revert merged with a merge commit names the reverted commit only in
+  its merged branch tip, not in the merge's own message (cli/cli#14462).
+  The history query asks for both bodies at the same cost.
 - A `rest_get` path refuses only `.` and `..` segments, so a compare's
   `a...b` passes. Keep building paths from checked parts.
 

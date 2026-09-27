@@ -29,7 +29,9 @@ ngt landed   --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
   `end.more` is true, call again with the new `end.next`.
 - **What landed?** `ngt landed --ndjson --since 1d`. Each `landed` row has
   its PR (`pr`: a number, `"direct"` or `"unknown"`), its CI (`ci`), and the
-  first release that holds it (`release`). It prints at most 500 rows; if
+  first release that holds it (`release`). `reverts` and `reverted_by` link
+  a revert and the commit it undoes (`"unknown"` for older rows). It prints
+  at most 500 rows; if
   `end.more` is true, narrow it with `--repo` or a shorter `--since`.
 - **Is main green?** Read the `branch` records of `ngt landed`: one per
   repo, with the newest landed commit (`tip`) and its `ci`.

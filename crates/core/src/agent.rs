@@ -119,6 +119,8 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "failed",
             "release",
             "red",
+            "reverts",
+            "reverted_by",
         ],
     }
 }
@@ -265,7 +267,19 @@ pub fn landed(row: &LandedRow) -> Value {
         "failed": row.failed.iter().map(|n| clean(n)).collect::<Vec<_>>(),
         "release": release(&row.release),
         "red": row.red.iter().map(red).collect::<Vec<_>>(),
+        "reverts": revert(&row.reverts),
+        "reverted_by": revert(&row.reverted_by),
     })
+}
+
+/// A revert link (NEX-69): the commit and its PR, `null` for none, or
+/// `"unknown"` for a row stored before ngt read commit messages.
+fn revert(link: &crate::landed::RevertLink) -> Value {
+    match link {
+        crate::landed::RevertLink::Unknown => "unknown".into(),
+        crate::landed::RevertLink::None => Value::Null,
+        crate::landed::RevertLink::Commit { oid, pr: p } => json!({ "oid": oid, "pr": pr(*p) }),
+    }
 }
 
 /// "Is main green?": per repo, its newest landed commit and the CI on it.
@@ -400,6 +414,11 @@ mod tests {
                 green_again: None,
                 still_red: true,
             }],
+            reverts: crate::landed::RevertLink::Commit {
+                oid: "b".repeat(40),
+                pr: PrLink::Pr(41),
+            },
+            reverted_by: crate::landed::RevertLink::Unknown,
         };
         assert_eq!(
             landed(&row),
@@ -414,6 +433,7 @@ mod tests {
                     "changes": [{ "oid": "c".repeat(40), "pr": "unknown" }],
                     "changes_total": 1, "green_again": null, "still_red": true,
                 }],
+                "reverts": { "oid": "b".repeat(40), "pr": 41 }, "reverted_by": "unknown",
             })
         );
         let mut direct = row.clone();
