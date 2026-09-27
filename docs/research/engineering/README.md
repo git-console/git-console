@@ -42,3 +42,5 @@ the founder are tracked in Linear, not here.
 - The Search API sends no ETag, even authenticated, and finished CI does not
   change a PR's `updated_at` (found 2026-09-24). ADR 0007 replaces the polling
   part of ADR 0003.
+- tmux 3.7 and 3.7a lose the redraw at the end of a synchronized update;
+  use 3.7b or later (doc 24).

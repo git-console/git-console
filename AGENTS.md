@@ -348,6 +348,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   The history query asks for both bodies at the same cost.
 - A `rest_get` path refuses only `.` and `..` segments, so a compare's
   `a...b` passes. Keep building paths from checked parts.
+- GraphQL `search(type: ISSUE)` returns 0 rows, with no error, for a
+  query with `OR` or parentheses; `ISSUE_ADVANCED` returns them (NEX-76).
+- From 2026-10-01 GitHub deletes checks, runs and statuses older than the
+  repo's retention (default 90 days). No CI data for an old commit is
+  "unknown", never "none" (NEX-75).
+- gh sends usage telemetry for most commands (not `gh auth`). Run gh with
+  `GH_TELEMETRY=0`; check with `GH_TELEMETRY=log` (NEX-77).
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,
