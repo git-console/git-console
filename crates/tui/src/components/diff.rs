@@ -12,6 +12,7 @@ use ngt_core::cache::{PrSummary, ThreadRecord};
 use ngt_core::diff::{Changed, FileDiff, LineKind, PrDiff, pairs, parse_patch, word_changes};
 use ngt_core::session::{Command, Update};
 use ngt_core::syntax::{LineColours, Run};
+use ngt_core::web::Page;
 use ngt_proto::PrId;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -88,6 +89,12 @@ const KEYS: &[Entry] = &[
         label: "sync",
         priority: 4,
     },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 5,
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -97,6 +104,7 @@ const PAGE: usize = 3;
 const ENDS: usize = 4;
 const SIDEWAYS: usize = 5;
 const SYNC: usize = 6;
+const BROWSE: usize = 7;
 
 /// Columns `h` and `l` move.
 const SIDE_STEP: usize = 8;
@@ -159,6 +167,8 @@ pub struct DiffView {
     asked: HashSet<String>,
     /// Reading the files for syntax colour failed: why.
     colour_error: Option<String>,
+    /// What the last key did (`o`, NEX-70), until the next key.
+    said: Option<(String, bool)>,
 }
 
 impl DiffView {
@@ -186,6 +196,7 @@ impl DiffView {
             picker: None,
             asked: HashSet::new(),
             colour_error: None,
+            said: None,
         }
     }
 
@@ -373,6 +384,10 @@ impl DiffView {
                 ),
                 t.warn,
             ));
+        }
+        if let Some((text, bad)) = &self.said {
+            let style = if *bad { t.alert } else { t.dim };
+            spans.push(Span::styled(format!(" · {}", clean(text)), style));
         }
         if let Some(e) = self.colour_error.as_ref().filter(|_| t.syntax) {
             spans.push(Span::styled(
@@ -640,6 +655,10 @@ impl Component for DiffView {
         "Diff"
     }
 
+    fn say(&mut self, text: String, bad: bool) {
+        self.said = Some((text, bad));
+    }
+
     fn typing(&self) -> bool {
         self.picker.is_some()
     }
@@ -668,6 +687,7 @@ impl Component for DiffView {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
+        self.said = None;
         if self.picker.is_some() {
             return self.picker_key(key);
         }
@@ -711,6 +731,14 @@ impl Component for DiffView {
             (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
             (SIDEWAYS, _) => self.left = 0,
             (SYNC, _) => return Action::Send(Command::OpenDiff(self.id().clone())),
+            // Line comments belong in the browser (founder, 2026-09-25).
+            (BROWSE, _) => {
+                return Action::Send(Command::Browse(Page::Pr {
+                    repo: self.pr.pr_ref.full_name.clone(),
+                    number: self.pr.pr_ref.number,
+                    files: true,
+                }));
+            }
             _ => return Action::None,
         }
         Action::Consumed

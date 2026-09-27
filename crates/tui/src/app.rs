@@ -862,6 +862,9 @@ impl App {
                 self.notify(&target.pr, text, true);
             }
             Update::History(lines) => self.history.clone_from(lines),
+            // What `o` did (NEX-70): the view on top asked.
+            Update::Browsing { url } => self.top_mut().say(format!("opening {url}"), false),
+            Update::BrowseFailed { message } => self.top_mut().say(message.clone(), true),
             Update::Found { target, pr } => {
                 if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
                     self.bar = None;
@@ -1160,20 +1163,29 @@ impl App {
             )
             .collect();
         own.sort_by_key(|e| e.priority);
-        let mut hidden = 0;
-        // " +N" on the help hint takes room too.
-        while !own.is_empty()
-            && own.iter().map(cells).sum::<usize>() + if hidden > 0 { 4 } else { 0 } > room
-        {
+        let mut hidden = 0usize;
+        // " +N" on the help hint takes room too, as wide as N is.
+        let count = |n: usize| if n > 0 { format!(" +{n}").len() } else { 0 };
+        while !own.is_empty() && own.iter().map(cells).sum::<usize>() + count(hidden) > room {
             own.pop();
             hidden += 1;
         }
-        room = room
-            .saturating_sub(own.iter().map(cells).sum::<usize>() + if hidden > 0 { 4 } else { 0 });
+        // With no view key left, the count gives way before `q quit` does.
+        let hidden = if own.is_empty() && count(hidden) > room {
+            0
+        } else {
+            hidden
+        };
+        room = room.saturating_sub(own.iter().map(cells).sum::<usize>() + count(hidden));
         // The breadcrumb gets what the keys left, cut in the middle.
         if let Some(c) = crumb {
             let text = fit_middle(&c, room.saturating_sub(3), self.theme.icons.ellipsis);
-            if !text.is_empty() {
+            // A crumb cut to a letter or two tells nothing: leave it out.
+            let kept = text
+                .chars()
+                .count()
+                .saturating_sub(if text == c { 0 } else { 1 });
+            if kept >= 3 {
                 spans.push(Span::styled(format!("· {text} "), self.theme.title));
             }
         }

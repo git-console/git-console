@@ -68,6 +68,10 @@ pub trait Component {
         false
     }
 
+    /// A short message about the last key, such as the page `o` opens
+    /// (NEX-70). Each view shows it where it shows its other notes.
+    fn say(&mut self, _text: String, _bad: bool) {}
+
     /// Syntax colour to ask the session for now (the diff, NEX-72). The
     /// app asks after each key and update, only when the theme shows
     /// syntax colour.

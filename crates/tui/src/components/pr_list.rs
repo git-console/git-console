@@ -10,6 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
 use ngt_core::filter::Filter;
 use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
+use ngt_core::web::Page;
 use ngt_proto::{PrId, PrState};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -96,6 +97,12 @@ const KEYS: &[Entry] = &[
         label: "section",
         priority: 4,
     },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 5,
+    },
 ];
 
 const OPEN: usize = 0;
@@ -105,6 +112,7 @@ const SYNC: usize = 3;
 const FILTER: usize = 4;
 const CLEAR: usize = 5;
 const SECTION: usize = 6;
+const BROWSE: usize = 7;
 
 /// The `/` filter: the text being typed, and the last filter that parsed.
 struct FilterState {
@@ -132,6 +140,8 @@ pub struct PrListView {
     /// The selected PR left the list in the last update: said once in the
     /// status line, until the next key.
     left: Option<String>,
+    /// What the last key did (`o`, NEX-70), until the next key.
+    said: Option<(String, bool)>,
     blocked: Option<(String, Option<String>)>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
@@ -151,6 +161,7 @@ impl PrListView {
             shown: Vec::new(),
             syncing: false,
             left: None,
+            said: None,
             blocked: None,
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
@@ -433,6 +444,10 @@ impl PrListView {
             }
             return Line::styled(text, t.alert);
         }
+        if let Some((text, bad)) = &self.said {
+            let style = if *bad { t.alert } else { t.dim };
+            return Line::styled(format!(" {}", clean(text)), style);
+        }
         if let Some(name) = &self.left {
             return Line::styled(
                 format!(" {} {} is no longer in this list", i.error, clean(name)),
@@ -624,6 +639,10 @@ impl Component for PrListView {
         "PR list"
     }
 
+    fn say(&mut self, text: String, bad: bool) {
+        self.said = Some((text, bad));
+    }
+
     fn typing(&self) -> bool {
         self.filter.as_ref().is_some_and(|f| f.editing)
     }
@@ -640,6 +659,7 @@ impl Component for PrListView {
         match index {
             CLEAR => self.filter.is_some(),
             SECTION => self.sections.len() > 1,
+            BROWSE => self.selected().is_some(),
             _ => true,
         }
     }
@@ -650,6 +670,7 @@ impl Component for PrListView {
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         self.left = None;
+        self.said = None;
         if self.filter.as_ref().is_some_and(|f| f.editing) {
             return self.filter_key(key);
         }
@@ -672,6 +693,15 @@ impl Component for PrListView {
                 _ => self.cursor.first(),
             },
             SYNC => return Action::Send(Command::Refresh),
+            BROWSE => {
+                return self.selected().map_or(Action::Consumed, |p| {
+                    Action::Send(Command::Browse(Page::Pr {
+                        repo: p.pr_ref.full_name.clone(),
+                        number: p.pr_ref.number,
+                        files: false,
+                    }))
+                });
+            }
             FILTER => {
                 let f = self.filter.get_or_insert_with(|| FilterState {
                     input: LineInput::default(),
@@ -743,6 +773,8 @@ impl Component for PrListView {
             | Update::DiffFailed { .. }
             | Update::Colours { .. }
             | Update::ColoursFailed { .. }
+            | Update::Browsing { .. }
+            | Update::BrowseFailed { .. }
             | Update::Activity(_)
             | Update::ActivityFailed(_)
             | Update::Landed(_)

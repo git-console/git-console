@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `o` opens the item in the browser: the PR in the list and the PR view,
+  the PR's Files tab in the diff, the commit's PR (or the commit) in
+  `:landed`. In `:activity`, a push opens what it changed (a compare), a
+  merge or new branch the commit; `:activity` now has a cursor (`j/k`
+  move). The browser starts as `gh` starts it: `GH_BROWSER`, then
+  `BROWSER`, then the system's opener, without a shell. On Linux with no
+  display (SSH), nothing starts and the view shows the URL. URLs are built
+  only from stored IDs, never from host text.
 - The diff shows syntax colour in the terminal's own 16 colours. Each file
   is coloured from its first line, so a hunk that starts inside a comment
   or a string is right. The `+` and `-` signs keep green and red; changed
@@ -139,6 +147,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The header's hidden-key count (`help +10`) no longer pushes `q quit`
+  off a narrow terminal, and a breadcrumb cut to a letter or two is left
+  out.
 - While you type (a filter, the `:` bar, the file picker) or a dialog is
   open, the header no longer offers keys that go to the input instead
   (`q`, `j/k`, `?`). The reviewer choice and the confirmation name every

@@ -333,6 +333,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `object(oid:)` gives `{}` for a non-blob and `null` for a missing oid.
 - Text snapshots do not show colour. Use `painted` (colour letters under
   each row) or `marked` (reverse video) in `crates/tui/tests/render.rs`.
+- Live checks start on the founder's review queue, which holds private
+  repos. Do not capture the list screen; filter views to a public repo
+  (`:landed --repo cli/cli`) first.
+- Never start a real browser in a test or live check: set `GH_BROWSER`
+  to a script that logs its arguments (NEX-70).
 - A `rest_get` path refuses only `.` and `..` segments, so a compare's
   `a...b` passes. Keep building paths from checked parts.
 

@@ -1262,6 +1262,63 @@ fn commands_of(h: &mut Harness) -> Vec<Command> {
         .collect()
 }
 
+/// The pages `o` asked the session to open (NEX-70).
+fn browsed(h: &mut Harness) -> Vec<ngt_core::web::Page> {
+    commands_of(h)
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Browse(page) => Some(page),
+            _ => None,
+        })
+        .collect()
+}
+
+/// NEX-70: `o` opens the PR in the list, the PR view and the diff (its
+/// Files tab); what happened shows where each view shows its notes.
+#[test]
+fn o_opens_the_pr_and_says_so() {
+    use ngt_core::web::Page;
+    let pr = |files| Page::Pr {
+        repo: "org/api-gateway".into(),
+        number: 4812,
+        files,
+    };
+    let url = "https://github.com/org/api-gateway/pull/4812";
+    let mut list = Harness::new(IconSet::Unicode).with(normal());
+    let _ = commands_of(&mut list);
+    list.press(KeyCode::Char('o'));
+    assert_eq!(browsed(&mut list), [pr(false)]);
+    list.app.update(&Update::Browsing { url: url.into() });
+    assert!(list.screen(100, 24).contains(&format!("opening {url}")));
+    let mut view = opened_with(with_detail(MIN));
+    let _ = commands_of(&mut view);
+    view.press(KeyCode::Char('o'));
+    assert_eq!(browsed(&mut view), [pr(false)]);
+    view.app.update(&Update::BrowseFailed {
+        message: "cannot open the browser: no browser opener found (xdg-open)".into(),
+    });
+    assert!(
+        view.screen(100, 24)
+            .contains("cannot open the browser: no browser opener found"),
+        "{}",
+        view.screen(100, 24)
+    );
+    let mut diff = diff_view::diff_open(IconSet::Unicode);
+    let _ = commands_of(&mut diff);
+    diff.press(KeyCode::Char('o'));
+    assert_eq!(browsed(&mut diff), [pr(true)]);
+    diff.app.update(&Update::Browsing {
+        url: format!("{url}/files"),
+    });
+    assert!(
+        diff.screen(200, 10)
+            .contains(&format!("opening {url}/files"))
+    );
+    // The note goes with the next key.
+    diff.press(KeyCode::Char('j'));
+    assert!(!diff.screen(200, 10).contains("opening"));
+}
+
 fn mine_view(prs: Vec<PrSummary>) -> SectionView {
     SectionView {
         key: ngt_core::session::Section::defaults()[1].key.clone(),
@@ -2626,6 +2683,52 @@ mod activity_view {
         }
     }
 
+    /// NEX-70 (founder, 2026-09-27): `o` opens what a push changed, the
+    /// commit a merge put there, and nothing for a deleted branch. The
+    /// cursor moves over events only.
+    #[test]
+    fn o_opens_the_push_or_the_commit() {
+        use ngt_core::web::Page;
+        let hex = |n: u64| format!("{n:x}").repeat(40);
+        let mut h = opened(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('o'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            browsed(&mut h),
+            [
+                Page::Compare {
+                    repo: "cli/cli".into(),
+                    before: hex(9),
+                    after: hex(10)[..40].to_owned(),
+                },
+                Page::Commit {
+                    repo: "cli/cli".into(),
+                    oid: hex(9),
+                },
+            ]
+        );
+        let mut gone = feed();
+        gone.rows[0] = row(
+            9,
+            "cli/cli",
+            "branch_deletion",
+            "refs/heads/x",
+            "BagToad",
+            MIN,
+        );
+        h.app.update(&Update::Activity(Box::new(gone)));
+        h.press(KeyCode::Char('g'));
+        h.press(KeyCode::Char('o'));
+        assert!(browsed(&mut h).is_empty());
+        let screen = h.screen(120, 12);
+        assert!(
+            screen.contains("nothing to open: the branch was deleted"),
+            "{screen}"
+        );
+    }
+
     /// `a` opens the feed; the answer arrives; UTC+2 as the local zone.
     pub(super) fn opened(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
@@ -2972,6 +3075,39 @@ mod landed_view {
         );
         h.app.update(&Update::Landed(Box::new(feed())));
         h
+    }
+
+    /// NEX-70: `o` opens the commit's PR, or the commit when it has none.
+    #[test]
+    fn o_opens_the_pr_or_the_commit() {
+        use ngt_core::web::Page;
+        let mut h = opened(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('o'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            browsed(&mut h),
+            [
+                Page::Pr {
+                    repo: "cli/cli".into(),
+                    number: 14437,
+                    files: false,
+                },
+                Page::Commit {
+                    repo: "org/web-app".into(),
+                    oid: "c".repeat(40),
+                },
+            ]
+        );
+        h.app.update(&Update::Browsing {
+            url: "https://github.com/org/web-app/commit/cc".into(),
+        });
+        assert!(
+            h.screen(120, 12)
+                .contains("opening https://github.com/org/web-app/commit/cc")
+        );
     }
 
     #[test]

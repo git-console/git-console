@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · landed   <j/k> move  <enter> open PR  <esc> back  <?> help +4  <q> quit  "
+" ngt · landed   <j/k> move  <enter> open PR  <esc> back  <?> help +5  <q> quit  "
 " Landed · x 1 failed CI · last 24 hours · 5 commits · 4 repos · synced 2m ago   "
 " x 1 repo failed to sync · x releases of 1 repo failed to sync · 2 landings not "
 " Today                                                                          "

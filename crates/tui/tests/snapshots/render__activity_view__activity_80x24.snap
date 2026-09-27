@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "opened(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt   <j/k> scroll  <:> command  <r> sync  <esc> back  <?> help +2  <q> quit   "
+" ngt   <j/k> move  <:> command  <r> sync  <esc> back  <?> help +3  <q> quit     "
 " Activity · ◉ 4 new since you looked 3h ago · last 7 days · 7 events · 5 repos ·"
 " ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)             "
 " Today                                                                          "

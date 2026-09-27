@@ -7,6 +7,7 @@ use ngt_core::checks::{Outcome, outcome, raw};
 use ngt_core::landed::PrLanding;
 use ngt_core::review::{FileChangeKind, SinceReview, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Update};
+use ngt_core::web::Page;
 use ngt_proto::{CiState, PrState, ReviewDecision};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -97,6 +98,12 @@ const KEYS: &[Entry] = &[
         label: "diff",
         priority: 2,
     },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 6,
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -110,6 +117,7 @@ const THREAD: usize = 7;
 const REPLY: usize = 8;
 const RESOLVE: usize = 9;
 const DIFF: usize = 10;
+const BROWSE: usize = 11;
 
 pub struct PrDetailView {
     pr: PrSummary,
@@ -853,6 +861,11 @@ impl Component for PrDetailView {
         NAME
     }
 
+    fn say(&mut self, text: String, bad: bool) {
+        self.notice = Some((text, bad));
+        self.changed();
+    }
+
     fn crumb(&self) -> Option<String> {
         Some(self.pr.pr_ref.to_string())
     }
@@ -907,6 +920,13 @@ impl Component for PrDetailView {
                 self.follow.set(true);
             }
             REPLY => return self.prepare(WriteKind::Reply),
+            BROWSE => {
+                return Action::Send(Command::Browse(Page::Pr {
+                    repo: self.pr.pr_ref.full_name.clone(),
+                    number: self.pr.pr_ref.number,
+                    files: false,
+                }));
+            }
             DIFF => {
                 let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
                 return Action::Push(Box::new(super::diff::DiffView::new(

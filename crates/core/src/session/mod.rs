@@ -221,6 +221,10 @@ pub enum Update {
     },
     /// Reading the files for syntax colour failed: the diff stays plain.
     ColoursFailed { id: PrId, message: String },
+    /// The browser is starting on this page (NEX-70).
+    Browsing { url: String },
+    /// The page did not open: why, with the URL when there is one.
+    BrowseFailed { message: String },
     /// A write is ready to confirm: what it depends on, read just now.
     Prepared {
         target: WriteTarget,
@@ -301,6 +305,9 @@ pub enum Command {
     /// text (stored, else from the host), then colour it in a worker.
     /// Answered with `Colours` or `ColoursFailed`.
     Colour { id: PrId, paths: Vec<String> },
+    /// Open a page of the account's host in the browser (NEX-70).
+    /// Answered with `Browsing`, then `BrowseFailed` if it did not open.
+    Browse(crate::web::Page),
     /// Read what a write depends on; answered with `Prepared` or
     /// `WriteFailed`. Nothing is written.
     Prepare {
@@ -1364,6 +1371,49 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(u).await
     }
 
+    /// Start the browser on `page` of the account's host, in a worker: a
+    /// launcher can take a while, and must never hold the loop.
+    async fn browse(&self, page: crate::web::Page) -> bool {
+        let Some((cache, _)) = &self.shown else {
+            return self
+                .send(Update::BrowseFailed {
+                    message: "no account yet".into(),
+                })
+                .await;
+        };
+        let Some(url) = crate::web::url(&page, &cache.account().host) else {
+            return self
+                .send(Update::BrowseFailed {
+                    message: "nothing to open: the item has no page".into(),
+                })
+                .await;
+        };
+        if !self.send(Update::Browsing { url: url.clone() }).await {
+            return false;
+        }
+        let updates = self.updates.clone();
+        tokio::spawn(async move {
+            let opened = tokio::task::spawn_blocking({
+                let url = url.clone();
+                move || crate::web::open(&url)
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("the browser worker stopped: {e}")));
+            let message = match opened {
+                Ok(crate::web::Opened::Started) => return,
+                Ok(crate::web::Opened::NoDisplay) => {
+                    format!("no display to open a browser on; open it yourself: {url}")
+                }
+                Err(e) => {
+                    tracing::warn!("opening the browser failed: {e}");
+                    format!("cannot open the browser: {e}; the page is {url}")
+                }
+            };
+            let _ = updates.send(Update::BrowseFailed { message }).await;
+        });
+        true
+    }
+
     /// When the open PR's detail is due, while the user is here.
     fn detail_wake_ms(&self) -> Option<i64> {
         if self.open_pr.is_none() || self.provider.is_none() || self.blocked {
@@ -1633,6 +1683,7 @@ pub async fn run<P, C, F>(
                     }
                     alive && s.activity(None).await
                 }
+                Some(Command::Browse(page)) => s.browse(page).await,
                 Some(Command::Colour { id, paths }) => {
                     if colour_pending.is_none() {
                         colour_pending = Some(s.colour(id, paths));

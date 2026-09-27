@@ -9,6 +9,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ngt_core::events::{Feed, FeedRow, Filter, Since};
 use ngt_core::session::{Command, Update};
+use ngt_core::web::Page;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -31,7 +32,7 @@ const KEYS: &[Entry] = &[
             Key::plain(KeyCode::Up),
         ],
         hint: "j/k",
-        label: "scroll",
+        label: "move",
         priority: 1,
     },
     Entry {
@@ -61,12 +62,19 @@ const KEYS: &[Entry] = &[
         label: "sync",
         priority: 2,
     },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 3,
+    },
 ];
 
-const SCROLL: usize = 0;
+const MOVE: usize = 0;
 const PAGE: usize = 1;
 const ENDS: usize = 2;
 const SYNC: usize = 3;
+const BROWSE: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -79,8 +87,13 @@ pub struct ActivityView {
     feed: Option<Feed>,
     error: Option<String>,
     rows: Vec<Row>,
+    /// The first row on screen, and the chosen event's row (NEX-70: `o`
+    /// opens it).
     top: usize,
+    sel: usize,
     page: std::cell::Cell<usize>,
+    /// What the last key did, until the next key.
+    note: Option<(String, bool)>,
     /// The user's time zone: days and clock times are local.
     tz: TimeZone,
     /// The look this view opened with: refreshes keep its window and
@@ -102,7 +115,9 @@ impl ActivityView {
             error: None,
             rows: Vec::new(),
             top: 0,
+            sel: 0,
             page: std::cell::Cell::new(20),
+            note: None,
             tz,
             pinned: None,
         }
@@ -117,8 +132,69 @@ impl ActivityView {
         }
     }
 
-    /// Day headers between the events.
+    /// The event the cursor is on.
+    fn chosen(&self) -> Option<&FeedRow> {
+        match self.rows.get(self.sel)? {
+            Row::Event(i) => self.feed.as_ref()?.rows.get(*i),
+            Row::Day(_) => None,
+        }
+    }
+
+    /// Move the cursor to the event row nearest `to`, looking in the
+    /// direction of `down` first, and keep it on screen.
+    fn select(&mut self, to: usize, down: bool) {
+        let last = self.rows.len().saturating_sub(1);
+        let to = to.min(last);
+        let event = |i: &usize| matches!(self.rows.get(*i), Some(Row::Event(_)));
+        let near = if down {
+            (to..=last)
+                .find(event)
+                .or_else(|| (0..to).rev().find(event))
+        } else {
+            (0..=to)
+                .rev()
+                .find(event)
+                .or_else(|| (to..=last).find(event))
+        };
+        self.sel = near.unwrap_or(0);
+        let page = self.page.get().max(1);
+        // Keep the day header above the first event of a day in view.
+        let head = if self.sel > 0 && matches!(self.rows[self.sel - 1], Row::Day(_)) {
+            self.sel - 1
+        } else {
+            self.sel
+        };
+        if head < self.top {
+            self.top = head;
+        } else if self.sel >= self.top + page {
+            self.top = self.sel + 1 - page;
+        }
+    }
+
+    /// The page of an event (NEX-70, founder 2026-09-27): what a push
+    /// changed, else the commit it put on the branch.
+    fn page_of(r: &FeedRow) -> Result<Page, &'static str> {
+        let e = &r.event;
+        let oid = |o: &Option<String>| o.clone().filter(|s| s.bytes().any(|b| b != b'0'));
+        let (before, after) = (oid(&e.before_oid), oid(&e.after_oid));
+        match (e.kind.as_str(), before, after) {
+            ("branch_deletion", ..) => Err("nothing to open: the branch was deleted"),
+            ("push" | "force_push", Some(before), Some(after)) => Ok(Page::Compare {
+                repo: r.repo.clone(),
+                before,
+                after,
+            }),
+            (_, _, Some(oid)) => Ok(Page::Commit {
+                repo: r.repo.clone(),
+                oid,
+            }),
+            _ => Err("nothing to open: this event names no commit"),
+        }
+    }
+
+    /// Day headers between the events. The cursor stays on its event.
     fn build(&mut self) {
+        let keep = self.chosen().map(|r| r.event.key.clone());
         let tz = &self.tz;
         let Some(feed) = &self.feed else {
             return;
@@ -136,6 +212,13 @@ impl ActivityView {
         }
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
+        let at = keep.and_then(|k| {
+            let feed = self.feed.as_ref()?;
+            self.rows
+                .iter()
+                .position(|r| matches!(r, Row::Event(i) if feed.rows[*i].event.key == k))
+        });
+        self.select(at.unwrap_or(self.sel), true);
     }
 
     /// The summary line, and the notes that say how far to trust it,
@@ -192,6 +275,13 @@ impl ActivityView {
             t.dim,
         ));
         let mut notes: Vec<Span<'static>> = Vec::new();
+        // What the last key did (NEX-70): the answer to it comes first.
+        if let Some((text, bad)) = &self.note {
+            notes.push(Span::styled(
+                clean(text),
+                if *bad { t.alert } else { t.warn },
+            ));
+        }
         // The last sync stopped or left repos out (NEX-52): first, as it
         // makes the rest less complete.
         if let Some(p) = &f.problem {
@@ -322,6 +412,14 @@ impl Component for ActivityView {
         "Activity"
     }
 
+    fn available(&self, index: usize) -> bool {
+        index != BROWSE || self.chosen().is_some()
+    }
+
+    fn say(&mut self, text: String, bad: bool) {
+        self.note = Some((text, bad));
+    }
+
     fn crumb(&self) -> Option<String> {
         Some("activity".into())
     }
@@ -343,17 +441,24 @@ impl Component for ActivityView {
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
-        let last = self.rows.len().saturating_sub(1);
         let page = self.page.get().max(1);
+        self.note = None;
         match (index, key.code) {
-            (SCROLL, KeyCode::Char('k') | KeyCode::Up) => self.top = self.top.saturating_sub(1),
-            (SCROLL, _) => self.top = (self.top + 1).min(last),
-            (PAGE, KeyCode::PageUp) => self.top = self.top.saturating_sub(page),
-            (PAGE, _) => self.top = (self.top + page).min(last),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
-            (ENDS, _) => self.top = self.rows.len().saturating_sub(page),
+            (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
+                self.select(self.sel.saturating_sub(1), false);
+            }
+            (MOVE, _) => self.select(self.sel + 1, true),
+            (PAGE, KeyCode::PageUp) => self.select(self.sel.saturating_sub(page), false),
+            (PAGE, _) => self.select(self.sel + page, true),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
+            (ENDS, _) => self.select(usize::MAX, false),
             // New events come back through `on_events_changed`.
             (SYNC, _) => return Action::Send(Command::SyncEvents),
+            (BROWSE, _) => match self.chosen().map(Self::page_of) {
+                Some(Ok(page)) => return Action::Send(Command::Browse(page)),
+                Some(Err(why)) => self.note = Some((why.into(), false)),
+                None => {}
+            },
             _ => return Action::None,
         }
         Action::Consumed
@@ -404,14 +509,25 @@ impl Component for ActivityView {
             .unwrap_or(0)
             .min(28);
         let t = ctx.theme;
+        // The page can be smaller than when the cursor last moved: keep
+        // the chosen row in view.
+        let top = if self.sel >= self.top + height {
+            self.sel + 1 - height
+        } else {
+            self.top
+        };
         let lines: Vec<Line> = self
             .rows
             .iter()
-            .skip(self.top)
+            .enumerate()
+            .skip(top)
             .take(height)
-            .map(|row| match row {
+            .map(|(at, row)| match row {
                 Row::Day(d) => {
                     Line::styled(format!(" {}", Self::day_label(*d, ctx, &self.tz)), t.title)
+                }
+                Row::Event(i) if at == self.sel => {
+                    Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w).style(t.selected)
                 }
                 Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w),
             })

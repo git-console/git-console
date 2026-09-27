@@ -1,0 +1,351 @@
+//! The host's web page of a PR, a commit or a push, and a browser to open
+//! it (NEX-70). Line comments, merge and CI logs are better in the browser.
+//!
+//! A URL is built only from checked parts: the host, `owner/name`, a
+//! number, object IDs. Never from host text. The browser starts as gh
+//! starts it: `GH_BROWSER`, then `BROWSER`, then the system's opener; no
+//! shell, the URL as the last argument, and no terminal (streams go to
+//! null), so a launcher cannot write over the screen.
+
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use ngt_proto::Host;
+
+/// A page of the host's web site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Page {
+    /// A PR, or its Files tab.
+    Pr {
+        repo: String,
+        number: u64,
+        files: bool,
+    },
+    Commit {
+        repo: String,
+        oid: String,
+    },
+    /// What a push changed.
+    Compare {
+        repo: String,
+        before: String,
+        after: String,
+    },
+}
+
+/// `owner/name` with only the characters the host allows in them.
+fn checked_repo(repo: &str) -> Option<&str> {
+    let (owner, name) = repo.split_once('/')?;
+    let part = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    (part(owner) && part(name)).then_some(repo)
+}
+
+fn is_oid(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The page's URL on `host`, or `None` if a part does not pass its check.
+pub fn url(page: &Page, host: &Host) -> Option<String> {
+    let base = |repo: &str| checked_repo(repo).map(|r| format!("https://{host}/{r}"));
+    match page {
+        Page::Pr {
+            repo,
+            number,
+            files,
+        } => {
+            let tab = if *files { "/files" } else { "" };
+            (*number > 0).then_some(())?;
+            Some(format!("{}/pull/{number}{tab}", base(repo)?))
+        }
+        Page::Commit { repo, oid } => {
+            is_oid(oid).then_some(())?;
+            Some(format!("{}/commit/{oid}", base(repo)?))
+        }
+        Page::Compare {
+            repo,
+            before,
+            after,
+        } => {
+            (is_oid(before) && is_oid(after)).then_some(())?;
+            Some(format!("{}/compare/{before}...{after}", base(repo)?))
+        }
+    }
+}
+
+/// What starting the browser did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opened {
+    Started,
+    /// Linux with no display (an SSH session): nothing was started; the
+    /// user opens the URL where they are.
+    NoDisplay,
+}
+
+/// What the choice of browser depends on, read once per `o`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Env {
+    pub gh_browser: Option<String>,
+    pub browser: Option<String>,
+    /// `DISPLAY` or `WAYLAND_DISPLAY` is set.
+    pub display: bool,
+    /// Windows Subsystem for Linux: `wslview` opens the Windows browser.
+    pub wsl: bool,
+}
+
+impl Env {
+    pub fn read() -> Self {
+        let set = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        Self {
+            gh_browser: set("GH_BROWSER"),
+            browser: set("BROWSER"),
+            display: set("DISPLAY").is_some() || set("WAYLAND_DISPLAY").is_some(),
+            wsl: set("WSL_DISTRO_NAME").is_some(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Mac,
+    Linux,
+    Windows,
+}
+
+impl Os {
+    pub fn this() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// The command that opens `url`, as its words. `Ok(None)`: no display.
+/// `on_path` says whether a program is on `PATH`.
+pub fn command(
+    url: &str,
+    env: &Env,
+    os: Os,
+    on_path: &dyn Fn(&str) -> bool,
+) -> Result<Option<Vec<String>>, String> {
+    // Built by `url`: https and checked parts, never an option or a shell
+    // word. Checked again, as this is what reaches a command line.
+    let safe = url.starts_with("https://")
+        && url
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b));
+    if !safe {
+        return Err("not a page ngt builds".into());
+    }
+    if let Some(launcher) = env.gh_browser.as_ref().or(env.browser.as_ref()) {
+        let mut words =
+            shlex::split(launcher).ok_or("GH_BROWSER or BROWSER does not parse as words")?;
+        if words.is_empty() {
+            return Err("GH_BROWSER or BROWSER is empty".into());
+        }
+        words.push(url.into());
+        return Ok(Some(words));
+    }
+    let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    match os {
+        Os::Mac => Ok(Some(words(&["open", url]))),
+        // `start` is a cmd built-in. The URL holds no cmd special
+        // characters (checked above); the empty title keeps `start` from
+        // reading the URL as one.
+        Os::Windows => Ok(Some(words(&["cmd", "/C", "start", "", url]))),
+        Os::Linux if !env.display && !env.wsl => Ok(None),
+        Os::Linux => {
+            let order: &[&str] = if env.wsl {
+                &["wslview", "xdg-open", "x-www-browser", "www-browser"]
+            } else {
+                &["xdg-open", "x-www-browser", "www-browser", "wslview"]
+            };
+            order
+                .iter()
+                .find(|p| on_path(p))
+                .map(|p| Some(words(&[p, url])))
+                .ok_or_else(|| "no browser opener found (xdg-open)".into())
+        }
+    }
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+}
+
+/// Open `url` in the browser. Blocking: run it in a worker. Waits up to
+/// 2 s for the launcher to say whether it failed; a launcher still running
+/// then (a browser in the foreground) is left to finish on its own.
+pub fn open(url: &str) -> Result<Opened, String> {
+    let Some(words) = command(url, &Env::read(), Os::this(), &on_path)? else {
+        return Ok(Opened::NoDisplay);
+    };
+    let (program, args) = words.split_first().ok_or("no browser command")?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start `{program}`: {e}"))?;
+    for _ in 0..40 {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(Opened::Started),
+            Ok(Some(status)) => return Err(format!("`{program}` failed ({status})")),
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => return Err(format!("`{program}`: {e}")),
+        }
+    }
+    std::thread::spawn(move || child.wait());
+    Ok(Opened::Started)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OID: &str = "38316c1c4f275030e3df6666382922e75410d68b";
+
+    #[test]
+    fn urls_come_only_from_checked_parts() {
+        let gh = Host::github_com();
+        let pr = |repo: &str, files| Page::Pr {
+            repo: repo.into(),
+            number: 14437,
+            files,
+        };
+        assert_eq!(
+            url(&pr("cli/cli", false), &gh).as_deref(),
+            Some("https://github.com/cli/cli/pull/14437")
+        );
+        assert_eq!(
+            url(&pr("cli/cli", true), &gh).as_deref(),
+            Some("https://github.com/cli/cli/pull/14437/files")
+        );
+        let ghe = Host::parse("git.example.com").unwrap();
+        assert_eq!(
+            url(
+                &Page::Compare {
+                    repo: "o/r".into(),
+                    before: "a".repeat(40),
+                    after: OID.into()
+                },
+                &ghe
+            ),
+            Some(format!(
+                "https://git.example.com/o/r/compare/{}...{OID}",
+                "a".repeat(40)
+            ))
+        );
+        // Anything else is refused: no URL is made from other text.
+        for repo in [
+            "cli",
+            "cli/cli/x",
+            "../x",
+            "a/..",
+            "a/b?x=1",
+            "a/b#1",
+            "a/ b",
+            "-a/b ",
+        ] {
+            assert_eq!(url(&pr(repo, false), &gh), None, "{repo}");
+        }
+        let commit = |oid: &str| Page::Commit {
+            repo: "cli/cli".into(),
+            oid: oid.into(),
+        };
+        assert_eq!(url(&commit("main"), &gh), None);
+        assert_eq!(url(&commit(&format!("{OID};x")), &gh), None);
+        let zero = Page::Pr {
+            repo: "cli/cli".into(),
+            number: 0,
+            files: false,
+        };
+        assert_eq!(url(&zero, &gh), None);
+    }
+
+    /// As gh: GH_BROWSER, then BROWSER, then the system's opener; no shell.
+    #[test]
+    fn the_browser_is_chosen_as_gh_chooses_it() {
+        let u = "https://github.com/cli/cli/pull/1";
+        let none = |_: &str| false;
+        let only = |p: &'static str| move |q: &str| q == p;
+        let env = |gh: Option<&str>, b: Option<&str>, display, wsl| Env {
+            gh_browser: gh.map(Into::into),
+            browser: b.map(Into::into),
+            display,
+            wsl,
+        };
+        let got = |e: &Env, os, path: &dyn Fn(&str) -> bool| command(u, e, os, path);
+        assert_eq!(
+            got(
+                &env(Some("firefox --new-tab"), Some("x"), false, false),
+                Os::Linux,
+                &none
+            ),
+            Ok(Some(vec!["firefox".into(), "--new-tab".into(), u.into()]))
+        );
+        assert_eq!(
+            got(
+                &env(None, Some("'/opt/my browser/run'"), false, false),
+                Os::Mac,
+                &none
+            ),
+            Ok(Some(vec!["/opt/my browser/run".into(), u.into()]))
+        );
+        assert_eq!(
+            got(&Env::default(), Os::Mac, &none),
+            Ok(Some(vec!["open".into(), u.into()]))
+        );
+        assert_eq!(
+            got(&Env::default(), Os::Windows, &none),
+            Ok(Some(vec![
+                "cmd".into(),
+                "/C".into(),
+                "start".into(),
+                String::new(),
+                u.into()
+            ]))
+        );
+        // Linux: the first opener on PATH; with no display, none at all.
+        assert_eq!(
+            got(
+                &env(None, None, true, false),
+                Os::Linux,
+                &only("www-browser")
+            ),
+            Ok(Some(vec!["www-browser".into(), u.into()]))
+        );
+        assert_eq!(
+            got(&env(None, None, false, false), Os::Linux, &none),
+            Ok(None)
+        );
+        assert_eq!(
+            got(&env(None, None, false, true), Os::Linux, &only("wslview")),
+            Ok(Some(vec!["wslview".into(), u.into()]))
+        );
+        assert!(got(&env(None, None, true, false), Os::Linux, &none).is_err());
+        // Only a page ngt builds reaches a command line.
+        for bad in [
+            "http://x.y",
+            "https://x.y/a b",
+            "https://x.y/a&b",
+            "-https://x",
+        ] {
+            assert!(
+                command(bad, &Env::default(), Os::Mac, &none).is_err(),
+                "{bad}"
+            );
+        }
+    }
+}

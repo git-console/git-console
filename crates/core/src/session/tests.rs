@@ -2388,6 +2388,35 @@ mod diffs {
         assert_eq!((now.files, now.blob_oids_known), (named_diff().files, true));
     }
 
+    /// NEX-70: a page whose parts fail their checks is never opened; the
+    /// session says so. (A good page would start a real browser here; its
+    /// URL and command are tested in `web`.)
+    #[tokio::test(start_paused = true)]
+    async fn a_page_from_bad_parts_is_not_opened() {
+        fresh_clock();
+        let (mut run, _state, _dir) = open_session("browse-bad").await;
+        for page in [
+            crate::web::Page::Pr {
+                repo: "../evil".into(),
+                number: 1,
+                files: false,
+            },
+            crate::web::Page::Commit {
+                repo: "cli/cli".into(),
+                oid: "main; rm -rf ~".into(),
+            },
+        ] {
+            run.send(Command::Browse(page)).await;
+            let u = run
+                .until(|u| matches!(u, Update::Browsing { .. } | Update::BrowseFailed { .. }))
+                .await;
+            assert!(
+                matches!(&u, Update::BrowseFailed { message } if message.starts_with("nothing to open")),
+                "{u:?}"
+            );
+        }
+    }
+
     /// NEX-60 (P7): a stacked PR retargeted to another base keeps its
     /// head, but its files change: the stored diff is not current.
     #[tokio::test(start_paused = true)]

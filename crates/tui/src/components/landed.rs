@@ -11,6 +11,7 @@ use jiff::tz::TimeZone;
 use ngt_core::grammar::PrTarget;
 use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
 use ngt_core::session::{Command, Update};
+use ngt_core::web::Page;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -70,6 +71,12 @@ const KEYS: &[Entry] = &[
         label: "sync",
         priority: 2,
     },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 3,
+    },
 ];
 
 /// Cells of the release column.
@@ -83,6 +90,7 @@ const OPEN: usize = 1;
 const PAGE: usize = 2;
 const ENDS: usize = 3;
 const SYNC: usize = 4;
+const BROWSE: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -483,6 +491,14 @@ impl Component for LandedView {
         "Landed"
     }
 
+    fn say(&mut self, text: String, _bad: bool) {
+        self.note = Some(text);
+    }
+
+    fn available(&self, index: usize) -> bool {
+        index != BROWSE || self.chosen().is_some()
+    }
+
     fn crumb(&self) -> Option<String> {
         Some("landed".into())
     }
@@ -533,6 +549,23 @@ impl Component for LandedView {
             }
             // New data comes back through `on_events_changed`.
             (SYNC, _) => return Action::Send(Command::SyncEvents),
+            // The PR, or the commit when it has none (NEX-70).
+            (BROWSE, _) => {
+                let Some(row) = self.chosen() else {
+                    return Action::Consumed;
+                };
+                return Action::Send(Command::Browse(match row.pr {
+                    PrLink::Pr(number) => Page::Pr {
+                        repo: row.repo.clone(),
+                        number,
+                        files: false,
+                    },
+                    PrLink::None | PrLink::Unknown => Page::Commit {
+                        repo: row.repo.clone(),
+                        oid: row.oid.clone(),
+                    },
+                }));
+            }
             _ => return Action::None,
         }
         Action::Consumed
