@@ -136,7 +136,14 @@ pub struct Answer<T> {
     pub data: T,
     /// `X-OAuth-Scopes`, sorted and comma-joined. Empty for fine-grained tokens.
     pub scopes: String,
+    /// Nodes an organization kept from the token (NEX-63), with why. Only
+    /// `graphql_partial` returns an answer with any.
+    pub denied: Vec<crate::access::Denied>,
 }
+
+/// The REST API version the answers' shapes are read for (NEX-63). The
+/// next one, 2026-03-10, drops `merge_commit_sha`.
+const API_VERSION: &str = "2022-11-28";
 
 impl Client {
     /// Client for github.com or a GitHub Enterprise host.
@@ -234,7 +241,35 @@ impl Client {
                     attempt += 1;
                 }
                 other => {
-                    return other.and_then(|(headers, bytes)| decode(&self.host, &headers, &bytes));
+                    return other
+                        .and_then(|(headers, bytes)| decode(&self.host, &headers, &bytes, false));
+                }
+            }
+        }
+    }
+
+    /// Like `graphql`, but an answer where organizations kept some nodes
+    /// from the token (SAML SSO, OAuth-app restrictions) comes back with
+    /// the rest and the denials, as `gh status` does (NEX-63). The caller
+    /// must treat it as incomplete.
+    pub async fn graphql_partial<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<Answer<T>> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
+        let mut attempt = 0;
+        loop {
+            match self.send_once(&body).await {
+                Err(e) if retryable(&e) && attempt < self.pacing.retries => {
+                    let wait = self.pacing.backoff_base * 2u32.pow(attempt);
+                    tracing::warn!(host = %self.host, attempt, "retrying after: {}", e.log_text());
+                    tokio::time::sleep(wait).await;
+                    attempt += 1;
+                }
+                other => {
+                    return other
+                        .and_then(|(headers, bytes)| decode(&self.host, &headers, &bytes, true));
                 }
             }
         }
@@ -249,7 +284,7 @@ impl Client {
     ) -> Result<Answer<T>> {
         let body = serde_json::json!({ "query": query, "variables": variables });
         let (headers, bytes) = self.send_once(&body).await?;
-        decode(&self.host, &headers, &bytes)
+        decode(&self.host, &headers, &bytes, false)
     }
 
     /// GET one REST page, `path` below the REST root (it must start with
@@ -289,7 +324,11 @@ impl Client {
     }
 
     async fn send_get(&self, url: &str) -> Result<(HeaderMap, Vec<u8>)> {
-        self.send(|http| http.get(url), "GET").await
+        self.send(
+            |http| http.get(url).header("X-GitHub-Api-Version", API_VERSION),
+            "GET",
+        )
+        .await
     }
 
     /// GET one REST page with `If-None-Match: etag`. A 304 answer means
@@ -310,7 +349,7 @@ impl Client {
         let result = self
             .send(
                 |http| {
-                    let req = http.get(&url);
+                    let req = http.get(&url).header("X-GitHub-Api-Version", API_VERSION);
                     match etag_value {
                         Some(v) => req.header(reqwest::header::IF_NONE_MATCH, v),
                         None => req,
@@ -459,12 +498,16 @@ fn classify(host: &Host, status: StatusCode, headers: &HeaderMap, body: &[u8]) -
                 retry_after_secs: 60,
             });
         }
-        if header("x-github-sso").is_some() {
-            return Err(Error::Auth {
-                message: format!("{host} requires SAML single sign-on for this token"),
-                remediation: "Run `gh auth refresh` and authorize the organization in the browser."
-                    .into(),
-            });
+        if status == StatusCode::FORBIDDEN
+            && let Some(d) = crate::access::denied(
+                None,
+                header("x-github-sso").is_some(),
+                &message_of(body),
+                headers,
+                host,
+            )
+        {
+            return Err(d.error(host));
         }
     }
     Err(Error::Host {
@@ -527,12 +570,15 @@ struct GqlError {
     message: String,
     #[serde(default, rename = "type")]
     kind: Option<String>,
+    #[serde(default)]
+    extensions: Option<serde_json::Value>,
 }
 
 fn decode<T: DeserializeOwned>(
     host: &Host,
     headers: &HeaderMap,
     bytes: &[u8],
+    partial: bool,
 ) -> Result<Answer<T>> {
     let bad = |what: String| Error::Host {
         host: host.to_string(),
@@ -540,6 +586,34 @@ fn decode<T: DeserializeOwned>(
     };
     let env: Envelope<T> =
         serde_json::from_slice(bytes).map_err(|e| bad(format!("unexpected answer: {e}")))?;
+    // Nodes an organization kept from the token (NEX-63).
+    let denied: Vec<crate::access::Denied> = env
+        .errors
+        .iter()
+        .map_while(|e| {
+            let saml = e
+                .extensions
+                .as_ref()
+                .and_then(|x| x.get("saml_failure"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true);
+            crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host)
+        })
+        .collect();
+    if !denied.is_empty() && denied.len() == env.errors.len() {
+        return match (partial, env.data) {
+            (true, Some(data)) => Ok(Answer {
+                data,
+                scopes: scopes(headers),
+                denied,
+            }),
+            _ => Err(denied[0].error(host)),
+        };
+    }
+    // Other errors too: a denial first still names its cause.
+    if let Some(d) = denied.first() {
+        return Err(d.error(host));
+    }
     if let Some(first) = env.errors.first() {
         if first.kind.as_deref() == Some("RATE_LIMITED")
             || first.message.to_ascii_lowercase().contains("rate limit")
@@ -562,6 +636,7 @@ fn decode<T: DeserializeOwned>(
     Ok(Answer {
         data,
         scopes: scopes(headers),
+        denied: Vec::new(),
     })
 }
 

@@ -151,6 +151,7 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
             message: m.into(),
         }),
         next_allowed_at_ms: None,
+        hidden: None,
     }
 }
 
@@ -321,6 +322,7 @@ fn list_never_synced_and_failed_says_so() {
                 message: "cannot reach github.com: timed out".into(),
             }),
             next_allowed_at_ms: None,
+            hidden: None,
         }),
         prs: vec![],
     };
@@ -1578,6 +1580,47 @@ fn help_ascii_80x24() {
     let mut h = Harness::new(IconSet::Ascii).with(normal());
     h.press(KeyCode::Char('?'));
     insta::assert_snapshot!(h.screen(80, 24));
+}
+
+/// NEX-63: PRs an organization keeps from the token: the list keeps the
+/// rest and says why and what to do; an empty list never says "no pull
+/// requests" when some are hidden.
+#[test]
+fn hidden_prs_are_said_with_what_to_do() {
+    let hidden = |n| {
+        ngt_core::provider::Hidden {
+        count: n,
+        why: "an organization on github.com requires SAML single sign-on for this token".into(),
+        hint: "Authorize the token in the browser (the link works for 1 hour): https://github.com/orgs/acme/sso".into(),
+    }
+    };
+    let mut sync = synced(MIN, None);
+    sync.complete = Some(false);
+    sync.hidden = Some(hidden(2));
+    let view = |prs| SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(sync.clone()),
+        prs,
+    };
+    let h = Harness::new(IconSet::Unicode).with(view(queue()));
+    insta::assert_snapshot!("list_hidden_200x12", h.screen(200, 12));
+    let screen = h.screen(200, 12);
+    assert!(
+        screen.contains("2 hidden: an organization on github.com requires SAML"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("incomplete:"),
+        "the cause replaces the bare word"
+    );
+    let empty = Harness::new(IconSet::Unicode)
+        .with(view(vec![]))
+        .screen(120, 12);
+    assert!(
+        empty.contains("No pull requests you can see: 2 are hidden from this token."),
+        "{empty}"
+    );
+    assert!(!empty.contains("No pull requests in"), "{empty}");
 }
 
 /// NEX-73: the list states that had no snapshot: typing a filter, a filter

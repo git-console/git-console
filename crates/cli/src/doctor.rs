@@ -155,6 +155,7 @@ mod tests {
                         last_synced_at_ms: Some(0),
                         last_attempt_at_ms: Some(0),
                         last_error_code: None,
+                        hidden: None,
                     }],
                     error: None,
                 },

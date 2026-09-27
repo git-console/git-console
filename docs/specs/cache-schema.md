@@ -371,6 +371,15 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     link is unknown, and while one is stored, "reverted by" is unknown too,
     never "none".
 
+24. PRs an organization keeps from the token (schema step 15, NEX-63).
+    SAML single sign-on and OAuth-app access restrictions hide some PRs
+    from a search: GitHub sends the rest, a `null` per hidden PR and a
+    FORBIDDEN error for each. The fetch keeps the rest, is incomplete (it
+    prunes nothing), and stores `hidden_count`, `hidden_why` (our words
+    only; it reaches the log) and `hidden_hint` (what to do, with the org
+    or the authorize link) in `sync_state`. The next good fetch replaces
+    them; a failure keeps them with the data they describe.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

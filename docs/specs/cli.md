@@ -117,7 +117,7 @@ JSON fields:
 | `gh` | `installed`, `version` |
 | `hosts[]` | `host`, `token_source` (`GH_TOKEN`, …, or `gh`), `token_error`, `gh_active_login`, `check` |
 | `accounts[]` | `account`, `cache` (`path`, `bytes`, `schema`, `sections[]`, `error`), `token_source`, `token_error`, `check` |
-| `…sections[]` | `section`, `last_synced_at_ms`, `last_attempt_at_ms`, `last_error_code` (UTC ms, ADR 0004) |
+| `…sections[]` | `section`, `last_synced_at_ms`, `last_attempt_at_ms`, `last_error_code` (UTC ms, ADR 0004), `hidden` (`count`, `why`, `hint`: PRs an organization keeps from the token, NEX-63; the hint's authorize link is left out) |
 | `…check` | With `--online`: `ok`, `login`, `scopes`, `error` |
 | `online` | Whether the online checks ran |
 | `checks[]` | `id`, `status` (`ok`, `warn`, `fail`), `message`, `remediation`, `code` (failed checks only) |

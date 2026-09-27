@@ -82,7 +82,60 @@ fn fetch(key: &str, started: i64, complete: bool, prs: Vec<PrRecord>) -> Section
         complete,
         total: prs.len() as u64,
         prs,
+        hidden: None,
     }
+}
+
+/// NEX-63: PRs an organization kept from the token are stored with the
+/// fetch that missed them: kept, and kept from pruning; a failure leaves
+/// the last good fetch's note; the next good fetch replaces it.
+#[tokio::test]
+async fn hidden_prs_are_said_until_a_fetch_sees_them() {
+    use crate::provider::Hidden;
+    let dir = Dir::new("hidden-prs");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let hidden = Hidden {
+        count: 2,
+        why: "an organization on github.com requires SAML single sign-on for this token".into(),
+        hint: "Authorize the token in the browser: https://github.com/orgs/acme/sso".into(),
+    };
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            100,
+            true,
+            vec![pr(1, 1, "a", 10), pr(1, 2, "b", 10)],
+        ))
+        .await
+        .unwrap();
+    let mut partial = fetch("s", 200, false, vec![pr(1, 1, "a", 20)]);
+    partial.hidden = Some(hidden.clone());
+    cache.record_section_fetch(partial).await.unwrap();
+    let view = cache.section("s".into(), 10).await.unwrap();
+    assert_eq!(view.prs.len(), 2, "an incomplete fetch removes nothing");
+    assert_eq!(view.sync.as_ref().unwrap().hidden.as_ref(), Some(&hidden));
+    let err = crate::Error::RateLimited {
+        host: "github.com".into(),
+        retry_after_secs: 60,
+    };
+    cache
+        .record_section_failure("s".into(), 300, &err, None)
+        .await
+        .unwrap();
+    let sync = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
+    assert_eq!(sync.hidden.as_ref(), Some(&hidden));
+    cache
+        .record_section_fetch(fetch("s", 400, true, vec![pr(1, 1, "a", 30)]))
+        .await
+        .unwrap();
+    let sync = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
+    assert_eq!(sync.hidden, None);
+    // The doctor sees it too, read-only.
+    let mut partial = fetch("s", 500, false, vec![]);
+    partial.hidden = Some(hidden.clone());
+    cache.record_section_fetch(partial).await.unwrap();
+    let info = inspect::inspect(cache.path()).unwrap();
+    assert_eq!(info.sections[0].hidden.as_ref(), Some(&hidden));
 }
 
 fn id(repo: u64, number: u64) -> PrId {
@@ -752,6 +805,7 @@ async fn inspect_reads_owner_and_freshness_without_changing_the_file() {
             last_synced_at_ms: Some(100),
             last_attempt_at_ms: Some(200),
             last_error_code: Some("rate_limited".into()),
+            hidden: None,
         }]
     );
     assert!(info.bytes > 0);
@@ -1124,10 +1178,13 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 14 to 3, as a cache from an older release would be.
+    // Undo steps 15 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP INDEX landed_reverts;
+        "ALTER TABLE sync_state DROP COLUMN hidden_hint;
+         ALTER TABLE sync_state DROP COLUMN hidden_why;
+         ALTER TABLE sync_state DROP COLUMN hidden_count;
+         DROP INDEX landed_reverts;
          ALTER TABLE landed_commits DROP COLUMN reverts_oid;
          ALTER TABLE landed_commits DROP COLUMN reverts_known;
          DROP TABLE blobs; DROP INDEX pr_diff_files_blob;

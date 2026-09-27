@@ -365,6 +365,7 @@ pub async fn sync_section<P: Provider>(
                     complete: found.complete,
                     total: found.total,
                     prs: found.prs,
+                    hidden: found.hidden,
                 })
                 .await
                 .map_err(fail)?;

@@ -13,6 +13,7 @@ expression: "doctor_json(&sb, &out)"
         "schema": "current",
         "sections": [
           {
+            "hidden": null,
             "last_attempt_at_ms": "[time]",
             "last_error_code": null,
             "last_synced_at_ms": "[time]",

@@ -494,7 +494,18 @@ impl PrListView {
             if n == 1 { "" } else { "s" }
         );
         let mut style = t.good;
-        if s.complete == Some(false) {
+        if let Some(h) = &s.hidden {
+            // Organizations keep some PRs from the token (NEX-63): the list
+            // is incomplete for that reason; say why and what to do.
+            text.push_str(&format!(
+                " · {} {} hidden: {} · {}",
+                i.error,
+                h.count,
+                clean(&h.why),
+                clean(&h.hint)
+            ));
+            style = t.warn;
+        } else if s.complete == Some(false) {
             text.push_str(&format!(
                 " · incomplete: {} shown",
                 incomplete_count(n, s.total)
@@ -535,6 +546,18 @@ impl PrListView {
                     ),
                     "The latest check failed; see below. Press r to retry.".into(),
                 ],
+                (Some(_), None) if s.hidden.is_some() => {
+                    let h = s.hidden.as_ref().expect("guarded");
+                    vec![
+                        format!(
+                            "No pull requests you can see: {} {} hidden from this token.",
+                            h.count,
+                            if h.count == 1 { "is" } else { "are" }
+                        ),
+                        format!("Why: {}.", h.why),
+                        h.hint.clone(),
+                    ]
+                }
                 (Some(at), None) if self.blocked.is_some() || self.is_stale(now) => vec![
                     format!(
                         "No pull requests matched at the last successful check, {}.",

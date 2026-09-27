@@ -115,6 +115,10 @@ pub struct SectionState {
     pub last_synced_at_ms: Option<i64>,
     pub last_attempt_at_ms: Option<i64>,
     pub last_error_code: Option<String>,
+    /// PRs the last good sync could not see, why, and what to do (NEX-63).
+    /// The hint's authorize link is left out: it is personal, and doctor
+    /// output goes into bug reports.
+    pub hidden: Option<crate::provider::Hidden>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -219,6 +223,10 @@ impl CacheState {
                     last_synced_at_ms: s.last_synced_at_ms,
                     last_attempt_at_ms: s.last_attempt_at_ms,
                     last_error_code: s.last_error_code.clone(),
+                    hidden: s.hidden.clone().map(|h| crate::provider::Hidden {
+                        hint: without_links(&h.hint),
+                        ..h
+                    }),
                 })
                 .collect(),
             error: None,
@@ -339,6 +347,20 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
     report.checks = checks;
 }
 
+/// `text` with each link replaced by where to find it.
+fn without_links(text: &str) -> String {
+    text.split(' ')
+        .map(|w| {
+            if w.starts_with("https://") {
+                "(the link is in the TUI status line)"
+            } else {
+                w
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn cache_check(a: &Account, now_ms: i64) -> Check {
     let id = format!("cache:{}", a.account);
     let c = &a.cache;
@@ -370,11 +392,22 @@ fn cache_check(a: &Account, now_ms: i64) -> Check {
         Some(at) => format!("data from {}", ago(now_ms, at)),
         None => "no data yet".into(),
     };
-    match (&s.last_error_code, s.last_attempt_at_ms) {
-        (Some(code), Some(at)) => Check::warn(
+    match (&s.last_error_code, s.last_attempt_at_ms, &s.hidden) {
+        (Some(code), Some(at), _) => Check::warn(
             id,
             format!("the last sync failed ({code}) {}; {data}", ago(now_ms, at)),
             Some("Run `ngt doctor --online` to test the token and the network.".into()),
+        ),
+        // Some PRs could not be seen (NEX-63): say why and what to do.
+        (_, _, Some(h)) => Check::warn(
+            id,
+            format!(
+                "review queue {data}; {} PR{} hidden: {}",
+                h.count,
+                if h.count == 1 { "" } else { "s" },
+                h.why
+            ),
+            Some(h.hint.clone()),
         ),
         _ => Check::ok(id, format!("review queue {data}")),
     }

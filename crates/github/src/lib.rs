@@ -1,5 +1,6 @@
 //! GitHub provider (ADRs 0008, 0013): our own small GraphQL client.
 
+pub mod access;
 pub mod activity;
 pub mod auth;
 pub mod blobs;
@@ -214,15 +215,18 @@ impl Provider for GitHub {
         // result is marked incomplete, so it cannot prune the section.
         let mut stable = true;
         let mut seen = std::collections::HashSet::new();
+        // PRs an organization kept from the token (NEX-63): the rest stay.
+        let mut denied: Vec<access::Denied> = Vec::new();
         let max_pages = search::RESULT_CAP / search::PAGE_SIZE;
         for _ in 0..max_pages {
             let answer = self
                 .client
-                .graphql::<search::SearchData>(
+                .graphql_partial::<search::SearchData>(
                     search::QUERY,
                     serde_json::json!({ "q": query, "after": after }),
                 )
                 .await?;
+            denied.extend(answer.denied);
             let page = answer.data.search;
             if after.is_some() && page.issue_count != total {
                 stable = false;
@@ -255,11 +259,12 @@ impl Provider for GitHub {
         }
         // Complete only if we read every page and GitHub's cap did not cut
         // the result. Only a complete result may prune a section.
-        let complete = pages_complete && stable && total <= search::RESULT_CAP;
+        let complete = pages_complete && stable && total <= search::RESULT_CAP && denied.is_empty();
         Ok(SearchResult {
             prs,
             complete,
             total,
+            hidden: denied.first().map(|d| d.hidden(&host, denied.len() as u64)),
         })
     }
 }

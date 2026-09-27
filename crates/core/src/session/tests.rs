@@ -132,6 +132,7 @@ async fn seed_in(cache: &Cache, section: &Section, prs: Vec<PrRecord>, ago: Dura
             complete: true,
             total: prs.len() as u64,
             prs,
+            hidden: None,
         })
         .await
         .unwrap();
@@ -381,6 +382,7 @@ fn found(prs: Vec<PrRecord>) -> Result<SearchResult> {
         total: prs.len() as u64,
         complete: true,
         prs,
+        hidden: None,
     })
 }
 
@@ -404,6 +406,7 @@ async fn seed(cache: &Cache, prs: Vec<PrRecord>, ago: Duration) {
             complete: true,
             total: prs.len() as u64,
             prs,
+            hidden: None,
         })
         .await
         .unwrap();
@@ -683,6 +686,7 @@ async fn orphan(cache: &Cache, number: u64, ago: Duration) {
                 complete: true,
                 total: prs.len() as u64,
                 prs,
+                hidden: None,
             })
             .await
             .unwrap();

@@ -28,6 +28,18 @@ pub struct SearchResult {
     pub complete: bool,
     /// Matches the host reported, which can exceed `prs.len()`.
     pub total: u64,
+    /// Rows an organization kept from this token (SAML SSO, OAuth-app
+    /// restrictions, NEX-63). The rest are kept; the result is incomplete.
+    pub hidden: Option<Hidden>,
+}
+
+/// Rows kept from the token, why, and what to do. `why` holds only our
+/// own words; `hint` can hold the organization and an authorize link.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Hidden {
+    pub count: u64,
+    pub why: String,
+    pub hint: String,
 }
 
 pub trait Provider {

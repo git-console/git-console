@@ -181,6 +181,8 @@ pub struct SectionFetch {
     /// Matches the host reported; can exceed `prs.len()`.
     pub total: u64,
     pub prs: Vec<PrRecord>,
+    /// PRs an organization kept from the token (NEX-63).
+    pub hidden: Option<crate::provider::Hidden>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -256,10 +258,14 @@ pub(super) fn record_section_fetch(
         }
         tx.execute(
             "INSERT INTO sync_state (scope, last_synced_at_ms, last_attempt_at_ms,
-                                     last_complete, last_total, last_error, last_error_code)
-             VALUES (?1, ?2, ?2, ?3, ?4, NULL, NULL)
+                                     last_complete, last_total, last_error, last_error_code,
+                                     hidden_count, hidden_why, hidden_hint)
+             VALUES (?1, ?2, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?7)
              ON CONFLICT (scope) DO UPDATE SET
                last_synced_at_ms = excluded.last_synced_at_ms,
+               hidden_count = excluded.hidden_count,
+               hidden_why = excluded.hidden_why,
+               hidden_hint = excluded.hidden_hint,
                last_attempt_at_ms = max(coalesce(last_attempt_at_ms, 0), excluded.last_attempt_at_ms),
                last_complete = excluded.last_complete,
                last_total = excluded.last_total,
@@ -269,7 +275,19 @@ pub(super) fn record_section_fetch(
                                       THEN NULL ELSE last_error_code END,
                next_allowed_at_ms = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
                                          THEN NULL ELSE next_allowed_at_ms END",
-            params![scope, started, fetch.complete, to_i64(fetch.total, "total")?],
+            params![
+                scope,
+                started,
+                fetch.complete,
+                to_i64(fetch.total, "total")?,
+                fetch
+                    .hidden
+                    .as_ref()
+                    .map(|h| to_i64(h.count, "hidden count"))
+                    .transpose()?,
+                fetch.hidden.as_ref().map(|h| h.why.as_str()),
+                fetch.hidden.as_ref().map(|h| h.hint.as_str()),
+            ],
         )
         .map_err(|e| Error::cache("record section state", e))?;
     }

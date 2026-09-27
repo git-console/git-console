@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- When SAML single sign-on or an organization's OAuth-app restrictions
+  hide PRs from a section, the list keeps the other PRs and says how many
+  are hidden, why, and what to do (the authorize link, or "ask an org
+  owner"). Before, the whole section stopped updating. `ngt doctor` shows
+  the same for the review queue. A request refused for either reason says
+  so instead of "HTTP 403".
+- REST calls ask for API version `2022-11-28`, the shapes ngt reads.
 - `:landed` links a revert to the change it reverts: the revert row says
   "reverts #14437", the reverted row "reverted by #14462", and the PR view
   of a reverted PR says so on its "Landed into" line. The link comes from

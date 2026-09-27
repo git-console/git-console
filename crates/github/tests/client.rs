@@ -309,6 +309,117 @@ async fn bad_tokens_and_sso_are_auth_errors() {
     assert!(err.remediation().unwrap().contains("authorize"));
 }
 
+mod access {
+    //! NEX-63: organizations that keep data from the token. Shapes from
+    //! GitHub's docs, cli/cli#5587 (SAML) and cli/cli#507 (OAuth apps).
+
+    use super::*;
+    use wiremock::matchers::header as has_header;
+
+    const SAML: &str = "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.";
+    const OAUTH: &str = "Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited. For more information on these restrictions, including how to enable this app, visit https://docs.github.com/articles/restricting-access-to-your-organization-s-data/";
+    const LINK: &str = "https://github.com/orgs/acme/sso?authorization_request=A1B2C3";
+
+    /// A search where SAML hides one PR: the other PR stays, the result is
+    /// incomplete, and it says why with the authorize link.
+    #[tokio::test]
+    async fn a_search_keeps_what_sso_did_not_hide() {
+        let (server, gh) = setup().await;
+        let mut answer = page(2, vec![pr_node(7, json!({})), Value::Null], None);
+        answer["errors"] = json!([{
+            "type": "FORBIDDEN", "path": ["search", "nodes", 1],
+            "extensions": { "saml_failure": true },
+            "locations": [{ "line": 4, "column": 5 }], "message": SAML
+        }]);
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("x-github-sso", format!("required; url={LINK}").as_str())
+                    .set_body_json(answer),
+            )
+            .mount(&server)
+            .await;
+        let r = gh.search_prs("is:pr").await.unwrap();
+        assert_eq!(r.prs.len(), 1);
+        assert!(!r.complete, "a hidden PR makes the result incomplete");
+        let h = r.hidden.unwrap();
+        assert_eq!(h.count, 1);
+        assert!(h.why.contains("SAML single sign-on"), "{}", h.why);
+        assert!(h.hint.contains(LINK), "{}", h.hint);
+        assert!(
+            !h.why.contains("acme"),
+            "no host text in what reaches the log"
+        );
+    }
+
+    /// A link to another host is never shown; the hint says what to run.
+    #[tokio::test]
+    async fn an_sso_link_to_another_host_is_left_out() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .insert_header("x-github-sso", "required; url=https://evil.example/sso"),
+            )
+            .mount(&server)
+            .await;
+        let err = gh.viewer().await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Auth);
+        let hint = err.remediation().unwrap();
+        assert!(!hint.contains("evil"), "{hint}");
+        assert!(hint.contains("gh auth refresh"), "{hint}");
+    }
+
+    /// An org's OAuth-app restriction, over GraphQL and over REST: named,
+    /// with the org in the hint and not in the message.
+    #[tokio::test]
+    async fn an_oauth_app_restriction_is_named() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "node": null },
+                "errors": [{ "type": "FORBIDDEN", "path": ["node"], "message": OAUTH }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "message": OAUTH,
+                "documentation_url": "https://docs.github.com/articles/restricting-access-to-your-organization-s-data/",
+                "status": "403"
+            })))
+            .mount(&server)
+            .await;
+        let graphql = gh.pr_detail("PR_x").await.unwrap_err();
+        let rest = gh.pr_diff("acme/app", 1, 7).await.unwrap_err();
+        for err in [graphql, rest] {
+            assert_eq!(err.code(), ErrorCode::Auth, "{err}");
+            assert!(
+                err.to_string().contains("OAuth app access restrictions"),
+                "{err}"
+            );
+            assert!(!err.log_text().contains("acme"), "{}", err.log_text());
+            assert!(err.remediation().unwrap().contains("`acme`"));
+        }
+    }
+
+    /// Every REST call asks for the API version whose shapes ngt reads.
+    #[tokio::test]
+    async fn rest_calls_pin_the_api_version() {
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(has_header("x-github-api-version", "2022-11-28"))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(json!({ "message": "Not Found" })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let err = gh.pr_diff("acme/app", 1, 7).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+    }
+}
+
 #[tokio::test]
 async fn server_errors_are_retried_then_reported() {
     let (server, gh) = setup().await;

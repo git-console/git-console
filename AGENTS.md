@@ -346,6 +346,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - A revert merged with a merge commit names the reverted commit only in
   its merged branch tip, not in the merge's own message (cli/cli#14462).
   The history query asks for both bodies at the same cost.
+- SAML SSO and OAuth-app restrictions (NEX-63): GraphQL answers HTTP 200
+  with a `null` per blocked node and a FORBIDDEN error each
+  (`extensions.saml_failure` for SAML). Only `Client::graphql_partial`
+  returns such an answer, with its denials; `graphql` makes it an error.
+  Keep host text (the org, the SSO link) out of `Error::Auth` messages:
+  `log_text` logs the message; put them in the remediation.
 - A `rest_get` path refuses only `.` and `..` segments, so a compare's
   `a...b` passes. Keep building paths from checked parts.
 - GraphQL `search(type: ISSUE)` returns 0 rows, with no error, for a

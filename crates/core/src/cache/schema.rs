@@ -436,6 +436,17 @@ ALTER TABLE landed_commits ADD COLUMN reverts_oid TEXT
 CREATE INDEX landed_reverts ON landed_commits (repo_db_id, reverts_oid)
   WHERE reverts_oid IS NOT NULL;
 "#,
+    // Step 15 (NEX-63): PRs the last good fetch could not see, because an
+    // organization keeps them from the token (SAML SSO, OAuth-app
+    // restrictions): how many, why, and what to do. NULL: none hidden.
+    r#"
+ALTER TABLE sync_state ADD COLUMN hidden_count INTEGER
+  CHECK (hidden_count IS NULL OR hidden_count > 0);
+ALTER TABLE sync_state ADD COLUMN hidden_why TEXT
+  CHECK ((hidden_count IS NULL) = (hidden_why IS NULL));
+ALTER TABLE sync_state ADD COLUMN hidden_hint TEXT
+  CHECK ((hidden_count IS NULL) = (hidden_hint IS NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

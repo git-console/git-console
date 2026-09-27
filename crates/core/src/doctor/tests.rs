@@ -27,6 +27,7 @@ fn account(name: &str, synced_ago: Option<i64>, error: Option<&str>) -> Account 
                 last_synced_at_ms: synced_ago.map(|a| NOW - a),
                 last_attempt_at_ms: Some(NOW - MIN),
                 last_error_code: error.map(str::to_owned),
+                hidden: None,
             }],
             error: None,
         },
@@ -289,4 +290,48 @@ fn the_json_uses_stable_names() {
     let v = serde_json::to_value(run(r)).unwrap();
     assert_eq!(v["checks"][0]["code"], "config");
     assert_eq!(v["config"]["error"]["code"], "config");
+}
+
+/// NEX-63: a review queue with PRs an organization keeps from the token
+/// warns, names the cause and says what to do; the personal authorize
+/// link stays out of doctor output, which goes into bug reports.
+#[test]
+fn hidden_prs_are_named_without_the_link() {
+    let info = crate::cache::inspect::CacheInfo {
+        path: "/c/me/cache.db".into(),
+        bytes: 1,
+        host: Some("github.com".into()),
+        user_db_id: Some(1),
+        login: Some("me".into()),
+        scopes: None,
+        schema: crate::cache::inspect::SchemaState::Current,
+        sections: vec![crate::cache::inspect::SectionSync {
+            section_key: Section::review_queue().key,
+            last_synced_at_ms: Some(NOW - 2 * MIN),
+            last_attempt_at_ms: Some(NOW - 2 * MIN),
+            last_error_code: None,
+            hidden: Some(crate::provider::Hidden {
+                count: 3,
+                why: "an organization on github.com requires SAML single sign-on for this token"
+                    .into(),
+                hint: "Authorize the token in the browser (the link works for 1 hour): https://github.com/orgs/acme/sso?authorization_request=A1".into(),
+            }),
+        }],
+    };
+    let mut r = base();
+    r.accounts[0].cache = CacheState::from_info(&info);
+    let r = run(r);
+    let c = check(&r, "cache:me@github.com");
+    assert_eq!(c.status, Status::Warn);
+    assert_eq!(
+        c.message,
+        "review queue data from 2m ago; 3 PRs hidden: an organization on github.com requires SAML single sign-on for this token"
+    );
+    assert_eq!(
+        c.remediation.as_deref(),
+        Some(
+            "Authorize the token in the browser (the link works for 1 hour): (the link is in the TUI status line)"
+        )
+    );
+    assert!(r.ok, "a warning is not a failure");
 }

@@ -70,6 +70,8 @@ pub struct SyncStatus {
     /// After a failure: no sync before this time (backoff or the host's rate
     /// limit). Kept in the cache, so a restart waits too.
     pub next_allowed_at_ms: Option<i64>,
+    /// PRs the last good fetch could not see (NEX-63).
+    pub hidden: Option<crate::provider::Hidden>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,25 +182,45 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
     let row = conn
         .query_row(
             "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
-                    last_error_code, last_error, next_allowed_at_ms
+                    last_error_code, last_error, next_allowed_at_ms,
+                    hidden_count, hidden_why, hidden_hint
              FROM sync_state WHERE scope = ?1",
             [super::write::section_scope(section_key)],
             |r| {
                 Ok((
-                    r.get::<_, Option<i64>>(0)?,
-                    r.get::<_, Option<i64>>(1)?,
-                    r.get::<_, Option<bool>>(2)?,
-                    r.get::<_, Option<i64>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, Option<i64>>(6)?,
+                    (
+                        r.get::<_, Option<i64>>(0)?,
+                        r.get::<_, Option<i64>>(1)?,
+                        r.get::<_, Option<bool>>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, Option<i64>>(6)?,
+                    ),
+                    (
+                        r.get::<_, Option<i64>>(7)?,
+                        r.get::<_, Option<String>>(8)?,
+                        r.get::<_, Option<String>>(9)?,
+                    ),
                 ))
             },
         )
         .optional()
         .map_err(|e| Error::cache("read section state", e))?;
-    let Some((attempt, synced, complete, total, code, message, next_allowed)) = row else {
+    let Some((
+        (attempt, synced, complete, total, code, message, next_allowed),
+        (hidden_count, hidden_why, hidden_hint),
+    )) = row
+    else {
         return Ok(None);
+    };
+    let hidden = match (hidden_count, hidden_why, hidden_hint) {
+        (Some(n), Some(why), Some(hint)) => Some(crate::provider::Hidden {
+            count: u64::try_from(n).map_err(|_| corrupt("hidden count", &n.to_string()))?,
+            why,
+            hint,
+        }),
+        _ => None,
     };
     let attempt = match (attempt, synced, &code) {
         (Some(a), _, _) => a,
@@ -219,6 +241,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
             _ => return Err(corrupt("section error", "code without message")),
         },
         next_allowed_at_ms: next_allowed,
+        hidden,
     }))
 }
 

@@ -1,0 +1,16 @@
+---
+source: crates/tui/tests/render.rs
+expression: "h.screen(200, 12)"
+---
+" ngt · torben@github.com   <enter> open  <:> command  <j/k> move  </> filter  <a> activity  <L> landed  <r> sync  <tab/1-9> section  <o> open in browser  <?> help  <q> quit                            "
+" [1 Needs my review (7+)]  2 My PRs  3 Failing checks  4 Involved  ── sort: updated ▾ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+" C R REPO                               # TITLE                                                                                                LABELS                   AUTHOR            CMT  AGE  UPD "
+" ✗ ◦ org/api-gateway                #4812 Fix token refresh race in session middleware                                                                                  mkoenig             3   5d  12m "
+" ◉ ◦ org/web-app                    #9921 [draft] Migrate settings page to the new router                                                                               lena-s              3   5d   1h "
+" ✓ ✓ org/api-gateway                #4807 Add rate-limit headers to public endpoints                                                                                    jdoe                3   5d   3h "
+" ✓ ◦ org/infra-terraform-modules     #311 Bump aws provider to 6.14                                                                            dependencies             (renovate)          3   5d   5h "
+" ! ◦ org/billing                    #1204 Handle Stripe webhook retries idempotently                                                                                    akira               3   5d  23h "
+" - - org/dotfiles-shared              #57 Document the new zsh prompt setup                                                                                             (deleted)           3   5d   4d "
+" ? ? org/mobile-ios                 #2210 Cache avatar images on disk                                                                                                   nina                3   5d   2w "
+"                                                                                                                                                                                                        "
+" ✓ synced 1m ago · 7 PRs · ! 2 hidden: an organization on github.com requires SAML single sign-on for this token · Authorize the token in the browser (the link works for 1 hour): https://github.com/or"

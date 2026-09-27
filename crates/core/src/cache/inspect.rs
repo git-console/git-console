@@ -48,6 +48,8 @@ pub struct SectionSync {
     pub last_synced_at_ms: Option<i64>,
     pub last_attempt_at_ms: Option<i64>,
     pub last_error_code: Option<String>,
+    /// PRs the last good fetch could not see (NEX-63).
+    pub hidden: Option<crate::provider::Hidden>,
 }
 
 /// Every `cache.db` one level below each host directory under `cache_root`,
@@ -128,7 +130,8 @@ fn has_table(conn: &Connection, name: &str) -> Result<bool> {
 fn sections(conn: &Connection) -> Result<Vec<SectionSync>> {
     let mut stmt = conn
         .prepare(
-            "SELECT substr(scope, 9), last_synced_at_ms, last_attempt_at_ms, last_error_code
+            "SELECT substr(scope, 9), last_synced_at_ms, last_attempt_at_ms, last_error_code,
+                    hidden_count, hidden_why, hidden_hint
              FROM sync_state WHERE scope LIKE 'section:%' ORDER BY scope",
         )
         .map_err(|e| Error::cache("read sync state", e))?;
@@ -138,6 +141,18 @@ fn sections(conn: &Connection) -> Result<Vec<SectionSync>> {
             last_synced_at_ms: r.get(1)?,
             last_attempt_at_ms: r.get(2)?,
             last_error_code: r.get(3)?,
+            hidden: match (
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+            ) {
+                (Some(n), Some(why), Some(hint)) => Some(crate::provider::Hidden {
+                    count: u64::try_from(n).unwrap_or(0),
+                    why,
+                    hint,
+                }),
+                _ => None,
+            },
         })
     })
     .and_then(Iterator::collect)
