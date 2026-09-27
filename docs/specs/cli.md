@@ -78,7 +78,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 - `--fields a,b` keeps only those row fields (`type` stays); an unknown
   name is `usage`.
 - **Untrusted text:** host text is cleaned of control, bidi and invisible
-  characters, and `meta.untrusted_fields` names the fields that hold it.
+  characters, and of text hidden in Unicode Tags and the Variation
+  Selectors Supplement (NEX-77). `meta.untrusted_fields` names the fields
+  that hold it. No record carries a PR or comment body yet; the first one
+  that does must say when the body holds HTML comments or `<details>`
+  (`hidden_markup: true`), as prompt-injection payloads hide there.
 
 `<PR>` is `owner/repo#123` (the account's host), a PR URL
 (`https://github.com/owner/repo/pull/123`, any tail such as `/files`), or a

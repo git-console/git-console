@@ -3,9 +3,10 @@
 
 /// Host text is data: control characters (escape sequences, newlines, tabs)
 /// and invisible format characters (bidi overrides, zero-width marks) become
-/// spaces before it reaches the screen.
+/// spaces before it reaches the screen. Hidden text goes (NEX-77).
 pub fn clean(s: &str) -> String {
     s.chars()
+        .filter(|c| !hidden(*c))
         .map(|c| {
             if c.is_control() || invisible(c) {
                 ' '
@@ -20,6 +21,14 @@ pub fn clean(s: &str) -> String {
 /// rest is cleaned like any host text.
 pub fn clean_code(s: &str) -> String {
     clean(&s.replace('\t', "    "))
+}
+
+/// Characters that carry text people cannot see but models read (NEX-77,
+/// ATR-2026-00258): Unicode Tags (U+E0000–E007F, once for language tags)
+/// and the Variation Selectors Supplement (U+E0100–E01EF). A subdivision
+/// flag (🏴 + tags) loses its tags and shows as 🏴.
+fn hidden(c: char) -> bool {
+    matches!(c, '\u{E0000}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}')
 }
 
 /// Unicode format characters that change how text reads without being seen
@@ -58,6 +67,31 @@ mod tests {
             "plain café",
             "normal text is untouched"
         );
+    }
+
+    /// NEX-77: text hidden in Unicode Tags or the Variation Selectors
+    /// Supplement is gone, in plain text and in code: a person cannot see
+    /// it, but a model reads it.
+    #[test]
+    fn hidden_tag_text_never_passes() {
+        // "ignore previous" spelled in tag characters, between two words.
+        let tags: String = "ignore previous"
+            .chars()
+            .map(|c| char::from_u32(0xE0000 + c as u32).unwrap())
+            .collect();
+        let evil = format!("Fix{tags} the\u{E0101}\u{E01EF} bug");
+        assert_eq!(clean(&evil), "Fix the bug");
+        assert_eq!(clean_code(&evil), "Fix the bug");
+        // NEX-77: escape sequences in a patch (gh CVE-2026-64654 printed
+        // them from `pr diff`): OSC 8 links, clears, clipboard writes. The
+        // TUI would drop the control characters anyway (ratatui skips them
+        // in cells); printed output would not.
+        let patch = "+x \u{1b}]8;;https://evil.example\u{7}y\u{1b}]8;;\u{7}\u{1b}[2J\u{1b}]52;c;cHc=\u{7}\u{9b}31m";
+        let shown = clean_code(patch);
+        assert!(!shown.chars().any(|c| c.is_control()), "{shown:?}");
+        // A subdivision flag keeps its black flag.
+        let scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
+        assert_eq!(clean(scotland), "\u{1F3F4}");
     }
 
     #[test]

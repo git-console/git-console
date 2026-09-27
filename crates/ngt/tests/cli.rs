@@ -246,8 +246,10 @@ fn fake_gh(sb: &Sandbox) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let bin = sb.root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
+    // Each call's telemetry switches, one line per call (NEX-77).
     let script = format!(
         r#"#!/bin/sh
+echo "GH_TELEMETRY=$GH_TELEMETRY DO_NOT_TRACK=$DO_NOT_TRACK" >> "{env_log}"
 case "$*" in
   "--version") echo "gh version 2.100.0 (2026-09-03)" ;;
   "config get --host github.com user") echo "{login}" ;;
@@ -255,7 +257,8 @@ case "$*" in
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#,
-        login = fixture::LOGIN
+        login = fixture::LOGIN,
+        env_log = sb.root.join("gh-env.log").display()
     );
     let path = bin.join("gh");
     std::fs::write(&path, script).unwrap();
@@ -320,6 +323,13 @@ fn doctor_reports_a_cached_account_and_never_prints_the_token() {
         !sb.log_text().contains(FAKE_TOKEN),
         "the token reached the log"
     );
+    // NEX-77: gh sends usage telemetry by default; ngt turns it off on
+    // every call.
+    let calls = std::fs::read_to_string(sb.root.join("gh-env.log")).unwrap();
+    assert!(calls.lines().count() >= 2, "{calls}");
+    for call in calls.lines() {
+        assert_eq!(call, "GH_TELEMETRY=0 DO_NOT_TRACK=1");
+    }
 }
 
 #[test]

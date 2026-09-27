@@ -160,6 +160,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Text hidden in Unicode Tag characters or the Variation Selectors
+  Supplement is removed from host text: people cannot see it, but models
+  read it.
+- ngt now runs gh with its telemetry off (`GH_TELEMETRY=0`,
+  `DO_NOT_TRACK=1`): `ngt doctor` made gh send a usage event.
 - A review decision ngt cannot read (a value new to it) shows as unknown
   (`?`), not as "no review required".
 - CI history expires: from 2026-10-01 GitHub deletes checks and runs

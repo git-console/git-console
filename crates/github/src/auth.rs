@@ -122,6 +122,10 @@ fn remediation(host: &Host, env: &impl Fn(&str) -> Option<String>) -> String {
 pub fn run_gh(args: &[&str]) -> std::io::Result<Output> {
     std::process::Command::new("gh")
         .args(args)
+        // gh sends usage telemetry by default since v2.91; ngt sends none
+        // and makes gh send none (NEX-77). `gh help environment`.
+        .env("GH_TELEMETRY", "0")
+        .env("DO_NOT_TRACK", "1")
         .stdin(std::process::Stdio::null())
         .output()
 }

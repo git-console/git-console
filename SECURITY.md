@@ -16,6 +16,13 @@ maintainer, @torbenlabs97 on GitHub, directly, not in a shared channel.
   a dry-run.
 - Requests sent with the token to a host other than the configured one.
 
+## No telemetry
+
+ngt sends no usage data, crash reports or analytics. It gets its token from
+`gh`, and gh sends usage telemetry by default since v2.91; ngt runs every gh
+command with `GH_TELEMETRY=0` and `DO_NOT_TRACK=1`, so gh sends none either
+(see `gh help environment`).
+
 ## Local data
 - The cache stores titles and bodies of private repos you can read. It lives in
   `${XDG_CACHE_HOME:-~/.cache}/ngt` (Linux and macOS) or

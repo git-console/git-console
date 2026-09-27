@@ -365,6 +365,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   to answers 403 (NEX-75). Resolve "no checks" through
   `PrDetailsView::ci(now)` and a landed row through `LandedRow::ci_at(now)`,
   never from the stored field alone.
+- ratatui drops control characters (ESC, BEL) from cells, so a TUI
+  screen test cannot catch a missing `clean`. Test `clean` itself, and
+  test printed CLI output, where escape sequences do reach the terminal.
 - gh sends usage telemetry for most commands (not `gh auth`). Run gh with
   `GH_TELEMETRY=0`; check with `GH_TELEMETRY=log` (NEX-77).
 - Wall time on shared CI runners varies by up to about 50% with no code
