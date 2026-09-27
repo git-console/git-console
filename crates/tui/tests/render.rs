@@ -193,9 +193,14 @@ impl Harness {
     }
 
     fn screen(&self, width: u16, height: u16) -> String {
+        self.drawn(width, height).to_string()
+    }
+
+    /// The drawn cells with their styles: a moved cursor changes only a style.
+    fn drawn(&self, width: u16, height: u16) -> TestBackend {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| self.app.render(frame)).unwrap();
-        terminal.backend().to_string()
+        terminal.backend().clone()
     }
 }
 
@@ -953,6 +958,39 @@ mod merged_pr {
     }
 }
 
+/// NEX-73: the PR view caches its rows above the description. A new
+/// detail, the passing time and a failed fetch still show at once.
+#[test]
+fn the_pr_view_never_shows_old_rows() {
+    let mut h = opened_with(with_detail(MIN));
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("as of 1m ago"), "{screen}");
+    assert!(screen.contains("1 failed"), "{screen}");
+
+    let mut fresh = with_detail(MIN);
+    fresh.detail.as_mut().unwrap().checks.clear();
+    fresh.detail.as_mut().unwrap().checks_total = 0;
+    h.app.update(&Update::Pr(Box::new(fresh)));
+    let screen = h.screen(120, 40);
+    assert!(
+        screen.contains("Checks none"),
+        "a new detail shows\n{screen}"
+    );
+
+    h.app.set_now(NOW + 5 * MIN);
+    assert!(h.screen(120, 40).contains("as of 6m ago"), "the time moves");
+
+    h.app.update(&Update::DetailFailed {
+        id: queue()[0].id.clone(),
+        code: "host",
+        message: "GitHub refused it".into(),
+    });
+    assert!(
+        h.screen(120, 40).contains("GitHub refused it"),
+        "the failure shows"
+    );
+}
+
 /// NEX-53: checks from a snapshot of an older head say so.
 #[test]
 fn checks_of_an_older_head_say_so() {
@@ -1470,6 +1508,36 @@ fn help_200x50() {
     insta::assert_snapshot!(h.screen(200, 50));
 }
 
+#[test]
+fn help_ascii_80x24() {
+    let mut h = Harness::new(IconSet::Ascii).with(normal());
+    h.press(KeyCode::Char('?'));
+    insta::assert_snapshot!(h.screen(80, 24));
+}
+
+/// NEX-73: the list states that had no snapshot: typing a filter, a filter
+/// that matches nothing, a sync under way, and old data without an error.
+#[test]
+fn list_states_80x24() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "api");
+    insta::assert_snapshot!("list_filter_editing_80x24", h.screen(80, 24));
+    type_text(&mut h, " zz");
+    insta::assert_snapshot!("list_filter_no_match_80x24", h.screen(80, 24));
+
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&Update::Syncing(true));
+    insta::assert_snapshot!("list_syncing_80x24", h.screen(80, 24));
+
+    let h = Harness::new(IconSet::Unicode).with(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(synced(30 * MIN, None)),
+        prs: queue(),
+    });
+    insta::assert_snapshot!("list_stale_without_error_80x24", h.screen(80, 24));
+}
+
 /// NEX-44: typing filters the help; Enter runs the chosen action and closes
 /// it; typed letters never run other keys (`q` does not quit).
 #[test]
@@ -1659,7 +1727,7 @@ mod writes {
     use super::*;
     use ngt_core::review::{Reviewer, WriteContext, WriteKind};
 
-    fn context(reviewers: Vec<Reviewer>) -> WriteContext {
+    pub(super) fn context(reviewers: Vec<Reviewer>) -> WriteContext {
         WriteContext {
             head_oid: "0123456789abcdef".into(),
             viewer_is_author: false,
@@ -1670,7 +1738,7 @@ mod writes {
     }
 
     /// The `Prepare` the app sent, answered with `context`.
-    fn prepared(h: &mut Harness, context: WriteContext) -> WriteKind {
+    pub(super) fn prepared(h: &mut Harness, context: WriteContext) -> WriteKind {
         let (target, kind) = commands_of(h)
             .into_iter()
             .find_map(|c| match c {
@@ -1703,7 +1771,7 @@ mod writes {
         v
     }
 
-    fn loaded() -> Harness {
+    pub(super) fn loaded() -> Harness {
         let mut h = opened_with(seen("0123456789abcdef"));
         let _ = commands_of(&mut h);
         h
@@ -1819,6 +1887,17 @@ mod writes {
         };
         prepared(&mut h, context(vec![r("lena"), r("jdoe")]));
         insta::assert_snapshot!("pick_reviewer_80x24", h.screen(80, 24));
+        insta::assert_snapshot!("pick_reviewer_200x50", h.screen(200, 50));
+        insta::assert_snapshot!("pick_reviewer_ascii_80x24", {
+            let mut a = Harness::new(IconSet::Ascii).with(normal());
+            a.press(KeyCode::Enter);
+            a.app
+                .update(&Update::Pr(Box::new(seen("0123456789abcdef"))));
+            let _ = commands_of(&mut a);
+            a.press(KeyCode::Char('R'));
+            prepared(&mut a, context(vec![r("lena"), r("jdoe")]));
+            a.screen(80, 24)
+        });
         h.press(KeyCode::Down);
         h.press(KeyCode::Enter);
         insta::assert_snapshot!("confirm_rerequest_ascii_80x24", {
@@ -1857,6 +1936,21 @@ mod writes {
         h.press(KeyCode::Char('s'));
         let kind = prepared(&mut h, context(vec![]));
         assert_eq!(kind, WriteKind::Unresolve, "the next thread is resolved");
+    }
+
+    /// NEX-73: a notice that comes from a key, not an update, shows at
+    /// once, although the view caches its rows.
+    #[test]
+    fn a_notice_from_a_key_shows_at_once() {
+        let mut h = loaded();
+        let _ = h.screen(120, 40);
+        h.press(KeyCode::Char('v'));
+        h.press(KeyCode::Char('v'));
+        let screen = h.screen(120, 40);
+        assert!(
+            screen.contains("another write is still on its way"),
+            "{screen}"
+        );
     }
 
     /// A write that the other account prepared never continues.
@@ -2057,7 +2151,7 @@ mod diff_view {
     }
 
     /// The PR view with its detail, then `d` and the diff's answer.
-    fn diff_open(icons: IconSet) -> Harness {
+    pub(super) fn diff_open(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
@@ -2397,7 +2491,7 @@ mod activity_view {
     }
 
     /// `a` opens the feed; the answer arrives; UTC+2 as the local zone.
-    fn opened(icons: IconSet) -> Harness {
+    pub(super) fn opened(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.app
             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
@@ -2726,7 +2820,7 @@ mod landed_view {
     }
 
     /// `L` opens it for the last 24 hours; the answer arrives; UTC+2.
-    fn opened(icons: IconSet) -> Harness {
+    pub(super) fn opened(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.app
             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
@@ -3011,5 +3105,213 @@ mod landed_view {
         let screen = h.screen(200, 12);
         assert!(screen.contains("Bump the TLS crate"), "{screen}");
         assert!(screen.contains("Lint first failed here"), "{screen}");
+    }
+}
+
+/// NEX-73: every view and overlay draws on a tiny terminal without a panic;
+/// at 40 columns the header still shows `q`.
+#[test]
+fn every_view_draws_on_tiny_terminals() {
+    let with_keys = |mut h: Harness, keys: &[KeyCode]| {
+        for k in keys {
+            h.press(*k);
+        }
+        h
+    };
+    let views: Vec<(&str, Harness)> = vec![
+        ("list", Harness::new(IconSet::Unicode).with(normal())),
+        (
+            "filter",
+            with_keys(
+                Harness::new(IconSet::Unicode).with(normal()),
+                &[KeyCode::Char('/'), KeyCode::Char('x')],
+            ),
+        ),
+        (
+            "help",
+            with_keys(
+                Harness::new(IconSet::Unicode).with(normal()),
+                &[KeyCode::Char('?')],
+            ),
+        ),
+        (
+            "bar",
+            with_keys(
+                Harness::new(IconSet::Unicode).with(normal()),
+                &[KeyCode::Char(':')],
+            ),
+        ),
+        ("pr view", opened_with(with_detail(MIN))),
+        ("diff", diff_view::diff_open(IconSet::Unicode)),
+        (
+            "file picker",
+            with_keys(
+                diff_view::diff_open(IconSet::Unicode),
+                &[KeyCode::Char('f')],
+            ),
+        ),
+        ("activity", activity_view::opened(IconSet::Unicode)),
+        ("landed", landed_view::opened(IconSet::Unicode)),
+        ("confirm", {
+            let mut h = writes::loaded();
+            h.press(KeyCode::Char('v'));
+            writes::prepared(&mut h, writes::context(vec![]));
+            h
+        }),
+        ("reviewer picker", {
+            let mut h = writes::loaded();
+            h.press(KeyCode::Char('R'));
+            writes::prepared(&mut h, writes::context(vec![]));
+            h
+        }),
+    ];
+    for (name, h) in &views {
+        for (w, rows) in [(20, 3), (40, 10), (1, 1)] {
+            let screen =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.screen(w, rows)))
+                    .unwrap_or_else(|_| panic!("{name} panicked at {w}x{rows}"));
+            if w == 40 {
+                let header = screen.lines().next().unwrap_or_default();
+                // While the user types, `q` goes to the input: the header
+                // offers no letter key then (NEX-73).
+                let typing =
+                    ["filter", "bar", "file picker", "confirm", "reviewer picker"].contains(name);
+                assert_eq!(
+                    header.contains("<q> quit"),
+                    !typing,
+                    "{name} at 40x10:\n{screen}"
+                );
+            }
+        }
+    }
+}
+
+/// NEX-73: while the filter takes text, `q` types a letter; the header
+/// offers only the keys that work then.
+#[test]
+fn the_header_offers_no_letter_key_while_typing() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('/'));
+    h.press(KeyCode::Char('q'));
+    assert!(!h.app.should_quit());
+    let header = h
+        .screen(80, 6)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(header.contains("<esc> clear filter"), "{header}");
+    for letter in ["<q>", "<:>", "<j/k>", "<?>", "</>"] {
+        assert!(!header.contains(letter), "{letter} in {header}");
+    }
+}
+
+/// NEX-73: the overlays take keys outside the key tables. Each key that
+/// changes the screen must be named in the overlay's title or last row.
+/// Exempt: text typed into a filter, the arrow keys (they move as j/k do)
+/// and ctrl-c (a key of every view, in the help).
+#[test]
+fn every_key_an_overlay_takes_is_in_its_hints() {
+    use ngt_core::review::Reviewer;
+    let r = |login: &str| Reviewer {
+        login: login.into(),
+        id: format!("U_{login}"),
+    };
+    // Name, whether it takes text, and how to open it fresh.
+    type Opener = Box<dyn Fn() -> Harness>;
+    let overlays: Vec<(&str, bool, Opener)> = vec![
+        (
+            "help",
+            true,
+            Box::new(|| {
+                let mut h = Harness::new(IconSet::Unicode).with(normal());
+                h.press(KeyCode::Char('?'));
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
+        (
+            "file picker",
+            true,
+            Box::new(|| {
+                let mut h = diff_view::diff_open(IconSet::Unicode);
+                h.press(KeyCode::Char('f'));
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
+        (
+            "confirm",
+            false,
+            Box::new(|| {
+                let mut h = writes::loaded();
+                h.press(KeyCode::Char('v'));
+                writes::prepared(&mut h, writes::context(vec![]));
+                h
+            }),
+        ),
+        (
+            "reviewer picker",
+            false,
+            Box::new(move || {
+                let mut h = writes::loaded();
+                h.press(KeyCode::Char('R'));
+                writes::prepared(
+                    &mut h,
+                    writes::context(vec![r("lena"), r("jdoe"), r("mkoenig")]),
+                );
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
+    ];
+    let named = [
+        (KeyCode::Esc, "esc"),
+        (KeyCode::Enter, "enter"),
+        (KeyCode::Tab, "tab"),
+        (KeyCode::BackTab, "shift-tab"),
+        (KeyCode::Backspace, "backspace"),
+        (KeyCode::Delete, "delete"),
+        (KeyCode::Left, "left"),
+        (KeyCode::Right, "right"),
+        (KeyCode::Home, "home"),
+        (KeyCode::End, "end"),
+        (KeyCode::PageUp, "pgup"),
+        (KeyCode::PageDown, "pgdn"),
+    ];
+    let editing = [
+        KeyCode::Backspace,
+        KeyCode::Delete,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Home,
+        KeyCode::End,
+    ];
+    let keys = (' '..='~')
+        .map(|c| (KeyCode::Char(c), c.to_lowercase().to_string()))
+        .chain(named.iter().map(|(k, l)| (*k, (*l).to_owned())));
+    for (name, takes_text, open) in &overlays {
+        let before = open().drawn(80, 24);
+        let screen = before.to_string();
+        let rows: Vec<&str> = screen.lines().collect();
+        let top = rows.iter().position(|l| l.contains('┌')).expect(name);
+        let bottom = rows.iter().position(|l| l.contains('└')).expect(name);
+        let hints = format!("{} {}", rows[top], rows[bottom - 1]).to_lowercase();
+        let words: Vec<&str> = hints
+            .split(|c: char| !(c.is_alphanumeric() || c == '-'))
+            .collect();
+        for (code, label) in keys.clone() {
+            if *takes_text && (matches!(code, KeyCode::Char(_)) || editing.contains(&code)) {
+                continue;
+            }
+            let mut h = open();
+            h.press(code);
+            if h.drawn(80, 24).buffer() != before.buffer() {
+                assert!(
+                    words.contains(&label.as_str()),
+                    "{name} takes {label}, but its hints do not say so: {hints}"
+                );
+            }
+        }
     }
 }

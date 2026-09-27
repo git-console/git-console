@@ -131,6 +131,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- While you type (a filter, the `:` bar, the file picker) or a dialog is
+  open, the header no longer offers keys that go to the input instead
+  (`q`, `j/k`, `?`). The reviewer choice and the confirmation name every
+  key they take (`j/k`, `q`).
+- The PR view with many threads repaints within the frame budget: it
+  sorts the threads once per update and wraps its text once per width.
 - An emoji with a skin tone or a variation selector (👋🏽, ❤️) in a title
   no longer shifts the list columns on tmux, Terminal.app, Alacritty or
   xterm. The TUI shows it without the modifier (👋, ❤), so it takes the

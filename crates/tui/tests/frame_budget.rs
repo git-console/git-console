@@ -20,6 +20,8 @@ const BUDGET: Duration = Duration::from_millis(16);
 /// test measures its neighbours (as in `crates/ngt/tests/terminal.rs`).
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+// Test only: the lock orders whole tests, never a frame.
+#[allow(clippy::disallowed_methods)]
 fn serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -404,6 +406,39 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
     eprintln!("pr view: key to frame: median {median:?}, p99 {p99:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// NEX-73: the PR view at its limit (ADR 0017: 100 threads of 50 comments,
+/// and 100 checks). Moving between threads (`n`), scrolling and jumping
+/// fit the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_every_thread();
+    let keys = [
+        KeyCode::Char('n'),
+        KeyCode::Char('j'),
+        KeyCode::Char('n'),
+        KeyCode::PageDown,
+        KeyCode::Char('N'),
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("pr view with every thread: key to frame: median {median:?}, p99 {p99:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }

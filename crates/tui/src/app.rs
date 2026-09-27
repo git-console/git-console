@@ -99,6 +99,14 @@ const GLOBAL: &[Entry] = &[
     },
 ];
 
+/// A key of the entry is a printable character without modifiers: an
+/// input takes it while the user types, and its hint would mislead.
+fn has_letter(e: &Entry) -> bool {
+    e.keys
+        .iter()
+        .any(|k| matches!(k.code, KeyCode::Char(_)) && k.mods.is_empty())
+}
+
 /// From this width the header has room for the account and the whole
 /// breadcrumb (NEX-55).
 const WIDE_HEADER: u16 = 120;
@@ -359,7 +367,7 @@ impl App {
     }
 
     /// Keys in the reviewer choice and the confirmation. Only `y` sends;
-    /// Enter, `n` and Esc cancel.
+    /// Enter, `n`, `q` and Esc cancel. The hints name each key (NEX-73).
     fn dialog_key(&mut self, key: KeyEvent) {
         let plain = !key.modifiers.intersects(
             crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT,
@@ -560,7 +568,19 @@ impl App {
         }
     }
 
+    /// The user types: the bar, a write dialog, or a view's input takes
+    /// printable keys (NEX-73).
+    fn typing(&self) -> bool {
+        self.bar.is_some() || self.dialog_open() || self.top().typing()
+    }
+
     fn global_available(&self, index: usize) -> bool {
+        // While the user types (the bar, a dialog, a filter), printable keys
+        // go to the input: a global letter key does nothing (NEX-73).
+        // Esc belongs to the input then too (it clears or closes it).
+        if self.typing() && (has_letter(&GLOBAL[index]) || index == BACK) {
+            return false;
+        }
         match index {
             BACK | BACK_KEY => self.stack.len() > 1,
             FORWARD => !self.forward.is_empty(),
@@ -894,7 +914,7 @@ impl App {
         let t = &self.theme;
         let (title, lines): (&str, Vec<Line<'static>>) = match &self.flow {
             Some(Flow::Picking(w, cursor)) => (
-                "re-request review from · enter picks · esc cancels",
+                "re-request review from · j/k move · enter picks · esc/q cancel",
                 w.context
                     .reviewers
                     .iter()
@@ -944,7 +964,7 @@ impl App {
                 lines.push(Line::from(vec![
                     Span::styled(" y ", t.key),
                     Span::raw("send   "),
-                    Span::styled("n / esc / enter ", t.key),
+                    Span::styled("n / q / esc / enter ", t.key),
                     Span::raw("cancel"),
                 ]));
                 ("confirm · nothing is sent without y", lines)
@@ -1067,10 +1087,13 @@ impl App {
     /// its last part, or goes where the view shows its own ref. Hidden
     /// keys are counted on the help hint.
     fn render_header(&self, frame: &mut Frame, area: Rect) {
+        // The bar and the write dialogs take every key and show their own
+        // (enter runs, esc closes): the header offers no view key then.
+        let overlay = self.bar.is_some() || self.dialog_open();
         let fixed: Vec<&Entry> = GLOBAL
             .iter()
             .enumerate()
-            .filter(|(i, e)| e.priority == 0 && self.global_available(*i))
+            .filter(|(i, e)| e.priority == 0 && self.global_available(*i) && !overlay)
             .map(|(_, e)| e)
             .collect();
         let wide = area.width >= WIDE_HEADER;
@@ -1102,16 +1125,27 @@ impl App {
             })
             .filter(|c| !c.is_empty());
         // The view's keys, then global ones that may give way (`:`).
+        // While the user types, letter keys go to the input: not offered.
+        let typing = self.typing();
         let mut own: Vec<&Entry> = top
             .keymap()
             .iter()
             .enumerate()
-            .filter(|(i, e)| e.priority != HELP_ONLY && top.available(*i))
+            .filter(|(i, e)| {
+                e.priority != HELP_ONLY
+                    && top.available(*i)
+                    && !(typing && has_letter(e))
+                    && !overlay
+            })
             .map(|(_, e)| e)
             .chain(
                 GLOBAL
                     .iter()
-                    .filter(|e| e.priority != 0 && e.priority != HELP_ONLY),
+                    .enumerate()
+                    .filter(|(i, e)| {
+                        e.priority != 0 && e.priority != HELP_ONLY && self.global_available(*i)
+                    })
+                    .map(|(_, e)| e),
             )
             .collect();
         own.sort_by_key(|e| e.priority);
@@ -1298,7 +1332,97 @@ mod tests {
                 "pr view",
                 Box::new(|| Box::new(PrDetailView::new(fixture_pr())) as Box<dyn Component>),
             ),
+            // NEX-73: the other views with tables.
+            (
+                "diff, empty",
+                Box::new(|| Box::new(diff_view(false)) as Box<dyn Component>),
+            ),
+            (
+                "diff, loaded",
+                Box::new(|| Box::new(diff_view(true)) as Box<dyn Component>),
+            ),
+            (
+                "landed, loaded",
+                Box::new(|| Box::new(landed_view()) as Box<dyn Component>),
+            ),
+            (
+                "activity, empty",
+                Box::new(|| {
+                    Box::new(crate::components::activity::ActivityView::new(
+                        ngt_core::events::Filter {
+                            repo: None,
+                            actor: None,
+                            kinds: Vec::new(),
+                            since: ngt_core::events::Since::Ago(ngt_core::events::DEFAULT_SINCE),
+                        },
+                        jiff::tz::TimeZone::UTC,
+                    )) as Box<dyn Component>
+                }),
+            ),
         ]
+    }
+
+    fn diff_view(loaded: bool) -> crate::components::diff::DiffView {
+        use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+        let pr = fixture_pr();
+        let mut view = crate::components::diff::DiffView::new(pr.clone(), &[]);
+        if loaded {
+            view.update(&Update::Diff {
+                id: pr.id,
+                diff: Box::new(PrDiff {
+                    head_oid: "a".repeat(40),
+                    base_oid: "b".repeat(40),
+                    base_ref: None,
+                    files: ["a.rs", "b.rs"]
+                        .iter()
+                        .map(|p| FileDiff {
+                            path: (*p).into(),
+                            previous_path: None,
+                            status: FileStatus::Modified,
+                            additions: 1,
+                            deletions: 1,
+                            patch: Some("@@ -1,2 +1,2 @@\n x\n-y\n+z".into()),
+                        })
+                        .collect(),
+                    files_total: 2,
+                    fetched_at_ms: 0,
+                }),
+                current: true,
+            });
+        }
+        view
+    }
+
+    fn landed_view() -> crate::components::landed::LandedView {
+        use ngt_core::landed::{Ci, Feed, LandedRow, PrLink, Release};
+        let mut view = crate::components::landed::LandedView::new(
+            ngt_core::landed::Filter {
+                repo: None,
+                since: ngt_core::landed::DEFAULT_SINCE,
+            },
+            jiff::tz::TimeZone::UTC,
+        );
+        let row = |oid: char, pr: PrLink| LandedRow {
+            repo: "o/r".into(),
+            oid: oid.to_string().repeat(40),
+            headline: "h".into(),
+            author_login: None,
+            landed_at_ms: 1,
+            kind: "push".into(),
+            actor_login: None,
+            position: 0,
+            pr,
+            ci: Ci::Pass,
+            failed: vec![],
+            release: Release::Unknown,
+            red: vec![],
+        };
+        view.update(&Update::Landed(Box::new(Feed {
+            rows: vec![row('a', PrLink::Pr(1)), row('b', PrLink::None)],
+            total: 2,
+            ..Feed::default()
+        })));
+        view
     }
 
     /// NEX-44: no key does anything that is not in the view's table, and

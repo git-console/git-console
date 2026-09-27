@@ -67,8 +67,20 @@ fn filter_keystroke(state: (App, queue::Sink)) -> (App, queue::Sink) {
     black_box(key_and_frame(black_box(state), KeyCode::Char('k')))
 }
 
+/// `n` to the next thread in the PR view at its limit (ADR 0017: 100
+/// threads of 50 comments, 100 checks), then a frame (NEX-73). The rows
+/// above the description are built again for the new thread. Measured
+/// 68,453,382 on 2026-09-27.
+const THREAD_CAP: u64 = 102_700_000;
+
+#[library_benchmark]
+#[bench::next_thread(args = (), setup = queue::app_with_every_thread, config = cap(THREAD_CAP))]
+fn next_thread(state: (App, queue::Sink)) -> (App, queue::Sink) {
+    black_box(key_and_frame(black_box(state), KeyCode::Char('n')))
+}
+
 library_benchmark_group!(
     name = frame,
-    benchmarks = [move_down, jump_to_end, filter_keystroke]
+    benchmarks = [move_down, jump_to_end, filter_keystroke, next_thread]
 );
 main!(library_benchmark_groups = frame);

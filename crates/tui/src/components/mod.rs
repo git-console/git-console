@@ -61,6 +61,13 @@ pub trait Component {
         keys::dispatch(self, key)
     }
 
+    /// The view takes typed text now (a filter or a picker input):
+    /// printable keys go to it, so global letter keys such as `q` do
+    /// nothing and the header must not offer them (NEX-73).
+    fn typing(&self) -> bool {
+        false
+    }
+
     /// This view's part of the breadcrumb: the section, or the PR.
     fn crumb(&self) -> Option<String> {
         None

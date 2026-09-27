@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "{\n    let mut a = Harness::new(IconSet::Ascii).with(normal());\n    a.press(KeyCode::Enter);\n    a.app.update(&Update::Pr(Box::new(seen(\"0123456789abcdef\")))); let _ =\n    commands_of(&mut a); a.press(KeyCode::Char('R'));\n    prepared(&mut a, context(vec![r(\"lena\"), r(\"jdoe\")]));\n    a.press(KeyCode::Down); a.press(KeyCode::Enter); a.screen(80, 24)\n}"
 ---
-" ngt   <j/k> scroll  <:> command  <r> sync  <esc> back  <?> help +6  <q> quit   "
+" ngt                                                                            "
 " Fix token refresh race in session middleware                                   "
 " org/api-gateway#4812 · open · by mkoenig · head 0123456789ab                   "
 "                                                                                "
@@ -16,7 +16,7 @@ expression: "{\n    let mut a = Harness::new(IconSet::Ascii).with(normal());\n  
 "   ?| head commit 0123456789ab                                             |    "
 " Rev| reviewer jdoe                                                        |    "
 " Thr|                                                                      |    "
-" > *| y send   n / esc / enter cancel                                      |    "
+" > *| y send   n / q / esc / enter cancel                                  |    "
 "    +----------------------------------------------------------------------+    "
 "     +    let _guard = lock.lock();                                             "
 "     +    if token.expired() {                                                  "

@@ -97,3 +97,75 @@ pub fn app_with_full_list() -> (App, Sink) {
     draw_synced(&mut term, |f| app.render(f)).unwrap();
     (app, term)
 }
+
+/// The PR view of the first PR at its limit (ADR 0017): 100 threads of 50
+/// comments, and 100 checks (NEX-73).
+#[allow(dead_code)]
+pub fn app_with_every_thread() -> (App, Sink) {
+    use crossterm::event::{KeyCode, KeyEvent};
+    use ngt_core::cache::{
+        CheckKind, CheckRecord, CommentRecord, PrDetailView, PrView, ThreadRecord,
+    };
+    let (mut app, term) = app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let hunk = "@@ -80,6 +80,9 @@ fn refresh() {\n     let token = cache.get();\n+    let _guard = lock.lock();\n+    if token.expired() {";
+    let threads = (0..100)
+        .map(|t| ThreadRecord {
+            node_id: format!("T_{t}"),
+            path: format!("src/module_{}/file_{t}.rs", t % 7),
+            line: Some(10 + t),
+            original_line: Some(10 + t),
+            start_line: None,
+            diff_side: Some("RIGHT".into()),
+            // Resolved and open threads mix: the view sorts them.
+            is_resolved: t % 3 == 0,
+            is_outdated: false,
+            comments: (0..50)
+                .map(|c| CommentRecord {
+                    db_id: t * 100 + c + 1,
+                    author_login: Some(format!("reviewer{}", c % 5)),
+                    author_is_bot: false,
+                    body: format!(
+                        "Comment {c} on thread {t}: this needs a lock around the refresh.\nSecond line of the comment with more words to wrap."
+                    ),
+                    created_at_ms: NOW - (c as i64) * 60_000,
+                    diff_hunk: hunk.into(),
+                })
+                .collect(),
+            comments_total: 50,
+        })
+        .collect();
+    let checks = (0..100)
+        .map(|i| CheckRecord {
+            key: format!("run:{}", i + 1),
+            kind: CheckKind::Run,
+            name: format!("job {i}"),
+            workflow: Some("CI".into()),
+            status: Some("COMPLETED".into()),
+            conclusion: Some(if i % 10 == 0 { "FAILURE" } else { "SUCCESS" }.into()),
+            started_at_ms: Some(NOW - 600_000),
+            completed_at_ms: Some(NOW - 300_000),
+            url: None,
+        })
+        .collect();
+    app.update(&ngt_core::session::Update::Pr(Box::new(PrView {
+        summary: pr(0),
+        body: "A body.".into(),
+        node_id: "PR_0".into(),
+        detail: Some(PrDetailView {
+            fetched_at_ms: NOW,
+            head_sha: None,
+            checks,
+            checks_total: 100,
+            reviews: vec![],
+            requested_reviewers: vec![],
+            requested_total: 0,
+            threads,
+            threads_total: 100,
+            merge_oid: Some(None),
+        }),
+        since_review: None,
+        landing: None,
+    })));
+    (app, term)
+}

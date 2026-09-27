@@ -320,6 +320,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   not compile shows no FAILED line and proves nothing. Grep for `^error`
   too. Check that the probe ran a test: "0 passed; 0 failed" means the
   filter matched nothing.
+- An overlay that takes keys outside the `Entry` tables (dialogs, help,
+  file picker) must name each key in its hints; the render test
+  `every_key_an_overlay_takes_is_in_its_hints` presses every key and
+  checks. A view with a text input returns `typing() == true`, so the
+  header hides the letter keys.
 - A `rest_get` path refuses only `.` and `..` segments, so a compare's
   `a...b` passes. Keep building paths from checked parts.
 

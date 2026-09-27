@@ -624,6 +624,10 @@ impl Component for PrListView {
         "PR list"
     }
 
+    fn typing(&self) -> bool {
+        self.filter.as_ref().is_some_and(|f| f.editing)
+    }
+
     fn crumb(&self) -> Option<String> {
         Some(self.sections[self.active].title.clone())
     }

@@ -117,6 +117,14 @@ pub struct PrDetailView {
     body: Option<String>,
     /// Checks, reviews and threads as stored; `None` until fetched once.
     detail: Option<Detail>,
+    /// The threads in the order the view lists them (open first), as
+    /// indexes into `detail.threads`: sorted once per detail, not per frame
+    /// (NEX-73).
+    thread_order: Vec<usize>,
+    /// Bumped whenever what the view shows changes, except the chosen
+    /// thread and the time: the key of `head_cache`.
+    generation: std::cell::Cell<u64>,
+    head_cache: std::cell::RefCell<Option<HeadCache>>,
     /// The last detail fetch failed; the stored detail stays with its age.
     detail_error: Option<String>,
     /// The session found no such PR in the account's cache.
@@ -145,11 +153,43 @@ pub struct PrDetailView {
 }
 
 impl PrDetailView {
+    /// What the view shows changed: the cached rows are old.
+    fn changed(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+    }
+}
+
+/// What the cached rows above the description were built for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HeadKey {
+    cols: usize,
+    thread: usize,
+    generation: u64,
+    second: i64,
+}
+
+/// The rows, and the chosen thread's first row.
+type HeadCache = (HeadKey, std::rc::Rc<Vec<Line<'static>>>, Option<usize>);
+
+/// Open threads first, then resolved ones; the host's order otherwise.
+fn thread_order(detail: Option<&Detail>) -> Vec<usize> {
+    let Some(d) = detail else {
+        return Vec::new();
+    };
+    let mut order: Vec<usize> = (0..d.threads.len()).collect();
+    order.sort_by_key(|i| d.threads[*i].is_resolved);
+    order
+}
+
+impl PrDetailView {
     pub fn new(pr: PrSummary) -> Self {
         Self {
             pr,
             body: None,
             detail: None,
+            thread_order: Vec::new(),
+            generation: std::cell::Cell::new(0),
+            head_cache: std::cell::RefCell::new(None),
             detail_error: None,
             missing: false,
             scroll: std::cell::Cell::new(0),
@@ -190,6 +230,7 @@ impl PrDetailView {
     /// The viewer's login, from the account label `login@host`.
     pub fn with_viewer(mut self, account: Option<&str>) -> Self {
         self.me = account.and_then(|a| a.split('@').next()).map(str::to_owned);
+        self.changed();
         self
     }
 
@@ -340,13 +381,10 @@ impl PrDetailView {
 
     /// Threads in the order the view lists them: open ones first.
     fn threads(&self) -> Vec<&ThreadRecord> {
-        let mut threads: Vec<&ThreadRecord> = self
-            .detail
-            .as_ref()
-            .map(|d| d.threads.iter().collect())
-            .unwrap_or_default();
-        threads.sort_by_key(|th| th.is_resolved);
-        threads
+        let Some(d) = &self.detail else {
+            return Vec::new();
+        };
+        self.thread_order.iter().map(|i| &d.threads[*i]).collect()
     }
 
     fn target(&self, thread: Option<String>) -> Option<WriteTarget> {
@@ -423,6 +461,156 @@ impl PrDetailView {
         let (release, release_style) = release_label(&tip.release, 40, t);
         spans.push(Span::styled(release, release_style));
         Line::from(spans)
+    }
+
+    /// The rows above the description, wrapped, and the chosen thread's
+    /// first row. Built again only when what they show changes: the
+    /// width, the chosen thread, an update, or the second (for "2m ago").
+    /// At the limit (100 threads of 50 comments) building them each frame
+    /// cost most of the frame (NEX-73).
+    fn head_rows(
+        &self,
+        ctx: &Ctx<'_>,
+        cols: usize,
+    ) -> (std::rc::Rc<Vec<Line<'static>>>, Option<usize>) {
+        let key = HeadKey {
+            cols,
+            thread: self.thread,
+            generation: self.generation.get(),
+            second: ctx.now_ms.div_euclid(1000),
+        };
+        if let Some((k, rows, at)) = self.head_cache.borrow().as_ref()
+            && *k == key
+        {
+            return (rows.clone(), *at);
+        }
+        let t = ctx.theme;
+        let now = ctx.now_ms;
+        let p = &self.pr;
+        let state = match (p.state, p.is_draft) {
+            (PrState::Open, true) => "open, draft",
+            (PrState::Open, false) => "open",
+            (PrState::Closed, _) => "closed",
+            (PrState::Merged, _) => "merged",
+        };
+        let author = match (&p.author_login, p.author_is_bot) {
+            (None, _) => "a deleted user".to_owned(),
+            (Some(a), true) => format!("{a} (bot)"),
+            (Some(a), false) => a.clone(),
+        };
+        let mut lines = Vec::new();
+        if let Some((text, bad)) = &self.notice {
+            let (glyph, style) = if *bad {
+                (t.icons.bad, t.alert)
+            } else {
+                (t.icons.ok, t.good)
+            };
+            lines.push(Line::styled(format!(" {glyph} {}", clean(text)), style));
+        }
+        lines.extend([
+            Line::styled(format!(" {}", clean(&p.title)), t.title),
+            // The head the user sees, as the write confirmation names it
+            // (NEX-55, ADR 0019).
+            Line::raw(format!(
+                " {} · {state} · by {}{}",
+                p.pr_ref,
+                clean(&author),
+                p.details
+                    .as_ref()
+                    .and_then(|d| d.head_sha.as_deref())
+                    .map_or(String::new(), |h| format!(
+                        " · head {}",
+                        h.chars().take(12).collect::<String>()
+                    ))
+            )),
+            Line::raw(""),
+        ]);
+        match &p.details {
+            None => {
+                let (g, s) = t.review(None);
+                lines.push(Line::from(vec![
+                    Span::raw(" Review "),
+                    Span::styled(g, s),
+                    Span::raw(" unknown"),
+                ]));
+                let (g, s) = t.ci(None);
+                lines.push(Line::from(vec![
+                    Span::raw(" CI     "),
+                    Span::styled(g, s),
+                    Span::raw(" unknown"),
+                ]));
+            }
+            Some(d) => {
+                let when = format!(" (as of {})", ago(now, d.fetched_at_ms));
+                let (g, s) = t.review(Some(d.review_decision));
+                lines.push(Line::from(vec![
+                    Span::raw(" Review "),
+                    Span::styled(g, s),
+                    Span::raw(format!(" {}{when}", review_word(d.review_decision))),
+                ]));
+                let (g, s) = t.ci(Some(d.ci_state));
+                lines.push(Line::from(vec![
+                    Span::raw(" CI     "),
+                    Span::styled(g, s),
+                    Span::raw(format!(" {}{when}", ci_word(d.ci_state))),
+                ]));
+            }
+        }
+        if !p.labels.is_empty() {
+            let names: Vec<String> = p.labels.iter().map(|l| clean(&l.name)).collect();
+            lines.push(Line::raw(format!(" Labels {}", names.join(", "))));
+        }
+        lines.push(Line::styled(
+            format!(
+                " Updated {} · opened {} · {} comments · data from {}",
+                ago(now, p.updated_at_ms),
+                ago(now, p.created_at_ms),
+                p.comments_count,
+                ago(now, p.fetched_at_ms)
+            ),
+            t.dim,
+        ));
+        let rule = Line::styled(
+            format!(" {}", t.icons.rule.repeat(cols.saturating_sub(2))),
+            t.dim,
+        );
+        lines.push(rule.clone());
+        let since = self.since_lines(ctx);
+        if !since.is_empty() {
+            lines.extend(since);
+            lines.push(Line::raw(""));
+        }
+        let (detail, chosen) = self.detail_lines(ctx);
+        let chosen = chosen.map(|at| lines.len() + at);
+        lines.extend(detail);
+        lines.push(rule);
+        match &self.body {
+            None if self.missing => lines.push(Line::styled(
+                " This PR is not in this account's cache. Go back and press r to sync.",
+                t.alert,
+            )),
+            None => lines.push(Line::styled(
+                format!(" Loading the description{}", t.icons.ellipsis),
+                t.dim,
+            )),
+            Some(b) if b.trim().is_empty() => lines.push(Line::styled(" No description.", t.dim)),
+            // Wrapped once per width: `body_rows`.
+            Some(_) => {}
+        }
+        // Wrap once, here: the rows drawn are the rows counted, so `j`
+        // stops where the content ends (NEX-55).
+        let mut head: Vec<Line<'static>> = Vec::new();
+        let mut thread_row = None;
+        for (i, l) in lines.iter().enumerate() {
+            if chosen == Some(i) {
+                thread_row = Some(head.len());
+            }
+            head.extend(wrap_line(l, cols));
+        }
+        let head = std::rc::Rc::new(head);
+        self.head_cache
+            .replace(Some((key, head.clone(), thread_row)));
+        (head, thread_row)
     }
 
     /// Checks, reviews and threads. Every part says how old it is; a list
@@ -745,10 +933,12 @@ impl Component for PrDetailView {
     fn notice(&mut self, pr: &ngt_proto::PrId, text: String, bad: bool) {
         if *pr == self.pr.id {
             self.notice = Some((text, bad));
+            self.changed();
         }
     }
 
     fn update(&mut self, event: &AppEvent) {
+        self.changed();
         match event {
             Update::Pr(view) if view.summary.id == self.pr.id => {
                 self.pr = view.summary.clone();
@@ -766,6 +956,7 @@ impl Component for PrDetailView {
                     self.detail_error = None;
                 }
                 self.detail = view.detail.clone();
+                self.thread_order = thread_order(self.detail.as_ref());
                 self.missing = false;
                 // Threads can come and go: keep the choice on one that exists.
                 self.thread = self.thread.min(self.threads().len().saturating_sub(1));
@@ -785,134 +976,8 @@ impl Component for PrDetailView {
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
-        let t = ctx.theme;
-        let now = ctx.now_ms;
-        let p = &self.pr;
-        let state = match (p.state, p.is_draft) {
-            (PrState::Open, true) => "open, draft",
-            (PrState::Open, false) => "open",
-            (PrState::Closed, _) => "closed",
-            (PrState::Merged, _) => "merged",
-        };
-        let author = match (&p.author_login, p.author_is_bot) {
-            (None, _) => "a deleted user".to_owned(),
-            (Some(a), true) => format!("{a} (bot)"),
-            (Some(a), false) => a.clone(),
-        };
-        let mut lines = Vec::new();
-        if let Some((text, bad)) = &self.notice {
-            let (glyph, style) = if *bad {
-                (t.icons.bad, t.alert)
-            } else {
-                (t.icons.ok, t.good)
-            };
-            lines.push(Line::styled(format!(" {glyph} {}", clean(text)), style));
-        }
-        lines.extend([
-            Line::styled(format!(" {}", clean(&p.title)), t.title),
-            // The head the user sees, as the write confirmation names it
-            // (NEX-55, ADR 0019).
-            Line::raw(format!(
-                " {} · {state} · by {}{}",
-                p.pr_ref,
-                clean(&author),
-                p.details
-                    .as_ref()
-                    .and_then(|d| d.head_sha.as_deref())
-                    .map_or(String::new(), |h| format!(
-                        " · head {}",
-                        h.chars().take(12).collect::<String>()
-                    ))
-            )),
-            Line::raw(""),
-        ]);
-        match &p.details {
-            None => {
-                let (g, s) = t.review(None);
-                lines.push(Line::from(vec![
-                    Span::raw(" Review "),
-                    Span::styled(g, s),
-                    Span::raw(" unknown"),
-                ]));
-                let (g, s) = t.ci(None);
-                lines.push(Line::from(vec![
-                    Span::raw(" CI     "),
-                    Span::styled(g, s),
-                    Span::raw(" unknown"),
-                ]));
-            }
-            Some(d) => {
-                let when = format!(" (as of {})", ago(now, d.fetched_at_ms));
-                let (g, s) = t.review(Some(d.review_decision));
-                lines.push(Line::from(vec![
-                    Span::raw(" Review "),
-                    Span::styled(g, s),
-                    Span::raw(format!(" {}{when}", review_word(d.review_decision))),
-                ]));
-                let (g, s) = t.ci(Some(d.ci_state));
-                lines.push(Line::from(vec![
-                    Span::raw(" CI     "),
-                    Span::styled(g, s),
-                    Span::raw(format!(" {}{when}", ci_word(d.ci_state))),
-                ]));
-            }
-        }
-        if !p.labels.is_empty() {
-            let names: Vec<String> = p.labels.iter().map(|l| clean(&l.name)).collect();
-            lines.push(Line::raw(format!(" Labels {}", names.join(", "))));
-        }
-        lines.push(Line::styled(
-            format!(
-                " Updated {} · opened {} · {} comments · data from {}",
-                ago(now, p.updated_at_ms),
-                ago(now, p.created_at_ms),
-                p.comments_count,
-                ago(now, p.fetched_at_ms)
-            ),
-            t.dim,
-        ));
-        let rule = Line::styled(
-            format!(
-                " {}",
-                t.icons
-                    .rule
-                    .repeat(usize::from(area.width).saturating_sub(2))
-            ),
-            t.dim,
-        );
-        lines.push(rule.clone());
-        let since = self.since_lines(ctx);
-        if !since.is_empty() {
-            lines.extend(since);
-            lines.push(Line::raw(""));
-        }
-        let (detail, chosen) = self.detail_lines(ctx);
-        let chosen = chosen.map(|at| lines.len() + at);
-        lines.extend(detail);
-        lines.push(rule);
-        match &self.body {
-            None if self.missing => lines.push(Line::styled(
-                " This PR is not in this account's cache. Go back and press r to sync.",
-                t.alert,
-            )),
-            None => lines.push(Line::styled(
-                format!(" Loading the description{}", t.icons.ellipsis),
-                t.dim,
-            )),
-            Some(b) if b.trim().is_empty() => lines.push(Line::styled(" No description.", t.dim)),
-            // Wrapped once per width: `body_rows`.
-            Some(_) => {}
-        }
-        // Wrap once, here: the rows drawn are the rows counted, so `j`
-        // stops where the content ends (NEX-55).
         let cols = usize::from(area.width.max(1));
-        let thread_row = chosen.map(|at| {
-            lines[..at]
-                .iter()
-                .map(|l| wrap_line(l, cols).len())
-                .sum::<usize>()
-        });
-        let head: Vec<Line<'static>> = lines.iter().flat_map(|l| wrap_line(l, cols)).collect();
+        let (head, thread_row) = self.head_rows(ctx, cols);
         let body = self.body_rows(cols);
         let total = head.len() + body.len();
         let max = u16::try_from(total.saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX);

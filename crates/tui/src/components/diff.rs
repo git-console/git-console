@@ -546,6 +546,10 @@ impl Component for DiffView {
         "Diff"
     }
 
+    fn typing(&self) -> bool {
+        self.picker.is_some()
+    }
+
     fn crumb(&self) -> Option<String> {
         Some("diff".into())
     }

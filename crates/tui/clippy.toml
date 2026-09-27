@@ -11,4 +11,8 @@ disallowed-methods = [
     { path = "std::fs::File::open", reason = "disk I/O on the render path; a worker reads and posts an event" },
     { path = "std::fs::File::create", reason = "disk I/O on the render path; a worker writes" },
     { path = "rusqlite::Connection::open", reason = "the cache belongs to the DB thread in core (ADR 0011)", allow-invalid = true },
+    { path = "std::fs::OpenOptions::open", reason = "disk I/O on the render path; a worker reads or writes" },
+    { path = "std::process::Command::new", reason = "a child process blocks the render thread; core runs it on a worker" },
+    { path = "std::thread::sleep", reason = "sleeping stops the render thread; use a timer event" },
+    { path = "std::sync::Mutex::lock", reason = "waiting on a lock can stall a frame; post an event instead" },
 ]

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <j/k> scroll  <:> command  <r> sync  <esc> back  <?> help +6  <q> quit   "
+" ngt                                                                            "
 " Fix token refresh race in session middleware                                   "
 " org/api-gateway#4812 · open · by mkoenig · head 0123456789ab                   "
 "                                                                                "
@@ -12,7 +12,7 @@ expression: "h.screen(80, 24)"
 " ────────────────────────────────────────────────────────────────────────────── "
 " Checks 1 failed, 1 running, 1 unknown, 1 passed, 1 skipped · as of 1m ago      "
 "   ✗ test (linux) (CI) failed 2m ago                                            "
-"   ◉┌ re-request review from · enter picks · esc cancels ──────────────────┐    "
+"   ◉┌ re-request review from · j/k move · enter picks · esc/q cancel ──────┐    "
 "   ?│ lena                                                                 │    "
 " Rev│ jdoe                                                                 │    "
 " Thr└──────────────────────────────────────────────────────────────────────┘    "
