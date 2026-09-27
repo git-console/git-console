@@ -343,7 +343,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   work: a commit once went straight to `main`. Build each issue in its own
   worktree (`git worktree add .claude/worktrees/<issue> -b <branch>
   origin/main`), check `git branch --show-current` in the commit command,
-  and push with `origin <branch>`.
+  and push with `origin <branch>`. After `git worktree add … && cd …`,
+  check `pwd` before the first edit: the next command can run in the main
+  checkout again, and edits then land there (NEX-76).
 - A revert merged with a merge commit names the reverted commit only in
   its merged branch tip, not in the merge's own message (cli/cli#14462).
   The history query asks for both bodies at the same cost.

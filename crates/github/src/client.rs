@@ -624,6 +624,13 @@ fn decode<T: DeserializeOwned>(
                 retry_after_secs: rate_limit_wait(headers, b"").unwrap_or(60),
             });
         }
+        if first.kind.as_deref() == Some("RESOURCE_LIMITS_EXCEEDED") {
+            // Since 2025-09 a costly query stops with partial data (NEX-76).
+            // Nothing of it is stored; the same query would stop again.
+            return Err(bad(
+                "GitHub stopped the query: it reads too much at once (resource limits)".into(),
+            ));
+        }
         if first.kind.as_deref() == Some("NOT_FOUND") {
             // A node that is gone, or that this token cannot see.
             return Err(Error::NotFound {

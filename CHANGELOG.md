@@ -160,6 +160,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A section query with `OR` or parentheses showed 0 PRs with no error: ngt
+  now uses GitHub's advanced search, which reads them. The default
+  sections give the same rows as before.
+- A refused token is read from gh again once, before the sync stops: a
+  token that `gh auth refresh` renewed works without `r`.
+- A query GitHub stops for its resource limits says so, instead of the
+  host's raw message.
 - Text hidden in Unicode Tag characters or the Variation Selectors
   Supplement is removed from host text: people cannot see it, but models
   read it.

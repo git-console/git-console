@@ -22,11 +22,50 @@ pub use client::{Client, Pacing};
 
 pub struct GitHub {
     client: Client,
+    /// The host has no `ISSUE_ADVANCED` search (NEX-76), learned once.
+    basic_search: std::sync::atomic::AtomicBool,
 }
 
 impl GitHub {
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            basic_search: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// One search page. A host without `ISSUE_ADVANCED` gets the basic
+    /// search from then on; a boolean query cannot run there.
+    async fn search_page(
+        &self,
+        query: &str,
+        after: &Option<String>,
+    ) -> Result<client::Answer<search::SearchData>> {
+        use std::sync::atomic::Ordering;
+        let vars = serde_json::json!({ "q": query, "after": after });
+        if !self.basic_search.load(Ordering::Relaxed) {
+            match self
+                .client
+                .graphql_partial::<search::SearchData>(search::QUERY, vars.clone())
+                .await
+            {
+                Err(Error::Host { message, .. }) if message.contains("ISSUE_ADVANCED") => {
+                    tracing::info!("the host has no ISSUE_ADVANCED search; using ISSUE");
+                    self.basic_search.store(true, Ordering::Relaxed);
+                }
+                other => return other,
+            }
+        }
+        if search::is_boolean(query) {
+            return Err(Error::Usage(
+                "this host's search does not read OR or parentheses; \
+                 change the section's query"
+                    .into(),
+            ));
+        }
+        self.client
+            .graphql_partial::<search::SearchData>(&search::basic_query(), vars)
+            .await
     }
 }
 
@@ -239,13 +278,7 @@ impl Provider for GitHub {
         let mut denied: Vec<access::Denied> = Vec::new();
         let max_pages = search::RESULT_CAP / search::PAGE_SIZE;
         for _ in 0..max_pages {
-            let answer = self
-                .client
-                .graphql_partial::<search::SearchData>(
-                    search::QUERY,
-                    serde_json::json!({ "q": query, "after": after }),
-                )
-                .await?;
+            let answer = self.search_page(query, &after).await?;
             denied.extend(answer.denied);
             let page = answer.data.search;
             if after.is_some() && page.issue_count != total {

@@ -16,8 +16,12 @@ use crate::time::parse_ms;
 pub const RESULT_CAP: u64 = 1_000;
 pub const PAGE_SIZE: u64 = 100;
 
+/// `ISSUE_ADVANCED` reads `OR` and parentheses; `ISSUE` returns 0 rows
+/// for such a query, with no error (NEX-76, tested 2026-09-27: 316 against
+/// 0 on cli/cli). The default sections give the same rows in the same
+/// order under both, at the same cost.
 pub const QUERY: &str = r#"query ($q: String!, $after: String) {
-  search(query: $q, type: ISSUE, first: 100, after: $after) {
+  search(query: $q, type: ISSUE_ADVANCED, first: 100, after: $after) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes {
@@ -155,6 +159,17 @@ struct Commit {
 #[derive(Debug, Deserialize)]
 struct Rollup {
     state: String,
+}
+
+/// The search for a host without `ISSUE_ADVANCED` (an older GitHub
+/// Enterprise Server, not verified).
+pub fn basic_query() -> String {
+    QUERY.replace("type: ISSUE_ADVANCED,", "type: ISSUE,")
+}
+
+/// A query the basic search would answer with 0 rows and no error.
+pub fn is_boolean(query: &str) -> bool {
+    query.contains('(') || query.split_whitespace().any(|w| w == "OR")
 }
 
 /// Convert one search page. Nodes that are not pull requests are skipped.

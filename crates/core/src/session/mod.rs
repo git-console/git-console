@@ -538,6 +538,9 @@ struct Session<P> {
     last_manual_ms: Option<i64>,
     /// `r` was pressed and not yet answered.
     refresh_wanted: bool,
+    /// A refused token was read from gh again since the last good sync
+    /// (NEX-76): a second refusal blocks.
+    token_reread: bool,
     /// Drawn once per attempt, so the interval does not wander.
     jitter_unit: f64,
     focused: Option<bool>,
@@ -693,6 +696,16 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(()) => {
                 self.failures = 0;
                 self.backoff_until_ms = None;
+                self.token_reread = false;
+            }
+            // A refused token may have changed since connect (`gh auth
+            // refresh`, short-lived tokens): read it from gh again and sync
+            // once more before blocking (NEX-76). The cache keeps its data.
+            Err(f) if matches!(f.error, Error::Auth { .. }) && !self.token_reread => {
+                tracing::info!("the token was refused; reading it again");
+                self.token_reread = true;
+                self.provider = None;
+                self.refresh_wanted = true;
             }
             Err(f) => {
                 self.fail(f.retry_in);
@@ -1572,6 +1585,7 @@ pub async fn run<P, C, F>(
         last_attempt_ms: std::collections::HashMap::new(),
         last_manual_ms: None,
         refresh_wanted: false,
+        token_reread: false,
         jitter_unit: schedule::random_unit(),
         focused: None,
         last_active_ms: clock(),

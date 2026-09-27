@@ -34,7 +34,7 @@ them. When the file has `[[sections]]`, these replace the defaults (founder,
 | Key | Meaning |
 |---|---|
 | `title` | The tab name. Required, not empty. |
-| `query` | A GitHub search query. Required. `is:pr` is added when the query has neither `is:pr` nor `type:pr`; without it the host's total would count issues too. |
+| `query` | A GitHub search query. Required. `is:pr` is added when the query has neither `is:pr` nor `type:pr`; without it the host's total would count issues too. `OR` and parentheses work (`is:pr (author:a OR author:b)`): ngt uses GitHub's advanced search. A host without it (an older GitHub Enterprise Server) refuses such a query with an error, never 0 rows (NEX-76). |
 
 A query with `is:issue` or `type:issue` is a config error: a section lists
 pull requests. Two sections with the same title (in any case) are a config

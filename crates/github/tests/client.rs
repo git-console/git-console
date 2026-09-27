@@ -386,6 +386,92 @@ async fn bad_tokens_and_sso_are_auth_errors() {
     assert!(err.remediation().unwrap().contains("authorize"));
 }
 
+mod search_type {
+    //! NEX-76: `ISSUE` returns 0 rows, with no error, for a query with `OR`
+    //! or parentheses; `ISSUE_ADVANCED` reads them.
+
+    use super::*;
+    use wiremock::matchers::body_string_contains;
+
+    /// GitHub's answer to a `SearchType` it does not have (the shape of
+    /// github.com's answer to an unknown type, 2026-09-27).
+    fn no_such_type() -> Value {
+        json!({ "errors": [{
+            "path": ["query", "search", "type"],
+            "extensions": { "code": "argumentLiteralsIncompatible", "typeName": "Field", "argumentName": "type" },
+            "locations": [{ "line": 2, "column": 3 }],
+            "message": "Argument 'type' on Field 'search' has an invalid value (ISSUE_ADVANCED). Expected type 'SearchType!'."
+        }] })
+    }
+
+    #[tokio::test]
+    async fn a_boolean_query_is_sent_with_the_advanced_search() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("type: ISSUE_ADVANCED"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                1,
+                vec![pr_node(1, json!({}))],
+                None,
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let r = gh.search_prs("is:pr (author:a OR author:b)").await.unwrap();
+        assert_eq!(r.prs.len(), 1);
+    }
+
+    /// A host without it: the basic search from then on; a boolean query
+    /// there is an error, never 0 rows.
+    #[tokio::test]
+    async fn a_host_without_it_falls_back_once_and_refuses_or() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("type: ISSUE_ADVANCED"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(no_such_type()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("type: ISSUE,"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                1,
+                vec![pr_node(1, json!({}))],
+                None,
+            )))
+            .expect(2)
+            .mount(&server)
+            .await;
+        assert_eq!(gh.search_prs("is:pr author:a").await.unwrap().prs.len(), 1);
+        assert_eq!(gh.search_prs("is:pr author:b").await.unwrap().prs.len(), 1);
+        let err = gh
+            .search_prs("is:pr author:a OR author:b")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Usage, "{err}");
+        assert!(err.to_string().contains("OR or parentheses"), "{err}");
+    }
+
+    /// A query GitHub stops for its resource limits (since 2025-09): an
+    /// error that says so, and nothing of its partial data.
+    #[tokio::test]
+    async fn resource_limits_are_named_and_nothing_is_kept() {
+        let (server, gh) = setup().await;
+        let mut answer = page(2, vec![pr_node(1, json!({})), Value::Null], None);
+        answer["errors"] = json!([{
+            "type": "RESOURCE_LIMITS_EXCEEDED",
+            "message": "Resource limits for this query exceeded."
+        }]);
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let err = gh.search_prs("is:pr").await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host);
+        assert!(err.to_string().contains("resource limits"), "{err}");
+    }
+}
+
 mod access {
     //! NEX-63: organizations that keep data from the token. Shapes from
     //! GitHub's docs, cli/cli#5587 (SAML) and cli/cli#507 (OAuth apps).

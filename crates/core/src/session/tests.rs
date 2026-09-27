@@ -823,10 +823,10 @@ async fn no_token_blocks_until_r() {
     .await;
 }
 
-/// NEX-59: the token is refused mid-session (revoked). The next sync
-/// blocks; cached data stays; the section, detail and event timers all
-/// stop, so nothing hammers the host with a dead token; `r` connects
-/// again and syncs.
+/// NEX-59: the token is refused mid-session (revoked). ngt reads the
+/// token again once (NEX-76); refused again, the sync blocks; cached data
+/// stays; the section, detail and event timers all stop, so nothing
+/// hammers the host with a dead token; `r` connects again and syncs.
 #[tokio::test(start_paused = true)]
 async fn a_token_refused_mid_session_stops_every_timer_until_r() {
     local(async {
@@ -844,6 +844,7 @@ async fn a_token_refused_mid_session_stops_every_timer_until_r() {
         state.answers.lock().unwrap().extend([
             found(vec![pr(1)]),
             revoked(),
+            revoked(),
             found(vec![pr(1), pr(2)]),
         ]);
         state
@@ -852,6 +853,7 @@ async fn a_token_refused_mid_session_stops_every_timer_until_r() {
             .unwrap()
             .push_back(Ok(detail_of(1, "SUCCESS")));
         let (connect, count) = connects(vec![
+            ok(&state, &cache, "me@github.com"),
             ok(&state, &cache, "me@github.com"),
             ok(&state, &cache, "me@github.com"),
         ]);
@@ -882,12 +884,50 @@ async fn a_token_refused_mid_session_stops_every_timer_until_r() {
             activity,
             "event timer"
         );
-        assert_eq!(count.load(Ordering::SeqCst), 1, "no reconnect on its own");
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            2,
+            "the token was read again once, then no more"
+        );
 
         run.send(Command::Refresh).await;
         run.sync_done().await;
-        assert_eq!(count.load(Ordering::SeqCst), 2);
+        assert_eq!(count.load(Ordering::SeqCst), 3);
         assert_eq!(numbers(last_section(&run.seen)), vec![2, 1]);
+    })
+    .await;
+}
+
+/// NEX-76: a refused token that gh has renewed since connect (`gh auth
+/// refresh`, a short-lived token): ngt reads it again and the sync goes
+/// on, with no block and no `r`.
+#[tokio::test(start_paused = true)]
+async fn a_renewed_token_is_read_again_and_the_sync_goes_on() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("renewed");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        state.answers.lock().unwrap().extend([
+            Err(Error::Auth {
+                message: "github.com rejected the token".into(),
+                remediation: "Run `gh auth refresh`.".into(),
+            }),
+            found(vec![pr(1), pr(2)]),
+        ]);
+        let (connect, count) = connects(vec![
+            ok(&state, &cache, "me@github.com"),
+            ok(&state, &cache, "me@github.com"),
+        ]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.until(|u| matches!(u, Update::Section(v) if numbers(v) == vec![2, 1]))
+            .await;
+        assert_eq!(count.load(Ordering::SeqCst), 2, "the token was read again");
+        assert!(
+            !run.seen.iter().any(|u| matches!(u, Update::Blocked { .. })),
+            "no block for a token that works again"
+        );
     })
     .await;
 }
