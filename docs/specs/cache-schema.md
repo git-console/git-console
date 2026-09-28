@@ -450,6 +450,27 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     - GitHub computes the state lazily: an open PR whose state is UNKNOWN
       is read again after 5 s, at most 3 times in a row.
 
+28. Rows that look current but are not (NEX-91).
+    - `section_members.last_seen_ms` is the start of the last fetch that
+      saw the row in the section. The list reads it (`PrSummary::seen_ms`):
+      older than the section's `last_synced_at_ms` means the last sync
+      did not see the row (it was incomplete, so it removed nothing). The
+      row stays, dim, with `[not seen 3h]`, and the status line counts
+      such rows.
+    - A backward clock step (a VM resumes, a wrong clock is corrected)
+      leaves stored times in the future. A stored time more than
+      `time::CLOCK_STEP_MS` (15 min) after a fetch's start means the clock
+      stepped: the fetch counts as the newer news for the section, the
+      details and the detail snapshot, and the section's last attempt
+      moves back with it. The session ignores a stored last attempt, claim
+      or wait that lies further ahead than any real one can (`sane`).
+    - A re-run keeps its run ID and its place in the runs list, so page 1
+      answers 304 while a re-run further back changes.
+      `landed_sync.runs_full_ms` (schema step 20) is when both runs lists
+      were last read to the end. While a stored run in reach failed or has
+      not finished, the lists are read without ETags after
+      `landed::RERUN_EVERY` (15 min).
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

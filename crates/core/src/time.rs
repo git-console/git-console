@@ -4,6 +4,12 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// A stored time this far past where it can be is from before a
+/// backward clock step (a VM resumed, a wrong clock was corrected): it is
+/// not trusted (NEX-91). No fetch runs this long: a full 1,000-row section
+/// takes about 4 min.
+pub const CLOCK_STEP_MS: i64 = 15 * 60 * 1000;
+
 /// Now, as UTC Unix milliseconds. A clock set before 1970 reads as 0.
 pub fn now_ms() -> i64 {
     SystemTime::now()

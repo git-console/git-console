@@ -233,7 +233,11 @@ pub(super) fn record_section_fetch(
         .optional()
         .map_err(|e| Error::cache("read section state", e))?
         .flatten();
-    let outdated = last_synced.is_some_and(|last| started < last);
+    let stepped = last_synced.is_some_and(|last| clock_stepped(started, last));
+    if stepped {
+        tracing::warn!("the clock stepped back: this fetch counts as the newest");
+    }
+    let outdated = last_synced.is_some_and(|last| older(started, last));
 
     let mut result = FetchResult {
         outdated,
@@ -282,7 +286,9 @@ pub(super) fn record_section_fetch(
                hidden_count = excluded.hidden_count,
                hidden_why = excluded.hidden_why,
                hidden_hint = excluded.hidden_hint,
-               last_attempt_at_ms = max(coalesce(last_attempt_at_ms, 0), excluded.last_attempt_at_ms),
+               last_attempt_at_ms = CASE WHEN ?8 THEN excluded.last_attempt_at_ms
+                                         ELSE max(coalesce(last_attempt_at_ms, 0),
+                                                  excluded.last_attempt_at_ms) END,
                last_complete = excluded.last_complete,
                last_total = excluded.last_total,
                last_error = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
@@ -303,6 +309,7 @@ pub(super) fn record_section_fetch(
                     .transpose()?,
                 fetch.hidden.as_ref().map(|h| h.why.as_str()),
                 fetch.hidden.as_ref().map(|h| h.hint.as_str()),
+                stepped,
             ],
         )
         .map_err(|e| Error::cache("record section state", e))?;
@@ -396,7 +403,7 @@ pub(super) fn record_pr_detail(
             .as_ref()
             .is_some_and(|(_, head, any)| *any != 0 && head.is_some() && *head == new_head);
     let stored = stored.map(|(at, _, _)| at);
-    if stored.is_some_and(|s| started < s) {
+    if stored.is_some_and(|s| older(started, s)) {
         tx.commit().map_err(|e| Error::cache("commit write", e))?;
         return Ok(());
     }
@@ -558,8 +565,9 @@ pub(super) fn claim_scope(
         .execute(
             "INSERT INTO sync_state (scope, next_due_at_ms) VALUES (?1, ?3)
              ON CONFLICT (scope) DO UPDATE SET next_due_at_ms = excluded.next_due_at_ms
-             WHERE ?4 OR coalesce(sync_state.next_due_at_ms, 0) <= ?2",
-            params![scope, now_ms, until_ms, force],
+             WHERE ?4 OR coalesce(sync_state.next_due_at_ms, 0) <= ?2
+                OR sync_state.next_due_at_ms > ?2 + ?5",
+            params![scope, now_ms, until_ms, force, CLOCK_STEP_MS],
         )
         .map_err(|e| Error::cache("claim sync", e))?;
     Ok(changed > 0)
@@ -580,6 +588,21 @@ pub(super) fn release_scope(conn: &Connection, scope: &str, until_ms: i64) -> Re
 
 pub(super) fn section_scope(section_key: &str) -> String {
     format!("section:{section_key}")
+}
+
+// A stored time `time::CLOCK_STEP_MS` after a fetch's start means the
+// clock stepped back: the fetch, which runs now, is the newer news, and
+// the stored order is not trusted (NEX-91).
+use crate::time::CLOCK_STEP_MS;
+
+fn clock_stepped(started: i64, stored: i64) -> bool {
+    stored - started > CLOCK_STEP_MS
+}
+
+/// Whether a fetch that started at `started` is older news than what was
+/// stored at `stored`.
+fn older(started: i64, stored: i64) -> bool {
+    started < stored && !clock_stepped(started, stored)
 }
 
 enum Change {
@@ -718,7 +741,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     }
 
     // Details: ordered by fetch start only; `updatedAt` does not move for CI.
-    let details_newer = stored_detail.is_none_or(|at| started >= at);
+    let details_newer = stored_detail.is_none_or(|at| !older(started, at));
     if pr.details.is_some() && details_newer {
         let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
         let (known, mine, mine_at) = my_review_params(pr.details.as_ref());
@@ -794,13 +817,14 @@ fn record_waiting(
     tx.execute(
         "UPDATE pull_requests SET waiting_head = ?2, waiting_count = ?3, waiting_rollup = ?4,
                                   waiting_at_ms = ?5
-         WHERE pk = ?1 AND coalesce(waiting_at_ms, ?5) <= ?5",
+         WHERE pk = ?1 AND (coalesce(waiting_at_ms, ?5) <= ?5 OR waiting_at_ms > ?5 + ?6)",
         params![
             pk,
             w.head_sha,
             w.waiting.map(|n| to_i64(n, "waiting count")).transpose()?,
             rollup_word(w.ci_state, w.ci_known),
-            started
+            started,
+            CLOCK_STEP_MS
         ],
     )
     .map_err(|e| Error::cache("store waiting workflows", e))?;
@@ -1434,8 +1458,8 @@ pub(super) fn record_landed(
         .map_or((None, None), |r| (r.etag.clone(), r.since_ms));
     tx.execute(
         "INSERT INTO landed_sync (repo_db_id, branch, push_etag, queue_etag, push_since_ms,
-           queue_since_ms, last_attempt_ms, last_success_ms, last_error)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL)
+           queue_since_ms, last_attempt_ms, last_success_ms, last_error, runs_full_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL, CASE WHEN ?10 THEN ?7 END)
          ON CONFLICT (repo_db_id) DO UPDATE SET
            branch = coalesce(excluded.branch, landed_sync.branch),
            push_etag = CASE WHEN ?8 THEN excluded.push_etag ELSE landed_sync.push_etag END,
@@ -1443,7 +1467,9 @@ pub(super) fn record_landed(
            queue_etag = CASE WHEN ?9 THEN excluded.queue_etag ELSE landed_sync.queue_etag END,
            queue_since_ms = CASE WHEN ?9 THEN excluded.queue_since_ms ELSE landed_sync.queue_since_ms END,
            last_attempt_ms = max(landed_sync.last_attempt_ms, excluded.last_attempt_ms),
-           last_success_ms = excluded.last_success_ms, last_error = NULL",
+           last_success_ms = excluded.last_success_ms, last_error = NULL,
+           runs_full_ms = CASE WHEN ?10 THEN excluded.last_attempt_ms
+                               ELSE landed_sync.runs_full_ms END",
         params![
             repo,
             l.branch,
@@ -1453,7 +1479,8 @@ pub(super) fn record_landed(
             queue_since,
             started_ms,
             l.push.is_some(),
-            l.queue.is_some()
+            l.queue.is_some(),
+            l.runs_full
         ],
     )
     .map_err(|e| Error::cache("store landed sync", e))?;

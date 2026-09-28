@@ -72,6 +72,7 @@ fn pr(
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
         }),
+        seen_ms: None,
     }
 }
 
@@ -3991,4 +3992,59 @@ mod merge_line {
             "Merge  ? unknown: not read for this head yet"
         );
     }
+}
+
+/// NEX-91: in a section whose last sync was incomplete, a row that sync
+/// did not see stays, dim, and says how long ago a sync saw it; the status
+/// line counts such rows.
+#[test]
+fn rows_the_last_sync_did_not_see_are_dim_and_say_so() {
+    let mut view = normal();
+    let s = view.sync.as_mut().unwrap();
+    s.complete = Some(false);
+    s.total = Some(1_500);
+    let synced = s.last_synced_at_ms;
+    for pr in &mut view.prs {
+        pr.seen_ms = synced;
+    }
+    view.prs[1].seen_ms = Some(NOW - 3 * HOUR);
+    let h = Harness::new(IconSet::Unicode).with(view);
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("[not seen 3h] [draft] Migrate"), "{screen}");
+    assert!(screen.contains("· 1 not in last sync"), "{screen}");
+    assert_eq!(screen.matches("[not seen").count(), 1, "{screen}");
+    insta::assert_snapshot!(screen);
+    // Only the unseen row is dim, all of it.
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| h.app.render(f)).unwrap();
+    let buf = terminal.backend().buffer();
+    let dim_row =
+        |y: u16| (1..79).all(|x| buf[(x, y)].modifier.contains(ratatui::style::Modifier::DIM));
+    let rows: Vec<bool> = (3..7).map(dim_row).collect();
+    assert_eq!(rows, [false, true, false, false]);
+}
+
+/// NEX-91 (G8): the PR view turns STALE by the list's rule: data older
+/// than two missed polls, or a failed fetch.
+#[test]
+fn the_pr_view_says_when_its_data_is_stale() {
+    let fresh = opened_with(with_detail(MIN)).screen(80, 24);
+    assert!(!fresh.contains("STALE"), "{fresh}");
+    let old = opened_with(with_detail(45 * MIN)).screen(80, 24);
+    assert!(
+        old.contains("STALE: checks and reviews from 45m ago"),
+        "{old}"
+    );
+    insta::assert_snapshot!(old);
+    let mut h = opened_with(with_detail(MIN));
+    h.app.update(&Update::DetailFailed {
+        id: queue()[0].id.clone(),
+        code: "network",
+        message: "cannot reach github.com: timed out".into(),
+    });
+    let failed = h.screen(80, 24);
+    assert!(
+        failed.contains("STALE: checks and reviews from 1m ago"),
+        "{failed}"
+    );
 }

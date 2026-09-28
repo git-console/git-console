@@ -64,6 +64,7 @@ pub fn pr(i: u64) -> PrSummary {
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
         }),
+        seen_ms: None,
     }
 }
 

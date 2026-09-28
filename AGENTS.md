@@ -419,6 +419,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   A non-member can read `baseRef.refUpdateRule` and `baseRef.rules`
   (required checks, approvals); `branchProtectionRule` is null for them.
   Merge-queue positions start at 1 (servo/servo has a live queue).
+- Never order fetches by wall clock alone: after a backward clock step
+  every new fetch looks older. A stored time more than
+  `time::CLOCK_STEP_MS` ahead is from before the step (NEX-91). A new
+  column that a write sets must be set in the INSERT too, not only in
+  `ON CONFLICT DO UPDATE`: the first sync inserts.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

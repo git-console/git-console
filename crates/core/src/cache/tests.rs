@@ -1352,10 +1352,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 19 to 3, as a cache from an older release would be.
+    // Undo steps 20 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pr_detail_state DROP COLUMN merge_json;
+        "ALTER TABLE landed_sync DROP COLUMN runs_full_ms;
+         ALTER TABLE pr_detail_state DROP COLUMN merge_json;
          ALTER TABLE pull_requests DROP COLUMN waiting_at_ms;
          ALTER TABLE pull_requests DROP COLUMN waiting_rollup;
          ALTER TABLE pull_requests DROP COLUMN waiting_count;
@@ -2418,4 +2419,90 @@ async fn merge_facts_round_trip() {
         let sql = format!("UPDATE pr_detail_state SET merge_json = {bad}");
         assert!(conn.execute_batch(&sql).is_err(), "{bad}");
     }
+}
+
+/// NEX-91 (G3): after the clock steps back (a VM resumes, a wrong clock is
+/// corrected), stored times lie in the future. A fetch that starts now is
+/// still the newest news: it is stored, and the section's age moves.
+#[tokio::test]
+async fn a_backward_clock_step_does_not_freeze_the_cache() {
+    const HOUR: i64 = 3_600_000;
+    let t = 10 * HOUR;
+    let dir = Dir::new("clock-step");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", t, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    let mut d = detail(vec![check("run:1", "FAILURE")], vec![]);
+    cache.record_pr_detail(t, d.clone()).await.unwrap();
+    assert!(
+        cache
+            .claim_sync("s".into(), t, t + 60_000, false)
+            .await
+            .unwrap()
+    );
+
+    // The clock stepped back one hour.
+    let back = t - HOUR;
+    // A claim an hour ahead is from before the step: not a slot to wait for.
+    assert!(
+        cache
+            .claim_sync("s".into(), back, back + 60_000, false)
+            .await
+            .unwrap()
+    );
+    let r = cache
+        .record_section_fetch(fetch(
+            "s",
+            back,
+            true,
+            vec![pr(1, 1, "a", 10), pr(1, 2, "b", 11)],
+        ))
+        .await
+        .unwrap();
+    assert!(!r.outdated, "the fetch that runs now is not old news");
+    assert_eq!(keys(&cache, "s").await, vec![(1, 2), (1, 1)]);
+    let state = cache.schedule_state("s".into()).await.unwrap();
+    assert_eq!(
+        state.last_attempt_at_ms,
+        Some(back),
+        "the time moves back too"
+    );
+    d.checks = vec![check("run:2", "SUCCESS")];
+    cache.record_pr_detail(back, d).await.unwrap();
+    assert_eq!(stored(&cache).await.checks[0].key, "run:2");
+
+    // A fetch that is only a little older is still old news.
+    let r = cache
+        .record_section_fetch(fetch("s", back - 60_000, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    assert!(r.outdated);
+}
+
+/// NEX-91 (G2): a row an incomplete sync did not see stays, and says when
+/// a sync last saw it.
+#[tokio::test]
+async fn the_list_says_when_a_sync_last_saw_each_row() {
+    let dir = Dir::new("seen-rows");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            100,
+            true,
+            vec![pr(1, 1, "a", 10), pr(1, 2, "b", 11)],
+        ))
+        .await
+        .unwrap();
+    cache
+        .record_section_fetch(fetch("s", 200, false, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    let view = cache.section("s".into(), 10).await.unwrap();
+    let seen: Vec<(u64, Option<i64>)> = view.prs.iter().map(|p| (p.id.number, p.seen_ms)).collect();
+    assert_eq!(seen, [(2, Some(100)), (1, Some(200))]);
+    assert_eq!(view.sync.unwrap().last_synced_at_ms, Some(200));
+    assert_eq!(summary(&cache, 1, 1).await.seen_ms, None, "outside a list");
 }

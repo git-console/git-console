@@ -571,6 +571,11 @@ pub struct LandedWork {
     pub tags: Vec<StoredTag>,
     /// The last read of the tag list, successful or not.
     pub tags_attempt_ms: Option<i64>,
+    /// A stored run in reach failed or has not finished: a re-run of it
+    /// may be hidden behind a 304 (NEX-91).
+    pub runs_unsettled: bool,
+    /// When both runs lists were last read to the end.
+    pub runs_full_ms: Option<i64>,
 }
 
 /// One repo's landed sync, to store in one transaction.
@@ -584,6 +589,8 @@ pub struct RepoLanded {
     /// `None`: the list was not read, or answered 304; keep what is stored.
     pub push: Option<RunsRead>,
     pub queue: Option<RunsRead>,
+    /// Both runs lists were read to the end in this sync (NEX-91).
+    pub runs_full: bool,
     /// The first-parent chain read in this sync, if any (NEX-65).
     pub chain: Option<ChainUpdate>,
     /// The releases read in this sync, if any.
@@ -611,6 +618,13 @@ pub struct RunsRead {
     /// The stored runs hold every run created from here on.
     pub since_ms: Option<i64>,
 }
+
+/// A re-run keeps its run ID and its place in the runs list, so page 1 and
+/// its ETag stay the same while a re-run beyond page 1 changes (NEX-91).
+/// While a stored run in reach failed or has not finished, the lists are
+/// read to the end without their ETags after this long. Every sync would
+/// give up the free 304s for every repo with an old failure.
+pub const RERUN_EVERY: Duration = Duration::from_secs(15 * 60);
 
 /// Tags and releases are read again this often while commits landed in
 /// reach, and after every sync that lands new commits.
@@ -899,6 +913,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         runs: Vec::new(),
         push: None,
         queue: None,
+        runs_full: false,
         chain: None,
         releases: None,
     };
@@ -961,7 +976,12 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         && (work.active || !out.commits.is_empty())
     {
         let (day, day_ms) = utc_day(from);
+        let reread = work.runs_unsettled
+            && work
+                .runs_full_ms
+                .is_none_or(|at| now_ms - at >= RERUN_EVERY.as_millis() as i64);
         for (event, etag) in [("push", &work.push_etag), ("merge_group", &work.queue_etag)] {
+            let etag = if reread { &None } else { etag };
             let read = read_runs(provider, repo_db_id, event, &branch, &day, day_ms, etag).await?;
             if let Some((runs, read)) = read {
                 out.runs.extend(runs);
@@ -972,6 +992,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
                 }) = Some(read);
             }
         }
+        out.runs_full = out.push.is_some() && out.queue.is_some();
         let due = !out.commits.is_empty()
             || work
                 .tags_attempt_ms

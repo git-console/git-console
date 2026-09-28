@@ -101,6 +101,10 @@ pub struct PrSummary {
     /// When this row was last confirmed by the host.
     pub fetched_at_ms: i64,
     pub details: Option<PrDetailsView>,
+    /// When a sync of the section listed last saw this PR in it (NEX-91):
+    /// older than the section's last sync means that sync did not see it.
+    /// `None` outside a section's list.
+    pub seen_ms: Option<i64>,
 }
 
 /// How fresh a section is. `None` from [`section`] means never attempted.
@@ -196,6 +200,8 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
     p.head_at_ms, r.is_private, r.ci_retention_days, p.review_known,
     CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END";
+/// How many columns `COLUMNS` holds: the list's extra column comes next.
+const COLUMN_COUNT: usize = 29;
 
 pub(super) fn section(
     conn: &Connection,
@@ -313,7 +319,7 @@ fn list_section(
 ) -> Result<Vec<PrSummary>> {
     // `pk` breaks ties so the order is the same on every read.
     let sql = format!(
-        "SELECT {COLUMNS} FROM section_members m
+        "SELECT {COLUMNS}, m.last_seen_ms FROM section_members m
          JOIN pull_requests p ON p.pk = m.pr_pk
          JOIN repos r ON r.repo_db_id = p.repo_db_id
          WHERE m.section_key = ?1
@@ -325,12 +331,16 @@ fn list_section(
         .map_err(|e| Error::cache("prepare section list", e))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let rows = stmt
-        .query_map(params![section_key, limit], |row| Ok(raw(row)))
+        .query_map(params![section_key, limit], |row| {
+            Ok((raw(row), row.get::<_, i64>(COLUMN_COUNT)?))
+        })
         .map_err(|e| Error::cache("read section", e))?;
     let mut out = Vec::new();
     for row in rows {
-        let raw = row.map_err(|e| Error::cache("read section row", e))??;
-        out.push(raw.into_summary(host)?.0);
+        let (raw, seen) = row.map_err(|e| Error::cache("read section row", e))?;
+        let mut pr = raw?.into_summary(host)?.0;
+        pr.seen_ms = Some(seen);
+        out.push(pr);
     }
     Ok(out)
 }
@@ -1376,6 +1386,7 @@ impl Raw {
             updated_at_ms: self.updated_at_ms,
             fetched_at_ms: self.fetched_at_ms,
             details,
+            seen_ms: None,
         };
         Ok((summary, self.body))
     }
@@ -1418,9 +1429,17 @@ pub(super) fn landed_work(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read repo for landed", e))?;
-    let (branch, push_etag, queue_etag, push_since_ms, queue_since_ms, tags_attempt_ms) = tx
+    let (
+        branch,
+        push_etag,
+        queue_etag,
+        push_since_ms,
+        queue_since_ms,
+        (tags_attempt_ms, runs_full_ms),
+    ) = tx
         .query_row(
-            "SELECT branch, push_etag, queue_etag, push_since_ms, queue_since_ms, tags_attempt_ms
+            "SELECT branch, push_etag, queue_etag, push_since_ms, queue_since_ms, tags_attempt_ms,
+                    runs_full_ms
              FROM landed_sync WHERE repo_db_id = ?1",
             [repo],
             |r| {
@@ -1430,7 +1449,7 @@ pub(super) fn landed_work(
                     r.get(2)?,
                     r.get(3)?,
                     r.get(4)?,
-                    r.get(5)?,
+                    (r.get(5)?, r.get(6)?),
                 ))
             },
         )
@@ -1499,6 +1518,17 @@ pub(super) fn landed_work(
         .map_err(|e| Error::cache("read the branch chain", e))?;
     let chain_top = chain.values().copied().max();
     let tags = release_tags(&tx, repo)?;
+    // A stored run in reach that failed or has not finished (NEX-91).
+    let runs_unsettled: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM workflow_runs
+               WHERE repo_db_id = ?1 AND created_at_ms >= ?2
+                 AND (status <> 'completed'
+                      OR coalesce(conclusion, '') NOT IN ('success', 'neutral', 'skipped')))",
+            params![repo, from_ms],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read unsettled runs", e))?;
     Ok(LandedWork {
         node_id,
         branch,
@@ -1513,6 +1543,8 @@ pub(super) fn landed_work(
         chain_top,
         tags,
         tags_attempt_ms,
+        runs_unsettled,
+        runs_full_ms,
     })
 }
 

@@ -501,6 +501,13 @@ ALTER TABLE pull_requests ADD COLUMN waiting_at_ms INTEGER
 ALTER TABLE pr_detail_state ADD COLUMN merge_json TEXT
   CHECK (merge_json IS NULL OR (json_valid(merge_json) AND json_type(merge_json) = 'object'));
 "#,
+    // Step 20 (NEX-91): when a repo's runs lists were last read to the end
+    // without an ETag. A re-run keeps its run ID and its place, so a 304
+    // on page 1 hides it; while a stored run is failed or not finished,
+    // the lists are read in full again after `landed::RERUN_EVERY`.
+    r#"
+ALTER TABLE landed_sync ADD COLUMN runs_full_ms INTEGER;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

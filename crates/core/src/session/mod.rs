@@ -435,6 +435,24 @@ async fn read_waiting<P: Provider>(
     Ok(())
 }
 
+/// The shared schedule without times from before a backward clock step
+/// (NEX-91): a last attempt, a claim or a wait further ahead than any real
+/// one can be would hold every sync until the clock catches up.
+fn sane(mut s: ScheduleState, now: i64) -> ScheduleState {
+    let step = crate::time::CLOCK_STEP_MS;
+    let at_most = |t: Option<i64>, ahead: Duration| t.filter(|t| *t <= now + ms(ahead) + step);
+    let stepped = s.last_attempt_at_ms.is_some_and(|t| t > now + step);
+    // A claim is at most one interval ahead; a stored wait at most the
+    // client's longest (one hour).
+    s.last_attempt_at_ms = at_most(s.last_attempt_at_ms, Duration::ZERO);
+    s.next_due_at_ms = at_most(s.next_due_at_ms, schedule::AWAY);
+    s.next_allowed_at_ms = at_most(s.next_allowed_at_ms, Duration::from_secs(3_600));
+    if stepped {
+        tracing::warn!("the clock stepped back: stored sync times are ignored");
+    }
+    s
+}
+
 /// Work that runs while the loop serves commands.
 type Pending<'a, P> = Pin<Box<dyn Future<Output = Done<P>> + Send + 'a>>;
 
@@ -635,13 +653,14 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     async fn shared(&self) -> ScheduleState {
-        match &self.shown {
+        let state = match &self.shown {
             Some((cache, _)) => cache
                 .schedule_state(self.section().key.clone())
                 .await
                 .unwrap_or_default(),
             None => ScheduleState::default(),
-        }
+        };
+        sane(state, (self.clock)())
     }
 
     fn presence(&self) -> Presence {

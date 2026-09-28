@@ -179,6 +179,19 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Rows that looked current but were not:
+  - In a section whose last sync was incomplete, a PR that sync did not
+    see now shows dim with `[not seen 3h]`, and the status line counts
+    such rows. Before, it looked as fresh as the rest, though it may be
+    closed.
+  - After the system clock stepped back (a VM resumed, a wrong clock was
+    corrected), every sync counted as old news until the clock caught up,
+    so the list froze. A fetch that runs now is now always stored.
+  - A re-run of an older failed workflow run could stay unseen in
+    `:landed` ("is main green"): ngt now reads the runs lists in full every
+    15 minutes while a run in reach failed or has not finished.
+  - The PR view now says `STALE: checks and reviews from 45m ago` when its
+    data is older than two missed polls, or its last fetch failed.
 - Quitting while a section synced made the next start wait up to a minute
   before its first sync: the quitting process kept its claim on the
   shared schedule. It now gives the claim back when it quits.

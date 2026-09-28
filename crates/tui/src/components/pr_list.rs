@@ -515,6 +515,14 @@ impl PrListView {
             text.push_str(&format!(" · first {n} of {total} shown"));
             style = t.warn;
         }
+        // Rows the last sync did not see (NEX-91).
+        let synced = s.last_synced_at_ms;
+        let unseen = self.prs().iter().filter(|p| unseen(p, synced)).count();
+        if unseen > 0 {
+            // Short: at 80 columns the incomplete note comes first.
+            text.push_str(&format!(" · {unseen} not in last sync"));
+            style = t.warn;
+        }
         // Older than two missed polls without a failure: say so, not "ok".
         if self.is_stale(now) {
             style = t.warn;
@@ -910,12 +918,13 @@ impl Component for PrListView {
             .as_ref()
             .map(|f| f.applied.highlights())
             .unwrap_or_default();
+        let synced = self.sync().and_then(|s| s.last_synced_at_ms);
         let lines: Vec<Line> = view
             .range()
             .filter_map(|pos| self.shown_pr(pos).map(|pr| (pos, pr)))
             .map(|(pos, pr)| {
                 let me = self.account.as_deref().and_then(|a| a.split('@').next());
-                let line = row(pr, &c, ctx, &marks, me);
+                let line = row(pr, &c, ctx, &marks, me, synced);
                 if Some(pos) == self.cursor.selected() {
                     line.style(t.selected)
                 } else {
@@ -976,12 +985,20 @@ fn marked(text: String, needles: &[(&str, bool)], mark: Style) -> Vec<Span<'stat
 
 /// One list row. `me` is the viewer's login: their own PRs never ask for
 /// a re-review.
+/// Whether the section's last successful sync (`synced`) did not see this
+/// row: it stays (an incomplete sync removes nothing) but may be closed or
+/// changed (NEX-91).
+fn unseen(pr: &PrSummary, synced: Option<i64>) -> bool {
+    matches!((pr.seen_ms, synced), (Some(seen), Some(synced)) if seen < synced)
+}
+
 fn row(
     pr: &PrSummary,
     c: &Columns,
     ctx: &Ctx<'_>,
     marks: &[(&str, bool)],
     me: Option<&str>,
+    synced: Option<i64>,
 ) -> Line<'static> {
     let t = ctx.theme;
     let ell = t.icons.ellipsis;
@@ -1015,14 +1032,20 @@ fn row(
         mark,
     ));
     spans.push(Span::raw(" "));
+    // Not seen by the last sync: say how long ago a sync saw it (NEX-91).
+    let stale = unseen(pr, synced);
+    let mut title = match pr.seen_ms.filter(|_| stale) {
+        Some(seen) => format!("[not seen {}] ", age(ctx.now_ms, seen)),
+        None => String::new(),
+    };
     // What the host says about the PR's state, even in an `is:open` section:
     // the search index can lag behind during GitHub incidents.
-    let mut title = match (pr.state, pr.is_draft) {
-        (PrState::Merged, _) => "[merged] ".to_owned(),
-        (PrState::Closed, _) => "[closed] ".to_owned(),
-        (PrState::Open, true) => "[draft] ".to_owned(),
-        (PrState::Open, false) => String::new(),
-    };
+    title.push_str(match (pr.state, pr.is_draft) {
+        (PrState::Merged, _) => "[merged] ",
+        (PrState::Closed, _) => "[closed] ",
+        (PrState::Open, true) => "[draft] ",
+        (PrState::Open, false) => "",
+    });
     // NEX-38: new commits or a force push since your latest review.
     let mine = me.is_some() && pr.author_login.as_deref() == me;
     if !mine
@@ -1061,6 +1084,12 @@ fn row(
     }
     text.push_str(&right(&age(ctx.now_ms, pr.updated_at_ms), c.updated, ell));
     spans.push(Span::raw(text));
+    if stale {
+        // Dim as a whole: its marks may be old too.
+        for s in &mut spans {
+            s.style = t.dim;
+        }
+    }
     Line::from(spans).style(Style::new())
 }
 

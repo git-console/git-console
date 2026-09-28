@@ -3223,6 +3223,42 @@ mod landed {
         let calls = state.runs_calls.lock().unwrap().clone();
         let etags: Vec<Option<String>> = calls[4..].iter().map(|c| c.4.clone()).collect();
         assert_eq!(etags, [Some("P".into()), Some("Q".into())]);
+
+        // NEX-91 (G5): run 12 failed, and someone re-ran it. A re-run keeps
+        // its ID and its place, so page 1 still answers 304. 15 minutes
+        // after the last full read, the lists are read again in full,
+        // without their ETags, and the re-run's success shows.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        let mut rerun = run(12, 2, 'c', "success", 50 * MIN + 16 * MIN);
+        rerun.attempt = 2;
+        state.runs.lock().unwrap().extend([
+            Ok(RunsPage::Page {
+                runs: vec![
+                    run(11, 1, 'c', "success", 50 * MIN + 16 * MIN),
+                    rerun,
+                    run(13, 1, 'b', "success", 110 * MIN + 16 * MIN),
+                ],
+                last: true,
+                etag: Some("P".into()),
+            }),
+            Ok(RunsPage::Page {
+                runs: vec![],
+                last: true,
+                etag: Some("Q".into()),
+            }),
+        ]);
+        tokio::time::sleep(6 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let calls = state.runs_calls.lock().unwrap().clone();
+        let etags: Vec<Option<String>> = calls[6..].iter().map(|c| c.4.clone()).collect();
+        assert_eq!(etags, [None, None], "read in full");
+        assert_eq!(feed(&cache).await.rows[0].ci, Ci::Pass, "the re-run shows");
     }
 
     /// A repo where nothing landed in reach is read, not waiting: the
@@ -4145,4 +4181,53 @@ async fn only_our_own_claim_is_given_back() {
     cache.release_sync("s".into(), 56_000).await.unwrap();
     let held = cache.schedule_state("s".into()).await.unwrap();
     assert_eq!(held.next_due_at_ms, None);
+}
+
+/// NEX-91 (G3): after the clock steps back, the stored last attempt and
+/// claim lie hours ahead. They must not hold the sync until the clock
+/// catches up.
+#[tokio::test(start_paused = true)]
+async fn a_backward_clock_step_does_not_hold_the_sync() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("clock-step-sync");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let ahead = 2 * 3_600_000;
+        // What a sync two hours "later" stored before the clock stepped back.
+        cache
+            .record_section_fetch(SectionFetch {
+                section_key: Section::review_queue().key,
+                started_ms: clock() + ahead,
+                complete: true,
+                total: 1,
+                prs: vec![pr(1)],
+                hidden: None,
+            })
+            .await
+            .unwrap();
+        cache
+            .claim_sync(
+                Section::review_queue().key,
+                clock() + ahead,
+                clock() + ahead + 60_000,
+                true,
+            )
+            .await
+            .unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2)]);
+        let start = clock();
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        run.sync_done().await;
+        let calls = state.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert!(
+            calls[0] - start < 1_000,
+            "synced after {} ms",
+            calls[0] - start
+        );
+        assert_eq!(numbers(last_section(&run.seen)), [2, 1], "the new PR shows");
+    })
+    .await;
 }

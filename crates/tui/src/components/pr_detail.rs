@@ -524,8 +524,22 @@ impl PrDetailView {
             };
             lines.push(Line::styled(format!(" {glyph} {}", clean(text)), style));
         }
+        lines.push(Line::styled(format!(" {}", clean(&p.title)), t.title));
+        // The list's rule (NEX-91): older than two missed polls, or the
+        // last fetch failed. Never fetched shows "Loading" below instead.
+        if let Some(d) = &self.detail
+            && (self.detail_error.is_some()
+                || now - d.fetched_at_ms > super::pr_list::STALE_AFTER_MS)
+        {
+            lines.push(Line::styled(
+                format!(
+                    " STALE: checks and reviews from {}",
+                    ago(now, d.fetched_at_ms)
+                ),
+                t.alert,
+            ));
+        }
         lines.extend([
-            Line::styled(format!(" {}", clean(&p.title)), t.title),
             // The head the user sees, as the write confirmation names it
             // (NEX-55, ADR 0019).
             Line::raw(format!(

@@ -1257,6 +1257,7 @@ mod tests {
             updated_at_ms: 0,
             fetched_at_ms: 0,
             details: None,
+            seen_ms: None,
         }
     }
 
@@ -1291,6 +1292,7 @@ mod tests {
             updated_at_ms: 0,
             fetched_at_ms: 0,
             details: None,
+            seen_ms: None,
         };
         app.update(&Update::Section(SectionView {
             key: ngt_core::session::Section::review_queue().key,
