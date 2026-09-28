@@ -20,7 +20,7 @@ pub fn start(
     selector: Option<Selector>,
     sections: Vec<Section>,
     repos: Vec<String>,
-) -> impl FnOnce(mpsc::Sender<Update>, mpsc::Receiver<Command>) {
+) -> impl FnOnce(mpsc::Sender<Update>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()> {
     move |updates, commands| {
         tokio::spawn(async move {
             let (preload, last_host) = {
@@ -54,7 +54,7 @@ pub fn start(
                 ngt_core::time::now_ms,
             )
             .await;
-        });
+        })
     }
 }
 

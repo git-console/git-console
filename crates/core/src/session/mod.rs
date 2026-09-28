@@ -586,6 +586,11 @@ struct Session<P> {
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
+    /// Claims of syncs that run now: the cache, the scope's key and the
+    /// time claimed until. Given back if the session quits before they
+    /// end (NEX-96).
+    sync_claim: Option<(Cache, String, i64)>,
+    events_claim: Option<(Cache, i64)>,
     /// Where history files live; `None` keeps no history (tests).
     state_dir: Option<PathBuf>,
     /// The last write prepared, for the account whose cache this is.
@@ -697,7 +702,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             .claim_sync(self.section().key.clone(), now, until, manual)
             .await
         {
-            Ok(true) => {}
+            Ok(true) => self.sync_claim = Some((cache.clone(), self.section().key.clone(), until)),
             // Another process holds the slot; the loop shows its data.
             Ok(false) => return None,
             Err(e) => {
@@ -729,6 +734,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// A finished sync: update the schedule, then show the section as
     /// stored, success or failure.
     async fn synced(&mut self, result: std::result::Result<(), Failure>) -> bool {
+        // The sync ended: its claim is the schedule now.
+        self.sync_claim = None;
         match result {
             Ok(()) => {
                 self.failures = 0;
@@ -1221,7 +1228,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let provider = self.provider.clone()?;
         let (cache, _) = self.shown.clone()?;
         match cache.claim_events(now, now + ms(every)).await {
-            Ok(true) => {}
+            Ok(true) => self.events_claim = Some((cache.clone(), now + ms(every))),
             Ok(false) => return None,
             Err(e) => {
                 tracing::warn!("cannot claim the event sync: {e}");
@@ -1238,6 +1245,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// Returns whether an open feed should read again: new events, new
     /// landings, or a changed problem (NEX-52).
     fn events_done(&mut self, result: Result<crate::events::WorldSync>) -> bool {
+        self.events_claim = None;
         let before = self.events_problem.clone();
         match result {
             Ok(w) => {
@@ -1502,6 +1510,22 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// A finished detail fetch: show the PR as stored, or say what failed.
+    /// Quitting: give back the claims of syncs that did not end, so the
+    /// next start syncs at once (NEX-96). A crash keeps them; they run out.
+    /// A claim another process took since stays (`release_sync`).
+    async fn release_claims(&mut self) {
+        if let Some((cache, key, until)) = self.sync_claim.take()
+            && let Err(e) = cache.release_sync(key, until).await
+        {
+            tracing::warn!("cannot give back the sync claim: {}", e.log_text());
+        }
+        if let Some((cache, until)) = self.events_claim.take()
+            && let Err(e) = cache.release_events(until).await
+        {
+            tracing::warn!("cannot give back the event claim: {}", e.log_text());
+        }
+    }
+
     async fn detail_done(
         &mut self,
         id: PrId,
@@ -1641,6 +1665,8 @@ pub async fn run<P, C, F>(
         open_pr: None,
         detail_next_ms: None,
         merge_unknown: 0,
+        sync_claim: None,
+        events_claim: None,
         state_dir,
         prepared: None,
     };
@@ -1698,7 +1724,10 @@ pub async fn run<P, C, F>(
         let sleep = Duration::from_millis(wake_ms.map_or(0, |w| (w - now).max(0)) as u64);
         let alive = tokio::select! {
             cmd = commands.recv() => match cmd {
-                None => return,
+                None => {
+                    s.release_claims().await;
+                    return;
+                }
                 Some(Command::Open(id)) => s.activity(None).await && s.open(id).await,
                 Some(Command::Close) => {
                     s.open_pr = None;
@@ -1899,6 +1928,7 @@ pub async fn run<P, C, F>(
             },
         };
         if !alive {
+            s.release_claims().await;
             return;
         }
         due_ms = if pending.is_none() {

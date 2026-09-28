@@ -565,6 +565,19 @@ pub(super) fn claim_scope(
     Ok(changed > 0)
 }
 
+/// Give back a claim this process made and did not use (NEX-96): it quit
+/// while the sync ran. Only if the claim is still the one it wrote: a
+/// newer claim, by another process or by `r`, stays.
+pub(super) fn release_scope(conn: &Connection, scope: &str, until_ms: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE sync_state SET next_due_at_ms = NULL
+         WHERE scope = ?1 AND next_due_at_ms = ?2",
+        params![scope, until_ms],
+    )
+    .map_err(|e| Error::cache("give back the sync claim", e))?;
+    Ok(())
+}
+
 pub(super) fn section_scope(section_key: &str) -> String {
     format!("section:{section_key}")
 }

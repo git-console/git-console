@@ -6,6 +6,12 @@ the search cap and the lease of 0007.
 Amended 2026-09-25 (NEX-40): repeated rate limits wait at least the host's
 time and grow with the backoff; other host errors wait at least 60 s; a
 bare 429 waits 60 s. See `session::schedule::backoff`.
+Amended 2026-09-28 (NEX-96): a process that quits while its sync runs
+gives the claim back (compare-and-set on the value it wrote, so another
+process's newer claim stays), and quitting waits up to 500 ms for that
+after the terminal is back. Before, the next start waited for the claim
+to run out: 51 s in a live check, 5 s after the fix. A crash still
+leaves the claim to run out.
 
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,

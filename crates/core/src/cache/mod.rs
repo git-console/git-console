@@ -311,6 +311,22 @@ impl Cache {
             .await
     }
 
+    /// Give back the event-sync claim made until `until_ms`, if it is
+    /// still that one (NEX-96).
+    pub async fn release_events(&self, until_ms: i64) -> Result<()> {
+        self.call(move |conn| write::release_scope(conn, "events", until_ms))
+            .await
+    }
+
+    /// Give back a section's sync claim made until `until_ms`, if it is
+    /// still that one (NEX-96).
+    pub async fn release_sync(&self, section_key: String, until_ms: i64) -> Result<()> {
+        self.call(move |conn| {
+            write::release_scope(conn, &write::section_scope(&section_key), until_ms)
+        })
+        .await
+    }
+
     /// Store a PR's diff, replacing the old one (NEX-29).
     /// `started_ms` is when the fetch started: it orders the writes, as
     /// for every other fetch (NEX-53).

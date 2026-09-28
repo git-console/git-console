@@ -477,6 +477,7 @@ struct Run {
     commands: mpsc::Sender<Command>,
     seen: Vec<Update>,
     dog: watch::Receiver<bool>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl Run {
@@ -498,7 +499,7 @@ impl Run {
             state_dir,
             repos: Vec::new(),
         };
-        tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
+        let task = tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
         let (bark, dog) = watch::channel(false);
         std::thread::spawn(move || {
@@ -510,7 +511,15 @@ impl Run {
             commands,
             seen: Vec::new(),
             dog,
+            task,
         }
+    }
+
+    /// Quit as the TUI does: close the commands, and wait for the session
+    /// to end.
+    async fn quit(self) {
+        drop(self.commands);
+        self.task.await.unwrap();
     }
 
     async fn send(&self, c: Command) {
@@ -4069,4 +4078,71 @@ async fn pr_status_sync_reads_again_while_the_state_is_unknown() {
         .unwrap();
     assert_eq!(state.by_number_calls.lock().unwrap().len(), 4);
     assert_eq!(verdict(&cache).await, crate::merge::Verdict::Unknown);
+}
+
+/// NEX-96: quitting while a sync runs gives its claim back, so the next
+/// start syncs at once instead of waiting for the claim to run out.
+#[tokio::test(start_paused = true)]
+async fn quitting_mid_sync_releases_the_claim() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("quit-mid-sync");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (_gate, held) = oneshot::channel::<()>();
+        *state.gate.lock().unwrap() = Some(held);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        run.until(|u| matches!(u, Update::Syncing(true))).await;
+        let key = Section::review_queue().key;
+        let claimed = cache.schedule_state(key.clone()).await.unwrap();
+        assert!(
+            claimed.next_due_at_ms.is_some_and(|t| t > clock()),
+            "claimed"
+        );
+        run.quit().await;
+        let after = cache.schedule_state(key).await.unwrap();
+        assert_eq!(after.next_due_at_ms, None, "the claim is given back");
+
+        // The next start syncs at once.
+        let restart = clock();
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        run.sync_done().await;
+        let calls = state.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 2, "one search per start");
+        assert!(
+            calls[1] - restart < 1_000,
+            "synced after {} ms",
+            calls[1] - restart
+        );
+    })
+    .await;
+}
+
+/// A claim that is no longer ours (another process took the slot with
+/// `r`) is never given back.
+#[tokio::test]
+async fn only_our_own_claim_is_given_back() {
+    let dir = Dir::new("release-own-claim");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    assert!(
+        cache
+            .claim_sync("s".into(), 1_000, 55_000, false)
+            .await
+            .unwrap()
+    );
+    assert!(
+        cache
+            .claim_sync("s".into(), 2_000, 56_000, true)
+            .await
+            .unwrap()
+    );
+    cache.release_sync("s".into(), 55_000).await.unwrap();
+    let held = cache.schedule_state("s".into()).await.unwrap();
+    assert_eq!(held.next_due_at_ms, Some(56_000), "the other claim stays");
+    cache.release_sync("s".into(), 56_000).await.unwrap();
+    let held = cache.schedule_state("s".into()).await.unwrap();
+    assert_eq!(held.next_due_at_ms, None);
 }

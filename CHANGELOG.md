@@ -179,6 +179,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Quitting while a section synced made the next start wait up to a minute
+  before its first sync: the quitting process kept its claim on the
+  shared schedule. It now gives the claim back when it quits.
 - A section on a big repo (zephyr, a few hundred open PRs) never loaded:
   GitHub stopped the list query after 10 s. ngt now reads 25 PRs per page
   instead of 100, and reads a page that still times out again with fewer

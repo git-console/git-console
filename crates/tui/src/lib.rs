@@ -47,20 +47,27 @@ const FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_millis(5
 /// Room for commands to the session. Keys never wait for the session.
 const COMMAND_QUEUE: usize = 16;
 
+/// How long quitting waits for the session to end, after the terminal is
+/// back: it gives back the claims of syncs that did not end (NEX-96). A
+/// SQLite write takes milliseconds; past this, the claims run out as after
+/// a crash.
+const SESSION_EXIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Run the TUI until the user quits or a signal asks us to stop.
 ///
 /// `sections` must be the list the session got, in the same order;
 /// `aliases` are the config's command-bar aliases. `kitty_keyboard`: ngt
 /// may use the kitty keyboard protocol if the terminal speaks it. `start`
 /// starts the session worker: it gets the sender for updates to the UI and
-/// the receiver for commands from it.
+/// the receiver for commands from it, and returns the worker's task, which
+/// quitting waits for.
 pub async fn run(
     icons: IconSet,
     color: bool,
     kitty_keyboard: bool,
     sections: Vec<ngt_core::session::Section>,
     aliases: std::collections::BTreeMap<String, String>,
-    start: impl FnOnce(mpsc::Sender<AppEvent>, mpsc::Receiver<Command>),
+    start: impl FnOnce(mpsc::Sender<AppEvent>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()>,
 ) -> Result<Exit> {
     let (updates_tx, updates_rx) = mpsc::channel(WORKER_QUEUE);
     let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
@@ -77,7 +84,7 @@ pub async fn run(
     .await
     .unwrap_or(jiff::tz::TimeZone::UTC);
     app.set_time_zone(tz);
-    start(updates_tx, commands_rx);
+    let session = start(updates_tx, commands_rx);
     let mut tui = terminal::init(false).map_err(|e| Error::io("cannot set up the terminal", e))?;
     // The answer is read on a worker while the first frame draws (NEX-78).
     let probe = if kitty_keyboard && !cfg!(windows) {
@@ -89,9 +96,15 @@ pub async fn run(
     } else {
         None
     };
+    // The loop owns the app and with it the commands' sender: when it
+    // returns, the session sees the channel close and ends.
     let result = main_loop(&mut tui, app, updates_rx, probe).await;
     terminal::restore_if_active();
     terminal::release(tui);
+    // The shell is back; let the session give back its sync claims.
+    if tokio::time::timeout(SESSION_EXIT, session).await.is_err() {
+        tracing::info!("the session did not end in time; its sync claims run out");
+    }
     result.map_err(|e| Error::io("terminal input or output failed", e))
 }
 
