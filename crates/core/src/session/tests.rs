@@ -1308,6 +1308,7 @@ async fn opening_an_unknown_pr_says_it_is_missing() {
 
 fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
     PrDetailRecord {
+        merge: None,
         pr: pr(number),
         merge_oid: None,
         checks: vec![crate::cache::CheckRecord {
@@ -3975,4 +3976,43 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
         assert!(!kinds(&run.seen).iter().any(|k| k.starts_with("Blocked")));
     })
     .await;
+}
+
+/// NEX-79: GitHub computes the merge state lazily. An open PR whose state
+/// is UNKNOWN is read again after 5 s, at most 3 times in a row; then the
+/// usual minute.
+#[tokio::test(start_paused = true)]
+async fn an_unknown_merge_state_is_read_again_soon() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("merge-unknown").await;
+    let with_state = |s: &str| {
+        let mut d = detail_of(1, "SUCCESS");
+        d.pr.details = Some(PrDetails {
+            base_ref: None,
+            my_review: None,
+            review_decision: None,
+            ci_state: Some(CiState::Success),
+            head_sha: Some("a".repeat(40)),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+        });
+        d.merge = Some(crate::merge::MergeFacts {
+            state: Some(s.into()),
+            ..crate::merge::MergeFacts::default()
+        });
+        d
+    };
+    let answers = ["UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "CLEAN"].map(|s| Ok(with_state(s)));
+    state.details.lock().unwrap().extend(answers);
+    run.send(Command::Open(pr_id(1))).await;
+    // Each fetch shows the PR with its detail; the user stays here.
+    for _ in 0..5 {
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::Pr(p) if p.detail.is_some()))
+            .await;
+    }
+    let calls = state.detail_calls.lock().unwrap().clone();
+    let gaps: Vec<i64> = calls.windows(2).map(|w| (w[1] - w[0]) / 1000).collect();
+    assert_eq!(gaps, [5, 5, 5, 60], "calls at {calls:?}");
 }

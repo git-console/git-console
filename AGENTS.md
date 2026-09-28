@@ -413,6 +413,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   per check suite reach: 20 zephyr PRs did). `reviewDecision`
   and `commits(last:1)` are the slow PR fields (NEX-99). macOS `sed` has
   no `0,/re/`: a script that edits a query silently did nothing once.
+- Why a PR waits (NEX-79): `mergeStateStatus` never names the blocker,
+  is computed lazily (UNKNOWN first, a value seconds later), stays
+  UNKNOWN in a merge queue, and is slow in batches (detail query only).
+  A non-member can read `baseRef.refUpdateRule` and `baseRef.rules`
+  (required checks, approvals); `branchProtectionRule` is null for them.
+  Merge-queue positions start at 1 (servo/servo has a live queue).
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

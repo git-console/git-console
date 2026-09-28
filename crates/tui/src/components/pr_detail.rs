@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrSummary, ThreadRecord};
 use ngt_core::checks::{Outcome, outcome, raw};
 use ngt_core::landed::PrLanding;
+use ngt_core::merge::{Blocker, Verdict};
 use ngt_core::review::{FileChangeKind, SinceReview, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -211,6 +212,74 @@ impl PrDetailView {
             max_scroll: std::cell::Cell::new(u16::MAX),
             body_rows: std::cell::RefCell::new(None),
         }
+    }
+}
+
+/// "1st", "2nd", "3rd", "11th"…
+fn ordinal(n: u32) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
+/// "2 required checks failing (build, lint)", names cleaned, at most two.
+fn named(n: usize, one: &str, many: &str, names: &[String]) -> String {
+    let mut shown: Vec<String> = names.iter().take(2).map(|x| clean(x)).collect();
+    if names.len() > 2 {
+        shown.push(format!("+{} more", names.len() - 2));
+    }
+    format!(
+        "{n} {} ({})",
+        if n == 1 { one } else { many },
+        shown.join(", ")
+    )
+}
+
+/// What a blocker says on the Merge line (NEX-79).
+fn blocker_words(b: &Blocker) -> String {
+    let count = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    match b {
+        Blocker::Draft => "draft".into(),
+        Blocker::Conflicts => "conflicts with the base branch".into(),
+        Blocker::BehindBase => "behind the base branch".into(),
+        Blocker::RequiredChecksFailing(v) => named(
+            v.len(),
+            "required check failing",
+            "required checks failing",
+            v,
+        ),
+        Blocker::RequiredChecksMissing(v) => named(
+            v.len(),
+            "required check not reported yet",
+            "required checks not reported yet",
+            v,
+        ),
+        Blocker::WorkflowsWaiting(n) => count(
+            *n,
+            "workflow waits for approval",
+            "workflows wait for approval",
+        ),
+        Blocker::RequiredChecksPending(v) => named(
+            v.len(),
+            "required check running",
+            "required checks running",
+            v,
+        ),
+        Blocker::ChangesRequested => "changes requested".into(),
+        Blocker::ReviewRequired(Some(k)) => {
+            format!(
+                "review required ({})",
+                count(u64::from(*k), "approval", "approvals")
+            )
+        }
+        Blocker::ReviewRequired(None) => "review required".into(),
+        Blocker::ThreadsUnresolved(n) => count(*n, "unresolved thread", "unresolved threads"),
+        Blocker::Unexplained => "reason unknown".into(),
     }
 }
 
@@ -541,6 +610,10 @@ impl PrDetailView {
             )),
             Line::raw(""),
         ]);
+        // Why it waits (NEX-79): open PRs only.
+        if p.state == PrState::Open {
+            lines.extend(self.merge_line(ctx, cols));
+        }
         match &p.details {
             None => {
                 let (g, s) = t.review(None);
@@ -646,6 +719,67 @@ impl PrDetailView {
         self.head_cache
             .replace(Some((key, head.clone(), thread_row)));
         (head, thread_row)
+    }
+
+    /// The Merge line (NEX-79): GitHub's merge state, and for a blocked
+    /// PR what blocks it, in the order to act on it.
+    fn merge_line(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let (verdict, blockers) = ngt_core::merge::of(&self.pr, self.detail.as_ref());
+        // Nothing read for this head: no time to give.
+        let when = match (&verdict, &self.detail) {
+            (Verdict::NotRead, _) | (_, None) => String::new(),
+            (_, Some(d)) => format!(" · as of {}", ago(ctx.now_ms, d.fetched_at_ms)),
+        };
+        let ((glyph, style), words) = match verdict {
+            Verdict::Ready => ((t.icons.ok, t.good), "ready to merge".to_owned()),
+            Verdict::Blocked => {
+                let why: Vec<String> = blockers.iter().map(blocker_words).collect();
+                (
+                    (t.icons.bad, t.alert),
+                    format!("blocked: {}", why.join(", ")),
+                )
+            }
+            Verdict::InQueue(q) => {
+                let eta = q.eta_secs.map_or(String::new(), |s| {
+                    let min = s.div_ceil(60);
+                    if min < 120 {
+                        format!(", about {min} min")
+                    } else {
+                        format!(", about {} h", min.div_ceil(60))
+                    }
+                });
+                let state = clean(&q.state.to_lowercase().replace('_', " "));
+                (
+                    (t.icons.pending, t.warn),
+                    format!("in merge queue: {}, {state}{eta}", ordinal(q.position)),
+                )
+            }
+            Verdict::Unknown => (
+                (t.icons.unknown, t.dim),
+                "unknown: GitHub is still computing it".to_owned(),
+            ),
+            Verdict::NotRead => (
+                (t.icons.unknown, t.dim),
+                "unknown: not read for this head yet".to_owned(),
+            ),
+        };
+        // Wrapped rows start under the text, not under "Merge".
+        const LABEL: &str = " Merge  ";
+        let text = Line::from(vec![
+            Span::styled(glyph, style),
+            Span::raw(format!(" {words}")),
+            Span::styled(when, t.dim),
+        ]);
+        wrap_line(&text, cols.saturating_sub(LABEL.len()))
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut row)| {
+                let lead = if i == 0 { LABEL } else { "        " };
+                row.spans.insert(0, Span::raw(lead));
+                row
+            })
+            .collect()
     }
 
     /// Checks, reviews and threads. Every part says how old it is; a list

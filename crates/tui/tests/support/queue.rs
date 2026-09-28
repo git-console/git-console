@@ -166,6 +166,7 @@ pub fn app_with_every_thread() -> (App, Sink) {
             checks,
             checks_total: 100,
             events_known: true,
+            merge: None,
             reviews: vec![],
             requested_reviewers: vec![],
             requested_total: 0,

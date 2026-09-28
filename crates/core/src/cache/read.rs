@@ -177,6 +177,8 @@ pub struct PrDetailView {
     /// The checks carry their event (NEX-89); `false` on checks stored
     /// before, which cannot be told apart.
     pub events_known: bool,
+    /// What GitHub said about merging (NEX-79); `None`: not asked.
+    pub merge: Option<crate::merge::MergeFacts>,
     pub reviews: Vec<ReviewRecord>,
     pub requested_reviewers: Vec<String>,
     pub requested_total: u64,
@@ -1063,12 +1065,12 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let Some((
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
-        events_known,
+        (events_known, merge_json),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
-                    coalesce(checks_at_ms, fetched_at_ms), events_known
+                    coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -1087,7 +1089,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, Option<String>>(8)?,
                         r.get::<_, i64>(9)?,
                     ),
-                    r.get::<_, bool>(10)?,
+                    (r.get::<_, bool>(10)?, r.get::<_, Option<String>>(11)?),
                 ))
             },
         )
@@ -1215,6 +1217,9 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         checks,
         checks_total: count(checks_total)?,
         events_known,
+        merge: merge_json
+            .map(|j| serde_json::from_str(&j).map_err(|_| corrupt("merge facts", "JSON")))
+            .transpose()?,
         reviews,
         requested_reviewers,
         requested_total: count(requested_total)?,

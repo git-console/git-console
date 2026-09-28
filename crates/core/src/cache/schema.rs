@@ -493,6 +493,14 @@ ALTER TABLE pull_requests ADD COLUMN waiting_rollup TEXT
 ALTER TABLE pull_requests ADD COLUMN waiting_at_ms INTEGER
   CHECK ((waiting_at_ms IS NULL) = (waiting_head IS NULL));
 "#,
+    // Step 19 (NEX-79): what the detail answer said about merging, as
+    // JSON (`merge::MergeFacts`): the merge state, `mergeable`, the queue
+    // entry and the base branch's rules. NULL: not asked (a snapshot from
+    // before this step), which is not "nothing blocks".
+    r#"
+ALTER TABLE pr_detail_state ADD COLUMN merge_json TEXT
+  CHECK (merge_json IS NULL OR (json_valid(merge_json) AND json_type(merge_json) = 'object'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -172,6 +172,8 @@ pub struct PrDetailRecord {
     /// Workflows that wait for a maintainer's approval before they run
     /// (NEX-89). `None`: not read.
     pub waiting: Option<u64>,
+    /// What GitHub said about merging (NEX-79); `None`: not asked.
+    pub merge: Option<crate::merge::MergeFacts>,
     pub reviews: Vec<ReviewRecord>,
     /// Logins or `org/team` slugs whose review is requested.
     pub requested_reviewers: Vec<String>,
@@ -412,14 +414,16 @@ pub(super) fn record_pr_detail(
     tx.execute(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
                                       requested_total, requested_json, reviews_json, head_oid,
-                                      merge_known, merge_oid, checks_at_ms, events_known)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1)
+                                      merge_known, merge_oid, checks_at_ms, events_known,
+                                      merge_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
                                ELSE excluded.checks_at_ms END,
            events_known = CASE WHEN ?10 THEN events_known ELSE 1 END,
+           merge_json = excluded.merge_json,
            threads_total = excluded.threads_total, requested_total = excluded.requested_total,
            requested_json = excluded.requested_json, reviews_json = excluded.reviews_json,
            head_oid = excluded.head_oid, merge_known = 1, merge_oid = excluded.merge_oid",
@@ -435,6 +439,9 @@ pub(super) fn record_pr_detail(
             d.pr.details.as_ref().and_then(|x| x.head_sha.clone()),
             d.merge_oid,
             keep_checks,
+            d.merge
+                .as_ref()
+                .map(|m| serde_json::to_string(m).expect("merge facts serialize")),
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;

@@ -406,6 +406,12 @@ pub async fn sync_section<P: Provider>(
     }
 }
 
+/// GitHub computes a merge state lazily (NEX-79): 11 of 25 PRs said
+/// UNKNOWN on the first read and had a value 8 s later. An open PR whose
+/// state is UNKNOWN is read again this soon, this many times in a row.
+const MERGE_RETRY: Duration = Duration::from_secs(5);
+const MERGE_RETRIES: u32 = 3;
+
 /// Heads whose waiting workflows one sync reads at most (NEX-89).
 const WAITING_MAX: usize = 60;
 /// PRs per query. Suites add to the list query what makes it time out
@@ -583,6 +589,9 @@ struct Session<P> {
     open_pr: Option<(PrId, String)>,
     /// When its detail is due again.
     detail_next_ms: Option<i64>,
+    /// Detail fetches in a row that found the merge state still UNKNOWN
+    /// (NEX-79).
+    merge_unknown: u32,
     /// Where history files live; `None` keeps no history (tests).
     state_dir: Option<PathBuf>,
     /// The last write prepared, for the account whose cache this is.
@@ -802,6 +811,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     async fn open(&mut self, id: PrId) -> bool {
         self.open_pr = None;
         self.detail_next_ms = None;
+        self.merge_unknown = 0;
         let Some((cache, _)) = &self.shown else {
             return self.send(Update::PrMissing(id)).await;
         };
@@ -1518,6 +1528,17 @@ impl<P: Provider + Send + Sync> Session<P> {
                     if let Some((cache, _)) = &self.shown
                         && let Ok(Some(pr)) = cache.get_pr(id).await
                     {
+                        // GitHub computes the merge state lazily: UNKNOWN
+                        // now often has a value seconds later (NEX-79).
+                        let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
+                        if verdict == crate::merge::Verdict::Unknown
+                            && self.merge_unknown < MERGE_RETRIES
+                        {
+                            self.merge_unknown += 1;
+                            self.detail_next_ms = Some(now + ms(MERGE_RETRY));
+                        } else if verdict != crate::merge::Verdict::Unknown {
+                            self.merge_unknown = 0;
+                        }
                         return self.send(Update::Pr(Box::new(pr))).await;
                     }
                 }
@@ -1625,6 +1646,7 @@ pub async fn run<P, C, F>(
         last_active_ms: clock(),
         open_pr: None,
         detail_next_ms: None,
+        merge_unknown: 0,
         state_dir,
         prepared: None,
     };

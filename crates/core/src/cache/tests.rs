@@ -1032,6 +1032,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
         merge_oid: None,
         checks_total: checks.len() as u64,
         waiting: None,
+        merge: None,
         checks,
         reviews: vec![ReviewRecord {
             author_login: Some("reviewer".into()),
@@ -1351,10 +1352,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 18 to 3, as a cache from an older release would be.
+    // Undo steps 19 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pull_requests DROP COLUMN waiting_at_ms;
+        "ALTER TABLE pr_detail_state DROP COLUMN merge_json;
+         ALTER TABLE pull_requests DROP COLUMN waiting_at_ms;
          ALTER TABLE pull_requests DROP COLUMN waiting_rollup;
          ALTER TABLE pull_requests DROP COLUMN waiting_count;
          ALTER TABLE pull_requests DROP COLUMN waiting_head;
@@ -2377,5 +2379,43 @@ mod waiting {
         ] {
             assert!(conn.execute_batch(&bad).is_err(), "{bad}");
         }
+    }
+}
+
+/// NEX-79: the merge facts of a detail round-trip; a snapshot without them
+/// reads as not asked, never as "nothing blocks".
+#[tokio::test]
+async fn merge_facts_round_trip() {
+    use crate::merge::{BaseRules, MergeFacts, QueueEntry};
+    let dir = Dir::new("merge-facts");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_pr_detail(100, detail(vec![], vec![]))
+        .await
+        .unwrap();
+    assert_eq!(stored(&cache).await.merge, None);
+    let facts = MergeFacts {
+        state: Some("BLOCKED".into()),
+        mergeable: Some("MERGEABLE".into()),
+        queue: Some(QueueEntry {
+            position: 2,
+            state: "QUEUED".into(),
+            eta_secs: None,
+        }),
+        rules: Some(BaseRules {
+            required_checks: vec!["build".into()],
+            required_approvals: Some(1),
+            threads_must_resolve: false,
+            complete: true,
+        }),
+    };
+    let mut d = detail(vec![], vec![]);
+    d.merge = Some(facts.clone());
+    cache.record_pr_detail(200, d).await.unwrap();
+    assert_eq!(stored(&cache).await.merge, Some(facts));
+    let conn = Connection::open(cache.path()).unwrap();
+    for bad in ["'[]'", "'not json'"] {
+        let sql = format!("UPDATE pr_detail_state SET merge_json = {bad}");
+        assert!(conn.execute_batch(&sql).is_err(), "{bad}");
     }
 }

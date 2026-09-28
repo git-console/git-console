@@ -11,6 +11,29 @@ fragment Detail on PullRequest {
   baseRefName
   headRefOid
   mergeCommit { oid }
+  # Why it waits (NEX-79). `mergeStateStatus` is slow in batches: only
+  # here, never in the list.
+  mergeable mergeStateStatus isInMergeQueue
+  mergeQueueEntry { position state estimatedTimeToMerge }
+  baseRef {
+    refUpdateRule {
+      requiredApprovingReviewCount requiredStatusCheckContexts
+      requiresConversationResolution
+    }
+    rules(first: 50) {
+      totalCount
+      nodes {
+        type
+        parameters {
+          __typename
+          ... on PullRequestParameters {
+            requiredApprovingReviewCount requiredReviewThreadResolution
+          }
+          ... on RequiredStatusChecksParameters { requiredStatusChecks { context } }
+        }
+      }
+    }
+  }
   commits(last: 1) {
     nodes {
       commit {

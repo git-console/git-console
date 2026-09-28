@@ -70,6 +70,11 @@ impl From<ByNumberData> for DetailData {
 struct Extra {
     head_ref_oid: Option<String>,
     merge_commit: Option<MergeCommit>,
+    merge_state_status: Option<String>,
+    mergeable: Option<String>,
+    merge_queue_entry: Option<GqlQueueEntry>,
+    #[serde(default, deserialize_with = "search::present")]
+    base_ref: Option<Option<GqlBaseRef>>,
     commits: Option<Nodes<CommitNode>>,
     latest_reviews: Option<Page<GqlReview>>,
     review_requests: Option<Page<GqlRequest>>,
@@ -79,6 +84,105 @@ struct Extra {
 #[derive(Debug, Deserialize)]
 struct MergeCommit {
     oid: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlQueueEntry {
+    position: u32,
+    state: String,
+    estimated_time_to_merge: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlBaseRef {
+    ref_update_rule: Option<GqlUpdateRule>,
+    rules: Option<Page<GqlRule>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlUpdateRule {
+    required_approving_review_count: Option<u32>,
+    #[serde(default)]
+    required_status_check_contexts: Vec<Option<String>>,
+    #[serde(default)]
+    requires_conversation_resolution: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlRule {
+    parameters: Option<GqlRuleParams>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlRuleParams {
+    required_approving_review_count: Option<u32>,
+    #[serde(default)]
+    required_review_thread_resolution: bool,
+    #[serde(default)]
+    required_status_checks: Vec<GqlRequiredCheck>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlRequiredCheck {
+    context: String,
+}
+
+/// What the answer said about merging (NEX-79); `None` when it did not
+/// ask (an answer shape from before). The base branch's protection and
+/// its rulesets together make its rules.
+fn merge_facts(x: &mut Extra) -> Option<ngt_core::merge::MergeFacts> {
+    use ngt_core::merge::{BaseRules, MergeFacts, QueueEntry};
+    let state = x.merge_state_status.take()?;
+    let rules = x.base_ref.take().map(|base| {
+        let base = base.unwrap_or(GqlBaseRef {
+            ref_update_rule: None,
+            rules: None,
+        });
+        let mut r = BaseRules {
+            complete: true,
+            ..BaseRules::default()
+        };
+        let mut approvals = 0;
+        if let Some(u) = base.ref_update_rule {
+            r.required_checks
+                .extend(u.required_status_check_contexts.into_iter().flatten());
+            approvals = approvals.max(u.required_approving_review_count.unwrap_or(0));
+            r.threads_must_resolve |= u.requires_conversation_resolution;
+        }
+        if let Some(page) = base.rules {
+            r.complete = page.total_count <= page.nodes.len() as u64;
+            for p in page
+                .nodes
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.parameters)
+            {
+                approvals = approvals.max(p.required_approving_review_count.unwrap_or(0));
+                r.threads_must_resolve |= p.required_review_thread_resolution;
+                r.required_checks
+                    .extend(p.required_status_checks.into_iter().map(|c| c.context));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        r.required_checks.retain(|c| seen.insert(c.clone()));
+        r.required_approvals = (approvals > 0).then_some(approvals);
+        r
+    });
+    Some(MergeFacts {
+        state: Some(state),
+        mergeable: x.mergeable.take(),
+        queue: x.merge_queue_entry.take().map(|q| QueueEntry {
+            position: q.position,
+            state: q.state,
+            eta_secs: q.estimated_time_to_merge,
+        }),
+        rules,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -172,13 +276,14 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
     }
     let base: search::Node = serde_json::from_value(node.clone()).map_err(|_| bad("PR"))?;
     let pr = search::to_record(host, base)?;
-    let extra: Extra = serde_json::from_value(node).map_err(|e| {
+    let mut extra: Extra = serde_json::from_value(node).map_err(|e| {
         // The kind only: a serde message can quote host text (NEX-52).
         tracing::warn!("PR detail shape does not match: {:?}", e.classify());
         bad("detail")
     })?;
 
     // Checks must belong to the head commit, as in the list (ADR 0013).
+    let merge = merge_facts(&mut extra);
     let last = extra
         .commits
         .and_then(|c| c.nodes.into_iter().flatten().next())
@@ -209,6 +314,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
         checks: std::mem::take(&mut read.checks),
         checks_total: read.total,
         waiting: read.waiting,
+        merge,
         reviews: reviews
             .nodes
             .into_iter()
@@ -457,5 +563,159 @@ mod tests {
         let d = map(data).unwrap();
         assert_eq!(d.checks.len(), before - 1);
         assert_eq!(d.checks_total as usize, before, "the total still counts it");
+    }
+}
+
+/// NEX-79: why a PR waits, from real answers (public PRs, 2026-09-28).
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use ngt_core::merge::{Blocker, Context, QueueEntry, Verdict, waits};
+
+    fn record(name: &str) -> PrDetailRecord {
+        let text = match name {
+            "blocked" => include_str!("../tests/fixtures/pr_detail_cli_14474.json"),
+            "dirty" => include_str!("../tests/fixtures/merge_dirty_cli_13798.json"),
+            "draft" => include_str!("../tests/fixtures/merge_draft_cli_13894.json"),
+            "behind" => include_str!("../tests/fixtures/merge_behind_servo_48468.json"),
+            "clean" => include_str!("../tests/fixtures/merge_clean_servo_48224.json"),
+            "queued" => include_str!("../tests/fixtures/merge_queued_servo_48441.json"),
+            _ => unreachable!(),
+        };
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        to_record(&Host::github_com(), data.into()).unwrap().0
+    }
+
+    /// What ngt says for the record, with everything the detail read.
+    fn verdict(d: &PrDetailRecord) -> (Verdict, Vec<Blocker>) {
+        let details = d.pr.details.as_ref().unwrap();
+        let cx = Context {
+            is_draft: d.pr.is_draft,
+            checks: (d.checks.len() as u64 == d.checks_total).then_some((&d.checks[..], true)),
+            waiting: d.waiting,
+            review: details.review_known.then_some(details.review_decision),
+            unresolved: Some((
+                d.threads.iter().filter(|t| !t.is_resolved).count() as u64,
+                d.threads.len() as u64 == d.threads_total,
+            )),
+        };
+        waits(d.merge.as_ref(), &cx)
+    }
+
+    fn codes(b: &[Blocker]) -> Vec<&'static str> {
+        b.iter().map(Blocker::code).collect()
+    }
+
+    /// cli/cli#14474: GitHub says BLOCKED. Its 3 required `build` checks
+    /// never ran, because the workflow waits for a maintainer's approval;
+    /// and it needs 1 approval (branch protection).
+    #[test]
+    fn a_blocked_pr_names_its_blockers() {
+        let d = record("blocked");
+        let m = d.merge.as_ref().unwrap();
+        assert_eq!(m.state.as_deref(), Some("BLOCKED"));
+        let rules = m.rules.as_ref().unwrap();
+        assert_eq!(
+            rules.required_checks,
+            [
+                "build (macos-latest)",
+                "build (ubuntu-latest)",
+                "build (windows-latest)"
+            ]
+        );
+        assert_eq!(rules.required_approvals, Some(1));
+        let (v, b) = verdict(&d);
+        assert_eq!(v, Verdict::Blocked);
+        assert_eq!(
+            codes(&b),
+            [
+                "required_checks_missing",
+                "workflows_waiting_approval",
+                "review_required"
+            ]
+        );
+        assert_eq!(b[2], Blocker::ReviewRequired(Some(1)));
+    }
+
+    #[test]
+    fn conflicts_draft_and_behind_come_first() {
+        assert_eq!(codes(&verdict(&record("dirty")).1)[0], "conflicts");
+        assert_eq!(codes(&verdict(&record("draft")).1)[0], "draft");
+        // servo#48468: BEHIND, its required "Result" check has not
+        // reported yet (the workflow still runs), and changes requested.
+        let (v, b) = verdict(&record("behind"));
+        assert_eq!(v, Verdict::Blocked);
+        assert_eq!(
+            codes(&b),
+            [
+                "behind_base",
+                "required_checks_missing",
+                "changes_requested"
+            ]
+        );
+        assert_eq!(b[1], Blocker::RequiredChecksMissing(vec!["Result".into()]));
+    }
+
+    #[test]
+    fn a_clean_pr_is_ready() {
+        assert_eq!(verdict(&record("clean")), (Verdict::Ready, vec![]));
+    }
+
+    /// servo#48441: first in the merge queue; its merge state is UNKNOWN.
+    #[test]
+    fn a_queued_pr_says_where_it_is() {
+        let d = record("queued");
+        assert_eq!(d.merge.as_ref().unwrap().state.as_deref(), Some("UNKNOWN"));
+        assert_eq!(
+            verdict(&d).0,
+            Verdict::InQueue(QueueEntry {
+                position: 1,
+                state: "AWAITING_CHECKS".into(),
+                eta_secs: Some(2536),
+            })
+        );
+    }
+
+    /// An answer without the merge fields (older shape) says nothing.
+    #[test]
+    fn an_answer_without_merge_fields_is_not_read() {
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/pr_detail_cli_13788.json"))
+                .unwrap();
+        let data: DetailData = serde_json::from_value(v["data"].clone()).unwrap();
+        let d = to_record(&Host::github_com(), data).unwrap().0;
+        assert_eq!(d.merge, None);
+    }
+}
+
+/// NEX-79: zephyr keeps its required checks and approvals in rulesets,
+/// not in branch protection; both sources make the base branch's rules.
+#[cfg(test)]
+mod ruleset_tests {
+    use super::*;
+
+    #[test]
+    fn rulesets_add_required_checks_and_approvals() {
+        let v: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/merge_rulesets_zephyr_120221.json"
+        ))
+        .unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        let d = to_record(&Host::github_com(), data.into()).unwrap().0;
+        let rules = d.merge.unwrap().rules.unwrap();
+        assert_eq!(
+            rules.required_checks,
+            [
+                "Run compliance checks on patch series (PR)",
+                "Scan code for licenses",
+                "Prevent Merging",
+                "Check Twister Status / all jobs passed",
+                "Documentation Build Status / all jobs passed"
+            ]
+        );
+        assert_eq!(rules.required_approvals, Some(2));
+        assert!(rules.complete);
+        assert!(!rules.threads_must_resolve);
     }
 }

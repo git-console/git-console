@@ -797,6 +797,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
             ],
             checks_total: 5,
             events_known: true,
+            merge: None,
             reviews: vec![ReviewRecord {
                 author_login: Some("lena-s".into()),
                 author_is_bot: false,
@@ -3900,5 +3901,94 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 );
             }
         }
+    }
+}
+
+/// NEX-79: the Merge line says why a PR waits: GitHub's state, and for a
+/// blocked PR the blockers in the order to act on them.
+mod merge_line {
+    use super::*;
+    use ngt_core::merge::{BaseRules, MergeFacts, QueueEntry};
+
+    /// `with_detail`'s PR, its detail read for the row's head.
+    fn view(facts: MergeFacts) -> PrView {
+        let mut v = with_detail(MIN);
+        let head = v.summary.details.as_ref().unwrap().head_sha.clone();
+        let d = v.detail.as_mut().unwrap();
+        d.head_sha = head;
+        d.merge = Some(facts);
+        v
+    }
+
+    fn state(s: &str) -> MergeFacts {
+        MergeFacts {
+            state: Some(s.into()),
+            mergeable: Some("MERGEABLE".into()),
+            queue: None,
+            rules: Some(BaseRules {
+                required_checks: vec!["test (linux)".into(), "test (macos)".into(), "e2e".into()],
+                required_approvals: Some(2),
+                threads_must_resolve: true,
+                complete: true,
+            }),
+        }
+    }
+
+    fn merge_row(screen: &str) -> String {
+        screen
+            .lines()
+            .find(|l| l.contains(" Merge "))
+            .unwrap_or_default()
+            .trim_matches(|c| c == '"' || c == ' ')
+            .to_owned()
+    }
+
+    #[test]
+    fn a_blocked_pr_lists_what_blocks_it() {
+        let screen = opened_with(view(state("BLOCKED"))).screen(200, 50);
+        assert!(
+            screen.contains(
+                "blocked: 1 required check failing (test (linux)), 1 required check not \
+                 reported yet (e2e), 1 required check running (test (macos)), \
+                 review required (2 approvals), 1 unresolved thread · as of"
+            ),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+        insta::assert_snapshot!(opened_with(view(state("BLOCKED"))).screen(80, 24));
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(view(state("BLOCKED")))));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn ready_queued_and_unknown_say_so() {
+        let row = |f: MergeFacts| merge_row(&opened_with(view(f)).screen(120, 30));
+        assert_eq!(
+            row(state("CLEAN")),
+            "Merge  ✓ ready to merge · as of 1m ago"
+        );
+        let mut queued = state("UNKNOWN");
+        queued.queue = Some(QueueEntry {
+            position: 3,
+            state: "AWAITING_CHECKS".into(),
+            eta_secs: Some(2536),
+        });
+        assert_eq!(
+            row(queued),
+            "Merge  ◉ in merge queue: 3rd, awaiting checks, about 43 min · as of 1m ago"
+        );
+        assert_eq!(
+            row(state("UNKNOWN")),
+            "Merge  ? unknown: GitHub is still computing it · as of 1m ago"
+        );
+        // A detail for another head says nothing about this one.
+        let mut old = view(state("CLEAN"));
+        old.detail.as_mut().unwrap().head_sha = Some("0".repeat(40));
+        assert_eq!(
+            merge_row(&opened_with(old).screen(120, 30)),
+            "Merge  ? unknown: not read for this head yet"
+        );
     }
 }

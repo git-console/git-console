@@ -7,6 +7,15 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR view says why a PR waits, on a "Merge" line: "ready to merge",
+  "in merge queue: 3rd, awaiting checks, about 43 min", or "blocked:" with
+  what blocks it in the order to act on it (draft, conflicts, behind the
+  base branch, required checks failing, not reported yet or running,
+  workflows waiting for approval, changes requested, review required
+  with the approvals the rules ask for, unresolved threads when the rules
+  require resolving them). GitHub names no reason for a blocked PR; what
+  ngt cannot explain says "reason unknown", and a state GitHub has not
+  computed yet says "unknown" and is read again after 5 s.
 - `[ui] kitty_keyboard = false` and `NGT_KITTY_KEYBOARD=0` turn off the
   kitty keyboard protocol. It is off by default in VS Code's terminal on
   WSL, where it breaks dead keys. `docs/specs/terminals.md` says what ngt

@@ -428,6 +428,28 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
       suite's run count is a lookup of its own: a batch GitHub stops at
       its resource limits is read again in halves (NEX-99).
 
+27. Why a PR waits (schema step 19, NEX-79). `pr_detail_state.merge_json`
+    holds what the detail answer said about merging (`merge::MergeFacts`):
+    `mergeStateStatus` and `mergeable` verbatim, the merge-queue entry
+    (position from 1, state, estimate), and the base branch's rules:
+    required checks and approvals from branch protection
+    (`baseRef.refUpdateRule`) and rulesets (`baseRef.rules`) together, and
+    whether threads must be resolved. Both can be read without write
+    access. NULL: not asked (a snapshot from before this step).
+    - The state comes from GitHub only. CLEAN, HAS_HOOKS and UNSTABLE are
+      "ready"; a queued PR is "in merge queue" (its state stays UNKNOWN);
+      BLOCKED, BEHIND and DIRTY are "blocked"; UNKNOWN and values ngt does
+      not know are "unknown", never "ready".
+    - `merge::waits` explains a blocked state from what else ngt stores:
+      draft, conflicts, behind, the newest run of each required check
+      (failing, not reported yet, running), workflows that wait for
+      approval, the review decision, and unresolved threads when the rules
+      require resolving them. Nothing that explains it is `unexplained`.
+      A part ngt does not know for the row's head claims nothing; the
+      facts count only while the snapshot is for the row's head.
+    - GitHub computes the state lazily: an open PR whose state is UNKNOWN
+      is read again after 5 s, at most 3 times in a row.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.
