@@ -349,12 +349,14 @@ fn ms(d: Duration) -> i64 {
 
 /// Fetch one section and record the result, success or failure. On failure
 /// the cache also gets the earliest time of the next try, so a restart or
-/// another process waits too. `failures` counts the failures just before
+/// another process waits too. `configured`: every configured section's
+/// key, for the daily prune. `failures` counts the failures just before
 /// this attempt.
 pub async fn sync_section<P: Provider>(
     provider: &P,
     cache: &Cache,
     section: &Section,
+    configured: &[String],
     clock: Clock,
     failures: u32,
 ) -> std::result::Result<(), Failure> {
@@ -412,7 +414,7 @@ pub async fn sync_section<P: Provider>(
             }
             // Retention, once a day, after a good sync (NEX-53). A failure
             // here keeps the rows; it does not fail the sync.
-            match cache.prune_if_due(clock()).await {
+            match cache.prune_if_due(clock(), configured.to_vec()).await {
                 Ok(Some(n)) => tracing::info!(deleted = n, "pruned the cache"),
                 Ok(None) => {}
                 Err(e) => tracing::warn!("cannot prune the cache: {}", e.log_text()),
@@ -793,9 +795,12 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.refresh_wanted = false;
         self.jitter_unit = schedule::random_unit();
         let section = self.section().clone();
+        // Every configured key: the prune forgets other sections (NEX-36).
+        let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
         let (clock, failures) = (self.clock, self.failures);
         Some(Box::pin(async move {
-            Done::Synced(sync_section(&*provider, &cache, &section, clock, failures).await)
+            let synced = sync_section(&*provider, &cache, &section, &configured, clock, failures);
+            Done::Synced(synced.await)
         }))
     }
 

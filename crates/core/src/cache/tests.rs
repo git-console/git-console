@@ -707,11 +707,15 @@ async fn retention_keeps_members_and_recently_opened() {
     cache.mark_opened(id(1, 2), 20 * day).await.unwrap();
 
     assert_eq!(
-        cache.prune(29 * day).await.unwrap(),
+        cache.prune(29 * day, vec!["s".into()]).await.unwrap(),
         0,
         "nothing is old enough yet"
     );
-    assert_eq!(cache.prune(31 * day).await.unwrap(), 1, "only #3 expires");
+    assert_eq!(
+        cache.prune(31 * day, vec!["s".into()]).await.unwrap(),
+        1,
+        "only #3 expires"
+    );
     assert!(
         cache.get_pr(id(1, 1)).await.unwrap().is_some(),
         "member stays"
@@ -721,6 +725,56 @@ async fn retention_keeps_members_and_recently_opened() {
         "opened recently"
     );
     assert!(cache.get_pr(id(1, 3)).await.unwrap().is_none());
+}
+
+/// NEX-36: a section that left the config (removed, or its query
+/// changed: the key is the query) loses its members and sync state at the
+/// prune, so its PRs age out like any PR in no section. Configured
+/// sections and the events claim stay. With no section known, no member
+/// leaves.
+#[tokio::test]
+async fn a_removed_section_leaves_at_the_prune() {
+    let dir = Dir::new("retention-removed");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let day = 24 * 60 * 60 * 1000;
+    for (key, n) in [("kept", 1), ("gone", 2)] {
+        cache
+            .record_section_fetch(fetch(key, 0, true, vec![pr(1, n, "t", 1)]))
+            .await
+            .unwrap();
+    }
+    assert!(cache.claim_events(0, 10).await.unwrap());
+    let kept = vec!["kept".to_owned()];
+    let view = |key: &str| cache.section(key.into(), 10);
+
+    assert_eq!(cache.prune(day, vec![]).await.unwrap(), 0);
+    assert_eq!(view("gone").await.unwrap().prs.len(), 1, "no section known");
+
+    assert_eq!(cache.prune(day, kept.clone()).await.unwrap(), 0, "too new");
+    let gone = view("gone").await.unwrap();
+    assert!(gone.prs.is_empty() && gone.sync.is_none(), "{gone:?}");
+    assert!(
+        cache.get_pr(id(1, 2)).await.unwrap().is_some(),
+        "the PR stays until the retention ends"
+    );
+
+    assert_eq!(cache.prune(31 * day, kept).await.unwrap(), 1);
+    assert!(cache.get_pr(id(1, 2)).await.unwrap().is_none());
+    let still = view("kept").await.unwrap();
+    assert_eq!(still.prs.len(), 1, "a configured section is untouched");
+    assert!(still.sync.is_some());
+    let events: i64 = cache
+        .call(|c| {
+            c.query_row(
+                "SELECT count(*) FROM sync_state WHERE scope = 'events'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| Error::cache("count", e))
+        })
+        .await
+        .unwrap();
+    assert_eq!(events, 1, "the events claim is not a section");
 }
 
 #[tokio::test]
@@ -1835,7 +1889,7 @@ mod diffs {
             .await
             .unwrap();
         let day = 86_400_000;
-        assert_eq!(cache.prune(31 * day).await.unwrap(), 1);
+        assert_eq!(cache.prune(31 * day, vec!["s".into()]).await.unwrap(), 1);
         let kept = cache.get_blobs(vec![a.clone(), b.clone()]).await.unwrap();
         assert_eq!(
             kept.iter().map(|(o, _)| o.clone()).collect::<Vec<_>>(),
@@ -2100,7 +2154,7 @@ mod events {
             .record_repo_events(run(vec![ev(5, NOW - 5)], "E", None), 20, NOW)
             .await
             .unwrap();
-        cache.prune(NOW).await.unwrap();
+        cache.prune(NOW, vec!["s".into()]).await.unwrap();
         assert_eq!(cache.repo_id("org/r1".into()).await.unwrap(), Some(1));
         assert_eq!(cache.repo_id("org/r2".into()).await.unwrap(), None);
         assert_eq!(keys(&cache).await, ["activity:5"]);
@@ -2755,7 +2809,7 @@ async fn pruned_text_leaves_the_file() {
         holds(&before, "zqxjkvtitleword"),
         "the test sees stored text"
     );
-    assert_eq!(cache.prune(31 * day).await.unwrap(), 1);
+    assert_eq!(cache.prune(31 * day, vec!["s".into()]).await.unwrap(), 1);
     let after = file_bytes(&cache);
     for word in ["zqxjkvtitleword", "wvbnmqbodyword"] {
         assert!(!holds(&after, word), "`{word}` is still in the file");

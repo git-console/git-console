@@ -1299,11 +1299,11 @@ pub(super) fn mark_opened(conn: &Connection, host: &Host, id: &PrId, now_ms: i64
     Ok(())
 }
 
-pub(super) fn prune(conn: &mut Connection, now_ms: i64) -> Result<usize> {
+pub(super) fn prune(conn: &mut Connection, now_ms: i64, sections: &[String]) -> Result<usize> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin prune", e))?;
-    let deleted = prune_in(&tx, now_ms)?;
+    let deleted = prune_in(&tx, now_ms, sections)?;
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
     after_prune(conn, deleted);
     Ok(deleted)
@@ -1341,7 +1341,11 @@ pub(super) fn empty_wal(conn: &Connection) {
 /// Run `prune` if no process ran it in the last day (NEX-53). The time of
 /// the last run is in `meta`, so every process on this cache shares it.
 /// Returns the PRs deleted, or `None` when it was not due.
-pub(super) fn prune_if_due(conn: &mut Connection, now_ms: i64) -> Result<Option<usize>> {
+pub(super) fn prune_if_due(
+    conn: &mut Connection,
+    now_ms: i64,
+    sections: &[String],
+) -> Result<Option<usize>> {
     const DAY_MS: i64 = 24 * 60 * 60 * 1000;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1357,7 +1361,7 @@ pub(super) fn prune_if_due(conn: &mut Connection, now_ms: i64) -> Result<Option<
     if last.is_some_and(|at| now_ms - at < DAY_MS) {
         return Ok(None);
     }
-    let deleted = prune_in(&tx, now_ms)?;
+    let deleted = prune_in(&tx, now_ms, sections)?;
     tx.execute(
         "INSERT INTO meta (key, value) VALUES ('last_prune_ms', CAST(?1 AS TEXT))
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -1369,8 +1373,27 @@ pub(super) fn prune_if_due(conn: &mut Connection, now_ms: i64) -> Result<Option<
     Ok(Some(deleted))
 }
 
-fn prune_in(tx: &rusqlite::Transaction<'_>, now_ms: i64) -> Result<usize> {
+fn prune_in(tx: &rusqlite::Transaction<'_>, now_ms: i64, sections: &[String]) -> Result<usize> {
     let cutoff = now_ms - RETENTION_MS;
+    // Sections no longer configured (removed, or their query changed: the
+    // key is the query) leave first, so their PRs age out below and their
+    // repos leave my world (NEX-36). Never with no sections known: that
+    // would drop every member.
+    if !sections.is_empty() {
+        let keys = serde_json::to_string(sections).expect("strings serialize");
+        tx.execute(
+            "DELETE FROM section_members
+             WHERE section_key NOT IN (SELECT value FROM json_each(?1))",
+            [&keys],
+        )
+        .map_err(|e| Error::cache("forget removed sections", e))?;
+        tx.execute(
+            "DELETE FROM sync_state WHERE scope LIKE 'section:%'
+               AND substr(scope, 9) NOT IN (SELECT value FROM json_each(?1))",
+            [&keys],
+        )
+        .map_err(|e| Error::cache("forget removed sections' sync", e))?;
+    }
     // A repo leaves my world `STAY` after its last PR left my sections.
     tx.execute(
         "DELETE FROM world WHERE last_in_world_ms < ?1",

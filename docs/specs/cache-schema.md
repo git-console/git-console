@@ -215,7 +215,10 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
    A fetch that started before the section's last successful fetch changes
    no membership and no freshness.
 7. Retention, once a day across processes (`meta.last_prune_ms`), after a
-   successful section sync (NEX-53): delete PRs that are in no section and
+   successful section sync (NEX-53): first forget sections that are not in
+   the config (removed, or their query changed, since the key is the
+   query): their `section_members` and `section:` rows of `sync_state` go
+   (NEX-36). Then delete PRs that are in no section and
    were neither fetched nor opened in the last 30 days, and `world` rows
    older than 14 days. Then delete blobs no stored diff names (NEX-107),
    and repos that no PR, event or `world` row references. A failed prune

@@ -499,15 +499,18 @@ impl Cache {
             .await
     }
 
-    /// Delete PRs that are in no section and were not fetched or opened
-    /// within the retention window. Returns the number of PRs deleted.
-    pub async fn prune(&self, now_ms: i64) -> Result<usize> {
-        self.call(move |conn| write::prune(conn, now_ms)).await
+    /// Forget sections that are not in `sections` (the configured keys),
+    /// then delete PRs that are in no section and were not fetched or
+    /// opened within the retention window (NEX-36). Returns the number of
+    /// PRs deleted.
+    pub async fn prune(&self, now_ms: i64, sections: Vec<String>) -> Result<usize> {
+        self.call(move |conn| write::prune(conn, now_ms, &sections))
+            .await
     }
 
     /// `prune`, at most once a day across processes (NEX-53).
-    pub async fn prune_if_due(&self, now_ms: i64) -> Result<Option<usize>> {
-        self.call(move |conn| write::prune_if_due(conn, now_ms))
+    pub async fn prune_if_due(&self, now_ms: i64, sections: Vec<String>) -> Result<Option<usize>> {
+        self.call(move |conn| write::prune_if_due(conn, now_ms, &sections))
             .await
     }
 }

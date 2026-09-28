@@ -184,6 +184,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A section removed from the config, or whose query changed, no longer
+  keeps its PRs in the cache and its repos in "my world" for ever: the
+  daily clean-up forgets it, and its PRs leave after 30 days as any other.
 - A cache rebuild (after `gh auth refresh` changed the token's scopes, or
   another ngt version) deleted the file while another ngt process had it
   open; that process kept working on the deleted file until it restarted.

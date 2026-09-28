@@ -733,7 +733,8 @@ async fn orphan(cache: &Cache, number: u64, ago: Duration) {
 
 /// NEX-53: retention runs once a day, after a good sync: a PR in no
 /// section, not fetched or opened for 30 days, goes. A second sync that
-/// day does not prune again.
+/// day does not prune again. NEX-36: a section no longer configured loses
+/// its members first.
 #[tokio::test(start_paused = true)]
 async fn retention_runs_once_a_day_after_a_good_sync() {
     local(async {
@@ -742,6 +743,8 @@ async fn retention_runs_once_a_day_after_a_good_sync() {
         let cache = Cache::open(&dir.0, &owner()).unwrap();
         seed(&cache, vec![pr(1)], 10 * MIN).await;
         orphan(&cache, 90, Duration::from_secs(40 * 24 * 3600)).await;
+        let removed = Section::new("Removed", "is:pr author:someone").unwrap();
+        seed_in(&cache, &removed, vec![pr(92)], 10 * MIN).await;
         let state = Arc::new(State::default());
         *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
@@ -751,6 +754,12 @@ async fn retention_runs_once_a_day_after_a_good_sync() {
         assert!(
             cache.get_pr(pr_id(1)).await.unwrap().is_some(),
             "in a section"
+        );
+        let gone = cache.section(removed.key.clone(), 10).await.unwrap();
+        assert!(gone.prs.is_empty(), "a removed section leaves: {gone:?}");
+        assert!(
+            cache.get_pr(pr_id(92)).await.unwrap().is_some(),
+            "its PR ages out later"
         );
 
         orphan(&cache, 91, Duration::from_secs(40 * 24 * 3600)).await;
