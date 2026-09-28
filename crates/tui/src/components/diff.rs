@@ -2,14 +2,17 @@
 //! `f` to jump to a file. Read-only by design: review comments belong in
 //! the browser (founder, 2026-09-25).
 //!
-//! Rows are built once per diff, so a frame draws only the visible rows.
+//! Core builds the rows off the UI loop (NEX-109); the view swaps them in,
+//! and a frame draws only the visible rows.
 
 use std::cell::Cell;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, ThreadRecord};
-use ngt_core::diff::{Changed, FileDiff, LineKind, PrDiff, pairs, parse_patch, word_changes};
+use ngt_core::diff::rows::{DiffRows, LineRow, Row};
+use ngt_core::diff::{FileDiff, LineKind};
 use ngt_core::session::{Command, Update};
 use ngt_core::syntax::{LineColours, Run};
 use ngt_core::web::Page;
@@ -21,7 +24,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use super::input::{LineInput, Outcome};
-use super::text::{clean, clean_code, clean_code_from, width};
+use super::text::{clean, clean_code_from, width};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -109,34 +112,6 @@ const BROWSE: usize = 7;
 /// Columns `h` and `l` move.
 const SIDE_STEP: usize = 8;
 
-/// One row of the scroll.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Row {
-    /// A file's header; the index into `files`.
-    File(usize),
-    /// Why a file shows no lines.
-    Note(String),
-    Hunk(String),
-    Line {
-        kind: LineKind,
-        old: Option<u32>,
-        new: Option<u32>,
-        /// The text as shown: cleaned once, when the diff arrives.
-        text: String,
-        /// A review thread is on this line.
-        thread: bool,
-        /// Char ranges of `text` that changed against its paired line
-        /// (NEX-47); empty when the line has no partner.
-        changed: Changed,
-        /// The line as GitHub sent it: syntax colour is found on it.
-        raw: String,
-        /// Syntax colour (NEX-72): `(start, end, colour)` over the chars
-        /// of `text`. `None` until it arrives, or when the line stays
-        /// plain.
-        paint: Option<Vec<(usize, usize, u8)>>,
-    },
-}
-
 /// Where review threads sit: path, side (`LEFT`/`RIGHT`) and line.
 type ThreadMarks = Vec<(String, bool, u64)>;
 
@@ -148,15 +123,19 @@ struct Picker {
 
 pub struct DiffView {
     pr: PrSummary,
-    diff: Option<PrDiff>,
+    /// The diff and its rows, built by core (NEX-109).
+    diff: Option<Arc<DiffRows>>,
     /// The diff is for the PR's latest known head.
     current: bool,
     error: Option<String>,
-    rows: Vec<Row>,
-    /// Row index of each file's header.
-    file_rows: Vec<usize>,
+    /// Rows with a review thread on their line.
+    threads: HashSet<usize>,
     /// Threads per file, by index.
     file_threads: Vec<usize>,
+    /// Syntax colour per row (NEX-72): `(start, end, colour)` over the
+    /// chars of the line's text. `None` until it arrives, or when the line
+    /// stays plain.
+    paint: Vec<Option<Vec<(usize, usize, u8)>>>,
     marks: ThreadMarks,
     top: usize,
     left: usize,
@@ -186,9 +165,9 @@ impl DiffView {
             diff: None,
             current: false,
             error: None,
-            rows: Vec::new(),
-            file_rows: Vec::new(),
+            threads: HashSet::new(),
             file_threads: Vec::new(),
+            paint: Vec::new(),
             marks,
             top: 0,
             left: 0,
@@ -204,28 +183,41 @@ impl DiffView {
         &self.pr.id
     }
 
-    /// Build the rows once per diff. The view keeps its place: the same
-    /// file, as near the same row as the new diff allows.
-    fn set_diff(&mut self, diff: PrDiff, current: bool) {
+    /// Take a new diff: its rows are built (NEX-109); only the thread marks
+    /// are found here, in the files that have threads. The view keeps its
+    /// place: the same file, as near the same row as the new diff allows.
+    fn set_diff(&mut self, diff: Arc<DiffRows>, current: bool) {
         let keep = self.file_at(self.top).map(|i| self.files()[i].path.clone());
-        let mut rows = Vec::new();
-        let mut file_rows = Vec::new();
-        let mut file_threads = Vec::new();
-        for (i, f) in diff.files.iter().enumerate() {
-            file_rows.push(rows.len());
-            rows.push(Row::File(i));
-            let before = rows.len();
-            push_file(&mut rows, f, &self.marks);
-            file_threads.push(
-                rows[before..]
-                    .iter()
-                    .filter(|r| matches!(r, Row::Line { thread: true, .. }))
-                    .count(),
-            );
+        self.threads.clear();
+        self.file_threads = vec![0; diff.file_rows.len()];
+        for (i, f) in diff.files().iter().enumerate() {
+            let marks: Vec<(bool, u64)> = self
+                .marks
+                .iter()
+                .filter(|(p, _, _)| *p == f.path)
+                .map(|(_, right, line)| (*right, *line))
+                .collect();
+            if marks.is_empty() {
+                continue;
+            }
+            let start = diff.file_rows[i];
+            let end = diff
+                .file_rows
+                .get(i + 1)
+                .copied()
+                .unwrap_or(diff.rows.len());
+            for (at, row) in diff.rows[start..end].iter().enumerate() {
+                let Row::Line(l) = row else { continue };
+                let on = |right: bool, n: Option<u32>| {
+                    n.is_some_and(|n| marks.contains(&(right, u64::from(n))))
+                };
+                if on(true, l.new) || on(false, l.old) {
+                    self.threads.insert(start + at);
+                    self.file_threads[i] += 1;
+                }
+            }
         }
-        self.rows = rows;
-        self.file_rows = file_rows;
-        self.file_threads = file_threads;
+        self.paint = vec![None; diff.rows.len()];
         self.diff = Some(diff);
         self.current = current;
         self.error = None;
@@ -233,16 +225,25 @@ impl DiffView {
         self.asked.clear();
         self.colour_error = None;
         let at = keep.and_then(|p| self.files().iter().position(|f| f.path == p));
-        self.top = at.map_or(0, |i| self.file_rows[i]).min(self.max_top());
+        self.top = at.map_or(0, |i| self.file_rows()[i]).min(self.max_top());
     }
 
     fn files(&self) -> &[FileDiff] {
-        self.diff.as_ref().map_or(&[], |d| d.files.as_slice())
+        self.diff.as_ref().map_or(&[], |d| d.files())
+    }
+
+    fn rows(&self) -> &[Row] {
+        self.diff.as_ref().map_or(&[], |d| d.rows.as_slice())
+    }
+
+    /// Row index of each file's header.
+    fn file_rows(&self) -> &[usize] {
+        self.diff.as_ref().map_or(&[], |d| d.file_rows.as_slice())
     }
 
     /// The file whose rows include `row`.
     fn file_at(&self, row: usize) -> Option<usize> {
-        match self.file_rows.binary_search(&row) {
+        match self.file_rows().binary_search(&row) {
             Ok(i) => Some(i),
             Err(0) => None,
             Err(i) => Some(i - 1),
@@ -250,7 +251,7 @@ impl DiffView {
     }
 
     fn max_top(&self) -> usize {
-        self.rows.len().saturating_sub(1)
+        self.rows().len().saturating_sub(1)
     }
 
     fn jump_file(&mut self, forward: bool) {
@@ -260,11 +261,11 @@ impl DiffView {
             (Some(i), true) => Some(i + 1),
             // On a file's header, `{` goes to the file before; inside a
             // file, to its own header.
-            (Some(i), false) if self.file_rows[i] == self.top => i.checked_sub(1),
+            (Some(i), false) if self.file_rows()[i] == self.top => i.checked_sub(1),
             (Some(i), false) => Some(i),
             (None, false) => None,
         };
-        if let Some(&row) = target.and_then(|i| self.file_rows.get(i)) {
+        if let Some(&row) = target.and_then(|i| self.file_rows().get(i)) {
             self.top = row;
         }
     }
@@ -297,7 +298,7 @@ impl DiffView {
                 let cursor = p.cursor;
                 let picked = self.picked(&query);
                 if let Some(&i) = picked.get(cursor.min(picked.len().saturating_sub(1))) {
-                    self.top = self.file_rows[i];
+                    self.top = self.file_rows()[i];
                 }
                 self.picker = None;
             }
@@ -314,33 +315,31 @@ impl DiffView {
 
     /// Syntax colour for the lines of one file, in the order of its rows.
     fn set_colours(&mut self, path: &str, lines: &[LineColours]) {
-        let Some(i) = self.files().iter().position(|f| f.path == path) else {
+        let Some(d) = self.diff.clone() else {
             return;
         };
-        let end = self
-            .file_rows
-            .get(i + 1)
-            .copied()
-            .unwrap_or(self.rows.len());
-        let rows = self.rows[self.file_rows[i]..end]
-            .iter_mut()
-            .filter(|r| matches!(r, Row::Line { .. }));
-        for (row, colours) in rows.zip(lines) {
-            if let (
-                Row::Line {
-                    raw, text, paint, ..
-                },
-                Some(runs),
-            ) = (row, colours)
-            {
-                *paint = paint_of(raw, text, runs);
+        let Some(i) = d.files().iter().position(|f| f.path == path) else {
+            return;
+        };
+        let start = d.file_rows[i];
+        let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+        let rows = d.rows[start..end]
+            .iter()
+            .enumerate()
+            .filter_map(|(at, r)| match r {
+                Row::Line(l) => Some((start + at, l)),
+                _ => None,
+            });
+        for ((at, l), colours) in rows.zip(lines) {
+            if let (Some(runs), Some(paint)) = (colours, self.paint.get_mut(at)) {
+                *paint = paint_of(&l.raw, &l.text, runs);
             }
         }
     }
 
     fn header_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
-        let Some(d) = &self.diff else {
+        let Some(d) = self.diff.as_ref().map(|d| &d.diff) else {
             return match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
                 None => Line::styled(
@@ -412,7 +411,15 @@ impl DiffView {
         Line::from(spans)
     }
 
-    fn row_line(&self, row: &Row, ctx: &Ctx<'_>, num_w: usize, cols: usize) -> Line<'static> {
+    /// Row `at` of the scroll.
+    fn row_line(
+        &self,
+        at: usize,
+        row: &Row,
+        ctx: &Ctx<'_>,
+        num_w: usize,
+        cols: usize,
+    ) -> Line<'static> {
         let t = ctx.theme;
         match row {
             Row::File(i) => {
@@ -440,16 +447,14 @@ impl DiffView {
             }
             Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.dim),
             Row::Hunk(h) => Line::styled(format!(" {}", clean(h)), t.hunk),
-            Row::Line {
+            Row::Line(LineRow {
                 kind,
                 old,
                 new,
                 text,
-                thread,
                 changed,
-                paint,
                 ..
-            } => {
+            }) => {
                 let num = |n: &Option<u32>| n.map_or(String::new(), |n| n.to_string());
                 let (mark, style) = match kind {
                     LineKind::Added => ("+", t.added),
@@ -464,7 +469,7 @@ impl DiffView {
                 let cut =
                     room > 0 && width(&text.chars().skip(self.left).collect::<String>()) > room;
                 let max = if cut { room - 1 } else { usize::MAX };
-                let gutter = if *thread {
+                let gutter = if self.threads.contains(&at) {
                     Span::styled(t.icons.pending, t.warn)
                 } else {
                     Span::raw(" ")
@@ -476,7 +481,11 @@ impl DiffView {
                 ];
                 // Syntax colour replaces the line's colour; the sign keeps
                 // it (doc 18: colour only on the signs, NEX-72).
-                let paint = paint.as_deref().filter(|_| t.syntax);
+                let paint = self
+                    .paint
+                    .get(at)
+                    .and_then(Option::as_deref)
+                    .filter(|_| t.syntax);
                 // Changed words in reverse video: seen without colour, in
                 // ascii, on light and dark backgrounds (NEX-47).
                 let mut body: Vec<Span<'static>> = Vec::new();
@@ -603,53 +612,6 @@ fn paint_of(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, u8
     Some(out)
 }
 
-/// The rows of one file: its note, or its hunks and lines.
-fn push_file(rows: &mut Vec<Row>, f: &FileDiff, marks: &ThreadMarks) {
-    if let Some(reason) = f.no_patch_reason() {
-        rows.push(Row::Note(reason));
-        return;
-    }
-    let patch = f.patch.as_deref().unwrap_or_default();
-    match parse_patch(patch) {
-        Err(e) => rows.push(Row::Note(format!("cannot show this patch: {e}"))),
-        Ok(hunks) => {
-            for h in hunks {
-                rows.push(Row::Hunk(h.header));
-                // Word-level changes of paired lines, on the text as shown
-                // (NEX-47). Computed here, once per diff, never per frame.
-                let shown: Vec<String> = h.lines.iter().map(|l| clean_code(&l.text)).collect();
-                let mut changed: Vec<Changed> = vec![Vec::new(); h.lines.len()];
-                for (r, a) in pairs(&h.lines) {
-                    if let Some((old, new)) = word_changes(&shown[r], &shown[a]) {
-                        changed[r] = old;
-                        changed[a] = new;
-                    }
-                }
-                for ((l, text), changed) in h.lines.into_iter().zip(shown).zip(changed) {
-                    let on = |right: bool, n: Option<u32>| {
-                        n.is_some_and(|n| {
-                            marks.iter().any(|(p, r, line)| {
-                                *p == f.path && *r == right && *line == u64::from(n)
-                            })
-                        })
-                    };
-                    let thread = on(true, l.new) || on(false, l.old);
-                    rows.push(Row::Line {
-                        kind: l.kind,
-                        old: l.old,
-                        new: l.new,
-                        text,
-                        thread,
-                        changed,
-                        raw: l.text,
-                        paint: None,
-                    });
-                }
-            }
-        }
-    }
-}
-
 impl Component for DiffView {
     fn name(&self) -> &'static str {
         "Diff"
@@ -681,7 +643,7 @@ impl Component for DiffView {
 
     fn available(&self, index: usize) -> bool {
         match index {
-            FILE | PICK => !self.file_rows.is_empty(),
+            FILE | PICK => !self.file_rows().is_empty(),
             _ => true,
         }
     }
@@ -726,7 +688,7 @@ impl Component for DiffView {
             (PAGE, KeyCode::Char('d')) if ctrl => self.top = (self.top + half).min(self.max_top()),
             (PAGE, _) => self.top = (self.top + page).min(self.max_top()),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
-            (ENDS, _) => self.top = self.rows.len().saturating_sub(page).min(self.max_top()),
+            (ENDS, _) => self.top = self.rows().len().saturating_sub(page).min(self.max_top()),
             (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
             (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
             (SIDEWAYS, _) => self.left = 0,
@@ -747,7 +709,7 @@ impl Component for DiffView {
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::Diff { id, diff, current } if id == self.id() => {
-                self.set_diff((**diff).clone(), *current);
+                self.set_diff(Arc::clone(diff), *current);
             }
             Update::DiffFailed { id, message } if id == self.id() => {
                 self.error = Some(message.clone());
@@ -756,7 +718,12 @@ impl Component for DiffView {
                 id,
                 head_oid,
                 files,
-            } if id == self.id() && self.diff.as_ref().is_some_and(|d| d.head_oid == *head_oid) => {
+            } if id == self.id()
+                && self
+                    .diff
+                    .as_ref()
+                    .is_some_and(|d| d.diff.head_oid == *head_oid) =>
+            {
                 for (path, lines) in files {
                     self.set_colours(path, lines);
                 }
@@ -776,7 +743,7 @@ impl Component for DiffView {
             .file_at(self.top + 2 * self.page.get())
             .unwrap_or(first);
         let paths: Vec<String> = d
-            .files
+            .files()
             .get(first..=last)?
             .iter()
             .filter(|f| f.patch.is_some() && !self.asked.contains(&f.path))
@@ -798,26 +765,19 @@ impl Component for DiffView {
         frame.render_widget(self.header_line(ctx), head);
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
-        if self.diff.as_ref().is_some_and(|d| d.files.is_empty()) {
+        if self.diff.as_ref().is_some_and(|d| d.files().is_empty()) {
             frame.render_widget(Line::styled("   No changed files.", ctx.theme.dim), body);
         }
         // Line numbers as wide as the largest in the diff.
-        let num_w = self
-            .rows
-            .iter()
-            .filter_map(|r| match r {
-                Row::Line { old, new, .. } => old.max(new).map(|n| n.to_string().len()),
-                _ => None,
-            })
-            .max()
-            .unwrap_or(1);
+        let num_w = self.diff.as_ref().map_or(1, |d| d.number_width);
         let cols = usize::from(body.width);
         let lines: Vec<Line> = self
-            .rows
+            .rows()
             .iter()
+            .enumerate()
             .skip(self.top)
             .take(height)
-            .map(|r| self.row_line(r, ctx, num_w, cols))
+            .map(|(at, r)| self.row_line(at, r, ctx, num_w, cols))
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
         if let Some(p) = &self.picker {
@@ -829,7 +789,7 @@ impl Component for DiffView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ngt_core::diff::FileStatus;
+    use ngt_core::diff::{FileStatus, PrDiff};
     use ngt_proto::{Host, PrRef, PrState};
 
     fn pr() -> PrSummary {
@@ -871,10 +831,15 @@ mod tests {
         }
     }
 
+    /// The rows as core builds them off the UI loop.
+    fn rows(diff: PrDiff) -> Arc<DiffRows> {
+        Arc::new(DiffRows::new(diff))
+    }
+
     fn view() -> DiffView {
         let mut v = DiffView::new(pr(), &[]);
         v.set_diff(
-            PrDiff {
+            rows(PrDiff {
                 head_oid: "a".repeat(40),
                 base_oid: "b".repeat(40),
                 base_ref: None,
@@ -886,7 +851,7 @@ mod tests {
                 files_total: 3,
                 fetched_at_ms: 0,
                 blob_oids_known: true,
-            },
+            }),
             true,
         );
         v
@@ -899,7 +864,7 @@ mod tests {
     #[test]
     fn braces_jump_between_files() {
         let mut v = view();
-        assert_eq!(v.file_rows, [0, 5, 9]);
+        assert_eq!(v.file_rows(), [0, 5, 9]);
         press(&mut v, KeyCode::Char('}'));
         assert_eq!(v.top, 5);
         press(&mut v, KeyCode::Char('}'));
@@ -929,9 +894,9 @@ mod tests {
     fn a_new_diff_keeps_the_file_in_view() {
         let mut v = view();
         press(&mut v, KeyCode::Char('}'));
-        let mut next = v.diff.clone().unwrap();
+        let mut next = v.diff.as_ref().unwrap().diff.clone();
         next.files.insert(0, file("0.rs", "@@ -1 +1 @@\n-a\n+b"));
-        v.set_diff(next, true);
+        v.set_diff(rows(next), true);
         assert_eq!(
             v.file_at(v.top)
                 .map(|i| v.files()[i].path.clone())
@@ -958,10 +923,11 @@ mod tests {
             let mut v = DiffView::new(pr(), threads);
             v.set_diff(view().diff.unwrap(), true);
             let lines: Vec<(LineKind, bool)> = v
-                .rows
+                .rows()
                 .iter()
-                .filter_map(|r| match r {
-                    Row::Line { kind, thread, .. } => Some((*kind, *thread)),
+                .enumerate()
+                .filter_map(|(at, r)| match r {
+                    Row::Line(l) => Some((l.kind, v.threads.contains(&at))),
                     _ => None,
                 })
                 .take(3)
@@ -986,7 +952,7 @@ mod tests {
     fn changed_words_are_found_when_the_diff_arrives() {
         let mut v = DiffView::new(pr(), &[]);
         v.set_diff(
-            PrDiff {
+            rows(PrDiff {
                 head_oid: "a".repeat(40),
                 base_oid: "b".repeat(40),
                 base_ref: None,
@@ -994,15 +960,15 @@ mod tests {
                 files_total: 1,
                 fetched_at_ms: 0,
                 blob_oids_known: true,
-            },
+            }),
             true,
         );
         let changed: Vec<(LineKind, Vec<(usize, usize)>)> = v
-            .rows
+            .rows()
             .iter()
             .filter_map(|r| match r {
-                Row::Line { kind, changed, .. } => {
-                    Some((*kind, changed.iter().map(|r| (r.start, r.end)).collect()))
+                Row::Line(l) => {
+                    Some((l.kind, l.changed.iter().map(|r| (r.start, r.end)).collect()))
                 }
                 _ => None,
             })

@@ -23,6 +23,25 @@ pub fn clean_code(s: &str) -> String {
     clean(&s.replace('\t', "    "))
 }
 
+/// Code from a diff as a terminal shows it: `clean_code`, then
+/// `same_on_every_terminal`. The diff's rows are built with it off the UI
+/// loop (NEX-109), so the TUI shows exactly this text.
+pub fn shown_code(s: &str) -> String {
+    same_on_every_terminal(&clean_code(s))
+}
+
+/// Emoji sequences take one width on terminals that cluster graphemes and
+/// another on tmux, Terminal.app, Alacritty and xterm; ratatui assumes the
+/// first, so a row shifts on the rest (NEX-67). Skin-tone modifiers and
+/// emoji variation selectors go (👋🏽 → 👋, ❤️ → ❤); the zero-width joiner
+/// is a space already. Then each code point's width is the text's width
+/// everywhere.
+pub fn same_on_every_terminal(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '\u{1F3FB}'..='\u{1F3FF}' | '\u{FE0E}' | '\u{FE0F}'))
+        .collect()
+}
+
 /// Characters that carry text people cannot see but models read (NEX-77,
 /// ATR-2026-00258): Unicode Tags (U+E0000–E007F, once for language tags)
 /// and the Variation Selectors Supplement (U+E0100–E01EF). A subdivision

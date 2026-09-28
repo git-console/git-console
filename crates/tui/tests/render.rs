@@ -2553,7 +2553,7 @@ mod diff_view {
             .expect("d asks for the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: Box::new(sample()),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
             current: true,
         });
         h
@@ -2631,7 +2631,7 @@ mod diff_view {
             .expect("d asks for the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: Box::new(diff),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff)),
             current: true,
         });
         h
@@ -2826,7 +2826,7 @@ mod diff_view {
         d.files[0].patch = Some(format!("@@ -1,0 +1,1 @@\n{long}"));
         h.app.update(&Update::Diff {
             id: queue()[0].id.clone(),
-            diff: Box::new(d),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
             current: true,
         });
         let narrow = h.screen(80, 24);
@@ -2886,7 +2886,7 @@ mod diff_view {
         let id = queue()[0].id.clone();
         h.app.update(&Update::Diff {
             id: id.clone(),
-            diff: Box::new(sample()),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
             current: false,
         });
         assert!(h.screen(200, 50).contains("the PR has moved"));

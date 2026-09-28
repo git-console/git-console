@@ -61,6 +61,8 @@ impl FileStatus {
     }
 }
 
+pub mod rows;
+
 /// One file of a PR's diff.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDiff {

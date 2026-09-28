@@ -155,24 +155,26 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
         .collect();
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
     let id = queue::pr(0).id;
+    // Parsing and word-level changes run once, in the session's worker
+    // (NEX-109); the view only takes the rows in.
+    let rows = std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+        head_oid: "a".repeat(40),
+        base_oid: "b".repeat(40),
+        base_ref: None,
+        files,
+        files_total: 50,
+        fetched_at_ms: 0,
+        blob_oids_known: true,
+    }));
     let start = Instant::now();
     app.update(&ngt_core::session::Update::Diff {
         id,
-        diff: Box::new(PrDiff {
-            head_oid: "a".repeat(40),
-            base_oid: "b".repeat(40),
-            base_ref: None,
-            files,
-            files_total: 50,
-            fetched_at_ms: 0,
-            blob_oids_known: true,
-        }),
+        diff: rows,
         current: true,
     });
-    // Parsing and word-level changes run once, when the diff arrives.
     let built = start.elapsed();
-    eprintln!("diff rows built on arrival: {built:?}");
-    assert!(built < BUDGET, "building the rows took {built:?}");
+    eprintln!("diff taken in on arrival: {built:?}");
+    assert!(built < BUDGET, "taking the diff in took {built:?}");
     // Syntax colour for every line (NEX-72), as the session sends it:
     // taking it in fits the budget too. The worker's own time is not on
     // this thread.
@@ -221,6 +223,79 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     eprintln!("diff key to frame: median {median:?}, p99 {p99:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// NEX-109: a 20,000-line diff (100 files of 100 changed line pairs,
+/// about 640 KB, a size GitHub's `pulls/{n}/files` returns) arrives, then
+/// a key: both fit one frame. Building its rows takes longer than a frame,
+/// so the session's worker does it; the UI loop only swaps them in.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_big_diff_arrives_and_a_key_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::rows::DiffRows;
+    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    let lines: Vec<String> = (0..100)
+        .flat_map(|i| {
+            [
+                format!("-    let value_{i} = compute(input, {i}); // a line of ordinary width"),
+                format!(
+                    "+    let value_{i} = compute(input, {i} + 1); // a line of ordinary width"
+                ),
+            ]
+        })
+        .collect();
+    let patch = format!("@@ -1,100 +1,100 @@\n{}", lines.join("\n"));
+    let diff = |n: usize| PrDiff {
+        head_oid: format!("{n:040}"),
+        base_oid: "b".repeat(40),
+        base_ref: None,
+        files: (0..100)
+            .map(|i| FileDiff {
+                path: format!("src/module_{i}/file.rs"),
+                previous_path: None,
+                status: FileStatus::Modified,
+                additions: 100,
+                deletions: 100,
+                patch: Some(patch.clone()),
+                blob_oid: None,
+            })
+            .collect(),
+        files_total: 100,
+        fetched_at_ms: 0,
+        blob_oids_known: true,
+    };
+    let mut times = Vec::new();
+    for n in 0..20 {
+        let start = Instant::now();
+        let rows = std::sync::Arc::new(DiffRows::new(diff(n)));
+        let worker = start.elapsed();
+        if n == 0 {
+            let lines = rows.rows.len();
+            eprintln!("big diff: {lines} rows, built by the worker in {worker:?}");
+        }
+        let start = Instant::now();
+        app.update(&ngt_core::session::Update::Diff {
+            id: queue::pr(0).id,
+            diff: rows,
+            current: true,
+        });
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+        draw_synced(&mut term, |f| app.render(f)).unwrap();
+        times.push(start.elapsed());
+    }
+    // The diff is on screen, not "Loading".
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(screen.contains("100 files"), "{screen}");
+    times.sort();
+    let (median, max) = (times[times.len() / 2], times[times.len() - 1]);
+    eprintln!("big diff arrival, key and frame: median {median:?}, max {max:?}");
+    assert!(max < BUDGET, "max {max:?} ≥ {BUDGET:?}");
 }
 
 /// NEX-49: the feed at its limit (2,000 rows over 90 days): building the

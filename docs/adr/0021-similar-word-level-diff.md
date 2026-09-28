@@ -20,6 +20,11 @@ half the same, or a line over 400 characters, marks nothing. The TUI
 finds the changes once, when a diff arrives, and draws them in reverse
 video.
 
+Amended (NEX-109): core finds the changes, in `diff::rows::DiffRows`,
+which the session builds in a blocking worker when it reads the diff. A
+20,000-line diff took about 21 ms on the UI loop, more than a frame; the
+view now only swaps the rows in (microseconds).
+
 ## Why
 - Already in `Cargo.lock` (through insta): no new code to vet. Measured on
   this binary (release, stripped): +68 KB (9.00 → 9.06 MB); start time

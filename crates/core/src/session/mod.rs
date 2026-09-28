@@ -202,11 +202,12 @@ pub enum Update {
     /// New events, landed commits or runs arrived: an open activity or
     /// landed view may read again.
     EventsChanged,
-    /// A PR's diff (NEX-29). `current`: it is for the PR's head as last
-    /// fetched; otherwise a newer one is on its way.
+    /// A PR's diff (NEX-29) with its rows built (NEX-109): the view only
+    /// swaps them in. `current`: it is for the PR's head as last fetched;
+    /// otherwise a newer one is on its way.
     Diff {
         id: PrId,
-        diff: Box<crate::diff::PrDiff>,
+        diff: std::sync::Arc<crate::diff::rows::DiffRows>,
         current: bool,
     },
     /// Fetching a diff failed; a stored one, if any, stays on screen.
@@ -501,7 +502,7 @@ enum Done<P> {
     /// An event sync of my world, and the cache it wrote to.
     Events(PathBuf, Result<crate::events::WorldSync>),
     /// A diff fetch, and the cache of the account it wrote to.
-    Diffed(PrId, PathBuf, Result<(crate::diff::PrDiff, bool)>),
+    Diffed(PrId, PathBuf, Result<(crate::diff::rows::DiffRows, bool)>),
     /// Syntax colour, and the cache of the account it read.
     Coloured(PrId, PathBuf, Result<Coloured>),
     /// A prepare, and the cache of the account it read for.
@@ -599,6 +600,15 @@ async fn colour_files<P: Provider + Send + Sync>(
     .await
     .map_err(|e| Error::Internal(format!("the colour worker stopped: {e}")))?;
     Ok(Coloured { head_oid, files })
+}
+
+/// Lay a diff out as rows in a blocking worker (NEX-109): a big diff takes
+/// longer than a frame. The UI loop must not do it, and an async worker
+/// must not block on it.
+async fn rows_of(diff: crate::diff::PrDiff) -> Result<crate::diff::rows::DiffRows> {
+    tokio::task::spawn_blocking(move || crate::diff::rows::DiffRows::new(diff))
+        .await
+        .map_err(|e| Error::Internal(format!("the diff worker stopped: {e}")))
 }
 
 /// A PR detail older than this is fetched again when opened.
@@ -1404,9 +1414,13 @@ impl<P: Provider + Send + Sync> Session<P> {
                         .as_ref()
                         .is_none_or(|b| diff.base_ref.as_ref() == Some(b))
                     && diff.blob_oids_known;
+                let rows = match rows_of(diff).await {
+                    Ok(rows) => rows,
+                    Err(e) => return (self.send(failed(e.to_string())).await, None),
+                };
                 let u = Update::Diff {
                     id: id.clone(),
-                    diff: Box::new(diff),
+                    diff: std::sync::Arc::new(rows),
                     current,
                 };
                 if !self.send(u).await {
@@ -1439,7 +1453,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 // Current only if the cache kept what was just fetched
                 // (NEX-107): a write it refused leaves an older diff.
                 let current = (&stored.head_oid, &stored.base_oid) == (&fetched.0, &fetched.1);
-                Ok((stored, current))
+                Ok((rows_of(stored).await?, current))
             }
             .await;
             Done::Diffed(id, cache.path().to_owned(), result)
@@ -1451,15 +1465,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         &self,
         id: PrId,
         cache: PathBuf,
-        result: Result<(crate::diff::PrDiff, bool)>,
+        result: Result<(crate::diff::rows::DiffRows, bool)>,
     ) -> bool {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true;
         }
         let u = match result {
-            Ok((diff, current)) => Update::Diff {
+            Ok((rows, current)) => Update::Diff {
                 id,
-                diff: Box::new(diff),
+                diff: std::sync::Arc::new(rows),
                 current,
             },
             Err(e) => {

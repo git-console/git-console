@@ -449,6 +449,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `wal_checkpoint(TRUNCATE)` after the prune (NEX-83). Prove it by
   searching the file bytes. A checkpoint shrinks the WAL only at its next
   reset; `journal_size_limit` alone leaves a big write's WAL in place.
+- A view's `update` runs on the UI loop. Work that grows with host data
+  (parse, clean, word changes) belongs in the session's blocking worker;
+  send the result in an `Arc`, so the view swaps it in without a clone
+  (`diff::rows::DiffRows`, NEX-109). The frame-budget tests time the
+  arrival too, not only keys on a ready view.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.
@@ -509,6 +514,12 @@ refactor, test, perf, build, ci, chore. Reference the Linear issue.
 9. **After merge.** A short Linear comment: what changed, how it was proved,
    what was split out. File follow-ups as new issues; never leave them only
    in a PR body.
+- To squash a branch into one commit, reset onto the main you merged
+  (`git reset --soft $(git merge-base HEAD origin/main)`), never onto
+  `origin/main` after a new fetch: that commit then reverts everything
+  merged since, and it passes review unless you look (NEX-109). Before
+  each commit, check that `git diff --stat origin/main` lists only your
+  files.
 - CI builds with `--locked`. Update `Cargo.lock` in the same PR as a
   dependency change.
 - The toolchain is pinned in `rust-toolchain.toml`. Keep `rust-version` in

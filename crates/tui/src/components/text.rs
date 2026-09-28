@@ -1,5 +1,6 @@
 //! Fitting untrusted host text into cells.
 
+use ngt_core::text::same_on_every_terminal;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -14,9 +15,9 @@ pub fn clean(s: &str) -> String {
     same_on_every_terminal(&ngt_core::text::clean(s))
 }
 
-/// Code from a diff, the same way.
+/// Code from a diff, the same way (`ngt_core::text::shown_code`).
 pub fn clean_code(s: &str) -> String {
-    same_on_every_terminal(&ngt_core::text::clean_code(s))
+    ngt_core::text::shown_code(s)
 }
 
 /// `clean_code`, and for each shown char the index of the raw char it
@@ -33,18 +34,6 @@ pub fn clean_code_from(s: &str) -> (String, Vec<usize>) {
         }
     }
     (shown, from)
-}
-
-/// Emoji sequences take one width on terminals that cluster graphemes and
-/// another on tmux, Terminal.app, Alacritty and xterm; ratatui assumes the
-/// first, so a row shifts on the rest (NEX-67). Skin-tone modifiers and
-/// emoji variation selectors go (👋🏽 → 👋, ❤️ → ❤); the zero-width joiner
-/// is a space already. Then each code point's width is the text's width
-/// everywhere.
-fn same_on_every_terminal(s: &str) -> String {
-    s.chars()
-        .filter(|c| !matches!(c, '\u{1F3FB}'..='\u{1F3FF}' | '\u{FE0E}' | '\u{FE0F}'))
-        .collect()
 }
 
 /// `s` cut to at most `max` cells, ending in `ellipsis` when cut, padded with

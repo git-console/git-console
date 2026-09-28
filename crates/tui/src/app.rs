@@ -1441,7 +1441,7 @@ mod tests {
         if loaded {
             view.update(&Update::Diff {
                 id: pr.id,
-                diff: Box::new(PrDiff {
+                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
                     head_oid: "a".repeat(40),
                     base_oid: "b".repeat(40),
                     base_ref: None,
@@ -1460,7 +1460,7 @@ mod tests {
                     files_total: 2,
                     fetched_at_ms: 0,
                     blob_oids_known: true,
-                }),
+                })),
                 current: true,
             });
         }

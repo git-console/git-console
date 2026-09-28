@@ -2376,7 +2376,7 @@ mod diffs {
 
     fn got(u: &Update) -> Option<(String, bool)> {
         match u {
-            Update::Diff { diff, current, .. } => Some((diff.head_oid.clone(), *current)),
+            Update::Diff { diff, current, .. } => Some((diff.diff.head_oid.clone(), *current)),
             _ => None,
         }
     }

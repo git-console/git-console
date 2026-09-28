@@ -218,6 +218,9 @@ tool copies the matching section into the GitHub release notes.
     still read "passing" with no word why. The section's status line
     now says "waiting workflows not read: <reason>" until a read works,
     and a rate limit there holds the next sync.
+- A very large diff (20,000 lines) no longer delays the next key when it
+  arrives: its rows are built in the background, not on the screen's
+  loop (about 25 ms before, under 2 ms now).
 - A failed command no longer writes GitHub's error message to the log
   file; the log gets the HTTP status only. The message can name private
   repos, and logs are shared in bug reports. The terminal still shows it.
