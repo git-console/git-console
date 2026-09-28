@@ -184,6 +184,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Cache rules that some paths skipped (NEX-107):
+  - The PR list could show one sync's status with another sync's rows
+    while a second ngt process synced. A section is now read as one
+    snapshot.
+  - After the system clock stepped back, a new diff was dropped, and the
+    old one was shown as current. A diff is now current only when the
+    cache kept it.
+  - Pruned PRs left their files' text (used for syntax colour) in the
+    cache until another diff was stored. Pruning now removes it.
 - After a write (approve, resolve, draft, …) ngt said "the PR below is
   fresh" also when fetching the PR again had failed; the PR shown was
   from before the write. It now says that the fetch failed, and why

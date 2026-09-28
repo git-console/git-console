@@ -90,6 +90,36 @@ fn fetch(key: &str, started: i64, complete: bool, prs: Vec<PrRecord>) -> Section
     }
 }
 
+/// NEX-107: a section read is one snapshot, even while another process
+/// writes: the status and every row come from the same sync. Two handles
+/// are two connections, as two processes are.
+#[tokio::test]
+async fn a_section_read_is_one_snapshot_while_another_process_writes() {
+    let dir = Dir::new("section-snapshot");
+    let writer = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let reader = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let snapshot = |t: i64| fetch("s", t, true, (1..=20).map(|n| pr(1, n, "a", t)).collect());
+    writer.record_section_fetch(snapshot(1_000)).await.unwrap();
+    let writes = async {
+        for t in 1_001..1_400 {
+            writer.record_section_fetch(snapshot(t)).await.unwrap();
+        }
+    };
+    let reads = async {
+        let mut mixed = 0;
+        for _ in 0..400 {
+            let v = reader.section("s".into(), 50).await.unwrap();
+            let synced = v.sync.unwrap().last_synced_at_ms;
+            if v.prs.iter().any(|p| Some(p.fetched_at_ms) != synced) {
+                mixed += 1;
+            }
+        }
+        mixed
+    };
+    let ((), mixed) = tokio::join!(writes, reads);
+    assert_eq!(mixed, 0, "reads that mixed two syncs");
+}
+
 /// NEX-63: PRs an organization kept from the token are stored with the
 /// fetch that missed them: kept, and kept from pruning; a failure leaves
 /// the last good fetch's note; the next good fetch replaces it.
@@ -1654,6 +1684,78 @@ mod diffs {
                 .await
                 .is_err(),
             "a diff for a PR the cache does not hold"
+        );
+    }
+
+    /// NEX-107: after the clock stepped back, a new diff replaces the one
+    /// stored "in the future"; an out-of-order reply is still refused
+    /// (above).
+    #[tokio::test]
+    async fn a_diff_after_a_clock_step_back_is_stored() {
+        let dir = Dir::new("diff-clock-step");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let day = 86_400_000;
+        cache
+            .record_pr_diff(id(1, 1), 10 * day, diff("a", 10 * day, &["x.rs"]))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(id(1, 1), 9 * day, diff("c", 9 * day, &["y.rs"]))
+            .await
+            .unwrap();
+        let stored = cache.get_pr_diff(id(1, 1)).await.unwrap().unwrap();
+        assert_eq!(stored, diff("c", 9 * day, &["y.rs"]));
+    }
+
+    /// NEX-107: pruning a PR removes the text of its diff's blobs too;
+    /// retention means the text is gone.
+    #[tokio::test]
+    async fn a_pruned_pr_takes_its_blobs() {
+        use crate::diff::Blob;
+        let dir = Dir::new("prune-blobs");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch(
+                "s",
+                0,
+                true,
+                vec![pr(1, 1, "a", 1), pr(1, 2, "b", 1)],
+            ))
+            .await
+            .unwrap();
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        for (n, oid) in [(1, &a), (2, &b)] {
+            let mut d = diff("1", 0, &["x.rs"]);
+            d.files[0].blob_oid = Some(oid.clone());
+            cache.record_pr_diff(id(1, n), 0, d).await.unwrap();
+        }
+        let text = |t: &str| Blob::Text(t.into());
+        cache
+            .record_blobs(
+                0,
+                vec![
+                    (a.clone(), text("fn a() {}\n")),
+                    (b.clone(), text("fn b() {}\n")),
+                ],
+            )
+            .await
+            .unwrap();
+        // PR 2 leaves the section; a month later it is pruned.
+        cache
+            .record_section_fetch(fetch("s", 1, true, vec![pr(1, 1, "a", 1)]))
+            .await
+            .unwrap();
+        let day = 86_400_000;
+        assert_eq!(cache.prune(31 * day).await.unwrap(), 1);
+        let kept = cache.get_blobs(vec![a.clone(), b.clone()]).await.unwrap();
+        assert_eq!(
+            kept.iter().map(|(o, _)| o.clone()).collect::<Vec<_>>(),
+            [a],
+            "only the blob a stored diff names stays"
         );
     }
 

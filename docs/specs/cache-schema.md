@@ -207,8 +207,9 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
 7. Retention, once a day across processes (`meta.last_prune_ms`), after a
    successful section sync (NEX-53): delete PRs that are in no section and
    were neither fetched nor opened in the last 30 days, and `world` rows
-   older than 14 days. Then delete repos that no PR, event or `world` row
-   references. A failed prune keeps every row and does not fail the sync.
+   older than 14 days. Then delete blobs no stored diff names (NEX-107),
+   and repos that no PR, event or `world` row references. A failed prune
+   keeps every row and does not fail the sync.
 8. A PR shown outside any section shows its fetch age and refreshes on open.
 9. The stable ID `pr:gh:<repo_db_id>:<number>` and the `ref` are built in `proto`
    from these columns. `pk` never leaves the database.
@@ -217,7 +218,8 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     the last attempt and of the last success, completeness, the host's total,
     and the last error. A failure keeps the last good data and its time; a
     failure older than the last success is ignored. Reads return a section's
-    PRs together with this status (`Cache::section`).
+    PRs together with this status (`Cache::section`), in one read
+    transaction: another process's sync never shows half (NEX-107).
     `last_synced_end_ms` (schema step 21, NEX-103) is when the last
     success ended, by the session's clock. The list is STALE when two
     polls were missed since then, or the last attempt failed. It counts
@@ -230,7 +232,9 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     `next_allowed_at_ms`: no try before then (backoff or the host's rate
     limit); set with a failure, cleared by the next success. A rate limit
     on any fetch holds every section (`hold_sections`, NEX-52). A row holding
-    only a claim reads as "never attempted". `lease_owner` and
+    only a claim reads as "never attempted". A schedule that cannot be
+    read is not taken as "no claim, no wait": the session logs it and
+    tries again after a pause (NEX-107). `lease_owner` and
     `lease_until_ms` are unused.
 
 13. A PR's detail (ADR 0017, schema step 3) is a snapshot: `pr_detail_state`
@@ -273,7 +277,9 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
 16. A PR's diff (schema step 5, NEX-29) is `pr_diffs` (head and base
     commits, the host's file count, fetch start) and `pr_diff_files` (in
     GitHub's order; `patch` NULL when GitHub sent none). One fetch replaces
-    the set in one transaction; an older fetch changes nothing. It is
+    the set in one transaction; an older fetch changes nothing, unless the
+    clock stepped back (`time::CLOCK_STEP_MS`, as for PRs, NEX-107). A
+    fetched diff is sent as current only if the cache kept it. It is
     fetched again when the PR's head or base branch differs from the
     stored one (`base_ref`, schema step 7: a retargeted PR has a new diff
     on the same head). Each file keeps its blob at the head (`blob_oid`,

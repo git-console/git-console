@@ -501,7 +501,7 @@ enum Done<P> {
     /// An event sync of my world, and the cache it wrote to.
     Events(PathBuf, Result<crate::events::WorldSync>),
     /// A diff fetch, and the cache of the account it wrote to.
-    Diffed(PrId, PathBuf, Result<crate::diff::PrDiff>),
+    Diffed(PrId, PathBuf, Result<(crate::diff::PrDiff, bool)>),
     /// Syntax colour, and the cache of the account it read.
     Coloured(PrId, PathBuf, Result<Coloured>),
     /// A prepare, and the cache of the account it read for.
@@ -687,15 +687,21 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
-    async fn shared(&self) -> ScheduleState {
+    /// The schedule other processes share. `None` when the cache cannot
+    /// be read (NEX-107): "no claim, no wait" would be a guess that could
+    /// sync over another process's claim or a rate-limit wait.
+    async fn shared(&self) -> Option<ScheduleState> {
         let state = match &self.shown {
-            Some((cache, _)) => cache
-                .schedule_state(self.section().key.clone())
-                .await
-                .unwrap_or_default(),
+            Some((cache, _)) => match cache.schedule_state(self.section().key.clone()).await {
+                Ok(state) => state,
+                Err(e) => {
+                    tracing::warn!("cannot read the sync schedule: {}", e.log_text());
+                    return None;
+                }
+            },
             None => ScheduleState::default(),
         };
-        sane(state, (self.clock)())
+        Some(sane(state, (self.clock)()))
     }
 
     fn presence(&self) -> Presence {
@@ -723,7 +729,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             return Some(now.max(self.backoff_until_ms.unwrap_or(now)));
         }
         let interval = schedule::interval(self.presence())?;
-        let shared = self.shared().await;
+        let Some(shared) = self.shared().await else {
+            // Try again after a pause; never spin on a broken cache.
+            return Some((self.clock)() + ms(schedule::MANUAL_GAP));
+        };
         let ours = self.last_attempt_ms.get(&self.section().key).copied();
         let last = match (shared.last_attempt_at_ms, ours) {
             (Some(a), Some(b)) => Some(a.max(b)),
@@ -746,8 +755,11 @@ impl<P: Provider + Send + Sync> Session<P> {
     {
         let provider = self.provider.clone()?;
         let (cache, _) = self.shown.clone()?;
-        let shared = self.shared().await;
         let now = (self.clock)();
+        let Some(shared) = self.shared().await else {
+            self.backoff_until_ms = Some(now + ms(schedule::MANUAL_GAP));
+            return None;
+        };
         if self.allowed_ms(&shared).is_some_and(|at| at > now) {
             return None;
         }
@@ -1418,11 +1430,16 @@ impl<P: Provider + Send + Sync> Session<P> {
             let result = async {
                 let started = clock();
                 let diff = provider.pr_diff(&full_name, number, started).await?;
+                let fetched = (diff.head_oid.clone(), diff.base_oid.clone());
                 cache.record_pr_diff(id.clone(), started, diff).await?;
-                cache
+                let stored = cache
                     .get_pr_diff(id.clone())
                     .await?
-                    .ok_or_else(|| Error::Internal("the stored diff is gone".into()))
+                    .ok_or_else(|| Error::Internal("the stored diff is gone".into()))?;
+                // Current only if the cache kept what was just fetched
+                // (NEX-107): a write it refused leaves an older diff.
+                let current = (&stored.head_oid, &stored.base_oid) == (&fetched.0, &fetched.1);
+                Ok((stored, current))
             }
             .await;
             Done::Diffed(id, cache.path().to_owned(), result)
@@ -1430,15 +1447,20 @@ impl<P: Provider + Send + Sync> Session<P> {
         (true, Some(fetch))
     }
 
-    async fn diffed(&self, id: PrId, cache: PathBuf, result: Result<crate::diff::PrDiff>) -> bool {
+    async fn diffed(
+        &self,
+        id: PrId,
+        cache: PathBuf,
+        result: Result<(crate::diff::PrDiff, bool)>,
+    ) -> bool {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true;
         }
         let u = match result {
-            Ok(diff) => Update::Diff {
+            Ok((diff, current)) => Update::Diff {
                 id,
                 diff: Box::new(diff),
-                current: true,
+                current,
             },
             Err(e) => {
                 tracing::warn!(

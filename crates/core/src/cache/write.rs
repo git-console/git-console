@@ -1012,7 +1012,8 @@ pub(super) fn record_pr_diff(
                base_ref = excluded.base_ref,
                files_total = excluded.files_total, fetched_at_ms = excluded.fetched_at_ms,
                blob_oids_known = excluded.blob_oids_known
-             WHERE excluded.fetched_at_ms >= pr_diffs.fetched_at_ms",
+             WHERE excluded.fetched_at_ms >= pr_diffs.fetched_at_ms
+                OR pr_diffs.fetched_at_ms > excluded.fetched_at_ms + ?8",
             params![
                 pk,
                 d.head_oid,
@@ -1020,7 +1021,8 @@ pub(super) fn record_pr_diff(
                 to_i64(d.files_total, "file count")?,
                 started_ms,
                 d.base_ref,
-                d.blob_oids_known
+                d.blob_oids_known,
+                CLOCK_STEP_MS
             ],
         )
         .map_err(|e| Error::cache("store diff", e))?;
@@ -1383,6 +1385,14 @@ fn prune_in(tx: &rusqlite::Transaction<'_>, now_ms: i64) -> Result<usize> {
             [cutoff],
         )
         .map_err(|e| Error::cache("prune pull requests", e))?;
+    // The files of their diffs went with them; their text goes too
+    // (NEX-107): blobs live only while a stored diff names them.
+    tx.execute(
+        "DELETE FROM blobs WHERE oid NOT IN
+           (SELECT blob_oid FROM pr_diff_files WHERE blob_oid IS NOT NULL)",
+        [],
+    )
+    .map_err(|e| Error::cache("prune blobs", e))?;
     tx.execute(
         "DELETE FROM repos WHERE repo_db_id NOT IN (SELECT repo_db_id FROM pull_requests)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM events)

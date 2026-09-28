@@ -2601,6 +2601,37 @@ mod diffs {
         assert_eq!((now.files, now.blob_oids_known), (named_diff().files, true));
     }
 
+    /// NEX-107: a fetched diff the cache refused (it holds a newer one) is
+    /// not sent as current: the view shows what the cache kept, marked old.
+    #[tokio::test(start_paused = true)]
+    async fn a_diff_the_cache_refused_is_not_current() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("diff-refused").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        // Stored by another process whose fetch started a minute later.
+        let other = "3".repeat(40);
+        let mut newer = diff(&other);
+        newer.fetched_at_ms = clock() + 60_000;
+        cache
+            .record_pr_diff(pr_id(1), clock() + 60_000, newer)
+            .await
+            .unwrap();
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let first = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&first), Some((other.clone(), false)));
+        let second = run.until(|u| got(u).is_some()).await;
+        assert_eq!(
+            got(&second),
+            Some((other, false)),
+            "the cache kept the newer one"
+        );
+    }
+
     /// NEX-70: a page whose parts fail their checks is never opened; the
     /// session says so. (A good page would start a real browser here; its
     /// URL and command are tested in `web`.)

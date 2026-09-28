@@ -215,11 +215,18 @@ pub(super) fn section(
     section_key: &str,
     limit: usize,
 ) -> Result<SectionView> {
-    Ok(SectionView {
+    // One read transaction: the status and the rows are one sync's, even
+    // while another process writes (NEX-107).
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let view = SectionView {
         key: section_key.to_owned(),
-        sync: sync_status(conn, section_key)?,
-        prs: list_section(conn, host, section_key, limit)?,
-    })
+        sync: sync_status(&tx, section_key)?,
+        prs: list_section(&tx, host, section_key, limit)?,
+    };
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(view)
 }
 
 /// What the sync schedule needs from `sync_state`, shared by processes.
