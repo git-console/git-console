@@ -49,6 +49,9 @@ pub struct UiConfig {
     /// Use the kitty keyboard protocol where the terminal speaks it. Unset:
     /// yes, except in VS Code's terminal on WSL (see `kitty_keyboard`).
     pub kitty_keyboard: Option<bool>,
+    /// Ask the terminal for the mouse wheel, so it scrolls inside tmux
+    /// with `mouse on`. Unset: yes (NEX-97).
+    pub mouse: Option<bool>,
 }
 
 /// Whether the TUI may use the kitty keyboard protocol (NEX-78). The

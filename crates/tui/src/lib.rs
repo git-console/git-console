@@ -57,7 +57,8 @@ const SESSION_EXIT: std::time::Duration = std::time::Duration::from_millis(500);
 ///
 /// `sections` must be the list the session got, in the same order;
 /// `aliases` are the config's command-bar aliases. `kitty_keyboard`: ngt
-/// may use the kitty keyboard protocol if the terminal speaks it. `start`
+/// may use the kitty keyboard protocol if the terminal speaks it. `mouse`:
+/// ngt asks for the mouse wheel (NEX-97). `start`
 /// starts the session worker: it gets the sender for updates to the UI and
 /// the receiver for commands from it, and returns the worker's task, which
 /// quitting waits for.
@@ -65,6 +66,7 @@ pub async fn run(
     icons: IconSet,
     color: bool,
     kitty_keyboard: bool,
+    mouse: bool,
     sections: Vec<ngt_core::session::Section>,
     aliases: std::collections::BTreeMap<String, String>,
     start: impl FnOnce(mpsc::Sender<AppEvent>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()>,
@@ -85,7 +87,11 @@ pub async fn run(
     .unwrap_or(jiff::tz::TimeZone::UTC);
     app.set_time_zone(tz);
     let session = start(updates_tx, commands_rx);
-    let mut tui = terminal::init(false).map_err(|e| Error::io("cannot set up the terminal", e))?;
+    // On Windows crossterm reads input through the console API, not as
+    // escape codes; the mouse needs a console mode there. Not checked.
+    let mouse = mouse && !cfg!(windows);
+    let mut tui =
+        terminal::init(false, mouse).map_err(|e| Error::io("cannot set up the terminal", e))?;
     // The answer is read on a worker while the first frame draws (NEX-78).
     let probe = if kitty_keyboard && !cfg!(windows) {
         terminal::send_probe(&mut tui).map_err(|e| Error::io("cannot set up the terminal", e))?;
@@ -98,7 +104,7 @@ pub async fn run(
     };
     // The loop owns the app and with it the commands' sender: when it
     // returns, the session sees the channel close and ends.
-    let result = main_loop(&mut tui, app, updates_rx, probe).await;
+    let result = main_loop(&mut tui, app, updates_rx, probe, mouse).await;
     terminal::restore_if_active();
     terminal::release(tui);
     // The shell is back; let the session give back its sync claims.
@@ -113,6 +119,7 @@ async fn main_loop(
     mut app: App,
     updates: mpsc::Receiver<AppEvent>,
     mut probe: Option<tokio::task::JoinHandle<bool>>,
+    mouse: bool,
 ) -> io::Result<Exit> {
     // While the probe reads the terminal, nothing else may: keys are read
     // from when it ends.
@@ -143,12 +150,12 @@ async fn main_loop(
                 app.set_now(ngt_core::time::now_ms());
                 app.handle_key(key);
                 if let Some(initial) = app.take_edit() {
-                    let text = edit(tui, &mut events, initial, kitty).await?;
+                    let text = edit(tui, &mut events, initial, kitty, mouse).await?;
                     app.edited(text);
                 }
                 if app.take_suspend() {
                     // A fresh terminal repaints every cell after `fg`.
-                    terminal::suspend(tui, kitty)?;
+                    terminal::suspend(tui, kitty, mouse)?;
                 }
                 events.request_frame();
             }
@@ -161,7 +168,7 @@ async fn main_loop(
                 app.update(&ev);
                 // A prepared write that needs a text opens the editor.
                 if let Some(initial) = app.take_edit() {
-                    let text = edit(tui, &mut events, initial, kitty).await?;
+                    let text = edit(tui, &mut events, initial, kitty, mouse).await?;
                     app.edited(text);
                 }
                 events.request_frame();
@@ -188,6 +195,7 @@ async fn edit(
     events: &mut Events<EventStream>,
     initial: String,
     kitty: bool,
+    mouse: bool,
 ) -> io::Result<std::result::Result<String, String>> {
     let command = match ngt_core::review::editor_command(|k| std::env::var(k).ok()) {
         Ok(c) => c,
@@ -199,7 +207,7 @@ async fn edit(
         .await
         .unwrap_or_else(|e| Err(format!("the editor stopped: {e}")));
     events.discard_interrupt();
-    *tui = terminal::init(kitty)?;
+    *tui = terminal::init(kitty, mouse)?;
     // Some terminals keep the old screen: clear it, so the first frame
     // (drawn on a fresh buffer) repaints every cell. No cursor query.
     ratatui::backend::Backend::clear(tui.backend_mut())?;

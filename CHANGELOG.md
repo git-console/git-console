@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The mouse wheel scrolls inside tmux with `mouse on`, the default from
+  tmux 3.8. ngt asks the terminal for mouse buttons and the wheel (no
+  motion); the wheel moves as the up and down keys do, and clicks do
+  nothing. To select text, hold Shift (Option in iTerm2).
+  `[ui] mouse = false` leaves the mouse to the terminal.
 - `ngt pr status <PR> [--sync] [--json|--ndjson]` says why a PR waits,
   for agents and scripts: a `pr_status` record with the verdict (ready,
   blocked, in the merge queue, unknown), the blockers as fixed codes in

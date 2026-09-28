@@ -5,7 +5,7 @@
 //! - Smoke: the list draws, every frame is inside synchronized output
 //!   markers, `q` quits with status 0 and restores the terminal.
 //! - The same smoke run inside tmux (`NGT_REQUIRE_TMUX=1` makes a missing
-//!   tmux an error; CI sets it).
+//!   tmux an error; CI sets it); tmux sees that ngt wants the wheel.
 //!
 //! The debug binary is measured. It is within about 25 % of release on this
 //! path (SQLite is always optimized), so passing here means release passes.
@@ -216,6 +216,9 @@ const KITTY: &[u8] = b"\x1b[?0u\x1b[?62;22c";
 /// The flags ngt pushes: disambiguate (1) and alternate keys (4).
 const PUSH: &[u8] = b"\x1b[>5u";
 const POP: &[u8] = b"\x1b[<1u";
+/// Mouse buttons and the wheel in SGR form, and back off (NEX-97).
+const MOUSE_START: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+const MOUSE_STOP: &[u8] = b"\x1b[?1006l\x1b[?1000l";
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
@@ -223,6 +226,14 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn row(screen: &vt100::Screen, n: u16) -> String {
     screen.rows(0, COLS).nth(usize::from(n)).unwrap_or_default()
+}
+
+/// The screen row of the first PR in the list.
+const FIRST_ROW: u16 = 3;
+
+/// The list row drawn in reverse video: the selection.
+fn selected(screen: &vt100::Screen) -> Option<u16> {
+    (FIRST_ROW..ROWS).find(|&r| screen.cell(r, 1).is_some_and(|c| c.inverse()))
 }
 
 fn shows_the_list(screen: &vt100::Screen) -> bool {
@@ -307,6 +318,8 @@ fn ctrl_z_suspends_and_resumes() {
     }
     let left = find(&pty.bytes, b"\x1b[?1049l").expect("the screen was not given back");
     assert!(left > find(&pty.bytes, b"\x1b[?1049h").unwrap());
+    let stopped = find(&pty.bytes, MOUSE_STOP).expect("the mouse was not given back");
+    assert!(find(&pty.bytes, MOUSE_START).unwrap() < stopped && stopped < left);
 
     kill_process(pid, Signal::CONT).unwrap();
     let resumed_from = pty.bytes.len();
@@ -318,6 +331,10 @@ fn ctrl_z_suspends_and_resumes() {
     assert!(
         find(&pty.bytes[resumed_from..], b"\x1b[?1049h").is_some(),
         "alternate screen not re-entered"
+    );
+    assert!(
+        find(&pty.bytes[resumed_from..], MOUSE_START).is_some(),
+        "the mouse not asked for again"
     );
     let (status, _) = pty.quit();
     assert_eq!(status, Some(0));
@@ -430,6 +447,67 @@ fn the_kitty_protocol_follows_the_answer_and_the_switch() {
     }
 }
 
+/// NEX-97: ngt asks for mouse buttons and the wheel, never motion. The
+/// wheel moves the selection as the arrow keys do; a click does nothing.
+/// Quitting turns the mouse off before it leaves the alternate screen, and
+/// `[ui] mouse = false` never turns it on.
+#[test]
+fn the_wheel_moves_the_list_and_the_switch_turns_it_off() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("mouse");
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    // Let the start settle: the session's first updates, the probe.
+    pty.until(Duration::from_millis(500), |_| false);
+    assert_eq!(selected(pty.screen.screen()), Some(FIRST_ROW));
+    // SGR wheel down (65) and up (64) at column 10, row 5.
+    let wheel = |pty: &mut Pty, bytes: &[u8], want: u16| {
+        pty.master.write_all(bytes).unwrap();
+        let moved = pty.until(Duration::from_secs(2), |s| selected(s) == Some(want));
+        assert!(
+            moved,
+            "{:?}: the selection is on {:?}",
+            String::from_utf8_lossy(bytes),
+            selected(pty.screen.screen())
+        );
+    };
+    wheel(&mut pty, b"\x1b[<65;10;5M", FIRST_ROW + 1);
+    wheel(&mut pty, b"\x1b[<64;10;5M", FIRST_ROW);
+    // A left click (press and release) on another row, then the wheel: the
+    // selection moves one row from the top, not from the click.
+    wheel(
+        &mut pty,
+        b"\x1b[<0;10;9M\x1b[<0;10;9m\x1b[<65;10;5M",
+        FIRST_ROW + 1,
+    );
+    let (status, bytes) = pty.quit();
+    assert_eq!(status, Some(0));
+    let started = find(&bytes, MOUSE_START).expect("the mouse not asked for");
+    let stopped = find(&bytes, MOUSE_STOP).expect("the mouse not turned off");
+    assert!(find(&bytes, b"\x1b[?1049h").unwrap() < started);
+    assert!(started < stopped && stopped < find(&bytes, b"\x1b[?1049l").unwrap());
+    // Motion (1002, 1003) floods the app; the urxvt form (1015) is not
+    // needed with SGR.
+    for mode in [&b"\x1b[?1002h"[..], b"\x1b[?1003h", b"\x1b[?1015h"] {
+        assert!(
+            find(&bytes, mode).is_none(),
+            "{:?}",
+            String::from_utf8_lossy(mode)
+        );
+    }
+
+    std::fs::write(sb.root.join("config/config.toml"), "[ui]\nmouse = false\n").unwrap();
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    let (status, bytes) = pty.quit();
+    assert_eq!(status, Some(0));
+    assert!(
+        find(&bytes, b"\x1b[?1000h").is_none(),
+        "the mouse asked for"
+    );
+    assert!(find(&bytes, MOUSE_STOP).is_none());
+}
+
 /// NEX-78: `TERM=dumb` or no `TERM` cannot draw the TUI: exit 2 with a
 /// clear message, before touching the terminal.
 #[test]
@@ -518,6 +596,18 @@ fn runs_inside_tmux() {
             panic!("no list inside tmux within 10 s:\n{screen}");
         }
         std::thread::sleep(Duration::from_millis(20));
+    }
+    // tmux passes the wheel only to a pane that asked for mouse events,
+    // even with `mouse on` (NEX-97).
+    let flags = tmux_cmd(&[
+        "display-message",
+        "-p",
+        "#{mouse_standard_flag}#{mouse_sgr_flag}#{mouse_all_flag}",
+    ]);
+    let flags = String::from_utf8_lossy(&flags.stdout).trim().to_owned();
+    if flags != "110" {
+        tmux_cmd(&["kill-server"]);
+        panic!("tmux mouse flags (standard, sgr, all): {flags}");
     }
     tmux_cmd(&["send-keys", "q"]);
     let end = Instant::now() + Duration::from_secs(5);

@@ -6,7 +6,9 @@
 use std::io;
 use std::time::Duration;
 
-use crossterm::event::{Event as TermEvent, KeyEvent, KeyEventKind};
+use crossterm::event::{
+    Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+};
 use futures_core::Stream;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -20,7 +22,8 @@ pub const AGE_REFRESH: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 pub enum Event {
-    /// A key press or repeat. Key releases are dropped.
+    /// A key press or repeat. Key releases are dropped. The mouse wheel
+    /// arrives as the up and down keys.
     Key(KeyEvent),
     Resize,
     /// Bracketed paste: the pasted text in one piece.
@@ -176,10 +179,22 @@ async fn sleep_until(due: Option<Instant>) {
 
 /// Keep the terminal events the app uses. Windows and the kitty protocol
 /// also send key releases; those are dropped.
+///
+/// The wheel becomes the up and down keys: most terminals send those for
+/// the wheel when the app asks for no mouse events, so the wheel does the
+/// same with and without mouse reporting. Clicks are dropped (NEX-97).
 fn from_terminal(ev: TermEvent) -> Option<Event> {
     match ev {
         TermEvent::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
             Some(Event::Key(key))
+        }
+        TermEvent::Mouse(m) => {
+            let code = match m.kind {
+                MouseEventKind::ScrollUp => KeyCode::Up,
+                MouseEventKind::ScrollDown => KeyCode::Down,
+                _ => return None,
+            };
+            Some(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
         }
         TermEvent::Resize(..) => Some(Event::Resize),
         TermEvent::Paste(text) => Some(Event::Paste(text)),
@@ -249,7 +264,7 @@ mod tests {
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
-    use crossterm::event::{KeyCode, KeyEventState, KeyModifiers};
+    use crossterm::event::{KeyEventState, MouseButton, MouseEvent};
 
     use super::*;
 
@@ -326,6 +341,39 @@ mod tests {
             match ev.next().await.unwrap() {
                 Event::Key(k) => assert_eq!(k.code, KeyCode::Char(want)),
                 other => panic!("expected key {want}, got {other:?}"),
+            }
+        }
+    }
+
+    fn mouse(kind: MouseEventKind) -> TermEvent {
+        TermEvent::Mouse(MouseEvent {
+            kind,
+            column: 10,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    #[tokio::test]
+    async fn the_wheel_moves_as_the_arrow_keys_and_clicks_are_dropped() {
+        let mut ev = events(vec![
+            mouse(MouseEventKind::Down(MouseButton::Left)),
+            mouse(MouseEventKind::Up(MouseButton::Left)),
+            mouse(MouseEventKind::Moved),
+            mouse(MouseEventKind::ScrollLeft),
+            mouse(MouseEventKind::ScrollDown),
+            mouse(MouseEventKind::Drag(MouseButton::Left)),
+            mouse(MouseEventKind::ScrollUp),
+            key('x', KeyEventKind::Press),
+        ]);
+        for want in [KeyCode::Down, KeyCode::Up, KeyCode::Char('x')] {
+            match ev.next().await.unwrap() {
+                Event::Key(k) => {
+                    assert_eq!(k.code, want);
+                    assert_eq!(k.modifiers, KeyModifiers::NONE);
+                    assert_eq!(k.kind, KeyEventKind::Press);
+                }
+                other => panic!("expected {want:?}, got {other:?}"),
             }
         }
     }

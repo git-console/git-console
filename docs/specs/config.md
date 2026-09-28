@@ -20,6 +20,7 @@ prints the path.
 |---|---|---|
 | `icons` | `"unicode"`, `"nerd"`, `"ascii"` (ADR 0005) | `"unicode"` |
 | `kitty_keyboard` | `true`, `false` | unset: on where the terminal speaks it, except VS Code on WSL |
+| `mouse` | `true`, `false` | unset: on (not on Windows) |
 
 The `unicode` set avoids glyphs that CJK terminals draw two cells wide
 (NEX-55); only the box-drawing borders are left. If your terminal draws
@@ -30,6 +31,11 @@ help lists what each symbol means.
 when dead keys (é, ü) or other keys misbehave. `NGT_KITTY_KEYBOARD=0` does
 the same and wins over the config. The terminal spec
 (`docs/specs/terminals.md`) says when ngt uses the protocol (NEX-78).
+
+With `mouse` on, ngt asks the terminal for the mouse wheel, so the wheel
+scrolls inside tmux with `mouse on` (NEX-97). Clicks do nothing. To select
+text, hold Shift (Option in iTerm2). `mouse = false` leaves the mouse to
+the terminal (`docs/specs/terminals.md`).
 
 ## `[[sections]]`
 

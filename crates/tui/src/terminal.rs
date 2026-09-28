@@ -25,6 +25,13 @@ use ratatui::{Frame, Terminal};
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// True while we have keyboard flags on the terminal's stack.
 static KEYBOARD_PUSHED: AtomicBool = AtomicBool::new(false);
+/// True while the terminal reports mouse buttons and the wheel to us.
+static MOUSE_ON: AtomicBool = AtomicBool::new(false);
+
+/// Report buttons and the wheel (1000), in SGR form (1006); no motion.
+/// crossterm's `EnableMouseCapture` also asks for every mouse move (1003).
+const MOUSE_START: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+const MOUSE_STOP: &[u8] = b"\x1b[?1006l\x1b[?1000l";
 
 pub type Tui = Terminal<CrosstermBackend<Stdout>>;
 
@@ -34,20 +41,21 @@ pub const PROBE_WAIT: Duration = Duration::from_millis(250);
 
 /// Enter raw mode and the alternate screen, and enable bracketed paste and
 /// focus events. `kitty`: also turn on the kitty keyboard protocol; pass
-/// what `read_probe` found (see `send_probe`).
+/// what `read_probe` found (see `send_probe`). `mouse`: also ask for mouse
+/// buttons and the wheel (NEX-97).
 ///
 /// On failure, undo what was done and return the error.
-pub fn init(kitty: bool) -> io::Result<Tui> {
+pub fn init(kitty: bool, mouse: bool) -> io::Result<Tui> {
     // Set first, so that a restore after a partial init undoes that part.
     ACTIVE.store(true, Ordering::SeqCst);
-    let result = enter(kitty);
+    let result = enter(kitty, mouse);
     if result.is_err() {
         restore_if_active();
     }
     result
 }
 
-fn enter(kitty: bool) -> io::Result<Tui> {
+fn enter(kitty: bool, mouse: bool) -> io::Result<Tui> {
     enable_raw_mode()?;
     let mut out = stdout();
     execute!(
@@ -56,6 +64,14 @@ fn enter(kitty: bool) -> io::Result<Tui> {
         EnableBracketedPaste,
         EnableFocusChange
     )?;
+    if mouse {
+        // tmux with `mouse on` (the default from 3.8) gives the wheel only
+        // to an app that asks for mouse events; it ignores alternate
+        // scroll (1007).
+        MOUSE_ON.store(true, Ordering::SeqCst);
+        out.write_all(MOUSE_START)?;
+        out.flush()?;
+    }
     let mut tui = Terminal::new(CrosstermBackend::new(out))?;
     if kitty {
         use_kitty(&mut tui)?;
@@ -183,16 +199,16 @@ fn probe_answer(bytes: &[u8]) -> Answer {
 /// terminal would for a normal program, and take the terminal again after
 /// `fg`. The whole process group stops, so `ngt | tee log` stops as one job.
 /// Windows has no job control; there it does nothing.
-pub fn suspend(tui: &mut Tui, kitty: bool) -> io::Result<()> {
+pub fn suspend(tui: &mut Tui, kitty: bool, mouse: bool) -> io::Result<()> {
     #[cfg(unix)]
     {
         restore_if_active();
         // Returns once the job is continued (`fg`, `bg`, SIGCONT).
         rustix::process::kill_current_process_group(rustix::process::Signal::TSTP)?;
-        *tui = init(kitty)?;
+        *tui = init(kitty, mouse)?;
     }
     #[cfg(not(unix))]
-    let _ = (tui, kitty);
+    let _ = (tui, kitty, mouse);
     Ok(())
 }
 
@@ -219,6 +235,9 @@ pub fn restore_if_active() {
     let _ = execute!(out, EndSynchronizedUpdate);
     if KEYBOARD_PUSHED.swap(false, Ordering::SeqCst) {
         let _ = execute!(out, PopKeyboardEnhancementFlags);
+    }
+    if MOUSE_ON.swap(false, Ordering::SeqCst) {
+        let _ = out.write_all(MOUSE_STOP).and_then(|()| out.flush());
     }
     let _ = execute!(out, DisableFocusChange);
     let _ = execute!(out, DisableBracketedPaste);

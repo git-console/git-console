@@ -424,6 +424,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `time::CLOCK_STEP_MS` ahead is from before the step (NEX-91). A new
   column that a write sets must be set in the INSERT too, not only in
   `ON CONFLICT DO UPDATE`: the first sync inserts.
+- vt100 keeps a cell that was never written apart from a written space:
+  `contents_formatted` can differ with no visible change. Compare text or
+  cell attributes (`selected` in `crates/ngt/tests/terminal.rs`). tmux
+  shows a pane's mouse modes in `#{mouse_standard_flag}` and
+  `#{mouse_sgr_flag}`; crossterm parses SGR wheel bytes whether or not ngt
+  asked for them, so test the modes sent, not only the keys.
 - SQLite keeps deleted text in free pages, the WAL and FTS segments
   unless told otherwise: `secure_delete`, FTS5 `secure-delete` and a
   `wal_checkpoint(TRUNCATE)` after the prune (NEX-83). Prove it by

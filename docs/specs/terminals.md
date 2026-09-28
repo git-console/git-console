@@ -18,7 +18,9 @@ with every change to terminal set-up.
 
 At start, in this order:
 
-1. Raw mode, the alternate screen, bracketed paste, focus events.
+1. Raw mode, the alternate screen, bracketed paste, focus events, and
+   mouse buttons and the wheel (`CSI ? 1000 h`, `CSI ? 1006 h`; see
+   below).
 2. The keyboard probe: `CSI ? u` (the kitty keyboard flags), then `CSI c`
    (device attributes, which every terminal answers). kitty's
    documentation recommends this pair.
@@ -42,13 +44,14 @@ Every frame sits between the synchronized-output markers (`CSI ? 2026 h` and
 `CSI ? 2026 l`). A terminal without mode 2026 ignores them and draws each
 frame as it arrives.
 
-At exit, and before the editor or a Ctrl-Z stop: pop the keyboard flags,
-turn off focus events and bracketed paste, leave the alternate screen, show
-the cursor.
+At exit, after a panic, and before the editor or a Ctrl-Z stop: pop the
+keyboard flags, turn off the mouse (`CSI ? 1006 l`, `CSI ? 1000 l`), focus
+events and bracketed paste, leave the alternate screen, show the cursor.
 
 ngt does not send:
 
-- Mouse reporting. The wheel is the terminal's (see tmux below).
+- Mouse motion (`CSI ? 1002 h`, `CSI ? 1003 h`). crossterm's
+  `EnableMouseCapture` asks for every move; ngt does not use it.
 - Colour or theme queries (OSC 10 and 11, mode 2031). ngt draws with the 16
   ANSI colours, so the terminal's theme applies. crossterm 0.29 cannot read
   the answers either.
@@ -68,6 +71,27 @@ except in VS Code's terminal on WSL (`WSL_DISTRO_NAME` set and
 `TERM_PROGRAM=vscode`). There the protocol breaks dead keys (é, ü), as Codex
 found. Set `kitty_keyboard = true` to use it there anyway.
 
+## The mouse
+
+ngt asks for mouse buttons and the wheel in SGR form (modes 1000 and 1006),
+never for motion (NEX-97). The wheel moves the selection or the text as the
+up and down keys do. Clicks do nothing.
+
+Why: tmux with `mouse on` (the default from 3.8) gives the wheel only to an
+app that asks for mouse events. It ignores alternate scroll (mode 1007),
+which makes other terminals send arrow keys for the wheel.
+
+To select text while ngt has the mouse, hold Shift (Option in iTerm2).
+
+Turn the mouse off with `[ui] mouse = false` in the config
+(`docs/specs/config.md`). Then the terminal keeps the wheel and selection;
+most terminals send the up and down keys for the wheel. Inside tmux with
+`mouse on`, the wheel then does nothing.
+
+Windows: crossterm reads input there through the console API, not as
+escape codes, and turns the mouse on through a console mode instead. ngt
+does not ask for the mouse on Windows; not checked there.
+
 ## Terminal notes
 
 "Checked" means we ran ngt there. Other rows come from the sources in
@@ -83,12 +107,12 @@ found. Set `kitty_keyboard = true` to use it there anyway.
 | Windows Terminal (ConPTY) | | Not used: pushing the flags fails (crossterm #1022) | ConPTY merges cell-diff writes wrongly; Claude Code repaints fully there. Check before any Windows release | No |
 
 **tmux and the mouse wheel.** With `mouse on` (the default from 3.8), tmux
-passes the wheel to an app in the alternate screen, and ngt asks for no
-mouse events, so the wheel does nothing in ngt. Checked on 2026-09-28 with
-tmux 3.6b and `mouse on`: no keys reached the app and tmux stayed out of
-copy mode. Outside the alternate screen the same wheel opened copy mode.
-With `mouse off`, the outer terminal handles the wheel; most send arrow
-keys in the alternate screen, which move the selection.
+passes the wheel to an app in the alternate screen only when the app asked
+for mouse events. Checked on 2026-09-28 with tmux 3.6b, `mouse on`, an
+attached client and SGR wheel bytes: an app that asked for nothing, or only
+for mode 1007, got no bytes, and tmux stayed out of copy mode; an app that
+asked for modes 1000 and 1006 got the wheel events. tmux's `input.c` has no
+case for mode 1007. With `mouse off`, the outer terminal handles the wheel.
 
 Claude Code guessed synchronized-output support from the terminal's name
 and got it wrong several times. If a terminal draws ngt's frames badly,
@@ -99,7 +123,8 @@ by name.
 
 - `crates/ngt/tests/terminal.rs` runs the real binary on a pseudo-terminal:
   cold start, a terminal that never answers the probe, the kitty push and
-  its switch, `TERM=dumb`, key to frame, Ctrl-Z, and the same app in tmux.
+  its switch, `TERM=dumb`, key to frame, Ctrl-Z, the wheel and its
+  switch, and the same app in tmux (tmux sees that ngt wants the wheel).
 - `crates/tui/tests/render.rs`
   (`no_view_panics_at_any_size_or_under_random_keys`) draws every view at
   every size from 0x0 to 120x40, then under 300 seeded keys with the size
