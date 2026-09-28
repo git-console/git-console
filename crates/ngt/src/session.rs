@@ -117,7 +117,8 @@ pub async fn source(
         };
         let label = label(&owner);
         let root = dirs.cache.clone();
-        let cache = tokio::task::spawn_blocking(move || Cache::open(&root, &owner))
+        // Inert: never create or rebuild a cache it cannot fill (NEX-108).
+        let cache = tokio::task::spawn_blocking(move || Cache::open_existing(&root, &owner))
             .await
             .map_err(|e| Error::Internal(format!("cache open stopped: {e}")))??;
         (cache, label)

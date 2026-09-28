@@ -184,6 +184,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A cache rebuild (after `gh auth refresh` changed the token's scopes, or
+  another ngt version) deleted the file while another ngt process had it
+  open; that process kept working on the deleted file until it restarted.
+  The cache is now emptied in place, so every process sees one cache
+  (NEX-108).
+- `ngt activity`, `ngt landed` and `ngt pr status` without `--sync`
+  rebuilt a cache from a newer ngt and printed an empty feed. They now
+  leave it unchanged and answer `not_found` with the way out (`--sync`
+  or the TUI). They also no longer create an empty cache.
 - Cache rules that some paths skipped (NEX-107):
   - The PR list could show one sync's status with another sync's rows
     while a second ngt process synced. A section is now read as one

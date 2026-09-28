@@ -71,11 +71,21 @@ Design rules that keep the later step open:
 - One dedicated thread owns the read-write connection. Callers send closures
   over a channel and get replies on a oneshot. Writes use `BEGIN IMMEDIATE`.
 - Pragmas on open: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`,
-  `busy_timeout=5000`, `temp_store=MEMORY`, `optimize=0x10002`.
+  `busy_timeout=5000`, `temp_store=MEMORY`, then `optimize=0x10002` after
+  the version and owner check.
 - Migrations: `PRAGMA user_version` plus an ordered list of SQL steps in one
   transaction (ADR 0011), then `PRAGMA foreign_key_check`.
-- `cache.db` may be dropped and rebuilt on an incompatible version, with the
-  `meta.cache_version` key as the check. A cache from a newer ngt (more
+- `cache.db` may be rebuilt on an incompatible version, with the
+  `meta.cache_version` key as the check, or for another owner or token
+  scopes. A rebuild empties the file in place and never deletes it
+  (NEX-108): one write transaction drops every trigger, view and table
+  and applies all steps again (`schema::rebuild`). Another process with
+  the file open sees the old or the new cache, never a deleted file of its
+  own; SQLite's `SQLITE_DBCONFIG_RESET_DATABASE` was not used, because
+  other connections read "database disk image is malformed" until the
+  tables exist again. `secure_delete` zeroes the freed pages. Commands
+  that fetch nothing (`Cache::open_existing`) never create or rebuild a
+  cache: they could not fill it again. A cache from a newer ngt (more
   schema steps than this build knows) is rebuilt too: an older build cannot
   write the newer tables and rules (for example the `events.seq` trigger).
   Going back to an older ngt therefore empties the cache once; the next

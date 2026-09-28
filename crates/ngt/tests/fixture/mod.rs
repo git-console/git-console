@@ -13,7 +13,9 @@ use ngt_proto::{AccountId, CiState, Host, PrState, ReviewDecision};
 
 pub const LOGIN: &str = "speed";
 
-fn owner() -> Owner {
+/// The fixture's account. `cli.rs` finds its cache file with it.
+#[allow(dead_code)]
+pub fn owner() -> Owner {
     Owner {
         account: AccountId {
             host: Host::github_com(),

@@ -172,8 +172,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   in release builds.
 - tmux runs its command through `sh`. Quote paths: this repo's path holds a
   space.
-- `Cache::open` rebuilds a cache whose owner or version does not match. To
-  only look at a cache, use `cache::inspect` (read-only). A read-only WAL
+- `Cache::open` rebuilds a cache whose owner or version does not match,
+  in place (NEX-108). A command that fetches nothing uses
+  `Cache::open_existing`, which never creates or rebuilds. To only look
+  at a cache, use `cache::inspect` (read-only). Never unlink a SQLite file
+  another process may have open: it keeps the old file. SQLite's
+  `RESET_DATABASE` makes other connections read "malformed" until the
+  tables exist again; drop and create in one transaction instead. A read-only WAL
   reader still creates empty `-wal` and `-shm` files; that changes no data.
 - The config is documented in `docs/specs/config.md`. Update it with every
   config change.

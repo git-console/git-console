@@ -520,6 +520,37 @@ mod agent {
         insta::assert_json_snapshot!("activity_event_row", row);
     }
 
+    /// NEX-108: a command that fetches nothing never rebuilds a cache it
+    /// cannot read, here one from a newer ngt: it says "not found" with
+    /// the way out, and the file stays byte for byte as it was.
+    #[test]
+    fn an_offline_read_leaves_a_newer_cache_alone() {
+        let sb = Sandbox::new("agent-newer-cache");
+        let cache_dir = sb.root.join("cache");
+        fixture::write(&cache_dir, &sb.root.join("state"), 3);
+        let db = ngt_core::cache::Cache::file_path(&cache_dir, &fixture::owner().account);
+        let mut wal = db.clone().into_os_string();
+        wal.push("-wal");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while Path::new(&wal).exists() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // SQLite keeps `user_version` in bytes 60..64 of the header.
+        let mut bytes = std::fs::read(&db).unwrap();
+        bytes[60..64].copy_from_slice(&9_999u32.to_be_bytes());
+        std::fs::write(&db, &bytes).unwrap();
+
+        for cmd in [&["activity", "--json"][..], &["landed", "--json"][..]] {
+            let out = sb.run(cmd, &[]);
+            assert_eq!(out.status.code(), Some(4), "{cmd:?}");
+            let err = json_error(&out);
+            assert_eq!(err["error"]["code"], "not_found");
+            let message = err["error"]["message"].as_str().unwrap();
+            assert!(message.contains("--sync"), "{message}");
+        }
+        assert!(std::fs::read(&db).unwrap() == bytes, "the cache changed");
+    }
+
     /// `landed` is a snapshot: its shape without data, and no cursor.
     #[test]
     fn landed_is_a_snapshot() {

@@ -62,8 +62,22 @@ impl Cache {
             .join("cache.db")
     }
 
-    /// Open or create the cache. Blocks on disk I/O: call it from a worker.
+    /// Open or create the cache. A cache of another version, owner or
+    /// scopes is emptied in place and built again. Blocks on disk I/O: call
+    /// it from a worker.
     pub fn open(cache_root: &Path, owner: &Owner) -> Result<Self> {
+        Self::open_with(cache_root, owner, Rebuild::Allowed)
+    }
+
+    /// Open the cache only if it exists and this build can use it as it
+    /// is, for commands that read and fetch nothing (NEX-108): they could
+    /// not fill a rebuilt cache again, so another version's cache stays as
+    /// it is. An older cache is still migrated, which keeps its rows.
+    pub fn open_existing(cache_root: &Path, owner: &Owner) -> Result<Self> {
+        Self::open_with(cache_root, owner, Rebuild::Refused)
+    }
+
+    fn open_with(cache_root: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Self> {
         let path = Self::file_path(cache_root, &owner.account);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (tx, rx) = mpsc::channel::<Job>();
@@ -71,17 +85,19 @@ impl Cache {
         let thread_owner = owner.clone();
         std::thread::Builder::new()
             .name("ngt-cache".into())
-            .spawn(move || match open_connection(&thread_path, &thread_owner) {
-                Ok(mut conn) => {
-                    let _ = ready_tx.send(Ok(()));
-                    while let Ok(job) = rx.recv() {
-                        job(&mut conn);
+            .spawn(
+                move || match open_connection(&thread_path, &thread_owner, rebuild) {
+                    Ok(mut conn) => {
+                        let _ = ready_tx.send(Ok(()));
+                        while let Ok(job) = rx.recv() {
+                            job(&mut conn);
+                        }
                     }
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                }
-            })
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                    }
+                },
+            )
             .map_err(|e| Error::io("cannot start the cache thread", e))?;
         ready_rx
             .recv()
@@ -496,8 +512,23 @@ impl Cache {
     }
 }
 
-/// Open, check fit and owner, rebuild if needed, migrate, record the owner.
-fn open_connection(path: &Path, owner: &Owner) -> Result<Connection> {
+/// Whether opening may rebuild a cache this build cannot use as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rebuild {
+    Allowed,
+    Refused,
+}
+
+/// Open, check fit and owner, rebuild if needed and allowed, migrate,
+/// record the owner.
+fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Connection> {
+    if rebuild == Rebuild::Refused && !path.exists() {
+        return Err(Error::NotFound {
+            what: "a local cache for this account; run the command with --sync once, \
+                   or open the TUI"
+                .into(),
+        });
+    }
     let dir = path.parent().expect("cache path has a parent");
     paths::ensure_private_dir(dir)?;
     let mut conn = connect(path)?;
@@ -511,12 +542,23 @@ fn open_connection(path: &Path, owner: &Owner) -> Result<Connection> {
         } else {
             "another account or token scopes"
         };
+        if rebuild == Rebuild::Refused {
+            return Err(Error::NotFound {
+                what: format!(
+                    "a cache this ngt can read for this account ({why}); run the command \
+                     with --sync, or open the TUI, to build it again"
+                ),
+            });
+        }
         tracing::warn!(path = %path.display(), "rebuilding the cache: {why}");
-        drop(conn);
-        delete_files(path)?;
-        conn = connect(path)?;
+        schema::rebuild(&mut conn)?;
+    } else {
+        schema::migrate(&mut conn)?;
     }
-    schema::migrate(&mut conn)?;
+    // Statistics only after the fit check: a cache that is refused stays
+    // as it was.
+    conn.execute_batch("PRAGMA optimize = 0x10002;")
+        .map_err(|e| Error::cache("optimize", e))?;
     write_owner(&conn, owner)?;
     // SQLite gives its WAL and SHM files the main file's mode (0600); the
     // `database_files_are_private` test guards this.
@@ -543,8 +585,7 @@ fn connect(path: &Path) -> Result<Connection> {
          PRAGMA busy_timeout = {};
          PRAGMA temp_store = MEMORY;
          PRAGMA journal_size_limit = {WAL_LIMIT_BYTES};
-         PRAGMA secure_delete = ON;
-         PRAGMA optimize = 0x10002;",
+         PRAGMA secure_delete = ON;",
         BUSY_WAIT.as_millis()
     ))
     .map_err(|e| Error::cache("set pragmas", e))?;
@@ -622,27 +663,6 @@ fn write_owner(conn: &Connection, owner: &Owner) -> Result<()> {
             [key, value],
         )
         .map_err(|e| Error::cache("write owner", e))?;
-    }
-    Ok(())
-}
-
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
-fn delete_files(path: &Path) -> Result<()> {
-    for p in [
-        path.to_owned(),
-        sidecar(path, "-wal"),
-        sidecar(path, "-shm"),
-    ] {
-        match std::fs::remove_file(&p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Error::io(format!("cannot delete {}", p.display()), e)),
-        }
     }
     Ok(())
 }

@@ -789,6 +789,91 @@ async fn an_incompatible_cache_is_rebuilt() {
     assert!(Cache::open(&dir.0, &owner(1, "repo")).is_ok());
 }
 
+/// NEX-108: a rebuild empties the file in place. A handle opened before
+/// (another process, or the TUI's preload before it connects) then sees
+/// the same, new cache, never a deleted old file of its own.
+#[tokio::test]
+async fn a_rebuild_leaves_one_cache_for_every_open_handle() {
+    let dir = Dir::new("rebuild-in-place");
+    let old = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    old.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    let new = Cache::open(&dir.0, &owner(1, "read:org,repo")).unwrap();
+    assert!(keys(&new, "s").await.is_empty());
+    assert!(
+        keys(&old, "s").await.is_empty(),
+        "the old handle sees the rebuilt cache"
+    );
+    assert_eq!(old.cache_id().await.unwrap(), new.cache_id().await.unwrap());
+    new.record_section_fetch(fetch("s", 200, true, vec![pr(1, 2, "b", 20)]))
+        .await
+        .unwrap();
+    assert_eq!(keys(&old, "s").await, vec![(1, 2)], "one file for both");
+}
+
+/// NEX-108: commands that fetch nothing never create or rebuild a cache:
+/// they could not fill it again. A missing, other-scope or newer cache is
+/// "not found" with a hint, and the file stays exactly as it was.
+#[tokio::test]
+async fn open_existing_never_creates_or_rebuilds() {
+    let dir = Dir::new("open-existing");
+    let me = owner(1, "repo");
+    let missing = Cache::open_existing(&dir.0, &me).err().expect("no cache");
+    assert_eq!(missing.code(), crate::error::ErrorCode::NotFound);
+    assert!(
+        !Cache::file_path(&dir.0, &me.account).exists(),
+        "nothing created"
+    );
+
+    let path = {
+        let c = Cache::open(&dir.0, &me).unwrap();
+        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    {
+        let c = Cache::open_existing(&dir.0, &me).unwrap();
+        assert_eq!(keys(&c, "s").await, vec![(1, 1)], "this version opens");
+    }
+    wait_until_closed(&path);
+    let other = Cache::open_existing(&dir.0, &owner(1, "read:org,repo"));
+    assert!(other.is_err(), "other scopes are refused");
+
+    // A newer ngt's cache.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE newer (x); PRAGMA user_version = 9999;")
+        .unwrap();
+    let state = |conn: &Connection| -> (i64, String, i64, i64) {
+        (
+            conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap(),
+            conn.query_row("SELECT value FROM meta WHERE key = 'cache_id'", [], |r| {
+                r.get(0)
+            })
+            .unwrap(),
+            conn.query_row("SELECT count(*) FROM pull_requests", [], |r| r.get(0))
+                .unwrap(),
+            conn.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name = 'newer'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+        )
+    };
+    let before = state(&conn);
+    drop(conn);
+    let newer = Cache::open_existing(&dir.0, &me).err().expect("refused");
+    assert_eq!(newer.code(), crate::error::ErrorCode::NotFound);
+    assert!(newer.to_string().contains("--sync"), "{newer}");
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(state(&conn), before, "the newer cache is unchanged");
+    assert_eq!(before.0, 9999);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn database_files_are_private() {

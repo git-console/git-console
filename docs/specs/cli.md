@@ -65,7 +65,9 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 - **Cache only** by default, with no network call; `meta.synced_at_ms` says
   how old the data is. `--sync` reads the host first; a sync that stops
   (rate limit, refused token) is the command's error. Without a cache for
-  the account yet: `not_found` (exit 4).
+  the account yet: `not_found` (exit 4). A cache this ngt cannot read as it
+  is (a newer ngt's, or other token scopes) is `not_found` too, and stays
+  unchanged: only `--sync` or the TUI rebuild it (NEX-108).
 - **Cursor** (`activity` only): `end.next` is an opaque `v1.<cache_id>.<seq>`
   on the store's insertion order (NEX-66). `--after CURSOR` returns the
   rows stored after it, oldest first, so an event the host listed late is

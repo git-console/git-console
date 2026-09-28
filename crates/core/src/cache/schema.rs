@@ -575,6 +575,64 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin migration", e))?;
+    apply(&tx, applied)?;
+    tx.commit()
+        .map_err(|e| Error::cache("commit migration", e))?;
+    check_foreign_keys(conn)
+}
+
+/// Empty the file in place and create this version's schema, in one
+/// transaction (NEX-108). Never delete the file: another process may have
+/// it open and would keep reading and writing the unlinked old one. Other
+/// connections see the old cache or the new, empty one, never a gap.
+/// `secure_delete` (set on every connection) zeroes the freed pages.
+pub fn rebuild(conn: &mut Connection) -> Result<()> {
+    // Tables go in any order, with no cascade: references are off for this
+    // connection (they cannot change inside a transaction) and checked
+    // after the commit, when every table is new and empty.
+    conn.pragma_update(None, "foreign_keys", false)
+        .map_err(|e| Error::cache("pause foreign keys", e))?;
+    let result = rebuild_in(conn);
+    conn.pragma_update(None, "foreign_keys", true)
+        .map_err(|e| Error::cache("resume foreign keys", e))?;
+    result?;
+    check_foreign_keys(conn)
+}
+
+fn rebuild_in(conn: &mut Connection) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin rebuild", e))?;
+    // Triggers (one must not fire on a dropped table), views, virtual
+    // tables (their own tables go with them), then the rest. Tables of a
+    // newer ngt go too.
+    loop {
+        let next: Option<(String, String)> = tx
+            .query_row(
+                "SELECT type, name FROM sqlite_schema
+                 WHERE type IN ('trigger', 'view', 'table') AND substr(name, 1, 7) <> 'sqlite_'
+                 ORDER BY type = 'table', type = 'view', sql NOT LIKE 'CREATE VIRTUAL%'
+                 LIMIT 1",
+                [],
+                |r| Ok(Some((r.get(0)?, r.get(1)?))),
+            )
+            .or_else(none_if_missing)
+            .map_err(|e| Error::cache("list the old schema", e))?;
+        let Some((kind, name)) = next else { break };
+        let kind = match kind.as_str() {
+            "trigger" => "TRIGGER",
+            "view" => "VIEW",
+            _ => "TABLE",
+        };
+        tx.execute_batch(&format!("DROP {kind} \"{}\"", name.replace('"', "\"\"")))
+            .map_err(|e| Error::cache(format!("drop {name}"), e))?;
+    }
+    apply(&tx, 0)?;
+    tx.commit().map_err(|e| Error::cache("commit rebuild", e))
+}
+
+/// Apply the steps after `applied`, and record this version.
+fn apply(tx: &rusqlite::Transaction<'_>, applied: usize) -> Result<()> {
     for (i, step) in STEPS.iter().enumerate().skip(applied) {
         tx.execute_batch(step)
             .map_err(|e| Error::cache(format!("migration step {}", i + 1), e))?;
@@ -587,9 +645,10 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
         [CACHE_VERSION],
     )
     .map_err(|e| Error::cache("write cache version", e))?;
-    tx.commit()
-        .map_err(|e| Error::cache("commit migration", e))?;
+    Ok(())
+}
 
+fn check_foreign_keys(conn: &Connection) -> Result<()> {
     let broken: i64 = conn
         .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
