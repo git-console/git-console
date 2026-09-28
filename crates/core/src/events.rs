@@ -216,6 +216,9 @@ pub async fn sync_world<P: crate::provider::Provider>(
 ) -> crate::Result<WorldSync> {
     let now = clock();
     let mut repos = cache.world_repos(now - STAY.as_millis() as i64).await?;
+    // Only these renew the stay; a repo in the world only by its stay
+    // leaves when the stay ends (NEX-106).
+    let mut current = cache.section_repos().await?;
     let mut unknown_config = Vec::new();
     for name in extra {
         let id = match cache.repo_id(name.clone()).await? {
@@ -240,8 +243,9 @@ pub async fn sync_world<P: crate::provider::Provider>(
         if !repos.contains(&id) {
             repos.push(id);
         }
+        current.push(id);
     }
-    cache.mark_world(repos.clone(), now).await?;
+    cache.mark_world(current, now).await?;
     let world = repos.clone();
     let mut out = WorldSync {
         repos: repos.len(),

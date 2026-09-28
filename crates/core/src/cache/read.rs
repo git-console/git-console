@@ -654,6 +654,26 @@ pub(super) fn get_blobs(
     Ok(out)
 }
 
+/// The repos with a PR in a section: the part of my world that renews its
+/// stay (NEX-106).
+pub(super) fn section_repos(conn: &Connection) -> Result<Vec<u64>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT DISTINCT p.repo_db_id FROM section_members m
+               JOIN pull_requests p ON p.pk = m.pr_pk
+             ORDER BY 1",
+        )
+        .map_err(|e| Error::cache("prepare section repos", e))?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, i64>(0))
+        .map_err(|e| Error::cache("read section repos", e))?;
+    rows.map(|r| {
+        let id = r.map_err(|e| Error::cache("read section repo", e))?;
+        positive(id, "repo ID")
+    })
+    .collect()
+}
+
 /// The repos of my world (NEX-48): every repo with a PR in a section, and
 /// every repo that was in my world since `since_ms` (NEX-60).
 pub(super) fn world_repos(conn: &Connection, since_ms: i64) -> Result<Vec<u64>> {

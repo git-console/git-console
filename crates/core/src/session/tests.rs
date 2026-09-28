@@ -2645,6 +2645,65 @@ mod events {
         assert_eq!(w.repos, 1, "repo 7 still synced");
     }
 
+    /// The repos one `sync_world` run read, in ID order.
+    async fn synced(state: &Arc<State>, cache: &Cache, config: &[String]) -> Vec<u64> {
+        state.activity_calls.lock().unwrap().clear();
+        crate::events::sync_world(&Fake(state.clone()), cache, config, clock)
+            .await
+            .unwrap();
+        let mut ids: Vec<u64> = state
+            .activity_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.0)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// NEX-106: a repo stays in my world for 14 days after its last PR
+    /// leaves my sections, then leaves. Its own syncs do not renew the
+    /// stay; a PR back in a section and a config repo do.
+    #[tokio::test(start_paused = true)]
+    async fn a_repo_leaves_the_world_when_its_stay_ends() {
+        fresh_clock();
+        let dir = Dir::new("events-stay");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let config = ["org/config".to_owned()];
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 8,
+                    node_id: "R_8".into(),
+                    full_name: "org/config".into(),
+                    is_private: false,
+                },
+                clock(),
+            )
+            .await
+            .unwrap();
+        let state = Arc::new(State::default());
+        let day = Duration::from_secs(24 * 3600);
+        for round in ["first", "back in a section"] {
+            seed(&cache, vec![pr(1)], MIN).await;
+            assert_eq!(synced(&state, &cache, &config).await, [7, 8], "{round}");
+            // The PR leaves the section.
+            seed(&cache, vec![], Duration::ZERO).await;
+            for d in 1..=14 {
+                tokio::time::advance(day).await;
+                let ids = synced(&state, &cache, &config).await;
+                assert_eq!(ids, [7, 8], "{round}, day {d}: still in the world");
+            }
+            tokio::time::advance(day).await;
+            let ids = synced(&state, &cache, &config).await;
+            assert_eq!(ids, [8], "{round}, day 15: gone, the config repo stays");
+            // The feeds read the stored world: the same repos.
+            let since = clock() - ms_of(crate::events::STAY);
+            assert_eq!(cache.world_repos(since).await.unwrap(), [8], "{round}");
+        }
+    }
+
     /// A rate limit stops the run: every next request would fail too. A
     /// config repo that cannot be found is skipped, not fatal.
     #[tokio::test(start_paused = true)]

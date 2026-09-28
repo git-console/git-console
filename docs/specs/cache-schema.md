@@ -292,8 +292,11 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     failure keeps everything. "My world" is the repos of the PRs in my
     sections, the repos in `world` (schema step 7: in the world within the
     last 14 days, so a PR that leaves a section does not drop its repo at
-    once), and `[changes] repos`. The prune keeps repos that still have
-    events or a `world` row.
+    once), and `[changes] repos`. Each world sync renews the `world` time
+    only of the section repos and the `[changes] repos`. A repo that is in
+    the world only through its `world` row does not renew it, so it leaves
+    14 days after its last PR left my sections (NEX-106). The prune keeps
+    repos that still have events or a `world` row.
 
 18. "New since I last looked" (`:activity`) is by insertion order, not by
     event time: an event the host lists late is still new. Each event gets

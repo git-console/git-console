@@ -192,7 +192,13 @@ impl Cache {
             .await
     }
 
-    /// Record that these repos are in my world now.
+    /// The repos with a PR in a section (NEX-106).
+    pub async fn section_repos(&self) -> Result<Vec<u64>> {
+        self.call(|conn| read::section_repos(conn)).await
+    }
+
+    /// Record that these repos are in my world now. Never pass a repo that
+    /// is only in the world by its stay: it would renew its own stay.
     pub async fn mark_world(&self, repos: Vec<u64>, now_ms: i64) -> Result<()> {
         self.call(move |conn| write::mark_world(conn, &repos, now_ms))
             .await

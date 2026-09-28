@@ -184,6 +184,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A repo now leaves "my world" 14 days after its last PR leaves your
+  sections. Before, each activity sync renewed its stay, so ngt polled
+  every repo you ever reviewed, for ever.
 - The cache's `-wal` file no longer stays at its largest size (it grew
   to twice the cache after a few big syncs); it shrinks back after each
   sync. Pruned PRs are now really deleted: their titles and bodies leave
