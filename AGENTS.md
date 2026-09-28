@@ -140,6 +140,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   missing step, unclear guidance), update this file or the nearest nested
   AGENTS.md. Keep it short, factual and actionable.
 - Capture non-critical quality or performance debt as a Linear issue.
+- A PR that conflicts with `main` runs no CI at all (`gh pr checks`: "no
+  checks reported"). Merge `origin/main` into the branch; never rebase or
+  reset onto it. When two sessions work at once, each merge to `main`
+  makes the next PR conflict on the top of `CHANGELOG.md`; a local
+  `CHANGELOG.md merge=union` line in `.git/info/attributes` keeps both
+  sides.
 
 ## Learned so far
 - SQLite gives its `-wal` and `-shm` files the main file's mode. Create the
