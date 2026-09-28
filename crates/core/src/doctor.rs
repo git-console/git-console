@@ -32,6 +32,8 @@ pub struct Report {
     pub hosts: Vec<HostAuth>,
     /// Every account with a cache on this machine.
     pub accounts: Vec<Account>,
+    /// The last TUI run's startup phases and frame times (NEX-93).
+    pub last_run: Option<crate::timing::LastRun>,
     /// True when `--online` ran the network checks.
     pub online: bool,
     pub checks: Vec<Check>,

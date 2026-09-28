@@ -13,6 +13,11 @@ Paths
 Accounts
   me@github.com  last used, cache 576 KB
 
+Last TUI run
+  start   config 4 ms · cache open 9 ms · cached rows 31 ms · first frame 47 ms · fresh data 1.8 s
+  frames  1204 · p50 0.4 ms · p95 2.1 ms · max 19.3 ms · 1 over 16 ms
+  keys    88 · p50 1.2 ms · p95 3.0 ms · max 4.8 ms · 0 over 16 ms
+
 Checks
   FAIL token:github.com     gh is not logged in to github.com
                             hint: Run `gh auth login`, or set GH_TOKEN.

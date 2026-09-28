@@ -143,7 +143,10 @@ fn preload(dirs: &Dirs, last: &Owner, selector: Option<&Selector>) -> Option<(Ca
         return None;
     }
     match Cache::open(&dirs.cache, last) {
-        Ok(cache) => Some((cache, label(last))),
+        Ok(cache) => {
+            ngt_core::timing::phase("cache_open");
+            Some((cache, label(last)))
+        }
         Err(e) => {
             tracing::warn!("cannot open the last account's cache: {}", e.log_text());
             None

@@ -147,6 +147,7 @@ JSON fields:
 | `accounts[]` | `account`, `cache` (`path`, `bytes`, `schema`, `sections[]`, `error`), `token_source`, `token_error`, `check` |
 | `…sections[]` | `section`, `last_synced_at_ms`, `last_attempt_at_ms`, `last_error_code` (UTC ms, ADR 0004), `hidden` (`count`, `why`, `hint`: PRs an organization keeps from the token, NEX-63; the hint's authorize link is left out) |
 | `…check` | With `--online`: `ok`, `login`, `scopes`, `error` |
+| `last_run` | The last TUI run (NEX-93), or `null`: `at_ms` (when it ended), `phases` (ms since the process started: `config`, `cache_open`, `first_rows`, `first_frame`, `first_fresh`; a phase that did not happen is left out), `frames` and `keys` (`count`, `p50_us`, `p95_us`, `max_us`, `over_budget`: times over 16 ms; percentiles accurate to 0.1 ms), each `null` when there was none |
 | `online` | Whether the online checks ran |
 | `checks[]` | `id`, `status` (`ok`, `warn`, `fail`), `message`, `remediation`, `code` (failed checks only) |
 | `ok` | No check failed |
@@ -165,6 +166,13 @@ Rules:
   or a failed last sync, warns.
 - A classic token without the `repo` scope warns: private repositories stay
   hidden. Fine-grained tokens list no scopes and are not judged.
+
+The last TUI run comes from `<state dir>/last-run.json` (0600), written when
+the TUI exits. The log holds the same: one `startup phase` line per phase,
+a `slow frame` line for each frame over 16 ms (the view, its size and the
+time), and the frame and key-to-frame times at exit. Nothing leaves the
+machine. Debug builds take the slow-frame budget from
+`NGT_DEBUG_FRAME_BUDGET_MS`, for tests.
 
 The output holds the login and local paths. Human text shows the home
 directory as `~`.

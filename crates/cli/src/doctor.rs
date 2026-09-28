@@ -60,6 +60,10 @@ fn human(r: &Report, home: Option<&Path>) -> String {
         let _ = writeln!(out, "  {}  {}", a.account, notes.join(", "));
     }
 
+    if let Some(run) = &r.last_run {
+        last_run(&mut out, run);
+    }
+
     let _ = writeln!(out, "\nChecks");
     let width = r.checks.iter().map(|c| c.id.len()).max().unwrap_or(0);
     for c in &r.checks {
@@ -98,6 +102,44 @@ fn human(r: &Report, home: Option<&Path>) -> String {
     out
 }
 
+/// The last TUI run (NEX-93): startup phases in order, then frame and key
+/// times.
+fn last_run(out: &mut String, run: &ngt_core::timing::LastRun) {
+    const PHASES: [(&str, &str); 5] = [
+        ("config", "config"),
+        ("cache_open", "cache open"),
+        ("first_rows", "cached rows"),
+        ("first_frame", "first frame"),
+        ("first_fresh", "fresh data"),
+    ];
+    let ms = |v: u64| match v {
+        v if v < 1000 => format!("{v} ms"),
+        v => format!("{:.1} s", v as f64 / 1000.0),
+    };
+    let us = |v: u64| format!("{:.1} ms", v as f64 / 1000.0);
+    let _ = writeln!(out, "\nLast TUI run");
+    let phases: Vec<String> = PHASES
+        .iter()
+        .filter_map(|(key, label)| run.phases.get(*key).map(|v| format!("{label} {}", ms(*v))))
+        .collect();
+    if !phases.is_empty() {
+        let _ = writeln!(out, "  start   {}", phases.join(" · "));
+    }
+    for (label, times) in [("frames", &run.frames), ("keys", &run.keys)] {
+        if let Some(t) = times {
+            let _ = writeln!(
+                out,
+                "  {label:<7} {} · p50 {} · p95 {} · max {} · {} over 16 ms",
+                t.count,
+                us(t.p50_us),
+                us(t.p95_us),
+                us(t.max_us),
+                t.over_budget
+            );
+        }
+    }
+}
+
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -133,6 +175,31 @@ mod tests {
             config: ConfigState::default(),
             selected_account: None,
             last_account: Some("me@github.com".into()),
+            last_run: Some(ngt_core::timing::LastRun {
+                at_ms: 1_790_000_000_000,
+                phases: [
+                    ("config".to_owned(), 4),
+                    ("cache_open".to_owned(), 9),
+                    ("first_rows".to_owned(), 31),
+                    ("first_frame".to_owned(), 47),
+                    ("first_fresh".to_owned(), 1_830),
+                ]
+                .into(),
+                frames: Some(ngt_core::timing::TimeSummary {
+                    count: 1_204,
+                    p50_us: 400,
+                    p95_us: 2_100,
+                    max_us: 19_300,
+                    over_budget: 1,
+                }),
+                keys: Some(ngt_core::timing::TimeSummary {
+                    count: 88,
+                    p50_us: 1_200,
+                    p95_us: 3_000,
+                    max_us: 4_800,
+                    over_budget: 0,
+                }),
+            }),
             gh: Gh {
                 installed: true,
                 version: Some("2.100.0".into()),

@@ -114,7 +114,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   environment and temporary `NGT_*_DIR`s; see `crates/ngt/tests/cli.rs`.
   Debug builds panic on purpose when `NGT_DEBUG_PANIC` is set, to test the crash path,
   and fail with a host error whose message is `NGT_DEBUG_HOST_ERROR`, to test
-  that host text stays out of the log.
+  that host text stays out of the log. `NGT_DEBUG_FRAME_BUDGET_MS` sets the
+  slow-frame budget (0 logs every frame).
 - Speed gates (ADR 0014): `crates/ngt/tests/terminal.rs` (cold start, smoke,
   tmux), `crates/tui/tests/frame_budget.rs` (release only:
   `cargo test --release -p ngt-tui --test frame_budget`) and

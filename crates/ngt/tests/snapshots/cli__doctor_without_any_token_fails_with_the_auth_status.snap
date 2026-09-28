@@ -53,6 +53,7 @@ expression: "doctor_json(&sb, &out)"
     }
   ],
   "last_account": null,
+  "last_run": null,
   "ok": false,
   "online": false,
   "os": "[os]",

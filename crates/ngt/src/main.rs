@@ -26,6 +26,7 @@ use crate::log::LogHandle;
 use crate::mode::{Mode, can_draw, launch_mode};
 
 fn main() -> ExitCode {
+    ngt_core::timing::start();
     panic::install();
 
     let args: Vec<OsString> = std::env::args_os().collect();
@@ -114,6 +115,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
             }
             let kitty =
                 config::kitty_keyboard(loaded.config.ui.kitty_keyboard, |k| std::env::var(k).ok())?;
+            ngt_core::timing::phase("config");
             let rt = runtime(true)?;
             let exit = rt.block_on(ngt_tui::run(
                 loaded.config.ui.icons,
@@ -133,6 +135,13 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
             // A dropped runtime waits for its blocking tasks. A hung `gh`
             // must not keep the process alive after the user quit.
             rt.shutdown_timeout(std::time::Duration::from_millis(500));
+            // The terminal is back: the run's times go to the log and to
+            // `ngt doctor` (NEX-93).
+            let run = ngt_core::timing::summary(ngt_core::time::now_ms());
+            log_run(&run);
+            if let Err(e) = ngt_core::timing::save(&dirs.state, &run) {
+                tracing::warn!("cannot store the run's times: {}", e.log_text());
+            }
             match exit? {
                 ngt_tui::Exit::Quit => Ok(0),
                 ngt_tui::Exit::Signal(status) => {
@@ -210,6 +219,23 @@ fn start_logging(dirs: &Dirs) -> Result<()> {
         .init();
     crate::log::install_global(log, log_dir);
     Ok(())
+}
+
+/// One line with the run's frame and key times, in milliseconds.
+fn log_run(run: &ngt_core::timing::LastRun) {
+    let ms = |us: u64| us as f64 / 1000.0;
+    for (what, t) in [("frames", &run.frames), ("keys to frame", &run.keys)] {
+        if let Some(t) = t {
+            tracing::info!(
+                count = t.count,
+                p50_ms = ms(t.p50_us),
+                p95_ms = ms(t.p95_us),
+                max_ms = ms(t.max_us),
+                over_budget = t.over_budget,
+                "{what} this run"
+            );
+        }
+    }
 }
 
 /// Development-only way to test the crash path end to end.

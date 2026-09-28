@@ -275,6 +275,11 @@ impl App {
         self.now_ms = now_ms;
     }
 
+    /// The name of the view on top, for the slow-frame log.
+    pub fn view_name(&self) -> &'static str {
+        self.top().name()
+    }
+
     pub fn should_quit(&self) -> bool {
         self.quit
     }

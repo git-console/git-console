@@ -68,6 +68,7 @@ expression: "doctor_json(&sb, &out)"
     }
   ],
   "last_account": "speed@github.com",
+  "last_run": null,
   "ok": true,
   "online": false,
   "os": "[os]",

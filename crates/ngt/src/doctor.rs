@@ -180,6 +180,7 @@ where
         gh,
         hosts,
         accounts,
+        last_run: ngt_core::timing::load(&dirs.state),
         online: false,
         checks: Vec::new(),
         ok: false,

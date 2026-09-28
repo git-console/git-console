@@ -65,6 +65,7 @@ fn base() -> Report {
         },
         hosts: vec![host("github.com", Some("gh"), None)],
         accounts: vec![account("me@github.com", Some(2 * MIN), None)],
+        last_run: None,
         online: false,
         checks: Vec::new(),
         ok: false,

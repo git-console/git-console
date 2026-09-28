@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- ngt measures its own speed, locally: the log gets each startup phase
+  (config, cache open, cached rows, first frame, fresh data), each frame
+  over 16 ms with its view and size, and the run's frame and key-to-frame
+  times at exit. `ngt doctor` shows the last TUI run. Nothing leaves the
+  machine.
 - The mouse wheel scrolls inside tmux with `mouse on`, the default from
   tmux 3.8. ngt asks the terminal for mouse buttons and the wheel (no
   motion); the wheel moves as the up and down keys do, and clicks do

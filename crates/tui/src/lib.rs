@@ -18,6 +18,7 @@ use std::io;
 
 use crossterm::event::EventStream;
 use ngt_core::config::IconSet;
+use ngt_core::timing;
 use ngt_core::{Error, Result};
 use tokio::sync::mpsc;
 
@@ -126,6 +127,12 @@ async fn main_loop(
     let mut events = Events::new(probe.is_none().then(EventStream::new), updates)?;
     // The terminal speaks the kitty keyboard protocol, and ngt uses it.
     let mut kitty = false;
+    // When the process started, as a wall time: a section synced since is
+    // fresh data (NEX-93).
+    let started_ms =
+        ngt_core::time::now_ms() - i64::try_from(timing::since_start_ms()).unwrap_or_default();
+    // The first key since the last frame: key to frame ends at the next one.
+    let mut key_at: Option<std::time::Instant> = None;
     // The session usually posts cached data within a few ms. Waiting briefly
     // for it avoids a flash of "Fetching…" before the cached list; 50 ms keeps
     // the first frame inside the 100 ms cold-start budget.
@@ -147,15 +154,19 @@ async fn main_loop(
         };
         match event {
             Event::Key(key) => {
+                key_at.get_or_insert_with(std::time::Instant::now);
                 app.set_now(ngt_core::time::now_ms());
                 app.handle_key(key);
                 if let Some(initial) = app.take_edit() {
                     let text = edit(tui, &mut events, initial, kitty, mouse).await?;
                     app.edited(text);
+                    // The editor's time is not the key's.
+                    key_at = None;
                 }
                 if app.take_suspend() {
                     // A fresh terminal repaints every cell after `fg`.
                     terminal::suspend(tui, kitty, mouse)?;
+                    key_at = None;
                 }
                 events.request_frame();
             }
@@ -165,6 +176,13 @@ async fn main_loop(
                 events.request_frame();
             }
             Event::App(ev) => {
+                if let AppEvent::Section(view) = &*ev {
+                    timing::phase("first_rows");
+                    let synced = view.sync.as_ref().and_then(|s| s.last_synced_at_ms);
+                    if synced.is_some_and(|at| at >= started_ms) {
+                        timing::phase("first_fresh");
+                    }
+                }
                 app.update(&ev);
                 // A prepared write that needs a text opens the editor.
                 if let Some(initial) = app.take_edit() {
@@ -178,7 +196,24 @@ async fn main_loop(
             Event::Tick => events.request_frame(),
             Event::Draw => {
                 app.set_now(ngt_core::time::now_ms());
+                let start = std::time::Instant::now();
                 terminal::draw_synced(tui, |frame| app.render(frame))?;
+                let took = start.elapsed();
+                timing::phase("first_frame");
+                if timing::frame(took) {
+                    // The log queue never waits for the disk.
+                    let size = tui.size().unwrap_or_default();
+                    tracing::warn!(
+                        view = app.view_name(),
+                        cols = size.width,
+                        rows = size.height,
+                        ms = took.as_secs_f64() * 1000.0,
+                        "slow frame"
+                    );
+                }
+                if let Some(at) = key_at.take() {
+                    timing::key_to_frame(at.elapsed());
+                }
             }
             Event::Quit => break,
             Event::Signal(status) => return Ok(Exit::Signal(status)),

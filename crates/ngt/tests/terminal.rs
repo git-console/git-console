@@ -508,6 +508,56 @@ fn the_wheel_moves_the_list_and_the_switch_turns_it_off() {
     assert!(find(&bytes, MOUSE_STOP).is_none());
 }
 
+/// NEX-93: a run logs its startup phases, each slow frame with its view
+/// and size, and its frame and key times at exit; `ngt doctor` shows them.
+/// Debug builds take the budget from `NGT_DEBUG_FRAME_BUDGET_MS`: 0 makes
+/// every frame slow.
+#[test]
+fn a_run_logs_its_phases_and_slow_frames() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("timing");
+    let mut pty = Pty::spawn_with(&sb, &[("NGT_DEBUG_FRAME_BUDGET_MS", "0")]);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    pty.master.write_all(b"j").unwrap();
+    pty.until(Duration::from_millis(300), |_| false);
+    let (status, _) = pty.quit();
+    assert_eq!(status, Some(0));
+
+    let log: String = std::fs::read_dir(sb.root.join("state/logs"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    for phase in ["config", "cache_open", "first_rows", "first_frame"] {
+        let line = format!("phase=\"{phase}\"");
+        assert!(log.contains(&line), "no {line} in the log:\n{log}");
+    }
+    assert!(
+        log.contains("slow frame") && log.contains("view=\"PR list\"") && log.contains("cols=200"),
+        "{log}"
+    );
+    assert!(
+        log.contains("frames this run") && log.contains("keys to frame this run"),
+        "{log}"
+    );
+
+    let out = Command::new(env!("CARGO_BIN_EXE_ngt"))
+        .args(["doctor", "--json"])
+        .env_clear()
+        .envs(sb.env())
+        .output()
+        .unwrap();
+    let doctor: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let run = &doctor["last_run"];
+    assert!(run["phases"]["first_frame"].is_u64(), "{run}");
+    let frames = &run["frames"];
+    assert!(frames["count"].as_u64() > Some(0), "{run}");
+    assert_eq!(
+        frames["over_budget"], frames["count"],
+        "a 0 ms budget: {run}"
+    );
+    assert!(run["keys"]["count"].as_u64() >= Some(1), "{run}");
+}
+
 /// NEX-78: `TERM=dumb` or no `TERM` cannot draw the TUI: exit 2 with a
 /// clear message, before touching the terminal.
 #[test]
