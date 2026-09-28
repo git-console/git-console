@@ -727,7 +727,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(false) => return None,
             Err(e) => {
                 // Do not retry at once: that would spin on a broken cache.
-                tracing::warn!("cannot claim the sync slot: {e}");
+                tracing::warn!("cannot claim the sync slot: {}", e.log_text());
                 self.backoff_until_ms = Some(now + ms(schedule::MANUAL_GAP));
                 return None;
             }
@@ -879,7 +879,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         if let Some(path) = self.history_file() {
             let saved = tokio::task::spawn_blocking(move || history::add(&path, &line)).await;
             if let Ok(Err(e)) = saved {
-                tracing::warn!("cannot save the command history: {e}");
+                tracing::warn!("cannot save the command history: {}", e.log_text());
             }
         }
     }
@@ -1197,7 +1197,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             };
             let saved = tokio::task::spawn_blocking(move || looked::save(&f, &seen)).await;
             if let Ok(Err(e)) = saved {
-                tracing::warn!("cannot save when I last looked: {e}");
+                tracing::warn!("cannot save when I last looked: {}", e.log_text());
             }
         }
         self.send(Update::Activity(Box::new(feed))).await
@@ -1251,7 +1251,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(true) => self.events_claim = Some((cache.clone(), now + ms(every))),
             Ok(false) => return None,
             Err(e) => {
-                tracing::warn!("cannot claim the event sync: {e}");
+                tracing::warn!("cannot claim the event sync: {}", e.log_text());
                 return None;
             }
         }
@@ -1599,7 +1599,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     if let Some((cache, _)) = &self.shown
                         && let Err(e) = cache.hold_sections(self.section().key.clone(), until).await
                     {
-                        tracing::warn!("cannot store the rate-limit wait: {e}");
+                        tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
                     }
                 }
                 if still_open {

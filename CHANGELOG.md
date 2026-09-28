@@ -184,6 +184,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A failed command no longer writes GitHub's error message to the log
+  file; the log gets the HTTP status only. The message can name private
+  repos, and logs are shared in bug reports. The terminal still shows it.
+- `ngt activity` and `ngt landed` in human output now say when the feed
+  is partial: repos that failed to sync or are not synced yet, a history
+  complete only from some time, and landings not read yet or too deep in
+  the history. The JSON output already said so.
 - A repo now leaves "my world" 14 days after its last PR leaves your
   sections. Before, each activity sync renewed its stay, so ngt polled
   every repo you ever reviewed, for ever.

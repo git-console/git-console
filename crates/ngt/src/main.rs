@@ -69,6 +69,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
     let dirs = Dirs::from_env()?;
     start_logging(&dirs)?;
     debug_panic_switch();
+    debug_host_error()?;
 
     let loaded = config::load(&dirs.config_file());
     // Doctor reports a broken config instead of stopping at it.
@@ -218,9 +219,23 @@ fn debug_panic_switch() {
     }
 }
 
-/// Log the error, make sure it reaches the file, then report it.
+/// Development-only way to fail a command with a host error, to test that
+/// the host's text never reaches the log (NEX-110). The value is the
+/// host's message, for example `HTTP 404: Not Found`.
+fn debug_host_error() -> Result<()> {
+    match std::env::var("NGT_DEBUG_HOST_ERROR") {
+        Ok(message) if cfg!(debug_assertions) => Err(Error::Host {
+            host: "github.com".into(),
+            message,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Log the error, make sure it reaches the file, then report it. The log
+/// gets `log_text`: the host's message stays out of it (ADR 0008).
 fn fail(err: &Error, out: OutputMode) -> ExitCode {
-    tracing::error!(code = err.code().as_str(), "{err}");
+    tracing::error!(code = err.code().as_str(), "{}", err.log_text());
     crate::log::flush_global(Duration::from_millis(500));
     output::print_error(err, out);
     ExitCode::from(err.code().exit_status())

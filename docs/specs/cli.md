@@ -18,6 +18,10 @@ additive-only after 1.0.
   `remediation` is absent when there is no fix to suggest.
 - Nothing prints a token. Host text (titles, bodies) is untrusted and has its
   control characters removed in human output.
+- The log file gets each error's code and its own text, never the host's
+  message, which can name private repos (ADR 0008, NEX-110). The terminal
+  and the JSON error keep the full message. Debug builds fail a command
+  with a host error whose message is `NGT_DEBUG_HOST_ERROR`, to test this.
 
 ## Exit statuses
 
@@ -89,6 +93,12 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `not_found` (4). `--after`, `--fields` and `--limit` are refused (2).
 - `--fields a,b` keeps only those row fields (`type` stays); an unknown
   name is `usage`.
+- **Human output** of `activity` and `landed` ends with the rows' count,
+  the repos, the sync age and the account. Before that, one line names
+  what makes the feed partial, in the TUI's words (NEX-110): repos that
+  failed to sync, releases that failed to sync, repos not synced yet, a
+  history complete only from some time, landings not read yet, and
+  landings too deep in the history. A whole feed has no such line.
 - **Untrusted text:** host text is cleaned of control, bidi and invisible
   characters, and of text hidden in Unicode Tags and the Variation
   Selectors Supplement (NEX-77). `meta.untrusted_fields` names the fields

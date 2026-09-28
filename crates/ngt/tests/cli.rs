@@ -237,6 +237,36 @@ fn failed_commands_are_in_the_log() {
     );
 }
 
+/// NEX-110: a host error reaches the terminal in full, and the log only
+/// as its status (ADR 0008): GitHub's message can name private repos, and
+/// users share logs in bug reports.
+#[test]
+fn a_host_error_reaches_the_terminal_but_not_the_log() {
+    let sb = Sandbox::new("host-error-log");
+    let marker = "MARKER-private-org-secret-repo";
+    let message = format!("HTTP 404: Could not resolve to a Repository {marker}");
+    for json in [true, false] {
+        let args: &[&str] = if json {
+            &["pr", "list", "--json"]
+        } else {
+            &["pr", "list"]
+        };
+        let out = sb.run(args, &[("NGT_DEBUG_HOST_ERROR", &message)]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(marker),
+            "the terminal gets it all: {stderr}"
+        );
+        if json {
+            assert_eq!(json_error(&out)["error"]["code"], "host");
+        }
+    }
+    let log = sb.log_text();
+    assert!(log.contains("github.com answered HTTP 404"), "{log}");
+    assert!(!log.contains(marker), "host text in the log:\n{log}");
+}
+
 /// A fake gh on PATH: logged in as `speed` on github.com, with a token the
 /// tests look for in every output.
 const FAKE_TOKEN: &str = "gho_FAKE_TOKEN_must_never_be_printed";

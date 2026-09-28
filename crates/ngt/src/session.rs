@@ -144,7 +144,7 @@ fn preload(dirs: &Dirs, last: &Owner, selector: Option<&Selector>) -> Option<(Ca
     match Cache::open(&dirs.cache, last) {
         Ok(cache) => Some((cache, label(last))),
         Err(e) => {
-            tracing::warn!("cannot open the last account's cache: {e}");
+            tracing::warn!("cannot open the last account's cache: {}", e.log_text());
             None
         }
     }
@@ -204,7 +204,7 @@ async fn connect(
         let (state, owner) = (dirs.state.clone(), owner.clone());
         let _ = tokio::task::spawn_blocking(move || {
             if let Err(e) = accounts::remember(&state, &owner) {
-                tracing::warn!("cannot remember the account: {e}");
+                tracing::warn!("cannot remember the account: {}", e.log_text());
             }
         })
         .await;

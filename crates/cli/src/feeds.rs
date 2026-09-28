@@ -83,12 +83,9 @@ pub async fn activity(
         .iter()
         .map(|r| agent::project(agent::event(r), opts.fields.as_deref()))
         .collect();
-    Ok(render(
-        out,
-        agent::activity_meta(&src.account, &page, src.now_ms),
-        rows,
-        agent::activity_end(&page),
-    ))
+    let meta = agent::activity_meta(&src.account, &page, src.now_ms);
+    let gaps = gaps(&meta, since_ms);
+    Ok(render(out, meta, rows, agent::activity_end(&page), gaps))
 }
 
 /// What landed in the window, as it stands now: a snapshot, no cursor.
@@ -119,12 +116,9 @@ pub async fn landed(
         .map(|r| agent::project(agent::landed(r, src.now_ms), opts.fields.as_deref()))
         .collect();
     rows.extend(agent::branches(&feed.rows, src.now_ms));
-    Ok(render(
-        out,
-        agent::landed_meta(&src.account, &feed, src.now_ms),
-        rows,
-        agent::landed_end(&feed),
-    ))
+    let meta = agent::landed_meta(&src.account, &feed, src.now_ms);
+    let gaps = gaps(&meta, Some(since));
+    Ok(render(out, meta, rows, agent::landed_end(&feed), gaps))
 }
 
 /// Why one PR waits (NEX-101), from the stored detail: GitHub's merge
@@ -154,13 +148,61 @@ pub async fn pr_status(
                 src.account
             )
         }
-        _ => render(out, meta, vec![row], end),
+        _ => render(out, meta, vec![row], end, None),
     })
 }
 
+/// What makes a feed less than whole, in the words of the TUI's feeds
+/// (NEX-110): one line, or `None`. The JSON `meta` carries the same facts.
+/// `since_ms`: the start of the window, if the feed has one.
+fn gaps(meta: &Value, since_ms: Option<i64>) -> Option<String> {
+    let n = |k: &str| meta[k].as_u64().unwrap_or(0);
+    let count = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut notes = Vec::new();
+    if n("failing_repos") > 0 {
+        let repos = count(n("failing_repos"), "repo", "repos");
+        notes.push(format!("{repos} failed to sync"));
+    }
+    if n("releases_failing_repos") > 0 {
+        let repos = count(n("releases_failing_repos"), "repo", "repos");
+        notes.push(format!("releases of {repos} failed to sync"));
+    }
+    if n("unsynced_repos") > 0 {
+        let repos = count(n("unsynced_repos"), "repo", "repos");
+        notes.push(format!("{repos} not synced yet"));
+    }
+    let now = meta["read_at_ms"].as_i64().unwrap_or_default();
+    match (meta["complete_since_ms"].as_i64(), since_ms) {
+        (Some(from), Some(since)) if from > since => notes.push(format!(
+            "complete only from {}",
+            ngt_core::time::ago(now, from)
+        )),
+        // Events: a repo never synced is "not all repos synced yet" below.
+        (None, Some(_)) if meta["command"] == "landed" => {
+            notes.push("history not complete yet".into());
+        }
+        _ => {}
+    }
+    if n("landings_pending") > 0 {
+        let landings = count(n("landings_pending"), "landing", "landings");
+        notes.push(format!("{landings} not read yet"));
+    }
+    if n("landings_unreached") > 0 {
+        let landings = count(n("landings_unreached"), "landing", "landings");
+        notes.push(format!("{landings} too deep in the history"));
+    }
+    (!notes.is_empty()).then(|| notes.join(" · "))
+}
+
 /// NDJSON: one record per line. JSON: one object. Human: one line per
-/// row, then how far to trust it.
-fn render(out: OutputMode, meta: Value, rows: Vec<Value>, end: Value) -> String {
+/// row, then what is missing (`gaps`), then how far to trust it.
+fn render(
+    out: OutputMode,
+    meta: Value,
+    rows: Vec<Value>,
+    end: Value,
+    gaps: Option<String>,
+) -> String {
     match out {
         OutputMode::Ndjson => std::iter::once(&meta)
             .chain(&rows)
@@ -173,6 +215,7 @@ fn render(out: OutputMode, meta: Value, rows: Vec<Value>, end: Value) -> String 
         }
         OutputMode::Human => {
             let mut lines: Vec<String> = rows.iter().map(human).collect();
+            lines.extend(gaps);
             let now = meta["read_at_ms"].as_i64().unwrap_or_default();
             let synced = meta["synced_at_ms"]
                 .as_i64()
@@ -227,5 +270,84 @@ fn human(r: &Value) -> String {
         }
         Some("branch") => format!("{}  tip {}  {}", s("repo"), short("tip"), s("ci")),
         _ => r.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_790_000_000_000;
+    const HOUR: i64 = 3_600_000;
+
+    fn human(meta: Value, since_ms: Option<i64>) -> String {
+        let end = serde_json::json!({ "type": "end", "count": 0 });
+        render(
+            OutputMode::Human,
+            meta.clone(),
+            vec![],
+            end,
+            gaps(&meta, since_ms),
+        )
+    }
+
+    /// NEX-110: the human footer says what the JSON `meta` says about a
+    /// partial feed, in the TUI's words; a whole feed gets no extra line.
+    #[test]
+    fn a_partial_feed_says_what_is_missing() {
+        let meta = serde_json::json!({
+            "command": "landed",
+            "account": "speed@github.com",
+            "read_at_ms": NOW,
+            "repos": 4,
+            "failing_repos": 1,
+            "releases_failing_repos": 1,
+            "unsynced_repos": 1,
+            "synced_at_ms": null,
+            "complete_since_ms": NOW - 3 * HOUR,
+            "landings_pending": 2,
+            "landings_unreached": 1,
+        });
+        assert_eq!(
+            human(meta, Some(NOW - 24 * HOUR)),
+            "1 repo failed to sync · releases of 1 repo failed to sync · 1 repo not synced yet · \
+             complete only from 3h ago · 2 landings not read yet · 1 landing too deep in the history\n\
+             0 rows · 4 repos · not all repos synced yet · speed@github.com"
+        );
+
+        let landed = serde_json::json!({
+            "command": "landed",
+            "account": "speed@github.com",
+            "read_at_ms": NOW,
+            "repos": 2,
+            "failing_repos": 2,
+            "unsynced_repos": 0,
+            "synced_at_ms": NOW - HOUR,
+            "complete_since_ms": null,
+        });
+        assert_eq!(
+            human(landed, Some(NOW - 24 * HOUR)),
+            "2 repos failed to sync · history not complete yet\n\
+             0 rows · 2 repos · synced 1h ago · speed@github.com"
+        );
+
+        let whole = serde_json::json!({
+            "command": "activity",
+            "account": "speed@github.com",
+            "read_at_ms": NOW,
+            "repos": 2,
+            "failing_repos": 0,
+            "synced_at_ms": NOW - HOUR,
+            "complete_since_ms": NOW - 48 * HOUR,
+        });
+        assert_eq!(
+            human(whole.clone(), Some(NOW - 24 * HOUR)),
+            "0 rows · 2 repos · synced 1h ago · speed@github.com"
+        );
+        // A cursor has no window: nothing to be complete from.
+        assert_eq!(
+            human(whole, None),
+            "0 rows · 2 repos · synced 1h ago · speed@github.com"
+        );
     }
 }

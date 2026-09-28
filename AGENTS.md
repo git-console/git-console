@@ -112,7 +112,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - New CLI command: golden JSON test, exit codes documented, readable `--help`.
 - End-to-end tests run the real binary (`CARGO_BIN_EXE_ngt`) with a cleared
   environment and temporary `NGT_*_DIR`s; see `crates/ngt/tests/cli.rs`.
-  Debug builds panic on purpose when `NGT_DEBUG_PANIC` is set, to test the crash path.
+  Debug builds panic on purpose when `NGT_DEBUG_PANIC` is set, to test the crash path,
+  and fail with a host error whose message is `NGT_DEBUG_HOST_ERROR`, to test
+  that host text stays out of the log.
 - Speed gates (ADR 0014): `crates/ngt/tests/terminal.rs` (cold start, smoke,
   tmux), `crates/tui/tests/frame_budget.rs` (release only:
   `cargo test --release -p ngt-tui --test frame_budget`) and
