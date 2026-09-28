@@ -4047,7 +4047,7 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
             .answers
             .lock()
             .unwrap()
-            .extend([found(prs.clone()), found(prs)]);
+            .extend([found(prs.clone()), found(prs.clone()), found(prs)]);
         let first: Vec<_> = (53..=62).map(|n| read(n, u64::from(n == 62))).collect();
         let mut answers = vec![Ok(first)];
         answers.extend((0..5).map(|_| Ok(vec![])));
@@ -4081,6 +4081,64 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
         assert!(!calls[6].iter().any(|a| a == "PR_61"), "61 was read");
         assert_eq!(ci(last_section(&run.seen), 62), known(CiState::Expected));
         assert!(!kinds(&run.seen).iter().any(|k| k.starts_with("Blocked")));
+        // NEX-104: the section says why; "passing" may hide a waiting run.
+        let why = |seen: &[Update]| last_section(seen).sync.clone().unwrap().waiting_error;
+        assert!(
+            why(&run.seen).is_some_and(|w| w.contains("the read failed")),
+            "{:?}",
+            why(&run.seen)
+        );
+        // A good read clears it.
+        run.sync_done().await;
+        assert_eq!(why(&run.seen), None);
+    })
+    .await;
+}
+
+/// NEX-104: a rate limit on the waiting-workflow read holds the next sync
+/// of every section, here and in other processes, as after a search.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limited_waiting_read_holds_the_sections() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("waiting-rate-limit");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let mut p = pr(1);
+        p.details = Some(PrDetails {
+            base_ref: None,
+            my_review: None,
+            review_decision: None,
+            ci_state: Some(CiState::Success),
+            head_sha: Some("a".repeat(40)),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+        });
+        let state = Arc::new(State::default());
+        state.answers.lock().unwrap().push_back(found(vec![p]));
+        state
+            .waiting
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 600,
+            }));
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        run.sync_done().await;
+        let sync = last_section(&run.seen).sync.clone().unwrap();
+        assert!(sync.last_error.is_none(), "the list itself is good");
+        assert!(sync.waiting_error.is_some());
+        let held = cache
+            .schedule_state(Section::review_queue().key)
+            .await
+            .unwrap()
+            .next_allowed_at_ms;
+        assert!(
+            held.is_some_and(|at| at >= clock() + 590_000),
+            "held until {held:?}"
+        );
     })
     .await;
 }

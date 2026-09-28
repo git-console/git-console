@@ -519,6 +519,16 @@ impl PrListView {
             text.push_str(&format!(" · first {n} of {total} shown"));
             style = t.warn;
         }
+        // The waiting-workflow read failed (NEX-104): a "passing" row may
+        // hide a workflow that waits for approval.
+        if let Some(why) = &s.waiting_error {
+            text.push_str(&format!(
+                " · {} waiting workflows not read: {}",
+                i.error,
+                clean(why)
+            ));
+            style = t.warn;
+        }
         // Rows the last sync did not see (NEX-91).
         let synced = s.last_synced_at_ms;
         let unseen = self.prs().iter().filter(|p| unseen(p, synced)).count();

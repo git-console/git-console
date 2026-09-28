@@ -371,9 +371,37 @@ pub async fn sync_section<P: Provider>(
                 .await
                 .map_err(fail)?;
             // Workflows that wait for approval (NEX-89). A failure keeps
-            // the rows; it does not fail the sync.
-            if let Err(e) = read_waiting(provider, cache, &section.key, clock).await {
-                tracing::warn!("cannot read waiting workflows: {}", e.log_text());
+            // the rows and the sync, but the section says why (NEX-104):
+            // "passing" may then miss a workflow that waits. A rate limit
+            // holds the next sync, as it does after a failed search.
+            let waiting = match read_waiting(provider, cache, &section.key, clock).await {
+                Ok(()) => None,
+                Err(e) => {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "cannot read waiting workflows: {}",
+                        e.log_text()
+                    );
+                    if let Error::RateLimited {
+                        retry_after_secs, ..
+                    } = &e
+                    {
+                        let until = clock().saturating_add(wait_ms(*retry_after_secs));
+                        if let Err(e) = cache.hold_sections(section.key.clone(), until).await {
+                            tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
+                        }
+                    }
+                    Some(e.to_string())
+                }
+            };
+            if let Err(e) = cache
+                .record_waiting_error(section.key.clone(), waiting)
+                .await
+            {
+                tracing::warn!(
+                    "cannot store the waiting-workflow outcome: {}",
+                    e.log_text()
+                );
             }
             // Retention, once a day, after a good sync (NEX-53). A failure
             // here keeps the rows; it does not fail the sync.

@@ -129,6 +129,9 @@ pub struct SyncStatus {
     pub next_allowed_at_ms: Option<i64>,
     /// PRs the last good fetch could not see (NEX-63).
     pub hidden: Option<crate::provider::Hidden>,
+    /// Why the last read of waiting workflows failed (NEX-104). A PR's
+    /// "passing" may then hide a workflow that waits for approval.
+    pub waiting_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,10 +204,10 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
     p.head_sha, p.detail_fetched_at_ms, p.body, p.my_review_known, p.my_review_oid,
     p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
-    p.head_at_ms, r.is_private, r.ci_retention_days, p.review_known,
+    p.head_at_ms, r.ci_retention_days, p.review_known,
     CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 29;
+const COLUMN_COUNT: usize = 28;
 
 pub(super) fn section(
     conn: &Connection,
@@ -252,7 +255,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         .query_row(
             "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
                     last_error_code, last_error, next_allowed_at_ms,
-                    hidden_count, hidden_why, hidden_hint, last_synced_end_ms
+                    hidden_count, hidden_why, hidden_hint, last_synced_end_ms, waiting_error
              FROM sync_state WHERE scope = ?1",
             [super::write::section_scope(section_key)],
             |r| {
@@ -271,6 +274,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
                         r.get::<_, Option<String>>(8)?,
                         r.get::<_, Option<String>>(9)?,
                         r.get::<_, Option<i64>>(10)?,
+                        r.get::<_, Option<String>>(11)?,
                     ),
                 ))
             },
@@ -279,7 +283,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         .map_err(|e| Error::cache("read section state", e))?;
     let Some((
         (attempt, synced, complete, total, code, message, next_allowed),
-        (hidden_count, hidden_why, hidden_hint, synced_end),
+        (hidden_count, hidden_why, hidden_hint, synced_end, waiting_error),
     )) = row
     else {
         return Ok(None);
@@ -313,6 +317,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         },
         next_allowed_at_ms: next_allowed,
         hidden,
+        waiting_error,
     }))
 }
 
@@ -1290,7 +1295,6 @@ struct Raw {
     ci_known: bool,
     ci_at_ms: Option<i64>,
     head_at_ms: Option<i64>,
-    is_private: bool,
     ci_retention_days: Option<i64>,
     review_known: bool,
     waiting: Option<i64>,
@@ -1324,10 +1328,9 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         ci_known: row.get(22).map_err(e)?,
         ci_at_ms: row.get(23).map_err(e)?,
         head_at_ms: row.get(24).map_err(e)?,
-        is_private: row.get(25).map_err(e)?,
-        ci_retention_days: row.get(26).map_err(e)?,
-        review_known: row.get(27).map_err(e)?,
-        waiting: row.get(28).map_err(e)?,
+        ci_retention_days: row.get(25).map_err(e)?,
+        review_known: row.get(26).map_err(e)?,
+        waiting: row.get(27).map_err(e)?,
     })
 }
 
@@ -1376,7 +1379,6 @@ impl Raw {
                         .ci_retention_days
                         .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
                         .transpose()?,
-                    private: self.is_private,
                 },
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(
@@ -1587,7 +1589,7 @@ fn landed_rows<P: rusqlite::Params>(
         .prepare(&format!(
             "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
                     e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
-                    s.push_since_ms, s.queue_since_ms, mc.seq, r.is_private, r.ci_retention_days
+                    s.push_since_ms, s.queue_since_ms, mc.seq, r.ci_retention_days
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -1650,7 +1652,7 @@ fn landed_rows<P: rusqlite::Params>(
             Option<i64>,
             Option<i64>,
         ),
-        (bool, Option<i64>),
+        Option<i64>,
     );
     let raw: Vec<Raw> = stmt
         .query_map(values, |r| {
@@ -1673,7 +1675,7 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(12)?,
                     r.get(13)?,
                 ),
-                (r.get(14)?, r.get(15)?),
+                r.get(14)?,
             ))
         })
         .map_err(|e| Error::cache("read landed feed", e))?
@@ -1688,7 +1690,7 @@ fn landed_rows<P: rusqlite::Params>(
     for (
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
-        (private, retention_days),
+        retention_days,
     ) in raw
     {
         let runs: Vec<WorkflowRun> = runs_of
@@ -1814,7 +1816,6 @@ fn landed_rows<P: rusqlite::Params>(
                 days: retention_days
                     .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
                     .transpose()?,
-                private,
             },
             reverts,
             reverted_by,

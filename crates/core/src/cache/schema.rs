@@ -524,6 +524,12 @@ ALTER TABLE sync_state ADD COLUMN last_synced_end_ms INTEGER
 INSERT INTO pr_fts (pr_fts, rank) VALUES ('secure-delete', 1);
 INSERT INTO pr_fts (pr_fts) VALUES ('rebuild');
 "#,
+    // Step 23 (NEX-104): why the last read of a section's waiting
+    // workflows failed; NULL after a good read. The stored counts stay
+    // either way, so "passing" may miss a workflow that waits.
+    r#"
+ALTER TABLE sync_state ADD COLUMN waiting_error TEXT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

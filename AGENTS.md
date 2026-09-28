@@ -372,7 +372,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   "unknown", never "none" (NEX-75).
 - A repo's CI retention (`/repos/{o}/{r}/actions/permissions/artifact-and-log-retention`)
   answers only for repos you belong to; a public repo you do not belong
-  to answers 403 (NEX-75). Resolve "no checks" through
+  to answers 403 (NEX-75). Any repo, public too, can set 1 to 90 days,
+  so an unread setting counts as 1 day (NEX-104). Resolve "no checks" through
   `PrDetailsView::ci(now)` and a landed row through `LandedRow::ci_at(now)`,
   never from the stored field alone.
 - ratatui drops control characters (ESC, BEL) from cells, so a TUI

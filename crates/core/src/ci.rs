@@ -1,26 +1,25 @@
 //! How long a host keeps CI history, and what an empty answer means then
 //! (NEX-75). From 2026-10-01 GitHub deletes checks, runs and statuses
-//! older than a repo's retention (default 90 days, the public maximum;
-//! private repos can set down to 1 day). After that, "no checks" for an
-//! old commit is not a fact: the history may be gone. ngt says "unknown".
+//! older than a repo's retention (default 90 days; any repo, public or
+//! private, can set down to 1 day). After that, "no checks" for an old
+//! commit is not a fact: the history may be gone. ngt says "unknown".
 
 /// A day, in ms.
 pub const DAY_MS: i64 = 86_400_000;
 
-/// A repo's retention as far as ngt knows it. The default is a public
-/// repo whose retention was not read: 90 days.
+/// A repo's retention as far as ngt knows it. The default: not read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Retention {
     /// Read from the host; `None` when it could not be read.
     pub days: Option<u32>,
-    pub private: bool,
 }
 
 impl Retention {
-    /// The days to trust an empty answer for. Unread: 90 for a public repo
-    /// (its maximum), 1 for a private one (its minimum).
+    /// The days to trust an empty answer for. Unread: 1, the minimum a
+    /// repo can set (NEX-104). A non-member cannot read a public repo's
+    /// setting, and 90 is its maximum, not a floor.
     pub fn days(self) -> u32 {
-        self.days.unwrap_or(if self.private { 1 } else { 90 })
+        self.days.unwrap_or(1)
     }
 
     /// No CI data for something created at `at_ms` may be deleted data.
@@ -66,23 +65,17 @@ mod tests {
 
     #[test]
     fn an_empty_answer_is_trusted_only_within_the_retention() {
-        let public = Retention {
-            days: None,
-            private: false,
-        };
-        let private = Retention {
-            days: None,
-            private: true,
-        };
-        let read = Retention {
-            days: Some(30),
-            private: true,
-        };
-        assert_eq!((public.days(), private.days(), read.days()), (90, 1, 30));
-        assert!(!public.may_have_expired(Some(NOW - 89 * DAY_MS), NOW));
-        assert!(public.may_have_expired(Some(NOW - 90 * DAY_MS), NOW));
-        assert!(private.may_have_expired(Some(NOW - 2 * DAY_MS), NOW));
+        let unread = Retention { days: None };
+        let one = Retention { days: Some(1) };
+        let read = Retention { days: Some(30) };
+        assert_eq!((unread.days(), one.days(), read.days()), (1, 1, 30));
+        // Unread, public or private: only the minimum is sure (NEX-104).
+        assert!(!unread.may_have_expired(Some(NOW - DAY_MS + 1), NOW));
+        assert!(unread.may_have_expired(Some(NOW - DAY_MS), NOW));
+        assert!(unread.may_have_expired(Some(NOW - 2 * DAY_MS), NOW));
+        assert!(one.may_have_expired(Some(NOW - 2 * DAY_MS), NOW));
         assert!(!read.may_have_expired(Some(NOW - 29 * DAY_MS), NOW));
+        assert!(read.may_have_expired(Some(NOW - 30 * DAY_MS), NOW));
         assert!(
             read.may_have_expired(None, NOW),
             "an unknown time may be old"

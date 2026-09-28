@@ -426,6 +426,17 @@ impl Cache {
         .await
     }
 
+    /// Why a section's last waiting-workflow read failed; `None` after a
+    /// good read (NEX-104).
+    pub async fn record_waiting_error(
+        &self,
+        section_key: String,
+        error: Option<String>,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_waiting_error(conn, &section_key, error.as_deref()))
+            .await
+    }
+
     /// Hold every section's next try until `until_ms` or later (NEX-52).
     pub async fn hold_sections(&self, section_key: String, until_ms: i64) -> Result<()> {
         self.call(move |conn| write::hold_sections(conn, &section_key, until_ms))

@@ -1145,28 +1145,22 @@ fn no_checks_on_an_old_head_is_unknown() {
         retention,
         review_known: true,
     };
-    let public = Retention::default();
-    let private = Retention {
-        days: None,
-        private: true,
-    };
-    let thirty = Retention {
-        days: Some(30),
-        private: true,
-    };
+    // Unread: a public repo may keep CI for only 1 day (NEX-104).
+    let unread = Retention::default();
+    let thirty = Retention { days: Some(30) };
     let expired = CiNow::Unknown(Why::MayHaveExpired);
-    assert_eq!(view(Some(10), public).ci(NOW), CiNow::Known(None));
-    assert_eq!(view(Some(100), public).ci(NOW), expired);
-    assert_eq!(view(Some(2), private).ci(NOW), expired);
+    assert_eq!(view(Some(0), unread).ci(NOW), CiNow::Known(None));
+    assert_eq!(view(Some(2), unread).ci(NOW), expired);
+    assert_eq!(view(Some(10), unread).ci(NOW), expired);
     assert_eq!(view(Some(20), thirty).ci(NOW), CiNow::Known(None));
     assert_eq!(view(Some(31), thirty).ci(NOW), expired);
     assert_eq!(
-        view(None, public).ci(NOW),
+        view(None, thirty).ci(NOW),
         expired,
         "an unknown date may be old"
     );
     // A state is a state, however old.
-    let mut v = view(Some(400), public);
+    let mut v = view(Some(400), unread);
     v.ci_state = Some(CiState::Failure);
     assert_eq!(v.ci(NOW), CiNow::Known(Some(CiState::Failure)));
 }
@@ -1353,10 +1347,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 22 to 3, as a cache from an older release would be.
+    // Undo steps 23 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "INSERT INTO pr_fts (pr_fts, rank) VALUES ('secure-delete', 0);
+        "ALTER TABLE sync_state DROP COLUMN waiting_error;
+         INSERT INTO pr_fts (pr_fts, rank) VALUES ('secure-delete', 0);
          ALTER TABLE sync_state DROP COLUMN last_synced_end_ms;
          ALTER TABLE landed_sync DROP COLUMN runs_full_ms;
          ALTER TABLE pr_detail_state DROP COLUMN merge_json;

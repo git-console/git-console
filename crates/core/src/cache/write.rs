@@ -360,6 +360,21 @@ pub(super) fn record_section_failure(
 /// Hold every section's next try until `until_ms` or later (NEX-52): a
 /// rate limit binds the whole account, and other processes read this.
 /// A later stored wait stays.
+/// The outcome of a section's waiting-workflow read (NEX-104): why it
+/// failed, or `None` after a good read. The stored counts stay either way.
+pub(super) fn record_waiting_error(
+    conn: &Connection,
+    section_key: &str,
+    error: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE sync_state SET waiting_error = ?2 WHERE scope = ?1",
+        params![section_scope(section_key), error],
+    )
+    .map_err(|e| Error::cache("store the waiting-workflow error", e))?;
+    Ok(())
+}
+
 pub(super) fn hold_sections(conn: &Connection, section_key: &str, until_ms: i64) -> Result<()> {
     conn.execute(
         "INSERT INTO sync_state (scope, next_allowed_at_ms) VALUES (?1, ?2)

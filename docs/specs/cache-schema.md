@@ -403,8 +403,9 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     - `repos.ci_retention_days` is read once a day per world repo
       (`/repos/{o}/{r}/actions/permissions/artifact-and-log-retention`).
       NULL after a check means the token may not read it (a public repo
-      you do not belong to answers 403): then 90 days for a public repo
-      (its maximum), 1 day for a private one (its minimum).
+      you do not belong to answers 403): then 1 day, the minimum any repo
+      can set (NEX-104). 90 days is the maximum, not a floor: a public
+      repo may keep CI history for only 1 day.
 
 26. Checks and waiting workflows (schema step 18, NEX-89).
     - GitHub's rollup `state` depends on the query. Asked alone, as the
@@ -432,7 +433,11 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
       rollup that changed since the read (a read right after a push can
       come before GitHub made the suites), or workflows still waiting.
       The PR detail reads them too. A read never replaces a newer one. A
-      failed read keeps what is stored and does not fail the sync. Each
+      failed read keeps what is stored and does not fail the sync, but
+      `sync_state.waiting_error` (schema step 23, NEX-104) keeps why,
+      and the section's status line says it until a read works: a
+      "passing" row may then hide a workflow that waits. A rate limit
+      holds every section's next sync, as after a failed search. Each
       suite's run count is a lookup of its own: a batch GitHub stops at
       its resource limits is read again in halves (NEX-99).
 

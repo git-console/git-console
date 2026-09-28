@@ -184,6 +184,16 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- CI read as known when ngt could not know it (NEX-104):
+  - A public repo whose CI retention ngt cannot read (you are not a
+    member) showed "no checks" as a fact for 90 days. Public repos can
+    keep CI history for only 1 day, and from 2026-10-01 GitHub deletes
+    old checks too. After 1 day, "no checks" now reads "unknown (CI
+    history may have expired)".
+  - When the read of workflows that wait for approval failed, a PR
+    still read "passing" with no word why. The section's status line
+    now says "waiting workflows not read: <reason>" until a read works,
+    and a rate limit there holds the next sync.
 - A failed command no longer writes GitHub's error message to the log
   file; the log gets the HTTP status only. The message can name private
   repos, and logs are shared in bug reports. The terminal still shows it.

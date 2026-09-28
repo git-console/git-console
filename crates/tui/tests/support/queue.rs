@@ -93,6 +93,7 @@ pub fn app_with_full_list() -> (App, Sink) {
             last_error: None,
             next_allowed_at_ms: None,
             hidden: None,
+            waiting_error: None,
         }),
         prs: (0..LIST_LIMIT as u64).map(pr).collect(),
     }));

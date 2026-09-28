@@ -160,6 +160,7 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
         }),
         next_allowed_at_ms: None,
         hidden: None,
+        waiting_error: None,
     }
 }
 
@@ -332,6 +333,7 @@ fn list_never_synced_and_failed_says_so() {
             }),
             next_allowed_at_ms: None,
             hidden: None,
+            waiting_error: None,
         }),
         prs: vec![],
     };
@@ -1787,6 +1789,26 @@ fn hidden_prs_are_said_with_what_to_do() {
         "{empty}"
     );
     assert!(!empty.contains("No pull requests in"), "{empty}");
+}
+
+/// NEX-104: a failed waiting-workflow read is said on the status line: a
+/// "passing" row may hide a workflow that waits for approval.
+#[test]
+fn a_failed_waiting_read_is_said() {
+    let mut sync = synced(MIN, None);
+    sync.waiting_error = Some("GitHub's rate limit is used up; it resets in 10m".into());
+    let view = SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(sync),
+        prs: queue(),
+    };
+    let h = Harness::new(IconSet::Unicode).with(view);
+    insta::assert_snapshot!("list_waiting_error_200x12", h.screen(200, 12));
+    let screen = h.screen(200, 12);
+    assert!(
+        screen.contains("waiting workflows not read: GitHub's rate limit"),
+        "{screen}"
+    );
 }
 
 /// NEX-73: the list states that had no snapshot: typing a filter, a filter
