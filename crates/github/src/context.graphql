@@ -1,0 +1,11 @@
+# One context of a rollup: a check run or a commit status (NEX-26,
+# NEX-89). Its own file: GitHub rejects a query with an unused fragment,
+# and the page query needs only this one.
+fragment Context on StatusCheckRollupContext {
+  __typename
+  ... on CheckRun {
+    databaseId name status conclusion startedAt completedAt detailsUrl
+    checkSuite { workflowRun { event workflow { name } } }
+  }
+  ... on StatusContext { id context state targetUrl createdAt }
+}

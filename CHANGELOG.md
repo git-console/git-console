@@ -164,6 +164,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A PR whose workflows wait for a maintainer's approval no longer shows
+  "passing": its tests never ran. The list and the PR view say
+  "expected", and the PR view says how many workflows wait. GitHub's
+  rollup leaves them out (cli/cli#14474).
+- Opening a PR no longer turns its CI "failing" when a newer run replaced
+  a cancelled one: the PR view read GitHub's rollup in a form that counts
+  replaced runs. The PR view's Checks line counts only the newest run of
+  each check, says how many replaced runs it left out, and reads every
+  page of checks, so a failure past the first 100 counts.
 - The first frame no longer waits for the terminal's keyboard answer. A
   terminal that never answers held the start for 2 s; now ngt draws at
   once and reads keys after at most 250 ms. After the editor and after

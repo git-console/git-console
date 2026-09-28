@@ -164,6 +164,23 @@ impl Cache {
             .await
     }
 
+    /// Store the waiting workflows read after a sync (NEX-89).
+    pub async fn record_waiting(
+        &self,
+        started_ms: i64,
+        reads: Vec<crate::provider::Waiting>,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_waiting_reads(conn, started_ms, &reads))
+            .await
+    }
+
+    /// Node IDs of a section's open PRs whose waiting workflows are due
+    /// (NEX-89), most recently updated first, at most `limit`.
+    pub async fn waiting_due(&self, section_key: String, limit: usize) -> Result<Vec<String>> {
+        self.call(move |conn| read::waiting_due(conn, &section_key, limit))
+            .await
+    }
+
     /// The repos of my world: every repo with a PR in a section (NEX-48).
     pub async fn world_repos(&self, since_ms: i64) -> Result<Vec<u64>> {
         self.call(move |conn| read::world_repos(conn, since_ms))

@@ -471,6 +471,28 @@ ALTER TABLE repos ADD COLUMN ci_retention_checked_ms INTEGER
 ALTER TABLE pull_requests ADD COLUMN review_known INTEGER NOT NULL DEFAULT 1
   CHECK (review_known IN (0, 1) AND (review_known = 1 OR review_decision IS NULL));
 "#,
+    // Step 18 (NEX-89): `pr_checks.event` tells runs apart, so the PR
+    // view counts only the newest run of each check; `events_known` is 0
+    // on checks stored before this step. `waiting_*` hold the workflows
+    // that wait for a maintainer's approval on a head: read for
+    // `waiting_head`, when GitHub's rollup was `waiting_rollup` ('none':
+    // no rollup, 'unknown': not readable), at `waiting_at_ms`.
+    // `waiting_count` NULL: the suites could not be counted.
+    r#"
+ALTER TABLE pr_checks ADD COLUMN event TEXT;
+ALTER TABLE pr_detail_state ADD COLUMN events_known INTEGER NOT NULL DEFAULT 0
+  CHECK (events_known IN (0, 1));
+ALTER TABLE pull_requests ADD COLUMN waiting_head TEXT
+  CHECK (waiting_head IS NULL OR length(waiting_head) IN (40, 64));
+ALTER TABLE pull_requests ADD COLUMN waiting_count INTEGER
+  CHECK (waiting_count IS NULL OR (waiting_head IS NOT NULL AND waiting_count >= 0));
+ALTER TABLE pull_requests ADD COLUMN waiting_rollup TEXT
+  CHECK ((waiting_rollup IS NULL) = (waiting_head IS NULL)
+         AND (waiting_rollup IS NULL OR waiting_rollup IN
+              ('success', 'failure', 'pending', 'error', 'expected', 'none', 'unknown')));
+ALTER TABLE pull_requests ADD COLUMN waiting_at_ms INTEGER
+  CHECK ((waiting_at_ms IS NULL) = (waiting_head IS NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

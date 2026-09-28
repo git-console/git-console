@@ -1,0 +1,17 @@
+# A head commit's CI (NEX-89). GitHub's rollup `state` depends on the
+# query: alone it counts only the newest run of each check, as the merge
+# box does; next to `contexts` it counts every run. So the contexts come
+# through the alias `ci`, and `statusCheckRollup { state }` stays the
+# list's value.
+fragment HeadCi on Commit {
+  id
+  statusCheckRollup { state }
+  ci: statusCheckRollup {
+    contexts(first: 100) {
+      totalCount
+      pageInfo { hasNextPage endCursor }
+      nodes { ...Context }
+    }
+  }
+  ...Waiting
+}

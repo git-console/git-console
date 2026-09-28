@@ -398,6 +398,34 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
       you do not belong to answers 403): then 90 days for a public repo
       (its maximum), 1 day for a private one (its minimum).
 
+26. Checks and waiting workflows (schema step 18, NEX-89).
+    - GitHub's rollup `state` depends on the query. Asked alone, as the
+      list asks, it counts only the newest run of each check, as the merge
+      box does. Asked next to `contexts`, it counts every run: a cancelled
+      run that a newer run replaced makes it FAILURE. The PR detail
+      therefore reads the contexts through the alias `ci`, and stores the
+      rollup asked alone, so opening a PR never changes its CI state.
+    - `pr_checks.event` holds the event of a run's workflow. The PR view
+      counts only the newest run of a check: same name, workflow and
+      event; the higher run ID is newer (`core::checks::newest`, the rule
+      of `gh pr checks`). `events_known = 0` marks checks stored before
+      this step: nothing is dropped then. The PR detail reads every page
+      of contexts (at most 20).
+    - The rollup ignores workflows that wait for a maintainer's approval
+      (check suites `ACTION_REQUIRED` with no runs): a head whose tests
+      never ran reads "passing". `waiting_count` holds them for
+      `waiting_head`, read at `waiting_at_ms` while the rollup was
+      `waiting_rollup`; NULL: more than 100 suites, not counted. They
+      apply only while the row's head is `waiting_head`. With some
+      waiting, "passing" and "no checks" read "expected"
+      (`PrDetailsView::ci`); failing and pending stay.
+    - After each section sync, the open rows that are due are read, most
+      recently updated first, 20 per query, at most 60: a new head, a
+      rollup that changed since the read (a read right after a push can
+      come before GitHub made the suites), or workflows still waiting.
+      The PR detail reads them too. A read never replaces a newer one. A
+      failed read keeps what is stored and does not fail the sync.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

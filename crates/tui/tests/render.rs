@@ -67,6 +67,7 @@ fn pr(
             fetched_at_ms: NOW - 2 * MIN,
             ci_known: true,
             ci_at_ms: NOW - 2 * MIN,
+            waiting: None,
             head_at_ms: Some(NOW - 2 * MIN),
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
@@ -743,6 +744,7 @@ fn check(key: &str, name: &str, status: &str, conclusion: Option<&str>, ago: i64
         kind: CheckKind::Run,
         name: name.into(),
         workflow: Some("CI".into()),
+        event: None,
         status: Some(status.into()),
         conclusion: conclusion.map(str::to_owned),
         started_at_ms: Some(NOW - ago - MIN),
@@ -794,6 +796,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                 ),
             ],
             checks_total: 5,
+            events_known: true,
             reviews: vec![ReviewRecord {
                 author_login: Some("lena-s".into()),
                 author_is_bot: false,
@@ -1070,6 +1073,56 @@ fn detail_with_checks_and_threads_ascii() {
     h.press(KeyCode::Enter);
     h.app.update(&Update::Pr(Box::new(with_detail(20_000))));
     insta::assert_snapshot!(h.screen(80, 40));
+}
+
+/// NEX-89: only the newest run of a check counts, workflows that wait
+/// for approval are said, and the CI line names GitHub's rollup when the
+/// waiting workflows make it differ.
+#[test]
+fn replaced_runs_and_waiting_workflows_are_said() {
+    let mut view = with_detail(MIN);
+    let d = view.detail.as_mut().unwrap();
+    let on_pr = |mut c: CheckRecord| {
+        c.event = Some("pull_request".into());
+        c
+    };
+    d.checks = vec![
+        on_pr(check(
+            "run:1",
+            "build",
+            "COMPLETED",
+            Some("CANCELLED"),
+            5 * MIN,
+        )),
+        on_pr(check(
+            "run:2",
+            "build",
+            "COMPLETED",
+            Some("SUCCESS"),
+            3 * MIN,
+        )),
+        on_pr(check(
+            "run:3",
+            "lint",
+            "COMPLETED",
+            Some("SKIPPED"),
+            3 * MIN,
+        )),
+    ];
+    d.checks_total = 3;
+    let s = view.summary.details.as_mut().unwrap();
+    s.ci_state = Some(CiState::Success);
+    s.waiting = Some(10);
+    let screen = opened_with(view).screen(120, 30);
+    for want in [
+        "Checks 1 passed, 1 skipped · 1 replaced run not counted · 10 workflows wait for approval",
+        "10 workflows wait for approval by a maintainer",
+        "expected (as of 2m ago; GitHub's rollup says passing)",
+    ] {
+        assert!(screen.contains(want), "{want}\n{screen}");
+    }
+    assert!(!screen.contains("cancelled"), "{screen}");
+    insta::assert_snapshot!(screen);
 }
 
 /// A list the host cut says so; a failed fetch says so and keeps the data.
@@ -2292,6 +2345,7 @@ mod since_review {
                 fetched_at_ms: NOW,
                 ci_known: true,
                 ci_at_ms: NOW,
+                waiting: None,
                 head_at_ms: Some(NOW),
                 retention: ngt_core::ci::Retention::default(),
                 review_known: true,

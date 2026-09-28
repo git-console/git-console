@@ -4,6 +4,7 @@ pub mod access;
 pub mod activity;
 pub mod auth;
 pub mod blobs;
+pub mod checks;
 pub mod client;
 pub mod detail;
 pub mod files;
@@ -112,7 +113,8 @@ impl Provider for GitHub {
             .client
             .graphql::<detail::DetailData>(detail::QUERY, serde_json::json!({ "id": node_id }))
             .await?;
-        detail::to_record(self.client.host(), answer.data)
+        let (d, read) = detail::to_record(self.client.host(), answer.data)?;
+        detail::more_checks(&self.client, d, read).await
     }
 
     async fn pr_by_number(
@@ -130,7 +132,15 @@ impl Provider for GitHub {
                 serde_json::json!({ "owner": owner, "name": name, "number": number }),
             )
             .await?;
-        detail::to_record(self.client.host(), answer.data.into())
+        let (d, read) = detail::to_record(self.client.host(), answer.data.into())?;
+        detail::more_checks(&self.client, d, read).await
+    }
+
+    async fn waiting_workflows(
+        &self,
+        node_ids: &[String],
+    ) -> Result<Vec<ngt_core::provider::Waiting>> {
+        checks::waiting_of(&self.client, node_ids).await
     }
 
     async fn repo_activity(

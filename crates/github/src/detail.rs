@@ -8,20 +8,22 @@
 //! the fetch, and nothing reaches the cache. Check status and conclusion are
 //! kept verbatim; the view decides what it knows.
 
-use ngt_core::cache::{
-    CheckKind, CheckRecord, CommentRecord, PrDetailRecord, ReviewRecord, ThreadRecord,
-};
+use ngt_core::cache::{CommentRecord, PrDetailRecord, ReviewRecord, ThreadRecord};
 use ngt_core::{Error, Result};
 use ngt_proto::Host;
 use serde::Deserialize;
 
+use crate::checks::{self, HeadCi};
 use crate::search;
 use crate::time::parse_ms;
 
 /// One PR by its node ID: the refresh of an open PR.
 pub const QUERY: &str = concat!(
     "query ($id: ID!) { node(id: $id) { __typename ...Detail } }\n",
-    include_str!("detail.graphql")
+    include_str!("detail.graphql"),
+    include_str!("ci.graphql"),
+    include_str!("context.graphql"),
+    include_str!("waiting.graphql")
 );
 
 /// One PR by owner, name and number: `:pr show owner/repo#123` when the
@@ -32,7 +34,10 @@ pub const BY_NUMBER: &str = concat!(
     "    pullRequest(number: $number) { __typename ...Detail }\n",
     "  }\n",
     "}\n",
-    include_str!("detail.graphql")
+    include_str!("detail.graphql"),
+    include_str!("ci.graphql"),
+    include_str!("context.graphql"),
+    include_str!("waiting.graphql")
 );
 
 #[derive(Debug, Deserialize)]
@@ -94,53 +99,10 @@ struct CommitNode {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Commit {
     oid: String,
-    status_check_rollup: Option<Rollup>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Rollup {
-    contexts: Page<GqlCheck>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GqlCheck {
-    #[serde(rename = "__typename")]
-    typename: String,
-    // CheckRun
-    database_id: Option<u64>,
-    name: Option<String>,
-    status: Option<String>,
-    conclusion: Option<String>,
-    started_at: Option<String>,
-    completed_at: Option<String>,
-    details_url: Option<String>,
-    check_suite: Option<CheckSuite>,
-    // StatusContext
-    id: Option<String>,
-    context: Option<String>,
-    state: Option<String>,
-    target_url: Option<String>,
-    created_at: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CheckSuite {
-    workflow_run: Option<WorkflowRun>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkflowRun {
-    workflow: Workflow,
-}
-
-#[derive(Debug, Deserialize)]
-struct Workflow {
-    name: String,
+    #[serde(flatten)]
+    ci: HeadCi,
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,8 +157,9 @@ struct GqlComment {
     diff_hunk: Option<String>,
 }
 
-/// Convert the answer for one PR.
-pub fn to_record(host: &Host, data: DetailData) -> Result<PrDetailRecord> {
+/// Convert the answer for one PR. The checks hold the first page; `Read`
+/// knows whether more pages are left (`more_checks`).
+pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, checks::Read)> {
     let bad = |what: &str| Error::Host {
         host: host.to_string(),
         message: format!("PR detail answer is missing or has an invalid {what}"),
@@ -226,19 +189,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<PrDetailRecord> {
             message: "the PR's head commit changed during the query; try again".into(),
         });
     }
-    let (checks, checks_total) = match last.commit.status_check_rollup {
-        None => (Vec::new(), 0),
-        Some(r) => (
-            r.contexts
-                .nodes
-                .into_iter()
-                .flatten()
-                .filter_map(|c| check(c).transpose())
-                .collect::<Result<Vec<_>, String>>()
-                .map_err(|what| bad(&what))?,
-            r.contexts.total_count,
-        ),
-    };
+    let mut read = last.commit.ci.read().map_err(|what| bad(&what))?;
 
     let reviews = extra.latest_reviews.ok_or_else(|| bad("reviews"))?;
     let requests = extra
@@ -252,11 +203,12 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<PrDetailRecord> {
     {
         return Err(bad("merge commit"));
     }
-    Ok(PrDetailRecord {
+    let record = PrDetailRecord {
         pr,
         merge_oid,
-        checks,
-        checks_total,
+        checks: std::mem::take(&mut read.checks),
+        checks_total: read.total,
+        waiting: read.waiting,
         reviews: reviews
             .nodes
             .into_iter()
@@ -284,53 +236,22 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<PrDetailRecord> {
             .collect::<Result<Vec<_>, String>>()
             .map_err(|what| bad(&what))?,
         threads_total: threads.total_count,
-    })
+    };
+    Ok((record, read))
 }
 
-/// One check. `Ok(None)` for a kind we do not know: it is counted in the
-/// total, so the view says that some checks are not shown.
-fn check(c: GqlCheck) -> Result<Option<CheckRecord>, String> {
-    let time = |t: Option<String>, what: &str| -> Result<Option<i64>, String> {
-        t.map(|t| parse_ms(&t).ok_or_else(|| what.to_owned()))
-            .transpose()
-    };
-    match c.typename.as_str() {
-        "CheckRun" => Ok(Some(CheckRecord {
-            key: format!(
-                "run:{}",
-                c.database_id.filter(|v| *v > 0).ok_or("check run ID")?
-            ),
-            kind: CheckKind::Run,
-            name: c.name.ok_or("check run name")?,
-            workflow: c
-                .check_suite
-                .and_then(|s| s.workflow_run)
-                .map(|r| r.workflow.name),
-            status: Some(c.status.ok_or("check run status")?),
-            conclusion: c.conclusion,
-            started_at_ms: time(c.started_at, "check start time")?,
-            completed_at_ms: time(c.completed_at, "check end time")?,
-            url: c.details_url,
-        })),
-        "StatusContext" => Ok(Some(CheckRecord {
-            key: format!(
-                "status:{}",
-                c.id.filter(|v| !v.is_empty()).ok_or("status ID")?
-            ),
-            kind: CheckKind::Status,
-            name: c.context.ok_or("status context")?,
-            workflow: None,
-            status: None,
-            conclusion: Some(c.state.ok_or("status state")?),
-            started_at_ms: time(c.created_at, "status time")?,
-            completed_at_ms: None,
-            url: c.target_url,
-        })),
-        other => {
-            tracing::warn!("unknown check kind `{other}`; not shown");
-            Ok(None)
-        }
-    }
+/// Read the pages of checks the first answer left (NEX-89), at most
+/// `checks::DETAIL_PAGES`.
+pub async fn more_checks(
+    client: &crate::Client,
+    mut d: PrDetailRecord,
+    mut read: checks::Read,
+) -> Result<PrDetailRecord> {
+    read.checks = std::mem::take(&mut d.checks);
+    read.more(client, checks::DETAIL_PAGES).await?;
+    d.checks = read.checks;
+    d.checks_total = read.total;
+    Ok(d)
 }
 
 fn thread(t: GqlThread) -> Result<ThreadRecord, String> {
@@ -370,6 +291,7 @@ fn thread(t: GqlThread) -> Result<ThreadRecord, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ngt_core::cache::CheckKind;
 
     /// Real answers from public PRs (no private text), saved 2026-09-25.
     fn fixture(name: &str) -> serde_json::Value {
@@ -383,7 +305,7 @@ mod tests {
     }
 
     fn map(data: serde_json::Value) -> Result<PrDetailRecord> {
-        to_record(&Host::github_com(), serde_json::from_value(data).unwrap())
+        to_record(&Host::github_com(), serde_json::from_value(data).unwrap()).map(|(d, _)| d)
     }
 
     #[test]
@@ -504,6 +426,20 @@ mod tests {
         assert_eq!(map(data).unwrap().merge_oid, None);
     }
 
+    /// Checks missing from the answer are not "no checks" (NEX-89); a
+    /// `null` rollup is.
+    #[test]
+    fn missing_checks_fail_the_fetch_and_null_checks_are_none() {
+        let mut data = fixture("cli_13788");
+        let commit = &mut data["node"]["commits"]["nodes"][0]["commit"];
+        commit.as_object_mut().unwrap().remove("ci");
+        assert!(map(data).unwrap_err().to_string().contains("checks"));
+        let mut data = fixture("cli_13788");
+        data["node"]["commits"]["nodes"][0]["commit"]["ci"] = serde_json::Value::Null;
+        let d = map(data).unwrap();
+        assert_eq!((d.checks.len(), d.checks_total), (0, 0));
+    }
+
     #[test]
     fn a_comment_without_an_id_fails_the_fetch() {
         let mut data = fixture("cli_13788");
@@ -515,8 +451,7 @@ mod tests {
     #[test]
     fn an_unknown_kind_of_check_is_counted_not_shown() {
         let mut data = fixture("k8s_142412");
-        let contexts =
-            &mut data["node"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
+        let contexts = &mut data["node"]["commits"]["nodes"][0]["commit"]["ci"]["contexts"];
         let before = contexts["nodes"].as_array().unwrap().len();
         contexts["nodes"][0] = serde_json::json!({ "__typename": "SomethingNew" });
         let d = map(data).unwrap();

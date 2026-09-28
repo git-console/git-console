@@ -16,20 +16,7 @@ fragment Detail on PullRequest {
       commit {
         oid
         committedDate
-        statusCheckRollup {
-          state
-          contexts(first: 100) {
-            totalCount
-            nodes {
-              __typename
-              ... on CheckRun {
-                databaseId name status conclusion startedAt completedAt detailsUrl
-                checkSuite { workflowRun { workflow { name } } }
-              }
-              ... on StatusContext { id context state targetUrl createdAt }
-            }
-          }
-        }
+        ...HeadCi
       }
     }
   }

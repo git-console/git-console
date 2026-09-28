@@ -97,6 +97,9 @@ pub struct CheckRecord {
     pub name: String,
     /// The workflow of a check run, if any.
     pub workflow: Option<String>,
+    /// The event that started a check run's workflow (`push`,
+    /// `pull_request`, …), verbatim; `None` for other checks (NEX-89).
+    pub event: Option<String>,
     /// A check run's status (`QUEUED`, `IN_PROGRESS`, `COMPLETED`, …).
     /// `None` for commit statuses.
     pub status: Option<String>,
@@ -107,7 +110,7 @@ pub struct CheckRecord {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CheckKind {
     /// A GitHub Actions or app check run.
     Run,
@@ -166,6 +169,9 @@ pub struct PrDetailRecord {
     pub checks: Vec<CheckRecord>,
     /// Checks the host reported; can exceed `checks.len()`.
     pub checks_total: u64,
+    /// Workflows that wait for a maintainer's approval before they run
+    /// (NEX-89). `None`: not read.
+    pub waiting: Option<u64>,
     pub reviews: Vec<ReviewRecord>,
     /// Logins or `org/team` slugs whose review is requested.
     pub requested_reviewers: Vec<String>,
@@ -406,13 +412,14 @@ pub(super) fn record_pr_detail(
     tx.execute(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
                                       requested_total, requested_json, reviews_json, head_oid,
-                                      merge_known, merge_oid, checks_at_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2)
+                                      merge_known, merge_oid, checks_at_ms, events_known)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
                                ELSE excluded.checks_at_ms END,
+           events_known = CASE WHEN ?10 THEN events_known ELSE 1 END,
            threads_total = excluded.threads_total, requested_total = excluded.requested_total,
            requested_json = excluded.requested_json, reviews_json = excluded.reviews_json,
            head_oid = excluded.head_oid, merge_known = 1, merge_oid = excluded.merge_oid",
@@ -439,8 +446,8 @@ pub(super) fn record_pr_detail(
     for c in &d.checks {
         tx.execute(
             "INSERT INTO pr_checks (pr_pk, check_key, kind, name, workflow, status, conclusion,
-                                    started_at_ms, completed_at_ms, url)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                    started_at_ms, completed_at_ms, url, event)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 pk,
                 c.key,
@@ -455,9 +462,22 @@ pub(super) fn record_pr_detail(
                 c.started_at_ms,
                 c.completed_at_ms,
                 c.url,
+                c.event,
             ],
         )
         .map_err(|e| Error::cache(format!("store check {}", c.key), e))?;
+    }
+    if let Some(x) = &d.pr.details
+        && let Some(head) = &x.head_sha
+    {
+        let read = crate::provider::Waiting {
+            node_id: d.pr.node_id.clone(),
+            head_sha: head.clone(),
+            ci_state: x.ci_state,
+            ci_known: x.ci_known,
+            waiting: d.waiting,
+        };
+        record_waiting(&tx, pk, started, &read)?;
     }
 
     // Comments go with their threads (ON DELETE CASCADE).
@@ -731,6 +751,67 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
             Change::SkippedOlder
         },
     })
+}
+
+/// GitHub's rollup as `waiting_rollup` stores it: the state, `none` or
+/// `unknown` (NEX-89).
+pub(super) fn rollup_word(ci_state: Option<CiState>, ci_known: bool) -> &'static str {
+    match (ci_known, ci_state) {
+        (false, _) => "unknown",
+        (true, None) => "none",
+        (true, Some(s)) => s.as_str(),
+    }
+}
+
+/// Store the workflows that wait for approval on a PR's head, read at
+/// `started` (NEX-89). A read never replaces a newer one.
+fn record_waiting(
+    tx: &Connection,
+    pk: i64,
+    started: i64,
+    w: &crate::provider::Waiting,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE pull_requests SET waiting_head = ?2, waiting_count = ?3, waiting_rollup = ?4,
+                                  waiting_at_ms = ?5
+         WHERE pk = ?1 AND coalesce(waiting_at_ms, ?5) <= ?5",
+        params![
+            pk,
+            w.head_sha,
+            w.waiting.map(|n| to_i64(n, "waiting count")).transpose()?,
+            rollup_word(w.ci_state, w.ci_known),
+            started
+        ],
+    )
+    .map_err(|e| Error::cache("store waiting workflows", e))?;
+    Ok(())
+}
+
+/// Store the waiting workflows read after a sync (NEX-89), in one
+/// transaction. A PR no longer in the cache is skipped.
+pub(super) fn record_waiting_reads(
+    conn: &mut Connection,
+    started: i64,
+    reads: &[crate::provider::Waiting],
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    for w in reads {
+        let pk: Option<i64> = tx
+            .query_row(
+                "SELECT pk FROM pull_requests WHERE node_id = ?1",
+                [&w.node_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| Error::cache("look up a PR", e))?;
+        if let Some(pk) = pk {
+            record_waiting(&tx, pk, started, w)?;
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(())
 }
 
 type DetailParams<'a> = (

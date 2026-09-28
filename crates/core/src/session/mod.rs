@@ -369,6 +369,11 @@ pub async fn sync_section<P: Provider>(
                 })
                 .await
                 .map_err(fail)?;
+            // Workflows that wait for approval (NEX-89). A failure keeps
+            // the rows; it does not fail the sync.
+            if let Err(e) = read_waiting(provider, cache, &section.key, clock).await {
+                tracing::warn!("cannot read waiting workflows: {}", e.log_text());
+            }
             // Retention, once a day, after a good sync (NEX-53). A failure
             // here keeps the rows; it does not fail the sync.
             match cache.prune_if_due(clock()).await {
@@ -399,6 +404,33 @@ pub async fn sync_section<P: Provider>(
             Err(failure)
         }
     }
+}
+
+/// Heads whose waiting workflows one sync reads at most (NEX-89).
+const WAITING_MAX: usize = 60;
+/// PRs per query. Suites add to the list query what makes it time out
+/// (HTTP 502 on pytorch), so they come in a query of their own.
+const WAITING_CHUNK: usize = 20;
+
+/// Read the workflows that wait for approval on the section's heads that
+/// are due (NEX-89): GitHub's rollup says "passing" while their checks
+/// never ran. Due: a new head, a changed rollup, or still waiting. The
+/// rest wait for the next sync. A failed query keeps what is stored.
+async fn read_waiting<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    section_key: &str,
+    clock: Clock,
+) -> Result<()> {
+    let due = cache
+        .waiting_due(section_key.to_owned(), WAITING_MAX)
+        .await?;
+    for chunk in due.chunks(WAITING_CHUNK) {
+        let started = clock();
+        let reads = provider.waiting_workflows(chunk).await?;
+        cache.record_waiting(started, reads).await?;
+    }
+    Ok(())
 }
 
 /// Work that runs while the loop serves commands.

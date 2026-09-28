@@ -398,6 +398,16 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Wall time on shared CI runners varies by up to about 50% with no code
   change. Gate precision with instruction counts (gungraun); keep
   wall-clock tests as coarse smoke gates (doc 25, NEX-74).
+- GitHub's `statusCheckRollup.state` depends on the query: alone it
+  counts only the newest run of each check (the merge box's answer);
+  next to `contexts` it counts every run, and a replaced cancelled run
+  makes it FAILURE. Ask for contexts through an alias (`ci.graphql`).
+  Neither form counts workflows that wait for approval (NEX-89). The
+  list query already takes 8-10 s on big repos: check suites in it gave
+  HTTP 502; read them in a query of their own.
+- GraphQL refuses a query that defines a fragment it does not use
+  (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
+  file; `every_query_uses_each_fragment_it_defines` checks the queries.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

@@ -42,6 +42,19 @@ pub struct Hidden {
     pub hint: String,
 }
 
+/// The workflows that wait for approval on one PR's head (NEX-89).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    /// The PR's node ID.
+    pub node_id: String,
+    pub head_sha: String,
+    /// GitHub's rollup for this head, as the list reads it.
+    pub ci_state: Option<ngt_proto::CiState>,
+    pub ci_known: bool,
+    /// `None`: not read (more suites than one page).
+    pub waiting: Option<u64>,
+}
+
 pub trait Provider {
     /// Who the token belongs to.
     fn viewer(&self) -> impl Future<Output = Result<Viewer>> + Send;
@@ -61,6 +74,15 @@ pub trait Provider {
         full_name: &str,
         number: u64,
     ) -> impl Future<Output = Result<PrDetailRecord>> + Send;
+
+    /// The workflows that wait for a maintainer's approval on the heads
+    /// of these PRs (node IDs), at most 20 (NEX-89). GitHub's rollup
+    /// leaves them out: a head whose tests never ran reads "passing". A PR
+    /// the host does not return is left out.
+    fn waiting_workflows(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Waiting>>> + Send;
 
     /// One page of a repo's activity, newest first (NEX-48). `etag` for
     /// the first page only: an unchanged feed answers `NotModified`.

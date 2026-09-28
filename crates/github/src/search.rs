@@ -101,7 +101,7 @@ struct GqlOid {
 }
 
 /// Tells a field that is `null` from one that is missing.
-fn present<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
+pub(crate) fn present<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
@@ -309,21 +309,9 @@ fn details(
         .as_ref()
         .and_then(|c| c.committed_date.as_deref())
         .and_then(parse_ms);
-    let (ci_state, ci_known) = match head
-        .as_ref()
-        .map(|c| c.status_check_rollup.as_ref().map(|r| r.state.as_str()))
-    {
+    let (ci_state, ci_known) = match head.as_ref() {
         None => (None, false),
-        Some(None) => (None, true),
-        Some(Some("SUCCESS")) => (Some(CiState::Success), true),
-        Some(Some("FAILURE")) => (Some(CiState::Failure), true),
-        Some(Some("PENDING")) => (Some(CiState::Pending), true),
-        Some(Some("ERROR")) => (Some(CiState::Error), true),
-        Some(Some("EXPECTED")) => (Some(CiState::Expected), true),
-        Some(Some(other)) => {
-            tracing::warn!("unknown statusCheckRollup state `{other}`; it stays unknown");
-            (None, false)
-        }
+        Some(c) => rollup_state(c.status_check_rollup.as_ref().map(|r| r.state.as_str())),
     };
     PrDetails {
         review_decision,
@@ -334,5 +322,22 @@ fn details(
         my_review: None,
         ci_known,
         head_at_ms,
+    }
+}
+
+/// GitHub's rollup state of a head: `None` is no rollup (no checks). A
+/// value new to ngt is unknown (`false`), never "none" (NEX-75).
+pub(crate) fn rollup_state(state: Option<&str>) -> (Option<CiState>, bool) {
+    match state {
+        None => (None, true),
+        Some("SUCCESS") => (Some(CiState::Success), true),
+        Some("FAILURE") => (Some(CiState::Failure), true),
+        Some("PENDING") => (Some(CiState::Pending), true),
+        Some("ERROR") => (Some(CiState::Error), true),
+        Some("EXPECTED") => (Some(CiState::Expected), true),
+        Some(other) => {
+            tracing::warn!("unknown statusCheckRollup state `{other}`; it stays unknown");
+            (None, false)
+        }
     }
 }

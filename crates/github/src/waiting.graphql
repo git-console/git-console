@@ -1,0 +1,8 @@
+# The check suites of a commit, for workflows that wait for a
+# maintainer's approval: `ACTION_REQUIRED` with no runs (NEX-89).
+fragment Waiting on Commit {
+  checkSuites(first: 100) {
+    totalCount
+    nodes { conclusion checkRuns { totalCount } }
+  }
+}

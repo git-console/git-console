@@ -100,6 +100,10 @@ struct State {
     tags_calls: Mutex<Vec<i64>>,
     bases: Mutex<VecDeque<Result<String>>>,
     base_calls: Mutex<Vec<(String, String)>>,
+    /// Answers for `waiting_workflows` (NEX-89), and the PRs each asked
+    /// for; with none queued, the host returns no PR.
+    waiting: Mutex<VecDeque<Result<Vec<crate::provider::Waiting>>>>,
+    waiting_calls: Mutex<Vec<Vec<String>>>,
 }
 
 /// A `commit_prs` answer.
@@ -309,6 +313,15 @@ impl Provider for Fake {
             .push((a.to_owned(), b.to_owned()));
         let next = self.0.bases.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no merge base answer".into())))
+    }
+
+    async fn waiting_workflows(
+        &self,
+        node_ids: &[String],
+    ) -> Result<Vec<crate::provider::Waiting>> {
+        self.0.waiting_calls.lock().unwrap().push(node_ids.to_vec());
+        let next = self.0.waiting.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(Vec::new()))
     }
 
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {
@@ -1302,6 +1315,7 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
             kind: crate::cache::CheckKind::Run,
             name: "test".into(),
             workflow: None,
+            event: None,
             status: Some("COMPLETED".into()),
             conclusion: Some(conclusion.into()),
             started_at_ms: None,
@@ -1309,6 +1323,7 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
             url: None,
         }],
         checks_total: 1,
+        waiting: None,
         reviews: vec![],
         requested_reviewers: vec![],
         requested_total: 0,
@@ -3884,4 +3899,79 @@ mod landed {
                 .all(|r| r.red.is_empty())
         );
     }
+}
+
+/// NEX-89: after each sync, the heads whose waiting workflows are due
+/// are read, newest first, 20 PRs per query, at most 60; the list says
+/// "expected" while workflows wait. A failed read keeps the rows and the
+/// sync.
+#[tokio::test(start_paused = true)]
+async fn a_sync_reads_the_workflows_that_wait_for_approval() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("waiting-sync");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let head = "a".repeat(40);
+        let passing = |n: u64| {
+            let mut p = pr(n);
+            p.details = Some(PrDetails {
+                base_ref: None,
+                my_review: None,
+                review_decision: None,
+                ci_state: Some(CiState::Success),
+                head_sha: Some(head.clone()),
+                ci_known: true,
+                head_at_ms: None,
+                review_known: true,
+            });
+            p
+        };
+        let prs: Vec<PrRecord> = (1..=62).map(passing).collect();
+        let read = |n: u64, waiting| crate::provider::Waiting {
+            node_id: format!("PR_{n}"),
+            head_sha: head.clone(),
+            ci_state: Some(CiState::Success),
+            ci_known: true,
+            waiting: Some(waiting),
+        };
+        let state = Arc::new(State::default());
+        state
+            .answers
+            .lock()
+            .unwrap()
+            .extend([found(prs.clone()), found(prs)]);
+        let first: Vec<_> = (43..=62).map(|n| read(n, u64::from(n == 62))).collect();
+        state.waiting.lock().unwrap().extend([
+            Ok(first),
+            Ok(vec![]),
+            Ok(vec![]),
+            Err(Error::Internal("the read failed".into())),
+        ]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        run.sync_done().await;
+
+        let calls = state.waiting_calls.lock().unwrap().clone();
+        assert_eq!(calls.iter().map(Vec::len).collect::<Vec<_>>(), [20, 20, 20]);
+        assert_eq!(calls[0][0], "PR_62", "most recently updated first");
+        let asked: Vec<&String> = calls.iter().flatten().collect();
+        assert!(!asked.iter().any(|a| *a == "PR_1" || *a == "PR_2"));
+        let ci = |v: &SectionView, n: u64| {
+            let p = v.prs.iter().find(|p| p.id.number == n).unwrap();
+            p.details.as_ref().unwrap().ci(clock())
+        };
+        let known = |s| crate::ci::CiNow::Known(Some(s));
+        assert_eq!(ci(last_section(&run.seen), 62), known(CiState::Expected));
+        assert_eq!(ci(last_section(&run.seen), 61), known(CiState::Success));
+
+        // Next sync: the waiting head first, then the ones not read yet.
+        run.sync_done().await;
+        let calls = state.waiting_calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 4, "the failed read ends this round");
+        assert_eq!(calls[3][0], "PR_62");
+        assert!(!calls[3].iter().any(|a| a == "PR_61"), "61 was read");
+        assert_eq!(ci(last_section(&run.seen), 62), known(CiState::Expected));
+        assert!(!kinds(&run.seen).iter().any(|k| k.starts_with("Blocked")));
+    })
+    .await;
 }

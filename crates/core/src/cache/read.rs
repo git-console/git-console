@@ -24,6 +24,9 @@ pub struct PrDetailsView {
     pub ci_known: bool,
     /// When the stored CI state was last seen.
     pub ci_at_ms: i64,
+    /// Workflows that wait for a maintainer's approval on this head
+    /// (NEX-89). `None`: not read for this head, or not countable.
+    pub waiting: Option<u64>,
     /// The head commit's date; `None` when not known.
     pub head_at_ms: Option<i64>,
     /// How long the repo keeps CI history.
@@ -46,16 +49,30 @@ impl PrDetailsView {
 
     /// The head's CI as of `now_ms` (NEX-75): no checks on a head older
     /// than the repo keeps CI history is unknown, not "none".
+    /// Workflows that wait for approval make "passing" or "no checks"
+    /// "expected": their checks never ran (NEX-89).
     pub fn ci(&self, now_ms: i64) -> crate::ci::CiNow {
         use crate::ci::{CiNow, Why};
         match self.ci_state {
             _ if !self.ci_known => CiNow::Unknown(Why::NotRead),
+            Some(CiState::Success) | None if self.waits() => CiNow::Known(Some(CiState::Expected)),
             Some(s) => CiNow::Known(Some(s)),
             None if self.retention.may_have_expired(self.head_at_ms, now_ms) => {
                 CiNow::Unknown(Why::MayHaveExpired)
             }
             None => CiNow::Known(None),
         }
+    }
+
+    fn waits(&self) -> bool {
+        self.waiting.is_some_and(|n| n > 0)
+    }
+
+    /// GitHub's own rollup, when `ci` differs from it because workflows
+    /// wait for approval (NEX-89). `Some(None)`: GitHub gives no rollup.
+    pub fn host_differs(&self) -> Option<Option<CiState>> {
+        (self.ci_known && self.waits() && matches!(self.ci_state, Some(CiState::Success) | None))
+            .then_some(self.ci_state)
     }
 
     /// The head moved since the viewer's review: new commits or a force
@@ -157,6 +174,9 @@ pub struct PrDetailView {
     pub checks: Vec<CheckRecord>,
     /// The host's count; more than `checks.len()` when the list was cut.
     pub checks_total: u64,
+    /// The checks carry their event (NEX-89); `false` on checks stored
+    /// before, which cannot be told apart.
+    pub events_known: bool,
     pub reviews: Vec<ReviewRecord>,
     pub requested_reviewers: Vec<String>,
     pub requested_total: u64,
@@ -172,7 +192,8 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
     p.head_sha, p.detail_fetched_at_ms, p.body, p.my_review_known, p.my_review_oid,
     p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
-    p.head_at_ms, r.is_private, r.ci_retention_days, p.review_known";
+    p.head_at_ms, r.is_private, r.ci_retention_days, p.review_known,
+    CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END";
 
 pub(super) fn section(
     conn: &Connection,
@@ -1008,16 +1029,46 @@ pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::e
     .map_err(|e| Error::cache("read event state", e))
 }
 
+/// Node IDs of a section's open PRs whose waiting workflows are due
+/// (NEX-89): never read for this head, still waiting, or read before
+/// GitHub's rollup changed (a read right after a push can come before
+/// GitHub made the suites). Most recently updated first.
+pub(super) fn waiting_due(
+    conn: &Connection,
+    section_key: &str,
+    limit: usize,
+) -> Result<Vec<String>> {
+    conn.prepare(
+        "SELECT p.node_id FROM section_members m
+         JOIN pull_requests p ON p.pk = m.pr_pk
+         WHERE m.section_key = ?1 AND p.state = 'open' AND p.head_sha IS NOT NULL
+           AND (p.waiting_head IS NOT p.head_sha OR p.waiting_count > 0
+                OR p.waiting_rollup IS NOT CASE WHEN p.ci_known = 0 THEN 'unknown'
+                                                ELSE coalesce(p.ci_state, 'none') END)
+         ORDER BY p.updated_at_ms DESC, p.pk
+         LIMIT ?2",
+    )
+    .and_then(|mut s| {
+        s.query_map(
+            params![section_key, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| r.get(0),
+        )?
+        .collect::<rusqlite::Result<Vec<String>>>()
+    })
+    .map_err(|e| Error::cache("read PRs with waiting workflows due", e))
+}
+
 fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
     let Some((
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
+        events_known,
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
-                    coalesce(checks_at_ms, fetched_at_ms)
+                    coalesce(checks_at_ms, fetched_at_ms), events_known
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -1036,6 +1087,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, Option<String>>(8)?,
                         r.get::<_, i64>(9)?,
                     ),
+                    r.get::<_, bool>(10)?,
                 ))
             },
         )
@@ -1067,7 +1119,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let mut stmt = conn
         .prepare(
             "SELECT check_key, kind, name, workflow, status, conclusion, started_at_ms,
-                    completed_at_ms, url
+                    completed_at_ms, url, event
              FROM pr_checks WHERE pr_pk = ?1 ORDER BY name, check_key",
         )
         .map_err(err("read checks"))?;
@@ -1087,6 +1139,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                 started_at_ms: r.get(6)?,
                 completed_at_ms: r.get(7)?,
                 url: r.get(8)?,
+                event: r.get(9)?,
             })
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
@@ -1161,6 +1214,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         checks_at_ms,
         checks,
         checks_total: count(checks_total)?,
+        events_known,
         reviews,
         requested_reviewers,
         requested_total: count(requested_total)?,
@@ -1199,6 +1253,7 @@ struct Raw {
     is_private: bool,
     ci_retention_days: Option<i64>,
     review_known: bool,
+    waiting: Option<i64>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -1232,6 +1287,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         is_private: row.get(25).map_err(e)?,
         ci_retention_days: row.get(26).map_err(e)?,
         review_known: row.get(27).map_err(e)?,
+        waiting: row.get(28).map_err(e)?,
     })
 }
 
@@ -1270,6 +1326,10 @@ impl Raw {
                 review_known: self.review_known,
                 ci_known: self.ci_known,
                 ci_at_ms: self.ci_at_ms.unwrap_or(fetched_at_ms),
+                waiting: self
+                    .waiting
+                    .map(|n| u64::try_from(n).map_err(|_| corrupt("waiting count", &n.to_string())))
+                    .transpose()?,
                 head_at_ms: self.head_at_ms,
                 retention: crate::ci::Retention {
                     days: self

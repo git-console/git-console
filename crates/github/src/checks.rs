@@ -1,0 +1,554 @@
+//! A head commit's checks (NEX-26, NEX-89): every page of its rollup's
+//! contexts, and the workflows that wait for a maintainer's approval.
+//!
+//! Check status and conclusion are kept verbatim; core decides what they
+//! mean (`ngt_core::checks`).
+
+use ngt_core::cache::{CheckKind, CheckRecord};
+use ngt_core::provider::Waiting;
+use ngt_core::{Error, Result};
+use serde::Deserialize;
+
+use crate::client::Client;
+use crate::time::parse_ms;
+
+/// The next page of a commit's contexts, by the commit's node ID.
+const PAGE: &str = concat!(
+    "query ($id: ID!, $after: String!) {\n",
+    "  node(id: $id) { __typename ... on Commit { statusCheckRollup {\n",
+    "    contexts(first: 100, after: $after) {\n",
+    "      totalCount pageInfo { hasNextPage endCursor } nodes { ...Context }\n",
+    "    }\n",
+    "  } } }\n",
+    "}\n",
+    include_str!("context.graphql")
+);
+
+/// The waiting workflows of some PRs' heads, by PR node ID (NEX-89).
+const WAITING: &str = concat!(
+    "query ($ids: [ID!]!) {\n",
+    "  nodes(ids: $ids) { __typename ... on PullRequest {\n",
+    "    id headRefOid commits(last: 1) { nodes { commit {\n",
+    "      oid statusCheckRollup { state } ...Waiting\n",
+    "    } } }\n",
+    "  } }\n",
+    "}\n",
+    include_str!("waiting.graphql")
+);
+
+/// At most this many pages of contexts for the PR view: 2,000 checks.
+pub const DETAIL_PAGES: usize = 20;
+
+/// The `HeadCi` fragment of a commit.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeadCi {
+    /// The commit's node ID, for the next pages.
+    id: Option<String>,
+    /// The contexts, through the alias: see `ci.graphql`. Outer `None`:
+    /// missing from the answer; inner `None`: no rollup, no checks.
+    #[serde(default, deserialize_with = "crate::search::present")]
+    ci: Option<Option<CiContexts>>,
+    check_suites: Option<Suites>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CiContexts {
+    contexts: Contexts,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Contexts {
+    total_count: u64,
+    page_info: Option<PageInfo>,
+    nodes: Vec<Option<GqlCheck>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suites {
+    total_count: u64,
+    nodes: Vec<Option<Suite>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Suite {
+    conclusion: Option<String>,
+    check_runs: Option<Count>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Count {
+    total_count: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlCheck {
+    #[serde(rename = "__typename")]
+    typename: String,
+    // CheckRun
+    database_id: Option<u64>,
+    name: Option<String>,
+    status: Option<String>,
+    conclusion: Option<String>,
+    started_at: Option<String>,
+    completed_at: Option<String>,
+    details_url: Option<String>,
+    check_suite: Option<CheckSuite>,
+    // StatusContext
+    id: Option<String>,
+    context: Option<String>,
+    state: Option<String>,
+    target_url: Option<String>,
+    created_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckSuite {
+    workflow_run: Option<WorkflowRun>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkflowRun {
+    event: Option<String>,
+    workflow: Workflow,
+}
+
+#[derive(Debug, Deserialize)]
+struct Workflow {
+    name: String,
+}
+
+/// Workflows that wait for a maintainer's approval: check suites that are
+/// `ACTION_REQUIRED` and have no runs. `None`: not read, or more than the
+/// 100 suites listed.
+pub fn waiting(suites: Option<&Suites>) -> Option<u64> {
+    let s = suites?;
+    (s.total_count <= s.nodes.len() as u64).then(|| {
+        s.nodes
+            .iter()
+            .flatten()
+            .filter(|s| {
+                s.conclusion.as_deref() == Some("ACTION_REQUIRED")
+                    && s.check_runs.as_ref().is_some_and(|r| r.total_count == 0)
+            })
+            .count() as u64
+    })
+}
+
+/// A head's checks as read so far.
+#[derive(Debug)]
+pub struct Read {
+    pub checks: Vec<CheckRecord>,
+    /// Contexts the host reported; more than `checks.len()` while pages
+    /// are left, or for a kind of check ngt does not know.
+    pub total: u64,
+    /// Workflows that wait for approval; `None`: not read.
+    pub waiting: Option<u64>,
+    /// The commit's node ID and the cursor of the next page.
+    next: Option<(String, String)>,
+}
+
+impl HeadCi {
+    /// The first page. `Err`: what is missing or invalid.
+    pub fn read(self) -> std::result::Result<Read, String> {
+        let mut read = Read {
+            checks: Vec::new(),
+            total: 0,
+            waiting: waiting(self.check_suites.as_ref()),
+            next: None,
+        };
+        match self.ci {
+            None => return Err("checks".into()),
+            Some(None) => {}
+            Some(Some(ci)) => read.add(ci.contexts, self.id.as_deref())?,
+        }
+        Ok(read)
+    }
+}
+
+impl Read {
+    /// Add one page; a check a page already gave is not added twice.
+    fn add(&mut self, page: Contexts, commit_id: Option<&str>) -> std::result::Result<(), String> {
+        self.total = page.total_count;
+        let mut seen: std::collections::HashSet<String> =
+            self.checks.iter().map(|c| c.key.clone()).collect();
+        for c in page.nodes.into_iter().flatten() {
+            if let Some(c) = check(c)?
+                && seen.insert(c.key.clone())
+            {
+                self.checks.push(c);
+            }
+        }
+        self.next = match (page.page_info, commit_id) {
+            (Some(p), Some(id)) if p.has_next_page => p.end_cursor.map(|c| (id.to_owned(), c)),
+            _ => None,
+        };
+        Ok(())
+    }
+
+    /// Read up to `pages` more pages. Pages are not one snapshot: the
+    /// count of the last page is the total.
+    pub async fn more(&mut self, client: &Client, pages: usize) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Data {
+            node: Option<PageNode>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PageNode {
+            status_check_rollup: Option<PageRollup>,
+        }
+        #[derive(Deserialize)]
+        struct PageRollup {
+            contexts: Contexts,
+        }
+        let mut used = 0;
+        while used < pages
+            && let Some((id, after)) = self.next.take()
+        {
+            used += 1;
+            let answer = client
+                .graphql::<Data>(PAGE, serde_json::json!({ "id": id, "after": after }))
+                .await?;
+            let bad = |what: &str| Error::Host {
+                host: client.host().to_string(),
+                message: format!("checks page is missing or has an invalid {what}"),
+            };
+            let page = answer
+                .data
+                .node
+                .and_then(|n| n.status_check_rollup)
+                .ok_or_else(|| bad("rollup"))?;
+            self.add(page.contexts, Some(&id))
+                .map_err(|what| bad(&what))?;
+        }
+        Ok(())
+    }
+}
+
+/// The `WAITING` answer.
+#[derive(Debug, Deserialize)]
+pub struct WaitingData {
+    nodes: Vec<Option<serde_json::Value>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaitingPr {
+    id: String,
+    head_ref_oid: String,
+    commits: CommitNodes,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitNodes {
+    nodes: Vec<Option<CommitNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitNode {
+    commit: WaitingCommit,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaitingCommit {
+    oid: String,
+    status_check_rollup: Option<StateOnly>,
+    check_suites: Option<Suites>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StateOnly {
+    state: String,
+}
+
+/// The waiting workflows of up to `WAITING_CHUNK` PRs' heads (NEX-89).
+pub async fn waiting_of(client: &Client, node_ids: &[String]) -> Result<Vec<Waiting>> {
+    let answer = client
+        .graphql::<WaitingData>(WAITING, serde_json::json!({ "ids": node_ids }))
+        .await?;
+    waiting_from(client.host(), answer.data)
+}
+
+/// Map the `WAITING` answer. A PR whose last commit is not its head (mid
+/// push) is left out.
+pub fn waiting_from(host: &ngt_proto::Host, data: WaitingData) -> Result<Vec<Waiting>> {
+    let bad = || Error::Host {
+        host: host.to_string(),
+        message: "waiting workflows answer is missing or has an invalid PR".into(),
+    };
+    let mut out = Vec::new();
+    for node in data.nodes.into_iter().flatten() {
+        if node.get("__typename").and_then(|t| t.as_str()) != Some("PullRequest") {
+            continue;
+        }
+        let pr: WaitingPr = serde_json::from_value(node).map_err(|e| {
+            // The kind only: a serde message can quote host text (NEX-52).
+            tracing::warn!("waiting workflows shape does not match: {:?}", e.classify());
+            bad()
+        })?;
+        let Some(last) = pr.commits.nodes.into_iter().flatten().next() else {
+            continue;
+        };
+        if last.commit.oid != pr.head_ref_oid {
+            tracing::warn!("last listed commit is not the head commit; its suites are not read");
+            continue;
+        }
+        let (ci_state, ci_known) = crate::search::rollup_state(
+            last.commit
+                .status_check_rollup
+                .as_ref()
+                .map(|r| r.state.as_str()),
+        );
+        out.push(Waiting {
+            node_id: pr.id,
+            head_sha: pr.head_ref_oid,
+            ci_state,
+            ci_known,
+            waiting: waiting(last.commit.check_suites.as_ref()),
+        });
+    }
+    Ok(out)
+}
+
+/// One check. `Ok(None)` for a kind we do not know: it is counted in the
+/// total, so the view says that some checks are not shown.
+fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
+    let time = |t: Option<String>, what: &str| -> std::result::Result<Option<i64>, String> {
+        t.map(|t| parse_ms(&t).ok_or_else(|| what.to_owned()))
+            .transpose()
+    };
+    match c.typename.as_str() {
+        "CheckRun" => {
+            let run = c.check_suite.and_then(|s| s.workflow_run);
+            Ok(Some(CheckRecord {
+                key: format!(
+                    "run:{}",
+                    c.database_id.filter(|v| *v > 0).ok_or("check run ID")?
+                ),
+                kind: CheckKind::Run,
+                name: c.name.ok_or("check run name")?,
+                event: run.as_ref().and_then(|r| r.event.clone()),
+                workflow: run.map(|r| r.workflow.name),
+                status: Some(c.status.ok_or("check run status")?),
+                conclusion: c.conclusion,
+                started_at_ms: time(c.started_at, "check start time")?,
+                completed_at_ms: time(c.completed_at, "check end time")?,
+                url: c.details_url,
+            }))
+        }
+        "StatusContext" => Ok(Some(CheckRecord {
+            key: format!(
+                "status:{}",
+                c.id.filter(|v| !v.is_empty()).ok_or("status ID")?
+            ),
+            kind: CheckKind::Status,
+            name: c.context.ok_or("status context")?,
+            workflow: None,
+            event: None,
+            status: None,
+            conclusion: Some(c.state.ok_or("status state")?),
+            started_at_ms: time(c.created_at, "status time")?,
+            completed_at_ms: None,
+            url: c.target_url,
+        })),
+        other => {
+            tracing::warn!("unknown check kind `{other}`; not shown");
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ngt_core::checks::newest;
+    use ngt_proto::{CiState, Host};
+
+    /// Real answers, saved 2026-09-28 (public PRs).
+    fn fixture(name: &str) -> serde_json::Value {
+        let text = match name {
+            "zephyr_105183" => include_str!("../tests/fixtures/pr_detail_zephyr_105183.json"),
+            "cli_14474" => include_str!("../tests/fixtures/pr_detail_cli_14474.json"),
+            "pytorch_196435" => include_str!("../tests/fixtures/pr_detail_pytorch_196435.json"),
+            "page_2" => include_str!("../tests/fixtures/checks_page_pytorch_196435_2.json"),
+            "page_3" => include_str!("../tests/fixtures/checks_page_pytorch_196435_3.json"),
+            "page_4" => include_str!("../tests/fixtures/checks_page_pytorch_196435_4.json"),
+            "waiting" => include_str!("../tests/fixtures/waiting_three_prs.json"),
+            _ => unreachable!(),
+        };
+        serde_json::from_str::<serde_json::Value>(text).unwrap()["data"].clone()
+    }
+
+    fn detail(name: &str) -> (ngt_core::cache::PrDetailRecord, Read) {
+        let data: crate::detail::ByNumberData = serde_json::from_value(fixture(name)).unwrap();
+        crate::detail::to_record(&Host::github_com(), data.into()).unwrap()
+    }
+
+    fn rollup(d: &ngt_core::cache::PrDetailRecord) -> Option<CiState> {
+        d.pr.details.as_ref().unwrap().ci_state
+    }
+
+    /// zephyr#105183: a cancelled run that a newer run of the same
+    /// workflow and event replaced. Asked next to its contexts, GitHub's
+    /// rollup says FAILURE; asked alone, as the list asks, SUCCESS. The
+    /// detail keeps the list's value, so opening the PR does not turn it
+    /// red, and the PR view counts only the newest runs.
+    #[test]
+    fn a_replaced_run_neither_fails_the_pr_nor_counts() {
+        let (d, _) = detail("zephyr_105183");
+        assert_eq!(rollup(&d), Some(CiState::Success));
+        assert_eq!(d.checks.len() as u64, d.checks_total);
+        let prevent: Vec<_> = d
+            .checks
+            .iter()
+            .filter(|c| c.name == "Prevent Merging")
+            .map(|c| (c.conclusion.as_deref(), c.event.as_deref()))
+            .collect();
+        assert_eq!(
+            prevent,
+            [
+                (Some("CANCELLED"), Some("pull_request")),
+                (Some("SUCCESS"), Some("pull_request"))
+            ]
+        );
+        let (kept, replaced) = newest(&d.checks, true);
+        assert_eq!(replaced, 3, "Prevent Merging, Backport and the greeter");
+        assert!(
+            kept.iter()
+                .all(|c| c.conclusion.as_deref() != Some("CANCELLED"))
+        );
+        assert_eq!(d.waiting, Some(0));
+    }
+
+    /// cli/cli#14474: "Unit and Integration Tests" waits for a
+    /// maintainer's approval and never ran; GitHub's rollup says SUCCESS.
+    #[test]
+    fn a_workflow_that_waits_for_approval_is_counted() {
+        let (d, _) = detail("cli_14474");
+        assert_eq!(rollup(&d), Some(CiState::Success));
+        assert_eq!(d.waiting, Some(1));
+    }
+
+    /// pytorch#196435 has 340 contexts; its one failure is on page 3.
+    #[test]
+    fn every_page_is_read() {
+        let (mut d, mut read) = detail("pytorch_196435");
+        assert_eq!((d.checks.len(), d.checks_total), (100, 340));
+        let failed = |checks: &[CheckRecord]| {
+            checks
+                .iter()
+                .filter(|c| c.conclusion.as_deref() == Some("FAILURE"))
+                .count()
+        };
+        assert_eq!(failed(&d.checks), 0, "not on the first page");
+        read.checks = std::mem::take(&mut d.checks);
+        for page in ["page_2", "page_3", "page_4"] {
+            let contexts = fixture(page)["node"]["statusCheckRollup"]["contexts"].clone();
+            let id = read.next.as_ref().expect("more pages").0.clone();
+            read.add(serde_json::from_value(contexts).unwrap(), Some(&id))
+                .unwrap();
+        }
+        assert!(read.next.is_none());
+        assert_eq!((read.checks.len(), read.total), (340, 340));
+        assert_eq!(failed(&read.checks), 1);
+        // A page read twice adds nothing.
+        let contexts = fixture("page_4")["node"]["statusCheckRollup"]["contexts"].clone();
+        read.add(serde_json::from_value(contexts).unwrap(), None)
+            .unwrap();
+        assert_eq!(read.checks.len(), 340);
+    }
+
+    #[test]
+    fn waiting_workflows_are_read_per_pr_head() {
+        let data: WaitingData = serde_json::from_value(fixture("waiting")).unwrap();
+        let got: Vec<_> = waiting_from(&Host::github_com(), data)
+            .unwrap()
+            .into_iter()
+            .map(|w| (w.node_id, w.ci_state, w.waiting, w.head_sha.len()))
+            .collect();
+        let success = Some(CiState::Success);
+        assert_eq!(
+            got,
+            [
+                // cli/cli#14474, zephyr#105183, zephyr#120483
+                ("PR_kwDODKw3uc8AAAABEKH9eQ".into(), success, Some(1), 40),
+                ("PR_kwDOA5AKIc7JRgFI".into(), success, Some(0), 40),
+                ("PR_kwDOA5AKIc8AAAABFYcbaw".into(), success, Some(8), 40),
+            ]
+        );
+    }
+
+    /// Suites past the first 100 are not read: the count is not known.
+    #[test]
+    fn a_cut_suite_list_is_not_counted() {
+        let suites = |total: u64| -> Suites {
+            serde_json::from_value(serde_json::json!({
+                "totalCount": total,
+                "nodes": [{ "conclusion": "ACTION_REQUIRED", "checkRuns": { "totalCount": 0 } },
+                          { "conclusion": "ACTION_REQUIRED", "checkRuns": { "totalCount": 2 } },
+                          { "conclusion": "SUCCESS", "checkRuns": { "totalCount": 0 } }]
+            }))
+            .unwrap()
+        };
+        assert_eq!(waiting(Some(&suites(3))), Some(1));
+        assert_eq!(waiting(Some(&suites(101))), None);
+        assert_eq!(waiting(None), None);
+    }
+
+    /// The rollup a PR row stores must be asked alone: next to its
+    /// contexts GitHub counts replaced runs (NEX-89). Contexts come
+    /// through the alias `ci`.
+    #[test]
+    fn the_detail_asks_for_the_rollup_alone() {
+        for q in [crate::detail::QUERY, crate::detail::BY_NUMBER] {
+            let q: String = q
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let mut plain = 0;
+            for (i, _) in q.match_indices("statusCheckRollup") {
+                if q[..i].ends_with("ci: ") {
+                    continue;
+                }
+                plain += 1;
+                let rest = &q[i..];
+                let body = &rest[..rest.find('}').unwrap()];
+                assert!(!body.contains("contexts"), "{body}");
+            }
+            assert_eq!(plain, 1, "{q}");
+            assert!(q.contains("ci: statusCheckRollup"));
+        }
+    }
+
+    /// GitHub rejects a query that defines a fragment it does not use.
+    #[test]
+    fn every_query_uses_each_fragment_it_defines() {
+        for q in [
+            PAGE,
+            WAITING,
+            crate::detail::QUERY,
+            crate::detail::BY_NUMBER,
+        ] {
+            for def in q.lines().filter_map(|l| l.strip_prefix("fragment ")) {
+                let name = def.split_whitespace().next().unwrap();
+                assert!(q.contains(&format!("...{name}")), "`{name}` unused in {q}");
+            }
+        }
+    }
+}

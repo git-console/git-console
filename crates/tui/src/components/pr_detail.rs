@@ -569,11 +569,16 @@ impl PrDetailView {
                     Span::styled(g, s),
                     Span::raw(words),
                 ]));
-                // A kept state shows when it was seen (NEX-75).
+                // A kept state shows when it was seen (NEX-75). Where
+                // waiting workflows make it differ from GitHub's rollup,
+                // say what GitHub says (NEX-89).
+                let host = d.host_differs().map_or(String::new(), |h| {
+                    format!("; GitHub's rollup says {}", ci_word(h))
+                });
                 let (glyph, words) = match d.ci(now) {
                     ngt_core::ci::CiNow::Known(state) => (
                         t.ci(Some(state)),
-                        format!(" {} (as of {})", ci_word(state), ago(now, d.ci_at_ms)),
+                        format!(" {} (as of {}{host})", ci_word(state), ago(now, d.ci_at_ms)),
                     ),
                     ngt_core::ci::CiNow::Unknown(why) => {
                         (t.ci(None), format!(" unknown ({})", why.words()))
@@ -673,9 +678,11 @@ impl PrDetailView {
                 .then(|| Line::styled(format!("   showing {shown} of {total} {what}"), t.warn))
         };
 
-        // Checks: the ones that need attention one per line, the rest counted.
+        // Checks: the ones that need attention one per line, the rest
+        // counted. Only the newest run of each check counts (NEX-89).
+        let (newest, replaced) = ngt_core::checks::newest(&d.checks, d.events_known);
         let mut checks: Vec<(Outcome, &CheckRecord)> =
-            d.checks.iter().map(|c| (outcome(c), c)).collect();
+            newest.into_iter().map(|c| (outcome(c), c)).collect();
         checks.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
         let count = |o: Outcome| checks.iter().filter(|(x, _)| *x == o).count();
         let summary: Vec<String> = [
@@ -690,6 +697,35 @@ impl PrDetailView {
         .filter(|o| count(*o) > 0)
         .map(|o| format!("{} {}", count(o), o.word()))
         .collect();
+        // Waiting workflows are read for the PR row's head (NEX-89).
+        let waiting = self
+            .pr
+            .details
+            .as_ref()
+            .and_then(|x| x.waiting)
+            .unwrap_or(0);
+        let plural =
+            |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let notes: String = [
+            (replaced > 0).then(|| {
+                plural(
+                    replaced as u64,
+                    "replaced run not counted",
+                    "replaced runs not counted",
+                )
+            }),
+            (waiting > 0).then(|| {
+                plural(
+                    waiting,
+                    "workflow waits for approval",
+                    "workflows wait for approval",
+                )
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|n| format!(" · {n}"))
+        .collect();
         // No checks on an old head may be expired history (NEX-75).
         let expired = self
             .pr
@@ -698,11 +734,13 @@ impl PrDetailView {
             .is_none_or(|x| x.retention.may_have_expired(x.head_at_ms, now));
         out.push(Line::from(vec![
             Span::styled(" Checks ", t.title),
-            Span::raw(match (summary.is_empty(), expired) {
-                (true, true) => "unknown (CI history may have expired)".to_owned(),
-                (true, false) => "none".to_owned(),
-                (false, _) => summary.join(", "),
+            Span::raw(match (summary.is_empty(), waiting > 0, expired) {
+                (true, false, true) => "unknown (CI history may have expired)".to_owned(),
+                (true, false, false) => "none".to_owned(),
+                (true, true, _) => "none started".to_owned(),
+                (false, _, _) => summary.join(", "),
             }),
+            Span::raw(notes),
             Span::styled(format!(" · as of {}", ago(now, d.checks_at_ms)), t.dim),
         ]));
         // The PR row can be newer than this snapshot (NEX-53): say whose
@@ -720,6 +758,20 @@ impl PrDetailView {
                 ),
                 t.warn,
             ));
+        }
+        if waiting > 0 {
+            out.push(Line::from(vec![
+                Span::raw("   "),
+                Span::styled(t.icons.expected, t.warn),
+                Span::raw(format!(
+                    " {} by a maintainer",
+                    plural(
+                        waiting,
+                        "workflow waits for approval",
+                        "workflows wait for approval"
+                    )
+                )),
+            ]));
         }
         for (o, c) in checks
             .iter()

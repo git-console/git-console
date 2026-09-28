@@ -992,6 +992,7 @@ fn check(key: &str, conclusion: &str) -> CheckRecord {
         kind: CheckKind::Run,
         name: format!("job {key}"),
         workflow: Some("CI".into()),
+        event: None,
         status: Some("COMPLETED".into()),
         conclusion: Some(conclusion.into()),
         started_at_ms: Some(10),
@@ -1030,6 +1031,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
         pr: pr(1, 1, "a", 10),
         merge_oid: None,
         checks_total: checks.len() as u64,
+        waiting: None,
         checks,
         reviews: vec![ReviewRecord {
             author_login: Some("reviewer".into()),
@@ -1136,6 +1138,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         my_review: None,
         ci_known: true,
         ci_at_ms: NOW,
+        waiting: None,
         head_at_ms: head_ago.map(|d| NOW - d * DAY_MS),
         retention,
         review_known: true,
@@ -1348,10 +1351,16 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 17 to 3, as a cache from an older release would be.
+    // Undo steps 18 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pull_requests DROP COLUMN review_known;
+        "ALTER TABLE pull_requests DROP COLUMN waiting_at_ms;
+         ALTER TABLE pull_requests DROP COLUMN waiting_rollup;
+         ALTER TABLE pull_requests DROP COLUMN waiting_count;
+         ALTER TABLE pull_requests DROP COLUMN waiting_head;
+         ALTER TABLE pr_detail_state DROP COLUMN events_known;
+         ALTER TABLE pr_checks DROP COLUMN event;
+         ALTER TABLE pull_requests DROP COLUMN review_known;
          ALTER TABLE repos DROP COLUMN ci_retention_checked_ms;
          ALTER TABLE repos DROP COLUMN ci_retention_days;
          ALTER TABLE pr_detail_state DROP COLUMN checks_at_ms;
@@ -2180,4 +2189,193 @@ async fn marking_another_hosts_pr_is_an_error() {
     other.host = Host::parse("ghe.example.com").unwrap();
     assert!(cache.mark_opened(other, 100).await.is_err());
     assert!(cache.mark_opened(id(1, 1), 100).await.is_ok());
+}
+
+/// NEX-89: workflows that wait for a maintainer's approval, per head.
+mod waiting {
+    use super::*;
+    use crate::ci::CiNow;
+    use crate::provider::Waiting;
+
+    const NOW: i64 = 1_000_000;
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn row(ci: Option<CiState>) -> PrRecord {
+        with_ci(pr(1, 1, "a", 10), ci, None)
+    }
+
+    fn read(head: &str, ci: Option<CiState>, waiting: Option<u64>) -> Waiting {
+        Waiting {
+            node_id: "PR_1_1".into(),
+            head_sha: head.into(),
+            ci_state: ci,
+            ci_known: true,
+            waiting,
+        }
+    }
+
+    async fn details(cache: &Cache) -> PrDetailsView {
+        summary(cache, 1, 1).await.details.unwrap()
+    }
+
+    async fn due(cache: &Cache) -> Vec<String> {
+        cache.waiting_due("s".into(), 10).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn waiting_workflows_make_passing_expected_for_their_head_only() {
+        let dir = Dir::new("waiting-head");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let success = Some(CiState::Success);
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(success)]))
+            .await
+            .unwrap();
+        assert_eq!(due(&cache).await, ["PR_1_1"], "never read");
+        cache
+            .record_waiting(200, vec![read(A, success, Some(2))])
+            .await
+            .unwrap();
+        let d = details(&cache).await;
+        assert_eq!(d.ci(NOW), CiNow::Known(Some(CiState::Expected)));
+        assert_eq!(d.host_differs(), Some(success));
+        assert_eq!(due(&cache).await, ["PR_1_1"], "still waiting");
+
+        // Approved: none wait.
+        cache
+            .record_waiting(300, vec![read(A, success, Some(0))])
+            .await
+            .unwrap();
+        let d = details(&cache).await;
+        assert_eq!(d.ci(NOW), CiNow::Known(success));
+        assert_eq!(d.host_differs(), None);
+        assert!(due(&cache).await.is_empty());
+
+        // An older read never replaces a newer one.
+        cache
+            .record_waiting(250, vec![read(A, success, Some(5))])
+            .await
+            .unwrap();
+        assert_eq!(details(&cache).await.waiting, Some(0));
+
+        // A new head: the old count does not apply, and it is due again.
+        let mut moved = row(success);
+        moved.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+        cache
+            .record_section_fetch(fetch("s", 400, true, vec![moved]))
+            .await
+            .unwrap();
+        assert_eq!(details(&cache).await.waiting, None);
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+    }
+
+    /// A read right after a push can come before GitHub made the suites:
+    /// a new rollup makes the head due again.
+    #[tokio::test]
+    async fn a_new_rollup_makes_a_head_due_again() {
+        let dir = Dir::new("waiting-rollup");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(None)]))
+            .await
+            .unwrap();
+        cache
+            .record_waiting(200, vec![read(A, None, Some(0))])
+            .await
+            .unwrap();
+        assert!(due(&cache).await.is_empty());
+        cache
+            .record_section_fetch(fetch("s", 300, true, vec![row(Some(CiState::Pending))]))
+            .await
+            .unwrap();
+        assert_eq!(due(&cache).await, ["PR_1_1"]);
+    }
+
+    /// Only "passing" and "no checks" become "expected"; a failure or a
+    /// run stays what it is. A count ngt could not make changes nothing.
+    #[tokio::test]
+    async fn waiting_changes_only_passing_and_no_checks() {
+        let dir = Dir::new("waiting-states");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        for (i, (ci, waiting, want)) in [
+            (None, Some(1), Some(CiState::Expected)),
+            (Some(CiState::Failure), Some(1), Some(CiState::Failure)),
+            (Some(CiState::Pending), Some(1), Some(CiState::Pending)),
+            (Some(CiState::Success), None, Some(CiState::Success)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = 100 * (i as i64 + 1);
+            cache
+                .record_section_fetch(fetch("s", at, true, vec![row(ci)]))
+                .await
+                .unwrap();
+            cache
+                .record_waiting(at + 1, vec![read(A, ci, waiting)])
+                .await
+                .unwrap();
+            assert_eq!(details(&cache).await.ci(NOW), CiNow::Known(want), "{ci:?}");
+        }
+    }
+
+    /// The PR detail reads the waiting workflows too, for its head, with
+    /// the list's rollup.
+    #[tokio::test]
+    async fn the_detail_stores_waiting_workflows() {
+        let dir = Dir::new("waiting-detail");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mut d = detail(vec![], vec![]);
+        d.pr = row(Some(CiState::Success));
+        d.waiting = Some(1);
+        cache.record_pr_detail(100, d).await.unwrap();
+        assert_eq!(
+            details(&cache).await.ci(NOW),
+            CiNow::Known(Some(CiState::Expected))
+        );
+    }
+
+    /// Closed PRs and PRs outside the section are never due.
+    #[tokio::test]
+    async fn only_open_section_rows_are_due() {
+        let dir = Dir::new("waiting-due");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mut closed = row(None);
+        closed.state = PrState::Merged;
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![closed]))
+            .await
+            .unwrap();
+        cache
+            .record_section_fetch(fetch("other", 100, true, vec![pr(1, 2, "b", 10)]))
+            .await
+            .unwrap();
+        assert!(due(&cache).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_schema_rejects_a_count_without_its_head() {
+        let dir = Dir::new("waiting-schema");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(None)]))
+            .await
+            .unwrap();
+        let conn = Connection::open(cache.path()).unwrap();
+        let set = |cols: &str| format!("UPDATE pull_requests SET {cols}");
+        for bad in [
+            set("waiting_count = 1"),
+            set("waiting_head = 'main', waiting_rollup = 'none', waiting_at_ms = 1"),
+            set(&format!(
+                "waiting_head = '{A}', waiting_rollup = 'passing', waiting_at_ms = 1"
+            )),
+            set(&format!(
+                "waiting_head = '{A}', waiting_count = -1, waiting_rollup = 'none', \
+                 waiting_at_ms = 1"
+            )),
+            set(&format!("waiting_head = '{A}', waiting_rollup = 'none'")),
+        ] {
+            assert!(conn.execute_batch(&bad).is_err(), "{bad}");
+        }
+    }
 }

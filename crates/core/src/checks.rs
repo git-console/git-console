@@ -62,6 +62,63 @@ pub fn raw(c: &CheckRecord) -> String {
     }
 }
 
+/// The newest check of each kind, and how many older ones it replaced
+/// (NEX-89). A workflow started again for the same commit (by a label,
+/// a re-run or `concurrency`) leaves its older runs in the host's list;
+/// GitHub's merge box, and `gh pr checks`, count only the newest. A run
+/// is the same check when its name, workflow and event match; the higher
+/// run ID is the newer one. A status is the same when its context
+/// matches; the later one wins. `events`: the runs carry their event
+/// (stored checks from before NEX-89 do not); without it, nothing is
+/// dropped.
+pub fn newest(checks: &[CheckRecord], events: bool) -> (Vec<&CheckRecord>, usize) {
+    use std::collections::HashMap;
+    if !events {
+        return (checks.iter().collect(), 0);
+    }
+    type Key<'a> = (CheckKind, &'a str, Option<&'a str>, Option<&'a str>);
+    let mut best: HashMap<Key<'_>, &CheckRecord> = HashMap::new();
+    for c in checks {
+        let key = (
+            c.kind,
+            c.name.as_str(),
+            c.workflow.as_deref(),
+            c.event.as_deref(),
+        );
+        match best.get(&key) {
+            Some(old) if order(old) >= order(c) => {}
+            _ => {
+                best.insert(key, c);
+            }
+        }
+    }
+    let kept: Vec<&CheckRecord> = checks
+        .iter()
+        .filter(|c| {
+            let key = (
+                c.kind,
+                c.name.as_str(),
+                c.workflow.as_deref(),
+                c.event.as_deref(),
+            );
+            best.get(&key).is_some_and(|b| std::ptr::eq(*b, *c))
+        })
+        .collect();
+    let replaced = checks.len() - kept.len();
+    (kept, replaced)
+}
+
+/// Which of two same checks is newer: runs by ID (IDs grow with each new
+/// run), statuses by time, then by key.
+fn order(c: &CheckRecord) -> (u64, i64, &str) {
+    let run_id = c
+        .key
+        .strip_prefix("run:")
+        .and_then(|id| id.parse().ok())
+        .unwrap_or(0);
+    (run_id, c.started_at_ms.unwrap_or(i64::MIN), c.key.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,6 +129,7 @@ mod tests {
             kind: CheckKind::Run,
             name: "n".into(),
             workflow: None,
+            event: None,
             status: Some(status.into()),
             conclusion: conclusion.map(str::to_owned),
             started_at_ms: None,
@@ -113,6 +171,42 @@ mod tests {
         assert_eq!(outcome(&new), Outcome::Unknown);
         assert_eq!(raw(&new), "COMPLETED/SOMETHING_NEW");
         assert_eq!(outcome(&status("WEIRD")), Outcome::Unknown);
+    }
+
+    /// A run of `name` in workflow `CI` on `event`, with run ID `id`.
+    fn job(id: u64, name: &str, event: &str, conclusion: Option<&str>) -> CheckRecord {
+        CheckRecord {
+            key: format!("run:{id}"),
+            name: name.into(),
+            workflow: Some("CI".into()),
+            event: Some(event.into()),
+            ..run(
+                if conclusion.is_some() {
+                    "COMPLETED"
+                } else {
+                    "IN_PROGRESS"
+                },
+                conclusion,
+            )
+        }
+    }
+
+    #[test]
+    fn only_the_newest_run_of_a_check_counts() {
+        let checks = [
+            job(9, "test", "pull_request", Some("SUCCESS")),
+            job(3, "test", "pull_request", Some("CANCELLED")),
+            // Another event is another check.
+            job(4, "test", "push", Some("SKIPPED")),
+            // Run IDs decide, not the order of the list.
+            job(12, "lint", "pull_request", Some("FAILURE")),
+            job(11, "lint", "pull_request", Some("SUCCESS")),
+        ];
+        let (kept, replaced) = newest(&checks, true);
+        let keys: Vec<&str> = kept.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!((keys, replaced), (vec!["run:9", "run:4", "run:12"], 2));
+        // Checks stored before events were read are all kept.
+        assert_eq!(newest(&checks, false), (checks.iter().collect(), 0));
     }
 
     #[test]
