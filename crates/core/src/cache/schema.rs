@@ -517,6 +517,13 @@ ALTER TABLE sync_state ADD COLUMN last_synced_end_ms INTEGER
   CHECK (last_synced_end_ms IS NULL
          OR (last_synced_at_ms IS NOT NULL AND last_synced_end_ms >= last_synced_at_ms));
 "#,
+    // Step 22 (NEX-83): the full-text index removes a deleted row's terms
+    // at once (FTS5 `secure-delete`, kept in the index's config), and is
+    // rebuilt once, so text deleted before this step leaves it too.
+    r#"
+INSERT INTO pr_fts (pr_fts, rank) VALUES ('secure-delete', 1);
+INSERT INTO pr_fts (pr_fts) VALUES ('rebuild');
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

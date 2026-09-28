@@ -179,6 +179,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The cache's `-wal` file no longer stays at its largest size (it grew
+  to twice the cache after a few big syncs); it shrinks back after each
+  sync. Pruned PRs are now really deleted: their titles and bodies leave
+  the file, the WAL and the search index, not only the rows.
 - A section with hundreds of PRs showed "STALE" between healthy syncs:
   its sync takes about 90 s, and the rule counted from when the sync
   started. It now counts from when the last successful sync ended.

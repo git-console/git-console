@@ -476,6 +476,23 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
       not finished, the lists are read without ETags after
       `landed::RERUN_EVERY` (15 min).
 
+29. Cache upkeep (NEX-83). The cache holds private-repo text, and every
+    process keeps one connection open for its whole run.
+    - `journal_size_limit` (`cache::WAL_LIMIT_BYTES`, 4 MiB): the WAL
+      shrinks back to this after a checkpoint. Before, it stayed at its
+      largest size (5 MB beside a 2.3 MB cache after a few big syncs).
+    - The process that syncs a section empties the WAL after the write
+      (`wal_checkpoint(TRUNCATE)`), without waiting: when another process
+      reads, a later checkpoint does it.
+    - Retention means the text is gone: `secure_delete` overwrites
+      deleted rows, FTS5 `secure-delete` (schema step 22, which also
+      rebuilds the index once) removes their terms, and a prune that
+      deleted rows empties the WAL. A prune of 2,000 PRs costs about 6 %
+      more (293 ms against 275 ms, release build).
+    - The bundled SQLite must be 3.51.3 or later: older ones can corrupt a
+      WAL database when two connections write or checkpoint at once
+      (`the_bundled_sqlite_is_safe`).
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

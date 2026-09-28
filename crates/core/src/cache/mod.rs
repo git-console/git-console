@@ -128,10 +128,15 @@ impl Cache {
     }
 
     /// Store one successful section fetch. See [`write::record_section_fetch`].
+    /// The process that syncs also empties the WAL afterwards (NEX-83).
     pub async fn record_section_fetch(&self, fetch: SectionFetch) -> Result<FetchResult> {
         let host = self.account.host.clone();
-        self.call(move |conn| write::record_section_fetch(conn, &host, &fetch))
-            .await
+        self.call(move |conn| {
+            let result = write::record_section_fetch(conn, &host, &fetch)?;
+            write::empty_wal(conn);
+            Ok(result)
+        })
+        .await
     }
 
     /// Record a failed fetch of a section. Its data stays, with its age.
@@ -501,17 +506,30 @@ fn open_connection(path: &Path, owner: &Owner) -> Result<Connection> {
     Ok(conn)
 }
 
+/// The size the WAL shrinks back to after a checkpoint (NEX-83). Without
+/// it the file stays at its largest size: 5 MB beside a 2.3 MB cache after
+/// a few big syncs (live check, 2026-09-28).
+pub const WAL_LIMIT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// How long a write waits for another process's lock.
+pub(super) const BUSY_WAIT: std::time::Duration = std::time::Duration::from_millis(5_000);
+
 fn connect(path: &Path) -> Result<Connection> {
     create_private_file(path)?;
     let conn = Connection::open(path).map_err(|e| Error::cache("open", e))?;
-    conn.execute_batch(
+    // `secure_delete`: a deleted row's text is overwritten, not left in
+    // free pages; the cache holds private-repo text (NEX-83).
+    conn.execute_batch(&format!(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
-         PRAGMA busy_timeout = 5000;
+         PRAGMA busy_timeout = {};
          PRAGMA temp_store = MEMORY;
+         PRAGMA journal_size_limit = {WAL_LIMIT_BYTES};
+         PRAGMA secure_delete = ON;
          PRAGMA optimize = 0x10002;",
-    )
+        BUSY_WAIT.as_millis()
+    ))
     .map_err(|e| Error::cache("set pragmas", e))?;
     Ok(conn)
 }

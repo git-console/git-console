@@ -424,6 +424,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `time::CLOCK_STEP_MS` ahead is from before the step (NEX-91). A new
   column that a write sets must be set in the INSERT too, not only in
   `ON CONFLICT DO UPDATE`: the first sync inserts.
+- SQLite keeps deleted text in free pages, the WAL and FTS segments
+  unless told otherwise: `secure_delete`, FTS5 `secure-delete` and a
+  `wal_checkpoint(TRUNCATE)` after the prune (NEX-83). Prove it by
+  searching the file bytes. A checkpoint shrinks the WAL only at its next
+  reset; `journal_size_limit` alone leaves a big write's WAL in place.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

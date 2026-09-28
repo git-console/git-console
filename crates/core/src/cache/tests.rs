@@ -1353,10 +1353,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 21 to 3, as a cache from an older release would be.
+    // Undo steps 22 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE sync_state DROP COLUMN last_synced_end_ms;
+        "INSERT INTO pr_fts (pr_fts, rank) VALUES ('secure-delete', 0);
+         ALTER TABLE sync_state DROP COLUMN last_synced_end_ms;
          ALTER TABLE landed_sync DROP COLUMN runs_full_ms;
          ALTER TABLE pr_detail_state DROP COLUMN merge_json;
          ALTER TABLE pull_requests DROP COLUMN waiting_at_ms;
@@ -2533,5 +2534,145 @@ async fn a_sync_keeps_when_it_ended() {
     assert!(
         conn.execute_batch("UPDATE sync_state SET last_synced_end_ms = 5")
             .is_err()
+    );
+}
+
+/// NEX-83: the bytes of the cache file and its WAL, to search for text.
+fn file_bytes(cache: &Cache) -> Vec<u8> {
+    let path = cache.path().to_owned();
+    let mut all = std::fs::read(&path).unwrap();
+    let mut wal = path.into_os_string();
+    wal.push("-wal");
+    all.extend(std::fs::read(wal).unwrap_or_default());
+    all
+}
+
+fn holds(bytes: &[u8], word: &str) -> bool {
+    bytes.windows(word.len()).any(|w| w == word.as_bytes())
+}
+
+/// NEX-83: retention means the text is gone. A pruned PR's title and body
+/// leave the file, the WAL and the full-text index, not only the rows.
+#[tokio::test]
+async fn pruned_text_leaves_the_file() {
+    let dir = Dir::new("secure-delete");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let day = 24 * 60 * 60 * 1000;
+    let mut secret = pr(1, 3, "zqxjkvtitleword", 3);
+    secret.body = "wvbnmqbodyword".into();
+    cache
+        .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "a", 1), secret]))
+        .await
+        .unwrap();
+    cache
+        .record_section_fetch(fetch("s", 1, true, vec![pr(1, 1, "a", 1)]))
+        .await
+        .unwrap();
+    let before = file_bytes(&cache);
+    assert!(
+        holds(&before, "zqxjkvtitleword"),
+        "the test sees stored text"
+    );
+    assert_eq!(cache.prune(31 * day).await.unwrap(), 1);
+    let after = file_bytes(&cache);
+    for word in ["zqxjkvtitleword", "wvbnmqbodyword"] {
+        assert!(!holds(&after, word), "`{word}` is still in the file");
+    }
+}
+
+/// NEX-83: the WAL shrinks back after checkpoints instead of staying at
+/// its largest size.
+#[tokio::test]
+async fn the_wal_stays_bounded() {
+    let dir = Dir::new("wal-bound");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut wal = cache.path().to_owned().into_os_string();
+    wal.push("-wal");
+    let mut largest = 0;
+    for round in 0..3 {
+        let prs: Vec<PrRecord> = (1..=2_000)
+            .map(|n| {
+                let mut p = pr(
+                    1 + n % 40,
+                    n,
+                    &format!("title {round}"),
+                    round * 10 + n as i64,
+                );
+                p.body = "x".repeat(2_000);
+                p
+            })
+            .collect();
+        cache
+            .record_section_fetch(fetch("s", round * 1_000, true, prs))
+            .await
+            .unwrap();
+        largest = largest.max(std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0));
+    }
+    let end = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+    assert!(
+        end <= crate::cache::WAL_LIMIT_BYTES,
+        "the WAL is {end} bytes after the writes (largest {largest})"
+    );
+}
+
+/// NEX-83: SQLite before 3.51.3 can corrupt a WAL database when two
+/// connections write or checkpoint at once, as ngt's processes do.
+#[test]
+fn the_bundled_sqlite_is_safe() {
+    let v = rusqlite::version_number();
+    assert!(
+        v >= 3_051_003,
+        "SQLite {} is older than 3.51.3",
+        rusqlite::version()
+    );
+}
+
+/// NEX-83: when another process reads during a write, the WAL cannot be
+/// emptied then; `journal_size_limit` shrinks it at the next write.
+#[tokio::test]
+async fn the_wal_shrinks_after_a_reader_held_it() {
+    let dir = Dir::new("wal-reader");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut wal = cache.path().to_owned().into_os_string();
+    wal.push("-wal");
+    let big = |round: i64| -> Vec<PrRecord> {
+        (1..=2_000)
+            .map(|n| {
+                let mut p = pr(
+                    1 + n % 40,
+                    n,
+                    &format!("title {round}"),
+                    round * 10 + n as i64,
+                );
+                p.body = "x".repeat(2_000);
+                p
+            })
+            .collect()
+    };
+    // Another process reads: its open read keeps the WAL in use.
+    let reader = Connection::open(cache.path()).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM pull_requests;")
+        .unwrap();
+    cache
+        .record_section_fetch(fetch("s", 1_000, true, big(1)))
+        .await
+        .unwrap();
+    let held = std::fs::metadata(&wal).unwrap().len();
+    assert!(
+        held > crate::cache::WAL_LIMIT_BYTES,
+        "the test needs a big WAL: {held}"
+    );
+    reader.execute_batch("COMMIT").unwrap();
+    drop(reader);
+    // Small writes that do not empty the WAL themselves: SQLite's own
+    // checkpoint completes after the first, and the WAL resets and
+    // shrinks at the second.
+    cache.mark_opened(id(2, 1), 3_000).await.unwrap();
+    cache.mark_opened(id(3, 2), 4_000).await.unwrap();
+    let after = std::fs::metadata(&wal).unwrap().len();
+    assert!(
+        after <= crate::cache::WAL_LIMIT_BYTES,
+        "the WAL is {after} bytes"
     );
 }

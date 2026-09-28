@@ -1288,7 +1288,37 @@ pub(super) fn prune(conn: &mut Connection, now_ms: i64) -> Result<usize> {
         .map_err(|e| Error::cache("begin prune", e))?;
     let deleted = prune_in(&tx, now_ms)?;
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
+    after_prune(conn, deleted);
     Ok(deleted)
+}
+
+/// After a prune that deleted rows, empty the WAL: until then it still
+/// holds the old copies of the pages, with the pruned text (NEX-83).
+fn after_prune(conn: &Connection, deleted: usize) {
+    if deleted > 0 {
+        empty_wal(conn);
+    }
+}
+
+/// Move the WAL into the file and truncate it (NEX-83). A checkpoint only
+/// shrinks the WAL at its next reset, so after a big write it stays as
+/// large as that write. Never waits: when another process reads, this
+/// returns and a later checkpoint does it; the cache thread must not stall.
+pub(super) fn empty_wal(conn: &Connection) {
+    if let Err(e) = conn.busy_timeout(std::time::Duration::ZERO) {
+        tracing::warn!("cannot empty the WAL: {e}");
+        return;
+    }
+    match conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+        r.get::<_, i64>(0)
+    }) {
+        Ok(0) => {}
+        Ok(_) => tracing::debug!("the WAL is in use; a later checkpoint empties it"),
+        Err(e) => tracing::warn!("cannot empty the WAL: {e}"),
+    }
+    if let Err(e) = conn.busy_timeout(super::BUSY_WAIT) {
+        tracing::warn!("cannot set the busy wait back: {e}");
+    }
 }
 
 /// Run `prune` if no process ran it in the last day (NEX-53). The time of
@@ -1318,6 +1348,7 @@ pub(super) fn prune_if_due(conn: &mut Connection, now_ms: i64) -> Result<Option<
     )
     .map_err(|e| Error::cache("store the last prune", e))?;
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
+    after_prune(conn, deleted);
     Ok(Some(deleted))
 }
 
