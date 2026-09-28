@@ -22,6 +22,9 @@ Every write has three steps (`ngt_core::review`):
 3. **Send once.** `Client::mutate` never retries. The session sends only a
    write it prepared, for the same account, one at a time. After every
    attempt the PR is fetched again; the view shows what the host says.
+   If that fetch fails, the outcome says so and the PR on screen is from
+   before the write; it is never called fresh (NEX-105). A write step the
+   session's queue refuses was not sent; the flow ends and says so.
 
 Reviews name the commit the user saw (`commitOID`). With a pending review,
 it is submitted (`submitPullRequestReview`) instead of adding a second one.

@@ -2156,6 +2156,7 @@ mod writes {
             kind: w.kind,
             message: "cannot reach github.com: timed out".into(),
             unknown: true,
+            refresh_failed: None,
         });
         assert!(h.screen(200, 50).contains("GitHub may have applied it"));
 
@@ -2227,6 +2228,7 @@ mod writes {
         h.app.update(&Update::Written {
             target: w.target,
             kind: w.kind,
+            refresh_failed: None,
         });
         h.press(KeyCode::Char('n'));
         h.press(KeyCode::Char('s'));
@@ -2262,6 +2264,87 @@ mod writes {
         assert!(!h.app.dialog_open());
         h.press(KeyCode::Char('y'));
         assert!(writes(&mut h).is_empty());
+    }
+
+    /// NEX-105: after a write, the PR is "fresh" only when it was fetched
+    /// again; else the notice says why and that the PR is old.
+    #[test]
+    fn a_failed_refresh_after_a_write_is_not_called_fresh() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('s'));
+        prepared(&mut h, context(vec![]));
+        h.press(KeyCode::Char('y'));
+        let w = writes(&mut h).pop().expect("sent");
+        h.app.update(&Update::Written {
+            target: w.target,
+            kind: w.kind,
+            refresh_failed: Some("cannot reach github.com: timed out".into()),
+        });
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("is fresh"), "{screen}");
+        assert!(
+            screen.contains("fetching the PR again failed (cannot reach github.com: timed out)"),
+            "{screen}"
+        );
+        assert!(screen.contains("from before the write"), "{screen}");
+    }
+
+    /// Fill the session's queue as a busy session would.
+    fn fill(h: &mut Harness) {
+        for _ in 0..16 {
+            h.app.focus(true);
+        }
+    }
+
+    /// NEX-105: a confirmed write the session's full queue refused was
+    /// never sent: the flow ends and says so, and the next write works.
+    #[test]
+    fn a_write_a_full_queue_refuses_ends_the_flow() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('s'));
+        prepared(&mut h, context(vec![]));
+        fill(&mut h);
+        h.press(KeyCode::Char('y'));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("ngt is busy; nothing was sent, try again"),
+            "{screen}"
+        );
+        assert!(writes(&mut h).is_empty());
+        h.press(KeyCode::Char('s'));
+        assert_eq!(prepared(&mut h, context(vec![])), WriteKind::Resolve);
+
+        // At prepare too.
+        h.press(KeyCode::Esc);
+        let _ = commands_of(&mut h);
+        fill(&mut h);
+        h.press(KeyCode::Char('s'));
+        assert!(h.screen(200, 50).contains("ngt is busy; nothing was sent"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('s'));
+        assert_eq!(prepared(&mut h, context(vec![])), WriteKind::Resolve);
+    }
+
+    /// NEX-105: a session that has stopped takes no write; the flow ends.
+    #[test]
+    fn a_write_to_a_stopped_session_ends_the_flow() {
+        let Harness { app, commands } = loaded();
+        drop(commands);
+        let (_tx, commands) = mpsc::channel(1);
+        let mut h = Harness { app, commands };
+        h.press(KeyCode::Char('s'));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("the session has stopped; nothing was sent"),
+            "{screen}"
+        );
+        assert!(!h.screen(200, 50).contains("another write"));
+        h.press(KeyCode::Char('s'));
+        assert!(
+            !h.screen(200, 50)
+                .contains("another write is still on its way"),
+            "no busy state is left"
+        );
     }
 }
 

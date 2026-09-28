@@ -184,6 +184,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- After a write (approve, resolve, draft, …) ngt said "the PR below is
+  fresh" also when fetching the PR again had failed; the PR shown was
+  from before the write. It now says that the fetch failed, and why
+  (NEX-105). A write that the busy session never took could leave every
+  later write refused; now the write ends with "nothing was sent, try
+  again".
 - CI read as known when ngt could not know it (NEX-104):
   - A public repo whose CI retention ngt cannot read (you are not a
     member) showed "no checks" as a fact for 90 days. Public repos can

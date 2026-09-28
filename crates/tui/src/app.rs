@@ -411,8 +411,9 @@ impl App {
                         format!("sending: {}{}", w.kind.verb(), self.theme.icons.ellipsis),
                         false,
                     );
+                    let pr = w.target.pr.clone();
                     self.flow = Some(Flow::Sending(w.target.clone(), w.kind));
-                    self.send(Command::Write(w));
+                    self.send_write(&pr, Command::Write(w));
                 }
                 KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
                     self.cancelled(&w)
@@ -770,8 +771,9 @@ impl App {
                         true,
                     );
                 }
+                let pr = target.pr.clone();
                 self.flow = Some(Flow::Preparing(target.clone(), kind));
-                self.send(Command::Prepare { target, kind });
+                self.send_write(&pr, Command::Prepare { target, kind });
             }
             Action::Find(target) => {
                 self.finding = Some(target.clone());
@@ -791,8 +793,27 @@ impl App {
     /// Commands never block the UI. If the session is busy and its queue is
     /// full, the request is dropped and logged; the user can press again.
     fn send(&self, cmd: Command) {
-        if let Err(e) = self.commands.try_send(cmd) {
+        let _ = self.offer(cmd);
+    }
+
+    /// `send`, and why the session did not take the command.
+    fn offer(&self, cmd: Command) -> Result<(), &'static str> {
+        self.commands.try_send(cmd).map_err(|e| {
             tracing::warn!("session did not take a command: {e}");
+            match e {
+                mpsc::error::TrySendError::Full(_) => "ngt is busy",
+                mpsc::error::TrySendError::Closed(_) => "the session has stopped",
+            }
+        })
+    }
+
+    /// A step of a write that the session must answer (NEX-105). If it
+    /// never gets the command, no answer comes: end the flow and say that
+    /// nothing was sent, so the next write is not refused.
+    fn send_write(&mut self, pr: &PrId, cmd: Command) {
+        if let Err(why) = self.offer(cmd) {
+            self.flow = None;
+            self.notify(pr, format!("{why}; nothing was sent, try again"), true);
         }
     }
 
@@ -838,32 +859,52 @@ impl App {
                     reviewer: None,
                 }));
             }
-            Update::Written { target, kind } if matches!(&self.flow, Some(Flow::Sending(t, k)) if t == target && k == kind) =>
-            {
+            Update::Written {
+                target,
+                kind,
+                refresh_failed,
+            } if matches!(&self.flow, Some(Flow::Sending(t, k)) if t == target && k == kind) => {
                 self.flow = None;
                 self.drafts
                     .remove(&(target.pr.clone(), *kind, target.thread.clone()));
-                self.notify(
-                    &target.pr,
-                    format!("done: {}; the PR below is fresh", kind.verb()),
-                    false,
-                );
+                // "Fresh" only when the PR was fetched again (NEX-105).
+                match refresh_failed {
+                    None => self.notify(
+                        &target.pr,
+                        format!("done: {}; the PR below is fresh", kind.verb()),
+                        false,
+                    ),
+                    Some(why) => self.notify(
+                        &target.pr,
+                        format!(
+                            "done: {}; fetching the PR again failed ({why}): \
+                             the PR below is from before the write",
+                            kind.verb()
+                        ),
+                        true,
+                    ),
+                }
             }
             Update::WriteFailed {
                 target,
                 kind,
                 message,
                 unknown,
+                refresh_failed,
             } if matches!(&self.flow, Some(Flow::Preparing(t, k) | Flow::Sending(t, k)) if t == target && k == kind) =>
             {
                 self.flow = None;
-                let text = if *unknown {
-                    format!(
+                let text = match (unknown, refresh_failed) {
+                    (false, _) => message.clone(),
+                    (true, None) => format!(
                         "{message}. The answer did not arrive: GitHub may have applied it. \
                          The PR below was fetched again; check it before you try again"
-                    )
-                } else {
-                    message.clone()
+                    ),
+                    (true, Some(why)) => format!(
+                        "{message}. The answer did not arrive: GitHub may have applied it. \
+                         Fetching the PR again failed too ({why}): check the PR on GitHub \
+                         before you try again"
+                    ),
                 };
                 self.notify(&target.pr, text, true);
             }

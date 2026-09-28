@@ -2085,6 +2085,125 @@ mod writes {
             "{u:?}"
         );
     }
+
+    /// NEX-105: a write that went through, then a failed fetch of the PR
+    /// (timeout, 403, a malformed answer): the outcome says so, nothing
+    /// shows the old PR as fresh, and the write is sent once.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_refresh_after_a_write_is_said() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("write-refresh-fails").await;
+        let failures = [
+            Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            },
+            Error::Auth {
+                message: "github.com refused the token (HTTP 403)".into(),
+                remediation: "Run `gh auth login`.".into(),
+            },
+            Error::Host {
+                host: "github.com".into(),
+                message: "unexpected answer: missing field `pullRequest`".into(),
+            },
+        ];
+        for (n, failure) in failures.into_iter().enumerate() {
+            state.contexts.lock().unwrap().push_back(Ok(context(false)));
+            state.details.lock().unwrap().push_back(Err(failure));
+            run.send(Command::Prepare {
+                target: target(),
+                kind: WriteKind::Comment,
+            })
+            .await;
+            run.until(is_write_answer).await;
+            let before = run.seen.len();
+            run.send(Command::Write(write(WriteKind::Comment))).await;
+            let u = run.until(is_write_answer).await;
+            assert!(
+                matches!(
+                    &u,
+                    Update::Written {
+                        refresh_failed: Some(_),
+                        ..
+                    }
+                ),
+                "{u:?}"
+            );
+            assert!(
+                !run.seen[before..]
+                    .iter()
+                    .any(|u| matches!(u, Update::Pr(_))),
+                "no PR is shown as fetched again"
+            );
+            assert_eq!(state.writes.lock().unwrap().len(), n + 1, "sent once");
+        }
+
+        // A lost answer, and the fetch fails too.
+        state.contexts.lock().unwrap().push_back(Ok(context(false)));
+        state
+            .write_results
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }));
+        state.details.lock().unwrap().push_back(Err(Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        }));
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Resolve,
+        })
+        .await;
+        run.until(is_write_answer).await;
+        run.send(Command::Write(write(WriteKind::Resolve))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(
+            matches!(
+                &u,
+                Update::WriteFailed {
+                    unknown: true,
+                    refresh_failed: Some(_),
+                    ..
+                }
+            ),
+            "{u:?}"
+        );
+
+        // A good fetch: the PR comes first, then the outcome says fresh.
+        state.contexts.lock().unwrap().push_back(Ok(context(false)));
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_of(1, "SUCCESS")));
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Comment,
+        })
+        .await;
+        run.until(is_write_answer).await;
+        let before = run.seen.len();
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(
+            matches!(
+                &u,
+                Update::Written {
+                    refresh_failed: None,
+                    ..
+                }
+            ),
+            "{u:?}"
+        );
+        assert!(
+            run.seen[before..]
+                .iter()
+                .any(|u| matches!(u, Update::Pr(_)))
+        );
+    }
 }
 
 mod since_review {

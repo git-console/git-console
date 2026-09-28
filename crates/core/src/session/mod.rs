@@ -231,18 +231,24 @@ pub enum Update {
         kind: WriteKind,
         context: WriteContext,
     },
-    /// A write went through; the PR was fetched again (`Pr` follows).
+    /// A write went through. The PR was fetched again and `Pr` came
+    /// before this, unless `refresh_failed` says why not (NEX-105): then
+    /// the PR on screen is from before the write.
     Written {
         target: WriteTarget,
         kind: WriteKind,
+        refresh_failed: Option<String>,
     },
     /// A write was refused or failed. `unknown`: the answer never came,
-    /// so the host may have applied it; the PR was fetched again.
+    /// so the host may have applied it. A sent write fetches the PR again;
+    /// `refresh_failed` says why that failed. `None` also when nothing
+    /// was sent.
     WriteFailed {
         target: WriteTarget,
         kind: WriteKind,
         message: String,
         unknown: bool,
+        refresh_failed: Option<String>,
     },
     /// The session cannot reach the account: no token, the host refused it,
     /// or the network is down. Cached data, if any, stays on screen with its
@@ -1025,6 +1031,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             kind,
             message,
             unknown: false,
+            refresh_failed: None,
         }
     }
 
@@ -1118,20 +1125,35 @@ impl<P: Provider + Send + Sync> Session<P> {
         }))
     }
 
+    /// A write's outcome, after showing the PR as fetched again. The
+    /// outcome says whether that fetch and its read worked (NEX-105): the
+    /// user must never take the PR on screen as fresh when it is not.
     async fn written(&mut self, w: Box<Write>, result: Result<()>, refreshed: Result<()>) -> bool {
         let Write { target, kind, .. } = *w;
-        if let Err(e) = &refreshed {
-            tracing::warn!("fetching the PR after a write failed: {}", e.log_text());
-        }
-        if refreshed.is_ok()
-            && let Some((cache, _)) = &self.shown
-            && let Ok(Some(pr)) = cache.get_pr(target.pr.clone()).await
-            && !self.send(Update::Pr(Box::new(pr))).await
-        {
-            return false;
-        }
+        let read = match (refreshed, &self.shown) {
+            (Err(e), _) => Err(e),
+            (Ok(()), Some((cache, _))) => cache.get_pr(target.pr.clone()).await,
+            (Ok(()), None) => Ok(None),
+        };
+        let refresh_failed = match read {
+            Ok(Some(pr)) => {
+                if !self.send(Update::Pr(Box::new(pr))).await {
+                    return false;
+                }
+                None
+            }
+            Ok(None) => Some("the PR is not in the cache".to_owned()),
+            Err(e) => {
+                tracing::warn!("fetching the PR after a write failed: {}", e.log_text());
+                Some(e.to_string())
+            }
+        };
         let u = match result {
-            Ok(()) => Update::Written { target, kind },
+            Ok(()) => Update::Written {
+                target,
+                kind,
+                refresh_failed,
+            },
             Err(e) => {
                 tracing::warn!(code = e.code().as_str(), "write failed: {}", e.log_text());
                 Update::WriteFailed {
@@ -1139,6 +1161,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     kind,
                     unknown: e.may_have_applied(),
                     message: e.to_string(),
+                    refresh_failed,
                 }
             }
         };
