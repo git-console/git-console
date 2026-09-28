@@ -169,3 +169,21 @@ fn repo() -> RepoRecord {
         is_private: false,
     }
 }
+
+#[allow(dead_code)]
+impl Events {
+    /// Store a PR detail from a real answer (a `pullRequest` by owner,
+    /// name and number), read now (NEX-101).
+    pub fn store_detail(&self, answer: &str) {
+        let v: serde_json::Value = serde_json::from_str(answer).unwrap();
+        let data: ngt_github::detail::ByNumberData =
+            serde_json::from_value(v["data"].clone()).unwrap();
+        let (detail, _) = ngt_github::detail::to_record(&Host::github_com(), data.into()).unwrap();
+        self.rt
+            .block_on(
+                self.cache
+                    .record_pr_detail(ngt_core::time::now_ms(), detail),
+            )
+            .unwrap();
+    }
+}

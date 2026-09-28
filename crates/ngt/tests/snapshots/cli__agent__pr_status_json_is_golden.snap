@@ -1,0 +1,69 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 1,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "approvals_required": 1,
+      "blockers": [
+        {
+          "checks": [
+            "build (macos-latest)",
+            "build (ubuntu-latest)",
+            "build (windows-latest)"
+          ],
+          "code": "required_checks_missing"
+        },
+        {
+          "code": "workflows_waiting_approval",
+          "count": 1
+        },
+        {
+          "approvals_required": 1,
+          "code": "review_required"
+        }
+      ],
+      "checked_at_ms": "[time]",
+      "ci": "expected",
+      "draft": false,
+      "head": "543ced087c7ef3a7069ebfb09f065df38240b137",
+      "id": "pr:gh:212613049:14474",
+      "merge_state": "BLOCKED",
+      "mergeable": "MERGEABLE",
+      "number": 14474,
+      "queue": null,
+      "repo": "cli/cli",
+      "required_checks": [
+        "build (macos-latest)",
+        "build (ubuntu-latest)",
+        "build (windows-latest)"
+      ],
+      "review": "review_required",
+      "state": "open",
+      "summary": "blocked: 3 required checks not reported yet (build (macos-latest), build (ubuntu-latest), +1 more), 1 workflow waits for approval, review required (1 approval)",
+      "type": "pr_status",
+      "verdict": "blocked"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "pr status",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "summary",
+      "blockers",
+      "required_checks"
+    ]
+  }
+}

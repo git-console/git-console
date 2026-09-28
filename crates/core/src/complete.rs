@@ -231,10 +231,10 @@ mod tests {
 
     #[test]
     fn recent_use_breaks_ties_within_a_tier() {
-        assert_eq!(texts("pr ", &[]), ["list", "show"]);
+        assert_eq!(texts("pr ", &[]), ["list", "show", "status"]);
         assert_eq!(
             texts("pr ", &["pr show o/r#1", "pr list"]),
-            ["show", "list"]
+            ["show", "list", "status"]
         );
         assert_eq!(texts("c", &[]), ["doctor", "sync", "activity"]);
         assert_eq!(texts("c", &["sync"]), ["sync", "doctor", "activity"]);

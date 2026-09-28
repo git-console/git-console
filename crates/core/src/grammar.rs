@@ -98,6 +98,11 @@ pub enum PrCommand {
     List(PrListArgs),
     /// Show one pull request (TUI only for now).
     Show(PrShowArgs),
+    /// Why a pull request waits, and what blocks it.
+    ///
+    /// The TUI opens the PR; its Merge line says it. The CLI prints a
+    /// record from the cache; --sync reads the PR from GitHub first.
+    Status(PrShowArgs),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
@@ -331,7 +336,7 @@ mod tests {
     #[test]
     fn missing_subcommand_names_the_choices() {
         let err = parse_bar("pr").unwrap_err().to_string();
-        assert_eq!(err, "`pr` needs a subcommand: list, show");
+        assert_eq!(err, "`pr` needs a subcommand: list, show, status");
     }
 
     #[test]

@@ -406,12 +406,6 @@ pub async fn sync_section<P: Provider>(
     }
 }
 
-/// GitHub computes a merge state lazily (NEX-79): 11 of 25 PRs said
-/// UNKNOWN on the first read and had a value 8 s later. An open PR whose
-/// state is UNKNOWN is read again this soon, this many times in a row.
-const MERGE_RETRY: Duration = Duration::from_secs(5);
-const MERGE_RETRIES: u32 = 3;
-
 /// Heads whose waiting workflows one sync reads at most (NEX-89).
 const WAITING_MAX: usize = 60;
 /// PRs per query. Suites add to the list query what makes it time out
@@ -1532,10 +1526,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                         // now often has a value seconds later (NEX-79).
                         let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
                         if verdict == crate::merge::Verdict::Unknown
-                            && self.merge_unknown < MERGE_RETRIES
+                            && self.merge_unknown < crate::merge::RETRIES
                         {
                             self.merge_unknown += 1;
-                            self.detail_next_ms = Some(now + ms(MERGE_RETRY));
+                            self.detail_next_ms = Some(now + ms(crate::merge::RETRY));
                         } else if verdict != crate::merge::Verdict::Unknown {
                             self.merge_unknown = 0;
                         }

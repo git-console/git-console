@@ -58,16 +58,17 @@ pub fn start(
     }
 }
 
-/// The account's cache for `ngt activity|landed` (NEX-62). By default the
-/// last session's account, with no network call: fast and inert, and the
-/// output says how old the data is. With `sync`: the token's account, and
-/// a sync of my world first. A sync that stops (rate limit, refused token)
-/// is the command's error; a repo that fails is counted in `meta`.
+/// The account's cache for `ngt activity|landed|pr status` (NEX-62,
+/// NEX-101). By default the last session's account, with no network call:
+/// fast and inert, and the output says how old the data is. With a fetch:
+/// the token's account, and a read of my world, or of one PR's detail,
+/// first. A sync that stops (rate limit, refused token) is the command's
+/// error; a repo that fails is counted in `meta`.
 pub async fn source(
     dirs: Dirs,
     selector: Option<Selector>,
     repos: Vec<String>,
-    sync: bool,
+    fetch: ngt_cli::Fetch,
 ) -> Result<ngt_cli::feeds::Source> {
     let last = {
         let state = dirs.state.clone();
@@ -75,18 +76,32 @@ pub async fn source(
             .await
             .map_err(|e| Error::Internal(format!("account lookup stopped: {e}")))?
     };
-    let (cache, account) = if sync {
+    let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = last.map(|o| o.account.host);
         let c = connect(dirs, selector, host).await?;
-        let w = ngt_core::events::sync_world(&c.provider, &c.cache, &repos, ngt_core::time::now_ms)
-            .await?;
-        tracing::info!(
-            repos = w.repos,
-            new = w.new_events,
-            landed = w.landed,
-            failed = w.failed.len(),
-            "events synced for a command"
-        );
+        match &fetch {
+            ngt_cli::Fetch::Pr(target) => {
+                ngt_core::agent::fetch_pr(&c.provider, &c.cache, target, ngt_core::time::now_ms)
+                    .await?;
+                tracing::info!("PR detail read for a command");
+            }
+            _ => {
+                let w = ngt_core::events::sync_world(
+                    &c.provider,
+                    &c.cache,
+                    &repos,
+                    ngt_core::time::now_ms,
+                )
+                .await?;
+                tracing::info!(
+                    repos = w.repos,
+                    new = w.new_events,
+                    landed = w.landed,
+                    failed = w.failed.len(),
+                    "events synced for a command"
+                );
+            }
+        }
         (c.cache, c.label)
     } else {
         let Some(owner) = last.filter(|o| {

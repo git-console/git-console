@@ -1,17 +1,18 @@
 ---
 name: ngt
-description: Read what happened and what landed in the user's GitHub repos with the ngt CLI - pushes, merges, CI on the default branch, the first release that holds a commit, and what changed since a red workflow was green. Use it to answer "what landed today", "is main green", "what changed since I last looked" and "what broke main".
+description: Read what happened and what landed in the user's GitHub repos with the ngt CLI - pushes, merges, CI on the default branch, the first release that holds a commit, what changed since a red workflow was green, and why a pull request cannot merge yet. Use it to answer "what landed today", "is main green", "what changed since I last looked", "what broke main" and "can this PR merge, and if not, what blocks it".
 ---
 
 # ngt for agents
 
 `ngt` keeps a local cache of the user's GitHub world: the repos of their PR
-sections and `[changes] repos`. Two commands read it for agents. Both print
-records: a `meta` record, the rows, then an `end` record.
+sections and `[changes] repos`. Three commands read it for agents. They
+print records: a `meta` record, the rows, then an `end` record.
 
 ```sh
-ngt activity --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-push|merge|branch] [--since 12h] [--limit N] [--fields a,b]
-ngt landed   --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
+ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-push|merge|branch] [--since 12h] [--limit N] [--fields a,b]
+ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
+ngt pr status OWNER/NAME#N --ndjson [--sync]
 ```
 
 - `--ndjson`: one JSON record per line. `--json`: one object
@@ -33,6 +34,15 @@ ngt landed   --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
   a revert and the commit it undoes (`"unknown"` for older rows). It prints
   at most 500 rows; if
   `end.more` is true, narrow it with `--repo` or a shorter `--since`.
+- **Can this PR merge, and if not, why?** `ngt pr status OWNER/NAME#N
+  --ndjson --sync`. `verdict` is `ready`, `blocked`, `in_merge_queue`,
+  `unknown` (GitHub is still computing it; `--sync` already waited up to
+  15 s: ask again later),
+  `not_read`, `merged` or `closed`. For `blocked`, `blockers` lists fixed
+  codes in the order to act on them, such as `required_checks_failing`
+  (with `checks`), `workflows_waiting_approval` (a maintainer must approve
+  the workflow runs) or `review_required`. `unexplained` means GitHub says
+  blocked and ngt cannot see why: say so, do not guess.
 - **Is main green?** Read the `branch` records of `ngt landed`: one per
   repo, with the newest landed commit (`tip`) and its `ci`.
 - **What broke main?** A red `landed` row has `red`: per workflow, the last
@@ -48,7 +58,8 @@ ngt landed   --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
 - **Unknown is `"unknown"`,** never a guess. `null` means "none", for
   example no PR author.
 - **Exit statuses:** 0 success; 2 usage (a bad flag or a malformed cursor);
-  3 auth; 4 no cache yet (run with `--sync` once); 5 rate limited; 7
+  3 auth; 4 no cache yet, or no stored detail for `pr status` (run with
+  `--sync`); 5 rate limited; 7
   `cursor_gone`: list again without `--after`, then go on from the new
   `end.next`. Errors are one JSON object on stderr, with `code`,
   `message` and often `remediation`.

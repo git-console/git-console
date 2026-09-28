@@ -213,7 +213,7 @@ fn missing_subcommand_names_the_choices() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         json_error(&out)["error"]["message"],
-        "`pr` needs a subcommand: list, show"
+        "`pr` needs a subcommand: list, show, status"
     );
 }
 
@@ -539,5 +539,86 @@ mod agent {
         assert_eq!(out.status.code(), Some(2));
         let out = sb.run(&["activity", "--since", "last", "--ndjson"], &[]);
         assert_eq!(out.status.code(), Some(2));
+    }
+
+    /// NEX-101: why one PR waits, from a real answer (cli/cli#14474:
+    /// blocked, its required checks wait for a workflow approval). The
+    /// shape is a contract: golden, with times masked.
+    #[test]
+    fn pr_status_json_is_golden() {
+        let sb = Sandbox::new("agent-pr-status");
+        let store = events(&sb);
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_cli_14474.json"
+        ));
+        let out = sb.run(&["pr", "status", "cli/cli#14474", "--json"], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for key in ["read_at_ms", "synced_at_ms"] {
+            v["meta"][key] = "[time]".into();
+        }
+        v["items"][0]["checked_at_ms"] = "[time]".into();
+        insta::assert_json_snapshot!(v);
+        // NDJSON: meta, the record, end; a stable ID names the same PR.
+        let id = v["items"][0]["id"].as_str().unwrap().to_owned();
+        let rows = records(&sb.run(&["pr", "status", &id, "--ndjson"], &[]));
+        let types: Vec<&str> = rows.iter().map(|r| r["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["meta", "pr_status", "end"]);
+        assert_eq!(rows[1]["verdict"], "blocked");
+    }
+
+    /// Without a stored detail: `not_found` with the hint to sync. Paging
+    /// flags, and a PR on another host, are refused.
+    #[test]
+    fn pr_status_says_what_to_do() {
+        let sb = Sandbox::new("agent-pr-status-wrong");
+        let _store = events(&sb);
+        let out = sb.run(&["pr", "status", "cli/cli#1", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4));
+        assert!(
+            json_error(&out)["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("--sync")
+        );
+        for args in [
+            &["pr", "status", "cli/cli#1", "--fields", "verdict"][..],
+            &["pr", "status", "cli/cli#1", "--limit", "5"],
+            &["pr", "status", "https://example.com/o/r/pull/1"],
+            &["pr", "status", "not a pr"],
+        ] {
+            let out = sb.run(args, &[]);
+            assert_eq!(out.status.code(), Some(2), "{args:?}");
+            assert_eq!(json_error(&out)["error"]["code"], "usage", "{args:?}");
+        }
+        let out = sb.run(&["pr", "status", "cli/cli#1", "--sync"], &[]);
+        assert_eq!(
+            json_error(&out)["error"]["code"],
+            "auth",
+            "it tried to connect"
+        );
+    }
+
+    /// A PR the list stored, but whose detail ngt never read, is not a
+    /// status: `not_found`, never a verdict from half the facts.
+    #[test]
+    fn pr_status_needs_a_stored_detail() {
+        let sb = Sandbox::new("agent-pr-status-list-only");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+        let out = sb.run(
+            &["pr", "status", "example-org/service-01#10001", "--json"],
+            &[],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
     }
 }

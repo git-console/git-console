@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrSummary, ThreadRecord};
 use ngt_core::checks::{Outcome, outcome, raw};
 use ngt_core::landed::PrLanding;
-use ngt_core::merge::{Blocker, Verdict};
+use ngt_core::merge::Verdict;
 use ngt_core::review::{FileChangeKind, SinceReview, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -212,74 +212,6 @@ impl PrDetailView {
             max_scroll: std::cell::Cell::new(u16::MAX),
             body_rows: std::cell::RefCell::new(None),
         }
-    }
-}
-
-/// "1st", "2nd", "3rd", "11th"…
-fn ordinal(n: u32) -> String {
-    let suffix = match (n % 10, n % 100) {
-        (_, 11..=13) => "th",
-        (1, _) => "st",
-        (2, _) => "nd",
-        (3, _) => "rd",
-        _ => "th",
-    };
-    format!("{n}{suffix}")
-}
-
-/// "2 required checks failing (build, lint)", names cleaned, at most two.
-fn named(n: usize, one: &str, many: &str, names: &[String]) -> String {
-    let mut shown: Vec<String> = names.iter().take(2).map(|x| clean(x)).collect();
-    if names.len() > 2 {
-        shown.push(format!("+{} more", names.len() - 2));
-    }
-    format!(
-        "{n} {} ({})",
-        if n == 1 { one } else { many },
-        shown.join(", ")
-    )
-}
-
-/// What a blocker says on the Merge line (NEX-79).
-fn blocker_words(b: &Blocker) -> String {
-    let count = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    match b {
-        Blocker::Draft => "draft".into(),
-        Blocker::Conflicts => "conflicts with the base branch".into(),
-        Blocker::BehindBase => "behind the base branch".into(),
-        Blocker::RequiredChecksFailing(v) => named(
-            v.len(),
-            "required check failing",
-            "required checks failing",
-            v,
-        ),
-        Blocker::RequiredChecksMissing(v) => named(
-            v.len(),
-            "required check not reported yet",
-            "required checks not reported yet",
-            v,
-        ),
-        Blocker::WorkflowsWaiting(n) => count(
-            *n,
-            "workflow waits for approval",
-            "workflows wait for approval",
-        ),
-        Blocker::RequiredChecksPending(v) => named(
-            v.len(),
-            "required check running",
-            "required checks running",
-            v,
-        ),
-        Blocker::ChangesRequested => "changes requested".into(),
-        Blocker::ReviewRequired(Some(k)) => {
-            format!(
-                "review required ({})",
-                count(u64::from(*k), "approval", "approvals")
-            )
-        }
-        Blocker::ReviewRequired(None) => "review required".into(),
-        Blocker::ThreadsUnresolved(n) => count(*n, "unresolved thread", "unresolved threads"),
-        Blocker::Unexplained => "reason unknown".into(),
     }
 }
 
@@ -731,39 +663,13 @@ impl PrDetailView {
             (Verdict::NotRead, _) | (_, None) => String::new(),
             (_, Some(d)) => format!(" · as of {}", ago(ctx.now_ms, d.fetched_at_ms)),
         };
-        let ((glyph, style), words) = match verdict {
-            Verdict::Ready => ((t.icons.ok, t.good), "ready to merge".to_owned()),
-            Verdict::Blocked => {
-                let why: Vec<String> = blockers.iter().map(blocker_words).collect();
-                (
-                    (t.icons.bad, t.alert),
-                    format!("blocked: {}", why.join(", ")),
-                )
-            }
-            Verdict::InQueue(q) => {
-                let eta = q.eta_secs.map_or(String::new(), |s| {
-                    let min = s.div_ceil(60);
-                    if min < 120 {
-                        format!(", about {min} min")
-                    } else {
-                        format!(", about {} h", min.div_ceil(60))
-                    }
-                });
-                let state = clean(&q.state.to_lowercase().replace('_', " "));
-                (
-                    (t.icons.pending, t.warn),
-                    format!("in merge queue: {}, {state}{eta}", ordinal(q.position)),
-                )
-            }
-            Verdict::Unknown => (
-                (t.icons.unknown, t.dim),
-                "unknown: GitHub is still computing it".to_owned(),
-            ),
-            Verdict::NotRead => (
-                (t.icons.unknown, t.dim),
-                "unknown: not read for this head yet".to_owned(),
-            ),
+        let (glyph, style) = match verdict {
+            Verdict::Ready => (t.icons.ok, t.good),
+            Verdict::Blocked => (t.icons.bad, t.alert),
+            Verdict::InQueue(_) => (t.icons.pending, t.warn),
+            Verdict::Unknown | Verdict::NotRead => (t.icons.unknown, t.dim),
         };
+        let words = ngt_core::merge::words(&verdict, &blockers);
         // Wrapped rows start under the text, not under "Merge".
         const LABEL: &str = " Merge  ";
         let text = Line::from(vec![

@@ -470,6 +470,10 @@ refactor, test, perf, build, ci, chore. Reference the Linear issue.
 7. **Docs in the same PR:** the spec, `CHANGELOG.md`, and a line here when
    you learned something.
 8. **PR and CI.** `gh pr create`, then `gh run watch <id> --exit-status`.
+   Merge only after `gh pr checks <n>` itself exits 0: never through a
+   pipe (`| tail` hides the status), and read the exit line of a
+   background watch, not the task's status. A red test job once merged
+   that way (NEX-79).
    A failure your change did not cause: prove it (for example, the same
    timing on `main`), rerun, and note it on its issue.
 9. **After merge.** A short Linear comment: what changed, how it was proved,

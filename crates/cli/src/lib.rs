@@ -59,7 +59,8 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// activity, landed: print one JSON record per line (meta, rows, end).
+    /// activity, landed, pr status: print one JSON record per line (meta,
+    /// rows, end).
     #[arg(long, global = true, conflicts_with = "json")]
     pub ndjson: bool,
 
@@ -76,7 +77,8 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "N")]
     pub limit: Option<usize>,
 
-    /// activity, landed: read the host first. Default: the cache only.
+    /// activity, landed, pr status: read the host first. Default: the
+    /// cache only.
     #[arg(long, global = true)]
     pub sync: bool,
 
@@ -109,20 +111,42 @@ impl Cli {
     }
 }
 
+/// What to read from the host before a command reads the cache
+/// (`--sync`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fetch {
+    /// The cache only.
+    Nothing,
+    /// My world's events and landings (`activity`, `landed`).
+    World,
+    /// One PR's detail (`pr status`).
+    Pr(ngt_core::grammar::PrTarget),
+}
+
 /// Run one headless command and return what it prints. `source` opens the
-/// account's cache, after a sync of the host when asked (`--sync`).
+/// account's cache, after reading from the host what `Fetch` names.
 pub async fn run<F, Fut>(cli: &Cli, out: OutputMode, source: F) -> Result<String>
 where
-    F: FnOnce(bool) -> Fut,
+    F: FnOnce(Fetch) -> Fut,
     Fut: std::future::Future<Output = Result<feeds::Source>>,
 {
     let Some(command) = &cli.command else {
         return Err(Error::Internal("no command to run".into()));
     };
     let feed = matches!(command, Command::Activity(_) | Command::Landed(_));
-    if !feed && cli.feed_flags() {
+    let status = matches!(command, Command::Pr(PrCommand::Status(_)));
+    let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
+    if status && paging {
         return Err(Error::Usage(
-            "--ndjson, --after, --fields, --limit and --sync work only with `activity` and `landed`"
+            "`pr status` prints one record: --after, --fields and --limit work only with \
+             `activity` and `landed`"
+                .into(),
+        ));
+    }
+    if !feed && !status && cli.feed_flags() {
+        return Err(Error::Usage(
+            "--ndjson, --after, --fields, --limit and --sync work only with `activity`, \
+             `landed` and `pr status`"
                 .into(),
         ));
     }
@@ -134,17 +158,31 @@ where
                 .map_err(|e| Error::Usage(e.to_string()))?;
             Err(Error::NotImplemented("pr show"))
         }
+        Command::Pr(PrCommand::Status(args)) => {
+            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            let fetch = if cli.sync {
+                Fetch::Pr(target.clone())
+            } else {
+                Fetch::Nothing
+            };
+            let src = source(fetch).await?;
+            feeds::pr_status(&target, out, &src).await
+        }
         Command::Sync => Err(Error::NotImplemented("sync")),
         Command::Activity(args) => {
-            let src = source(cli.sync).await?;
+            let src = source(world(cli.sync)).await?;
             feeds::activity(args, &cli.options(), out, &src).await
         }
         Command::Landed(args) => {
-            let src = source(cli.sync).await?;
+            let src = source(world(cli.sync)).await?;
             feeds::landed(args, &cli.options(), out, &src).await
         }
         // Doctor must run even when the config is broken, so the binary
         // runs it before loading the config (`crates/ngt/src/doctor.rs`).
         Command::Doctor(_) => Err(Error::Internal("doctor runs before this point".into())),
     }
+}
+
+fn world(sync: bool) -> Fetch {
+    if sync { Fetch::World } else { Fetch::Nothing }
 }

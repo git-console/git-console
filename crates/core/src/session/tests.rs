@@ -4016,3 +4016,57 @@ async fn an_unknown_merge_state_is_read_again_soon() {
     let gaps: Vec<i64> = calls.windows(2).map(|w| (w[1] - w[0]) / 1000).collect();
     assert_eq!(gaps, [5, 5, 5, 60], "calls at {calls:?}");
 }
+
+/// NEX-101: `ngt pr status --sync` reads again while GitHub says UNKNOWN,
+/// at most 3 more times, so one call gives an answer.
+#[tokio::test(start_paused = true)]
+async fn pr_status_sync_reads_again_while_the_state_is_unknown() {
+    fresh_clock();
+    let dir = Dir::new("pr-status-sync");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let with_state = |s: &str| {
+        let mut d = detail_of(1, "SUCCESS");
+        d.pr.details = Some(PrDetails {
+            base_ref: None,
+            my_review: None,
+            review_decision: None,
+            ci_state: Some(CiState::Success),
+            head_sha: Some("a".repeat(40)),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+        });
+        d.merge = Some(crate::merge::MergeFacts {
+            state: Some(s.into()),
+            ..crate::merge::MergeFacts::default()
+        });
+        d
+    };
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let verdict = |cache: &Cache| {
+        let cache = cache.clone();
+        async move {
+            let pr = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+            crate::merge::of(&pr.summary, pr.detail.as_ref()).0
+        }
+    };
+
+    let state = Arc::new(State::default());
+    let answers = ["UNKNOWN", "UNKNOWN", "CLEAN"].map(|s| Ok(with_state(s)));
+    state.by_number.lock().unwrap().extend(answers);
+    crate::agent::fetch_pr(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(state.by_number_calls.lock().unwrap().len(), 3);
+    assert_eq!(verdict(&cache).await, crate::merge::Verdict::Ready);
+
+    // Still UNKNOWN after 3 more reads: it says so, and stops.
+    let state = Arc::new(State::default());
+    let answers = ["UNKNOWN"; 5].map(|s| Ok(with_state(s)));
+    state.by_number.lock().unwrap().extend(answers);
+    crate::agent::fetch_pr(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(state.by_number_calls.lock().unwrap().len(), 4);
+    assert_eq!(verdict(&cache).await, crate::merge::Verdict::Unknown);
+}

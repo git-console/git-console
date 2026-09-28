@@ -45,6 +45,7 @@ show the same text.
 |---|---|---|
 | `pr list [--needs-review \| --section <TITLE>]` | Shows the list: the section with that title (any case), or the one with the default review-request query | not implemented yet |
 | `pr show <PR>` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | not implemented yet |
+| `pr status <PR> [--sync]` | Opens the PR; its Merge line says why it waits (NEX-79) | Records: why the PR waits, from the stored detail (`--sync` reads it from the host first); see "Agents" below |
 | `sync` | Syncs the section on screen now, like `r` | not implemented yet |
 | `doctor [--online]` | Says to run it in a shell | see below |
 | `activity [--repo R] [--actor LOGIN] [--type T]… [--since WHEN]` | Opens the feed of my world's events (also `a`). `T`: push, force-push, merge, branch (branch events show only when asked). `WHEN`: `30m`, `12h`, `7d` (default) or `last` (since I last looked), at most 90 days | Records in insertion order; see "Agents" below. `last` is refused: pass `--after` |
@@ -52,8 +53,8 @@ show the same text.
 
 ## Agents (NEX-62)
 
-`ngt activity` and `ngt landed` print a `meta` record, the rows, and an
-`end` record; a stream without `end` was cut. The record fields are the
+`ngt activity`, `ngt landed` and `ngt pr status` print a `meta` record,
+the rows, and an `end` record; a stream without `end` was cut. The record fields are the
 contract in `skills/ngt/references/records.md` (schema 1, additive-only),
 and `skills/ngt/SKILL.md` teaches agents to use them.
 
@@ -78,6 +79,14 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   messages are in the window. The link comes from git's "This reverts
   commit <oid>" in the commit's message, or in a merge's merged branch tip,
   and only to a commit on the default branch.
+- **`pr status`** (NEX-101) prints one `pr_status` record for one PR: the
+  verdict (`ready`, `blocked`, `in_merge_queue`, `unknown`, `not_read`,
+  `merged`, `closed`), the blockers as fixed codes, and the facts they
+  come from, each verbatim or `"unknown"`. `--sync` reads that PR's
+  detail (about 1 GraphQL point); GitHub computes the merge state
+  lazily, so while it says UNKNOWN the command reads again after 5 s, at
+  most 3 more times. Without a stored detail it is
+  `not_found` (4). `--after`, `--fields` and `--limit` are refused (2).
 - `--fields a,b` keeps only those row fields (`type` stays); an unknown
   name is `usage`.
 - **Untrusted text:** host text is cleaned of control, bidi and invisible

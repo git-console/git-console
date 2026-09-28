@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt pr status <PR> [--sync] [--json|--ndjson]` says why a PR waits,
+  for agents and scripts: a `pr_status` record with the verdict (ready,
+  blocked, in the merge queue, unknown), the blockers as fixed codes in
+  the order to act on them, and the facts they come from. It reads the
+  cache; `--sync` reads the PR from GitHub first. In the TUI, `:pr status`
+  opens the PR.
 - The PR view says why a PR waits, on a "Merge" line: "ready to merge",
   "in merge queue: 3rd, awaiting checks, about 43 min", or "blocked:" with
   what blocks it in the order to act on it (draft, conflicts, behind the

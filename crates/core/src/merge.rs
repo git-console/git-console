@@ -12,6 +12,13 @@ use crate::cache::CheckRecord;
 use crate::checks::{Outcome, newest, outcome};
 use ngt_proto::ReviewDecision;
 
+/// GitHub computes a merge state lazily (NEX-79): 11 of 25 PRs said
+/// UNKNOWN on the first read and had a value 8 s later. A PR whose state
+/// is UNKNOWN is read again after `RETRY`, at most `RETRIES` times in a
+/// row: by the open PR view and by `ngt pr status --sync`.
+pub const RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+pub const RETRIES: u32 = 3;
+
 /// What one PR detail answer said about merging, verbatim.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeFacts {
@@ -107,6 +114,99 @@ impl Blocker {
             Self::Unexplained => "unexplained",
         }
     }
+}
+
+impl Blocker {
+    /// What the blocker says to a person: the TUI's Merge line and the
+    /// CLI's text. Check names are host text, cleaned; at most two.
+    pub fn words(&self) -> String {
+        let count =
+            |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let named = |one: &str, many: &str, names: &[String]| {
+            let mut shown: Vec<String> = names
+                .iter()
+                .take(2)
+                .map(|x| crate::text::clean(x))
+                .collect();
+            if names.len() > 2 {
+                shown.push(format!("+{} more", names.len() - 2));
+            }
+            format!(
+                "{} ({})",
+                count(names.len() as u64, one, many),
+                shown.join(", ")
+            )
+        };
+        match self {
+            Self::Draft => "draft".into(),
+            Self::Conflicts => "conflicts with the base branch".into(),
+            Self::BehindBase => "behind the base branch".into(),
+            Self::RequiredChecksFailing(v) => {
+                named("required check failing", "required checks failing", v)
+            }
+            Self::RequiredChecksMissing(v) => named(
+                "required check not reported yet",
+                "required checks not reported yet",
+                v,
+            ),
+            Self::WorkflowsWaiting(n) => count(
+                *n,
+                "workflow waits for approval",
+                "workflows wait for approval",
+            ),
+            Self::RequiredChecksPending(v) => {
+                named("required check running", "required checks running", v)
+            }
+            Self::ChangesRequested => "changes requested".into(),
+            Self::ReviewRequired(Some(k)) => {
+                format!(
+                    "review required ({})",
+                    count(u64::from(*k), "approval", "approvals")
+                )
+            }
+            Self::ReviewRequired(None) => "review required".into(),
+            Self::ThreadsUnresolved(n) => count(*n, "unresolved thread", "unresolved threads"),
+            Self::Unexplained => "reason unknown".into(),
+        }
+    }
+}
+
+/// The verdict in words, with the blockers of a blocked PR: the TUI's
+/// Merge line and the CLI's text say the same.
+pub fn words(verdict: &Verdict, blockers: &[Blocker]) -> String {
+    match verdict {
+        Verdict::Ready => "ready to merge".into(),
+        Verdict::Blocked => {
+            let why: Vec<String> = blockers.iter().map(Blocker::words).collect();
+            format!("blocked: {}", why.join(", "))
+        }
+        Verdict::InQueue(q) => {
+            let eta = q.eta_secs.map_or(String::new(), |s| {
+                let min = s.div_ceil(60);
+                if min < 120 {
+                    format!(", about {min} min")
+                } else {
+                    format!(", about {} h", min.div_ceil(60))
+                }
+            });
+            let state = crate::text::clean(&q.state.to_lowercase().replace('_', " "));
+            format!("in merge queue: {}, {state}{eta}", ordinal(q.position))
+        }
+        Verdict::Unknown => "unknown: GitHub is still computing it".into(),
+        Verdict::NotRead => "unknown: not read for this head yet".into(),
+    }
+}
+
+/// "1st", "2nd", "3rd", "11th"…
+fn ordinal(n: u32) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 /// What ngt knows about the PR besides the merge facts. Each part is

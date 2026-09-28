@@ -127,6 +127,37 @@ pub async fn landed(
     ))
 }
 
+/// Why one PR waits (NEX-101), from the stored detail: GitHub's merge
+/// state and what blocks it. Without a stored detail: `not_found`, with
+/// the hint to pass `--sync`.
+pub async fn pr_status(
+    target: &ngt_core::grammar::PrTarget,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let pr = agent::pr_for_status(&src.cache, target).await?;
+    let meta = agent::pr_status_meta(&src.account, &pr, src.now_ms);
+    let row = agent::pr_status(&pr, src.now_ms);
+    let end = agent::pr_status_end();
+    Ok(match out {
+        OutputMode::Human => {
+            let checked = meta["synced_at_ms"]
+                .as_i64()
+                .map_or("not read yet".to_owned(), |at| {
+                    format!("read {}", ngt_core::time::ago(src.now_ms, at))
+                });
+            format!(
+                "{}#{}  {}\n{checked} · {}",
+                row["repo"].as_str().unwrap_or_default(),
+                row["number"],
+                row["summary"].as_str().unwrap_or_default(),
+                src.account
+            )
+        }
+        _ => render(out, meta, vec![row], end),
+    })
+}
+
 /// NDJSON: one record per line. JSON: one object. Human: one line per
 /// row, then how far to trust it.
 fn render(out: OutputMode, meta: Value, rows: Vec<Value>, end: Value) -> String {

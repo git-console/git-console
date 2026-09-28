@@ -314,6 +314,205 @@ pub fn landed_end(feed: &Feed) -> Value {
     })
 }
 
+// `ngt pr status` (NEX-101): why one PR waits, as one record.
+
+/// Fields of a `pr_status` record that hold host text.
+pub const UNTRUSTED_PR_STATUS: &[&str] = &["repo", "summary", "blockers", "required_checks"];
+
+/// The PR a target names in this cache; `None` when an `owner/repo#n` is
+/// not in it. A target on another host is a usage error: the account's
+/// token is never sent there.
+pub async fn find_pr(
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+) -> Result<Option<ngt_proto::PrId>> {
+    use crate::grammar::PrTarget;
+    let host = &cache.account().host;
+    match target {
+        PrTarget::Id(id) if id.host != *host => Err(Error::Usage(format!(
+            "{} is on another host than this account ({host})",
+            clean(&id.to_string())
+        ))),
+        PrTarget::Id(id) => Ok(Some(id.clone())),
+        PrTarget::Ref {
+            host: Some(h),
+            full_name,
+            ..
+        } if h != host => Err(Error::Usage(format!(
+            "{} is on {h}; this account is on {host}",
+            clean(full_name)
+        ))),
+        PrTarget::Ref {
+            full_name, number, ..
+        } => cache.find_pr(full_name.clone(), *number).await,
+    }
+}
+
+/// `--sync`: read the PR's detail from the host and store it. A stable ID
+/// must be in the cache, for its name. GitHub computes the merge state
+/// lazily: while it says UNKNOWN (and the PR is not queued), read again
+/// after `merge::RETRY`, at most `merge::RETRIES` times, so one call gives
+/// an answer (NEX-101).
+pub async fn fetch_pr<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+    clock: crate::session::Clock,
+) -> Result<()> {
+    use crate::grammar::PrTarget;
+    let (full_name, number) = match target {
+        PrTarget::Ref {
+            full_name, number, ..
+        } => {
+            find_pr(cache, target).await?;
+            (full_name.clone(), *number)
+        }
+        PrTarget::Id(id) => {
+            find_pr(cache, target).await?;
+            let pr = cache.get_pr(id.clone()).await?.ok_or_else(not_stored)?;
+            (pr.summary.pr_ref.full_name.clone(), pr.summary.id.number)
+        }
+    };
+    let mut tries = 0;
+    loop {
+        let started = clock();
+        let detail = provider.pr_by_number(&full_name, number).await?;
+        let id = ngt_proto::PrId {
+            host: cache.account().host.clone(),
+            repo_db_id: detail.pr.repo.db_id,
+            number: detail.pr.number,
+        };
+        cache.record_pr_detail(started, detail).await?;
+        let pr = cache.get_pr(id).await?.ok_or_else(not_stored)?;
+        let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
+        if verdict != crate::merge::Verdict::Unknown || tries >= crate::merge::RETRIES {
+            return Ok(());
+        }
+        tries += 1;
+        tokio::time::sleep(crate::merge::RETRY).await;
+    }
+}
+
+fn not_stored() -> Error {
+    Error::NotFound {
+        what: "this PR's detail in the local cache; run the command with --sync".into(),
+    }
+}
+
+/// The stored PR a `pr status` reads: with its detail, or `not_found`.
+pub async fn pr_for_status(
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+) -> Result<crate::cache::PrView> {
+    let id = find_pr(cache, target).await?.ok_or_else(not_stored)?;
+    let pr = cache.get_pr(id).await?.ok_or_else(not_stored)?;
+    if pr.detail.is_none() {
+        return Err(not_stored());
+    }
+    Ok(pr)
+}
+
+/// The `meta` record of `pr status`. `synced_at_ms`: when the detail was
+/// read.
+pub fn pr_status_meta(account: &str, pr: &crate::cache::PrView, now_ms: i64) -> Value {
+    json!({
+        "type": "meta",
+        "schema": SCHEMA,
+        "command": "pr status",
+        "account": account,
+        "read_at_ms": now_ms,
+        "synced_at_ms": pr.detail.as_ref().map(|d| d.fetched_at_ms),
+        "untrusted_fields": UNTRUSTED_PR_STATUS,
+    })
+}
+
+/// The `end` record of `pr status`: one record, no cursor.
+pub fn pr_status_end() -> Value {
+    json!({ "type": "end", "count": 1, "more": false, "next": null })
+}
+
+/// Why one PR waits (NEX-79): the verdict, the blockers as fixed codes,
+/// and the facts they come from. What ngt does not know for the PR's
+/// head is `"unknown"`, never a guess.
+pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64) -> Value {
+    use crate::merge::{self, Blocker, Verdict};
+    use ngt_proto::{PrState, ReviewDecision};
+    let s = &pr.summary;
+    let row = s.details.as_ref();
+    let (verdict, blockers) = merge::of(s, pr.detail.as_ref());
+    let unknown = || json!("unknown");
+    let verdict_code = match (s.state, &verdict) {
+        (PrState::Merged, _) => "merged",
+        (PrState::Closed, _) => "closed",
+        (PrState::Open, Verdict::Ready) => "ready",
+        (PrState::Open, Verdict::Blocked) => "blocked",
+        (PrState::Open, Verdict::InQueue(_)) => "in_merge_queue",
+        (PrState::Open, Verdict::Unknown) => "unknown",
+        (PrState::Open, Verdict::NotRead) => "not_read",
+    };
+    // The facts of the stored detail, while it is for the row's head.
+    let head = row.and_then(|r| r.head_sha.as_deref());
+    let facts = pr
+        .detail
+        .as_ref()
+        .filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head)
+        .and_then(|d| d.merge.as_ref());
+    let verbatim = |v: Option<&String>| v.map_or_else(unknown, |v| json!(clean(v)));
+    let names = |v: &[String]| v.iter().map(|n| clean(n)).collect::<Vec<_>>();
+    let rules = facts.and_then(|f| f.rules.as_ref());
+    let blocker = |b: &Blocker| match b {
+        Blocker::RequiredChecksFailing(v)
+        | Blocker::RequiredChecksMissing(v)
+        | Blocker::RequiredChecksPending(v) => json!({ "code": b.code(), "checks": names(v) }),
+        Blocker::WorkflowsWaiting(n) | Blocker::ThreadsUnresolved(n) => {
+            json!({ "code": b.code(), "count": n })
+        }
+        Blocker::ReviewRequired(k) => json!({ "code": b.code(), "approvals_required": k }),
+        _ => json!({ "code": b.code() }),
+    };
+    json!({
+        "type": "pr_status",
+        "id": s.id.to_string(),
+        "repo": clean(&s.pr_ref.full_name),
+        "number": s.id.number,
+        "state": s.state.as_str(),
+        "draft": s.is_draft,
+        "head": head,
+        "verdict": verdict_code,
+        "summary": match s.state {
+            PrState::Open => merge::words(&verdict, &blockers),
+            other => other.as_str().to_owned(),
+        },
+        "blockers": blockers.iter().map(blocker).collect::<Vec<_>>(),
+        "merge_state": verbatim(facts.and_then(|f| f.state.as_ref())),
+        "mergeable": verbatim(facts.and_then(|f| f.mergeable.as_ref())),
+        "queue": facts.map_or_else(unknown, |f| {
+            f.queue.as_ref().map_or(Value::Null, |q| {
+                json!({ "position": q.position, "state": clean(&q.state), "eta_secs": q.eta_secs })
+            })
+        }),
+        // A rule set GitHub listed in part cannot name every required check.
+        "required_checks": rules
+            .filter(|r| r.complete)
+            .map_or_else(unknown, |r| json!(names(&r.required_checks))),
+        "approvals_required": rules.map_or_else(unknown, |r| json!(r.required_approvals)),
+        "review": row.and_then(|r| r.review()).map_or_else(unknown, |d| {
+            json!(match d {
+                None => "none",
+                Some(ReviewDecision::Approved) => "approved",
+                Some(ReviewDecision::ChangesRequested) => "changes_requested",
+                Some(ReviewDecision::ReviewRequired) => "review_required",
+            })
+        }),
+        "ci": row.map_or_else(unknown, |r| match r.ci(now_ms) {
+            crate::ci::CiNow::Known(None) => json!("none"),
+            crate::ci::CiNow::Known(Some(c)) => json!(c.as_str()),
+            crate::ci::CiNow::Unknown(_) => unknown(),
+        }),
+        "checked_at_ms": pr.detail.as_ref().map(|d| d.fetched_at_ms),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

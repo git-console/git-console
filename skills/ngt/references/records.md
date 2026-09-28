@@ -12,6 +12,20 @@ cleaned of control, bidi and invisible characters and listed in
 | `event` | `id` (stable, `activity:<n>`), `seq` (insertion order), `repo`, `kind` (`push`, `force_push`, `pr_merge`, `merge_queue_merge`, `branch_creation`, `branch_deletion`), `ref`, `before`, `after`, `actor`, `at` (host time, verbatim: display only), `at_ms` |
 | `end` | `count`, `more` (more rows match: call again), `next` (the cursor for `--after`) |
 
+## `ngt pr status <PR>` (NEX-101)
+
+One PR: `meta`, one `pr_status` record, `end`. `--sync` reads the PR's
+detail from GitHub first, and again after 5 s (at most 3 times) while
+GitHub has not computed the merge state; without `--sync`, a PR with no
+stored detail is `not_found` (exit 4).
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"pr status"`), `account`, `read_at_ms`, `synced_at_ms` (when the detail was read), `untrusted_fields` |
+| `pr_status` | `id`, `repo`, `number`, `state` (`open`, `closed`, `merged`), `draft`, `head`, `verdict` (`ready`, `blocked`, `in_merge_queue`, `unknown`: GitHub has not computed it, `not_read`: no detail for this head, `merged`, `closed`), `summary` (the words the TUI shows), `blockers` (see below), `merge_state` and `mergeable` (GitHub's values verbatim, or `"unknown"`), `queue` (`{position, state, eta_secs}`, `null`, or `"unknown"`), `required_checks` (names, or `"unknown"`), `approvals_required` (a number, `null` for no rule, or `"unknown"`), `review` (`approved`, `changes_requested`, `review_required`, `none`, `unknown`), `ci` (`success`, `failure`, `pending`, `error`, `expected`, `none`, `unknown`), `checked_at_ms` |
+| `blockers[]` | `code`, in the order to act on them: `draft`, `conflicts`, `behind_base`, `required_checks_failing`, `required_checks_missing` (not reported yet), `workflows_waiting_approval` (`count`), `required_checks_pending`, `changes_requested`, `review_required` (`approvals_required`), `threads_unresolved` (`count`; only when the rules require resolving threads), `unexplained` (GitHub says blocked and nothing ngt reads says why). The check codes carry `checks`. |
+| `end` | `count` (1), `more` (false), `next` (`null`) |
+
 ## `ngt landed`
 
 | Record | Fields |
