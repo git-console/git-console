@@ -3,6 +3,12 @@
 Date: 2026-09-24
 Status: Accepted. Changes the review-queue source in 0007 and the endpoint
 list in 0008.
+Amended 2026-09-28 (NEX-99): pages hold 25 PRs, not 100. A page of 100
+with `reviewDecision` and the head commit's rollup ran past GitHub's 10 s
+limit on big repos (HTTP 502 on zephyr; 6–9 s on pytorch and cli/cli);
+25 took about 5 s. A page of 25 costs 1 point, so 100 PRs cost 4 points
+instead of 2. A page that still times out is read again with half as
+many PRs (down to 6), never sent again unchanged.
 
 ## Context
 ADR 0007 used REST Search for the review queue and a GraphQL batch for

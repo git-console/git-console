@@ -76,7 +76,7 @@ pub trait Provider {
     ) -> impl Future<Output = Result<PrDetailRecord>> + Send;
 
     /// The workflows that wait for a maintainer's approval on the heads
-    /// of these PRs (node IDs), at most 20 (NEX-89). GitHub's rollup
+    /// of these PRs (node IDs), at most 10 (NEX-89). GitHub's rollup
     /// leaves them out: a head whose tests never ran reads "passing". A PR
     /// the host does not return is left out.
     fn waiting_workflows(

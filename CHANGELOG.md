@@ -164,6 +164,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A section on a big repo (zephyr, a few hundred open PRs) never loaded:
+  GitHub stopped the list query after 10 s. ngt now reads 25 PRs per page
+  instead of 100, and reads a page that still times out again with fewer
+  PRs. A query GitHub stopped for taking too long is no longer sent again
+  unchanged; each such try cost 10 s and extra rate-limit points.
 - A PR whose workflows wait for a maintainer's approval no longer shows
   "passing": its tests never ran. The list and the PR view say
   "expected", and the PR view says how many workflows wait. GitHub's

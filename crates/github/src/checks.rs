@@ -276,12 +276,36 @@ struct StateOnly {
     state: String,
 }
 
-/// The waiting workflows of up to `WAITING_CHUNK` PRs' heads (NEX-89).
+/// The waiting workflows of some PRs' heads (NEX-89). Each suite's run
+/// count is a lookup of its own: 20 zephyr PRs with 17 suites each hit
+/// GitHub's resource limits (NEX-99). A batch GitHub stops for asking too
+/// much is read again in halves; a single PR that still asks too much is
+/// left out, so it stays due.
 pub async fn waiting_of(client: &Client, node_ids: &[String]) -> Result<Vec<Waiting>> {
-    let answer = client
-        .graphql::<WaitingData>(WAITING, serde_json::json!({ "ids": node_ids }))
-        .await?;
-    waiting_from(client.host(), answer.data)
+    let mut out = Vec::new();
+    let mut todo = vec![node_ids];
+    while let Some(ids) = todo.pop() {
+        if ids.is_empty() {
+            continue;
+        }
+        match client
+            .graphql::<WaitingData>(WAITING, serde_json::json!({ "ids": ids }))
+            .await
+        {
+            Ok(answer) => out.extend(waiting_from(client.host(), answer.data)?),
+            Err(e) if crate::client::asked_too_much(&e) && ids.len() > 1 => {
+                let (a, b) = ids.split_at(ids.len() / 2);
+                todo.extend([b, a]);
+            }
+            Err(e) if crate::client::asked_too_much(&e) => {
+                tracing::warn!(
+                    "one PR's check suites ask too much; its waiting workflows stay unread"
+                );
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
 }
 
 /// Map the `WAITING` answer. A PR whose last commit is not its head (mid

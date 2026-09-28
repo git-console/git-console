@@ -2151,3 +2151,169 @@ mod failure_paths {
         assert_eq!(err.code(), ErrorCode::Host);
     }
 }
+
+/// NEX-99: GitHub stops a query at 10 s with HTTP 502 or 504. Sending the
+/// same query again cannot help and costs rate-limit points for an hour.
+mod query_timeouts {
+    use super::*;
+
+    /// A client whose queries count as timed out after 100 ms.
+    async fn slow_setup() -> (MockServer, GitHub) {
+        let server = MockServer::start().await;
+        let client = Client::for_local_test(
+            &format!("{}/graphql", server.uri()),
+            SecretString::from(TOKEN.to_owned()),
+            Pacing {
+                query_limit: Duration::from_millis(100),
+                ..fast()
+            },
+        )
+        .unwrap();
+        (server, GitHub::new(client))
+    }
+
+    fn gateway(delay_ms: u64) -> ResponseTemplate {
+        ResponseTemplate::new(502)
+            .set_body_string("<html>502 Bad Gateway</html>")
+            .set_delay(Duration::from_millis(delay_ms))
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_query_is_not_sent_again_but_a_quick_502_is() {
+        let (server, gh) = slow_setup().await;
+        Mock::given(method("POST"))
+            .respond_with(gateway(150))
+            .expect(3) // 25, 12 and 6 per page, each once
+            .mount(&server)
+            .await;
+        let err = gh.search_prs("q").await.unwrap_err();
+        assert!(err.to_string().contains("took too long"), "{err}");
+
+        // A quick 502 is a passing fault: retried as before.
+        let (server, gh) = slow_setup().await;
+        Mock::given(method("POST"))
+            .respond_with(gateway(0))
+            .expect(3) // the first try and 2 retries
+            .mount(&server)
+            .await;
+        let err = gh.search_prs("q").await.unwrap_err();
+        assert!(err.to_string().contains("HTTP 502"), "{err}");
+    }
+
+    /// Pages of 25; a page that times out is read again from the same
+    /// cursor with half as many PRs, and later pages keep that size.
+    #[tokio::test]
+    async fn a_page_that_times_out_is_read_again_smaller() {
+        let (server, gh) = slow_setup().await;
+        let asked = |first: u64, after: Option<&str>| {
+            body_partial_json(json!({ "variables": { "first": first, "after": after } }))
+        };
+        Mock::given(method("POST"))
+            .and(asked(25, None))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                3,
+                vec![pr_node(1, json!({}))],
+                Some("c1"),
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(asked(25, Some("c1")))
+            .respond_with(gateway(150))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(asked(12, Some("c1")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                3,
+                vec![pr_node(2, json!({}))],
+                Some("c2"),
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(asked(12, Some("c2")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                3,
+                vec![pr_node(3, json!({}))],
+                None,
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let r = gh.search_prs("q").await.unwrap();
+        assert_eq!(
+            r.prs.iter().map(|p| p.number).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert!(r.complete);
+    }
+}
+
+/// NEX-99: a batch of waiting-workflow reads that GitHub stops at its
+/// resource limits is read again in halves; one PR that still asks too
+/// much is left out.
+mod waiting_limits {
+    use super::*;
+
+    fn limited() -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "nodes": [] },
+            "errors": [ { "type": "RESOURCE_LIMITS_EXCEEDED",
+                          "path": ["nodes", 1, "commits", "nodes", 0, "commit", "checkSuites", "nodes", 0, "checkRuns"],
+                          "message": "Resource limits for this query exceeded." } ]
+        }))
+    }
+
+    fn pr(id: &str) -> Value {
+        json!({ "__typename": "PullRequest", "id": id, "headRefOid": "a".repeat(40),
+                "commits": { "nodes": [ { "commit": { "oid": "a".repeat(40),
+                    "statusCheckRollup": { "state": "SUCCESS" },
+                    "checkSuites": { "totalCount": 1, "nodes": [
+                        { "conclusion": "ACTION_REQUIRED", "checkRuns": { "totalCount": 0 } } ] } } } ] } })
+    }
+
+    fn asked(ids: &[&str]) -> wiremock::matchers::BodyPartialJsonMatcher {
+        body_partial_json(json!({ "variables": { "ids": ids } }))
+    }
+
+    #[tokio::test]
+    async fn a_batch_that_asks_too_much_is_read_in_halves() {
+        let (server, gh) = setup().await;
+        for (ids, answer) in [
+            (vec!["A", "B", "C", "D"], limited()),
+            (vec!["C", "D"], limited()),
+            (vec!["C"], limited()),
+            (
+                vec!["A", "B"],
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "data": { "nodes": [pr("A"), pr("B")] } })),
+            ),
+            (
+                vec!["D"],
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "nodes": [pr("D")] } })),
+            ),
+        ] {
+            Mock::given(method("POST"))
+                .and(asked(&ids))
+                .respond_with(answer)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let ids: Vec<String> = ["A", "B", "C", "D"].map(String::from).to_vec();
+        let mut got: Vec<(String, Option<u64>)> = gh
+            .waiting_workflows(&ids)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|w| (w.node_id, w.waiting))
+            .collect();
+        got.sort();
+        let one = |id: &str| (id.to_owned(), Some(1));
+        assert_eq!(got, [one("A"), one("B"), one("D")], "C stays unread");
+    }
+}

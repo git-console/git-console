@@ -146,7 +146,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (`[profile.dev.package.libsqlite3-sys]`), so local timings match release.
 - REST Search items carry no repository ID, only `repository_url`. PR rows need
   the repo's numeric ID from GraphQL. The review queue therefore uses one
-  GraphQL `search` (ADR 0013): 2 points per 100 PRs, `graphql` bucket.
+  GraphQL `search` (ADR 0013): 25 PRs per page, 1 point each, `graphql`
+  bucket (NEX-99).
 - GraphQL rate limits arrive as HTTP 200 with `errors`; the wait time is in
   the `x-ratelimit-reset` header. Cursor pages are not one snapshot.
 - The test server always sends Content-Length; real GitHub answers are gzip,
@@ -405,6 +406,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   Neither form counts workflows that wait for approval (NEX-89). The
   list query already takes 8-10 s on big repos: check suites in it gave
   HTTP 502; read them in a query of their own.
+- GitHub stops a query at 10 s with HTTP 502 or 504, and charges extra
+  rate-limit points for an hour after each. The client never sends such a
+  query again; ask for less (`client::asked_too_much` also covers
+  `RESOURCE_LIMITS_EXCEEDED`, which nested connections such as a run count
+  per check suite reach: 20 zephyr PRs did). `reviewDecision`
+  and `commits(last:1)` are the slow PR fields (NEX-99). macOS `sed` has
+  no `0,/re/`: a script that edits a query silently did nothing once.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

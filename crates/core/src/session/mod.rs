@@ -409,8 +409,10 @@ pub async fn sync_section<P: Provider>(
 /// Heads whose waiting workflows one sync reads at most (NEX-89).
 const WAITING_MAX: usize = 60;
 /// PRs per query. Suites add to the list query what makes it time out
-/// (HTTP 502 on pytorch), so they come in a query of their own.
-const WAITING_CHUNK: usize = 20;
+/// (HTTP 502 on pytorch), so they come in a query of their own. Each
+/// suite's run count is a lookup: 20 zephyr PRs reached GitHub's resource
+/// limits (NEX-99), 10 stay well under.
+const WAITING_CHUNK: usize = 10;
 
 /// Read the workflows that wait for approval on the section's heads that
 /// are due (NEX-89): GitHub's rollup says "passing" while their checks

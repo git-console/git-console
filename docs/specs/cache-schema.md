@@ -420,11 +420,13 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
       waiting, "passing" and "no checks" read "expected"
       (`PrDetailsView::ci`); failing and pending stay.
     - After each section sync, the open rows that are due are read, most
-      recently updated first, 20 per query, at most 60: a new head, a
+      recently updated first, 10 per query, at most 60: a new head, a
       rollup that changed since the read (a read right after a push can
       come before GitHub made the suites), or workflows still waiting.
       The PR detail reads them too. A read never replaces a newer one. A
-      failed read keeps what is stored and does not fail the sync.
+      failed read keeps what is stored and does not fail the sync. Each
+      suite's run count is a lookup of its own: a batch GitHub stops at
+      its resource limits is read again in halves (NEX-99).
 
 ## Tests the implementation must have
 

@@ -14,14 +14,20 @@ use crate::time::parse_ms;
 
 /// GitHub returns at most this many results for one search query.
 pub const RESULT_CAP: u64 = 1_000;
-pub const PAGE_SIZE: u64 = 100;
+/// PRs per page (NEX-99). `reviewDecision`, the head commit and its
+/// rollup are slow: 100 zephyr PRs ran past GitHub's 10 s limit, 25 took
+/// about 5 s (2026-09-28). gh-dash reads 20 per section.
+pub const PAGE_SIZE: u64 = 25;
+/// A page that times out is read again with half as many PRs, down to
+/// this many; then the sync fails.
+pub const MIN_PAGE_SIZE: u64 = 6;
 
 /// `ISSUE_ADVANCED` reads `OR` and parentheses; `ISSUE` returns 0 rows
 /// for such a query, with no error (NEX-76, tested 2026-09-27: 316 against
 /// 0 on cli/cli). The default sections give the same rows in the same
 /// order under both, at the same cost.
-pub const QUERY: &str = r#"query ($q: String!, $after: String) {
-  search(query: $q, type: ISSUE_ADVANCED, first: 100, after: $after) {
+pub const QUERY: &str = r#"query ($q: String!, $first: Int!, $after: String) {
+  search(query: $q, type: ISSUE_ADVANCED, first: $first, after: $after) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes {

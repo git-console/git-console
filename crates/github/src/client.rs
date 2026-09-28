@@ -38,6 +38,9 @@ pub struct Pacing {
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
     pub request_timeout: Duration,
+    /// A 502 or 504 that took this long is GitHub stopping a slow query
+    /// (at 10 s): `TIMED_OUT`, never sent again (NEX-99).
+    pub query_limit: Duration,
     /// The largest answer body read, counted chunk by chunk.
     pub body_cap: usize,
 }
@@ -51,6 +54,7 @@ impl Default for Pacing {
             connect_timeout: Duration::from_secs(5),
             read_timeout: Duration::from_secs(15),
             request_timeout: Duration::from_secs(30),
+            query_limit: Duration::from_secs(8),
             body_cap: BODY_CAP,
         }
     }
@@ -433,6 +437,16 @@ impl Client {
             },
             ReadError::Network(e) => self.network(&e),
         })?;
+        // GitHub stops a query that runs longer than 10 s with a 502 or
+        // 504. The same query would time out again, and each timeout costs
+        // rate-limit points for an hour (GitHub docs): not retryable.
+        let gave_up = matches!(status.as_u16(), 502 | 504);
+        if gave_up && start.elapsed() >= self.pacing.query_limit {
+            return Err(Error::Host {
+                host: self.host.to_string(),
+                message: format!("{TIMED_OUT} (HTTP {})", status.as_u16()),
+            });
+        }
         classify(&self.host, status, &headers, &bytes)?;
         Ok((headers, bytes))
     }
@@ -549,6 +563,19 @@ fn asked_wait(headers: &HeaderMap, body: &[u8]) -> Option<u64> {
     None
 }
 
+/// The message of a query GitHub stopped because it ran too long.
+pub const TIMED_OUT: &str = "the query took too long";
+/// The message of a query GitHub stopped at its resource limits.
+pub const TOO_MUCH: &str = "GitHub stopped the query: it reads too much at once";
+
+/// GitHub stopped the query because it asked for too much: it ran too
+/// long, or reached the resource limits (NEX-99). The same query would
+/// stop again; ask for less.
+pub fn asked_too_much(e: &Error) -> bool {
+    matches!(e, Error::Host { message, .. }
+        if message.starts_with(TIMED_OUT) || message.starts_with(TOO_MUCH))
+}
+
 fn retryable(e: &Error) -> bool {
     match e {
         Error::Network { .. } => true,
@@ -627,9 +654,7 @@ fn decode<T: DeserializeOwned>(
         if first.kind.as_deref() == Some("RESOURCE_LIMITS_EXCEEDED") {
             // Since 2025-09 a costly query stops with partial data (NEX-76).
             // Nothing of it is stored; the same query would stop again.
-            return Err(bad(
-                "GitHub stopped the query: it reads too much at once (resource limits)".into(),
-            ));
+            return Err(bad(format!("{TOO_MUCH} (resource limits)")));
         }
         if first.kind.as_deref() == Some("NOT_FOUND") {
             // A node that is gone, or that this token cannot see.

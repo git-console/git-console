@@ -3902,7 +3902,7 @@ mod landed {
 }
 
 /// NEX-89: after each sync, the heads whose waiting workflows are due
-/// are read, newest first, 20 PRs per query, at most 60; the list says
+/// are read, newest first, 10 PRs per query, at most 60; the list says
 /// "expected" while workflows wait. A failed read keeps the rows and the
 /// sync.
 #[tokio::test(start_paused = true)]
@@ -3940,19 +3940,20 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
             .lock()
             .unwrap()
             .extend([found(prs.clone()), found(prs)]);
-        let first: Vec<_> = (43..=62).map(|n| read(n, u64::from(n == 62))).collect();
-        state.waiting.lock().unwrap().extend([
-            Ok(first),
-            Ok(vec![]),
-            Ok(vec![]),
-            Err(Error::Internal("the read failed".into())),
-        ]);
+        let first: Vec<_> = (53..=62).map(|n| read(n, u64::from(n == 62))).collect();
+        let mut answers = vec![Ok(first)];
+        answers.extend((0..5).map(|_| Ok(vec![])));
+        answers.push(Err(Error::Internal("the read failed".into())));
+        state.waiting.lock().unwrap().extend(answers);
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
         let mut run = Run::start(None, connect);
         run.sync_done().await;
 
         let calls = state.waiting_calls.lock().unwrap().clone();
-        assert_eq!(calls.iter().map(Vec::len).collect::<Vec<_>>(), [20, 20, 20]);
+        assert_eq!(
+            calls.iter().map(Vec::len).collect::<Vec<_>>(),
+            [10, 10, 10, 10, 10, 10]
+        );
         assert_eq!(calls[0][0], "PR_62", "most recently updated first");
         let asked: Vec<&String> = calls.iter().flatten().collect();
         assert!(!asked.iter().any(|a| *a == "PR_1" || *a == "PR_2"));
@@ -3967,9 +3968,9 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
         // Next sync: the waiting head first, then the ones not read yet.
         run.sync_done().await;
         let calls = state.waiting_calls.lock().unwrap().clone();
-        assert_eq!(calls.len(), 4, "the failed read ends this round");
-        assert_eq!(calls[3][0], "PR_62");
-        assert!(!calls[3].iter().any(|a| a == "PR_61"), "61 was read");
+        assert_eq!(calls.len(), 7, "the failed read ends this round");
+        assert_eq!(calls[6][0], "PR_62");
+        assert!(!calls[6].iter().any(|a| a == "PR_61"), "61 was read");
         assert_eq!(ci(last_section(&run.seen), 62), known(CiState::Expected));
         assert!(!kinds(&run.seen).iter().any(|k| k.starts_with("Blocked")));
     })

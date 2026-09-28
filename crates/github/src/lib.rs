@@ -40,10 +40,11 @@ impl GitHub {
     async fn search_page(
         &self,
         query: &str,
+        first: u64,
         after: &Option<String>,
     ) -> Result<client::Answer<search::SearchData>> {
         use std::sync::atomic::Ordering;
-        let vars = serde_json::json!({ "q": query, "after": after });
+        let vars = serde_json::json!({ "q": query, "first": first, "after": after });
         if !self.basic_search.load(Ordering::Relaxed) {
             match self
                 .client
@@ -286,9 +287,23 @@ impl Provider for GitHub {
         let mut seen = std::collections::HashSet::new();
         // PRs an organization kept from the token (NEX-63): the rest stay.
         let mut denied: Vec<access::Denied> = Vec::new();
-        let max_pages = search::RESULT_CAP / search::PAGE_SIZE;
+        // Enough pages for GitHub's cap at the smallest page size.
+        let max_pages = search::RESULT_CAP.div_ceil(search::MIN_PAGE_SIZE);
+        let mut first = search::PAGE_SIZE;
         for _ in 0..max_pages {
-            let answer = self.search_page(query, &after).await?;
+            // A page GitHub stopped for asking too much: the same cursor,
+            // half as many PRs, and that size from then on (NEX-99).
+            let answer = match self.search_page(query, first, &after).await {
+                Err(e) if client::asked_too_much(&e) && first / 2 >= search::MIN_PAGE_SIZE => {
+                    first /= 2;
+                    tracing::warn!(
+                        first,
+                        "search page asked too much; reading fewer PRs per page"
+                    );
+                    continue;
+                }
+                other => other?,
+            };
             denied.extend(answer.denied);
             let page = answer.data.search;
             if after.is_some() && page.issue_count != total {
