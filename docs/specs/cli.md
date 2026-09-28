@@ -8,6 +8,9 @@ additive-only after 1.0.
 
 - Human text on a terminal. JSON when `--json` is given or stdout is not a
   terminal. An output flag without a command is a usage error. `--ndjson` (`activity`, `landed`): one JSON record per line.
+- `ngt` without a command starts the TUI. It is a usage error (2) when
+  stdin or stdout is not a terminal, and when `TERM` is unset or `dumb`
+  (`docs/specs/terminals.md`).
 - Results go to stdout, errors to stderr. A closed stdout pipe
   (`ngt doctor | head -3`) is not an error.
 - An error is one JSON object on stderr:

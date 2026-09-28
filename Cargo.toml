@@ -75,6 +75,25 @@ all = { level = "warn", priority = -1 }
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
 
+# ratatui's layout solver and its caches are about 4x slower unoptimized.
+# The size sweep in crates/tui/tests/render.rs draws 55,000 frames: 90 s of
+# CPU without these lines, 22 s with them (NEX-78). Overflow checks are a
+# profile setting and stay on, so size bugs still panic in tests.
+[profile.dev.package.ratatui-core]
+opt-level = 1
+
+[profile.dev.package.ratatui-widgets]
+opt-level = 1
+
+[profile.dev.package.kasuari]
+opt-level = 1
+
+[profile.dev.package.hashbrown]
+opt-level = 1
+
+[profile.dev.package.lru]
+opt-level = 1
+
 # gungraun finds the measured functions by their symbols. The release
 # profile strips them, and bench inherits release.
 [profile.bench]

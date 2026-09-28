@@ -19,11 +19,17 @@ prints the path.
 | Key | Values | Default |
 |---|---|---|
 | `icons` | `"unicode"`, `"nerd"`, `"ascii"` (ADR 0005) | `"unicode"` |
+| `kitty_keyboard` | `true`, `false` | unset: on where the terminal speaks it, except VS Code on WSL |
 
 The `unicode` set avoids glyphs that CJK terminals draw two cells wide
 (NEX-55); only the box-drawing borders are left. If your terminal draws
 those wide too ("ambiguous width: wide"), use `icons = "ascii"`. The `?`
 help lists what each symbol means.
+
+`kitty_keyboard = false` turns off the kitty keyboard protocol, for example
+when dead keys (é, ü) or other keys misbehave. `NGT_KITTY_KEYBOARD=0` does
+the same and wins over the config. The terminal spec
+(`docs/specs/terminals.md`) says when ngt uses the protocol (NEX-78).
 
 ## `[[sections]]`
 

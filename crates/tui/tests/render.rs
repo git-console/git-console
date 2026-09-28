@@ -3563,17 +3563,15 @@ mod landed_view {
     }
 }
 
-/// NEX-73: every view and overlay draws on a tiny terminal without a panic;
-/// at 40 columns the header still shows `q`.
-#[test]
-fn every_view_draws_on_tiny_terminals() {
+/// Every view and overlay, opened with data.
+fn every_view() -> Vec<(&'static str, Harness)> {
     let with_keys = |mut h: Harness, keys: &[KeyCode]| {
         for k in keys {
             h.press(*k);
         }
         h
     };
-    let views: Vec<(&str, Harness)> = vec![
+    vec![
         ("list", Harness::new(IconSet::Unicode).with(normal())),
         (
             "filter",
@@ -3619,7 +3617,14 @@ fn every_view_draws_on_tiny_terminals() {
             writes::prepared(&mut h, writes::context(vec![]));
             h
         }),
-    ];
+    ]
+}
+
+/// NEX-73: every view and overlay draws on a tiny terminal without a panic;
+/// at 40 columns the header still shows `q`.
+#[test]
+fn every_view_draws_on_tiny_terminals() {
+    let views = every_view();
     for (name, h) in &views {
         for (w, rows) in [(20, 3), (40, 10), (1, 1)] {
             let screen =
@@ -3639,6 +3644,79 @@ fn every_view_draws_on_tiny_terminals() {
             }
         }
     }
+}
+
+/// NEX-78: no view panics at any size from 0x0 to 120x40, nor under a
+/// fixed, seeded run of keys with the size changing between them. ratatui
+/// fixed several panics at edge sizes in 0.30.1; this keeps ngt's own
+/// layout code honest.
+#[test]
+fn no_view_panics_at_any_size_or_under_random_keys() {
+    let keys: Vec<KeyEvent> = (' '..='~')
+        .map(KeyCode::Char)
+        .chain([
+            KeyCode::Esc,
+            KeyCode::Enter,
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Backspace,
+            KeyCode::Delete,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+            KeyCode::Home,
+            KeyCode::End,
+            KeyCode::PageUp,
+            KeyCode::PageDown,
+        ])
+        .map(KeyEvent::from)
+        .chain(
+            ['d', 'u', 'c']
+                .map(|c| KeyEvent::new(KeyCode::Char(c), crossterm::event::KeyModifiers::CONTROL)),
+        )
+        .collect();
+    // One thread per view: 5,000 sizes each. Debug on purpose: its
+    // overflow checks catch the size bugs a release build wraps silently.
+    std::thread::scope(|scope| {
+        for i in 0..every_view().len() {
+            let keys = &keys;
+            scope.spawn(move || {
+                let (name, mut h) = every_view().swap_remove(i);
+                let draw = |h: &Harness, w: u16, rows: u16| {
+                    let mut t = Terminal::new(TestBackend::new(w, rows)).unwrap();
+                    t.draw(|frame| h.app.render(frame)).unwrap();
+                };
+                for w in 0..=120 {
+                    for rows in 0..=40 {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            draw(&h, w, rows);
+                        }))
+                        .unwrap_or_else(|_| panic!("{name} panicked at {w}x{rows}"));
+                    }
+                }
+                // xorshift64: the same "random" run every time.
+                let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+                let mut next = |n: u64| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed % n
+                };
+                let mut pressed = Vec::new();
+                for _ in 0..300 {
+                    let key = keys[usize::try_from(next(keys.len() as u64)).unwrap()];
+                    let (w, rows) = (next(121) as u16, next(41) as u16);
+                    pressed.push(key.code);
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        h.app.handle_key(key);
+                        draw(&h, w, rows);
+                    }))
+                    .unwrap_or_else(|_| panic!("{name} panicked at {w}x{rows} after {pressed:?}"));
+                }
+            });
+        }
+    });
 }
 
 /// NEX-73: while the filter takes text, `q` types a letter; the header

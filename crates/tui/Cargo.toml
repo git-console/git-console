@@ -21,7 +21,7 @@ tui-input.workspace = true
 
 # Ctrl-Z stops the process group (ADR 0016). Windows has no job control.
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["process", "event"] }
 
 [dev-dependencies]
 gungraun.workspace = true

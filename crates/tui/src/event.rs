@@ -74,7 +74,7 @@ impl FrameScheduler {
 /// The event source for the main loop. `S` is the terminal input stream:
 /// crossterm's `EventStream` at run time, a fake stream in tests.
 pub struct Events<S> {
-    /// `None` while an editor has the terminal.
+    /// `None` while an editor or the keyboard probe has the terminal.
     terminal: Option<S>,
     workers: mpsc::Receiver<AppEvent>,
     frames: FrameScheduler,
@@ -86,9 +86,10 @@ impl<S> Events<S>
 where
     S: Stream<Item = io::Result<TermEvent>> + Unpin,
 {
-    pub fn new(terminal: S, workers: mpsc::Receiver<AppEvent>) -> io::Result<Self> {
+    /// `terminal`: `None` reads no keys until `start_terminal`.
+    pub fn new(terminal: Option<S>, workers: mpsc::Receiver<AppEvent>) -> io::Result<Self> {
         Ok(Self {
-            terminal: Some(terminal),
+            terminal,
             workers,
             frames: FrameScheduler::default(),
             signals: Signals::new()?,
@@ -311,7 +312,7 @@ mod tests {
 
     fn events(input: Vec<TermEvent>) -> Events<FakeInput> {
         let (_tx, rx) = mpsc::channel(1);
-        Events::new(FakeInput(input.into()), rx).unwrap()
+        Events::new(Some(FakeInput(input.into())), rx).unwrap()
     }
 
     #[tokio::test]

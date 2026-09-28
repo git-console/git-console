@@ -6,6 +6,7 @@
 
 use std::io::{self, Stdout, Write, stdout};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crossterm::cursor::Show;
 use crossterm::event::{
@@ -27,21 +28,26 @@ static KEYBOARD_PUSHED: AtomicBool = AtomicBool::new(false);
 
 pub type Tui = Terminal<CrosstermBackend<Stdout>>;
 
-/// Enter raw mode and the alternate screen, and enable bracketed paste,
-/// focus events and, where it works, the kitty keyboard protocol.
+/// The longest ngt waits for the answer to the keyboard probe. Codex uses
+/// the same; crossterm's own probe waits 2 s (NEX-78).
+pub const PROBE_WAIT: Duration = Duration::from_millis(250);
+
+/// Enter raw mode and the alternate screen, and enable bracketed paste and
+/// focus events. `kitty`: also turn on the kitty keyboard protocol; pass
+/// what `read_probe` found (see `send_probe`).
 ///
 /// On failure, undo what was done and return the error.
-pub fn init() -> io::Result<Tui> {
+pub fn init(kitty: bool) -> io::Result<Tui> {
     // Set first, so that a restore after a partial init undoes that part.
     ACTIVE.store(true, Ordering::SeqCst);
-    let result = enter();
+    let result = enter(kitty);
     if result.is_err() {
         restore_if_active();
     }
     result
 }
 
-fn enter() -> io::Result<Tui> {
+fn enter(kitty: bool) -> io::Result<Tui> {
     enable_raw_mode()?;
     let mut out = stdout();
     execute!(
@@ -50,50 +56,143 @@ fn enter() -> io::Result<Tui> {
         EnableBracketedPaste,
         EnableFocusChange
     )?;
-    // Push after entering the alternate screen: kitty keeps one flag stack
-    // per screen, and restore pops before it leaves.
-    if keyboard_enhancement_supported() {
-        KEYBOARD_PUSHED.store(true, Ordering::SeqCst);
-        execute!(
-            out,
-            PushKeyboardEnhancementFlags(
-                KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                    | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
-            )
-        )?;
+    let mut tui = Terminal::new(CrosstermBackend::new(out))?;
+    if kitty {
+        use_kitty(&mut tui)?;
     }
-    Terminal::new(CrosstermBackend::new(out))
+    Ok(tui)
 }
 
-/// Probe for the kitty keyboard protocol.
+/// Turn on the kitty keyboard protocol: keys like Esc and Ctrl-I arrive
+/// unambiguous. Never `REPORT_EVENT_TYPES`: its key releases reached the
+/// shell after exit in Codex (#24026).
 ///
-/// crossterm sends the flag query and a device attributes query, and waits
-/// at most 2 s. Terminals answer the device attributes query at once, so the
-/// wait ends early when the flag reply does not come.
-fn keyboard_enhancement_supported() -> bool {
-    // Pushing the flags always fails on Windows (crossterm #1022).
-    if cfg!(windows) {
-        return false;
+/// Only after entering the alternate screen: kitty keeps one flag stack
+/// per screen, and restore pops before it leaves.
+pub fn use_kitty(tui: &mut Tui) -> io::Result<()> {
+    KEYBOARD_PUSHED.store(true, Ordering::SeqCst);
+    execute!(
+        tui.backend_mut(),
+        PushKeyboardEnhancementFlags(
+            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+        )
+    )
+}
+
+/// Ask whether the terminal speaks the kitty keyboard protocol: the flag
+/// query, then a device attributes query that every terminal answers
+/// (kitty's recommended detection). `read_probe` reads the answer on a
+/// worker, so the first frame does not wait for it. Probe once per run: the
+/// answer holds after the editor and after `fg`.
+///
+/// Pushing the flags always fails on Windows (crossterm #1022): there, do
+/// not probe. tmux (3.6b checked) answers only the attributes query, so the
+/// answer inside tmux is "no" on its own.
+pub fn send_probe(tui: &mut Tui) -> io::Result<()> {
+    let out = tui.backend_mut();
+    out.write_all(PROBE)?;
+    out.flush()
+}
+
+const PROBE: &[u8] = b"\x1b[?u\x1b[c";
+
+/// Read the answer to `send_probe` until `deadline`; true if the terminal
+/// reported its keyboard flags. Blocking: run it on a worker, while nothing
+/// else reads the terminal (no `EventStream`).
+///
+/// A late answer is harmless: crossterm reads `CSI ? … u` and `CSI ? … c`
+/// as internal events, never as keys. Keys typed before the answer arrives
+/// are lost; the answer comes within a round trip of the start.
+#[cfg(unix)]
+pub fn read_probe(deadline: Instant) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::io::Errno;
+
+    let stdin = io::stdin();
+    let mut got = Vec::new();
+    let mut buf = [0u8; 256];
+    loop {
+        let answer = probe_answer(&got);
+        if answer.done {
+            return answer.kitty;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        // A paste can arrive here; stop reading it after a little.
+        if left.is_zero() || got.len() > 1024 {
+            tracing::info!(bytes = got.len(), "no answer to the keyboard probe in time");
+            return answer.kitty;
+        }
+        let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
+        let wait = Timespec::try_from(left).ok();
+        match poll(&mut fds, wait.as_ref()) {
+            Ok(0) => {}
+            Ok(_) => match rustix::io::read(&stdin, &mut buf) {
+                Ok(0) => return false,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+                Err(Errno::INTR | Errno::AGAIN) => {}
+                Err(e) => {
+                    tracing::warn!("cannot read the keyboard probe's answer: {e}");
+                    return false;
+                }
+            },
+            Err(Errno::INTR) => {}
+            Err(e) => {
+                tracing::warn!("cannot wait for the keyboard probe's answer: {e}");
+                return false;
+            }
+        }
     }
-    // tmux (3.6b checked) never answers the flag query, so the probe returns
-    // false inside tmux on its own; no tmux check is needed.
-    crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+pub fn read_probe(_deadline: Instant) -> bool {
+    false
+}
+
+/// What the terminal has answered so far.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Answer {
+    /// It reported keyboard flags (`CSI ? flags u`).
+    kitty: bool,
+    /// It answered the attributes query (`CSI ? … c`), which comes last.
+    done: bool,
+}
+
+#[cfg(unix)]
+fn probe_answer(bytes: &[u8]) -> Answer {
+    let mut answer = Answer::default();
+    let mut rest = bytes;
+    while let Some(at) = rest.windows(3).position(|w| w == b"\x1b[?") {
+        rest = &rest[at + 3..];
+        let params = rest
+            .iter()
+            .take_while(|b| b.is_ascii_digit() || **b == b';')
+            .count();
+        match rest.get(params) {
+            Some(b'u') if params > 0 => answer.kitty = true,
+            Some(b'c') => answer.done = true,
+            _ => {}
+        }
+    }
+    answer
 }
 
 /// Ctrl-Z: give the terminal back to the shell, stop the job as the
 /// terminal would for a normal program, and take the terminal again after
 /// `fg`. The whole process group stops, so `ngt | tee log` stops as one job.
 /// Windows has no job control; there it does nothing.
-pub fn suspend(tui: &mut Tui) -> io::Result<()> {
+pub fn suspend(tui: &mut Tui, kitty: bool) -> io::Result<()> {
     #[cfg(unix)]
     {
         restore_if_active();
         // Returns once the job is continued (`fg`, `bg`, SIGCONT).
         rustix::process::kill_current_process_group(rustix::process::Signal::TSTP)?;
-        *tui = init()?;
+        *tui = init(kitty)?;
     }
     #[cfg(not(unix))]
-    let _ = tui;
+    let _ = (tui, kitty);
     Ok(())
 }
 
@@ -143,4 +242,40 @@ pub fn draw_synced<W: Write>(
     // End the update even if the draw failed, so the screen does not freeze.
     let ended = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
     drawn.and(ended)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_probe_answer_is_read_from_the_terminals_bytes() {
+        let read = |b: &[u8]| probe_answer(b);
+        let kitty = Answer {
+            kitty: true,
+            done: true,
+        };
+        let legacy = Answer {
+            kitty: false,
+            done: true,
+        };
+        // kitty, WezTerm, Ghostty: flags, then attributes.
+        assert_eq!(read(b"\x1b[?0u\x1b[?62;22;52c"), kitty);
+        // Terminal.app, tmux: attributes only.
+        assert_eq!(read(b"\x1b[?1;2c"), legacy);
+        // A focus report and a typed key before the answer.
+        assert_eq!(read(b"\x1b[Ij\x1b[?1u\x1b[?64;1c"), kitty);
+        // Not yet complete: split reads.
+        assert_eq!(
+            read(b"\x1b[?1u\x1b[?6"),
+            Answer {
+                kitty: true,
+                done: false
+            }
+        );
+        assert_eq!(read(b"\x1b[?"), Answer::default());
+        assert_eq!(read(b""), Answer::default());
+        // `CSI ? u` without flags is the query, never an answer.
+        assert_eq!(read(b"\x1b[?u\x1b[?1;2c"), legacy);
+    }
 }

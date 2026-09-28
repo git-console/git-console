@@ -15,6 +15,9 @@ The TUI depends on `rustix` (unix only) with the `process` feature and calls
 `std`; each crate adds the features it uses (`process` here, `pty` and
 `termios` in the terminal tests of ADR 0014).
 
+Amended 2026-09-28 (NEX-78): the TUI also uses the `event` feature, for
+`poll` while it reads the answer to the keyboard probe. It adds no crate.
+
 On Ctrl-Z the main loop restores the terminal, stops the process group, and,
 once continued, builds a new terminal, which repaints every cell. Windows
 has no job control; Ctrl-Z does nothing there.

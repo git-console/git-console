@@ -65,7 +65,9 @@ Files live in XDG directories (`~/.config/ngt`, `~/.cache/ngt`,
 `~/.local/state/ngt`); `NGT_CONFIG_DIR`, `NGT_CACHE_DIR` and `NGT_STATE_DIR`
 override them. Logs are in the state directory; `NGT_LOG=debug` raises the
 level. The config is described in `docs/specs/config.md`; the CLI, its JSON
-and its exit statuses in `docs/specs/cli.md` and `ngt --help`.
+and its exit statuses in `docs/specs/cli.md` and `ngt --help`. What the TUI
+needs from a terminal, and known terminal issues, are in
+`docs/specs/terminals.md`.
 
 Requires Rust 1.98.1 (pinned in `rust-toolchain.toml`).
 

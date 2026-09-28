@@ -50,12 +50,14 @@ const COMMAND_QUEUE: usize = 16;
 /// Run the TUI until the user quits or a signal asks us to stop.
 ///
 /// `sections` must be the list the session got, in the same order;
-/// `aliases` are the config's command-bar aliases. `start`
+/// `aliases` are the config's command-bar aliases. `kitty_keyboard`: ngt
+/// may use the kitty keyboard protocol if the terminal speaks it. `start`
 /// starts the session worker: it gets the sender for updates to the UI and
 /// the receiver for commands from it.
 pub async fn run(
     icons: IconSet,
     color: bool,
+    kitty_keyboard: bool,
     sections: Vec<ngt_core::session::Section>,
     aliases: std::collections::BTreeMap<String, String>,
     start: impl FnOnce(mpsc::Sender<AppEvent>, mpsc::Receiver<Command>),
@@ -76,8 +78,18 @@ pub async fn run(
     .unwrap_or(jiff::tz::TimeZone::UTC);
     app.set_time_zone(tz);
     start(updates_tx, commands_rx);
-    let mut tui = terminal::init().map_err(|e| Error::io("cannot set up the terminal", e))?;
-    let result = main_loop(&mut tui, app, updates_rx).await;
+    let mut tui = terminal::init(false).map_err(|e| Error::io("cannot set up the terminal", e))?;
+    // The answer is read on a worker while the first frame draws (NEX-78).
+    let probe = if kitty_keyboard && !cfg!(windows) {
+        terminal::send_probe(&mut tui).map_err(|e| Error::io("cannot set up the terminal", e))?;
+        let deadline = std::time::Instant::now() + terminal::PROBE_WAIT;
+        Some(tokio::task::spawn_blocking(move || {
+            terminal::read_probe(deadline)
+        }))
+    } else {
+        None
+    };
+    let result = main_loop(&mut tui, app, updates_rx, probe).await;
     terminal::restore_if_active();
     terminal::release(tui);
     result.map_err(|e| Error::io("terminal input or output failed", e))
@@ -87,25 +99,43 @@ async fn main_loop(
     tui: &mut Tui,
     mut app: App,
     updates: mpsc::Receiver<AppEvent>,
+    mut probe: Option<tokio::task::JoinHandle<bool>>,
 ) -> io::Result<Exit> {
-    let mut events = Events::new(EventStream::new(), updates)?;
+    // While the probe reads the terminal, nothing else may: keys are read
+    // from when it ends.
+    let mut events = Events::new(probe.is_none().then(EventStream::new), updates)?;
+    // The terminal speaks the kitty keyboard protocol, and ngt uses it.
+    let mut kitty = false;
     // The session usually posts cached data within a few ms. Waiting briefly
     // for it avoids a flash of "Fetching…" before the cached list; 50 ms keeps
     // the first frame inside the 100 ms cold-start budget.
     events.request_frame_within(FIRST_FRAME_WAIT);
 
     while !app.should_quit() {
-        match events.next().await? {
+        let event = tokio::select! {
+            answer = async { probe.as_mut().expect("checked").await }, if probe.is_some() => {
+                probe = None;
+                kitty = answer.unwrap_or(false);
+                tracing::info!(kitty, "keyboard probe answered");
+                if kitty {
+                    terminal::use_kitty(tui)?;
+                }
+                events.start_terminal(EventStream::new());
+                continue;
+            }
+            event = events.next() => event?,
+        };
+        match event {
             Event::Key(key) => {
                 app.set_now(ngt_core::time::now_ms());
                 app.handle_key(key);
                 if let Some(initial) = app.take_edit() {
-                    let text = edit(tui, &mut events, initial).await?;
+                    let text = edit(tui, &mut events, initial, kitty).await?;
                     app.edited(text);
                 }
                 if app.take_suspend() {
                     // A fresh terminal repaints every cell after `fg`.
-                    terminal::suspend(tui)?;
+                    terminal::suspend(tui, kitty)?;
                 }
                 events.request_frame();
             }
@@ -118,7 +148,7 @@ async fn main_loop(
                 app.update(&ev);
                 // A prepared write that needs a text opens the editor.
                 if let Some(initial) = app.take_edit() {
-                    let text = edit(tui, &mut events, initial).await?;
+                    let text = edit(tui, &mut events, initial, kitty).await?;
                     app.edited(text);
                 }
                 events.request_frame();
@@ -144,6 +174,7 @@ async fn edit(
     tui: &mut Tui,
     events: &mut Events<EventStream>,
     initial: String,
+    kitty: bool,
 ) -> io::Result<std::result::Result<String, String>> {
     let command = match ngt_core::review::editor_command(|k| std::env::var(k).ok()) {
         Ok(c) => c,
@@ -155,7 +186,7 @@ async fn edit(
         .await
         .unwrap_or_else(|e| Err(format!("the editor stopped: {e}")));
     events.discard_interrupt();
-    *tui = terminal::init()?;
+    *tui = terminal::init(kitty)?;
     // Some terminals keep the old screen: clear it, so the first frame
     // (drawn on a fresh buffer) repaints every cell. No cursor query.
     ratatui::backend::Backend::clear(tui.backend_mut())?;

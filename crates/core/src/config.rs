@@ -46,6 +46,33 @@ pub struct SectionConfig {
 pub struct UiConfig {
     /// Glyph set (ADR 0005). Unicode works in every modern terminal font.
     pub icons: IconSet,
+    /// Use the kitty keyboard protocol where the terminal speaks it. Unset:
+    /// yes, except in VS Code's terminal on WSL (see `kitty_keyboard`).
+    pub kitty_keyboard: Option<bool>,
+}
+
+/// Whether the TUI may use the kitty keyboard protocol (NEX-78). The
+/// `NGT_KITTY_KEYBOARD` variable wins over `[ui] kitty_keyboard`. With
+/// neither, yes, except in VS Code's terminal on WSL: there the protocol
+/// breaks dead keys (é, ü), as Codex found. `env` reads a variable.
+pub fn kitty_keyboard(config: Option<bool>, env: impl Fn(&str) -> Option<String>) -> Result<bool> {
+    const VAR: &str = "NGT_KITTY_KEYBOARD";
+    let set = |k: &str| env(k).filter(|v| !v.trim().is_empty());
+    if let Some(value) = set(VAR) {
+        return match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" | "yes" => Ok(true),
+            "0" | "false" | "off" | "no" => Ok(false),
+            _ => Err(Error::Usage(format!(
+                "{VAR} must be 1 or 0 (or true, false, on, off, yes, no)"
+            ))),
+        };
+    }
+    if let Some(on) = config {
+        return Ok(on);
+    }
+    let wsl = set("WSL_DISTRO_NAME").is_some();
+    let vscode = set("TERM_PROGRAM").is_some_and(|p| p == "vscode");
+    Ok(!(wsl && vscode))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -185,6 +212,37 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_kitty_switch_env_wins_then_config_then_the_terminal() {
+        let with = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| *name == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        let vscode_wsl: &[_] = &[("WSL_DISTRO_NAME", "Ubuntu"), ("TERM_PROGRAM", "vscode")];
+        assert!(kitty_keyboard(None, with(&[])).unwrap());
+        assert!(!kitty_keyboard(None, with(vscode_wsl)).unwrap());
+        // VS Code alone, or WSL alone, keeps it.
+        assert!(kitty_keyboard(None, with(&[("TERM_PROGRAM", "vscode")])).unwrap());
+        assert!(kitty_keyboard(None, with(&[("WSL_DISTRO_NAME", "Ubuntu")])).unwrap());
+        // The config wins over the default, both ways.
+        assert!(kitty_keyboard(Some(true), with(vscode_wsl)).unwrap());
+        assert!(!kitty_keyboard(Some(false), with(&[])).unwrap());
+        // The variable wins over the config.
+        assert!(!kitty_keyboard(Some(true), with(&[("NGT_KITTY_KEYBOARD", "0")])).unwrap());
+        assert!(kitty_keyboard(Some(false), with(&[("NGT_KITTY_KEYBOARD", " On ")])).unwrap());
+        // Empty is unset; anything else is a usage error, never a guess.
+        assert!(!kitty_keyboard(Some(false), with(&[("NGT_KITTY_KEYBOARD", "")])).unwrap());
+        let err = kitty_keyboard(None, with(&[("NGT_KITTY_KEYBOARD", "maybe")])).unwrap_err();
+        assert_eq!(err.code(), crate::ErrorCode::Usage);
+        let loaded = parse("[ui]\nkitty_keyboard = false\n").unwrap();
+        assert_eq!(loaded.config.ui.kitty_keyboard, Some(false));
+        assert!(parse("[ui]\nkitty_keyboard = \"no\"\n").is_err());
+    }
 
     #[test]
     fn empty_and_missing_mean_defaults() {

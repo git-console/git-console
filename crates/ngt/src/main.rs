@@ -23,7 +23,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::log::LogHandle;
-use crate::mode::{Mode, launch_mode};
+use crate::mode::{Mode, can_draw, launch_mode};
 
 fn main() -> ExitCode {
     panic::install();
@@ -102,11 +102,23 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
             Ok(0)
         }
         (Mode::Tui, _) => {
+            let term = std::env::var("TERM").ok();
+            if !can_draw(term.as_deref()) {
+                let term = term.filter(|t| !t.trim().is_empty());
+                return Err(Error::Usage(format!(
+                    "this terminal ({}) cannot show the TUI; run a command instead, \
+                     for example `ngt pr list`, or see `ngt --help`",
+                    term.map_or("TERM is not set".into(), |t| format!("TERM={t}"))
+                )));
+            }
+            let kitty =
+                config::kitty_keyboard(loaded.config.ui.kitty_keyboard, |k| std::env::var(k).ok())?;
             let rt = runtime(true)?;
             let exit = rt.block_on(ngt_tui::run(
                 loaded.config.ui.icons,
                 // https://no-color.org: set and not empty means no colour.
                 std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+                kitty,
                 loaded.sections.clone(),
                 loaded.config.aliases.clone(),
                 session::start(

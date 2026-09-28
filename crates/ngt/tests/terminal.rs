@@ -41,6 +41,11 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 }
 
 const RUNS: usize = 30;
+const KEYS: usize = 60;
+/// 16 ms is the budget (brief). A debug build is slower (median 7 ms here,
+/// 12 ms on CI); there the gate is coarse and catches a late frame, not a
+/// slow one. CI runs it in debug; `--release` checks 16 ms.
+const KEY_BUDGET: Duration = Duration::from_millis(if cfg!(debug_assertions) { 50 } else { 16 });
 const MEDIAN_BUDGET: Duration = Duration::from_millis(100);
 const P95_BUDGET: Duration = Duration::from_millis(150);
 
@@ -87,10 +92,17 @@ struct Pty {
     screen: vt100::Parser,
     /// Every byte the app wrote, for the marker check.
     bytes: Vec<u8>,
+    /// The answer to the keyboard probe; `None` never answers.
+    answer: Option<&'static [u8]>,
 }
 
 impl Pty {
     fn spawn(sb: &Sandbox) -> Self {
+        Self::spawn_with(sb, &[])
+    }
+
+    /// With `env` over the sandbox's environment; an empty value unsets.
+    fn spawn_with(sb: &Sandbox, env: &[(&str, &str)]) -> Self {
         let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         rustix::pty::grantpt(&master).unwrap();
         rustix::pty::unlockpt(&master).unwrap();
@@ -117,9 +129,15 @@ impl Pty {
         // Its own process group, as a shell gives each job: Ctrl-Z stops
         // the group, and must never stop the test runner.
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        cmd.env_clear()
-            .envs(sb.env())
-            .stdin(Stdio::from(slave.try_clone().unwrap()))
+        cmd.env_clear().envs(sb.env());
+        for (k, v) in env {
+            if v.is_empty() {
+                cmd.env_remove(k);
+            } else {
+                cmd.env(k, v);
+            }
+        }
+        cmd.stdin(Stdio::from(slave.try_clone().unwrap()))
             .stdout(Stdio::from(slave.try_clone().unwrap()))
             .stderr(Stdio::from(slave));
         let child = cmd.spawn().unwrap();
@@ -143,6 +161,7 @@ impl Pty {
             output,
             screen: vt100::Parser::new(ROWS, COLS, 0),
             bytes: Vec::new(),
+            answer: Some(LEGACY),
         }
     }
 
@@ -155,8 +174,10 @@ impl Pty {
                 return false;
             };
             // crossterm's keyboard probe ends with a device attributes query.
-            if find(&chunk, b"\x1b[c").is_some() {
-                self.master.write_all(b"\x1b[?1;2c").unwrap();
+            if let Some(answer) = self.answer
+                && find(&chunk, b"\x1b[c").is_some()
+            {
+                self.master.write_all(answer).unwrap();
             }
             self.screen.process(&chunk);
             self.bytes.extend_from_slice(&chunk);
@@ -187,6 +208,14 @@ impl Pty {
         (status, self.bytes)
     }
 }
+
+/// A terminal without the kitty keyboard protocol: device attributes only.
+const LEGACY: &[u8] = b"\x1b[?1;2c";
+/// A kitty-protocol terminal: its flags, then the device attributes.
+const KITTY: &[u8] = b"\x1b[?0u\x1b[?62;22c";
+/// The flags ngt pushes: disambiguate (1) and alternate keys (4).
+const PUSH: &[u8] = b"\x1b[>5u";
+const POP: &[u8] = b"\x1b[<1u";
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
@@ -292,6 +321,140 @@ fn ctrl_z_suspends_and_resumes() {
     );
     let (status, _) = pty.quit();
     assert_eq!(status, Some(0));
+}
+
+/// NEX-78: a terminal that never answers the keyboard probe (some SSH
+/// set-ups, serial consoles, test harnesses). crossterm's probe waited 2 s
+/// before the first frame. ngt paints first, stops waiting after 250 ms,
+/// and then reads keys.
+#[test]
+fn a_terminal_that_never_answers_still_starts_at_once() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("silent");
+    // One warm-up run: the first launch of a new binary is slow on macOS.
+    let mut warm = Pty::spawn(&sb);
+    assert!(warm.until(Duration::from_secs(5), shows_the_list));
+    assert_eq!(warm.quit().0, Some(0));
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let start = Instant::now();
+        let mut pty = Pty::spawn(&sb);
+        pty.answer = None;
+        assert!(
+            pty.until(Duration::from_secs(5), shows_the_list),
+            "run {run}: no list within 5 s:\n{}",
+            pty.screen.screen().contents()
+        );
+        times.push(start.elapsed());
+        // Keys work once the probe stopped waiting.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(pty.quit().0, Some(0), "run {run}");
+    }
+    times.sort();
+    let median = times[times.len() / 2];
+    eprintln!("silent terminal, start to list: {times:?}");
+    assert!(
+        median < MEDIAN_BUDGET,
+        "median {median:?} ≥ {MEDIAN_BUDGET:?}"
+    );
+}
+
+/// NEX-78: from a key written to the pty to the end of the frame that
+/// shows it, in the real binary. In-process benches miss what only the
+/// whole program does: the input thread, the event loop, a frame asked for
+/// later than at once, the pty. `j` moves the selection in the 2,000-PR
+/// list.
+#[test]
+fn a_key_reaches_the_screen_within_budget() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("keys");
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    // Let the start settle: the session's first updates, the probe.
+    pty.until(Duration::from_millis(500), |_| false);
+    let mut times = Vec::with_capacity(KEYS);
+    for i in 0..KEYS {
+        // Type as a person does: the frame limit (120 per second) must not
+        // count.
+        pty.until(Duration::from_millis(20), |_| false);
+        let before = pty.screen.screen().contents_formatted();
+        let start = Instant::now();
+        pty.master.write_all(b"j").unwrap();
+        assert!(
+            pty.until(Duration::from_secs(2), |s| s.contents_formatted() != before),
+            "key {i}: the screen did not change"
+        );
+        times.push(start.elapsed());
+    }
+    let (status, _) = pty.quit();
+    assert_eq!(status, Some(0));
+    times.sort();
+    let (median, p95) = (times[KEYS / 2], times[KEYS * 95 / 100]);
+    eprintln!(
+        "key to frame: median {median:?}, p95 {p95:?}, max {:?}",
+        times[KEYS - 1]
+    );
+    assert!(p95 < KEY_BUDGET, "p95 {p95:?} ≥ {KEY_BUDGET:?}");
+}
+
+/// NEX-78: the kitty keyboard protocol is used when the terminal speaks
+/// it, popped at exit, and never used when `NGT_KITTY_KEYBOARD=0` (then
+/// ngt does not even ask).
+#[test]
+fn the_kitty_protocol_follows_the_answer_and_the_switch() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("kitty");
+    let run = |answer, env: &[(&'static str, &str)]| {
+        let mut pty = Pty::spawn_with(&sb, env);
+        pty.answer = Some(answer);
+        assert!(pty.until(Duration::from_secs(5), shows_the_list));
+        // The flags are pushed once the answer is read, after the first frame.
+        std::thread::sleep(Duration::from_millis(300));
+        let (status, bytes) = pty.quit();
+        assert_eq!(status, Some(0));
+        bytes
+    };
+    let bytes = run(KITTY, &[]);
+    let pushed = find(&bytes, PUSH).expect("flags not pushed");
+    let popped = find(&bytes, POP).expect("flags not popped");
+    assert!(pushed < popped && popped < find(&bytes, b"\x1b[?1049l").unwrap());
+
+    let bytes = run(LEGACY, &[]);
+    assert!(find(&bytes, b"\x1b[?u").is_some(), "no probe sent");
+    assert!(find(&bytes, PUSH).is_none() && find(&bytes, POP).is_none());
+
+    for off in ["0", "off"] {
+        let bytes = run(KITTY, &[("NGT_KITTY_KEYBOARD", off)]);
+        assert!(find(&bytes, b"\x1b[?u").is_none(), "probe sent with {off}");
+        assert!(find(&bytes, PUSH).is_none(), "flags pushed with {off}");
+    }
+}
+
+/// NEX-78: `TERM=dumb` or no `TERM` cannot draw the TUI: exit 2 with a
+/// clear message, before touching the terminal.
+#[test]
+fn a_dumb_terminal_gets_a_clear_error() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("dumb");
+    for term in ["dumb", ""] {
+        let mut pty = Pty::spawn_with(&sb, &[("TERM", term)]);
+        let end = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = pty.child.try_wait().unwrap() {
+                break status.code();
+            }
+            assert!(Instant::now() < end, "ngt did not exit with TERM={term:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        while let Ok(chunk) = pty.output.recv_timeout(Duration::from_millis(200)) {
+            pty.bytes.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8_lossy(&pty.bytes);
+        assert_eq!(status, Some(2), "{text}");
+        assert!(text.contains("cannot show the TUI"), "{text}");
+        assert!(text.contains("ngt pr list"), "{text}");
+        assert!(find(&pty.bytes, b"\x1b[?1049h").is_none(), "{text}");
+    }
 }
 
 /// Every frame the app draws starts and ends with the DEC 2026 markers.

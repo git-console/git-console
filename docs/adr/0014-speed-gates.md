@@ -26,6 +26,7 @@ zellij, yazi, gitui or Codex gate speed in CI, so there is no template to copy.
 | Cold start | The debug binary on a pseudo-terminal, 30 runs: median < 100 ms, p95 < 150 ms, from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
 | Sync markers | The same run checks that every frame sits between the DEC 2026 markers; `render.rs` also checks them on a byte buffer | both |
 | Terminal smoke | The same run checks the screen, a clean `q` exit and the restored screen. The same app runs inside apt's tmux too | `crates/ngt/tests/terminal.rs` |
+| Key to frame | Added 2026-09-28 (NEX-78). The binary on a pseudo-terminal: from `j` to the end of the frame that shows it, 60 keys, p95 under 16 ms in release. The debug run in CI uses 50 ms, a coarse gate | `crates/ngt/tests/terminal.rs` |
 | No I/O on the render path | clippy `disallowed-methods` | `crates/tui/clippy.toml` |
 
 New dev-dependencies:
@@ -57,7 +58,8 @@ The `speed gates` CI job runs on `ubuntu-24.04`, not `ubuntu-latest`.
 - portable-pty would add about 26 crates, including a second syscall crate
   (nix). rustix is already in the tree.
 - apt's tmux (3.4 on 24.04) cannot pass through the sync markers; that needs
-  tmux 3.7. The tmux run checks start, draw and quit only.
+  tmux 3.7b (3.7 and 3.7a lose the redraw at the end of an update;
+  corrected 2026-09-28). The tmux run checks start, draw and quit only.
 - A `debug_assert!` that no tokio runtime is present in `render()` was
   planned. It is dropped: the TUI renders inside the runtime by design, so the
   assertion would always fire. `render(&self)` has no handle to I/O, and

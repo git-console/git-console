@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `[ui] kitty_keyboard = false` and `NGT_KITTY_KEYBOARD=0` turn off the
+  kitty keyboard protocol. It is off by default in VS Code's terminal on
+  WSL, where it breaks dead keys. `docs/specs/terminals.md` says what ngt
+  needs from a terminal and what it sends.
 - When SAML single sign-on or an organization's OAuth-app restrictions
   hide PRs from a section, the list keeps the other PRs and says how many
   are hidden, why, and what to do (the authorize link, or "ask an org
@@ -160,6 +164,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The first frame no longer waits for the terminal's keyboard answer. A
+  terminal that never answers held the start for 2 s; now ngt draws at
+  once and reads keys after at most 250 ms. After the editor and after
+  `fg`, ngt no longer asks again.
+- `ngt` with `TERM=dumb` or no `TERM` exits 2 with a clear message instead
+  of drawing a broken TUI. CLI commands still work.
 - A section query with `OR` or parentheses showed 0 PRs with no error: ngt
   now uses GitHub's advanced search, which reads them. The default
   sections give the same rows as before.

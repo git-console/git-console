@@ -118,6 +118,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `cargo test --release -p ngt-tui --test frame_budget`) and
   `crates/tui/benches/frame.rs` (Linux with Valgrind only). A change that needs
   more instructions raises the cap in the bench in the same PR and says why.
+  `terminal.rs` also times key to frame (16 ms in release, 50 ms in the
+  debug CI run).
   Every view with a large list or text has a frame-budget test at its limit
   (list, filter, bar, diff, activity, landed, PR view). A new view adds one.
   The wall-clock cache test is `#[ignore]`d; CI runs it alone:
@@ -157,7 +159,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - macOS scans a freshly built binary on its first launch (about 1 s, even for
   `--version`). Time startup only after one warm-up run.
 - Never block an async worker (TLS setup, gh, file I/O): it also delays tokio
-  timers, including the UI's frame timer. Use `spawn_blocking`.
+  timers that are due later (the first-frame wait, the frame limit) and
+  worker results. A frame due at once after a key fires without the timer
+  driver, so key to frame stayed at 4 ms with both workers blocked (NEX-78).
+  Use `spawn_blocking`.
 - Check the real screen with a terminal emulator (pyte in a scratch venv), not
   by searching the byte stream: ratatui redraws only changed cells.
 - Unoptimized ratatui is about 13x slower than release. Time frames only
@@ -372,6 +377,24 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   test printed CLI output, where escape sequences do reach the terminal.
 - gh sends usage telemetry for most commands (not `gh auth`). Run gh with
   `GH_TELEMETRY=0`; check with `GH_TELEMETRY=log` (NEX-77).
+- Never call crossterm's `supports_keyboard_enhancement`: it waits 2 s when
+  the terminal does not answer. `terminal::send_probe` and `read_probe`
+  ask once per run, with a 250 ms limit, while the first frame draws; no
+  `EventStream` may exist while `read_probe` reads (NEX-78). What ngt
+  sends to a terminal is in `docs/specs/terminals.md`.
+- Size bugs are integer underflows. Debug builds panic on them, release
+  builds wrap: run size sweeps in debug. Most of a debug frame is ratatui's
+  layout solver (`kasuari`); the dev profile builds ratatui and its caches
+  at `opt-level = 1`, which keeps overflow checks. The 0x0 to 120x40 sweep
+  still runs one thread per view. Measure a new slow test on CI before
+  merging: the runner has fewer cores (the sweep took 111 s there at
+  first).
+- tmux with `mouse on` (the default from 3.8) swallows the wheel in an
+  alternate-screen app that asks for no mouse events. Check it with an
+  attached client in a python pty and SGR wheel bytes (`\x1b[<64;10;5M`).
+- `pkill -f <pattern>` also matches your own shell when its command line
+  holds the pattern. Kill by PID. Scripting Terminal.app from a session
+  raises macOS automation prompts; ask the founder to check it by hand.
 - Wall time on shared CI runners varies by up to about 50% with no code
   change. Gate precision with instruction counts (gungraun); keep
   wall-clock tests as coarse smoke gates (doc 25, NEX-74).
