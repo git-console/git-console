@@ -86,6 +86,7 @@ pub fn write(cache_dir: &Path, state_dir: &Path, n: u64) {
     let fetch = SectionFetch {
         section_key: Section::review_queue().key,
         started_ms: now_ms,
+        finished_ms: now_ms,
         complete: true,
         total: n,
         prs: (0..n).map(|i| pr(i, now_ms)).collect(),

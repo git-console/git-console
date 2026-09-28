@@ -362,6 +362,7 @@ pub async fn sync_section<P: Provider>(
                 .record_section_fetch(SectionFetch {
                     section_key: section.key.clone(),
                     started_ms,
+                    finished_ms: clock(),
                     complete: found.complete,
                     total: found.total,
                     prs: found.prs,

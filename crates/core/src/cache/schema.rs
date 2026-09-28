@@ -508,6 +508,15 @@ ALTER TABLE pr_detail_state ADD COLUMN merge_json TEXT
     r#"
 ALTER TABLE landed_sync ADD COLUMN runs_full_ms INTEGER;
 "#,
+    // Step 21 (NEX-103): when the last successful sync of a section ended.
+    // A big section's sync takes about 90 s; staleness counts from the
+    // end, so healthy syncs never read STALE. The age shown stays the
+    // start: when the host was asked.
+    r#"
+ALTER TABLE sync_state ADD COLUMN last_synced_end_ms INTEGER
+  CHECK (last_synced_end_ms IS NULL
+         OR (last_synced_at_ms IS NOT NULL AND last_synced_end_ms >= last_synced_at_ms));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

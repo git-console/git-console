@@ -82,6 +82,7 @@ fn fetch(key: &str, started: i64, complete: bool, prs: Vec<PrRecord>) -> Section
     SectionFetch {
         section_key: key.into(),
         started_ms: started,
+        finished_ms: started,
         complete,
         total: prs.len() as u64,
         prs,
@@ -1352,10 +1353,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 20 to 3, as a cache from an older release would be.
+    // Undo steps 21 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE landed_sync DROP COLUMN runs_full_ms;
+        "ALTER TABLE sync_state DROP COLUMN last_synced_end_ms;
+         ALTER TABLE landed_sync DROP COLUMN runs_full_ms;
          ALTER TABLE pr_detail_state DROP COLUMN merge_json;
          ALTER TABLE pull_requests DROP COLUMN waiting_at_ms;
          ALTER TABLE pull_requests DROP COLUMN waiting_rollup;
@@ -2505,4 +2507,31 @@ async fn the_list_says_when_a_sync_last_saw_each_row() {
     assert_eq!(seen, [(2, Some(100)), (1, Some(200))]);
     assert_eq!(view.sync.unwrap().last_synced_at_ms, Some(200));
     assert_eq!(summary(&cache, 1, 1).await.seen_ms, None, "outside a list");
+}
+
+/// NEX-103: a section's last successful sync keeps when it ended. A clock
+/// step inside the fetch cannot end it before it began; the schema
+/// refuses such a row.
+#[tokio::test]
+async fn a_sync_keeps_when_it_ended() {
+    let dir = Dir::new("sync-end-stored");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut f = fetch("s", 1_000, true, vec![pr(1, 1, "a", 10)]);
+    f.finished_ms = 91_000;
+    cache.record_section_fetch(f).await.unwrap();
+    let s = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
+    assert_eq!(
+        (s.last_synced_at_ms, s.last_synced_end_ms),
+        (Some(1_000), Some(91_000))
+    );
+    let mut f = fetch("s", 200_000, true, vec![pr(1, 1, "a", 10)]);
+    f.finished_ms = 150_000;
+    cache.record_section_fetch(f).await.unwrap();
+    let s = cache.section("s".into(), 10).await.unwrap().sync.unwrap();
+    assert_eq!(s.last_synced_end_ms, Some(200_000));
+    let conn = Connection::open(cache.path()).unwrap();
+    assert!(
+        conn.execute_batch("UPDATE sync_state SET last_synced_end_ms = 5")
+            .is_err()
+    );
 }

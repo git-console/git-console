@@ -218,6 +218,11 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     and the last error. A failure keeps the last good data and its time; a
     failure older than the last success is ignored. Reads return a section's
     PRs together with this status (`Cache::section`).
+    `last_synced_end_ms` (schema step 21, NEX-103) is when the last
+    success ended, by the session's clock. The list is STALE when two
+    polls were missed since then, or the last attempt failed. It counts
+    from the end because a big section's sync takes about 90 s; the age it
+    shows is the start, when the host was asked.
 11. The PR row's key is `(repo_db_id, number)`; `node_id` is data.
 12. The sync schedule is shared through `sync_state` (ADR 0015).
     `next_due_at_ms`: the slot is claimed until then; a process claims it

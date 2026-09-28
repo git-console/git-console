@@ -179,6 +179,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A section with hundreds of PRs showed "STALE" between healthy syncs:
+  its sync takes about 90 s, and the rule counted from when the sync
+  started. It now counts from when the last successful sync ended.
 - Rows that looked current but were not:
   - In a section whose last sync was incomplete, a PR that sync did not
     see now shows dim with `[not seen 3h]`, and the status line counts

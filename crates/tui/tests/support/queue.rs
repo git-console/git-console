@@ -87,6 +87,7 @@ pub fn app_with_full_list() -> (App, Sink) {
         sync: Some(SyncStatus {
             last_attempt_at_ms: NOW,
             last_synced_at_ms: Some(NOW),
+            last_synced_end_ms: None,
             complete: Some(true),
             total: Some(LIST_LIMIT as u64),
             last_error: None,

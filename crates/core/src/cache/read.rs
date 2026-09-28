@@ -114,6 +114,9 @@ pub struct SyncStatus {
     pub last_attempt_at_ms: i64,
     /// Start of the last successful fetch. `None`: never succeeded.
     pub last_synced_at_ms: Option<i64>,
+    /// When that fetch ended; `None` for one stored before NEX-103.
+    /// Staleness counts from here: a big section's sync takes 90 s.
+    pub last_synced_end_ms: Option<i64>,
     /// Whether the last successful fetch saw every match.
     pub complete: Option<bool>,
     /// Matches the host reported in the last successful fetch.
@@ -249,7 +252,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         .query_row(
             "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
                     last_error_code, last_error, next_allowed_at_ms,
-                    hidden_count, hidden_why, hidden_hint
+                    hidden_count, hidden_why, hidden_hint, last_synced_end_ms
              FROM sync_state WHERE scope = ?1",
             [super::write::section_scope(section_key)],
             |r| {
@@ -267,6 +270,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
                         r.get::<_, Option<i64>>(7)?,
                         r.get::<_, Option<String>>(8)?,
                         r.get::<_, Option<String>>(9)?,
+                        r.get::<_, Option<i64>>(10)?,
                     ),
                 ))
             },
@@ -275,7 +279,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         .map_err(|e| Error::cache("read section state", e))?;
     let Some((
         (attempt, synced, complete, total, code, message, next_allowed),
-        (hidden_count, hidden_why, hidden_hint),
+        (hidden_count, hidden_why, hidden_hint, synced_end),
     )) = row
     else {
         return Ok(None);
@@ -297,6 +301,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
     Ok(Some(SyncStatus {
         last_attempt_at_ms: attempt,
         last_synced_at_ms: synced,
+        last_synced_end_ms: synced_end,
         complete,
         total: total
             .map(|t| u64::try_from(t).map_err(|_| corrupt("section total", &t.to_string())))

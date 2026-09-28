@@ -136,6 +136,7 @@ async fn seed_in(cache: &Cache, section: &Section, prs: Vec<PrRecord>, ago: Dura
         .record_section_fetch(SectionFetch {
             section_key: section.key.clone(),
             started_ms: clock() - ms_of(ago),
+            finished_ms: clock() - ms_of(ago),
             complete: true,
             total: prs.len() as u64,
             prs,
@@ -429,6 +430,7 @@ async fn seed(cache: &Cache, prs: Vec<PrRecord>, ago: Duration) {
         .record_section_fetch(SectionFetch {
             section_key: Section::review_queue().key,
             started_ms: clock() - ms_of(ago),
+            finished_ms: clock() - ms_of(ago),
             complete: true,
             total: prs.len() as u64,
             prs,
@@ -718,6 +720,7 @@ async fn orphan(cache: &Cache, number: u64, ago: Duration) {
             .record_section_fetch(SectionFetch {
                 section_key: key.clone(),
                 started_ms: clock() - ms_of(ago),
+                finished_ms: clock() - ms_of(ago),
                 complete: true,
                 total: prs.len() as u64,
                 prs,
@@ -4198,6 +4201,7 @@ async fn a_backward_clock_step_does_not_hold_the_sync() {
             .record_section_fetch(SectionFetch {
                 section_key: Section::review_queue().key,
                 started_ms: clock() + ahead,
+                finished_ms: clock() + ahead,
                 complete: true,
                 total: 1,
                 prs: vec![pr(1)],
@@ -4228,6 +4232,36 @@ async fn a_backward_clock_step_does_not_hold_the_sync() {
             calls[0] - start
         );
         assert_eq!(numbers(last_section(&run.seen)), [2, 1], "the new PR shows");
+    })
+    .await;
+}
+
+/// NEX-103: a sync records when it ended, by the session's clock, so a
+/// long sync of a big section does not read STALE.
+#[tokio::test(start_paused = true)]
+async fn a_sync_records_when_it_ended() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("sync-end");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (gate, held) = oneshot::channel();
+        *state.gate.lock().unwrap() = Some(held);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        run.until(|u| matches!(u, Update::Syncing(true))).await;
+        // The search takes 90 s, as a 534-PR section does.
+        tokio::time::sleep(90 * SEC).await;
+        gate.send(()).unwrap();
+        run.sync_done().await;
+        let s = last_section(&run.seen).sync.clone().unwrap();
+        let (start, end) = (s.last_synced_at_ms.unwrap(), s.last_synced_end_ms.unwrap());
+        assert!(
+            (89_000..=91_000).contains(&(end - start)),
+            "took {} ms",
+            end - start
+        );
     })
     .await;
 }

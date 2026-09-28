@@ -151,6 +151,7 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
     SyncStatus {
         last_attempt_at_ms: NOW - if error.is_some() { 3 * MIN } else { ago },
         last_synced_at_ms: Some(NOW - ago),
+        last_synced_end_ms: None,
         complete: Some(true),
         total: None,
         last_error: error.map(|m| SyncError {
@@ -322,6 +323,7 @@ fn list_never_synced_and_failed_says_so() {
         sync: Some(SyncStatus {
             last_attempt_at_ms: NOW - MIN,
             last_synced_at_ms: None,
+            last_synced_end_ms: None,
             complete: None,
             total: None,
             last_error: Some(SyncError {
@@ -4047,4 +4049,27 @@ fn the_pr_view_says_when_its_data_is_stale() {
         failed.contains("STALE: checks and reviews from 1m ago"),
         "{failed}"
     );
+}
+
+/// NEX-103: a big section's sync takes about 90 s, so its start is
+/// minutes old between healthy syncs. STALE counts from the end of the
+/// last successful sync; the age shown stays its start.
+#[test]
+fn a_long_healthy_sync_is_not_stale() {
+    let at = |end_ago: i64| {
+        let mut view = normal();
+        let s = view.sync.as_mut().unwrap();
+        s.last_attempt_at_ms = NOW - 3 * MIN;
+        s.last_synced_at_ms = Some(NOW - 3 * MIN);
+        s.last_synced_end_ms = Some(NOW - end_ago);
+        Harness::new(IconSet::Unicode).with(view).screen(80, 24)
+    };
+    let healthy = at(30_000);
+    assert!(!healthy.contains("STALE"), "{healthy}");
+    assert!(
+        healthy.contains("synced 3m ago"),
+        "the age is the start: {healthy}"
+    );
+    let missed = at(150_000);
+    assert!(missed.contains("STALE: data from 3m ago"), "{missed}");
 }

@@ -191,6 +191,8 @@ pub struct SectionFetch {
     /// When the fetch started (`time::now_ms` once, before the first
     /// request). Every row this fetch writes carries this time.
     pub started_ms: i64,
+    /// When the last page arrived, by the same clock (NEX-103).
+    pub finished_ms: i64,
     /// True only if every page loaded and the host said the result is
     /// complete. Only a complete fetch may remove members.
     pub complete: bool,
@@ -279,10 +281,11 @@ pub(super) fn record_section_fetch(
         tx.execute(
             "INSERT INTO sync_state (scope, last_synced_at_ms, last_attempt_at_ms,
                                      last_complete, last_total, last_error, last_error_code,
-                                     hidden_count, hidden_why, hidden_hint)
-             VALUES (?1, ?2, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?7)
+                                     hidden_count, hidden_why, hidden_hint, last_synced_end_ms)
+             VALUES (?1, ?2, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?7, ?9)
              ON CONFLICT (scope) DO UPDATE SET
                last_synced_at_ms = excluded.last_synced_at_ms,
+               last_synced_end_ms = excluded.last_synced_end_ms,
                hidden_count = excluded.hidden_count,
                hidden_why = excluded.hidden_why,
                hidden_hint = excluded.hidden_hint,
@@ -310,6 +313,8 @@ pub(super) fn record_section_fetch(
                 fetch.hidden.as_ref().map(|h| h.why.as_str()),
                 fetch.hidden.as_ref().map(|h| h.hint.as_str()),
                 stepped,
+                // A clock step inside the fetch cannot end it before it began.
+                fetch.finished_ms.max(started),
             ],
         )
         .map_err(|e| Error::cache("record section state", e))?;

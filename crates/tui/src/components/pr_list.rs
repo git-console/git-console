@@ -311,14 +311,18 @@ impl PrListView {
         }
     }
 
-    /// Stale: no successful sync yet, the last attempt failed, or the data
-    /// is older than two missed polls.
+    /// Stale: no successful sync yet, the last attempt failed, or two
+    /// polls were missed since the last successful sync ended. From its
+    /// end, not its start: a big section's sync takes 90 s, and healthy
+    /// syncs must not read STALE (NEX-103). A status from before the end
+    /// was stored counts from the start.
     pub fn is_stale(&self, now_ms: i64) -> bool {
         match self.sync() {
             None => true,
             Some(s) => {
                 s.last_error.is_some()
-                    || s.last_synced_at_ms
+                    || s.last_synced_end_ms
+                        .or(s.last_synced_at_ms)
                         .is_none_or(|t| now_ms - t > STALE_AFTER_MS)
             }
         }
