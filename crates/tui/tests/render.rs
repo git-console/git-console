@@ -4488,6 +4488,38 @@ mod ci_view {
         assert!(!screen.contains("Fetching object 11"), "{screen}");
     }
 
+    /// A real log whose only error is the runner's exit code (cli/cli's
+    /// lint job): that line sits at the bottom, under the diff that
+    /// failed, as GitHub's log page shows it. Keys move from there.
+    #[test]
+    fn an_exit_code_error_opens_under_the_output_that_caused_it() {
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../core/tests/fixtures/job_log_cli_14035_lint.log"
+        ));
+        let log = ngt_core::ci::JobLog {
+            bytes: bytes.to_vec(),
+            total: bytes.len() as u64,
+            start: 0,
+        };
+        let mut h = with_log(IconSet::Unicode, log);
+        let screen = h.screen(80, 24);
+        let rows: Vec<&str> = screen.lines().collect();
+        let at = rows
+            .iter()
+            .position(|r| r.contains("Process completed with exit code 1."))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert_eq!(at, rows.len() - 1, "at the bottom: {screen}");
+        assert!(
+            rows[at - 1].contains("scopes = append(scopes, scope)"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('k'));
+        let moved = h.screen(80, 24);
+        assert!(!moved.contains("Process completed"), "one row up: {moved}");
+        assert!(moved.contains("scopes = append(scopes, scope)"), "{moved}");
+    }
+
     /// A commit status has no log here: the view says so and stays.
     #[test]
     fn l_on_a_commit_status_explains_instead() {

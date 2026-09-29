@@ -1,0 +1,30 @@
+﻿2026-09-19T05:55:03.5030241Z Current runner version: '2.337.0'
+2026-09-19T05:56:13.4909795Z [1m[92m    Checking[0m strum v0.28.0
+2026-09-19T05:56:14.2549038Z [1m[92m    Checking[0m compact_str v0.10.0
+2026-09-19T05:56:16.4194311Z [1m[92m Documenting[0m ratatui-core v0.1.2 (/home/runner/work/ratatui/ratatui/ratatui-core)
+2026-09-19T05:56:16.8535165Z [1m[91merror[0m[1m: public documentation for `backend_mut` links to private item `CursorVisibility::Unknown`[0m
+2026-09-19T05:56:16.8536764Z   [1m[94m--> [0mratatui-core/src/terminal/backend.rs:32:11
+2026-09-19T05:56:16.8537550Z    [1m[94m|[0m
+2026-09-19T05:56:16.8539281Z [1m[94m32[0m [1m[94m|[0m     /// [`CursorVisibility::Unknown`] so a later draw re-shows the cursor defensively.
+2026-09-19T05:56:16.8540638Z    [1m[94m|[0m           [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mthis item is private[0m
+2026-09-19T05:56:16.8541143Z    [1m[94m|[0m
+2026-09-19T05:56:16.8541688Z    [1m[94m= [0m[1mnote[0m: this link will resolve properly if you pass `--document-private-items`
+2026-09-19T05:56:16.8542475Z    [1m[94m= [0m[1mnote[0m: `-D rustdoc::private-intra-doc-links` implied by `-D warnings`
+2026-09-19T05:56:16.8543261Z    [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(rustdoc::private_intra_doc_links)]`
+2026-09-19T05:56:16.8543708Z 
+2026-09-19T05:56:16.8544207Z [1m[91merror[0m[1m: public documentation for `apply_buffer_with_cursor` links to private item `CursorVisibility`[0m
+2026-09-19T05:56:16.8544941Z    [1m[94m--> [0mratatui-core/src/terminal/render.rs:254:26
+2026-09-19T05:56:16.8545339Z     [1m[94m|[0m
+2026-09-19T05:56:16.8545839Z [1m[94m254[0m [1m[94m|[0m     ///   visible (see [`CursorVisibility`]); the `MoveTo` is always emitted.
+2026-09-19T05:56:16.8546530Z     [1m[94m|[0m                          [1m[91m^^^^^^^^^^^^^^^^[0m [1m[91mthis item is private[0m
+2026-09-19T05:56:16.8546966Z     [1m[94m|[0m
+2026-09-19T05:56:16.8547468Z     [1m[94m= [0m[1mnote[0m: this link will resolve properly if you pass `--document-private-items`
+2026-09-19T05:56:16.8548086Z 
+2026-09-19T05:56:16.9097041Z [1m[91merror[0m: could not document `ratatui-core`
+2026-09-19T05:56:16.9215839Z ##[endgroup]
+2026-09-19T05:56:16.9227131Z [0m[1m[31merror[0m[1m:[0m process didn't exit successfully: `/home/runner/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/cargo docs-rs --manifest-path ratatui-core/Cargo.toml` (exit status: 101)
+2026-09-19T05:56:16.9230306Z [31mERROR[0m [2mxtask[0m[2m:[0m failed to run command: Io(Env("RUSTUP_TOOLCHAIN", "nightly"), Io(EnvRemove("CARGO"), Cmd(["cargo", "hack", "--all", "--ignore-private", "docs-rs"])))
+2026-09-19T05:56:16.9231530Z [31mERROR[0m [2mxtask[0m[2m:[0m command ["cargo", "hack", "--all", "--ignore-private", "docs-rs"] exited with code 1
+2026-09-19T05:56:16.9248214Z ##[error]Process completed with exit code 1.
+2026-09-19T05:56:16.9364650Z Post job cleanup.
+2026-09-19T05:56:17.0246317Z [command]/usr/bin/git version

@@ -49,7 +49,8 @@ pub struct LogRows {
     pub skipped: u64,
 }
 
-/// Markers of a failure in tool output, at the start of a line.
+/// Markers of a failure in tool output, at the start of a line (Go,
+/// cargo, rustc, git and common test tools).
 const MARKERS: &[&str] = &[
     "--- FAIL", "FAIL:", "panic:", "error:", "error[", "Error:", "fatal:", "FAILED",
 ];
@@ -83,9 +84,7 @@ impl LogRows {
                 (Kind::Plain, rest)
             };
             let text = shown_code(&strip_escapes(rest));
-            let marked = kind == Kind::Error
-                || (kind == Kind::Plain
-                    && MARKERS.iter().any(|m| text.trim_start().starts_with(m)));
+            let marked = kind == Kind::Error || (kind == Kind::Plain && says_failed(&text));
             if marked {
                 errors.push(rows.len());
             }
@@ -111,6 +110,26 @@ impl LogRows {
             skipped: log.start,
         }
     }
+}
+
+impl LogRows {
+    /// The runner's closing error, which says only that a step failed
+    /// ("Process completed with exit code 1."). Its cause is the output
+    /// above it.
+    pub fn only_exit_code(&self, row: usize) -> bool {
+        self.rows.get(row).is_some_and(|r| {
+            r.kind == Kind::Error && r.text.starts_with("Process completed with exit code")
+        })
+    }
+}
+
+/// Whether tool output marks a failure: a marker at the line's start, or
+/// a Rust panic (`thread 'name' (12921) panicked at src/x.rs:1:2:`; the
+/// thread ID comes with newer Rust).
+fn says_failed(text: &str) -> bool {
+    let t = text.trim_start();
+    MARKERS.iter().any(|m| t.starts_with(m))
+        || (t.starts_with("thread '") && t.contains(" panicked at "))
 }
 
 /// `2026-09-11T05:20:11.2338191Z text` → the time and the text. Only a
@@ -248,6 +267,81 @@ mod tests {
         assert_eq!(log.rows.len(), 1);
         assert_eq!(log.rows[0].text, "whole line");
         assert_eq!((log.skipped, log.total), (1000, 1015));
+    }
+
+    fn fixture(bytes: &[u8]) -> LogRows {
+        LogRows::new(&JobLog {
+            bytes: bytes.to_vec(),
+            total: bytes.len() as u64,
+            start: 0,
+        })
+    }
+
+    /// Real logs, cut short (fixtures from cli/cli and ratatui/ratatui,
+    /// 2026-09-30). Each opens where it says why the job failed.
+    #[test]
+    fn real_logs_open_where_they_say_why() {
+        // gofmt-style diff, then only the runner's exit code: the cause
+        // is the output above it.
+        let lint = fixture(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/job_log_cli_14035_lint.log"
+        )));
+        let first = lint.first_error.unwrap();
+        assert_eq!(lint.errors, [first]);
+        assert!(lint.only_exit_code(first));
+        assert!(
+            lint.rows[first - 1]
+                .text
+                .contains("scopes = append(scopes, scope)")
+        );
+        assert_eq!(lint.rows[1].text, "Run go mod tidy -diff");
+        assert_eq!(lint.rows[2].text, "go mod tidy -diff", "colours dropped");
+
+        // cargo test: the first panic says why, before cargo's summary.
+        let test = fixture(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/job_log_ratatui_cargo_test.log"
+        )));
+        let first = test.first_error.unwrap();
+        assert!(
+            test.rows[first].text.starts_with(
+                "thread 'table::tests::column_widths::percentage_constraint' (12921) panicked at"
+            ),
+            "{:?}",
+            test.rows[first]
+        );
+        assert_eq!(
+            test.rows[first + 1].text,
+            "assertion `left == right` failed"
+        );
+        assert!(!test.only_exit_code(first));
+        let said: Vec<&str> = test
+            .errors
+            .iter()
+            .map(|&e| test.rows[e].text.as_str())
+            .collect();
+        assert_eq!(said.len(), 4, "{said:?}");
+        assert!(said[1].starts_with("thread 'table::tests::column_widths::ratio_constraint'"));
+        assert!(said[2].starts_with("error: test failed"));
+        assert!(test.only_exit_code(test.errors[3]));
+
+        // rustdoc: coloured `error:` lines count once their colours go.
+        let doc = fixture(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/job_log_ratatui_rustdoc.log"
+        )));
+        let first = doc.first_error.unwrap();
+        assert!(
+            doc.rows[first]
+                .text
+                .starts_with("error: public documentation for `backend_mut`"),
+            "{:?}",
+            doc.rows[first]
+        );
+        for log in [&lint, &test, &doc] {
+            assert!(log.rows.iter().all(|r| !r.text.contains('\u{1b}')));
+        }
     }
 
     /// A line that only looks like it has a time keeps its text.

@@ -522,7 +522,7 @@ impl Client {
     /// The log of a finished job (NEX-31): GitHub answers with a signed
     /// link to its storage; the log is read from there without the token.
     /// Its last `log_window` bytes when it is larger. A job that still
-    /// runs has no log yet: `NotFound`.
+    /// runs has no log yet: `NotFound`. An expired log is HTTP 410.
     pub async fn job_log(&self, repo: &str, job_id: u64) -> Result<ngt_core::ci::JobLog> {
         let repo = crate::files::checked_name(repo)?;
         let path = format!("/repos/{repo}/actions/jobs/{job_id}/logs");
@@ -537,6 +537,15 @@ impl Client {
         if status == StatusCode::NOT_FOUND {
             return Err(Error::NotFound {
                 what: format!("the log of job {job_id}: a running job has none yet"),
+            });
+        }
+        // GitHub's body for this says only "Server Error".
+        if status == StatusCode::GONE {
+            return Err(Error::Host {
+                host: self.host.to_string(),
+                message: "HTTP 410: GitHub no longer keeps this log; logs expire after \
+                          the repo's retention (90 days by default)"
+                    .into(),
             });
         }
         if status != StatusCode::FOUND {

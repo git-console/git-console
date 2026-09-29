@@ -1,0 +1,36 @@
+﻿2026-09-11T11:50:26.2655281Z Current runner version: '2.337.0'
+2026-09-11T11:52:27.9135166Z test table::tests::column_widths::no_constraint_with_rows ... ok
+2026-09-11T11:52:27.9149786Z test table::tests::column_widths::min_constraint ... ok
+2026-09-11T11:52:27.9155223Z test table::tests::column_widths::percentage_constraint ... FAILED
+2026-09-11T11:52:27.9155920Z test table::tests::column_widths::ratio_constraint ... FAILED
+2026-09-11T11:52:27.9160799Z test table::tests::default ... ok
+2026-09-11T11:52:27.9974187Z test table::tests::test_table_with_selection_and_column_spans::case_4 ... ok
+2026-09-11T11:52:27.9974713Z 
+2026-09-11T11:52:27.9974833Z failures:
+2026-09-11T11:52:27.9975005Z 
+2026-09-11T11:52:27.9975222Z ---- table::tests::column_widths::percentage_constraint stdout ----
+2026-09-11T11:52:27.9975510Z 
+2026-09-11T11:52:27.9975858Z thread 'table::tests::column_widths::percentage_constraint' (12921) panicked at ratatui-widgets/src/table.rs:2070:13:
+2026-09-11T11:52:27.9976416Z assertion `left == right` failed
+2026-09-11T11:52:27.9976810Z   left: [Rect { x: 0, y: 0, width: 6, height: 1 }, Rect { x: 7, y: 0, width: 5, height: 1 }]
+2026-09-11T11:52:27.9977543Z  right: [Rect { x: 0, y: 0, width: 6, height: 1 }, Rect { x: 7, y: 0, width: 6, height: 1 }]
+2026-09-11T11:52:27.9977887Z 
+2026-09-11T11:52:27.9978066Z ---- table::tests::column_widths::ratio_constraint stdout ----
+2026-09-11T11:52:27.9978324Z 
+2026-09-11T11:52:27.9978637Z thread 'table::tests::column_widths::ratio_constraint' (12922) panicked at ratatui-widgets/src/table.rs:2104:13:
+2026-09-11T11:52:27.9979322Z assertion `left == right` failed
+2026-09-11T11:52:27.9979696Z   left: [Rect { x: 0, y: 0, width: 6, height: 1 }, Rect { x: 7, y: 0, width: 7, height: 1 }]
+2026-09-11T11:52:27.9980187Z  right: [Rect { x: 0, y: 0, width: 7, height: 1 }, Rect { x: 8, y: 0, width: 6, height: 1 }]
+2026-09-11T11:52:27.9980475Z 
+2026-09-11T11:52:27.9980478Z 
+2026-09-11T11:52:27.9980562Z failures:
+2026-09-11T11:52:27.9980813Z     table::tests::column_widths::percentage_constraint
+2026-09-11T11:52:27.9981265Z     table::tests::column_widths::ratio_constraint
+2026-09-11T11:52:27.9981565Z 
+2026-09-11T11:52:27.9981838Z test result: FAILED. 893 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+2026-09-11T11:52:27.9982189Z 
+2026-09-11T11:52:27.9982658Z [1m[91merror[0m: test failed, to rerun pass `-p ratatui-widgets --lib`
+2026-09-11T11:52:28.0074319Z [31mERROR[0m [2mxtask[0m[2m:[0m failed to run command: Cmd(["cargo", "test", "--all-targets", "--no-default-features", "--features", "termina,layout-cache"])
+2026-09-11T11:52:28.0075468Z [31mERROR[0m [2mxtask[0m[2m:[0m command ["cargo", "test", "--all-targets", "--no-default-features", "--features", "termina,layout-cache"] exited with code 101
+2026-09-11T11:52:28.0090870Z ##[error]Process completed with exit code 1.
+2026-09-11T11:52:28.0243569Z Post job cleanup.

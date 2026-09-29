@@ -230,6 +230,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A job's log opens where it says why it failed, also for Rust tests: a
+  panic counts as an error. When the only error is the runner's "exit
+  code" line, the log opens with that line at the bottom, under the
+  output that caused it. An expired log says that GitHub no longer keeps
+  it, not "HTTP 410: Server Error" (NEX-31).
 - After the clock stepped back more than 15 minutes, a repo rename, a new
   "since your review" result and a re-run's state waited for the clock
   to catch up. They now follow the same clock-step rule (NEX-112).

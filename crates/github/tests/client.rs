@@ -2515,6 +2515,26 @@ mod job_logs {
         assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
     }
 
+    /// GitHub answers 410 for a log past the repo's retention (seen on
+    /// cli/cli, 2026-09-30, with the body `{"message":"Server Error",…}`).
+    /// It is not "still running" and not a server fault: say it expired.
+    #[tokio::test]
+    async fn an_expired_log_says_so() {
+        let (server, client) = client(1024).await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/jobs/7/logs"))
+            .respond_with(ResponseTemplate::new(410).set_body_string(
+                r#"{"message":"Server Error","documentation_url":"https://docs.github.com/rest/actions/workflow-jobs#download-job-logs-for-a-workflow-run","status":"410"}"#,
+            ))
+            .mount(&server)
+            .await;
+        let err = client.job_log("o/r", 7).await.unwrap_err();
+        assert_ne!(err.code(), ErrorCode::NotFound, "{err}");
+        assert!(err.to_string().contains("no longer keeps"), "{err}");
+        assert!(!err.to_string().contains("Server Error"), "{err}");
+        assert!(err.log_text().contains("410"), "{}", err.log_text());
+    }
+
     /// Only the local test client reads from loopback; any other host is
     /// refused before a request is made.
     #[tokio::test]

@@ -118,8 +118,9 @@ pub struct LogView {
     error: Option<String>,
     not_ready: bool,
     top: usize,
-    /// The view shows the log's end, whatever the height: render places it.
-    at_end: bool,
+    /// The row the screen ends at, whatever the height: render places
+    /// it. `usize::MAX` is the log's end.
+    ends_at: Option<usize>,
     left: usize,
     /// The error the view last went to, as an index into `log.errors`.
     at_error: Option<usize>,
@@ -140,7 +141,7 @@ impl LogView {
             error: None,
             not_ready: false,
             top: 0,
-            at_end: false,
+            ends_at: None,
             left: 0,
             at_error: None,
             times: false,
@@ -161,13 +162,31 @@ impl LogView {
         self.top = top.min(self.last_top());
     }
 
-    /// Show error `i` (an index into the log's errors) near the top.
+    /// The first row drawn when the screen of `height` rows ends at `row`.
+    fn top_ending_at(&self, row: usize, height: usize) -> usize {
+        let rows = self.rows();
+        (row.min(rows.saturating_sub(1)) + 1)
+            .saturating_sub(height)
+            .min(rows.saturating_sub(height))
+    }
+
+    /// Show error `i` (an index into the log's errors) near the top. The
+    /// runner's "exit code" line goes at the bottom: its cause is the
+    /// output above it, as GitHub's own log page shows it.
     fn go_to_error(&mut self, i: usize) {
-        let Some(row) = self.log.as_ref().and_then(|l| l.errors.get(i)).copied() else {
+        let Some(log) = self.log.clone() else {
+            return;
+        };
+        let Some(row) = log.errors.get(i).copied() else {
             return;
         };
         self.at_error = Some(i);
-        self.scroll_to(row.saturating_sub(ABOVE));
+        if log.only_exit_code(row) {
+            self.ends_at = Some(row);
+        } else {
+            self.ends_at = None;
+            self.scroll_to(row.saturating_sub(ABOVE));
+        }
     }
 
     /// Where a new log opens: a failed job's first error, else the end.
@@ -180,16 +199,17 @@ impl LogView {
             .filter(|_| failed)
         {
             Some(row) => {
-                let i = self
+                if let Some(i) = self
                     .log
                     .as_ref()
-                    .and_then(|l| l.errors.iter().position(|&e| e == row));
-                self.at_error = i;
-                self.scroll_to(row.saturating_sub(ABOVE));
+                    .and_then(|l| l.errors.iter().position(|&e| e == row))
+                {
+                    self.go_to_error(i);
+                }
             }
             None => {
                 self.at_error = None;
-                self.at_end = true;
+                self.ends_at = Some(usize::MAX);
             }
         }
     }
@@ -317,9 +337,8 @@ impl Component for LogView {
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         let page = self.page.get().max(1);
         // Keys move from where the view is; the last frame knew the height.
-        if self.at_end {
-            self.top = self.last_top();
-            self.at_end = false;
+        if let Some(row) = self.ends_at.take() {
+            self.top = self.top_ending_at(row, page);
         }
         match (index, key.code) {
             (SCROLL, KeyCode::Char('k') | KeyCode::Up) => {
@@ -329,7 +348,7 @@ impl Component for LogView {
             (PAGE, KeyCode::PageUp) => self.scroll_to(self.top.saturating_sub(page)),
             (PAGE, _) => self.scroll_to(self.top + page),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
-            (ENDS, _) => self.at_end = true,
+            (ENDS, _) => self.ends_at = Some(usize::MAX),
             (ERRORS, code) => {
                 let n = self.log.as_ref().map_or(0, |l| l.errors.len());
                 if n > 0 {
@@ -370,7 +389,7 @@ impl Component for LogView {
         match event {
             Update::JobLog { job_id, log } if *job_id == self.job_id => {
                 self.log = Some(Arc::clone(log));
-                self.at_end = false;
+                self.ends_at = None;
                 self.error = None;
                 self.not_ready = false;
                 self.place();
@@ -401,10 +420,9 @@ impl Component for LogView {
         let height = usize::from(body.height);
         // A page that grew leaves no empty space below the last row.
         let last = self.rows().saturating_sub(height.max(1));
-        let first = if self.at_end {
-            last
-        } else {
-            self.top.min(last)
+        let first = match self.ends_at {
+            Some(row) => self.top_ending_at(row, height.max(1)),
+            None => self.top.min(last),
         };
         self.page.set(height.max(1));
         let lines: Vec<Line> = (first..self.rows())

@@ -491,6 +491,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   bytes=a-b` (206, `Content-Range: …/total`) but ignores `bytes=-N`. A
   log starts with a BOM; a tail read starts mid-line. A check run's
   `databaseId` is the job ID; the step-log endpoint answers 404.
+- Job logs (NEX-31): an expired log answers HTTP 410 with the body
+  "Server Error". Real failed jobs often mark only the runner's "Process
+  completed with exit code 1."; the cause is the output above it
+  (gofmt diffs, cargo's `failures:`). Rust panics read `thread 'x'
+  (12921) panicked at`. Fixtures: `crates/core/tests/fixtures/job_log_*`.
 - A view built from cached rows (the `:ci` board) reads again through
   `Component::on_section_changed`: after each `Update::Section` and on
   Back to it. Otherwise it shows "not read yet" for a PR the next view

@@ -1,0 +1,43 @@
+﻿2026-08-30T16:02:57.7614610Z Current runner version: '2.336.0'
+2026-08-30T16:03:03.9153558Z ##[group]Run go mod tidy -diff
+2026-08-30T16:03:03.9154000Z [36;1mgo mod tidy -diff[0m
+2026-08-30T16:03:03.9154276Z [36;1mgo fix -diff ./...[0m
+2026-08-30T16:03:03.9185067Z shell: /usr/bin/bash -e {0}
+2026-08-30T16:03:03.9185433Z env:
+2026-08-30T16:03:03.9185713Z   GOTOOLCHAIN: local
+2026-08-30T16:03:03.9185971Z ##[endgroup]
+2026-08-30T16:03:04.4503141Z go: downloading github.com/cli/go-internal v0.0.0-20241025142207-6c48bcd5ce24
+2026-08-30T16:03:04.8912845Z go: downloading github.com/Netflix/go-expect v0.0.0-20220104043353-73e0943537d2
+2026-08-30T16:03:04.8928604Z go: downloading github.com/creack/pty v1.1.24
+2026-08-30T16:03:23.5614363Z --- /home/runner/work/cli/cli/api/client.go (old)
+2026-08-30T16:03:23.5636271Z +++ /home/runner/work/cli/cli/api/client.go (new)
+2026-08-30T16:03:23.5665179Z @@ -62,11 +62,8 @@
+2026-08-30T16:03:23.5666640Z  func (requirements ScopeRequirements) containingAny(scopes ...string) ScopeRequirements {
+2026-08-30T16:03:23.5689730Z  	var matches ScopeRequirements
+2026-08-30T16:03:23.5690567Z  	for _, requirement := range requirements {
+2026-08-30T16:03:23.5691341Z -		for _, scope := range scopes {
+2026-08-30T16:03:23.5691923Z -			if requirement.contains(scope) {
+2026-08-30T16:03:23.5692683Z +		if slices.ContainsFunc(scopes, requirement.contains) {
+2026-08-30T16:03:23.5693460Z -				matches = append(matches, requirement)
+2026-08-30T16:03:23.5694080Z -				break
+2026-08-30T16:03:23.5694478Z -			}
+2026-08-30T16:03:23.5695247Z +			matches = append(matches, requirement)
+2026-08-30T16:03:23.5757920Z  		}
+2026-08-30T16:03:23.5758587Z  	}
+2026-08-30T16:03:23.5759068Z  	return normalizeScopeRequirements(matches)
+2026-08-30T16:03:23.5769059Z @@ -124,7 +121,7 @@
+2026-08-30T16:03:23.5769458Z  			continue
+2026-08-30T16:03:23.5769868Z  		}
+2026-08-30T16:03:23.5770300Z  		var scopes []string
+2026-08-30T16:03:23.5771228Z -		for _, scope := range strings.Split(m[1], ",") {
+2026-08-30T16:03:23.5771825Z +		for scope := range strings.SplitSeq(m[1], ",") {
+2026-08-30T16:03:23.5772407Z  			scope = strings.Trim(scope, "' ")
+2026-08-30T16:03:23.5772887Z  			if scope != "" {
+2026-08-30T16:03:23.5773347Z  				scopes = append(scopes, scope)
+2026-08-30T16:04:05.9128999Z ##[error]Process completed with exit code 1.
+2026-08-30T16:04:05.9267937Z Post job cleanup.
+2026-08-30T16:04:06.0047010Z [command]/usr/bin/git version
+2026-08-30T16:04:06.0077805Z git version 2.55.0
+2026-08-30T16:04:06.0107216Z Temporarily overriding HOME='/home/runner/work/_temp/e74bc4f3-3c4d-4a22-a2bd-e29310c8d7af' before making global git config changes
+2026-08-30T16:04:06.0108538Z Adding repository directory to the temporary git global config as a safe directory
+2026-08-30T16:04:06.0112234Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/cli/cli
