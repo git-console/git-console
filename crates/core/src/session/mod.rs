@@ -220,6 +220,18 @@ pub enum Update {
     },
     /// Fetching a diff failed; a stored one, if any, stays on screen.
     DiffFailed { id: PrId, message: String },
+    /// A finished job's log, laid out as rows off the UI loop (NEX-31).
+    JobLog {
+        job_id: u64,
+        log: std::sync::Arc<crate::ci_log::LogRows>,
+    },
+    /// Reading a job's log failed. `not_ready`: the job still runs, so it
+    /// has no log yet.
+    JobLogFailed {
+        job_id: u64,
+        not_ready: bool,
+        message: String,
+    },
     /// Syntax colour for files of the stored diff for `head_oid` (NEX-72):
     /// per file, the colours of its hunk lines in order. A file left out
     /// stays plain (no known language, binary, too large).
@@ -289,6 +301,8 @@ impl Update {
             Self::EventsChanged => "EventsChanged",
             Self::Diff { .. } => "Diff",
             Self::DiffFailed { .. } => "DiffFailed",
+            Self::JobLog { .. } => "JobLog",
+            Self::JobLogFailed { .. } => "JobLogFailed",
             Self::Colours { .. } => "Colours",
             Self::ColoursFailed { .. } => "ColoursFailed",
             Self::Browsing { .. } => "Browsing",
@@ -355,6 +369,10 @@ pub enum Command {
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
+    /// Read a finished job's log (NEX-31): `repo` is `owner/name`, the job
+    /// a check run's database ID. Not stored. Answered with `JobLog` or
+    /// `JobLogFailed`; a newer request replaces one still running.
+    JobLog { repo: String, job_id: u64 },
     /// Colour these files of the PR's stored diff (NEX-72): read their
     /// text (stored, else from the host), then colour it in a worker.
     /// Answered with `Colours` or `ColoursFailed`.
@@ -629,6 +647,8 @@ enum Done<P> {
     Diffed(PrId, PathBuf, Result<(crate::diff::rows::DiffRows, bool)>),
     /// Syntax colour, and the cache of the account it read.
     Coloured(PrId, PathBuf, Result<Coloured>),
+    /// A job's log, laid out as rows.
+    Logged(u64, Result<crate::ci_log::LogRows>),
     /// A prepare, and the cache of the account it read for.
     Prepared(WriteTarget, WriteKind, PathBuf, Result<WriteContext>),
     /// A write, the result, and whether fetching the PR again worked.
@@ -2110,6 +2130,7 @@ pub async fn run<P, C, F>(
     let mut find_pending: Option<Pending<'_, P>> = None;
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
+    let mut log_pending: Option<Pending<'_, P>> = None;
     // One colour job at a time; later requests wait in order (NEX-72).
     let mut colour_pending: Option<Pending<'_, P>> = None;
     let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>)> =
@@ -2225,6 +2246,32 @@ pub async fn run<P, C, F>(
                     }
                     s.activity(None).await
                 }
+                Some(Command::JobLog { repo, job_id }) => match s.provider.clone() {
+                    Some(provider) => {
+                        // A newer request replaces one still running.
+                        log_pending = Some(Box::pin(async move {
+                            let result = async {
+                                let log = provider.job_log(&repo, job_id).await?;
+                                tokio::task::spawn_blocking(move || {
+                                    crate::ci_log::LogRows::new(&log)
+                                })
+                                .await
+                                .map_err(|e| Error::Internal(format!("the log worker stopped: {e}")))
+                            }
+                            .await;
+                            Done::Logged(job_id, result)
+                        }));
+                        true
+                    }
+                    None => {
+                        s.send(Update::JobLogFailed {
+                            job_id,
+                            not_ready: false,
+                            message: "not connected to the host".into(),
+                        })
+                        .await
+                    }
+                },
                 Some(Command::OpenDiff(id)) => {
                     let (alive, fetch) = s.open_diff(id).await;
                     if fetch.is_some() {
@@ -2281,6 +2328,7 @@ pub async fn run<P, C, F>(
                     | Done::Written(..)
                     | Done::Diffed(..)
                     | Done::Coloured(..)
+                    | Done::Logged(..)
                     | Done::Prefetched(..)
                     | Done::Resynced(..)
                     | Done::Events(..) => {
@@ -2310,6 +2358,24 @@ pub async fn run<P, C, F>(
                         }
                     }
                     _ => unreachable!("only event syncs run here"),
+                }
+            },
+            done = async { log_pending.as_mut().expect("guarded").await }, if log_pending.is_some() => {
+                log_pending = None;
+                match done {
+                    Done::Logged(job_id, Ok(rows)) => {
+                        s.send(Update::JobLog { job_id, log: std::sync::Arc::new(rows) }).await
+                    }
+                    Done::Logged(job_id, Err(e)) => {
+                        tracing::warn!(code = e.code().as_str(), "job log failed: {}", e.log_text());
+                        s.send(Update::JobLogFailed {
+                            job_id,
+                            not_ready: e.code() == crate::error::ErrorCode::NotFound,
+                            message: e.to_string(),
+                        })
+                        .await
+                    }
+                    _ => unreachable!("only logs run here"),
                 }
             },
             done = async { diff_pending.as_mut().expect("guarded").await }, if diff_pending.is_some() => {

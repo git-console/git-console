@@ -12,6 +12,7 @@ pub mod diff;
 pub mod input;
 pub mod landed;
 pub mod list_view;
+pub mod log;
 pub mod pr_detail;
 pub mod pr_list;
 pub(crate) mod text;

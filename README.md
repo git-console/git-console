@@ -14,7 +14,8 @@ What works (see `CHANGELOG.md`):
 - The PR view: checks, reviews, review threads, what changed since your
   review, and the diff. Approve, request changes and comment, each
   confirmed before it is sent.
-- `:ci` (`C`): a PR's checks, grouped by workflow, worst first.
+- `:ci` (`C`): a PR's checks, grouped by workflow, worst first; `l`
+  opens a job's log at its first error.
 - `:activity` (`a`): what happened in your repos since you last looked.
 - `:landed` (`L`): what landed on the default branches, with each commit's
   PR, the CI on it, the first release that holds it, and what changed

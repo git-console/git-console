@@ -7,6 +7,7 @@
 use std::cell::Cell;
 
 use crossterm::event::KeyCode;
+use jiff::tz::TimeZone;
 use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView as Detail, PrSummary};
 use ngt_core::checks::Outcome;
 use ngt_core::session::{Command, Update};
@@ -35,6 +36,12 @@ const KEYS: &[Entry] = &[
         ],
         hint: "j/k",
         label: "move",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::char('l'), Key::plain(KeyCode::Enter)],
+        hint: "l",
+        label: "log",
         priority: 1,
     },
     Entry {
@@ -73,10 +80,11 @@ const KEYS: &[Entry] = &[
 ];
 
 const MOVE: usize = 0;
-const PAGE: usize = 1;
-const ENDS: usize = 2;
-const SYNC: usize = 3;
-const BROWSE: usize = 4;
+const LOG: usize = 1;
+const PAGE: usize = 2;
+const ENDS: usize = 3;
+const SYNC: usize = 4;
+const BROWSE: usize = 5;
 
 /// A row: a group's title, or a check (its index in `checks`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +107,8 @@ pub struct CiView {
     error: Option<String>,
     missing: bool,
     note: Option<String>,
+    /// The user's time zone, for the log's times.
+    tz: TimeZone,
 }
 
 /// How long a check ran: `42s`, `4m 12s`, `1h 03m`.
@@ -128,7 +138,7 @@ fn check_run(c: &CheckRecord) -> Option<u64> {
 }
 
 impl CiView {
-    pub fn new(pr: PrSummary) -> Self {
+    pub fn new(pr: PrSummary, tz: TimeZone) -> Self {
         Self {
             pr,
             detail: None,
@@ -141,6 +151,7 @@ impl CiView {
             error: None,
             missing: false,
             note: None,
+            tz,
         }
     }
 
@@ -360,6 +371,29 @@ impl Component for CiView {
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
             (ENDS, _) => self.select(usize::MAX, false),
             (SYNC, _) => return Action::Send(Command::Refresh),
+            // Only a GitHub Actions job has a log here: a check run with a
+            // workflow.
+            (LOG, _) => {
+                let Some(c) = self.chosen() else {
+                    return Action::Consumed;
+                };
+                match (c.workflow.is_some(), check_run(c)) {
+                    (true, Some(job_id)) => {
+                        return Action::Push(Box::new(super::log::LogView::new(
+                            self.pr.pr_ref.full_name.clone(),
+                            self.pr.pr_ref.number,
+                            job_id,
+                            c.clone(),
+                            self.tz.clone(),
+                        )));
+                    }
+                    _ => {
+                        self.note = Some(
+                            "only GitHub Actions jobs have a log here; o opens this check".into(),
+                        );
+                    }
+                }
+            }
             // The PR's Checks tab, on the chosen check run if it is one.
             (BROWSE, _) => {
                 return Action::Send(Command::Browse(Page::Checks {

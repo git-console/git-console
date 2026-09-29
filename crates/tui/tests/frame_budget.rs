@@ -625,3 +625,112 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
+
+/// NEX-31: a job's log at its limit: the last 4 MiB read, about 30,000
+/// lines. Its arrival (laid out before it reaches the UI loop) and every
+/// key, errors included, fit the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Char('C')));
+    let checks = vec![ngt_core::cache::CheckRecord {
+        key: "run:9".into(),
+        kind: ngt_core::cache::CheckKind::Run,
+        name: "test".into(),
+        workflow: Some("CI".into()),
+        event: Some("pull_request".into()),
+        status: Some("COMPLETED".into()),
+        conclusion: Some("FAILURE".into()),
+        started_at_ms: Some(1),
+        completed_at_ms: Some(2),
+        url: None,
+    }];
+    app.update(&ngt_core::session::Update::Pr(Box::new(
+        ngt_core::cache::PrView {
+            summary: queue::pr(0),
+            body: String::new(),
+            node_id: "PR_0".into(),
+            since_review: None,
+            landing: None,
+            detail: Some(ngt_core::cache::PrDetailView {
+                fetched_at_ms: 1,
+                pr_updated_at_ms: None,
+                checks_at_ms: 1,
+                head_sha: None,
+                checks_total: 1,
+                checks,
+                events_known: true,
+                merge: None,
+                reviews: vec![],
+                requested_reviewers: vec![],
+                requested_total: 0,
+                threads: vec![],
+                threads_total: 0,
+                merge_oid: None,
+            }),
+        },
+    )));
+    app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+    let mut text = String::with_capacity(4 * 1024 * 1024);
+    let mut i = 0;
+    while text.len() < 4 * 1024 * 1024 - 200 {
+        let line = if i % 500 == 499 {
+            "##[error]Process completed with exit code 1.".to_owned()
+        } else {
+            format!(
+                "\tgithub.com/org/app/pkg{i} some test output line {} with more words",
+                "x".repeat(i % 80)
+            )
+        };
+        text.push_str(&format!("2026-09-24T10:02:31.0200000Z {line}\n"));
+        i += 1;
+    }
+    let rows = std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&ngt_core::ci::JobLog {
+        total: text.len() as u64,
+        bytes: text.into_bytes(),
+        start: 0,
+    }));
+    eprintln!(
+        "log: {} rows, {} errors",
+        rows.rows.len(),
+        rows.errors.len()
+    );
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(&ngt_core::session::Update::JobLog {
+                job_id: 9,
+                log: rows.clone(),
+            });
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('n'),
+        KeyCode::Char('t'),
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..300)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!("log view: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}

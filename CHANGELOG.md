@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `l` in the CI view opens a GitHub Actions job's log: a failed job's at
+  its first error, with `n`/`N` between errors and `t` for times. A big
+  log is read from its end; the token never goes to the log's storage
+  (NEX-31).
 - `:ci owner/repo#123`, or `C` in the list and the PR view, shows a PR's
   checks grouped by workflow, worst first, with state, run time and age.
   `o` opens the chosen check run on GitHub (NEX-31).

@@ -813,7 +813,7 @@ impl App {
             }
             Action::Ci(pr) => {
                 self.forward.clear();
-                let view = crate::components::ci::CiView::new(*pr);
+                let view = crate::components::ci::CiView::new(*pr, self.tz.clone());
                 if let Some(cmd) = view.reopen() {
                     self.send(cmd);
                 }
@@ -1477,6 +1477,14 @@ mod tests {
                 Box::new(|| Box::new(ci_view(true)) as Box<dyn Component>),
             ),
             (
+                "log, reading",
+                Box::new(|| Box::new(log_view(false)) as Box<dyn Component>),
+            ),
+            (
+                "log, loaded",
+                Box::new(|| Box::new(log_view(true)) as Box<dyn Component>),
+            ),
+            (
                 "activity, empty",
                 Box::new(|| {
                     Box::new(crate::components::activity::ActivityView::new(
@@ -1529,7 +1537,7 @@ mod tests {
     fn ci_view(loaded: bool) -> crate::components::ci::CiView {
         use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView as Detail, PrView};
         let pr = fixture_pr();
-        let mut view = crate::components::ci::CiView::new(pr.clone());
+        let mut view = crate::components::ci::CiView::new(pr.clone(), jiff::tz::TimeZone::UTC);
         if loaded {
             let check = |n: u64, name: &str, conclusion: Option<&str>| CheckRecord {
                 key: format!("run:{n}"),
@@ -1573,6 +1581,41 @@ mod tests {
                     merge_oid: None,
                 }),
             })));
+        }
+        view
+    }
+
+    fn log_view(loaded: bool) -> crate::components::log::LogView {
+        use ngt_core::cache::{CheckKind, CheckRecord};
+        let check = CheckRecord {
+            key: "run:7".into(),
+            kind: CheckKind::Run,
+            name: "test".into(),
+            workflow: Some("CI".into()),
+            event: None,
+            status: Some("COMPLETED".into()),
+            conclusion: Some("FAILURE".into()),
+            started_at_ms: None,
+            completed_at_ms: None,
+            url: None,
+        };
+        let mut view = crate::components::log::LogView::new(
+            "o/r".into(),
+            1,
+            7,
+            check,
+            jiff::tz::TimeZone::UTC,
+        );
+        if loaded {
+            let text = "a\n##[error]b\nc\n";
+            view.update(&Update::JobLog {
+                job_id: 7,
+                log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&ngt_core::ci::JobLog {
+                    bytes: text.as_bytes().to_vec(),
+                    total: text.len() as u64,
+                    start: 0,
+                })),
+            });
         }
         view
     }

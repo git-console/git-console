@@ -1,0 +1,416 @@
+//! A finished job's log (NEX-31): `l` or Enter on a job in the CI view. A
+//! failed job's log opens at the first error (founder's choice): the first
+//! line a runner or a tool marked, which is the cause, not the closing
+//! "exit code 1". Any other job's log opens at its end: its marked lines
+//! can be quoted text (a PR body a workflow prints), not a failure.
+//! `n`/`N` go between errors, `t` shows the lines' times, `G` goes to the
+//! end. At most the log's last 4 MiB are read; the header says what was
+//! left out. A job that still runs has no log yet, and it says so.
+
+use std::cell::Cell;
+use std::sync::Arc;
+
+use crossterm::event::KeyCode;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use ngt_core::cache::CheckRecord;
+use ngt_core::ci_log::{Kind, LogRows};
+use ngt_core::session::{Command, Update};
+use ngt_core::web::Page;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::text::{clean, fit, wrap_line};
+use super::{Component, Ctx};
+use crate::action::Action;
+use crate::event::AppEvent;
+use crate::keys::{Entry, HELP_ONLY, Key};
+
+pub const NAME: &str = "Log";
+
+const KEYS: &[Entry] = &[
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
+        label: "scroll",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::char('n'), Key::char('N')],
+        hint: "n/N",
+        label: "next/previous error",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::char('t')],
+        hint: "t",
+        label: "times",
+        priority: 2,
+    },
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "start/end",
+        priority: 2,
+    },
+    Entry {
+        keys: &[Key::char('h'), Key::char('l'), Key::char('0')],
+        hint: "h/l/0",
+        label: "left/right/back",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('r')],
+        hint: "r",
+        label: "read again",
+        priority: 3,
+    },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 4,
+    },
+];
+
+const SCROLL: usize = 0;
+const ERRORS: usize = 1;
+const TIMES: usize = 2;
+const PAGE: usize = 3;
+const ENDS: usize = 4;
+const SIDEWAYS: usize = 5;
+const READ: usize = 6;
+const BROWSE: usize = 7;
+
+/// Cells a sideways step moves.
+const SIDE_STEP: usize = 8;
+/// Lines shown above an error when the view jumps to it.
+const ABOVE: usize = 3;
+
+pub struct LogView {
+    repo: String,
+    number: u64,
+    job_id: u64,
+    check: CheckRecord,
+    log: Option<Arc<LogRows>>,
+    error: Option<String>,
+    not_ready: bool,
+    top: usize,
+    /// The view shows the log's end, whatever the height: render places it.
+    at_end: bool,
+    left: usize,
+    /// The error the view last went to, as an index into `log.errors`.
+    at_error: Option<usize>,
+    times: bool,
+    page: Cell<usize>,
+    tz: TimeZone,
+}
+
+impl LogView {
+    /// `check` is a GitHub Actions job: its key is `run:<job ID>`.
+    pub fn new(repo: String, number: u64, job_id: u64, check: CheckRecord, tz: TimeZone) -> Self {
+        Self {
+            repo,
+            number,
+            job_id,
+            check,
+            log: None,
+            error: None,
+            not_ready: false,
+            top: 0,
+            at_end: false,
+            left: 0,
+            at_error: None,
+            times: false,
+            page: Cell::new(20),
+            tz,
+        }
+    }
+
+    fn rows(&self) -> usize {
+        self.log.as_ref().map_or(0, |l| l.rows.len())
+    }
+
+    fn last_top(&self) -> usize {
+        self.rows().saturating_sub(self.page.get().max(1))
+    }
+
+    fn scroll_to(&mut self, top: usize) {
+        self.top = top.min(self.last_top());
+    }
+
+    /// Show error `i` (an index into the log's errors) near the top.
+    fn go_to_error(&mut self, i: usize) {
+        let Some(row) = self.log.as_ref().and_then(|l| l.errors.get(i)).copied() else {
+            return;
+        };
+        self.at_error = Some(i);
+        self.scroll_to(row.saturating_sub(ABOVE));
+    }
+
+    /// Where a new log opens: a failed job's first error, else the end.
+    fn place(&mut self) {
+        let failed = ngt_core::checks::outcome(&self.check) == ngt_core::checks::Outcome::Failed;
+        match self
+            .log
+            .as_ref()
+            .and_then(|l| l.first_error)
+            .filter(|_| failed)
+        {
+            Some(row) => {
+                let i = self
+                    .log
+                    .as_ref()
+                    .and_then(|l| l.errors.iter().position(|&e| e == row));
+                self.at_error = i;
+                self.scroll_to(row.saturating_sub(ABOVE));
+            }
+            None => {
+                self.at_error = None;
+                self.at_end = true;
+            }
+        }
+    }
+
+    fn local_time(&self, time: &str) -> String {
+        time.parse::<Timestamp>().map_or_else(
+            |_| "--:--:--".into(),
+            |t| t.to_zoned(self.tz.clone()).strftime("%H:%M:%S").to_string(),
+        )
+    }
+
+    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let workflow = self
+            .check
+            .workflow
+            .as_deref()
+            .map_or(String::new(), |w| format!(" · {}", clean(w)));
+        let mut out = vec![Line::from(vec![
+            Span::styled(format!(" {} ", clean(&self.check.name)), t.title),
+            Span::styled(format!("{}#{}{workflow}", self.repo, self.number), t.dim),
+        ])];
+        if self.not_ready {
+            out.push(Line::styled(
+                " The job still runs: GitHub writes its log when it ends. r reads again.",
+                t.warn,
+            ));
+        } else if let Some(e) = &self.error {
+            out.push(Line::styled(
+                format!(" {} cannot read the log: {}", t.icons.bad, clean(e)),
+                t.alert,
+            ));
+        }
+        let Some(log) = &self.log else {
+            if self.error.is_none() && !self.not_ready {
+                out.push(Line::styled(
+                    format!(" Reading the log{}", t.icons.ellipsis),
+                    t.dim,
+                ));
+            }
+            return out;
+        };
+        let errors = match (log.errors.len(), self.at_error) {
+            (0, _) => "no error marked".to_owned(),
+            (n, Some(i)) => format!("error {} of {n}", i + 1),
+            (n, None) => format!("{n} errors marked"),
+        };
+        let mut spans = vec![Span::raw(format!(" {} lines · {errors}", log.rows.len()))];
+        if log.skipped > 0 {
+            let mb = |b: u64| format!("{:.1} MB", b as f64 / 1_000_000.0);
+            spans.push(Span::styled(
+                format!(
+                    " · the first {} of {} were not read",
+                    mb(log.skipped),
+                    mb(log.total)
+                ),
+                t.warn,
+            ));
+        }
+        out.push(Line::from(spans));
+        out
+    }
+
+    fn row_line(&self, i: usize, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let Some(row) = self.log.as_ref().and_then(|l| l.rows.get(i)) else {
+            return Line::raw("");
+        };
+        let is_error = self
+            .log
+            .as_ref()
+            .is_some_and(|l| l.errors.binary_search(&i).is_ok());
+        let (mark, style) = match row.kind {
+            _ if is_error => (t.icons.bad, t.alert),
+            Kind::Warning => (t.icons.expected, t.warn),
+            Kind::Group => (t.icons.crumb, t.title),
+            Kind::Command => (" ", t.dim),
+            Kind::Plain | Kind::Error => (" ", ratatui::style::Style::new()),
+        };
+        let mut spans = Vec::new();
+        let mut room = cols.saturating_sub(2);
+        if self.times {
+            let time = row
+                .time
+                .as_deref()
+                .map_or_else(|| " ".repeat(8), |s| self.local_time(s));
+            spans.push(Span::styled(format!("{time} "), t.dim));
+            room = room.saturating_sub(9);
+        }
+        spans.push(Span::styled(format!("{mark} "), style));
+        let shown: String = row.text.chars().skip(self.left).collect();
+        spans.push(Span::styled(fit(&shown, room, t.icons.ellipsis), style));
+        Line::from(spans)
+    }
+}
+
+impl Component for LogView {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn crumb(&self) -> Option<String> {
+        Some(format!("log {}", clean(&self.check.name)))
+    }
+
+    fn reopen(&self) -> Option<Command> {
+        Some(Command::JobLog {
+            repo: self.repo.clone(),
+            job_id: self.job_id,
+        })
+    }
+
+    fn keymap(&self) -> &'static [Entry] {
+        KEYS
+    }
+
+    fn available(&self, index: usize) -> bool {
+        match index {
+            ERRORS => self.log.as_ref().is_some_and(|l| !l.errors.is_empty()),
+            SCROLL | PAGE | ENDS | SIDEWAYS | TIMES => self.log.is_some(),
+            _ => true,
+        }
+    }
+
+    fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
+        let page = self.page.get().max(1);
+        // Keys move from where the view is; the last frame knew the height.
+        if self.at_end {
+            self.top = self.last_top();
+            self.at_end = false;
+        }
+        match (index, key.code) {
+            (SCROLL, KeyCode::Char('k') | KeyCode::Up) => {
+                self.scroll_to(self.top.saturating_sub(1))
+            }
+            (SCROLL, _) => self.scroll_to(self.top + 1),
+            (PAGE, KeyCode::PageUp) => self.scroll_to(self.top.saturating_sub(page)),
+            (PAGE, _) => self.scroll_to(self.top + page),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
+            (ENDS, _) => self.at_end = true,
+            (ERRORS, code) => {
+                let n = self.log.as_ref().map_or(0, |l| l.errors.len());
+                if n > 0 {
+                    let next = match (self.at_error, code) {
+                        (Some(i), KeyCode::Char('N')) => (i + n - 1) % n,
+                        (Some(i), _) => (i + 1) % n,
+                        (None, KeyCode::Char('N')) => n - 1,
+                        (None, _) => 0,
+                    };
+                    self.go_to_error(next);
+                }
+            }
+            (TIMES, _) => self.times = !self.times,
+            (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
+            (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
+            (SIDEWAYS, _) => self.left = 0,
+            (READ, _) => {
+                self.error = None;
+                self.not_ready = false;
+                return Action::Send(Command::JobLog {
+                    repo: self.repo.clone(),
+                    job_id: self.job_id,
+                });
+            }
+            (BROWSE, _) => {
+                return Action::Send(Command::Browse(Page::Checks {
+                    repo: self.repo.clone(),
+                    number: self.number,
+                    check_run: Some(self.job_id),
+                }));
+            }
+            _ => return Action::None,
+        }
+        Action::Consumed
+    }
+
+    fn update(&mut self, event: &AppEvent) {
+        match event {
+            Update::JobLog { job_id, log } if *job_id == self.job_id => {
+                self.log = Some(Arc::clone(log));
+                self.at_end = false;
+                self.error = None;
+                self.not_ready = false;
+                self.place();
+            }
+            Update::JobLogFailed {
+                job_id,
+                not_ready,
+                message,
+            } if *job_id == self.job_id => {
+                self.not_ready = *not_ready;
+                self.error = (!*not_ready).then(|| message.clone());
+            }
+            _ => {}
+        }
+    }
+
+    fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        let cols = usize::from(area.width.max(1));
+        let head: Vec<Line<'static>> = self
+            .header(ctx)
+            .iter()
+            .flat_map(|l| wrap_line(l, cols))
+            .collect();
+        let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
+        let [top, body] =
+            Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
+        frame.render_widget(Paragraph::new(head), top);
+        let height = usize::from(body.height);
+        // A page that grew leaves no empty space below the last row.
+        let last = self.rows().saturating_sub(height.max(1));
+        let first = if self.at_end {
+            last
+        } else {
+            self.top.min(last)
+        };
+        self.page.set(height.max(1));
+        let lines: Vec<Line> = (first..self.rows())
+            .take(height)
+            .map(|i| self.row_line(i, usize::from(body.width), ctx))
+            .collect();
+        frame.render_widget(Paragraph::new(lines), body);
+    }
+}

@@ -52,6 +52,8 @@ type ActivityCall = (u64, Option<String>, Option<String>);
 #[derive(Default)]
 struct State {
     answers: Mutex<VecDeque<Result<SearchResult>>>,
+    /// `job_log` answers (NEX-31).
+    job_logs: Mutex<VecDeque<Result<crate::ci::JobLog>>>,
     /// Answered when the queue is empty.
     fallback: Mutex<Option<Vec<PrRecord>>>,
     /// `clock()` at every search call.
@@ -234,7 +236,8 @@ impl Provider for Fake {
     }
 
     async fn job_log(&self, _full_name: &str, _job_id: u64) -> Result<crate::ci::JobLog> {
-        Err(Error::Internal("no job logs in this fake".into()))
+        let next = self.0.job_logs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no job log answer".into())))
     }
 
     async fn ci_retention(&self, full_name: &str) -> Result<Option<u32>> {
@@ -4935,3 +4938,74 @@ async fn a_sync_records_when_it_ended() {
 
 /// Section sync against a model (NEX-92, ADR 0023).
 mod model;
+
+/// NEX-31: a job's log is read on request, laid out off the UI loop, and
+/// a job that still runs says so instead of failing.
+mod job_logs {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_log_arrives_as_rows_that_open_at_its_first_error() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("job-log").await;
+        let text = "\u{feff}2026-09-11T05:20:11.2Z ##[group]Run tests\n--- FAIL: TestA\n##[error]Process completed with exit code 1.\n";
+        state
+            .job_logs
+            .lock()
+            .unwrap()
+            .push_back(Ok(crate::ci::JobLog {
+                bytes: text.as_bytes().to_vec(),
+                total: text.len() as u64,
+                start: 0,
+            }));
+        run.send(Command::JobLog {
+            repo: "o/r".into(),
+            job_id: 7,
+        })
+        .await;
+        let u = run
+            .until(|u| matches!(u, Update::JobLog { .. } | Update::JobLogFailed { .. }))
+            .await;
+        let Update::JobLog { job_id, log } = u else {
+            panic!("{u:?}");
+        };
+        assert_eq!(job_id, 7);
+        assert_eq!(log.rows.len(), 3);
+        assert_eq!(log.first_error, Some(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_running_job_is_not_ready_rather_than_failed() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("job-log-running").await;
+        state
+            .job_logs
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::NotFound {
+                what: "the log of job 7".into(),
+            }));
+        state
+            .job_logs
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }));
+        for not_ready in [true, false] {
+            run.send(Command::JobLog {
+                repo: "o/r".into(),
+                job_id: 7,
+            })
+            .await;
+            let u = run
+                .until(|u| matches!(u, Update::JobLog { .. } | Update::JobLogFailed { .. }))
+                .await;
+            assert!(
+                matches!(&u, Update::JobLogFailed { job_id: 7, not_ready: n, .. } if *n == not_ready),
+                "{u:?}"
+            );
+        }
+    }
+}

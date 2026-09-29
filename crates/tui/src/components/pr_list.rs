@@ -859,6 +859,8 @@ impl Component for PrListView {
             | Update::WriteFailed { .. }
             | Update::Diff { .. }
             | Update::DiffFailed { .. }
+            | Update::JobLog { .. }
+            | Update::JobLogFailed { .. }
             | Update::Colours { .. }
             | Update::ColoursFailed { .. }
             | Update::Browsing { .. }

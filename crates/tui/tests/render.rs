@@ -4339,6 +4339,169 @@ mod ci_view {
         assert!(!sent.contains(&Command::Close), "{sent:?}");
     }
 
+    /// A realistic failed job: steps as groups, commands, a failing test
+    /// with a panic, and the runner's closing error.
+    fn job_log(start: u64) -> ngt_core::ci::JobLog {
+        let mut lines = vec![
+            "\u{feff}2026-09-24T10:02:00.0000000Z ##[group]Run actions/checkout@v4".to_owned(),
+        ];
+        for i in 0..12 {
+            lines.push(format!(
+                "2026-09-24T10:02:{:02}.0000000Z Fetching object {i} of 12",
+                i + 1
+            ));
+        }
+        lines.push("2026-09-24T10:02:20.0000000Z ##[endgroup]".into());
+        lines.push("2026-09-24T10:02:21.0000000Z ##[group]Run go test ./...".into());
+        lines.push("2026-09-24T10:02:21.1000000Z [command]/usr/bin/go test ./...".into());
+        for p in ["api", "cache", "client"] {
+            lines.push(format!(
+                "2026-09-24T10:02:30.0000000Z ok  \tgithub.com/org/app/{p}\t0.21s"
+            ));
+        }
+        lines.push("2026-09-24T10:02:31.0000000Z --- FAIL: TestRefreshRace (0.03s)".into());
+        lines.push(
+            "2026-09-24T10:02:31.0100000Z     session_test.rs:84: token refreshed twice".into(),
+        );
+        lines.push("2026-09-24T10:02:31.0200000Z panic: send on closed channel".into());
+        for i in 0..6 {
+            lines.push(format!(
+                "2026-09-24T10:02:31.1000000Z \tgoroutine {i} [running]:"
+            ));
+        }
+        lines.push(
+            "2026-09-24T10:02:32.0000000Z ##[error]Process completed with exit code 1.".into(),
+        );
+        lines.push("2026-09-24T10:02:33.0000000Z ##[group]Post job cleanup.".into());
+        let text = lines.join("\r\n") + "\r\n";
+        let total = start + text.len() as u64;
+        ngt_core::ci::JobLog {
+            bytes: if start > 0 {
+                format!("tail{text}").into_bytes()
+            } else {
+                text.into_bytes()
+            },
+            total,
+            start,
+        }
+    }
+
+    fn with_log(icons: IconSet, log: ngt_core::ci::JobLog) -> Harness {
+        let mut h = shown(icons);
+        h.press(KeyCode::Char('l'));
+        h.app.update(&Update::JobLog {
+            job_id: 6,
+            log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&log)),
+        });
+        h
+    }
+
+    #[test]
+    fn log_80x24() {
+        insta::assert_snapshot!(with_log(IconSet::Unicode, job_log(0)).screen(80, 24));
+    }
+
+    #[test]
+    fn log_200x50() {
+        insta::assert_snapshot!(with_log(IconSet::Unicode, job_log(0)).screen(200, 50));
+    }
+
+    #[test]
+    fn log_ascii_80x24() {
+        insta::assert_snapshot!(with_log(IconSet::Ascii, job_log(0)).screen(80, 24));
+    }
+
+    /// `t` shows each line's time in the user's zone (the tests' zone).
+    #[test]
+    fn log_with_times_80x24() {
+        let mut h = with_log(IconSet::Unicode, job_log(0));
+        h.press(KeyCode::Char('t'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// A big log is read from its end; the header says what was left out.
+    #[test]
+    fn a_tail_says_what_was_not_read() {
+        let screen = with_log(IconSet::Unicode, job_log(6_000_000)).screen(120, 24);
+        assert!(
+            screen.contains("the first 6.0 MB of 6.0 MB were not read"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn a_running_job_says_its_log_comes_later() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('l'));
+        h.app.update(&Update::JobLogFailed {
+            job_id: 6,
+            not_ready: true,
+            message: "not found".into(),
+        });
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// `l` asks for the chosen job's log; `n` goes to the next error.
+    #[test]
+    fn l_reads_the_log_and_n_goes_to_the_next_error() {
+        let mut h = shown(IconSet::Unicode);
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Char('l'));
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert_eq!(
+            sent,
+            [Command::JobLog {
+                repo: queue()[0].pr_ref.full_name.clone(),
+                job_id: 6
+            }]
+        );
+        h.app.update(&Update::JobLog {
+            job_id: 6,
+            log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&job_log(0))),
+        });
+        assert!(h.screen(80, 24).contains("error 1 of 3"));
+        h.press(KeyCode::Char('n'));
+        assert!(h.screen(80, 24).contains("error 2 of 3"));
+        h.press(KeyCode::Char('N'));
+        h.press(KeyCode::Char('N'));
+        assert!(h.screen(80, 24).contains("error 3 of 3"), "N wraps around");
+    }
+
+    /// A job that passed opens at its end: its marked lines can be quoted
+    /// text, such as a PR body a workflow prints (seen on cli/cli#14544).
+    #[test]
+    fn a_passed_jobs_log_opens_at_its_end() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('l'));
+        h.app.update(&Update::JobLog {
+            job_id: 1,
+            log: std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&job_log(0))),
+        });
+        let screen = h.screen(80, 16);
+        assert!(
+            screen.contains("Post job cleanup") && screen.contains("3 errors marked"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Fetching object 11"), "{screen}");
+    }
+
+    /// A commit status has no log here: the view says so and stays.
+    #[test]
+    fn l_on_a_commit_status_explains_instead() {
+        let mut h = shown(IconSet::Unicode);
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        h.press(KeyCode::Char('l'));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("only GitHub Actions jobs have a log here"),
+            "{screen}"
+        );
+    }
+
     /// The cursor skips group titles; `o` opens the chosen check run on
     /// the PR's Checks tab, never the host's link.
     #[test]

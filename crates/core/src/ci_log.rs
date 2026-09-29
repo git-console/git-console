@@ -1,0 +1,260 @@
+//! A job's log laid out as rows (NEX-31). Built once per read, on a
+//! blocking thread, so the UI loop only swaps the rows in and a frame
+//! reads only the rows it shows.
+//!
+//! GitHub's log lines start with a UTC time; the runner marks lines with
+//! `##[group]`, `##[endgroup]`, `##[error]`, `##[warning]` and `[command]`.
+//! The text is host text: colour codes are dropped and every line goes
+//! through `text::shown_code`, so no escape sequence reaches a terminal.
+
+use crate::ci::JobLog;
+use crate::text::shown_code;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Plain,
+    /// A group's title (`##[group]`); each step starts one.
+    Group,
+    /// A line the runner or a tool marked as an error.
+    Error,
+    Warning,
+    /// A command the step runs (`[command]`).
+    Command,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogRow {
+    pub kind: Kind,
+    /// The line's UTC time as the host wrote it (`2026-09-11T05:20:11.23Z`);
+    /// only text of that shape is kept.
+    pub time: Option<String>,
+    /// The line as a terminal shows it.
+    pub text: String,
+}
+
+/// A job's log and where its errors are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogRows {
+    pub rows: Vec<LogRow>,
+    /// Rows that show an error: marked ones and a few well-known markers
+    /// of test and build tools.
+    pub errors: Vec<usize>,
+    /// Where to open: the first error. The runner's closing "Process
+    /// completed with exit code …" says only that a step failed; a tool's
+    /// own failure comes before it, so the first error is the cause.
+    pub first_error: Option<usize>,
+    /// The whole log's size, and how many of its first bytes were not
+    /// read (a big log is read from its end).
+    pub total: u64,
+    pub skipped: u64,
+}
+
+/// Markers of a failure in tool output, at the start of a line.
+const MARKERS: &[&str] = &[
+    "--- FAIL", "FAIL:", "panic:", "error:", "error[", "Error:", "fatal:", "FAILED",
+];
+
+impl LogRows {
+    pub fn new(log: &JobLog) -> Self {
+        let text = String::from_utf8_lossy(&log.bytes);
+        let mut body: &str = &text;
+        if log.start == 0 {
+            body = body.strip_prefix('\u{feff}').unwrap_or(body);
+        } else {
+            // A read from the middle starts inside a line: drop that part.
+            body = body.split_once('\n').map_or("", |(_, rest)| rest);
+        }
+        let mut rows = Vec::new();
+        let mut errors = Vec::new();
+        for line in body.split('\n') {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            let (time, rest) = split_time(line);
+            let (kind, rest) = if let Some(r) = rest.strip_prefix("##[group]") {
+                (Kind::Group, r)
+            } else if rest.starts_with("##[endgroup]") {
+                continue;
+            } else if let Some(r) = rest.strip_prefix("##[error]") {
+                (Kind::Error, r)
+            } else if let Some(r) = rest.strip_prefix("##[warning]") {
+                (Kind::Warning, r)
+            } else if let Some(r) = rest.strip_prefix("[command]") {
+                (Kind::Command, r)
+            } else {
+                (Kind::Plain, rest)
+            };
+            let text = shown_code(&strip_escapes(rest));
+            let marked = kind == Kind::Error
+                || (kind == Kind::Plain
+                    && MARKERS.iter().any(|m| text.trim_start().starts_with(m)));
+            if marked {
+                errors.push(rows.len());
+            }
+            rows.push(LogRow {
+                kind,
+                time: time.map(str::to_owned),
+                text,
+            });
+        }
+        // A log ends with a newline: no empty last row.
+        if rows
+            .last()
+            .is_some_and(|r| r.text.is_empty() && r.time.is_none())
+        {
+            rows.pop();
+        }
+        let first_error = errors.first().copied();
+        Self {
+            rows,
+            errors,
+            first_error,
+            total: log.total,
+            skipped: log.start,
+        }
+    }
+}
+
+/// `2026-09-11T05:20:11.2338191Z text` → the time and the text. Only a
+/// prefix of that shape counts as a time.
+fn split_time(line: &str) -> (Option<&str>, &str) {
+    let Some((head, rest)) = line.split_once(' ') else {
+        return (None, line);
+    };
+    let b = head.as_bytes();
+    let shaped = b.len() >= 20
+        && b.len() <= 30
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
+        && head.ends_with('Z')
+        && b.iter().all(|c| c.is_ascii_digit() || b"-T:.Z".contains(c));
+    if shaped {
+        (Some(head), rest)
+    } else {
+        (None, line)
+    }
+}
+
+/// Drop terminal control sequences: CSI (`ESC [ … final`, colours) and
+/// OSC (`ESC ] … BEL` or `ESC \`, titles and links). A lone ESC goes too.
+fn strip_escapes(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                // Parameters, then one final byte from `@` to `~`.
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    if c == '\u{7}' {
+                        break;
+                    }
+                    if c == '\u{1b}' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(text: &str, start: u64) -> LogRows {
+        LogRows::new(&JobLog {
+            bytes: text.as_bytes().to_vec(),
+            total: start + text.len() as u64,
+            start,
+        })
+    }
+
+    /// The shape GitHub sends (checked on cli/cli, 2026-09-29): a BOM, a
+    /// time on each line, groups per step, CRLF from Windows runners.
+    #[test]
+    fn a_log_is_read_as_github_writes_it() {
+        let log = rows(
+            "\u{feff}2026-09-11T05:20:11.2338191Z ##[group]Run go test ./...\r\n\
+             2026-09-11T05:20:11.2338800Z [command]/usr/bin/go test ./...\r\n\
+             2026-09-11T05:20:12.0000000Z ok  \tpkg/a\t0.2s\r\n\
+             2026-09-11T05:20:12.1000000Z ##[endgroup]\r\n",
+            0,
+        );
+        let kinds: Vec<Kind> = log.rows.iter().map(|r| r.kind).collect();
+        assert_eq!(kinds, [Kind::Group, Kind::Command, Kind::Plain]);
+        assert_eq!(log.rows[0].text, "Run go test ./...");
+        assert_eq!(
+            log.rows[0].time.as_deref(),
+            Some("2026-09-11T05:20:11.2338191Z")
+        );
+        assert_eq!(
+            log.rows[2].text, "ok      pkg/a    0.2s",
+            "tabs as 4 spaces, no CR"
+        );
+        assert!(log.errors.is_empty() && log.first_error.is_none());
+    }
+
+    /// The runner's own error line is often only "exit code 1"; the log
+    /// opens at the tool's first failure, which comes before it.
+    #[test]
+    fn the_first_error_is_the_one_that_says_why() {
+        let log = rows(
+            "t\n--- FAIL: TestRefresh (0.00s)\npanic: boom\n##[error]Process completed with exit code 1.\n",
+            0,
+        );
+        assert_eq!(log.errors, [1, 2, 3]);
+        assert_eq!(log.first_error, Some(1));
+        let only = rows("x\n##[error]Process completed with exit code 2.\n", 0);
+        assert_eq!(
+            only.first_error,
+            Some(1),
+            "the generic line when it is all there is"
+        );
+    }
+
+    /// Colours and titles are dropped; no escape byte survives.
+    #[test]
+    fn escape_sequences_never_reach_the_terminal() {
+        let log = rows(
+            "\u{1b}[36;1mgo test\u{1b}[0m \u{1b}]0;title\u{7}done \u{1b}]8;;http://x\u{1b}\\link\u{1b}]8;;\u{1b}\\\n",
+            0,
+        );
+        assert_eq!(log.rows[0].text, "go test done link");
+        assert!(log.rows.iter().all(|r| !r.text.contains('\u{1b}')));
+    }
+
+    /// A log read from its end starts inside a line: that part goes, and
+    /// the view can say how much was not read.
+    #[test]
+    fn a_tail_drops_its_cut_first_line() {
+        let log = rows("ine\nwhole line\n", 1000);
+        assert_eq!(log.rows.len(), 1);
+        assert_eq!(log.rows[0].text, "whole line");
+        assert_eq!((log.skipped, log.total), (1000, 1015));
+    }
+
+    /// A line that only looks like it has a time keeps its text.
+    #[test]
+    fn only_a_real_time_counts() {
+        let log = rows("2026-09-11 not a time\nabcd-ef-ghTij:kl:mnZ x\n", 0);
+        assert!(log.rows.iter().all(|r| r.time.is_none()));
+        assert_eq!(log.rows[0].text, "2026-09-11 not a time");
+    }
+}
