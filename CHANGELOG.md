@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt sync` syncs every section and my world once, for scripts and
+  agents: a record per section and one for my world, with any error. A
+  failed part keeps the others; the exit status names the first failure.
 - `ngt doctor --verify` compares a sample of the cache with GitHub now:
   20 recent PRs, the first section and 20 landed commits. It reports which
   fields differ on PRs GitHub says did not change, and how many rows, in

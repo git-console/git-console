@@ -121,11 +121,27 @@ pub enum Fetch {
     World,
     /// One PR's detail (`pr status`).
     Pr(ngt_core::grammar::PrTarget),
+    /// Every section and my world (`sync`, NEX-92).
+    All,
+}
+
+/// What a command prints, and the exit status: 0, or the status of the
+/// first failure when a command prints its records despite one (`sync`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Printed {
+    pub text: String,
+    pub status: u8,
+}
+
+impl From<String> for Printed {
+    fn from(text: String) -> Self {
+        Self { text, status: 0 }
+    }
 }
 
 /// Run one headless command and return what it prints. `source` opens the
 /// account's cache, after reading from the host what `Fetch` names.
-pub async fn run<F, Fut>(cli: &Cli, out: OutputMode, source: F) -> Result<String>
+pub async fn run<F, Fut>(cli: &Cli, out: OutputMode, source: F) -> Result<Printed>
 where
     F: FnOnce(Fetch) -> Fut,
     Fut: std::future::Future<Output = Result<feeds::Source>>,
@@ -133,7 +149,10 @@ where
     let Some(command) = &cli.command else {
         return Err(Error::Internal("no command to run".into()));
     };
-    let feed = matches!(command, Command::Activity(_) | Command::Landed(_));
+    let feed = matches!(
+        command,
+        Command::Activity(_) | Command::Landed(_) | Command::Sync
+    );
     let status = matches!(command, Command::Pr(PrCommand::Status(_)));
     let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
     if status && paging {
@@ -166,16 +185,38 @@ where
                 Fetch::Nothing
             };
             let src = source(fetch).await?;
-            feeds::pr_status(&target, out, &src).await
+            feeds::pr_status(&target, out, &src)
+                .await
+                .map(Printed::from)
         }
-        Command::Sync => Err(Error::NotImplemented("sync")),
+        Command::Sync => {
+            if cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some() || cli.sync {
+                return Err(Error::Usage(
+                    "`sync` takes none of --after, --fields, --limit or --sync: it always \
+                     reads the host"
+                        .into(),
+                ));
+            }
+            let src = source(Fetch::All).await?;
+            let Some(report) = &src.sync else {
+                return Err(Error::Internal("the sync did not run".into()));
+            };
+            Ok(Printed {
+                text: feeds::sync(report, out, &src.account, src.now_ms),
+                status: report.exit_status(),
+            })
+        }
         Command::Activity(args) => {
             let src = source(world(cli.sync)).await?;
-            feeds::activity(args, &cli.options(), out, &src).await
+            feeds::activity(args, &cli.options(), out, &src)
+                .await
+                .map(Printed::from)
         }
         Command::Landed(args) => {
             let src = source(world(cli.sync)).await?;
-            feeds::landed(args, &cli.options(), out, &src).await
+            feeds::landed(args, &cli.options(), out, &src)
+                .await
+                .map(Printed::from)
         }
         // Doctor must run even when the config is broken, so the binary
         // runs it before loading the config (`crates/ngt/src/doctor.rs`).

@@ -21,6 +21,8 @@ pub struct Source {
     /// The repos of my world now: their sync state goes into `meta`.
     pub world: Vec<u64>,
     pub now_ms: i64,
+    /// What `sync` did (NEX-92); `None` for other commands.
+    pub sync: Option<agent::SyncReport>,
 }
 
 /// The CLI-only options of the two commands.
@@ -150,6 +152,73 @@ pub async fn pr_status(
         }
         _ => render(out, meta, vec![row], end, None),
     })
+}
+
+/// `ngt sync` (NEX-92): the records, or a line per section and one for my
+/// world in human output.
+pub fn sync(report: &agent::SyncReport, out: OutputMode, account: &str, now_ms: i64) -> String {
+    let records = agent::sync_records(account, report, now_ms);
+    match out {
+        OutputMode::Ndjson => records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        OutputMode::Json => serde_json::json!({
+            "meta": records[0],
+            "items": records[1..records.len() - 1],
+            "end": records[records.len() - 1],
+        })
+        .to_string(),
+        OutputMode::Human => {
+            let failed = |f: &agent::Failed| {
+                format!(
+                    "failed ({}): {}",
+                    f.code.as_str(),
+                    ngt_core::text::clean(&f.message)
+                )
+            };
+            let mut lines: Vec<String> = report
+                .sections
+                .iter()
+                .map(|s| match &s.result {
+                    Ok((complete, total)) => format!(
+                        "{}: {total} PRs{}",
+                        s.title,
+                        if *complete {
+                            ""
+                        } else {
+                            ", not complete (the list moved while read)"
+                        }
+                    ),
+                    Err(f) => format!("{}: {}", s.title, failed(f)),
+                })
+                .collect();
+            lines.push(match &report.world {
+                Ok(w) => {
+                    let mut line = format!(
+                        "my world: {} repos, {} new events, {} landed",
+                        w.repos, w.new_events, w.landed
+                    );
+                    if !w.failed.is_empty() {
+                        line.push_str(&format!(" · {} repos failed to sync", w.failed.len()));
+                    }
+                    line
+                }
+                Err(f) => format!("my world: {}", failed(f)),
+            });
+            lines.push(format!(
+                "{} · {}",
+                if report.first_failure().is_none() {
+                    "synced"
+                } else {
+                    "synced with failures"
+                },
+                account
+            ));
+            lines.join("\n")
+        }
+    }
 }
 
 /// What makes a feed less than whole, in the words of the TUI's feeds
@@ -349,5 +418,60 @@ mod tests {
             human(whole, None),
             "0 rows · 2 repos · synced 1h ago · speed@github.com"
         );
+    }
+
+    /// NEX-92: `ngt sync` prints every section, my world and `end`; a
+    /// failed part keeps the others and sets the exit status.
+    #[test]
+    fn sync_prints_each_part_and_the_first_failure_sets_the_status() {
+        use ngt_core::agent::{Failed, SectionSynced, SyncReport};
+        use ngt_core::events::WorldSync;
+        let report = SyncReport {
+            sections: vec![
+                SectionSynced {
+                    key: "is:pr is:open review-requested:@me".into(),
+                    title: "Needs my review".into(),
+                    result: Ok((true, 12)),
+                },
+                SectionSynced {
+                    key: "is:pr is:open author:@me".into(),
+                    title: "My PRs".into(),
+                    result: Err(Failed {
+                        code: ngt_core::ErrorCode::RateLimited,
+                        message: "rate limited by github.com; retry in 60 s".into(),
+                    }),
+                },
+            ],
+            world: Ok(WorldSync {
+                repos: 3,
+                new_events: 5,
+                landed: 2,
+                failed: vec![(7, "HTTP 502".into())],
+                unknown_config: vec![],
+            }),
+        };
+        let json: Value =
+            serde_json::from_str(&sync(&report, OutputMode::Json, "me@github.com", NOW)).unwrap();
+        insta::assert_json_snapshot!(json);
+        assert_eq!(
+            sync(&report, OutputMode::Ndjson, "me@github.com", NOW)
+                .lines()
+                .count(),
+            5,
+            "meta, two sections, world, end"
+        );
+        assert_eq!(
+            sync(&report, OutputMode::Human, "me@github.com", NOW),
+            "Needs my review: 12 PRs\n\
+             My PRs: failed (rate_limited): rate limited by github.com; retry in 60 s\n\
+             my world: 3 repos, 5 new events, 2 landed · 1 repos failed to sync\n\
+             synced with failures · me@github.com"
+        );
+        assert_eq!(report.exit_status(), 5, "rate limited");
+        let ok = SyncReport {
+            sections: vec![report.sections[0].clone()],
+            world: Ok(WorldSync::default()),
+        };
+        assert_eq!(ok.exit_status(), 0);
     }
 }

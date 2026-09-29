@@ -391,6 +391,18 @@ fn doctor_verify_without_a_token_says_why() {
     );
 }
 
+/// NEX-92: `ngt sync` needs a token: without one it stops before any
+/// network call, as an auth error (exit 3). Paging flags are refused.
+#[test]
+fn sync_without_a_token_is_an_auth_error() {
+    let sb = Sandbox::new("sync-no-token");
+    let out = sb.run(&["sync", "--json"], &[]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert_eq!(json_error(&out)["error"]["code"], "auth");
+    let out = sb.run(&["sync", "--json", "--limit", "5"], &[]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
 #[test]
 fn doctor_runs_with_a_broken_config_and_names_it() {
     let sb = Sandbox::new("doctor-cfg");

@@ -50,7 +50,7 @@ show the same text.
 | `pr list [--needs-review \| --section <TITLE>]` | Shows the list: the section with that title (any case), or the one with the default review-request query | not implemented yet |
 | `pr show <PR>` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | not implemented yet |
 | `pr status <PR> [--sync]` | Opens the PR; its Merge line says why it waits (NEX-79) | Records: why the PR waits, from the stored detail (`--sync` reads it from the host first); see "Agents" below |
-| `sync` | Syncs the section on screen now, like `r` | not implemented yet |
+| `sync` | Syncs the section on screen now, like `r` | Syncs every section, then my world, once; records per part (NEX-92); see "Agents" below |
 | `doctor [--online]` | Says to run it in a shell | see below |
 | `activity [--repo R] [--actor LOGIN] [--type T]… [--since WHEN]` | Opens the feed of my world's events (also `a`). `T`: push, force-push, merge, branch (branch events show only when asked). `WHEN`: `30m`, `12h`, `7d` (default) or `last` (since I last looked), at most 90 days | Records in insertion order; see "Agents" below. `last` is refused: pass `--after` |
 | `landed [--repo R] [--since WHEN]` | Opens what landed on my world's default branches (also `L`): each commit with its PR (`#n`, `direct`, or unknown), its CI (pass, fail, running, cancelled, no runs, unknown) and the first release that holds it (a tag, `unreleased`, `no releases`, or unknown). Enter opens the commit's PR. A revert says what it reverts, and a reverted commit what reverted it. On a red commit, a footer says per red workflow what changed since it was last green. `WHEN`: `30m`, `12h`, `1d` (default) up to `30d` | A snapshot of the window as records; see "Agents" below |
@@ -95,6 +95,18 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `not_found` (4). `--after`, `--fields` and `--limit` are refused (2).
 - `--fields a,b` keeps only those row fields (`type` stays); an unknown
   name is `usage`.
+- **`sync`** (NEX-92) reads the host: each configured section, then my
+  world (events and landings), as the TUI syncs them. It prints `meta`
+  (`untrusted_fields`: `message`), a `section` record per section
+  (`section`, `title`, `complete`, `total`, `error`), a `world` record
+  (`repos`, `new_events`, `landed`, `failed_repos`,
+  `unknown_config_repos`, `error`) and `end` (`ok`: nothing failed). An
+  `error` is `{code, message}`. A failed part keeps the others; the exit
+  status is 0, or the status of the first failure (for example 5 for a
+  rate limit), after all records printed. Without a token it stops before
+  any network call (`auth`, 3). `--after`, `--fields`, `--limit` and
+  `--sync` are refused (2). Human output: one line per section, one for
+  my world, and `synced` or `synced with failures` with the account.
 - **Human output** of `activity` and `landed` ends with the rows' count,
   the repos, the sync age and the account. Before that, one line names
   what makes the feed partial, in the TUI's words (NEX-110): repos that

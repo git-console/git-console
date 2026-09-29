@@ -1,0 +1,50 @@
+---
+source: crates/cli/src/feeds.rs
+expression: json
+---
+{
+  "end": {
+    "ok": false,
+    "type": "end"
+  },
+  "items": [
+    {
+      "complete": true,
+      "error": null,
+      "section": "is:pr is:open review-requested:@me",
+      "title": "Needs my review",
+      "total": 12,
+      "type": "section"
+    },
+    {
+      "complete": null,
+      "error": {
+        "code": "rate_limited",
+        "message": "rate limited by github.com; retry in 60 s"
+      },
+      "section": "is:pr is:open author:@me",
+      "title": "My PRs",
+      "total": null,
+      "type": "section"
+    },
+    {
+      "error": null,
+      "failed_repos": 1,
+      "landed": 2,
+      "new_events": 5,
+      "repos": 3,
+      "type": "world",
+      "unknown_config_repos": []
+    }
+  ],
+  "meta": {
+    "account": "me@github.com",
+    "command": "sync",
+    "read_at_ms": 1790000000000,
+    "schema": 1,
+    "type": "meta",
+    "untrusted_fields": [
+      "message"
+    ]
+  }
+}

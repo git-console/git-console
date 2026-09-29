@@ -658,3 +658,98 @@ mod tests {
         );
     }
 }
+
+/// Fields of `ngt sync` records that can hold host text (an error's
+/// message).
+pub const UNTRUSTED_SYNC: &[&str] = &["message"];
+
+/// A failure in `ngt sync`, as it prints: the code and the message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed {
+    pub code: crate::ErrorCode,
+    pub message: String,
+}
+
+impl From<&Error> for Failed {
+    fn from(e: &Error) -> Self {
+        Self {
+            code: e.code(),
+            message: e.to_string(),
+        }
+    }
+}
+
+/// What `ngt sync` did (NEX-92): each section, then my world.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncReport {
+    pub sections: Vec<SectionSynced>,
+    pub world: std::result::Result<crate::events::WorldSync, Failed>,
+}
+
+impl SyncReport {
+    /// 0, or the exit status of the first failure.
+    pub fn exit_status(&self) -> u8 {
+        self.first_failure().map_or(0, |f| f.code.exit_status())
+    }
+
+    /// The first failure: it sets the exit status.
+    pub fn first_failure(&self) -> Option<&Failed> {
+        self.sections
+            .iter()
+            .find_map(|s| s.result.as_ref().err())
+            .or(self.world.as_ref().err())
+    }
+}
+
+/// One section's sync, as the cache stored it after the sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionSynced {
+    pub key: String,
+    pub title: String,
+    /// The walk read every page and nothing moved; and how many PRs the
+    /// host counts.
+    pub result: std::result::Result<(bool, u64), Failed>,
+}
+
+/// The records of `ngt sync`: `meta`, one `section` per section, `world`,
+/// and `end` (`ok`: nothing failed).
+pub fn sync_records(account: &str, report: &SyncReport, now_ms: i64) -> Vec<Value> {
+    let failed = |f: &Failed| json!({ "code": f.code.as_str(), "message": clean(&f.message) });
+    let mut out = vec![json!({
+        "type": "meta",
+        "schema": SCHEMA,
+        "command": "sync",
+        "account": account,
+        "read_at_ms": now_ms,
+        "untrusted_fields": UNTRUSTED_SYNC,
+    })];
+    for s in &report.sections {
+        out.push(match &s.result {
+            Ok((complete, total)) => json!({
+                "type": "section", "section": s.key, "title": s.title,
+                "complete": complete, "total": total, "error": null,
+            }),
+            Err(f) => json!({
+                "type": "section", "section": s.key, "title": s.title,
+                "complete": null, "total": null, "error": failed(f),
+            }),
+        });
+    }
+    out.push(match &report.world {
+        Ok(w) => json!({
+            "type": "world",
+            "repos": w.repos,
+            "new_events": w.new_events,
+            "landed": w.landed,
+            "failed_repos": w.failed.len(),
+            "unknown_config_repos": w.unknown_config.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+            "error": null,
+        }),
+        Err(f) => json!({
+            "type": "world", "repos": null, "new_events": null, "landed": null,
+            "failed_repos": null, "unknown_config_repos": [], "error": failed(f),
+        }),
+    });
+    out.push(json!({ "type": "end", "ok": report.first_failure().is_none() }));
+    out
+}

@@ -17,7 +17,7 @@ pub enum Command {
     /// Check the setup and print what a bug report needs.
     #[command(long_about = DOCTOR_HELP)]
     Doctor(DoctorArgs),
-    /// Fetch fresh data from the host now (TUI only for now).
+    /// Fetch fresh data from the host now: every section and my world.
     Sync,
     /// What happened in my repos: pushes, force pushes and merges.
     Activity(ActivityArgs),
