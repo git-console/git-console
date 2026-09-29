@@ -28,6 +28,7 @@ pub mod syntax;
 pub mod text;
 pub mod time;
 pub mod timing;
+pub mod verify;
 pub mod web;
 
 pub use error::{Error, ErrorCode, Result};

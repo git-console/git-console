@@ -94,6 +94,10 @@ pub struct DoctorArgs {
     /// checks UNIQUE, CHECK and NOT NULL rules).
     #[arg(long)]
     pub full: bool,
+    /// Compare a sample of the cache with the host now: about 3 GraphQL
+    /// points and one read of the first section.
+    #[arg(long)]
+    pub verify: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]

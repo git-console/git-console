@@ -110,6 +110,7 @@ where
             token_source,
             token_error,
             check: None,
+            verify: None,
         });
     }
 
@@ -187,6 +188,54 @@ where
         ok: false,
     };
     (report, found)
+}
+
+/// With `--verify`: compare a sample of the cache of the account a session
+/// would use with the host (NEX-92). `section`: the first configured one.
+pub async fn verify(report: &mut Report, found: &[Found], section: &ngt_core::session::Section) {
+    let primary = report
+        .selected_account
+        .clone()
+        .or_else(|| report.last_account.clone());
+    let Some(i) = report
+        .accounts
+        .iter()
+        .position(|a| Some(&a.account) == primary.as_ref())
+    else {
+        return;
+    };
+    let token = found
+        .iter()
+        .find(|f| matches!(f.target, Target::Account(j) if j == i));
+    let result = match token {
+        None => Err(ngt_core::Error::Usage(
+            "no token for this account; run `gh auth login`".into(),
+        )),
+        Some(f) => match ngt_core::cache::inspect::sample(
+            std::path::Path::new(&report.accounts[i].cache.path),
+            &f.host,
+            &section.key,
+        ) {
+            Err(e) => Err(e),
+            Ok(sample) => match Client::new(f.host.clone(), f.token.secret.clone()) {
+                Ok(client) => ngt_core::verify::check(&GitHub::new(client), &sample, section).await,
+                Err(e) => Err(e),
+            },
+        },
+    };
+    report.accounts[i].verify = Some(match result {
+        Ok(r) => ngt_core::doctor::VerifyState {
+            result: Some(r),
+            error: None,
+        },
+        Err(e) => {
+            tracing::warn!(code = e.code().as_str(), "verify failed: {}", e.log_text());
+            ngt_core::doctor::VerifyState {
+                result: None,
+                error: Some((&e).into()),
+            }
+        }
+    });
 }
 
 /// With `--online`: ask the host whose each token is. One call per token.

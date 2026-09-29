@@ -237,6 +237,99 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     .map_err(|e| Error::cache("inspect schema", e))
 }
 
+/// The sample `doctor --verify` compares with the host (NEX-92), read
+/// without changing the file. Only a cache with the current schema, for
+/// the account's host; `section_key`: the first section.
+pub fn sample(
+    path: &Path,
+    host: &ngt_proto::Host,
+    section_key: &str,
+) -> Result<crate::verify::Sample> {
+    use crate::verify::{LANDED_SAMPLE, LandedSample, PR_SAMPLE, Sample, SectionSample};
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| Error::cache("open read-only", e))?;
+    conn.busy_timeout(std::time::Duration::from_secs(1))
+        .map_err(|e| Error::cache("set busy timeout", e))?;
+    if !matches!(schema::check_fit(&conn)?, Fit::Migrate) || !schema::is_current(&conn)? {
+        return Err(Error::Usage(
+            "the cache is from another version of ngt; start ngt once, then verify".into(),
+        ));
+    }
+    // One read transaction: the three parts describe the same moment.
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let prs = super::read::recent_prs(&tx, host, PR_SAMPLE)?;
+    let synced: Option<i64> = tx
+        .query_row(
+            "SELECT last_synced_at_ms FROM sync_state WHERE scope = ?1",
+            [super::write::section_scope(section_key)],
+            |r| r.get(0),
+        )
+        .or_else(schema::none_if_missing)
+        .map_err(|e| Error::cache("read sync state", e))?
+        .flatten();
+    let section = match synced {
+        None => None,
+        Some(synced_at_ms) => {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT p.node_id, p.updated_at_ms FROM section_members m
+                     JOIN pull_requests p ON p.pk = m.pr_pk
+                     WHERE m.section_key = ?1",
+                )
+                .map_err(|e| Error::cache("read section members", e))?;
+            let members = stmt
+                .query_map([section_key], |r| Ok((r.get(0)?, r.get(1)?)))
+                .and_then(Iterator::collect)
+                .map_err(|e| Error::cache("read section members", e))?;
+            Some(SectionSample {
+                key: section_key.to_owned(),
+                synced_at_ms,
+                members,
+            })
+        }
+    };
+    let mut stmt = tx
+        .prepare(
+            "SELECT r.node_id, ls.branch, lc.oid, lc.pr_state, lc.pr_number
+             FROM landed_commits lc
+             JOIN repos r ON r.repo_db_id = lc.repo_db_id
+             JOIN landed_sync ls ON ls.repo_db_id = lc.repo_db_id
+             JOIN events e ON e.event_key = lc.event_key
+             WHERE ls.branch IS NOT NULL AND lc.pr_state IN ('pr', 'none')
+             ORDER BY e.occurred_at_ms DESC, lc.position
+             LIMIT ?1",
+        )
+        .map_err(|e| Error::cache("read landed commits", e))?;
+    let limit = i64::try_from(LANDED_SAMPLE).unwrap_or(i64::MAX);
+    let landed = stmt
+        .query_map([limit], |r| {
+            let number: Option<i64> = r.get(4)?;
+            Ok(LandedSample {
+                repo_node_id: r.get(0)?,
+                branch: r.get(1)?,
+                oid: r.get(2)?,
+                link: match (r.get::<_, String>(3)?.as_str(), number) {
+                    ("pr", Some(n)) => crate::landed::PrLink::Pr(n.unsigned_abs()),
+                    _ => crate::landed::PrLink::None,
+                },
+            })
+        })
+        .and_then(Iterator::collect)
+        .map_err(|e| Error::cache("read landed commits", e))?;
+    drop(stmt);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Sample {
+        prs,
+        section,
+        landed,
+    })
+}
+
 fn has_table(conn: &Connection, name: &str) -> Result<bool> {
     conn.query_row(
         "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1",

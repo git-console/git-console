@@ -29,7 +29,8 @@ expression: "doctor_json(&sb, &out)"
       },
       "check": null,
       "token_error": null,
-      "token_source": "gh"
+      "token_source": "gh",
+      "verify": null
     }
   ],
   "arch": "[arch]",

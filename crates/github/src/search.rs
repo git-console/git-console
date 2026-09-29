@@ -22,17 +22,11 @@ pub const PAGE_SIZE: u64 = 25;
 /// this many; then the sync fails.
 pub const MIN_PAGE_SIZE: u64 = 6;
 
-/// `ISSUE_ADVANCED` reads `OR` and parentheses; `ISSUE` returns 0 rows
-/// for such a query, with no error (NEX-76, tested 2026-09-27: 316 against
-/// 0 on cli/cli). The default sections give the same rows in the same
-/// order under both, at the same cost.
-pub const QUERY: &str = r#"query ($q: String!, $first: Int!, $after: String) {
-  search(query: $q, type: ISSUE_ADVANCED, first: $first, after: $after) {
-    issueCount
-    pageInfo { hasNextPage endCursor }
-    nodes {
-      __typename
-      ... on PullRequest {
+/// The fields of one PR in a list: the search and `BY_IDS` share them, so
+/// a check compares like with like.
+macro_rules! pr_fields {
+    () => {
+        "
         id number title body isDraft state createdAt updatedAt
         author { login __typename }
         repository { databaseId id nameWithOwner isPrivate }
@@ -43,10 +37,40 @@ pub const QUERY: &str = r#"query ($q: String!, $first: Int!, $after: String) {
         commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
         viewerLatestReview { submittedAt commit { oid } }
         baseRefName
-      }
-    }
-  }
-}"#;
+        "
+    };
+}
+
+/// `ISSUE_ADVANCED` reads `OR` and parentheses; `ISSUE` returns 0 rows
+/// for such a query, with no error (NEX-76, tested 2026-09-27: 316 against
+/// 0 on cli/cli). The default sections give the same rows in the same
+/// order under both, at the same cost.
+pub const QUERY: &str = concat!(
+    "query ($q: String!, $first: Int!, $after: String) {\n",
+    "  search(query: $q, type: ISSUE_ADVANCED, first: $first, after: $after) {\n",
+    "    issueCount\n",
+    "    pageInfo { hasNextPage endCursor }\n",
+    "    nodes { __typename ... on PullRequest {",
+    pr_fields!(),
+    "} }\n",
+    "  }\n",
+    "}\n"
+);
+
+/// PRs by node ID with the list's own fields (NEX-92): `doctor --verify`
+/// compares them with what the list stored.
+pub const BY_IDS: &str = concat!(
+    "query ($ids: [ID!]!) {\n",
+    "  nodes(ids: $ids) { __typename ... on PullRequest {",
+    pr_fields!(),
+    "} }\n",
+    "}\n"
+);
+
+#[derive(Debug, Deserialize)]
+pub struct NodesData {
+    pub nodes: Vec<Option<Node>>,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct SearchData {
@@ -179,6 +203,39 @@ pub fn is_boolean(query: &str) -> bool {
 }
 
 /// Convert one search page. Nodes that are not pull requests are skipped.
+/// PRs by node ID with the list's fields (NEX-92). GitHub fails a whole
+/// batch when one PR is gone: such a batch is read in halves, and a PR it
+/// cannot find is left out.
+pub async fn by_ids(client: &crate::client::Client, node_ids: &[String]) -> Result<Vec<PrRecord>> {
+    let host = client.host().clone();
+    let mut out = Vec::new();
+    let mut todo = vec![node_ids];
+    while let Some(ids) = todo.pop() {
+        if ids.is_empty() {
+            continue;
+        }
+        match client
+            .graphql::<NodesData>(BY_IDS, serde_json::json!({ "ids": ids }))
+            .await
+        {
+            Ok(answer) => {
+                for n in answer.data.nodes.into_iter().flatten() {
+                    if n.typename == "PullRequest" {
+                        out.push(to_record(&host, n)?);
+                    }
+                }
+            }
+            Err(Error::NotFound { .. }) if ids.len() > 1 => {
+                let (a, b) = ids.split_at(ids.len() / 2);
+                todo.extend([b, a]);
+            }
+            Err(Error::NotFound { .. }) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
 pub fn to_records(host: &Host, search: Search) -> Result<Vec<PrRecord>> {
     search
         .nodes

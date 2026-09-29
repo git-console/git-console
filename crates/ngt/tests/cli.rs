@@ -370,6 +370,27 @@ fn doctor_reports_a_cached_account_and_never_prints_the_token() {
     );
 }
 
+/// NEX-92: `--verify` with no token says why, and reaches no network.
+#[test]
+fn doctor_verify_without_a_token_says_why() {
+    let sb = Sandbox::new("doctor-verify");
+    fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+    let out = sb.run(&["doctor", "--verify"], &[]);
+    let v = doctor_json(&sb, &out);
+    let check = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"].as_str().is_some_and(|i| i.starts_with("verify:")))
+        .cloned()
+        .unwrap_or_else(|| panic!("no verify check: {v}"));
+    assert_eq!(check["status"], "warn", "{check}");
+    assert!(
+        check["message"].as_str().unwrap().contains("no token"),
+        "{check}"
+    );
+}
+
 #[test]
 fn doctor_runs_with_a_broken_config_and_names_it() {
     let sb = Sandbox::new("doctor-cfg");

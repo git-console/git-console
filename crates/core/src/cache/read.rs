@@ -365,6 +365,36 @@ fn list_section(
     Ok(out)
 }
 
+/// The PRs fetched most recently, with their node IDs, at most `limit`:
+/// the sample of `doctor --verify` (NEX-92).
+pub(super) fn recent_prs(
+    conn: &Connection,
+    host: &Host,
+    limit: usize,
+) -> Result<Vec<(String, PrSummary)>> {
+    let sql = format!(
+        "SELECT {COLUMNS}, p.node_id FROM pull_requests p
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         ORDER BY p.fetched_at_ms DESC, p.pk DESC
+         LIMIT ?1"
+    );
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| Error::cache("prepare recent PRs", e))?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = stmt
+        .query_map([limit], |row| {
+            Ok((raw(row), row.get::<_, String>(COLUMN_COUNT)?))
+        })
+        .map_err(|e| Error::cache("read recent PRs", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (raw, node_id) = row.map_err(|e| Error::cache("read recent PR", e))?;
+        out.push((node_id, raw?.into_summary(host)?.0));
+    }
+    Ok(out)
+}
+
 /// The stable ID of a cached PR by `owner/repo` (as last seen, any case)
 /// and number. A name is only a way in: rows stay keyed by ID. If two repos
 /// carried the name, the one fetched last wins.

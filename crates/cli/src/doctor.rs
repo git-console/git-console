@@ -230,6 +230,7 @@ mod tests {
                 token_source: Some("gh".into()),
                 token_error: None,
                 check: None,
+                verify: None,
             }],
             online: false,
             checks: vec![

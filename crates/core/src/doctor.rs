@@ -98,6 +98,17 @@ pub struct Account {
     pub token_error: Option<Problem>,
     /// With `--online`: whether the account's token works.
     pub check: Option<OnlineCheck>,
+    /// With `--verify`: how a sample of the cache compares with the host
+    /// (NEX-92). Only for the account a session would use.
+    pub verify: Option<VerifyState>,
+}
+
+/// The outcome of `--verify` for one account.
+#[derive(Debug, Clone, Serialize)]
+pub struct VerifyState {
+    pub result: Option<crate::verify::Verify>,
+    /// Why it could not verify.
+    pub error: Option<Problem>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -350,6 +361,9 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
     }
     for a in &report.accounts {
         checks.push(cache_check(a, now_ms));
+        if let Some(v) = &a.verify {
+            checks.push(verify_check(&a.account, v));
+        }
     }
 
     if report.online {
@@ -397,6 +411,52 @@ fn without_links(text: &str) -> String {
 const REBUILD: &str = "Quit ngt, then delete the folder that holds this cache file (with its \
     -wal and -shm files); the next start builds a new cache from the host. It holds only \
     copies of host data.";
+
+/// `verify:<account>`: drift warns; nothing differing is ok (NEX-92).
+fn verify_check(account: &str, v: &VerifyState) -> Check {
+    let id = format!("verify:{account}");
+    let Some(r) = &v.result else {
+        let p = v.error.as_ref();
+        return Check::warn(
+            id,
+            format!(
+                "cannot verify: {}",
+                p.map_or("no answer", |p| p.message.as_str())
+            ),
+            p.and_then(|p| p.remediation.clone()),
+        );
+    };
+    let section = r.section.as_ref().map_or(String::new(), |s| {
+        if s.compared {
+            format!(", section {} missing and {} extra", s.missing, s.extra)
+        } else {
+            ", section not compared (its list moved while read)".into()
+        }
+    });
+    let summary = format!(
+        "{} PRs ({} changed since, {} gone){section}, {} landed commits",
+        r.prs.checked, r.prs.changed_since, r.prs.gone, r.landed.checked
+    );
+    if r.drift() == 0 {
+        return Check::ok(id, format!("matches the host: {summary}"));
+    }
+    let fields: Vec<String> = r
+        .prs
+        .fields
+        .iter()
+        .map(|(f, n)| format!("{f} {n}"))
+        .collect();
+    Check::warn(
+        id,
+        format!(
+            "differs from the host: {} PRs ({}), {} landed commits; {summary}",
+            r.prs.drifted,
+            fields.join(", "),
+            r.landed.drifted
+        ),
+        Some(REBUILD.into()),
+    )
+}
 
 fn cache_check(a: &Account, now_ms: i64) -> Check {
     let check = cache_state_check(a, now_ms);

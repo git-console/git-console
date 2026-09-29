@@ -35,6 +35,7 @@ fn account(name: &str, synced_ago: Option<i64>, error: Option<&str>) -> Account 
         token_source: Some("gh".into()),
         token_error: None,
         check: None,
+        verify: None,
     }
 }
 
@@ -454,4 +455,61 @@ fn only_damage_says_rebuild() {
             "{code:?}: {p:?}"
         );
     }
+}
+
+/// NEX-92: `--verify` drift warns and names the fields; no drift is ok;
+/// no answer warns with the reason. The exit status stays.
+#[test]
+fn verify_warns_on_drift_and_names_the_fields() {
+    let with = |v: VerifyState| {
+        let mut r = base();
+        r.accounts[0].verify = Some(v);
+        run(r)
+    };
+    let id = "verify:me@github.com";
+    let mut clean = crate::verify::Verify::default();
+    clean.prs.checked = 20;
+    clean.landed.checked = 5;
+    let r = with(VerifyState {
+        result: Some(clean.clone()),
+        error: None,
+    });
+    assert_eq!(check(&r, id).status, Status::Ok);
+    assert!(
+        check(&r, id)
+            .message
+            .starts_with("matches the host: 20 PRs"),
+        "{:?}",
+        check(&r, id)
+    );
+
+    let mut drift = clean;
+    drift.prs.drifted = 2;
+    drift.prs.fields = [("labels".to_owned(), 1), ("title".to_owned(), 1)].into();
+    drift.landed.drifted = 1;
+    let r = with(VerifyState {
+        result: Some(drift),
+        error: None,
+    });
+    let c = check(&r, id);
+    assert_eq!(c.status, Status::Warn);
+    assert!(
+        c.message
+            .starts_with("differs from the host: 2 PRs (labels 1, title 1), 1 landed commits"),
+        "{}",
+        c.message
+    );
+    assert!(
+        c.remediation
+            .as_deref()
+            .unwrap()
+            .contains("delete the folder")
+    );
+    assert!(r.ok);
+
+    let r = with(VerifyState {
+        result: None,
+        error: Some(problem(ErrorCode::Auth, "no token")),
+    });
+    assert_eq!(check(&r, id).message, "cannot verify: no token");
 }

@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt doctor --verify` compares a sample of the cache with GitHub now:
+  20 recent PRs, the first section and 20 landed commits. It reports which
+  fields differ on PRs GitHub says did not change, and how many rows, in
+  counts and field names only. About 3 GraphQL points.
 - `ngt doctor` checks each cache file: SQLite's quick check (`--full`:
   the full integrity check), references to rows that are gone, and stored
   times in the future. A damaged cache says how to rebuild it; other cache

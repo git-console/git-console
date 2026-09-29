@@ -145,6 +145,10 @@ impl Provider for GitHub {
         checks::waiting_of(&self.client, node_ids).await
     }
 
+    async fn prs_by_id(&self, node_ids: &[String]) -> Result<Vec<ngt_core::cache::PrRecord>> {
+        search::by_ids(&self.client, node_ids).await
+    }
+
     async fn pr_states(
         &self,
         node_ids: &[String],

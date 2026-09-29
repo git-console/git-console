@@ -110,6 +110,9 @@ struct State {
     /// for; with none queued, the host returns no PR.
     waiting: Mutex<VecDeque<Result<Vec<crate::provider::Waiting>>>>,
     waiting_calls: Mutex<Vec<Vec<String>>>,
+    /// Answers for `prs_by_id` (NEX-92), and the PRs each asked for.
+    by_id: Mutex<VecDeque<Result<Vec<PrRecord>>>>,
+    by_id_calls: Mutex<Vec<Vec<String>>>,
     /// Answers for `pr_states` (NEX-100), and the PRs each asked for;
     /// with none queued, the host returns no PR.
     states: Mutex<VecDeque<Result<States>>>,
@@ -348,6 +351,12 @@ impl Provider for Fake {
     ) -> Result<Vec<crate::provider::Waiting>> {
         self.0.waiting_calls.lock().unwrap().push(node_ids.to_vec());
         let next = self.0.waiting.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn prs_by_id(&self, node_ids: &[String]) -> Result<Vec<PrRecord>> {
+        self.0.by_id_calls.lock().unwrap().push(node_ids.to_vec());
+        let next = self.0.by_id.lock().unwrap().pop_front();
         next.unwrap_or(Ok(Vec::new()))
     }
 
@@ -881,6 +890,53 @@ async fn an_incomplete_walk_drops_the_unseen_prs_that_closed() {
             .is_some_and(|t| t >= clock() + 299_000),
         "{held:?}"
     );
+}
+
+/// NEX-92: `doctor --verify` reports a planted drift: the host has another
+/// title for a PR it says did not change. The same sample with no plant
+/// reports none.
+#[tokio::test(start_paused = true)]
+async fn verify_reports_a_planted_drift() {
+    fresh_clock();
+    let dir = Dir::new("verify-drift");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1), pr(2)], MIN).await;
+    let queue = Section::review_queue();
+    let sample =
+        crate::cache::inspect::sample(cache.path(), &Host::github_com(), &queue.key).unwrap();
+    assert_eq!(sample.prs.len(), 2);
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2)]);
+
+    state
+        .by_id
+        .lock()
+        .unwrap()
+        .push_back(Ok(vec![pr(1), pr(2)]));
+    let clean = crate::verify::check(&Fake(state.clone()), &sample, &queue)
+        .await
+        .unwrap();
+    assert_eq!(clean.drift(), 0, "{clean:?}");
+
+    let mut planted = pr(1);
+    planted.title = "another title on the host".into();
+    state
+        .by_id
+        .lock()
+        .unwrap()
+        .push_back(Ok(vec![planted, pr(2)]));
+    let r = crate::verify::check(&Fake(state.clone()), &sample, &queue)
+        .await
+        .unwrap();
+    assert_eq!(r.prs.checked, 2);
+    assert_eq!(r.prs.drifted, 1);
+    assert_eq!(r.prs.fields, [("title".to_owned(), 1)].into());
+    let section = r.section.clone().unwrap();
+    assert!(
+        section.compared && section.missing == 0 && section.extra == 0,
+        "{section:?}"
+    );
+    assert_eq!(r.drift(), 1);
 }
 
 /// NEX-53: retention runs once a day, after a good sync: a PR in no

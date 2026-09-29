@@ -84,6 +84,14 @@ pub trait Provider {
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<Waiting>>> + Send;
 
+    /// PRs by node ID, at most 100, with the same fields as a search list
+    /// (NEX-92): `doctor --verify` compares them with the stored rows. A PR
+    /// the host no longer returns is left out.
+    fn prs_by_id(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<crate::cache::PrRecord>>> + Send;
+
     /// The state of these PRs (node IDs), at most 100 (NEX-100): after an
     /// incomplete section sync, for the members it did not see. A PR the
     /// host no longer returns (deleted, or out of the token's reach) is

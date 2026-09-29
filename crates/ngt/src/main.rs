@@ -173,6 +173,14 @@ fn run_doctor(
         env: |k: &str| std::env::var(k).ok(),
     };
     let (mut report, found) = doctor::gather(&world, dirs, loaded, account, args.full);
+    if args.verify {
+        let section = loaded
+            .as_ref()
+            .ok()
+            .and_then(|l| l.sections.first().cloned())
+            .unwrap_or_else(ngt_core::session::Section::review_queue);
+        runtime(false)?.block_on(doctor::verify(&mut report, &found, &section));
+    }
     if args.online {
         runtime(false)?.block_on(doctor::check_online(&mut report, found));
     }

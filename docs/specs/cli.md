@@ -119,7 +119,7 @@ suggestion when it has one; the text stays. Lines that ran are the bar's
 history: per account, in `<state dir>/history/<host>-<user id>` (0600),
 newest 500, no duplicates.
 
-## `ngt doctor [--online] [--full]`
+## `ngt doctor [--online] [--full] [--verify]`
 
 Checks the setup and prints what a bug report needs (NEX-23). It changes no
 cache and no config: caches are opened read-only, never migrated or
@@ -132,6 +132,17 @@ which also checks UNIQUE, CHECK and NOT NULL rules), a check of references
 to rows that are gone (`foreign_key_check`), and a check of ngt's own
 times (fetches, attempts, when it saw a row) that lie in the future
 (NEX-92). All read-only; the output holds names and counts, never row data.
+
+`--verify` compares a sample of the cache of the account a session would
+use with the host now (NEX-92): the 20 PRs fetched last (by node ID, with
+the list's fields), one read of the first section, and the PR links of the
+20 newest landed commits. About 3 GraphQL points and one section walk. A
+value that differs counts as drift only when the host says the PR did not
+change since ngt stored it (the same `updatedAt`); others count as
+"changed since". CI is not compared: it changes without `updatedAt`. A
+section is compared only when its walk was complete; a PR missing from the
+cache counts only if the host did not change it since the last sync, and a
+stored PR the host no longer lists only if it did not change either.
 
 Doctor runs even when the config file is broken, and reports it; every other
 command stops at a broken config.
@@ -151,6 +162,7 @@ JSON fields:
 | `gh` | `installed`, `version` |
 | `hosts[]` | `host`, `token_source` (`GH_TOKEN`, …, or `gh`), `token_error`, `gh_active_login`, `check` |
 | `accounts[]` | `account`, `cache` (`path`, `bytes`, `schema`, `sections[]`, `error`, `integrity`), `token_source`, `token_error`, `check` |
+| `…verify` | With `--verify`, for one account: `result` (`prs`: `checked`, `changed_since`, `gone`, `drifted`, `fields` (PRs per field); `section`: `section`, `compared`, `missing`, `extra`, or `null` when never synced; `landed`: `checked`, `drifted`) or `error` (a problem) |
 | `…integrity` | `check` (`quick_check` or `integrity_check`), `problems` (what SQLite found, at most 10, in its own words), `broken_refs` and `future_times` (row counts by table, or by `table.column`); `null` when the file could not be read |
 | `…sections[]` | `section`, `last_synced_at_ms`, `last_attempt_at_ms`, `last_error_code` (UTC ms, ADR 0004), `hidden` (`count`, `why`, `hint`: PRs an organization keeps from the token, NEX-63; the hint's authorize link is left out) |
 | `…check` | With `--online`: `ok`, `login`, `scopes`, `error` |
@@ -162,7 +174,7 @@ JSON fields:
 A problem is `{code, message, remediation}`, as in an error.
 
 Check IDs: `config`, `token:<host>`, `gh`, `cache` (no accounts) or
-`cache:<account>`, `online:<host>`, `online:<account>`.
+`cache:<account>`, `verify:<account>`, `online:<host>`, `online:<account>`.
 
 Rules:
 - A missing or rejected token fails only on the host a session would use:
@@ -176,6 +188,10 @@ Rules:
   quit ngt, delete the folder that holds `cache.db`, start again; the cache
   holds only copies of host data. Any other cache error (I/O, a busy file,
   a full disk) never says rebuild: the cached data is still good.
+- `--verify`: drift warns and names the fields and counts, with the
+  rebuild advice; no drift is ok; no answer (no token, a network error, a
+  cache from another version) warns with the reason. It never changes the
+  exit status.
 - Times of ngt's own that lie in the future only warn, and only when the
   cache has no other finding: the clock went back, which ngt handles
   (NEX-91).
