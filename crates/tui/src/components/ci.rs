@@ -77,6 +77,12 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 3,
     },
+    Entry {
+        keys: &[Key::char('R')],
+        hint: "R",
+        label: "re-run failed jobs",
+        priority: 2,
+    },
 ];
 
 const MOVE: usize = 0;
@@ -85,6 +91,7 @@ const PAGE: usize = 2;
 const ENDS: usize = 3;
 const SYNC: usize = 4;
 const BROWSE: usize = 5;
+const RERUN: usize = 6;
 
 /// A row: a group's title, or a check (its index in `checks`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -342,7 +349,21 @@ impl Component for CiView {
     }
 
     fn available(&self, index: usize) -> bool {
-        index != BROWSE || self.pr.id.number > 0
+        match index {
+            BROWSE => self.pr.id.number > 0,
+            // A GitHub Actions job names the run to re-run.
+            RERUN => self
+                .chosen()
+                .is_some_and(|c| c.workflow.is_some() && check_run(c).is_some()),
+            _ => true,
+        }
+    }
+
+    /// What a write on this PR did (NEX-31): the app says it here.
+    fn notice(&mut self, pr: &ngt_proto::PrId, text: String, _bad: bool) {
+        if *pr == self.pr.id {
+            self.note = Some(text);
+        }
     }
 
     fn crumb(&self) -> Option<String> {
@@ -371,6 +392,15 @@ impl Component for CiView {
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
             (ENDS, _) => self.select(usize::MAX, false),
             (SYNC, _) => return Action::Send(Command::Refresh),
+            // The run the chosen job belongs to; the app asks before sending.
+            (RERUN, _) => {
+                if let Some(job_id) = self.chosen().and_then(check_run) {
+                    return Action::Send(Command::PrepareRerun {
+                        pr: self.pr.id.clone(),
+                        job_id,
+                    });
+                }
+            }
             // Only a GitHub Actions job has a log here: a check run with a
             // workflow.
             (LOG, _) => {

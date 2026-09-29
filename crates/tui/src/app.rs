@@ -134,6 +134,11 @@ enum Flow {
     Confirming(Box<Write>),
     /// Sent; waiting for the host.
     Sending(WriteTarget, WriteKind),
+    /// A re-run of failed jobs (NEX-31, ADR 0024): waiting for the run,
+    /// asking (default No), then sent.
+    PreparingRerun(PrId),
+    ConfirmingRerun(Box<ngt_core::rerun::RerunPlan>),
+    SendingRerun(PrId),
 }
 
 /// A kept text, per PR, write and thread: a failed or cancelled write
@@ -319,7 +324,7 @@ impl App {
         if self.bar.is_some() {
             return self.bar_key(key);
         }
-        if matches!(self.flow, Some(Flow::Picking(..) | Flow::Confirming(_))) {
+        if self.dialog_open() {
             return self.dialog_key(key);
         }
         let action = match self.top_mut().handle_key(key) {
@@ -382,7 +387,10 @@ impl App {
 
     /// Whether a write dialog (reviewer choice or confirmation) is open.
     pub fn dialog_open(&self) -> bool {
-        matches!(self.flow, Some(Flow::Picking(..) | Flow::Confirming(_)))
+        matches!(
+            self.flow,
+            Some(Flow::Picking(..) | Flow::Confirming(_) | Flow::ConfirmingRerun(_))
+        )
     }
 
     fn notify(&mut self, pr: &PrId, text: String, bad: bool) {
@@ -427,6 +435,25 @@ impl App {
                     _ => self.flow = Some(Flow::Picking(w, cursor)),
                 }
             }
+            Some(Flow::ConfirmingRerun(plan)) => match key.code {
+                KeyCode::Char('y' | 'Y') if plain => {
+                    self.notify(
+                        &plan.pr,
+                        format!("sending: re-run failed jobs{}", self.theme.icons.ellipsis),
+                        false,
+                    );
+                    self.flow = Some(Flow::SendingRerun(plan.pr.clone()));
+                    let pr = plan.pr.clone();
+                    self.send_write(&pr, Command::Rerun(plan));
+                }
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
+                    self.notify(&plan.pr, "cancelled; nothing was sent".into(), false);
+                }
+                KeyCode::Char('c') if !plain => {
+                    self.notify(&plan.pr, "cancelled; nothing was sent".into(), false);
+                }
+                _ => self.flow = Some(Flow::ConfirmingRerun(plan)),
+            },
             Some(Flow::Confirming(w)) => match key.code {
                 KeyCode::Char('y' | 'Y') if plain => {
                     self.notify(
@@ -819,6 +846,21 @@ impl App {
                 }
                 self.stack.push(Box::new(view));
             }
+            Action::Send(Command::PrepareRerun { pr, job_id }) => {
+                if self.flow.is_some() {
+                    return self.notify(
+                        &pr,
+                        "another write is still on its way; nothing was sent".into(),
+                        true,
+                    );
+                }
+                self.flow = Some(Flow::PreparingRerun(pr.clone()));
+                let cmd = Command::PrepareRerun {
+                    pr: pr.clone(),
+                    job_id,
+                };
+                self.send_write(&pr, cmd);
+            }
             Action::Find(target) => {
                 self.finding = Some(target.clone());
                 self.send(Command::Find(target));
@@ -952,6 +994,48 @@ impl App {
                 };
                 self.notify(&target.pr, text, true);
             }
+            Update::RerunPrepared(plan) if matches!(&self.flow, Some(Flow::PreparingRerun(pr)) if *pr == plan.pr) =>
+            {
+                self.flow = Some(Flow::ConfirmingRerun(plan.clone()));
+            }
+            Update::RerunRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingRerun(p) | Flow::SendingRerun(p)) if p == pr) =>
+            {
+                self.flow = None;
+                self.notify(pr, format!("{message}; nothing was sent"), true);
+            }
+            Update::Rerun {
+                pr,
+                outcome,
+                refresh_failed,
+            } if matches!(&self.flow, Some(Flow::SendingRerun(p)) if p == pr) => {
+                use ngt_core::rerun::RerunOutcome;
+                self.flow = None;
+                // "Fresh" only when the PR was fetched again (NEX-105).
+                let checks = match refresh_failed {
+                    None => "the checks below are fresh".to_owned(),
+                    Some(why) => format!(
+                        "fetching the PR again failed ({why}): the checks below are from before"
+                    ),
+                };
+                let (text, bad) = match outcome {
+                    RerunOutcome::Started { attempt } => (
+                        format!("re-run started (attempt {attempt}); {checks}"),
+                        false,
+                    ),
+                    RerunOutcome::Accepted => (
+                        format!(
+                            "re-run accepted; GitHub does not show the new attempt yet; {checks}"
+                        ),
+                        false,
+                    ),
+                    RerunOutcome::Unknown(why) => (
+                        format!("{why}. Check the run on GitHub before you try again; {checks}"),
+                        true,
+                    ),
+                    RerunOutcome::Failed(why) => (format!("re-run failed: {why}"), true),
+                };
+                self.notify(pr, text, bad);
+            }
             Update::History(lines) => self.history.clone_from(lines),
             // What `o` did (NEX-70): the view on top asked.
             Update::Browsing { url } => self.top_mut().say(format!("opening {url}"), false),
@@ -1041,10 +1125,53 @@ impl App {
                     })
                     .collect(),
             ),
+            Some(Flow::ConfirmingRerun(plan)) => {
+                let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
+                let described = ngt_core::rerun::describe(plan);
+                // The account goes after the whole title, however it wraps.
+                let title_rows = described
+                    .first()
+                    .map_or(1, |l| wrap(&clean(l), room).len().max(1));
+                let mut lines: Vec<Line<'static>> = described
+                    .into_iter()
+                    .enumerate()
+                    .flat_map(|(i, l)| {
+                        let style = if i == 0 {
+                            t.title
+                        } else if l.starts_with("This run is for commit") {
+                            t.warn
+                        } else {
+                            ratatui::style::Style::new()
+                        };
+                        wrap(&clean(&l), room)
+                            .into_iter()
+                            .map(move |part| Line::styled(format!(" {part}"), style))
+                    })
+                    .collect();
+                if let Some(account) = &self.account {
+                    lines.insert(
+                        title_rows,
+                        Line::styled(format!(" as {}", clean(account)), t.dim),
+                    );
+                }
+                lines.push(Line::raw(""));
+                lines.push(Line::from(vec![
+                    Span::styled(" y ", t.key),
+                    Span::raw("send   "),
+                    Span::styled("n / q / esc / enter ", t.key),
+                    Span::raw("cancel"),
+                ]));
+                ("confirm · nothing is sent without y", lines)
+            }
             Some(Flow::Confirming(w)) => {
                 // Inside the border, one space each side.
                 let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
-                let mut lines: Vec<Line<'static>> = review::describe(w)
+                let described = review::describe(w);
+                // The account goes after the whole title, however it wraps.
+                let title_rows = described
+                    .first()
+                    .map_or(1, |l| wrap(&clean(l), room).len().max(1));
+                let mut lines: Vec<Line<'static>> = described
                     .into_iter()
                     .enumerate()
                     .flat_map(|(i, l)| {
@@ -1060,7 +1187,10 @@ impl App {
                     .collect();
                 // Who sends it: a narrow header leaves the account out (NEX-55).
                 if let Some(account) = &self.account {
-                    lines.insert(1, Line::styled(format!(" as {}", clean(account)), t.dim));
+                    lines.insert(
+                        title_rows,
+                        Line::styled(format!(" as {}", clean(account)), t.dim),
+                    );
                 }
                 if let Some(body) = &w.body {
                     let bar = t.icons.border.vertical_left;

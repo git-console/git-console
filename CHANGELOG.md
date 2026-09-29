@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `R` in the CI view re-runs the failed jobs of the chosen job's workflow
+  run. ngt shows the run, its attempt and the jobs, asks (default No),
+  sends once, and says when the new attempt started (NEX-31, ADR 0024).
 - `l` in the CI view opens a GitHub Actions job's log: a failed job's at
   its first error, with `n`/`N` between errors and `t` for times. A big
   log is read from its end; the token never goes to the log's storage

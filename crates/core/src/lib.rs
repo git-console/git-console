@@ -23,6 +23,7 @@ pub mod landed;
 pub mod merge;
 pub mod paths;
 pub mod provider;
+pub mod rerun;
 pub mod review;
 pub mod session;
 pub mod syntax;

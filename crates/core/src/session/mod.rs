@@ -232,6 +232,18 @@ pub enum Update {
         not_ready: bool,
         message: String,
     },
+    /// A re-run ready to confirm (NEX-31, ADR 0024).
+    RerunPrepared(Box<crate::rerun::RerunPlan>),
+    /// A re-run that did not reach the host: refused before asking, not
+    /// prepared, or another write runs. Nothing was sent.
+    RerunRefused { pr: PrId, message: String },
+    /// A re-run was sent. `refresh_failed`: reading the PR again after it
+    /// failed, so its checks on screen are from before.
+    Rerun {
+        pr: PrId,
+        outcome: crate::rerun::RerunOutcome,
+        refresh_failed: Option<String>,
+    },
     /// Syntax colour for files of the stored diff for `head_oid` (NEX-72):
     /// per file, the colours of its hunk lines in order. A file left out
     /// stays plain (no known language, binary, too large).
@@ -303,6 +315,9 @@ impl Update {
             Self::DiffFailed { .. } => "DiffFailed",
             Self::JobLog { .. } => "JobLog",
             Self::JobLogFailed { .. } => "JobLogFailed",
+            Self::RerunPrepared(_) => "RerunPrepared",
+            Self::RerunRefused { .. } => "RerunRefused",
+            Self::Rerun { .. } => "Rerun",
             Self::Colours { .. } => "Colours",
             Self::ColoursFailed { .. } => "ColoursFailed",
             Self::Browsing { .. } => "Browsing",
@@ -369,6 +384,12 @@ pub enum Command {
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
+    /// Prepare re-running the failed jobs of the run this job belongs to
+    /// (NEX-31, ADR 0024): read the run and its jobs. Answered with
+    /// `RerunPrepared` or `RerunRefused`.
+    PrepareRerun { pr: PrId, job_id: u64 },
+    /// Send a prepared re-run, once. Answered with `Rerun`.
+    Rerun(Box<crate::rerun::RerunPlan>),
     /// Read a finished job's log (NEX-31): `repo` is `owner/name`, the job
     /// a check run's database ID. Not stored. Answered with `JobLog` or
     /// `JobLogFailed`; a newer request replaces one still running.
@@ -649,6 +670,14 @@ enum Done<P> {
     Coloured(PrId, PathBuf, Result<Coloured>),
     /// A job's log, laid out as rows.
     Logged(u64, Result<crate::ci_log::LogRows>),
+    /// A re-run prepared, and the cache of the account it read for.
+    RerunPrepared(PrId, PathBuf, Result<crate::rerun::RerunPlan>),
+    /// A re-run sent: what happened, and whether reading the PR again worked.
+    Rerun(
+        Box<crate::rerun::RerunPlan>,
+        crate::rerun::RerunOutcome,
+        Result<()>,
+    ),
     /// A prepare, and the cache of the account it read for.
     Prepared(WriteTarget, WriteKind, PathBuf, Result<WriteContext>),
     /// A write, the result, and whether fetching the PR again worked.
@@ -816,6 +845,8 @@ struct Session<P> {
     state_dir: Option<PathBuf>,
     /// The last write prepared, for the account whose cache this is.
     prepared: Option<(WriteTarget, WriteKind, PathBuf)>,
+    /// The last re-run prepared, for the account whose cache this is.
+    rerun_prepared: Option<(crate::rerun::RerunPlan, PathBuf)>,
     /// Repos of my world beyond my sections' (NEX-48).
     world_repos: Vec<String>,
     /// When my world's events are due; `None` until connected.
@@ -1310,6 +1341,184 @@ impl<P: Provider + Send + Sync> Session<P> {
             };
             Done::Written(w, result, refreshed)
         }))
+    }
+
+    /// Read what a re-run acts on: the job's run, and its jobs that did not
+    /// pass. Nothing is sent.
+    async fn prepare_rerun<'a>(
+        &mut self,
+        pr: PrId,
+        job_id: u64,
+    ) -> std::result::Result<Pending<'a, P>, Box<Update>>
+    where
+        P: 'a,
+    {
+        let refused = |pr: PrId, message: String| Box::new(Update::RerunRefused { pr, message });
+        let (Some(provider), Some((cache, _))) = (self.provider.clone(), self.shown.clone()) else {
+            return Err(refused(pr, "not connected to the host".into()));
+        };
+        let view = match cache.get_pr(pr.clone()).await {
+            Ok(Some(view)) => view,
+            Ok(None) => return Err(refused(pr, "the PR is not in the cache".into())),
+            Err(e) => return Err(refused(pr, e.to_string())),
+        };
+        let pr_ref = view.summary.pr_ref.clone();
+        let pr_head = view
+            .summary
+            .details
+            .as_ref()
+            .and_then(|d| d.head_sha.clone());
+        Ok(Box::pin(async move {
+            let result = async {
+                let repo = &pr_ref.full_name;
+                let run = provider.run_of_job(repo, job_id).await?;
+                let failed = provider.failed_jobs(repo, run.id).await?;
+                Ok(crate::rerun::RerunPlan {
+                    pr: pr.clone(),
+                    pr_ref: pr_ref.clone(),
+                    run,
+                    failed,
+                    pr_head,
+                })
+            }
+            .await;
+            Done::RerunPrepared(pr, cache.path().to_owned(), result)
+        }))
+    }
+
+    async fn rerun_prepared(
+        &mut self,
+        pr: PrId,
+        cache: PathBuf,
+        result: Result<crate::rerun::RerunPlan>,
+    ) -> bool {
+        let plan = match result {
+            Ok(plan) => plan,
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "preparing a re-run failed: {}",
+                    e.log_text()
+                );
+                return self
+                    .send(Update::RerunRefused {
+                        pr,
+                        message: e.to_string(),
+                    })
+                    .await;
+            }
+        };
+        if let Some(why) = crate::rerun::refusal(&plan) {
+            return self.send(Update::RerunRefused { pr, message: why }).await;
+        }
+        // Only this plan, for this account, may be sent.
+        self.rerun_prepared = Some((plan.clone(), cache));
+        self.send(Update::RerunPrepared(Box::new(plan))).await
+    }
+
+    /// Send a prepared re-run once, then read the run and the PR again.
+    async fn rerun<'a>(
+        &mut self,
+        plan: Box<crate::rerun::RerunPlan>,
+    ) -> std::result::Result<Pending<'a, P>, Box<Update>>
+    where
+        P: 'a,
+    {
+        let prepared = self.rerun_prepared.take();
+        let (provider, cache) = match (self.provider.clone(), self.shown.clone(), prepared) {
+            (Some(p), Some((cache, _)), Some((prepared, path)))
+                if prepared == *plan && path == cache.path() =>
+            {
+                (p, cache)
+            }
+            _ => {
+                return Err(Box::new(Update::RerunRefused {
+                    pr: plan.pr.clone(),
+                    message: "the re-run was not prepared for this account; nothing was sent"
+                        .into(),
+                }));
+            }
+        };
+        let node_id = match cache.get_pr(plan.pr.clone()).await {
+            Ok(Some(view)) => Some(view.node_id),
+            _ => None,
+        };
+        let clock = self.clock;
+        Ok(Box::pin(async move {
+            let repo = plan.pr_ref.full_name.clone();
+            let outcome = match provider.rerun_failed(&repo, plan.run.id).await {
+                // GitHub shows the new attempt a moment after its 201:
+                // read the run up to three times, a second apart.
+                Ok(()) => {
+                    let mut seen = crate::rerun::RerunOutcome::Accepted;
+                    for i in 0..3 {
+                        if i > 0 {
+                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        }
+                        let after = provider.run_info(&repo, plan.run.id).await;
+                        seen = crate::rerun::outcome(plan.run.attempt, &after);
+                        if seen != crate::rerun::RerunOutcome::Accepted {
+                            break;
+                        }
+                    }
+                    seen
+                }
+                Err(e) if e.may_have_applied() => crate::rerun::RerunOutcome::Unknown(format!(
+                    "the answer was lost ({e}); the re-run may have started"
+                )),
+                Err(e) => {
+                    let scope = if e.to_string().contains("HTTP 403") {
+                        "; re-running needs the repo scope, or Actions write for a fine-grained token"
+                    } else {
+                        ""
+                    };
+                    crate::rerun::RerunOutcome::Failed(format!("{e}{scope}"))
+                }
+            };
+            let started = clock();
+            let refreshed = match node_id {
+                Some(id) => match provider.pr_detail(&id).await {
+                    Ok(detail) => cache.record_pr_detail(started, detail).await,
+                    Err(e) => Err(e),
+                },
+                None => Err(Error::Internal("the PR is not in the cache".into())),
+            };
+            Done::Rerun(plan, outcome, refreshed)
+        }))
+    }
+
+    /// A re-run's outcome, after showing the PR as fetched again (NEX-105:
+    /// never call stale checks fresh).
+    async fn rerun_done(
+        &mut self,
+        plan: Box<crate::rerun::RerunPlan>,
+        outcome: crate::rerun::RerunOutcome,
+        refreshed: Result<()>,
+    ) -> bool {
+        let read = match (refreshed, &self.shown) {
+            (Err(e), _) => Err(e),
+            (Ok(()), Some((cache, _))) => cache.get_pr(plan.pr.clone()).await,
+            (Ok(()), None) => Ok(None),
+        };
+        let refresh_failed = match read {
+            Ok(Some(pr)) => {
+                if !self.send(Update::Pr(Box::new(pr))).await {
+                    return false;
+                }
+                None
+            }
+            Ok(None) => Some("the PR is not in the cache".to_owned()),
+            Err(e) => {
+                tracing::warn!("fetching the PR after a re-run failed: {}", e.log_text());
+                Some(e.to_string())
+            }
+        };
+        self.send(Update::Rerun {
+            pr: plan.pr.clone(),
+            outcome,
+            refresh_failed,
+        })
+        .await
     }
 
     /// A write's outcome, after showing the PR as fetched again. The
@@ -2105,6 +2314,7 @@ pub async fn run<P, C, F>(
         events_claim: None,
         state_dir,
         prepared: None,
+        rerun_prepared: None,
     };
     if let Some((_, label)) = s.shown.clone()
         && (!s
@@ -2302,6 +2512,32 @@ pub async fn run<P, C, F>(
                         }
                     }
                 }
+                Some(Command::PrepareRerun { pr, job_id }) => {
+                    if write_pending.is_some() {
+                        s.send(Update::RerunRefused { pr, message: "another write is still running".into() }).await
+                    } else {
+                        match s.prepare_rerun(pr, job_id).await {
+                            Ok(fut) => {
+                                write_pending = Some(fut);
+                                true
+                            }
+                            Err(u) => s.send(*u).await,
+                        }
+                    }
+                }
+                Some(Command::Rerun(plan)) => {
+                    if write_pending.is_some() {
+                        s.send(Update::RerunRefused { pr: plan.pr.clone(), message: "another write is still running; nothing was sent".into() }).await
+                    } else {
+                        match s.rerun(plan).await {
+                            Ok(fut) => {
+                                write_pending = Some(fut);
+                                true
+                            }
+                            Err(u) => s.send(*u).await,
+                        }
+                    }
+                }
                 Some(Command::Write(w)) => {
                     if write_pending.is_some() {
                         s.send(Session::<P>::write_failed(w.target, w.kind, "another write is still running; nothing was sent".into())).await
@@ -2329,6 +2565,8 @@ pub async fn run<P, C, F>(
                     | Done::Diffed(..)
                     | Done::Coloured(..)
                     | Done::Logged(..)
+                    | Done::RerunPrepared(..)
+                    | Done::Rerun(..)
                     | Done::Prefetched(..)
                     | Done::Resynced(..)
                     | Done::Events(..) => {
@@ -2341,6 +2579,8 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::Prepared(target, kind, cache, result) => s.prepared_done(target, kind, cache, result).await,
                     Done::Written(w, result, refreshed) => s.written(w, result, refreshed).await,
+                    Done::RerunPrepared(pr, cache, result) => s.rerun_prepared(pr, cache, result).await,
+                    Done::Rerun(plan, outcome, refreshed) => s.rerun_done(plan, outcome, refreshed).await,
                     _ => unreachable!("only writes run here"),
                 }
             },

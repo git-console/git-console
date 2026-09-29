@@ -54,6 +54,12 @@ struct State {
     answers: Mutex<VecDeque<Result<SearchResult>>>,
     /// `job_log` answers (NEX-31).
     job_logs: Mutex<VecDeque<Result<crate::ci::JobLog>>>,
+    /// `run_of_job` and `run_info` answers, in order.
+    run_infos: Mutex<VecDeque<Result<crate::rerun::RunInfo>>>,
+    failed_jobs: Mutex<VecDeque<Result<Vec<String>>>>,
+    /// Runs `rerun_failed` was sent for, and its answers.
+    reruns: Mutex<Vec<u64>>,
+    rerun_answers: Mutex<VecDeque<Result<()>>>,
     /// Answered when the queue is empty.
     fallback: Mutex<Option<Vec<PrRecord>>>,
     /// `clock()` at every search call.
@@ -233,6 +239,27 @@ impl Provider for Fake {
         self.0.blob_calls.lock().unwrap().push(oids.to_vec());
         let next = self.0.blobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no blobs answer".into())))
+    }
+
+    async fn run_of_job(&self, _full_name: &str, _job_id: u64) -> Result<crate::rerun::RunInfo> {
+        let next = self.0.run_infos.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no run answer".into())))
+    }
+
+    async fn run_info(&self, _full_name: &str, _run_id: u64) -> Result<crate::rerun::RunInfo> {
+        let next = self.0.run_infos.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no run answer".into())))
+    }
+
+    async fn failed_jobs(&self, _full_name: &str, _run_id: u64) -> Result<Vec<String>> {
+        let next = self.0.failed_jobs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no failed-jobs answer".into())))
+    }
+
+    async fn rerun_failed(&self, _full_name: &str, run_id: u64) -> Result<()> {
+        self.0.reruns.lock().unwrap().push(run_id);
+        let next = self.0.rerun_answers.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(()))
     }
 
     async fn job_log(&self, _full_name: &str, _job_id: u64) -> Result<crate::ci::JobLog> {
@@ -5007,5 +5034,215 @@ mod job_logs {
                 "{u:?}"
             );
         }
+    }
+}
+
+/// NEX-31, ADR 0024: a re-run is prepared, confirmed, sent once, and the
+/// run's attempt says whether it started. Nothing unprepared is sent.
+mod rerun {
+    use super::*;
+    use crate::rerun::{RerunOutcome, RunInfo};
+
+    fn run(status: &str, attempt: u32) -> RunInfo {
+        RunInfo {
+            id: 42,
+            name: "Lint".into(),
+            attempt,
+            status: status.into(),
+            conclusion: Some("failure".into()),
+            head_sha: "a".repeat(40),
+        }
+    }
+
+    async fn prepared(run_: &mut Run) -> Update {
+        run_.send(Command::PrepareRerun {
+            pr: pr_id(1),
+            job_id: 7,
+        })
+        .await;
+        run_.until(|u| matches!(u, Update::RerunPrepared(_) | Update::RerunRefused { .. }))
+            .await
+    }
+
+    async fn outcome(run_: &mut Run) -> Update {
+        run_.until(|u| matches!(u, Update::Rerun { .. } | Update::RerunRefused { .. }))
+            .await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_prepared_rerun_is_sent_once_and_its_attempt_proves_it() {
+        fresh_clock();
+        let (mut run_, state, _dir) = open_session("rerun-ok").await;
+        state
+            .run_infos
+            .lock()
+            .unwrap()
+            .push_back(Ok(run("completed", 1)));
+        state
+            .failed_jobs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec!["lint".into()]));
+        let Update::RerunPrepared(plan) = prepared(&mut run_).await else {
+            panic!("not prepared");
+        };
+        assert_eq!(plan.failed, ["lint"]);
+        state
+            .run_infos
+            .lock()
+            .unwrap()
+            .push_back(Ok(run("queued", 2)));
+        run_.send(Command::Rerun(plan)).await;
+        let u = outcome(&mut run_).await;
+        assert!(
+            matches!(
+                &u,
+                Update::Rerun {
+                    outcome: RerunOutcome::Started { attempt: 2 },
+                    ..
+                }
+            ),
+            "{u:?}"
+        );
+        assert_eq!(*state.reruns.lock().unwrap(), [42]);
+    }
+
+    /// GitHub shows the new attempt a moment after its 201 (seen live on
+    /// the sandbox): a later read still proves the start; none at all is
+    /// "accepted", not "may have started".
+    #[tokio::test(start_paused = true)]
+    async fn a_new_attempt_that_shows_late_still_counts() {
+        fresh_clock();
+        let (mut run_, state, _dir) = open_session("rerun-late").await;
+        for (reads, want) in [
+            (vec![1, 2], RerunOutcome::Started { attempt: 2 }),
+            (vec![1, 1, 1], RerunOutcome::Accepted),
+        ] {
+            state
+                .run_infos
+                .lock()
+                .unwrap()
+                .push_back(Ok(run("completed", 1)));
+            state
+                .failed_jobs
+                .lock()
+                .unwrap()
+                .push_back(Ok(vec!["lint".into()]));
+            let Update::RerunPrepared(plan) = prepared(&mut run_).await else {
+                panic!("not prepared");
+            };
+            for a in reads {
+                state
+                    .run_infos
+                    .lock()
+                    .unwrap()
+                    .push_back(Ok(run("queued", a)));
+            }
+            run_.send(Command::Rerun(plan)).await;
+            let u = outcome(&mut run_).await;
+            assert!(
+                matches!(&u, Update::Rerun { outcome, .. } if *outcome == want),
+                "{u:?}"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_running_run_is_refused_and_nothing_is_sent() {
+        fresh_clock();
+        let (mut run_, state, _dir) = open_session("rerun-running").await;
+        state
+            .run_infos
+            .lock()
+            .unwrap()
+            .push_back(Ok(run("in_progress", 1)));
+        state.failed_jobs.lock().unwrap().push_back(Ok(vec![]));
+        let u = prepared(&mut run_).await;
+        assert!(matches!(u, Update::RerunRefused { .. }), "{u:?}");
+        assert!(state.reruns.lock().unwrap().is_empty());
+    }
+
+    /// Only the plan the session prepared goes out; a changed one is
+    /// refused (the user confirmed what was prepared, nothing else).
+    #[tokio::test(start_paused = true)]
+    async fn an_unprepared_rerun_is_never_sent() {
+        fresh_clock();
+        let (mut run_, state, _dir) = open_session("rerun-unprepared").await;
+        state
+            .run_infos
+            .lock()
+            .unwrap()
+            .push_back(Ok(run("completed", 1)));
+        state
+            .failed_jobs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec!["lint".into()]));
+        let Update::RerunPrepared(mut plan) = prepared(&mut run_).await else {
+            panic!("not prepared");
+        };
+        plan.run.id = 43;
+        run_.send(Command::Rerun(plan)).await;
+        let u = outcome(&mut run_).await;
+        assert!(matches!(u, Update::RerunRefused { .. }), "{u:?}");
+        assert!(state.reruns.lock().unwrap().is_empty());
+    }
+
+    /// A lost answer is unknown, never a failure or a success; a 403 names
+    /// the permission.
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_answer_is_unknown_and_a_403_names_the_scope() {
+        fresh_clock();
+        let (mut run_, state, _dir) = open_session("rerun-errors").await;
+        let answers = [
+            Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            },
+            Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 403: Resource not accessible by integration".into(),
+            },
+        ];
+        for (i, err) in answers.into_iter().enumerate() {
+            state
+                .run_infos
+                .lock()
+                .unwrap()
+                .push_back(Ok(run("completed", 1)));
+            state
+                .failed_jobs
+                .lock()
+                .unwrap()
+                .push_back(Ok(vec!["lint".into()]));
+            let Update::RerunPrepared(plan) = prepared(&mut run_).await else {
+                panic!("not prepared");
+            };
+            state.rerun_answers.lock().unwrap().push_back(Err(err));
+            run_.send(Command::Rerun(plan)).await;
+            let u = outcome(&mut run_).await;
+            match (i, &u) {
+                (
+                    0,
+                    Update::Rerun {
+                        outcome: RerunOutcome::Unknown(why),
+                        ..
+                    },
+                ) => {
+                    assert!(why.contains("may have started"), "{why}");
+                }
+                (
+                    1,
+                    Update::Rerun {
+                        outcome: RerunOutcome::Failed(why),
+                        ..
+                    },
+                ) => {
+                    assert!(why.contains("Actions write"), "{why}");
+                }
+                _ => panic!("{i}: {u:?}"),
+            }
+        }
+        assert_eq!(state.reruns.lock().unwrap().len(), 2, "each sent once");
     }
 }

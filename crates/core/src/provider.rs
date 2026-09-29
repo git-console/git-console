@@ -199,6 +199,32 @@ pub trait Provider {
     /// answers 403).
     fn ci_retention(&self, full_name: &str) -> impl Future<Output = Result<Option<u32>>> + Send;
 
+    /// The workflow run a job belongs to, by the job's ID (a check run's
+    /// database ID, NEX-31).
+    fn run_of_job(
+        &self,
+        full_name: &str,
+        job_id: u64,
+    ) -> impl Future<Output = Result<crate::rerun::RunInfo>> + Send;
+
+    /// A workflow run by its ID.
+    fn run_info(
+        &self,
+        full_name: &str,
+        run_id: u64,
+    ) -> impl Future<Output = Result<crate::rerun::RunInfo>> + Send;
+
+    /// The names of a run's latest-attempt jobs that did not pass.
+    fn failed_jobs(
+        &self,
+        full_name: &str,
+        run_id: u64,
+    ) -> impl Future<Output = Result<Vec<String>>> + Send;
+
+    /// Re-run a run's failed jobs: a write, sent once (ADR 0024).
+    fn rerun_failed(&self, full_name: &str, run_id: u64)
+    -> impl Future<Output = Result<()>> + Send;
+
     /// The log of a finished job, by its check run's database ID (NEX-31):
     /// the whole log, or its last part when it is big. A job that still
     /// runs has none yet: `NotFound`.

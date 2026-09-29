@@ -1,6 +1,7 @@
 //! GitHub provider (ADRs 0008, 0013): our own small GraphQL client.
 
 pub mod access;
+pub mod actions;
 pub mod activity;
 pub mod auth;
 pub mod blobs;
@@ -262,6 +263,22 @@ impl Provider for GitHub {
         oids: &[String],
     ) -> Result<Vec<(String, Option<ngt_core::diff::Blob>)>> {
         blobs::blobs(&self.client, full_name, oids).await
+    }
+
+    async fn run_of_job(&self, full_name: &str, job_id: u64) -> Result<ngt_core::rerun::RunInfo> {
+        actions::run_of_job(&self.client, full_name, job_id).await
+    }
+
+    async fn run_info(&self, full_name: &str, run_id: u64) -> Result<ngt_core::rerun::RunInfo> {
+        actions::run(&self.client, full_name, run_id).await
+    }
+
+    async fn failed_jobs(&self, full_name: &str, run_id: u64) -> Result<Vec<String>> {
+        actions::failed_jobs(&self.client, full_name, run_id).await
+    }
+
+    async fn rerun_failed(&self, full_name: &str, run_id: u64) -> Result<()> {
+        actions::rerun_failed(&self.client, full_name, run_id).await
     }
 
     async fn job_log(&self, full_name: &str, job_id: u64) -> Result<ngt_core::ci::JobLog> {

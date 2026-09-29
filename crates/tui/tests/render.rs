@@ -3947,6 +3947,7 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 h
             }),
         ),
+        ("re-run confirm", false, Box::new(ci_view::asked)),
         (
             "reviewer picker",
             false,
@@ -4286,7 +4287,7 @@ mod ci_view {
     }
 
     /// The list, then `C` on the first PR, with its checks loaded.
-    fn shown(icons: IconSet) -> Harness {
+    pub(super) fn shown(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.press(KeyCode::Char('C'));
         h.app.update(&Update::Pr(Box::new(detail())));
@@ -4498,6 +4499,122 @@ mod ci_view {
         let screen = h.screen(80, 24);
         assert!(
             screen.contains("only GitHub Actions jobs have a log here"),
+            "{screen}"
+        );
+    }
+
+    /// The run of `test (linux)`, ready to confirm: two jobs failed, and
+    /// the run is for an older commit than the PR's head.
+    pub(super) fn rerun_plan() -> ngt_core::rerun::RerunPlan {
+        let pr = queue()[0].clone();
+        ngt_core::rerun::RerunPlan {
+            pr: pr.id,
+            pr_ref: pr.pr_ref,
+            run: ngt_core::rerun::RunInfo {
+                id: 36_435_728_147,
+                name: "CI".into(),
+                attempt: 1,
+                status: "completed".into(),
+                conclusion: Some("failure".into()),
+                head_sha: "a".repeat(40),
+            },
+            failed: vec!["test (linux)".into(), "test (macos)".into()],
+            pr_head: Some("b".repeat(40)),
+        }
+    }
+
+    /// `R` then the question: what runs again, on which commit.
+    pub(super) fn asked() -> Harness {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('R'));
+        h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+        h
+    }
+
+    #[test]
+    fn rerun_confirm_80x24() {
+        insta::assert_snapshot!(asked().screen(80, 24));
+    }
+
+    /// A title that wraps keeps its rows together; the account follows it
+    /// (seen live: it split `…test on / o/r#3`).
+    #[test]
+    fn the_account_follows_a_wrapped_title() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('R'));
+        let mut plan = rerun_plan();
+        plan.run.name = "a workflow whose name is long enough to wrap".into();
+        h.app.update(&Update::RerunPrepared(Box::new(plan)));
+        let screen = h.screen(80, 24);
+        let row = |needle: &str| screen.lines().position(|l| l.contains(needle)).unwrap();
+        // The dialog's own rows: the view's header also names the PR.
+        assert!(
+            row("wrap on org/api-gateway#4812") < row("as torben@github.com"),
+            "{screen}"
+        );
+    }
+
+    /// `R` asks the session to prepare for the chosen job; only `y` sends,
+    /// and it sends exactly what was prepared.
+    #[test]
+    fn r_asks_and_only_y_sends_the_prepared_rerun() {
+        let mut h = shown(IconSet::Unicode);
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Char('R'));
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert_eq!(
+            sent,
+            [Command::PrepareRerun {
+                pr: queue()[0].id.clone(),
+                job_id: 6
+            }]
+        );
+        h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+        h.press(KeyCode::Char('n'));
+        assert!(h.commands.try_recv().is_err(), "n sends nothing");
+        assert!(h.screen(80, 24).contains("cancelled; nothing was sent"));
+
+        let mut h = asked();
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Char('y'));
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert_eq!(sent, [Command::Rerun(Box::new(rerun_plan()))]);
+        h.app.update(&Update::Rerun {
+            pr: queue()[0].id.clone(),
+            outcome: ngt_core::rerun::RerunOutcome::Started { attempt: 2 },
+            refresh_failed: None,
+        });
+        let screen = h.screen(100, 24);
+        assert!(
+            screen.contains("re-run started (attempt 2); the checks below are fresh"),
+            "{screen}"
+        );
+    }
+
+    /// A refusal ends the flow and says why; a lost answer is not called
+    /// a failure or a success.
+    #[test]
+    fn a_refused_or_unknown_rerun_says_so() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('R'));
+        h.app.update(&Update::RerunRefused {
+            pr: queue()[0].id.clone(),
+            message: "the run has not ended yet; re-run it when it has".into(),
+        });
+        assert!(h.screen(120, 24).contains("the run has not ended yet"));
+        let mut h = asked();
+        h.press(KeyCode::Char('y'));
+        h.app.update(&Update::Rerun {
+            pr: queue()[0].id.clone(),
+            outcome: ngt_core::rerun::RerunOutcome::Unknown(
+                "the answer was lost (timed out); the re-run may have started".into(),
+            ),
+            refresh_failed: Some("timed out".into()),
+        });
+        let screen = h.screen(200, 24);
+        assert!(screen.contains("may have started"), "{screen}");
+        assert!(
+            screen.contains("the checks below are from before"),
             "{screen}"
         );
     }

@@ -2561,3 +2561,93 @@ mod job_logs {
         assert!(err.to_string().contains("no link"), "{err}");
     }
 }
+
+/// NEX-31: what a re-run reads and sends. The POST goes out once, even
+/// when the answer is a 502 (GitHub has no idempotency key).
+mod actions {
+    use super::*;
+
+    async fn client() -> (MockServer, Client) {
+        let server = MockServer::start().await;
+        let client = Client::for_local_test(
+            &format!("{}/graphql", server.uri()),
+            SecretString::from(TOKEN.to_owned()),
+            fast(),
+        )
+        .unwrap();
+        (server, client)
+    }
+
+    #[tokio::test]
+    async fn a_job_leads_to_its_run_and_its_failed_jobs() {
+        let (server, client) = client().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/jobs/7"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "id": 7, "run_id": 42 })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": 42, "name": "Lint", "run_attempt": 1, "status": "completed",
+                "conclusion": "failure", "head_sha": "a".repeat(40)
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "total_count": 4, "jobs": [
+                { "name": "lint", "conclusion": "failure" },
+                { "name": "vet", "conclusion": "success" },
+                { "name": "build", "conclusion": "cancelled" },
+                { "name": "docs", "conclusion": "skipped" }
+            ] }),
+            ))
+            .mount(&server)
+            .await;
+        let run = ngt_github::actions::run_of_job(&client, "o/r", 7)
+            .await
+            .unwrap();
+        assert_eq!(
+            (run.id, run.attempt, run.status.as_str()),
+            (42, 1, "completed")
+        );
+        let failed = ngt_github::actions::failed_jobs(&client, "o/r", 42)
+            .await
+            .unwrap();
+        assert_eq!(failed, ["lint", "build"]);
+    }
+
+    #[tokio::test]
+    async fn the_rerun_is_sent_once_even_on_a_502() {
+        let (server, client) = client().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
+            .respond_with(ResponseTemplate::new(502))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let err = ngt_github::actions::rerun_failed(&client, "o/r", 42)
+            .await
+            .unwrap_err();
+        assert!(err.may_have_applied(), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_rerun_goes_to_the_runs_path_with_the_token() {
+        let (server, client) = client().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
+            .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        ngt_github::actions::rerun_failed(&client, "o/r", 42)
+            .await
+            .unwrap();
+    }
+}

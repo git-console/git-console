@@ -359,6 +359,32 @@ impl Client {
         }
     }
 
+    /// One REST POST, sent once and never retried (ADR 0019, ADR 0024): a
+    /// lost answer may have applied it. `path` as for `rest_get`. A 404 is
+    /// `NotFound`; the answer's body is not read further.
+    pub async fn rest_post_once(&self, path: &str, body: &serde_json::Value) -> Result<()> {
+        checked_path(path)?;
+        let url = format!("{}{path}", self.rest_base);
+        match self
+            .send(
+                |http| {
+                    http.post(&url)
+                        .header("X-GitHub-Api-Version", API_VERSION)
+                        .json(body)
+                },
+                "POST",
+            )
+            .await
+        {
+            Err(Error::Host { message, .. }) if message.starts_with("HTTP 404") => {
+                Err(Error::NotFound {
+                    what: format!("{path} on {}", self.host),
+                })
+            }
+            other => other.map(|_| ()),
+        }
+    }
+
     async fn send_get(&self, url: &str) -> Result<(HeaderMap, Vec<u8>)> {
         self.send(
             |http| http.get(url).header("X-GitHub-Api-Version", API_VERSION),

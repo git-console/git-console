@@ -15,7 +15,8 @@ What works (see `CHANGELOG.md`):
   review, and the diff. Approve, request changes and comment, each
   confirmed before it is sent.
 - `:ci` (`C`): a PR's checks, grouped by workflow, worst first; `l`
-  opens a job's log at its first error.
+  opens a job's log at its first error; `R` re-runs failed jobs after
+  you confirm.
 - `:activity` (`a`): what happened in your repos since you last looked.
 - `:landed` (`L`): what landed on the default branches, with each commit's
   PR, the CI on it, the first release that holds it, and what changed

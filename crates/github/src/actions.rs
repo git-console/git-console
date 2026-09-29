@@ -1,0 +1,95 @@
+//! GitHub Actions runs and jobs over REST (NEX-31): what a re-run needs.
+//! Checked on cli/cli (2026-09-29): a job names its run; a run has its
+//! attempt, status, conclusion and head; `filter=latest` lists the jobs of
+//! the latest attempt.
+
+use ngt_core::rerun::{RunInfo, did_not_pass};
+use ngt_core::{Error, Result};
+use serde::Deserialize;
+
+use crate::client::Client;
+use crate::files::checked_name;
+
+#[derive(Deserialize)]
+struct Job {
+    run_id: u64,
+}
+
+#[derive(Deserialize)]
+struct Run {
+    id: u64,
+    name: Option<String>,
+    run_attempt: Option<u32>,
+    status: Option<String>,
+    conclusion: Option<String>,
+    head_sha: String,
+}
+
+#[derive(Deserialize)]
+struct Jobs {
+    jobs: Vec<JobState>,
+}
+
+#[derive(Deserialize)]
+struct JobState {
+    name: String,
+    conclusion: Option<String>,
+}
+
+fn run_info(r: Run) -> Result<RunInfo> {
+    // Without these the run cannot be judged: say so, never guess.
+    let bad = |what: &str| Error::Host {
+        host: "github.com".into(),
+        message: format!("unexpected answer: a run without its {what}"),
+    };
+    Ok(RunInfo {
+        id: r.id,
+        name: r.name.unwrap_or_default(),
+        attempt: r.run_attempt.ok_or_else(|| bad("attempt"))?,
+        status: r.status.ok_or_else(|| bad("status"))?,
+        conclusion: r.conclusion,
+        head_sha: r.head_sha,
+    })
+}
+
+pub async fn run_of_job(client: &Client, full_name: &str, job_id: u64) -> Result<RunInfo> {
+    let name = checked_name(full_name)?;
+    let (job, _) = client
+        .rest_get::<Job>(&format!("/repos/{name}/actions/jobs/{job_id}"))
+        .await?;
+    run(client, full_name, job.run_id).await
+}
+
+pub async fn run(client: &Client, full_name: &str, run_id: u64) -> Result<RunInfo> {
+    let name = checked_name(full_name)?;
+    let (r, _) = client
+        .rest_get::<Run>(&format!("/repos/{name}/actions/runs/{run_id}"))
+        .await?;
+    run_info(r)
+}
+
+pub async fn failed_jobs(client: &Client, full_name: &str, run_id: u64) -> Result<Vec<String>> {
+    let name = checked_name(full_name)?;
+    let (jobs, _) = client
+        .rest_get::<Jobs>(&format!(
+            "/repos/{name}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"
+        ))
+        .await?;
+    Ok(jobs
+        .jobs
+        .into_iter()
+        .filter(|j| did_not_pass(j.conclusion.as_deref()))
+        .map(|j| j.name)
+        .collect())
+}
+
+/// Sent once: GitHub has no idempotency key (ADR 0019).
+pub async fn rerun_failed(client: &Client, full_name: &str, run_id: u64) -> Result<()> {
+    let name = checked_name(full_name)?;
+    client
+        .rest_post_once(
+            &format!("/repos/{name}/actions/runs/{run_id}/rerun-failed-jobs"),
+            &serde_json::json!({}),
+        )
+        .await
+}

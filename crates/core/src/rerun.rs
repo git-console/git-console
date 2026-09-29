@@ -1,0 +1,193 @@
+//! Re-run the failed jobs of a workflow run (NEX-31, ADR 0024): the same
+//! three steps as a review write (ADR 0019). Prepare reads the run, a
+//! refusal that needs no question ends there, the user confirms what the
+//! host will do, and the request is sent once. After it, the run is read
+//! again: its attempt tells whether the re-run started.
+
+use ngt_proto::{PrId, PrRef};
+
+/// A workflow run as the host reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunInfo {
+    pub id: u64,
+    /// The workflow's name, host text: clean it to show it.
+    pub name: String,
+    /// How many times it ran; a re-run adds one.
+    pub attempt: u32,
+    /// `queued`, `in_progress`, `completed`, … verbatim.
+    pub status: String,
+    /// `success`, `failure`, `cancelled`, … when completed, verbatim.
+    pub conclusion: Option<String>,
+    pub head_sha: String,
+}
+
+/// One re-run, ready to send after the user confirms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RerunPlan {
+    pub pr: PrId,
+    pub pr_ref: PrRef,
+    pub run: RunInfo,
+    /// The names of the latest attempt's jobs that did not pass.
+    pub failed: Vec<String>,
+    /// The PR's head as the cache holds it, to say when the run is for an
+    /// older commit.
+    pub pr_head: Option<String>,
+}
+
+/// What happened after the request was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RerunOutcome {
+    /// The run's attempt went up: the re-run started.
+    Started { attempt: u32 },
+    /// GitHub accepted it (201), but the run did not show the new attempt
+    /// yet: GitHub shows it a moment later (seen live, NEX-31).
+    Accepted,
+    /// The answer was lost: the re-run may have started. Never sent again
+    /// by itself.
+    Unknown(String),
+    /// The host refused it; nothing changed.
+    Failed(String),
+}
+
+/// Conclusions of a job that did not pass: what "re-run failed jobs"
+/// runs again.
+pub fn did_not_pass(conclusion: Option<&str>) -> bool {
+    matches!(
+        conclusion,
+        Some("failure" | "cancelled" | "timed_out" | "startup_failure")
+    )
+}
+
+/// Why a re-run cannot go ahead, before anything is asked. `None`: it can.
+pub fn refusal(plan: &RerunPlan) -> Option<String> {
+    if plan.run.status != "completed" {
+        return Some("the run has not ended yet; re-run it when it has".into());
+    }
+    if plan.failed.is_empty() {
+        return Some("no job of this run failed".into());
+    }
+    None
+}
+
+/// The lines of the confirmation: the action, the run and its attempt, the
+/// jobs, and the commit when it is not the PR's head.
+pub fn describe(plan: &RerunPlan) -> Vec<String> {
+    let short = |oid: &str| oid.chars().take(12).collect::<String>();
+    let clean = crate::text::clean;
+    let mut lines = vec![
+        format!(
+            "Re-run the failed jobs of {} on {}",
+            clean(&plan.run.name),
+            plan.pr_ref
+        ),
+        format!(
+            "run {}, attempt {} → {}, commit {}",
+            plan.run.id,
+            plan.run.attempt,
+            plan.run.attempt + 1,
+            short(&plan.run.head_sha)
+        ),
+    ];
+    const SHOWN: usize = 5;
+    let mut jobs: Vec<String> = plan.failed.iter().take(SHOWN).map(|j| clean(j)).collect();
+    if plan.failed.len() > SHOWN {
+        jobs.push(format!("and {} more", plan.failed.len() - SHOWN));
+    }
+    lines.push(format!("jobs: {}", jobs.join(", ")));
+    if let Some(head) = &plan.pr_head
+        && *head != plan.run.head_sha
+    {
+        lines.push(format!(
+            "This run is for commit {}; the PR's head is {} now.",
+            short(&plan.run.head_sha),
+            short(head)
+        ));
+    }
+    lines
+}
+
+/// The outcome of an accepted re-run, from the attempt before and the run
+/// read after it.
+pub fn outcome(before: u32, after: &crate::Result<RunInfo>) -> RerunOutcome {
+    match after {
+        Ok(run) if run.attempt > before => RerunOutcome::Started {
+            attempt: run.attempt,
+        },
+        _ => RerunOutcome::Accepted,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ngt_proto::Host;
+
+    fn plan(status: &str, failed: &[&str], head: &str) -> RerunPlan {
+        RerunPlan {
+            pr: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number: 7,
+            },
+            pr_ref: PrRef {
+                host: Host::github_com(),
+                full_name: "o/r".into(),
+                number: 7,
+            },
+            run: RunInfo {
+                id: 42,
+                name: "Lint".into(),
+                attempt: 1,
+                status: status.into(),
+                conclusion: Some("failure".into()),
+                head_sha: "a".repeat(40),
+            },
+            failed: failed.iter().map(|s| (*s).to_owned()).collect(),
+            pr_head: Some(head.into()),
+        }
+    }
+
+    #[test]
+    fn a_running_or_green_run_is_refused_before_asking() {
+        assert!(refusal(&plan("in_progress", &["a"], &"a".repeat(40))).is_some());
+        assert!(refusal(&plan("completed", &[], &"a".repeat(40))).is_some());
+        assert_eq!(refusal(&plan("completed", &["a"], &"a".repeat(40))), None);
+    }
+
+    #[test]
+    fn the_confirmation_names_the_run_the_jobs_and_an_old_commit() {
+        let p = plan("completed", &["lint", "vet"], &"b".repeat(40));
+        let lines = describe(&p);
+        assert_eq!(lines[0], "Re-run the failed jobs of Lint on o/r#7");
+        assert_eq!(lines[1], "run 42, attempt 1 → 2, commit aaaaaaaaaaaa");
+        assert_eq!(lines[2], "jobs: lint, vet");
+        assert_eq!(
+            lines[3],
+            "This run is for commit aaaaaaaaaaaa; the PR's head is bbbbbbbbbbbb now."
+        );
+        assert_eq!(
+            describe(&plan("completed", &["a"], &"a".repeat(40))).len(),
+            3
+        );
+    }
+
+    #[test]
+    fn only_a_new_attempt_proves_the_rerun_started() {
+        let run = |attempt| RunInfo {
+            attempt,
+            ..plan("completed", &["a"], "x").run
+        };
+        assert_eq!(
+            outcome(1, &Ok(run(2))),
+            RerunOutcome::Started { attempt: 2 }
+        );
+        // A 201 whose attempt does not show yet, or whose run cannot be
+        // read: accepted, never "may have started".
+        assert_eq!(outcome(1, &Ok(run(1))), RerunOutcome::Accepted);
+        let unread = Err(crate::Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        });
+        assert_eq!(outcome(1, &unread), RerunOutcome::Accepted);
+    }
+}
