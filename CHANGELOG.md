@@ -189,6 +189,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The last log lines before a normal exit (the TUI's run times) are no
+  longer lost at times: ngt waits for the log to reach the disk.
 - Closed and merged PRs leave big sections of open PRs at once. On busy
   repos most syncs of a big section are incomplete (PRs open and close
   while ngt reads the pages), and an incomplete sync removes nothing; ngt

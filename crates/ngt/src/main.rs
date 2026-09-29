@@ -56,7 +56,12 @@ fn main() -> ExitCode {
     };
 
     match run(&cli, stdin_tty, stdout_tty, out) {
-        Ok(status) => ExitCode::from(status),
+        Ok(status) => {
+            // The log writer is a thread: without a flush, the lines of
+            // the last moments (the TUI's run times, NEX-93) can be lost.
+            crate::log::flush_global(Duration::from_millis(500));
+            ExitCode::from(status)
+        }
         Err(err) => fail(&err, out),
     }
 }
