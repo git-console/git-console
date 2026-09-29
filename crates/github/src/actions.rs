@@ -26,6 +26,11 @@ struct Run {
 }
 
 #[derive(Deserialize)]
+struct Runs {
+    workflow_runs: Vec<Run>,
+}
+
+#[derive(Deserialize)]
 struct Jobs {
     jobs: Vec<JobState>,
 }
@@ -81,6 +86,25 @@ pub async fn failed_jobs(client: &Client, full_name: &str, run_id: u64) -> Resul
         .filter(|j| did_not_pass(j.conclusion.as_deref()))
         .map(|j| j.name)
         .collect())
+}
+
+/// The runs of one commit: by `head_sha`, never by branch (a fork PR's
+/// branch name belongs to the fork). At most 100: a commit has fewer.
+pub async fn runs_for_head(
+    client: &Client,
+    full_name: &str,
+    head_sha: &str,
+) -> Result<Vec<RunInfo>> {
+    let name = checked_name(full_name)?;
+    if !crate::since::is_oid(head_sha) {
+        return Err(Error::Internal(format!("`{head_sha}` is not a commit")));
+    }
+    let (runs, _) = client
+        .rest_get::<Runs>(&format!(
+            "/repos/{name}/actions/runs?head_sha={head_sha}&per_page=100"
+        ))
+        .await?;
+    runs.workflow_runs.into_iter().map(run_info).collect()
 }
 
 /// Sent once: GitHub has no idempotency key (ADR 0019).

@@ -724,3 +724,28 @@ mod agent {
         );
     }
 }
+
+/// NEX-31: `ci rerun` is a write. A bad PR is a usage error before
+/// anything else; without a token it stops at auth, never sending; `ci`
+/// alone is not a CLI command yet.
+#[test]
+fn ci_rerun_checks_its_input_and_needs_a_token() {
+    let sb = Sandbox::new("cirerun");
+    let bad = sb.run(&["--json", "ci", "rerun", "not-a-pr"], &[]);
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+    assert_eq!(json_error(&bad)["error"]["code"], "usage");
+    let shown = sb.run(&["--json", "ci", "o/r#1"], &[]);
+    assert_eq!(json_error(&shown)["error"]["code"], "not_implemented");
+    // Agents read it as NDJSON (the skill says so); paging flags do not fit.
+    let paged = sb.run(&["--ndjson", "--limit", "5", "ci", "rerun", "o/r#1"], &[]);
+    assert_eq!(json_error(&paged)["error"]["code"], "usage");
+    let ndjson = sb.run(&["--ndjson", "ci", "rerun", "o/r#1"], &[]);
+    assert_eq!(
+        json_error(&ndjson)["error"]["code"],
+        "auth",
+        "--ndjson is taken"
+    );
+    let no_token = sb.run(&["--json", "ci", "rerun", "o/r#1", "--confirm"], &[]);
+    assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
+    assert_eq!(json_error(&no_token)["error"]["code"], "auth");
+}

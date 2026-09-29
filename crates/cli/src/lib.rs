@@ -124,6 +124,12 @@ pub enum Fetch {
     /// Every section and my world (`sync`, NEX-92); with `--full` also
     /// the resync.
     All(ngt_core::grammar::SyncArgs),
+    /// Prepare the re-runs of a PR's failed runs, and send them with
+    /// `confirm` (`ci rerun`, NEX-31, ADR 0024).
+    Rerun {
+        target: ngt_core::grammar::PrTarget,
+        confirm: bool,
+    },
 }
 
 /// What a command prints, and the exit status: 0, or the status of the
@@ -155,6 +161,13 @@ where
         Command::Activity(_) | Command::Landed(_) | Command::Sync(_)
     );
     let status = matches!(command, Command::Pr(PrCommand::Status(_)));
+    let rerun = matches!(
+        command,
+        Command::Ci(ngt_core::grammar::CiArgs {
+            action: Some(ngt_core::grammar::CiAction::Rerun(_)),
+            ..
+        })
+    );
     let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
     if status && paging {
         return Err(Error::Usage(
@@ -163,7 +176,15 @@ where
                 .into(),
         ));
     }
-    if !feed && !status && cli.feed_flags() {
+    // `ci rerun` prints a record per run and always reads GitHub.
+    if rerun && (paging || cli.sync) {
+        return Err(Error::Usage(
+            "`ci rerun` takes --ndjson or --json, and none of --after, --fields, --limit or \
+             --sync: it always reads GitHub"
+                .into(),
+        ));
+    }
+    if !feed && !status && !rerun && cli.feed_flags() {
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with `activity`, \
              `landed` and `pr status`"
@@ -172,7 +193,24 @@ where
     }
     match command {
         Command::Pr(PrCommand::List(_)) => Err(Error::NotImplemented("pr list")),
-        Command::Ci(_) => Err(Error::NotImplemented("ci")),
+        Command::Ci(args) => match &args.action {
+            Some(ngt_core::grammar::CiAction::Rerun(r)) => {
+                let target = ngt_core::grammar::PrTarget::parse(&r.pr)?;
+                let src = source(Fetch::Rerun {
+                    target,
+                    confirm: r.confirm,
+                })
+                .await?;
+                let Some(report) = &src.rerun else {
+                    return Err(Error::Internal("the re-run did not run".into()));
+                };
+                Ok(Printed {
+                    text: feeds::rerun(report, out, &src.account, src.now_ms),
+                    status: report.exit_status(),
+                })
+            }
+            None => Err(Error::NotImplemented("ci")),
+        },
         Command::Pr(PrCommand::Show(args)) => {
             // A bad PR is a usage error, even before the command exists.
             ngt_core::grammar::PrTarget::parse(&args.pr)

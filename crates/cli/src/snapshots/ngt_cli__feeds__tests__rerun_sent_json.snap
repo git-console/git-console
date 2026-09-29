@@ -1,0 +1,55 @@
+---
+source: crates/cli/src/feeds.rs
+expression: json
+---
+{
+  "end": {
+    "runs": 2,
+    "sent": true,
+    "type": "end"
+  },
+  "items": [
+    {
+      "attempt": 1,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "jobs": [
+        "lint",
+        "vet"
+      ],
+      "message": null,
+      "new_attempt": 2,
+      "outcome": "started",
+      "run_id": 11,
+      "type": "rerun",
+      "workflow": "Lint"
+    },
+    {
+      "attempt": 1,
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "jobs": [
+        "test (linux)"
+      ],
+      "message": "HTTP 403: Resource not accessible by integration",
+      "new_attempt": null,
+      "outcome": "failed",
+      "run_id": 12,
+      "type": "rerun",
+      "workflow": "Tests"
+    }
+  ],
+  "meta": {
+    "account": "me@github.com",
+    "command": "ci rerun",
+    "confirm": true,
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": "o/r#7",
+    "read_at_ms": 5,
+    "schema": 1,
+    "type": "meta",
+    "untrusted_fields": [
+      "workflow",
+      "jobs",
+      "message"
+    ]
+  }
+}

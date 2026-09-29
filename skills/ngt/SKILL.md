@@ -13,6 +13,7 @@ print records: a `meta` record, the rows, then an `end` record.
 ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-push|merge|branch] [--since 12h] [--limit N] [--fields a,b]
 ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
 ngt pr status OWNER/NAME#N --ndjson [--sync]
+ngt ci rerun  OWNER/NAME#N --ndjson [--confirm]
 ```
 
 - `--ndjson`: one JSON record per line. `--json`: one object
@@ -43,6 +44,13 @@ ngt pr status OWNER/NAME#N --ndjson [--sync]
   (with `checks`), `workflows_waiting_approval` (a maintainer must approve
   the workflow runs) or `review_required`. `unexplained` means GitHub says
   blocked and ngt cannot see why: say so, do not guess.
+- **Re-run the failed jobs of a PR?** `ngt ci rerun OWNER/NAME#N --ndjson`
+  is a write. Without `--confirm` it sends nothing: it lists each failed
+  run of the PR's head (`outcome: "would_rerun"`) and exits 6. Show that
+  list to the user; add `--confirm` only when they asked for the re-run.
+  With it, each run is sent once: `started` (with `new_attempt`),
+  `accepted` (GitHub has not shown the attempt yet), `unknown` (the
+  answer was lost: check the run before you try again) or `failed`.
 - **Is main green?** Read the `branch` records of `ngt landed`: one per
   repo, with the newest landed commit (`tip`) and its `ci`.
 - **What broke main?** A red `landed` row has `red`: per workflow, the last
@@ -59,7 +67,8 @@ ngt pr status OWNER/NAME#N --ndjson [--sync]
   example no PR author.
 - **Exit statuses:** 0 success; 2 usage (a bad flag or a malformed cursor);
   3 auth; 4 no cache yet, or no stored detail for `pr status` (run with
-  `--sync`); 5 rate limited; 7
+  `--sync`); 5 rate limited; 6 a write without `--confirm` (nothing was
+  sent); 7
   `cursor_gone`: list again without `--after`, then go on from the new
   `end.next` (it follows a rebuilt cache or `ngt sync --full`). Errors are one JSON object on stderr, with `code`,
   `message` and often `remediation`.

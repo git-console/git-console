@@ -57,6 +57,8 @@ struct State {
     /// `run_of_job` and `run_info` answers, in order.
     run_infos: Mutex<VecDeque<Result<crate::rerun::RunInfo>>>,
     failed_jobs: Mutex<VecDeque<Result<Vec<String>>>>,
+    /// `runs_for_head` answers.
+    head_runs: Mutex<VecDeque<Result<Vec<crate::rerun::RunInfo>>>>,
     /// Runs `rerun_failed` was sent for, and its answers.
     reruns: Mutex<Vec<u64>>,
     rerun_answers: Mutex<VecDeque<Result<()>>>,
@@ -254,6 +256,15 @@ impl Provider for Fake {
     async fn failed_jobs(&self, _full_name: &str, _run_id: u64) -> Result<Vec<String>> {
         let next = self.0.failed_jobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no failed-jobs answer".into())))
+    }
+
+    async fn runs_for_head(
+        &self,
+        _full_name: &str,
+        _head_sha: &str,
+    ) -> Result<Vec<crate::rerun::RunInfo>> {
+        let next = self.0.head_runs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no runs-for-head answer".into())))
     }
 
     async fn rerun_failed(&self, _full_name: &str, run_id: u64) -> Result<()> {
@@ -5186,6 +5197,48 @@ mod rerun {
         let u = outcome(&mut run_).await;
         assert!(matches!(u, Update::RerunRefused { .. }), "{u:?}");
         assert!(state.reruns.lock().unwrap().is_empty());
+    }
+
+    /// `ngt ci rerun`: only ended runs with a job that did not pass become
+    /// plans, each with its failed jobs; nothing is sent.
+    #[tokio::test(start_paused = true)]
+    async fn plans_are_the_ended_runs_with_failed_jobs() {
+        fresh_clock();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        let mut green = run("completed", 1);
+        green.id = 1;
+        green.conclusion = Some("success".into());
+        let mut busy = run("in_progress", 1);
+        busy.id = 2;
+        busy.conclusion = None;
+        let mut red = run("completed", 1);
+        red.id = 3;
+        state
+            .head_runs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![green, busy, red]));
+        state
+            .failed_jobs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec!["lint".into()]));
+        let pr = pr(1);
+        let pr_ref = ngt_proto::PrRef {
+            host: Host::github_com(),
+            full_name: pr.repo.full_name.clone(),
+            number: 1,
+        };
+        let plans = crate::rerun::plans(&fake, &pr_id(1), &pr_ref, &"a".repeat(40))
+            .await
+            .unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(
+            (plans[0].run.id, plans[0].failed.clone()),
+            (3, vec!["lint".to_owned()])
+        );
+        assert!(state.reruns.lock().unwrap().is_empty(), "nothing sent");
     }
 
     /// A lost answer is unknown, never a failure or a success; a 403 names

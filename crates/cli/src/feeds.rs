@@ -23,6 +23,8 @@ pub struct Source {
     pub now_ms: i64,
     /// What `sync` did (NEX-92); `None` for other commands.
     pub sync: Option<agent::SyncReport>,
+    /// What `ci rerun` found and did (NEX-31); `None` for other commands.
+    pub rerun: Option<agent::RerunReport>,
 }
 
 /// The CLI-only options of the two commands.
@@ -152,6 +154,72 @@ pub async fn pr_status(
         }
         _ => render(out, meta, vec![row], end, None),
     })
+}
+
+/// `ngt ci rerun` (NEX-31, ADR 0024): the records, or a line per run in
+/// human output. A dry run ends with how to send.
+pub fn rerun(report: &agent::RerunReport, out: OutputMode, account: &str, now_ms: i64) -> String {
+    let records = agent::rerun_records(account, report, now_ms);
+    match out {
+        OutputMode::Ndjson => records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        OutputMode::Json => serde_json::json!({
+            "meta": records[0],
+            "items": records[1..records.len() - 1],
+            "end": records[records.len() - 1],
+        })
+        .to_string(),
+        OutputMode::Human => {
+            use ngt_core::rerun::RerunOutcome as O;
+            let clean = ngt_core::text::clean;
+            let mut lines: Vec<String> = report
+                .runs
+                .iter()
+                .map(|(plan, outcome)| {
+                    let what = format!(
+                        "{} · run {} · attempt {} · jobs: {}",
+                        clean(&plan.run.name),
+                        plan.run.id,
+                        plan.run.attempt,
+                        plan.failed
+                            .iter()
+                            .map(|j| clean(j))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    let said = match outcome {
+                        None => "would re-run".to_owned(),
+                        Some(O::Started { attempt }) => {
+                            format!("re-run started (attempt {attempt})")
+                        }
+                        Some(O::Accepted) => {
+                            "re-run accepted; GitHub does not show the new attempt yet".to_owned()
+                        }
+                        Some(O::Unknown(m)) => format!(
+                            "unknown: {}; check the run on GitHub before you try again",
+                            clean(m)
+                        ),
+                        Some(O::Failed(m)) => format!("failed: {}", clean(m)),
+                    };
+                    format!("{what}\n  {said}")
+                })
+                .collect();
+            if report.runs.is_empty() {
+                lines.push(format!(
+                    "{}: no failed run on commit {} to re-run",
+                    report.pr_ref,
+                    report.head.chars().take(12).collect::<String>()
+                ));
+            } else if !report.confirm {
+                lines.push("nothing was sent; add --confirm to send these re-runs".into());
+            }
+            lines.push(format!("as {account}"));
+            lines.join("\n")
+        }
+    }
 }
 
 /// `ngt sync` (NEX-92): the records, or a line per section and one for my
@@ -498,5 +566,69 @@ mod tests {
             resync: vec![report.resync[0].clone()],
         };
         assert_eq!(ok.exit_status(), 0);
+    }
+
+    /// NEX-31: `ci rerun` prints each run with its jobs and what happened;
+    /// a dry run ends with how to send. Golden output, human and JSON.
+    #[test]
+    fn rerun_prints_each_run_and_how_to_send() {
+        use ngt_core::rerun::{RerunOutcome, RerunPlan, RunInfo};
+        use ngt_proto::{Host, PrId, PrRef};
+        let pr_ref = PrRef {
+            host: Host::github_com(),
+            full_name: "o/r".into(),
+            number: 7,
+        };
+        let plan = |id: u64, name: &str, jobs: &[&str]| RerunPlan {
+            pr: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number: 7,
+            },
+            pr_ref: pr_ref.clone(),
+            run: RunInfo {
+                id,
+                name: name.into(),
+                attempt: 1,
+                status: "completed".into(),
+                conclusion: Some("failure".into()),
+                head_sha: "a".repeat(40),
+            },
+            failed: jobs.iter().map(|j| (*j).to_owned()).collect(),
+            pr_head: None,
+        };
+        let report = |confirm: bool, outcomes: [Option<RerunOutcome>; 2]| agent::RerunReport {
+            pr_ref: pr_ref.clone(),
+            head: "a".repeat(40),
+            confirm,
+            runs: vec![
+                (plan(11, "Lint", &["lint", "vet"]), outcomes[0].clone()),
+                (plan(12, "Tests", &["test (linux)"]), outcomes[1].clone()),
+            ],
+        };
+        let dry = rerun(
+            &report(false, [None, None]),
+            OutputMode::Human,
+            "me@github.com",
+            5,
+        );
+        insta::assert_snapshot!("rerun_dry_human", dry);
+        let sent = report(
+            true,
+            [
+                Some(RerunOutcome::Started { attempt: 2 }),
+                Some(RerunOutcome::Failed(
+                    "HTTP 403: Resource not accessible by integration".into(),
+                )),
+            ],
+        );
+        insta::assert_snapshot!(
+            "rerun_sent_human",
+            rerun(&sent, OutputMode::Human, "me@github.com", 5)
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&rerun(&sent, OutputMode::Json, "me@github.com", 5)).unwrap();
+        insta::assert_json_snapshot!("rerun_sent_json", json);
+        assert_eq!(sent.exit_status(), 1);
     }
 }

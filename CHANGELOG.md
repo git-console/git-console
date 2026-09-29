@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt ci rerun <pr>` lists the failed workflow runs of a PR's head and
+  re-runs their failed jobs with `--confirm`, one run at a time, each
+  sent once; without it nothing is sent and it exits 6 (NEX-31).
 - `R` in the CI view re-runs the failed jobs of the chosen job's workflow
   run. ngt shows the run, its attempt and the jobs, asks (default No),
   sends once, and says when the new attempt started (NEX-31, ADR 0024).

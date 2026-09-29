@@ -1,0 +1,10 @@
+---
+source: crates/cli/src/feeds.rs
+expression: dry
+---
+Lint · run 11 · attempt 1 · jobs: lint, vet
+  would re-run
+Tests · run 12 · attempt 1 · jobs: test (linux)
+  would re-run
+nothing was sent; add --confirm to send these re-runs
+as me@github.com

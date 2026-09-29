@@ -1445,36 +1445,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let clock = self.clock;
         Ok(Box::pin(async move {
-            let repo = plan.pr_ref.full_name.clone();
-            let outcome = match provider.rerun_failed(&repo, plan.run.id).await {
-                // GitHub shows the new attempt a moment after its 201:
-                // read the run up to three times, a second apart.
-                Ok(()) => {
-                    let mut seen = crate::rerun::RerunOutcome::Accepted;
-                    for i in 0..3 {
-                        if i > 0 {
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                        }
-                        let after = provider.run_info(&repo, plan.run.id).await;
-                        seen = crate::rerun::outcome(plan.run.attempt, &after);
-                        if seen != crate::rerun::RerunOutcome::Accepted {
-                            break;
-                        }
-                    }
-                    seen
-                }
-                Err(e) if e.may_have_applied() => crate::rerun::RerunOutcome::Unknown(format!(
-                    "the answer was lost ({e}); the re-run may have started"
-                )),
-                Err(e) => {
-                    let scope = if e.to_string().contains("HTTP 403") {
-                        "; re-running needs the repo scope, or Actions write for a fine-grained token"
-                    } else {
-                        ""
-                    };
-                    crate::rerun::RerunOutcome::Failed(format!("{e}{scope}"))
-                }
-            };
+            let outcome = crate::rerun::send(&*provider, &plan).await;
             let started = clock();
             let refreshed = match node_id {
                 Some(id) => match provider.pr_detail(&id).await {

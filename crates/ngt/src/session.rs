@@ -78,12 +78,16 @@ pub async fn source(
             .map_err(|e| Error::Internal(format!("account lookup stopped: {e}")))?
     };
     let mut sync = None;
+    let mut rerun = None;
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = last.map(|o| o.account.host);
         let c = connect(dirs, selector, host).await?;
         match &fetch {
             ngt_cli::Fetch::All(args) => {
                 sync = Some(sync_all(&c.provider, &c.cache, &sections, &repos, args).await);
+            }
+            ngt_cli::Fetch::Rerun { target, confirm } => {
+                rerun = Some(rerun_pr(&c.provider, &c.cache, target, *confirm).await?);
             }
             ngt_cli::Fetch::Pr(target) => {
                 ngt_core::agent::fetch_pr(&c.provider, &c.cache, target, ngt_core::time::now_ms)
@@ -137,6 +141,50 @@ pub async fn source(
         world,
         now_ms: now,
         sync,
+        rerun,
+    })
+}
+
+/// `ngt ci rerun` (NEX-31, ADR 0024): read the PR fresh, list the failed
+/// runs of its head, and with `confirm` send each once, one at a time.
+async fn rerun_pr<P: ngt_core::provider::Provider>(
+    provider: &P,
+    cache: &Cache,
+    target: &ngt_core::grammar::PrTarget,
+    confirm: bool,
+) -> Result<ngt_core::agent::RerunReport> {
+    ngt_core::agent::fetch_pr(provider, cache, target, ngt_core::time::now_ms).await?;
+    let pr = ngt_core::agent::pr_for_status(cache, target).await?;
+    let head = pr
+        .detail
+        .as_ref()
+        .and_then(|d| d.head_sha.clone())
+        .or_else(|| pr.summary.details.as_ref().and_then(|d| d.head_sha.clone()))
+        .ok_or_else(|| Error::NotFound {
+            what: "the PR's head commit".into(),
+        })?;
+    let plans = ngt_core::rerun::plans(provider, &pr.summary.id, &pr.summary.pr_ref, &head).await?;
+    let mut runs = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let outcome = if confirm {
+            let o = ngt_core::rerun::send(provider, &plan).await;
+            // The kind only: a failure's text is the host's (ADR 0008).
+            tracing::info!(
+                run = plan.run.id,
+                outcome = o.kind(),
+                "re-run sent for a command"
+            );
+            Some(o)
+        } else {
+            None
+        };
+        runs.push((plan, outcome));
+    }
+    Ok(ngt_core::agent::RerunReport {
+        pr_ref: pr.summary.pr_ref,
+        head,
+        confirm,
+        runs,
     })
 }
 

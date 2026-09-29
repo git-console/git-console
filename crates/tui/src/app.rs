@@ -228,6 +228,8 @@ pub struct App {
     /// The PR that `:ci` looks up: when found, its CI view opens instead
     /// of the PR view (NEX-31).
     ci_target: Option<PrTarget>,
+    /// `:ci rerun`: say how to re-run once the checks open.
+    ci_rerun_hint: bool,
     /// The text the editor should start with, when the main loop should
     /// open it.
     edit: Option<String>,
@@ -264,6 +266,7 @@ impl App {
             flow: None,
             finding: None,
             ci_target: None,
+            ci_rerun_hint: false,
             edit: None,
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
@@ -610,7 +613,15 @@ impl App {
                 self.send(Command::Find(target));
             }
             grammar::Command::Ci(args) => {
-                let target = PrTarget::parse(&args.pr).map_err(|e| e.to_string())?;
+                // `ci rerun` in the TUI opens the checks: `R` re-runs one
+                // run there, after asking (ADR 0024).
+                let (pr, rerun) = match (&args.action, &args.pr) {
+                    (Some(grammar::CiAction::Rerun(r)), _) => (&r.pr, true),
+                    (None, Some(pr)) => (pr, false),
+                    (None, None) => return Err("name a pull request: ci owner/repo#123".into()),
+                };
+                self.ci_rerun_hint = rerun;
+                let target = PrTarget::parse(pr).map_err(|e| e.to_string())?;
                 if let Some(bar) = self.bar.as_mut() {
                     bar.finding(target.clone());
                 }
@@ -1046,6 +1057,13 @@ impl App {
                     self.close_to_root();
                     if self.ci_target.take().as_ref() == Some(target) {
                         self.handle_action(Action::Ci(pr.clone()));
+                        if std::mem::take(&mut self.ci_rerun_hint) {
+                            self.top_mut().say(
+                                "press R on a failed job to re-run the failed jobs of its run"
+                                    .into(),
+                                false,
+                            );
+                        }
                     } else {
                         self.handle_action(Action::Open(pr.clone()));
                     }
@@ -2034,6 +2052,26 @@ mod tests {
             pr: Box::new(fixture_pr()),
         });
         assert_eq!(app.top().name(), crate::components::pr_detail::NAME);
+    }
+
+    /// NEX-31: `:ci rerun` opens the PR's checks and says to use `R`
+    /// there, which asks before it sends (ADR 0024).
+    #[test]
+    fn ci_rerun_opens_the_checks_and_points_to_r() {
+        let (mut app, mut rx) = app_with_rx();
+        bar_line(&mut app, "ci rerun o/r#7");
+        let target = PrTarget::parse("o/r#7").unwrap();
+        assert_eq!(sent(&mut rx)[0], Command::Find(target.clone()));
+        app.update(&Update::Found {
+            target,
+            pr: Box::new(fixture_pr()),
+        });
+        assert_eq!(app.top().name(), crate::components::ci::NAME);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 10)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("press R on a failed job"), "{screen}");
     }
 
     /// A lookup answered after Esc does not open anything.

@@ -221,6 +221,13 @@ pub trait Provider {
         run_id: u64,
     ) -> impl Future<Output = Result<Vec<String>>> + Send;
 
+    /// The workflow runs of one commit, newest first (`ci rerun`).
+    fn runs_for_head(
+        &self,
+        full_name: &str,
+        head_sha: &str,
+    ) -> impl Future<Output = Result<Vec<crate::rerun::RunInfo>>> + Send;
+
     /// Re-run a run's failed jobs: a write, sent once (ADR 0024).
     fn rerun_failed(&self, full_name: &str, run_id: u64)
     -> impl Future<Output = Result<()>> + Send;

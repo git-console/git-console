@@ -14,6 +14,7 @@ ngt-core.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+ngt-proto.workspace = true
 insta.workspace = true
 
 [lints]

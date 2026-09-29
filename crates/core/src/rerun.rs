@@ -6,6 +6,8 @@
 
 use ngt_proto::{PrId, PrRef};
 
+use crate::provider::Provider;
+
 /// A workflow run as the host reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunInfo {
@@ -47,6 +49,18 @@ pub enum RerunOutcome {
     Unknown(String),
     /// The host refused it; nothing changed.
     Failed(String),
+}
+
+impl RerunOutcome {
+    /// The outcome's name, for records and the log: no host text.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Started { .. } => "started",
+            Self::Accepted => "accepted",
+            Self::Unknown(_) => "unknown",
+            Self::Failed(_) => "failed",
+        }
+    }
 }
 
 /// Conclusions of a job that did not pass: what "re-run failed jobs"
@@ -115,6 +129,70 @@ pub fn outcome(before: u32, after: &crate::Result<RunInfo>) -> RerunOutcome {
         },
         _ => RerunOutcome::Accepted,
     }
+}
+
+/// Send one prepared re-run, once (ADR 0024), and read the run until its
+/// new attempt shows: GitHub shows it a moment after its 201 (seen live),
+/// so up to three reads, a second apart.
+pub async fn send<P: Provider>(provider: &P, plan: &RerunPlan) -> RerunOutcome {
+    let repo = &plan.pr_ref.full_name;
+    match provider.rerun_failed(repo, plan.run.id).await {
+        Ok(()) => {
+            let mut seen = RerunOutcome::Accepted;
+            for i in 0..3 {
+                if i > 0 {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                seen = outcome(
+                    plan.run.attempt,
+                    &provider.run_info(repo, plan.run.id).await,
+                );
+                if seen != RerunOutcome::Accepted {
+                    break;
+                }
+            }
+            seen
+        }
+        Err(e) if e.may_have_applied() => RerunOutcome::Unknown(format!(
+            "the answer was lost ({e}); the re-run may have started"
+        )),
+        Err(e) => {
+            let scope = if e.to_string().contains("HTTP 403") {
+                "; re-running needs the repo scope, or Actions write for a fine-grained token"
+            } else {
+                ""
+            };
+            RerunOutcome::Failed(format!("{e}{scope}"))
+        }
+    }
+}
+
+/// Every run of `head` that ended and has a job that did not pass, each
+/// with those jobs (`ngt ci rerun`). Nothing is sent.
+pub async fn plans<P: Provider>(
+    provider: &P,
+    pr: &PrId,
+    pr_ref: &PrRef,
+    head: &str,
+) -> crate::Result<Vec<RerunPlan>> {
+    let mut out = Vec::new();
+    for run in provider.runs_for_head(&pr_ref.full_name, head).await? {
+        if run.status != "completed" || !did_not_pass(run.conclusion.as_deref()) {
+            continue;
+        }
+        let failed = provider.failed_jobs(&pr_ref.full_name, run.id).await?;
+        let plan = RerunPlan {
+            pr: pr.clone(),
+            pr_ref: pr_ref.clone(),
+            run,
+            failed,
+            pr_head: Some(head.to_owned()),
+        };
+        if refusal(&plan).is_none() {
+            out.push(plan);
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -1,0 +1,9 @@
+---
+source: crates/cli/src/feeds.rs
+expression: "rerun(&sent, OutputMode::Human, \"me@github.com\", 5)"
+---
+Lint · run 11 · attempt 1 · jobs: lint, vet
+  re-run started (attempt 2)
+Tests · run 12 · attempt 1 · jobs: test (linux)
+  failed: HTTP 403: Resource not accessible by integration
+as me@github.com

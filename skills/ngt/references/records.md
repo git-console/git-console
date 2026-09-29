@@ -35,3 +35,17 @@ stored detail is `not_found` (exit 4).
 | `red[]` | `workflow`, `red_since` (the first red commit, when older than this one), `last_green` (`null`: no green run stored), `runs_from_ms`, `changes` (`[{oid, pr}]`, newest first, at most 5), `changes_total`, `green_again`, `still_red` |
 | `branch` | per repo: `repo`, `tip` (newest landed commit), `landed_at_ms`, `ci`, `failed` |
 | `end` | `count`, `total` (can exceed `count`), `more` (true: at most 500 rows are printed; narrow with `--repo` or `--since`), `next` (`null`: a snapshot has no cursor) |
+
+## `ngt ci rerun <PR> [--confirm]` (NEX-31, ADR 0024)
+
+A write. It reads the PR from GitHub, then every workflow run of its head
+that ended with a job that did not pass. Without `--confirm` nothing is
+sent and the exit status is 6 (0 when nothing failed). With `--confirm`
+each run is sent once, one at a time; the exit status is 1 when one is
+`unknown` or `failed`.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"ci rerun"`), `account`, `read_at_ms`, `pr`, `head`, `confirm`, `untrusted_fields` |
+| `rerun` | `run_id`, `workflow`, `attempt` (before), `commit`, `jobs` (the jobs that did not pass), `outcome` (`would_rerun`, `started`, `accepted`, `unknown`, `failed`), `new_attempt` (for `started`), `message` (for `unknown` and `failed`) |
+| `end` | `runs`, `sent` |

@@ -777,3 +777,157 @@ pub fn sync_records(account: &str, report: &SyncReport, now_ms: i64) -> Vec<Valu
     out.push(json!({ "type": "end", "ok": report.first_failure().is_none() }));
     out
 }
+
+/// Host text in `ci rerun` records (NEX-31).
+pub const UNTRUSTED_RERUN: &[&str] = &["workflow", "jobs", "message"];
+
+/// What `ngt ci rerun` found and did: each failed run of the PR's head,
+/// and, with `--confirm`, what sending it did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RerunReport {
+    pub pr_ref: ngt_proto::PrRef,
+    /// The head the runs were read for.
+    pub head: String,
+    pub confirm: bool,
+    pub runs: Vec<(crate::rerun::RerunPlan, Option<crate::rerun::RerunOutcome>)>,
+}
+
+impl RerunReport {
+    /// A dry run that found something to send: 6 (`refused_write`). With
+    /// `--confirm`: 0 when every re-run started or was accepted, else 1.
+    pub fn exit_status(&self) -> u8 {
+        use crate::rerun::RerunOutcome as O;
+        if !self.confirm {
+            return if self.runs.is_empty() {
+                0
+            } else {
+                crate::ErrorCode::RefusedWrite.exit_status()
+            };
+        }
+        let bad = self
+            .runs
+            .iter()
+            .any(|(_, o)| matches!(o, Some(O::Unknown(_) | O::Failed(_)) | None));
+        u8::from(bad)
+    }
+}
+
+/// The records of `ngt ci rerun`: `meta`, one `rerun` per failed run,
+/// and `end`.
+pub fn rerun_records(account: &str, report: &RerunReport, now_ms: i64) -> Vec<Value> {
+    use crate::rerun::RerunOutcome as O;
+    let mut out = vec![json!({
+        "type": "meta",
+        "schema": SCHEMA,
+        "command": "ci rerun",
+        "account": account,
+        "read_at_ms": now_ms,
+        "pr": report.pr_ref.to_string(),
+        "head": report.head,
+        "confirm": report.confirm,
+        "untrusted_fields": UNTRUSTED_RERUN,
+    })];
+    for (plan, outcome) in &report.runs {
+        let (state, attempt, message) = match outcome {
+            None => ("would_rerun", None, None),
+            Some(O::Started { attempt }) => ("started", Some(*attempt), None),
+            Some(O::Accepted) => ("accepted", None, None),
+            Some(O::Unknown(m)) => ("unknown", None, Some(clean(m))),
+            Some(O::Failed(m)) => ("failed", None, Some(clean(m))),
+        };
+        out.push(json!({
+            "type": "rerun",
+            "run_id": plan.run.id,
+            "workflow": clean(&plan.run.name),
+            "attempt": plan.run.attempt,
+            "commit": plan.run.head_sha,
+            "jobs": plan.failed.iter().map(|j| clean(j)).collect::<Vec<_>>(),
+            "outcome": state,
+            "new_attempt": attempt,
+            "message": message,
+        }));
+    }
+    out.push(json!({
+        "type": "end",
+        "runs": report.runs.len(),
+        "sent": report.confirm,
+    }));
+    out
+}
+
+#[cfg(test)]
+mod rerun_tests {
+    use super::*;
+    use crate::rerun::{RerunOutcome, RerunPlan, RunInfo};
+    use ngt_proto::{Host, PrId, PrRef};
+
+    fn report(confirm: bool, outcomes: &[Option<RerunOutcome>]) -> RerunReport {
+        let pr_ref = PrRef {
+            host: Host::github_com(),
+            full_name: "o/r".into(),
+            number: 7,
+        };
+        let plan = |id: u64| RerunPlan {
+            pr: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number: 7,
+            },
+            pr_ref: pr_ref.clone(),
+            run: RunInfo {
+                id,
+                name: "Lint\u{1b}[31m".into(),
+                attempt: 1,
+                status: "completed".into(),
+                conclusion: Some("failure".into()),
+                head_sha: "a".repeat(40),
+            },
+            failed: vec!["lint".into()],
+            pr_head: None,
+        };
+        RerunReport {
+            pr_ref: pr_ref.clone(),
+            head: "a".repeat(40),
+            confirm,
+            runs: outcomes
+                .iter()
+                .enumerate()
+                .map(|(i, o)| (plan(i as u64 + 1), o.clone()))
+                .collect(),
+        }
+    }
+
+    /// A dry run with something to send is a refused write (6); nothing
+    /// found is 0; a sent run that failed or is unknown is 1.
+    #[test]
+    fn the_exit_status_says_what_was_sent() {
+        assert_eq!(report(false, &[None]).exit_status(), 6);
+        assert_eq!(report(false, &[]).exit_status(), 0);
+        let started = Some(RerunOutcome::Started { attempt: 2 });
+        assert_eq!(
+            report(true, &[started.clone(), Some(RerunOutcome::Accepted)]).exit_status(),
+            0
+        );
+        assert_eq!(
+            report(true, &[started, Some(RerunOutcome::Unknown("x".into()))]).exit_status(),
+            1
+        );
+    }
+
+    /// Records carry the run, its jobs and the outcome; host text is
+    /// cleaned and named in `untrusted_fields`.
+    #[test]
+    fn records_name_each_run_and_clean_host_text() {
+        let r = report(true, &[Some(RerunOutcome::Started { attempt: 2 })]);
+        let records = rerun_records("me@github.com", &r, 5);
+        assert_eq!(records[0]["command"], "ci rerun");
+        assert_eq!(
+            records[0]["untrusted_fields"],
+            json!(["workflow", "jobs", "message"])
+        );
+        assert_eq!(records[1]["outcome"], "started");
+        assert_eq!(records[1]["new_attempt"], 2);
+        assert!(!records[1]["workflow"].as_str().unwrap().contains('\u{1b}'));
+        assert_eq!(records[2]["type"], "end");
+    }
+}
