@@ -228,16 +228,19 @@ pub(super) fn record_section_fetch(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
 
-    let last_synced: Option<i64> = tx
+    let (last_synced, last_attempt): (Option<i64>, Option<i64>) = tx
         .query_row(
-            "SELECT last_synced_at_ms FROM sync_state WHERE scope = ?1",
+            "SELECT last_synced_at_ms, last_attempt_at_ms FROM sync_state WHERE scope = ?1",
             [&scope],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(|e| Error::cache("read section state", e))?
-        .flatten();
+        .unwrap_or_default();
     let stepped = last_synced.is_some_and(|last| clock_stepped(started, last));
+    // Not older news than the last attempt: this success replaces its
+    // error, also after the clock went back (NEX-117).
+    let newest_attempt = last_attempt.is_none_or(|last| !older(started, last));
     if stepped {
         tracing::warn!("the clock stepped back: this fetch counts as the newest");
     }
@@ -291,17 +294,14 @@ pub(super) fn record_section_fetch(
                hidden_count = excluded.hidden_count,
                hidden_why = excluded.hidden_why,
                hidden_hint = excluded.hidden_hint,
-               last_attempt_at_ms = CASE WHEN ?8 THEN excluded.last_attempt_at_ms
+               last_attempt_at_ms = CASE WHEN ?8 OR ?10 THEN excluded.last_attempt_at_ms
                                          ELSE max(coalesce(last_attempt_at_ms, 0),
                                                   excluded.last_attempt_at_ms) END,
                last_complete = excluded.last_complete,
                last_total = excluded.last_total,
-               last_error = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
-                                 THEN NULL ELSE last_error END,
-               last_error_code = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
-                                      THEN NULL ELSE last_error_code END,
-               next_allowed_at_ms = CASE WHEN excluded.last_attempt_at_ms >= coalesce(last_attempt_at_ms, 0)
-                                         THEN NULL ELSE next_allowed_at_ms END",
+               last_error = CASE WHEN ?10 THEN NULL ELSE last_error END,
+               last_error_code = CASE WHEN ?10 THEN NULL ELSE last_error_code END,
+               next_allowed_at_ms = CASE WHEN ?10 THEN NULL ELSE next_allowed_at_ms END",
             params![
                 scope,
                 started,
@@ -317,6 +317,7 @@ pub(super) fn record_section_fetch(
                 stepped,
                 // A clock step inside the fetch cannot end it before it began.
                 fetch.finished_ms.max(started),
+                newest_attempt,
             ],
         )
         .map_err(|e| Error::cache("record section state", e))?;
@@ -341,18 +342,29 @@ pub(super) fn record_section_failure(
                                  next_allowed_at_ms)
          VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (scope) DO UPDATE SET
-           last_attempt_at_ms = excluded.last_attempt_at_ms,
+           -- Never before the last success (a schema rule): after a clock
+           -- step the stored times stay, and the error still shows.
+           last_attempt_at_ms = max(coalesce(sync_state.last_attempt_at_ms, 0),
+                                    excluded.last_attempt_at_ms),
            last_error = excluded.last_error,
            last_error_code = excluded.last_error_code,
            next_allowed_at_ms = excluded.next_allowed_at_ms
-         WHERE excluded.last_attempt_at_ms >= coalesce(sync_state.last_synced_at_ms, 0)
-           AND excluded.last_attempt_at_ms >= coalesce(sync_state.last_attempt_at_ms, 0)",
+         -- Not older news than the last sync or attempt (`older`): a stored
+         -- time more than a clock step ahead means the clock went back,
+         -- and this failure is the newer news (NEX-117).
+         WHERE NOT (excluded.last_attempt_at_ms < coalesce(sync_state.last_synced_at_ms, 0)
+                    AND coalesce(sync_state.last_synced_at_ms, 0)
+                        - excluded.last_attempt_at_ms <= ?6)
+           AND NOT (excluded.last_attempt_at_ms < coalesce(sync_state.last_attempt_at_ms, 0)
+                    AND coalesce(sync_state.last_attempt_at_ms, 0)
+                        - excluded.last_attempt_at_ms <= ?6)",
         params![
             section_scope(section_key),
             started_ms,
             message,
             code,
-            next_allowed_ms
+            next_allowed_ms,
+            CLOCK_STEP_MS
         ],
     )
     .map_err(|e| Error::cache("record section failure", e))?;

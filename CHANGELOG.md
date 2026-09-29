@@ -210,6 +210,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- After the clock stepped back more than 15 minutes, a failed sync was
+  not shown, and a good sync did not clear an old error. Both now follow
+  the clock-step rule that fetches already used (NEX-117).
 - The last log lines before a normal exit (the TUI's run times) are no
   longer lost at times: ngt waits for the log to reach the disk.
 - Closed and merged PRs leave big sections of open PRs at once. On busy

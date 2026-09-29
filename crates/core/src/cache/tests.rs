@@ -2891,6 +2891,63 @@ async fn merge_facts_round_trip() {
     }
 }
 
+/// NEX-117: after the clock steps back, a failed sync still shows its
+/// error, and a later good sync clears it. Both writes compared start times
+/// without the clock-step margin: the failure counted as older news than
+/// the success before the step, and the error outlived the success after
+/// it. Found by the model test (NEX-92).
+#[tokio::test]
+async fn after_a_clock_step_a_failure_shows_and_a_success_clears_it() {
+    const MIN: i64 = 60_000;
+    let t = 600 * MIN;
+    let dir = Dir::new("clock-step-errors");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let error = |cache: Cache| async move {
+        let view = cache.section("s".into(), 10).await.unwrap();
+        view.sync.unwrap().last_error.map(|e| e.code)
+    };
+    let offline = Error::Network {
+        host: "github.com".into(),
+        message: "timed out".into(),
+    };
+    let rows = || vec![pr(1, 1, "a", 10)];
+    cache
+        .record_section_fetch(fetch("s", t, true, rows()))
+        .await
+        .unwrap();
+    // The clock goes back 20 minutes; the next sync fails.
+    cache
+        .record_section_failure("s".into(), t - 20 * MIN, &offline, None)
+        .await
+        .unwrap();
+    assert_eq!(error(cache.clone()).await.as_deref(), Some("network"));
+    // A good sync after it clears it; the next one fails again.
+    cache
+        .record_section_fetch(fetch("s", t + 5 * MIN, true, rows()))
+        .await
+        .unwrap();
+    assert_eq!(
+        error(cache.clone()).await,
+        None,
+        "a newer success clears it"
+    );
+    cache
+        .record_section_failure("s".into(), t + 6 * MIN, &offline, None)
+        .await
+        .unwrap();
+    assert_eq!(error(cache.clone()).await.as_deref(), Some("network"));
+    // The clock goes back an hour; the next sync succeeds.
+    cache
+        .record_section_fetch(fetch("s", t - 54 * MIN, true, rows()))
+        .await
+        .unwrap();
+    assert_eq!(
+        error(cache.clone()).await,
+        None,
+        "the success after the step clears it"
+    );
+}
+
 /// NEX-91 (G3): after the clock steps back (a VM resumes, a wrong clock is
 /// corrected), stored times lie in the future. A fetch that starts now is
 /// still the newest news: it is stored, and the section's age moves.

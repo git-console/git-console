@@ -507,6 +507,12 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
       details and the detail snapshot, and the section's last attempt
       moves back with it. The session ignores a stored last attempt, claim
       or wait that lies further ahead than any real one can (`sane`).
+      The same rule decides a section's error (NEX-117): a failed sync
+      after a step is stored and shown, and a good sync after a step
+      clears the error. A failure keeps the later last attempt, because
+      a last success after the last attempt is refused (the trigger
+      above); a success that starts within 15 min before that time
+      keeps the error.
     - A re-run keeps its run ID and its place in the runs list, so page 1
       answers 304 while a re-run further back changes.
       `landed_sync.runs_full_ms` (schema step 20) is when both runs lists
