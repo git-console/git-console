@@ -4928,3 +4928,6 @@ async fn a_sync_records_when_it_ended() {
     })
     .await;
 }
+
+/// Section sync against a model (NEX-92, ADR 0023).
+mod model;

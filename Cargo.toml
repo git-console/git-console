@@ -63,6 +63,7 @@ gungraun = "0.19.4"
 # `pty` and `termios` in tests (ADR 0014).
 rustix = { version = "1.1.5", default-features = false, features = ["std"] }
 vt100 = "0.16.2"
+proptest = { version = "1.11.0", default-features = false, features = ["std"] }  # ADR 0023
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

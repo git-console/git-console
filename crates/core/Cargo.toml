@@ -26,6 +26,7 @@ two-face.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros", "test-util"] }
+proptest.workspace = true
 
 [lints]
 workspace = true
