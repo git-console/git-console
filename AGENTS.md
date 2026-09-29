@@ -467,6 +467,19 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   that time on at every early return of its start function. Otherwise
   the loop wakes at once again and again: the paused test clock then
   never advances, and the test hangs (NEX-94).
+- Speed where users are (NEX-93, release build, Apple silicon,
+  2026-09-29). `ngt doctor` and `<state>/last-run.json` show your own.
+  - Warm cache: cached rows in 3 ms, first frame at 5 ms.
+  - First run: first frame at about 55 ms; the first (empty) section
+    update at about 450 ms, after the new cache exists.
+  - First fresh data (a review queue, 5 runs each): median 6.8 s on
+    macOS (token from gh), 6.3 s on Linux (Docker on the same Mac,
+    `GH_TOKEN`). The search query is most of it (NEX-99). A 705-PR
+    section took 134 s (28 pages).
+  - Keys during that sync: p95 2.1 ms, max 9.5 ms to the frame.
+  - A 3-hour session cycling every view: RSS 20 to 220 MB, no upward
+    trend. About 0.45% of frames took over 16 ms, loaded or quiet
+    (NEX-116).
 - A new fixture in `crates/github/tests/fixtures` joins the weekly
   contract (`crates/github/src/contract.rs`): add its query and
   variables to `cases()`, or put it in `SKIPPED` with the reason
