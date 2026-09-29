@@ -172,6 +172,7 @@ where
     }
     match command {
         Command::Pr(PrCommand::List(_)) => Err(Error::NotImplemented("pr list")),
+        Command::Ci(_) => Err(Error::NotImplemented("ci")),
         Command::Pr(PrCommand::Show(args)) => {
             // A bad PR is a usage error, even before the command exists.
             ngt_core::grammar::PrTarget::parse(&args.pr)

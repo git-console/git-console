@@ -49,6 +49,7 @@ show the same text.
 |---|---|---|
 | `pr list [--needs-review \| --section <TITLE>]` | Shows the list: the section with that title (any case), or the one with the default review-request query | not implemented yet |
 | `pr show <PR>` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | not implemented yet |
+| `ci <PR>` | Opens the PR's checks (also `C` in the list and the PR view): the newest run of each check, grouped by workflow, worst first, each with its state, how long it ran and when; commit statuses and checks from other apps in their own groups. `o` opens the chosen check run on the PR's Checks tab. It stays fresh while open, like the PR view (NEX-31) | not implemented yet |
 | `pr status <PR> [--sync]` | Opens the PR; its Merge line says why it waits (NEX-79) | Records: why the PR waits, from the stored detail (`--sync` reads it from the host first); see "Agents" below |
 | `sync [--full [--repo R]]` | Syncs the section on screen now, like `r`; `--full` (or `:resync`) resyncs my world, and the activity and landed views say when it failed | Syncs every section, then my world, once; `--full` also resyncs; records per part (NEX-92); see "Agents" below |
 | `doctor [--online]` | Says to run it in a shell | see below |

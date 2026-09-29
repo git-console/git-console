@@ -545,3 +545,83 @@ fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
+
+/// NEX-31: the CI view at its limit: 2,000 checks (20 pages of 100, the
+/// most a detail fetch stores) in 20 workflows. Their arrival, which
+/// groups and sorts them on the UI loop, and every key fit the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
+    use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView, PrView};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Char('C')));
+    let checks: Vec<CheckRecord> = (0..2_000u64)
+        .map(|i| CheckRecord {
+            key: format!("run:{i}"),
+            kind: CheckKind::Run,
+            name: format!("job {i} (ubuntu-latest, stable)"),
+            workflow: Some(format!("Workflow {}", i % 20)),
+            event: Some("pull_request".into()),
+            status: Some("COMPLETED".into()),
+            conclusion: Some(if i % 7 == 0 { "FAILURE" } else { "SUCCESS" }.into()),
+            started_at_ms: Some(1_000),
+            completed_at_ms: Some(61_000),
+            url: None,
+        })
+        .collect();
+    let view = PrView {
+        summary: queue::pr(0),
+        body: String::new(),
+        node_id: "PR_0".into(),
+        since_review: None,
+        landing: None,
+        detail: Some(PrDetailView {
+            fetched_at_ms: 1,
+            pr_updated_at_ms: None,
+            checks_at_ms: 1,
+            head_sha: None,
+            checks_total: checks.len() as u64,
+            checks,
+            events_known: true,
+            merge: None,
+            reviews: vec![],
+            requested_reviewers: vec![],
+            requested_total: 0,
+            threads: vec![],
+            threads_total: 0,
+            merge_oid: None,
+        }),
+    };
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!("ci view: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}

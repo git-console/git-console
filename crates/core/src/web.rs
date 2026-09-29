@@ -25,6 +25,14 @@ pub enum Page {
         repo: String,
         oid: String,
     },
+    /// One check run's page (`/runs/<id>`, GitHub's own address for it),
+    /// else the PR's Checks tab (NEX-31). Never a check's own link: that
+    /// is host text and can point anywhere.
+    Checks {
+        repo: String,
+        number: u64,
+        check_run: Option<u64>,
+    },
     /// What a push changed.
     Compare {
         repo: String,
@@ -62,6 +70,17 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
             let tab = if *files { "/files" } else { "" };
             (*number > 0).then_some(())?;
             Some(format!("{}/pull/{number}{tab}", base(repo)?))
+        }
+        Page::Checks {
+            repo,
+            number,
+            check_run,
+        } => {
+            (*number > 0).then_some(())?;
+            Some(match check_run {
+                Some(id) => format!("{}/runs/{id}", base(repo)?),
+                None => format!("{}/pull/{number}/checks", base(repo)?),
+            })
         }
         Page::Commit { repo, oid } => {
             is_oid(oid).then_some(())?;
@@ -216,6 +235,48 @@ mod tests {
 
     const OID: &str = "38316c1c4f275030e3df6666382922e75410d68b";
 
+    /// Every page `url` builds is one `command` opens: its second check
+    /// never refuses what the first built (NEX-31 found one it did).
+    #[test]
+    fn every_built_page_passes_the_command_check() {
+        let gh = Host::github_com();
+        let repo = || "cli/cli".to_owned();
+        let pages = [
+            Page::Pr {
+                repo: repo(),
+                number: 1,
+                files: true,
+            },
+            Page::Checks {
+                repo: repo(),
+                number: 1,
+                check_run: Some(105_788_209_802),
+            },
+            Page::Checks {
+                repo: repo(),
+                number: 1,
+                check_run: None,
+            },
+            Page::Commit {
+                repo: repo(),
+                oid: OID.into(),
+            },
+            Page::Compare {
+                repo: repo(),
+                before: OID.into(),
+                after: OID.into(),
+            },
+        ];
+        let env = Env {
+            gh_browser: Some("log-it".into()),
+            ..Env::default()
+        };
+        for page in &pages {
+            let u = url(page, &gh).unwrap();
+            assert!(command(&u, &env, Os::Mac, &|_| true).is_ok(), "{u}");
+        }
+    }
+
     #[test]
     fn urls_come_only_from_checked_parts() {
         let gh = Host::github_com();
@@ -232,6 +293,25 @@ mod tests {
             url(&pr("cli/cli", true), &gh).as_deref(),
             Some("https://github.com/cli/cli/pull/14437/files")
         );
+        let checks = |check_run| Page::Checks {
+            repo: "cli/cli".into(),
+            number: 14437,
+            check_run,
+        };
+        assert_eq!(
+            url(&checks(Some(103_156_848_767)), &gh).as_deref(),
+            Some("https://github.com/cli/cli/runs/103156848767")
+        );
+        assert_eq!(
+            url(&checks(None), &gh).as_deref(),
+            Some("https://github.com/cli/cli/pull/14437/checks")
+        );
+        let bad = Page::Checks {
+            repo: "cli/../x".into(),
+            number: 1,
+            check_run: None,
+        };
+        assert_eq!(url(&bad, &gh), None);
         let ghe = Host::parse("git.example.com").unwrap();
         assert_eq!(
             url(

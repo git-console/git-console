@@ -1,0 +1,463 @@
+//! A PR's checks, grouped by workflow (NEX-31): `C` in the list and the
+//! PR view, or `:ci owner/repo#123`. The newest run of each check, worst
+//! first; each with its state, how long it took and when. The data is the
+//! PR's detail snapshot; it stays fresh while the view is open, like the
+//! PR view's.
+
+use std::cell::Cell;
+
+use crossterm::event::KeyCode;
+use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView as Detail, PrSummary};
+use ngt_core::checks::Outcome;
+use ngt_core::session::{Command, Update};
+use ngt_core::web::Page;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::checks;
+use super::text::{clean, fit, right, width, wrap_line};
+use super::{Component, Ctx};
+use crate::action::Action;
+use crate::event::AppEvent;
+use crate::keys::{Entry, HELP_ONLY, Key};
+
+pub const NAME: &str = "CI";
+
+const KEYS: &[Entry] = &[
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
+        label: "move",
+        priority: 1,
+    },
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "first/last",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('r')],
+        hint: "r",
+        label: "sync",
+        priority: 2,
+    },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 3,
+    },
+];
+
+const MOVE: usize = 0;
+const PAGE: usize = 1;
+const ENDS: usize = 2;
+const SYNC: usize = 3;
+const BROWSE: usize = 4;
+
+/// A row: a group's title, or a check (its index in `checks`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Row {
+    Group(String),
+    Check(usize),
+}
+
+pub struct CiView {
+    pr: PrSummary,
+    detail: Option<Detail>,
+    /// The newest run of each check with its outcome, in row order.
+    checks: Vec<(Outcome, CheckRecord)>,
+    replaced: usize,
+    rows: Vec<Row>,
+    /// The first row on screen, and the chosen check's row.
+    top: usize,
+    sel: usize,
+    page: Cell<usize>,
+    error: Option<String>,
+    missing: bool,
+    note: Option<String>,
+}
+
+/// How long a check ran: `42s`, `4m 12s`, `1h 03m`.
+fn took(ms: i64) -> String {
+    let s = ms.max(0) / 1_000;
+    match s {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3_600 => format!("{}m {:02}s", s / 60, s % 60),
+        s => format!("{}h {:02}m", s / 3_600, (s % 3_600) / 60),
+    }
+}
+
+/// The group a check belongs to: its workflow, else other checks or
+/// commit statuses.
+fn group(c: &CheckRecord) -> String {
+    match (c.kind, c.workflow.as_deref()) {
+        (CheckKind::Status, _) => "Commit statuses".into(),
+        (CheckKind::Run, Some(w)) => clean(w),
+        (CheckKind::Run, None) => "Other checks".into(),
+    }
+}
+
+/// The check run's database ID from its key (`run:<id>`); `None` for a
+/// commit status.
+fn check_run(c: &CheckRecord) -> Option<u64> {
+    c.key.strip_prefix("run:")?.parse().ok()
+}
+
+impl CiView {
+    pub fn new(pr: PrSummary) -> Self {
+        Self {
+            pr,
+            detail: None,
+            checks: Vec::new(),
+            replaced: 0,
+            rows: Vec::new(),
+            top: 0,
+            sel: 0,
+            page: Cell::new(20),
+            error: None,
+            missing: false,
+            note: None,
+        }
+    }
+
+    /// Group the newest checks by workflow; a group with a worse check
+    /// comes first. Keeps the cursor on the same check if it is still
+    /// there.
+    fn build(&mut self) {
+        let keep = self.chosen().map(|c| c.key.clone());
+        let Some(d) = &self.detail else {
+            return;
+        };
+        let (sorted, replaced) = checks::newest_sorted(d);
+        self.replaced = replaced;
+        let mut groups: Vec<(String, Vec<(Outcome, CheckRecord)>)> = Vec::new();
+        for (o, c) in sorted {
+            let name = group(c);
+            match groups.iter_mut().find(|(g, _)| *g == name) {
+                Some((_, list)) => list.push((o, c.clone())),
+                None => groups.push((name, vec![(o, c.clone())])),
+            }
+        }
+        // The checks came worst first, so each group's first is its worst.
+        groups.sort_by(|a, b| a.1[0].0.cmp(&b.1[0].0).then_with(|| a.0.cmp(&b.0)));
+        self.checks.clear();
+        self.rows.clear();
+        for (name, list) in groups {
+            self.rows.push(Row::Group(name));
+            for check in list {
+                self.rows.push(Row::Check(self.checks.len()));
+                self.checks.push(check);
+            }
+        }
+        let at = keep
+            .and_then(|k| {
+                self.rows
+                    .iter()
+                    .position(|r| matches!(r, Row::Check(i) if self.checks[*i].1.key == k))
+            })
+            .unwrap_or(0);
+        self.select(at, true);
+    }
+
+    /// The check the cursor is on.
+    fn chosen(&self) -> Option<&CheckRecord> {
+        match self.rows.get(self.sel)? {
+            Row::Check(i) => self.checks.get(*i).map(|(_, c)| c),
+            Row::Group(_) => None,
+        }
+    }
+
+    /// Move the cursor to the check row nearest `to`, looking in the
+    /// direction of `down` first, and keep it on screen.
+    fn select(&mut self, to: usize, down: bool) {
+        let last = self.rows.len().saturating_sub(1);
+        let to = to.min(last);
+        let check = |i: &usize| matches!(self.rows.get(*i), Some(Row::Check(_)));
+        let near = if down {
+            (to..=last)
+                .find(check)
+                .or_else(|| (0..to).rev().find(check))
+        } else {
+            (0..=to)
+                .rev()
+                .find(check)
+                .or_else(|| (to..=last).find(check))
+        };
+        self.sel = near.unwrap_or(0);
+        let page = self.page.get().max(1);
+        if self.sel < self.top {
+            // Show the group's title with its first check.
+            self.top = self.sel.saturating_sub(1);
+        } else if self.sel >= self.top + page {
+            self.top = self.sel + 1 - page;
+        }
+    }
+
+    /// The header: the PR, and what the checks' state is and how old.
+    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let mut out = vec![Line::from(vec![
+            Span::styled(format!(" {} ", self.pr.pr_ref), t.title),
+            Span::raw(clean(&self.pr.title)),
+        ])];
+        if let Some(e) = &self.error {
+            out.push(Line::styled(
+                format!(" {} detail sync failed: {}", t.icons.bad, clean(e)),
+                t.alert,
+            ));
+        }
+        if let Some(note) = &self.note {
+            out.push(Line::styled(format!(" {}", clean(note)), t.warn));
+        }
+        let Some(d) = &self.detail else {
+            if self.missing {
+                out.push(Line::styled(
+                    " This PR is not in this account's cache.",
+                    t.warn,
+                ));
+            } else if self.error.is_none() {
+                out.push(Line::styled(
+                    format!(" Loading checks{}", t.icons.ellipsis),
+                    t.dim,
+                ));
+            }
+            return out;
+        };
+        let row = self.pr.details.as_ref();
+        let shown: Vec<(Outcome, &CheckRecord)> =
+            self.checks.iter().map(|(o, c)| (*o, c)).collect();
+        out.push(checks::summary_line(
+            &shown,
+            self.replaced,
+            d,
+            row,
+            ctx.now_ms,
+            t,
+        ));
+        out.extend(checks::head_note(d, row, t));
+        out.extend(checks::waiting_note(row, t));
+        out.extend(checks::cut_note(
+            d.checks.len(),
+            d.checks_total,
+            "checks",
+            t,
+        ));
+        out
+    }
+
+    /// `names`: the widest name's cells; the column never takes more.
+    fn check_line(
+        o: Outcome,
+        c: &CheckRecord,
+        cols: usize,
+        names: usize,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let ell = t.icons.ellipsis;
+        let (glyph, style) = checks::mark(o, t);
+        let word = checks::word(o, c);
+        let dur = match (c.started_at_ms, c.completed_at_ms) {
+            (Some(a), Some(b)) => took(b - a),
+            _ => String::new(),
+        };
+        let when = checks::when(o, c, ctx.now_ms);
+        let event = c.event.as_deref().map(clean).unwrap_or_default();
+        // "   ✗ " then name, state, duration, when, and the event if room.
+        const WORD: usize = 10;
+        const DUR: usize = 8;
+        const WHEN: usize = 16;
+        let fixed = 5 + 1 + WORD + 1 + DUR + 2 + WHEN;
+        // `pull_request_target`, the longest common event, fits.
+        const EVENT: usize = 19;
+        let event_w = if cols >= fixed + 30 + 2 + EVENT {
+            EVENT
+        } else {
+            0
+        };
+        let room = cols.saturating_sub(fixed + event_w + usize::from(event_w > 0) * 2);
+        let name_w = names.min(room).max(8);
+        let mut spans = vec![
+            Span::raw("   "),
+            Span::styled(glyph, style),
+            Span::raw(" "),
+            Span::raw(fit(&clean(&c.name), name_w, ell)),
+            Span::raw(" "),
+            Span::styled(fit(&word, WORD, ell), style),
+            Span::raw(" "),
+            Span::raw(right(&dur, DUR, ell)),
+            Span::raw("  "),
+            Span::styled(fit(&when, WHEN, ell), t.dim),
+        ];
+        if event_w > 0 {
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(fit(&event, event_w, ell), t.dim));
+        }
+        Line::from(spans)
+    }
+}
+
+impl Component for CiView {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn say(&mut self, text: String, _bad: bool) {
+        self.note = Some(text);
+    }
+
+    fn available(&self, index: usize) -> bool {
+        index != BROWSE || self.pr.id.number > 0
+    }
+
+    fn crumb(&self) -> Option<String> {
+        Some(format!("ci #{}", self.pr.id.number))
+    }
+
+    /// Opening the view asks for the PR's detail and keeps it fresh.
+    fn reopen(&self) -> Option<Command> {
+        Some(Command::Open(self.pr.id.clone()))
+    }
+
+    fn keymap(&self) -> &'static [Entry] {
+        KEYS
+    }
+
+    fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
+        let page = self.page.get().max(1);
+        self.note = None;
+        match (index, key.code) {
+            (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
+                self.select(self.sel.saturating_sub(1), false);
+            }
+            (MOVE, _) => self.select(self.sel + 1, true),
+            (PAGE, KeyCode::PageUp) => self.select(self.sel.saturating_sub(page), false),
+            (PAGE, _) => self.select(self.sel + page, true),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
+            (ENDS, _) => self.select(usize::MAX, false),
+            (SYNC, _) => return Action::Send(Command::Refresh),
+            // The PR's Checks tab, on the chosen check run if it is one.
+            (BROWSE, _) => {
+                return Action::Send(Command::Browse(Page::Checks {
+                    repo: self.pr.pr_ref.full_name.clone(),
+                    number: self.pr.id.number,
+                    check_run: self.chosen().and_then(check_run),
+                }));
+            }
+            _ => return Action::None,
+        }
+        Action::Consumed
+    }
+
+    fn update(&mut self, event: &AppEvent) {
+        match event {
+            Update::Pr(view) if view.summary.id == self.pr.id => {
+                self.pr = view.summary.clone();
+                self.detail.clone_from(&view.detail);
+                self.error = None;
+                self.missing = false;
+                self.build();
+            }
+            Update::DetailFailed { id, message, .. } if *id == self.pr.id => {
+                self.error = Some(message.clone());
+            }
+            Update::PrMissing(id) if *id == self.pr.id => self.missing = true,
+            _ => {}
+        }
+    }
+
+    fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        // Long notes wrap; nothing in the header is cut.
+        let cols = usize::from(area.width.max(1));
+        let head: Vec<Line<'static>> = self
+            .header(ctx)
+            .iter()
+            .flat_map(|l| wrap_line(l, cols))
+            .collect();
+        let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
+        let [top, body] =
+            Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
+        frame.render_widget(Paragraph::new(head), top);
+        let height = usize::from(body.height);
+        self.page.set(height.max(1));
+        if self.detail.is_none() {
+            return;
+        }
+        let t = ctx.theme;
+        if self.rows.is_empty() {
+            frame.render_widget(Line::styled("   No checks to list.", t.dim), body);
+            return;
+        }
+        let cols = usize::from(body.width);
+        let names = self
+            .checks
+            .iter()
+            .map(|(_, c)| width(&clean(&c.name)))
+            .max()
+            .unwrap_or(0)
+            .min(60);
+        // The chosen row stays in view even if the body shrank.
+        let top_row = if self.sel >= self.top + height {
+            self.sel + 1 - height.max(1)
+        } else {
+            self.top
+        };
+        let lines: Vec<Line> = self
+            .rows
+            .iter()
+            .enumerate()
+            .skip(top_row)
+            .take(height)
+            .map(|(at, row)| match row {
+                Row::Group(name) => Line::styled(format!(" {name}"), t.title),
+                Row::Check(i) => {
+                    let (o, c) = &self.checks[*i];
+                    let line = Self::check_line(*o, c, cols, names, ctx);
+                    if at == self.sel {
+                        line.style(t.selected)
+                    } else {
+                        line
+                    }
+                }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), body);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::took;
+
+    #[test]
+    fn a_duration_reads_short() {
+        assert_eq!(took(42_000), "42s");
+        assert_eq!(took(252_000), "4m 12s");
+        assert_eq!(took(3_780_000), "1h 03m");
+        assert_eq!(took(-5), "0s");
+    }
+}

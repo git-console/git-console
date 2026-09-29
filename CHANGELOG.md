@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:ci owner/repo#123`, or `C` in the list and the PR view, shows a PR's
+  checks grouped by workflow, worst first, with state, run time and age.
+  `o` opens the chosen check run on GitHub (NEX-31).
 - The log says where a slow frame spent its time: drawing or waiting for
   the terminal, with the bytes written. Slow key handling, slow session
   updates and slow keys to frame get their own lines (NEX-116).

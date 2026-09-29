@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: old
 ---
-" ngt   <j/k> scroll  <:> command  <r> sync  <esc> back  <?> help +7  <q> quit   "
+" ngt   <j/k> scroll  <:> command  <r> sync  <esc> back  <?> help +8  <q> quit   "
 " Fix token refresh race in session middleware                                   "
 " STALE: checks and reviews from 45m ago                                         "
 " org/api-gateway#4812 · open · by mkoenig · head abc                            "

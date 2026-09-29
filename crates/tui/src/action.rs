@@ -24,6 +24,8 @@ pub enum Action {
     Forward,
     /// Open one PR: show its detail view and load its body.
     Open(Box<PrSummary>),
+    /// Show one PR's checks (NEX-31) and keep its detail fresh.
+    Ci(Box<PrSummary>),
     /// Find a PR in the cache or on the host, then open it on top of the
     /// current view (NEX-51).
     Find(PrTarget),
@@ -43,6 +45,7 @@ impl std::fmt::Debug for Action {
             Self::Back => "Back",
             Self::Forward => "Forward",
             Self::Open(_) => "Open",
+            Self::Ci(_) => "Ci",
             Self::Find(_) => "Find",
             Self::Send(_) => "Send",
             Self::Suspend => "Suspend",

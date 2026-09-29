@@ -220,6 +220,9 @@ pub struct App {
     /// The PR a view asked to open (Enter in `:landed`), until it is found
     /// or fails. A newer ask replaces it.
     finding: Option<PrTarget>,
+    /// The PR that `:ci` looks up: when found, its CI view opens instead
+    /// of the PR view (NEX-31).
+    ci_target: Option<PrTarget>,
     /// The text the editor should start with, when the main loop should
     /// open it.
     edit: Option<String>,
@@ -255,6 +258,7 @@ impl App {
             history: Vec::new(),
             flow: None,
             finding: None,
+            ci_target: None,
             edit: None,
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
@@ -575,6 +579,15 @@ impl App {
                 if let Some(bar) = self.bar.as_mut() {
                     bar.finding(target.clone());
                 }
+                self.ci_target = None;
+                self.send(Command::Find(target));
+            }
+            grammar::Command::Ci(args) => {
+                let target = PrTarget::parse(&args.pr).map_err(|e| e.to_string())?;
+                if let Some(bar) = self.bar.as_mut() {
+                    bar.finding(target.clone());
+                }
+                self.ci_target = Some(target.clone());
                 self.send(Command::Find(target));
             }
         }
@@ -798,6 +811,14 @@ impl App {
                 self.flow = Some(Flow::Preparing(target.clone(), kind));
                 self.send_write(&pr, Command::Prepare { target, kind });
             }
+            Action::Ci(pr) => {
+                self.forward.clear();
+                let view = crate::components::ci::CiView::new(*pr);
+                if let Some(cmd) = view.reopen() {
+                    self.send(cmd);
+                }
+                self.stack.push(Box::new(view));
+            }
             Action::Find(target) => {
                 self.finding = Some(target.clone());
                 self.send(Command::Find(target));
@@ -939,7 +960,11 @@ impl App {
                 if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
                     self.bar = None;
                     self.close_to_root();
-                    self.handle_action(Action::Open(pr.clone()));
+                    if self.ci_target.take().as_ref() == Some(target) {
+                        self.handle_action(Action::Ci(pr.clone()));
+                    } else {
+                        self.handle_action(Action::Open(pr.clone()));
+                    }
                 } else if self.finding.as_ref() == Some(target) {
                     // A view asked (Enter in `:landed`): open it on top, so
                     // Esc goes back there.
@@ -952,6 +977,9 @@ impl App {
             } => {
                 if let Some(bar) = self.bar.as_mut().filter(|b| b.waits_for() == Some(target)) {
                     bar.show_error(message.clone());
+                }
+                if self.ci_target.as_ref() == Some(target) {
+                    self.ci_target = None;
                 }
                 // The view that asked shows the message.
                 if self.finding.as_ref() == Some(target) {
@@ -1441,6 +1469,14 @@ mod tests {
                 Box::new(|| Box::new(landed_view()) as Box<dyn Component>),
             ),
             (
+                "ci, loading",
+                Box::new(|| Box::new(ci_view(false)) as Box<dyn Component>),
+            ),
+            (
+                "ci, loaded",
+                Box::new(|| Box::new(ci_view(true)) as Box<dyn Component>),
+            ),
+            (
                 "activity, empty",
                 Box::new(|| {
                     Box::new(crate::components::activity::ActivityView::new(
@@ -1486,6 +1522,57 @@ mod tests {
                 })),
                 current: true,
             });
+        }
+        view
+    }
+
+    fn ci_view(loaded: bool) -> crate::components::ci::CiView {
+        use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView as Detail, PrView};
+        let pr = fixture_pr();
+        let mut view = crate::components::ci::CiView::new(pr.clone());
+        if loaded {
+            let check = |n: u64, name: &str, conclusion: Option<&str>| CheckRecord {
+                key: format!("run:{n}"),
+                kind: CheckKind::Run,
+                name: name.into(),
+                workflow: Some("CI".into()),
+                event: Some("pull_request".into()),
+                status: Some(
+                    if conclusion.is_some() {
+                        "COMPLETED"
+                    } else {
+                        "QUEUED"
+                    }
+                    .into(),
+                ),
+                conclusion: conclusion.map(str::to_owned),
+                started_at_ms: Some(1),
+                completed_at_ms: conclusion.map(|_| 2),
+                url: None,
+            };
+            view.update(&Update::Pr(Box::new(PrView {
+                summary: pr,
+                body: String::new(),
+                node_id: "PR_1".into(),
+                since_review: None,
+                landing: None,
+                detail: Some(Detail {
+                    fetched_at_ms: 1,
+                    pr_updated_at_ms: None,
+                    checks_at_ms: 1,
+                    head_sha: None,
+                    checks: vec![check(1, "build", Some("FAILURE")), check(2, "test", None)],
+                    checks_total: 2,
+                    events_known: true,
+                    merge: None,
+                    reviews: vec![],
+                    requested_reviewers: vec![],
+                    requested_total: 0,
+                    threads: vec![],
+                    threads_total: 0,
+                    merge_oid: None,
+                }),
+            })));
         }
         view
     }
@@ -1744,6 +1831,36 @@ mod tests {
         assert!(!app.bar_open());
         assert_eq!(app.depth(), 2);
         assert_eq!(sent(&mut rx), [Command::Open(fixture_pr().id)]);
+    }
+
+    /// NEX-31: `:ci` finds the PR like `pr show`, then opens its checks,
+    /// not the PR view. A later `pr show` of the same PR opens the PR.
+    #[test]
+    fn ci_opens_the_checks_of_the_pr_it_finds() {
+        let (mut app, mut rx) = app_with_rx();
+        bar_line(&mut app, "ci o/r#7");
+        let target = PrTarget::parse("o/r#7").unwrap();
+        assert_eq!(
+            sent(&mut rx),
+            [
+                Command::Find(target.clone()),
+                Command::Remember("ci o/r#7".into())
+            ]
+        );
+        app.update(&Update::Found {
+            target: target.clone(),
+            pr: Box::new(fixture_pr()),
+        });
+        assert_eq!(app.depth(), 2);
+        assert_eq!(app.top().name(), crate::components::ci::NAME);
+        assert_eq!(sent(&mut rx), [Command::Open(fixture_pr().id)]);
+
+        bar_line(&mut app, "pr show o/r#7");
+        app.update(&Update::Found {
+            target,
+            pr: Box::new(fixture_pr()),
+        });
+        assert_eq!(app.top().name(), crate::components::pr_detail::NAME);
     }
 
     /// A lookup answered after Esc does not open anything.

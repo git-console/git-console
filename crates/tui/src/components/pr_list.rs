@@ -103,6 +103,12 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 5,
     },
+    Entry {
+        keys: &[Key::char('C')],
+        hint: "C",
+        label: "checks",
+        priority: 4,
+    },
 ];
 
 const OPEN: usize = 0;
@@ -113,6 +119,7 @@ const FILTER: usize = 4;
 const CLEAR: usize = 5;
 const SECTION: usize = 6;
 const BROWSE: usize = 7;
+const CI: usize = 8;
 
 /// The `/` filter: the text being typed, and the last filter that parsed.
 struct FilterState {
@@ -735,7 +742,7 @@ impl Component for PrListView {
         match index {
             CLEAR => self.filter.is_some(),
             SECTION => self.sections.len() > 1,
-            BROWSE => self.selected().is_some(),
+            BROWSE | CI => self.selected().is_some(),
             _ => true,
         }
     }
@@ -769,6 +776,11 @@ impl Component for PrListView {
                 _ => self.cursor.first(),
             },
             SYNC => return Action::Send(Command::Refresh),
+            CI => {
+                return self
+                    .selected()
+                    .map_or(Action::Consumed, |p| Action::Ci(Box::new(p.clone())));
+            }
             BROWSE => {
                 return self.selected().map_or(Action::Consumed, |p| {
                     Action::Send(Command::Browse(Page::Pr {

@@ -23,6 +23,14 @@ pub enum Command {
     Activity(ActivityArgs),
     /// What landed on my repos' default branches, with its PR, CI and release.
     Landed(LandedArgs),
+    /// A pull request's checks, grouped by workflow (TUI only for now).
+    Ci(CiArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct CiArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
@@ -331,6 +339,13 @@ mod tests {
             BarOutcome::Run(Command::Pr(PrCommand::Show(PrShowArgs {
                 pr: "o/r#12".into()
             })))
+        );
+        // NEX-31: a `#` inside a word is not a comment.
+        assert_eq!(
+            parse_bar("ci o/r#12").unwrap(),
+            BarOutcome::Run(Command::Ci(CiArgs {
+                pr: "o/r#12".into()
+            }))
         );
     }
 

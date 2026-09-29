@@ -4216,3 +4216,146 @@ fn the_list_asks_to_prefetch_the_rows_it_would_open_next() {
         [ids(&[10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4])]
     );
 }
+
+/// NEX-31: a PR's checks, grouped by workflow, worst first.
+mod ci_view {
+    use super::*;
+    use ngt_core::web::Page;
+
+    fn run(
+        key: &str,
+        name: &str,
+        workflow: Option<&str>,
+        conclusion: Option<&str>,
+        ago: i64,
+    ) -> CheckRecord {
+        CheckRecord {
+            workflow: workflow.map(str::to_owned),
+            event: Some("pull_request".into()),
+            status: Some(
+                if conclusion.is_some() {
+                    "COMPLETED"
+                } else {
+                    "IN_PROGRESS"
+                }
+                .into(),
+            ),
+            ..check(key, name, "", conclusion, ago)
+        }
+    }
+
+    /// Two workflows, a check from another app and a commit status. `test
+    /// (linux)` ran twice: only its newest run counts.
+    fn detail() -> PrView {
+        let mut view = with_detail(MIN);
+        let d = view.detail.as_mut().unwrap();
+        d.checks = vec![
+            run("run:1", "build", Some("CI"), Some("SUCCESS"), 3 * MIN),
+            run(
+                "run:2",
+                "test (linux)",
+                Some("CI"),
+                Some("SUCCESS"),
+                9 * MIN,
+            ),
+            run(
+                "run:6",
+                "test (linux)",
+                Some("CI"),
+                Some("FAILURE"),
+                2 * MIN,
+            ),
+            run("run:3", "test (macos)", Some("CI"), None, MIN),
+            run("run:4", "lint", Some("Lint"), Some("SKIPPED"), 3 * MIN),
+            run("run:5", "codecov/patch", None, Some("NEUTRAL"), 4 * MIN),
+            CheckRecord {
+                key: "status:S_1".into(),
+                kind: CheckKind::Status,
+                name: "netlify/deploy-preview".into(),
+                workflow: None,
+                event: None,
+                status: None,
+                conclusion: Some("SUCCESS".into()),
+                started_at_ms: Some(NOW - 5 * MIN),
+                completed_at_ms: None,
+                url: None,
+            },
+        ];
+        d.checks_total = 7;
+        view
+    }
+
+    /// The list, then `C` on the first PR, with its checks loaded.
+    fn shown(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::Pr(Box::new(detail())));
+        h
+    }
+
+    #[test]
+    fn ci_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_200x50() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn ci_ascii_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_before_the_checks_load() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// `C` asks the session for the PR, so its checks stay fresh; Back to
+    /// the list stops that.
+    #[test]
+    fn c_opens_the_checks_and_back_stops_their_refresh() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        assert_eq!(h.opened_id(), Some(queue()[0].id.clone()));
+        h.press(KeyCode::Esc);
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert!(sent.contains(&Command::Close), "{sent:?}");
+    }
+
+    /// From the PR view, Back from the checks returns to the PR view, which
+    /// still needs its refresh.
+    #[test]
+    fn back_from_the_checks_to_the_pr_view_keeps_its_refresh() {
+        let mut h = opened_with(detail());
+        h.press(KeyCode::Char('C'));
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Esc);
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert!(!sent.contains(&Command::Close), "{sent:?}");
+    }
+
+    /// The cursor skips group titles; `o` opens the chosen check run on
+    /// the PR's Checks tab, never the host's link.
+    #[test]
+    fn o_opens_the_chosen_check_run() {
+        let mut h = shown(IconSet::Unicode);
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('o'));
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        let pr = &queue()[0].pr_ref;
+        assert!(
+            sent.contains(&Command::Browse(Page::Checks {
+                repo: pr.full_name.clone(),
+                number: pr.number,
+                check_run: Some(3),
+            })),
+            "{sent:?}"
+        );
+    }
+}

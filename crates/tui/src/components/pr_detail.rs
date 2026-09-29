@@ -2,8 +2,8 @@
 //! Every value shows its age; unknown review or CI reads "unknown".
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrSummary, ThreadRecord};
-use ngt_core::checks::{Outcome, outcome, raw};
+use ngt_core::cache::{PrDetailView as Detail, PrSummary, ThreadRecord};
+use ngt_core::checks::Outcome;
 use ngt_core::landed::PrLanding;
 use ngt_core::merge::Verdict;
 use ngt_core::review::{FileChangeKind, SinceReview, WriteKind, WriteTarget};
@@ -15,6 +15,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::checks;
 use super::landed::{ci_label, release_label};
 use super::text::{clean, clean_code, wrap_line};
 use super::{Component, Ctx};
@@ -105,6 +106,12 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 6,
     },
+    Entry {
+        keys: &[Key::char('C')],
+        hint: "C",
+        label: "checks",
+        priority: 7,
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -119,6 +126,7 @@ const REPLY: usize = 8;
 const RESOLVE: usize = 9;
 const DIFF: usize = 10;
 const BROWSE: usize = 11;
+const CI: usize = 12;
 
 pub struct PrDetailView {
     pr: PrSummary,
@@ -734,125 +742,34 @@ impl PrDetailView {
 
         // Checks: the ones that need attention one per line, the rest
         // counted. Only the newest run of each check counts (NEX-89).
-        let (newest, replaced) = ngt_core::checks::newest(&d.checks, d.events_known);
-        let mut checks: Vec<(Outcome, &CheckRecord)> =
-            newest.into_iter().map(|c| (outcome(c), c)).collect();
-        checks.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
-        let count = |o: Outcome| checks.iter().filter(|(x, _)| *x == o).count();
-        let summary: Vec<String> = [
-            Outcome::Failed,
-            Outcome::Running,
-            Outcome::Unknown,
-            Outcome::Cancelled,
-            Outcome::Passed,
-            Outcome::Skipped,
-        ]
-        .into_iter()
-        .filter(|o| count(*o) > 0)
-        .map(|o| format!("{} {}", count(o), o.word()))
-        .collect();
-        // Waiting workflows are read for the PR row's head (NEX-89).
-        let waiting = self
-            .pr
-            .details
-            .as_ref()
-            .and_then(|x| x.waiting)
-            .unwrap_or(0);
-        let plural =
-            |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-        let notes: String = [
-            (replaced > 0).then(|| {
-                plural(
-                    replaced as u64,
-                    "replaced run not counted",
-                    "replaced runs not counted",
-                )
-            }),
-            (waiting > 0).then(|| {
-                plural(
-                    waiting,
-                    "workflow waits for approval",
-                    "workflows wait for approval",
-                )
-            }),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|n| format!(" · {n}"))
-        .collect();
-        // No checks on an old head may be expired history (NEX-75).
-        let expired = self
-            .pr
-            .details
-            .as_ref()
-            .is_none_or(|x| x.retention.may_have_expired(x.head_at_ms, now));
-        out.push(Line::from(vec![
-            Span::styled(" Checks ", t.title),
-            Span::raw(match (summary.is_empty(), waiting > 0, expired) {
-                (true, false, true) => "unknown (CI history may have expired)".to_owned(),
-                (true, false, false) => "none".to_owned(),
-                (true, true, _) => "none started".to_owned(),
-                (false, _, _) => summary.join(", "),
-            }),
-            Span::raw(notes),
-            Span::styled(format!(" · as of {}", ago(now, d.checks_at_ms)), t.dim),
-        ]));
-        // The PR row can be newer than this snapshot (NEX-53): say whose
-        // checks these are.
-        let head = self.pr.details.as_ref().and_then(|x| x.head_sha.as_deref());
-        if let (Some(snap), Some(head)) = (d.head_sha.as_deref(), head)
-            && snap != head
-        {
-            let short = |s: &str| s.chars().take(7).collect::<String>();
-            out.push(Line::styled(
-                format!(
-                    "   these checks are for commit {}; the PR's head is {} now",
-                    short(snap),
-                    short(head)
-                ),
-                t.warn,
-            ));
-        }
-        if waiting > 0 {
-            out.push(Line::from(vec![
-                Span::raw("   "),
-                Span::styled(t.icons.expected, t.warn),
-                Span::raw(format!(
-                    " {} by a maintainer",
-                    plural(
-                        waiting,
-                        "workflow waits for approval",
-                        "workflows wait for approval"
-                    )
-                )),
-            ]));
-        }
+        let row = self.pr.details.as_ref();
+        let (checks, replaced) = checks::newest_sorted(d);
+        out.push(checks::summary_line(&checks, replaced, d, row, now, t));
+        out.extend(checks::head_note(d, row, t));
+        out.extend(checks::waiting_note(row, t));
         for (o, c) in checks
             .iter()
             .filter(|(o, _)| matches!(o, Outcome::Failed | Outcome::Running | Outcome::Unknown))
         {
-            let (glyph, style) = match o {
-                Outcome::Failed => (t.icons.bad, t.alert),
-                Outcome::Running => (t.icons.pending, t.warn),
-                _ => (t.icons.unknown, t.dim),
-            };
-            let word = match o {
-                Outcome::Unknown => format!("unknown ({})", clean(&raw(c))),
-                o => o.word().to_owned(),
-            };
+            let (glyph, style) = checks::mark(*o, t);
             let workflow = c
                 .workflow
                 .as_deref()
                 .map_or(String::new(), |w| format!(" ({})", clean(w)));
-            let when = match (o, c.completed_at_ms, c.started_at_ms) {
-                (Outcome::Running, _, Some(at)) => format!(", started {}", ago(now, at)),
-                (_, Some(at), _) | (_, None, Some(at)) => format!(" {}", ago(now, at)),
-                _ => String::new(),
+            let when = checks::when(*o, c, now);
+            let when = match (*o, when.is_empty()) {
+                (_, true) => String::new(),
+                (Outcome::Running, _) if c.started_at_ms.is_some() => format!(", {when}"),
+                _ => format!(" {when}"),
             };
             out.push(Line::from(vec![
                 Span::raw("   "),
                 Span::styled(glyph, style),
-                Span::raw(format!(" {}{workflow} {word}{when}", clean(&c.name))),
+                Span::raw(format!(
+                    " {}{workflow} {}{when}",
+                    clean(&c.name),
+                    checks::word(*o, c)
+                )),
             ]));
         }
         out.extend(cut(d.checks.len(), d.checks_total, "checks"));
@@ -1061,6 +978,7 @@ impl Component for PrDetailView {
                     files: false,
                 }));
             }
+            CI => return Action::Ci(Box::new(self.pr.clone())),
             DIFF => {
                 let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
                 return Action::Push(Box::new(super::diff::DiffView::new(
