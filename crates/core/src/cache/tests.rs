@@ -777,6 +777,70 @@ async fn a_removed_section_leaves_at_the_prune() {
     assert_eq!(events, 1, "the events claim is not a section");
 }
 
+/// NEX-100: dropping unseen members keeps rule 6. Only members no fetch
+/// saw since the incomplete one leave, and nothing leaves once a newer
+/// fetch of the section succeeded.
+#[tokio::test]
+async fn dropped_members_follow_the_newest_fetch() {
+    let dir = Dir::new("drop-members");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let all = vec![pr(1, 1, "a", 1), pr(1, 2, "b", 2), pr(1, 3, "c", 3)];
+    cache
+        .record_section_fetch(fetch("s", 10, true, all.clone()))
+        .await
+        .unwrap();
+    // An incomplete fetch at 20 saw only #1.
+    cache
+        .record_section_fetch(fetch("s", 20, false, vec![pr(1, 1, "a", 1)]))
+        .await
+        .unwrap();
+    let unseen = cache.unseen_members("s".into(), 20, 10).await.unwrap();
+    let node = |n: u64| pr(1, n, "", 0).node_id;
+    let mut sorted = unseen.clone();
+    sorted.sort();
+    assert_eq!(sorted, [node(2), node(3)]);
+    assert_eq!(
+        cache.unseen_members("s".into(), 20, 1).await.unwrap().len(),
+        1
+    );
+
+    let numbers = |cache: &Cache| {
+        let cache = cache.clone();
+        async move {
+            let mut n: Vec<u64> = cache
+                .section("s".into(), 10)
+                .await
+                .unwrap()
+                .prs
+                .iter()
+                .map(|p| p.id.number)
+                .collect();
+            n.sort_unstable();
+            n
+        }
+    };
+    // #2 closed: it leaves. #1 was seen, so naming it changes nothing.
+    let left = cache
+        .drop_members("s".into(), vec![node(1), node(2)], 20)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+    assert_eq!(numbers(&cache).await, [1, 3]);
+
+    // A newer fetch (at 30) succeeded: the check of the fetch at 20 is
+    // too old to remove anything.
+    cache
+        .record_section_fetch(fetch("s", 30, false, vec![pr(1, 1, "a", 1)]))
+        .await
+        .unwrap();
+    let left = cache
+        .drop_members("s".into(), vec![node(3)], 20)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(numbers(&cache).await, [1, 3]);
+}
+
 #[tokio::test]
 async fn accounts_never_see_each_other() {
     let dir = Dir::new("accounts");

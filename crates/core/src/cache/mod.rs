@@ -195,6 +195,33 @@ impl Cache {
             .await
     }
 
+    /// Node IDs of a section's members that the fetch started at
+    /// `started_ms` did not see (NEX-100), the most recently seen first,
+    /// at most `limit`.
+    pub async fn unseen_members(
+        &self,
+        section_key: String,
+        started_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        self.call(move |conn| read::unseen_members(conn, &section_key, started_ms, limit))
+            .await
+    }
+
+    /// Take PRs that left a section for sure (closed, merged or gone) out
+    /// of it (NEX-100). Only members that no fetch saw since `started_ms`,
+    /// and only while no newer fetch of the section succeeded (rule 6).
+    /// Returns how many left.
+    pub async fn drop_members(
+        &self,
+        section_key: String,
+        node_ids: Vec<String>,
+        started_ms: i64,
+    ) -> Result<usize> {
+        self.call(move |conn| write::drop_members(conn, &section_key, &node_ids, started_ms))
+            .await
+    }
+
     /// Node IDs of a section's open PRs whose waiting workflows are due
     /// (NEX-89), most recently updated first, at most `limit`.
     pub async fn waiting_due(&self, section_key: String, limit: usize) -> Result<Vec<String>> {

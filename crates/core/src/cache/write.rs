@@ -357,6 +357,26 @@ pub(super) fn record_section_failure(
     Ok(())
 }
 
+/// See `Cache::drop_members`. One statement: a reader never sees half.
+pub(super) fn drop_members(
+    conn: &Connection,
+    section_key: &str,
+    node_ids: &[String],
+    started_ms: i64,
+) -> Result<usize> {
+    let ids = serde_json::to_string(node_ids).expect("strings serialize");
+    conn.execute(
+        "DELETE FROM section_members
+         WHERE section_key = ?1 AND last_seen_ms < ?3
+           AND pr_pk IN (SELECT pk FROM pull_requests
+                         WHERE node_id IN (SELECT value FROM json_each(?2)))
+           AND NOT EXISTS (SELECT 1 FROM sync_state
+                           WHERE scope = ?4 AND last_synced_at_ms > ?3)",
+        params![section_key, ids, started_ms, section_scope(section_key)],
+    )
+    .map_err(|e| Error::cache("drop section members", e))
+}
+
 /// Hold every section's next try until `until_ms` or later (NEX-52): a
 /// rate limit binds the whole account, and other processes read this.
 /// A later stored wait stays.

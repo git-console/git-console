@@ -11,6 +11,7 @@ pub mod files;
 pub mod landed;
 pub mod search;
 pub mod since;
+pub mod states;
 mod time;
 pub mod write;
 
@@ -142,6 +143,13 @@ impl Provider for GitHub {
         node_ids: &[String],
     ) -> Result<Vec<ngt_core::provider::Waiting>> {
         checks::waiting_of(&self.client, node_ids).await
+    }
+
+    async fn pr_states(
+        &self,
+        node_ids: &[String],
+    ) -> Result<Vec<(String, Option<ngt_proto::PrState>)>> {
+        states::states_of(&self.client, node_ids).await
     }
 
     async fn repo_activity(

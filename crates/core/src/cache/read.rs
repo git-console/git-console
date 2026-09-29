@@ -666,6 +666,30 @@ pub(super) fn get_blobs(
     Ok(out)
 }
 
+/// See `Cache::unseen_members`.
+pub(super) fn unseen_members(
+    conn: &Connection,
+    section_key: &str,
+    started_ms: i64,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT p.node_id FROM section_members m
+               JOIN pull_requests p ON p.pk = m.pr_pk
+             WHERE m.section_key = ?1 AND m.last_seen_ms < ?2
+             ORDER BY m.last_seen_ms DESC, p.node_id
+             LIMIT ?3",
+        )
+        .map_err(|e| Error::cache("prepare unseen members", e))?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = stmt
+        .query_map(params![section_key, started_ms, limit], |r| r.get(0))
+        .map_err(|e| Error::cache("read unseen members", e))?;
+    rows.collect::<rusqlite::Result<Vec<String>>>()
+        .map_err(|e| Error::cache("read unseen member", e))
+}
+
 /// The repos with a PR in a section: the part of my world that renews its
 /// stay (NEX-106).
 pub(super) fn section_repos(conn: &Connection) -> Result<Vec<u64>> {

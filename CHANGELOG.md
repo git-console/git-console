@@ -189,6 +189,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Closed and merged PRs leave big sections of open PRs at once. On busy
+  repos most syncs of a big section are incomplete (PRs open and close
+  while ngt reads the pages), and an incomplete sync removes nothing; ngt
+  now reads the PRs that sync did not see and removes those that closed.
 - The first frame no longer shows an empty list for a moment before the
   cached rows: it waits for them, up to 50 ms, as meant.
 - A section removed from the config, or whose query changed, no longer

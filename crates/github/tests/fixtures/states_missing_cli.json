@@ -1,0 +1,1 @@
+{"data":{"nodes":[{"__typename":"PullRequest","id":"PR_kwDODKw3uc8AAAABEKVfxA","state":"MERGED"},null]},"errors":[{"type":"NOT_FOUND","path":["nodes",1],"locations":[{"line":1,"column":20}],"message":"Could not resolve to a node with the global id of 'PR_kwDODKw3uc4AAAAAAAAAAA'"}]}

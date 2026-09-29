@@ -84,6 +84,15 @@ pub trait Provider {
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<Waiting>>> + Send;
 
+    /// The state of these PRs (node IDs), at most 100 (NEX-100): after an
+    /// incomplete section sync, for the members it did not see. A PR the
+    /// host no longer returns (deleted, or out of the token's reach) is
+    /// `None`. A PR it gave no answer for is left out.
+    fn pr_states(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, Option<ngt_proto::PrState>)>>> + Send;
+
     /// One page of a repo's activity, newest first (NEX-48). `etag` for
     /// the first page only: an unchanged feed answers `NotModified`.
     fn repo_activity(

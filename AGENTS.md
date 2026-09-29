@@ -455,6 +455,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   send the result in an `Arc`, so the view swaps it in without a clone
   (`diff::rows::DiffRows`, NEX-109). The frame-budget tests time the
   arrival too, not only keys on a ready view.
+- `nodes(ids:)` with one gone ID answers partial data plus a
+  `NOT_FOUND` error per missing path; the client makes the whole batch
+  `not_found`. Read such a batch in halves (`github/src/states.rs`).
+  On busy repos a walk of hundreds of PRs is rarely stable in either sort
+  order: PRs open and close during it (NEX-100).
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

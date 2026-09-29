@@ -104,7 +104,14 @@ struct State {
     /// for; with none queued, the host returns no PR.
     waiting: Mutex<VecDeque<Result<Vec<crate::provider::Waiting>>>>,
     waiting_calls: Mutex<Vec<Vec<String>>>,
+    /// Answers for `pr_states` (NEX-100), and the PRs each asked for;
+    /// with none queued, the host returns no PR.
+    states: Mutex<VecDeque<Result<States>>>,
+    state_calls: Mutex<Vec<Vec<String>>>,
 }
+
+/// A `pr_states` answer.
+type States = Vec<(String, Option<PrState>)>;
 
 /// A `commit_prs` answer.
 type CommitLinks = Vec<(String, crate::landed::PrLink)>;
@@ -322,6 +329,12 @@ impl Provider for Fake {
     ) -> Result<Vec<crate::provider::Waiting>> {
         self.0.waiting_calls.lock().unwrap().push(node_ids.to_vec());
         let next = self.0.waiting.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn pr_states(&self, node_ids: &[String]) -> Result<Vec<(String, Option<PrState>)>> {
+        self.0.state_calls.lock().unwrap().push(node_ids.to_vec());
+        let next = self.0.states.lock().unwrap().pop_front();
         next.unwrap_or(Ok(Vec::new()))
     }
 
@@ -729,6 +742,126 @@ async fn orphan(cache: &Cache, number: u64, ago: Duration) {
             .await
             .unwrap();
     }
+}
+
+/// NEX-100: after an incomplete walk of a section of open PRs, the members
+/// it did not see are read one by one. A closed, merged or gone PR leaves;
+/// one still open stays. A complete walk, or a section that may hold
+/// closed PRs, reads nothing more. A failed read keeps every member, and a
+/// rate limit holds the next sync.
+#[tokio::test(start_paused = true)]
+async fn an_incomplete_walk_drops_the_unseen_prs_that_closed() {
+    fresh_clock();
+    let dir = Dir::new("unseen-closed");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let queue = Section::review_queue();
+    assert!(queue.open_only());
+    let keys = vec![queue.key.clone()];
+    let members = |cache: Cache, key: String| async move {
+        let mut n: Vec<u64> = cache
+            .section(key, 100)
+            .await
+            .unwrap()
+            .prs
+            .iter()
+            .map(|p| p.id.number)
+            .collect();
+        n.sort_unstable();
+        n
+    };
+    let incomplete = |prs: Vec<PrRecord>| {
+        Ok(SearchResult {
+            total: 5,
+            complete: false,
+            prs,
+            hidden: None,
+        })
+    };
+    seed(&cache, (1..=5).map(pr).collect(), MIN).await;
+    let state = Arc::new(State::default());
+    let fake = Fake(state.clone());
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(incomplete(vec![pr(1)]));
+    state.states.lock().unwrap().push_back(Ok(vec![
+        ("PR_2".into(), Some(PrState::Closed)),
+        ("PR_3".into(), Some(PrState::Merged)),
+        ("PR_4".into(), None),
+        ("PR_5".into(), Some(PrState::Open)),
+    ]));
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    let mut asked = state.state_calls.lock().unwrap().concat();
+    asked.sort();
+    assert_eq!(asked, ["PR_2", "PR_3", "PR_4", "PR_5"], "only the unseen");
+    assert_eq!(members(cache.clone(), queue.key.clone()).await, [1, 5]);
+
+    // A complete walk prunes by itself and reads no state.
+    state.state_calls.lock().unwrap().clear();
+    state.answers.lock().unwrap().push_back(found(vec![pr(1)]));
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    assert!(state.state_calls.lock().unwrap().is_empty());
+    assert_eq!(members(cache.clone(), queue.key.clone()).await, [1]);
+
+    // A section that may hold closed PRs reads no state.
+    let any = Section::new("Mine", "is:pr author:@me").unwrap();
+    assert!(!any.open_only());
+    seed_in(&cache, &any, vec![pr(6), pr(7)], MIN).await;
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(incomplete(vec![pr(6)]));
+    sync_section(
+        &fake,
+        &cache,
+        &any,
+        std::slice::from_ref(&any.key),
+        clock,
+        0,
+    )
+    .await
+    .unwrap();
+    assert!(state.state_calls.lock().unwrap().is_empty());
+    assert_eq!(members(cache.clone(), any.key.clone()).await, [6, 7]);
+
+    // A failed read keeps the members; a rate limit holds the sections.
+    // (The seed must start after the last sync, or rule 6 ignores it.)
+    tokio::time::advance(2 * MIN).await;
+    seed(&cache, vec![pr(1), pr(8)], MIN).await;
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(incomplete(vec![pr(1)]));
+    state
+        .states
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 300,
+        }));
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    assert_eq!(members(cache.clone(), queue.key.clone()).await, [1, 8]);
+    let held = cache
+        .section(queue.key.clone(), 1)
+        .await
+        .unwrap()
+        .sync
+        .unwrap();
+    assert!(
+        held.next_allowed_at_ms
+            .is_some_and(|t| t >= clock() + 299_000),
+        "{held:?}"
+    );
 }
 
 /// NEX-53: retention runs once a day, after a good sync: a PR in no

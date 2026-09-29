@@ -213,7 +213,14 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
 6. Prune a section's members only after a complete fetch, by set difference:
    members this fetch did not see. Never by comparing clocks (NEX-25).
    A fetch that started before the section's last successful fetch changes
-   no membership and no freshness.
+   no membership and no freshness. One exception keeps busy sections true
+   (NEX-100): after an incomplete fetch of a section whose query says
+   `is:open` or `state:open`, the members it did not see are read by node
+   ID (at most 200, 1 point per 100). A closed, merged or gone PR cannot be
+   in the section, so it leaves at once, unless a fetch saw it since or a
+   newer fetch of the section succeeded. A PR still open stays until a
+   complete fetch, shown as not seen (NEX-91). A failed read changes
+   nothing.
 7. Retention, once a day across processes (`meta.last_prune_ms`), after a
    successful section sync (NEX-53): first forget sections that are not in
    the config (removed, or their query changed, since the key is the

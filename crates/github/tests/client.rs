@@ -2317,3 +2317,86 @@ mod waiting_limits {
         assert_eq!(got, [one("A"), one("B"), one("D")], "C stays unread");
     }
 }
+
+/// NEX-100: PR states by node ID. GitHub fails the whole batch when one PR
+/// is gone (`NOT_FOUND` with partial data, the shape saved from cli/cli);
+/// the batch is read in halves, and the PR it cannot find is `None`.
+mod pr_states {
+    use super::*;
+    use ngt_proto::PrState;
+
+    fn asked(ids: &[&str]) -> wiremock::matchers::BodyPartialJsonMatcher {
+        body_partial_json(json!({ "variables": { "ids": ids } }))
+    }
+
+    fn node(id: &str, state: &str) -> Value {
+        json!({ "__typename": "PullRequest", "id": id, "state": state })
+    }
+
+    fn gone(at: usize, id: &str, nodes: Vec<Value>) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "nodes": nodes },
+            "errors": [ { "type": "NOT_FOUND", "path": ["nodes", at],
+                          "locations": [ { "line": 1, "column": 20 } ],
+                          "message": format!("Could not resolve to a node with the global id of '{id}'") } ]
+        }))
+    }
+
+    #[tokio::test]
+    async fn a_gone_pr_is_none_and_the_rest_are_read() {
+        let (server, gh) = setup().await;
+        let ok = |nodes: Vec<Value>| {
+            ResponseTemplate::new(200).set_body_json(json!({ "data": { "nodes": nodes } }))
+        };
+        for (ids, answer) in [
+            (
+                vec!["A", "B", "C"],
+                gone(
+                    1,
+                    "B",
+                    vec![node("A", "MERGED"), Value::Null, node("C", "OPEN")],
+                ),
+            ),
+            (vec!["A"], ok(vec![node("A", "MERGED")])),
+            (
+                vec!["B", "C"],
+                gone(0, "B", vec![Value::Null, node("C", "OPEN")]),
+            ),
+            (vec!["B"], gone(0, "B", vec![Value::Null])),
+            (vec!["C"], ok(vec![node("C", "OPEN")])),
+        ] {
+            Mock::given(method("POST"))
+                .and(asked(&ids))
+                .respond_with(answer)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let ids: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
+        let mut got = gh.pr_states(&ids).await.unwrap();
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            got,
+            [
+                ("A".to_owned(), Some(PrState::Merged)),
+                ("B".to_owned(), None),
+                ("C".to_owned(), Some(PrState::Open)),
+            ]
+        );
+    }
+
+    /// Any other failure fails the read: nothing is guessed.
+    #[tokio::test]
+    async fn a_rate_limit_fails_the_read() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ]
+            })))
+            .mount(&server)
+            .await;
+        let err = gh.pr_states(&["A".to_owned()]).await.unwrap_err();
+        assert_eq!(err.code(), ngt_core::ErrorCode::RateLimited);
+    }
+}

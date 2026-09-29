@@ -102,6 +102,14 @@ impl Section {
     /// The query sent to the host: the key, plus `sort:updated-desc` when the
     /// user gave no sort. Best-match order can shift between pages; a fixed
     /// order keeps a multi-page fetch consistent. The key stays the same.
+    /// The query lists open PRs only: a closed or merged PR cannot be in
+    /// it (NEX-100).
+    pub fn open_only(&self) -> bool {
+        self.key
+            .split_whitespace()
+            .any(|w| w.eq_ignore_ascii_case("is:open") || w.eq_ignore_ascii_case("state:open"))
+    }
+
     pub fn search_query(&self) -> String {
         let sorted = self
             .key
@@ -367,6 +375,7 @@ pub async fn sync_section<P: Provider>(
     };
     match provider.search_prs(&section.search_query()).await {
         Ok(found) => {
+            let (complete, hidden) = (found.complete, found.hidden.is_some());
             cache
                 .record_section_fetch(SectionFetch {
                     section_key: section.key.clone(),
@@ -391,15 +400,7 @@ pub async fn sync_section<P: Provider>(
                         "cannot read waiting workflows: {}",
                         e.log_text()
                     );
-                    if let Error::RateLimited {
-                        retry_after_secs, ..
-                    } = &e
-                    {
-                        let until = clock().saturating_add(wait_ms(*retry_after_secs));
-                        if let Err(e) = cache.hold_sections(section.key.clone(), until).await {
-                            tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
-                        }
-                    }
+                    hold_on_rate_limit(cache, &section.key, &e, clock).await;
                     Some(e.to_string())
                 }
             };
@@ -411,6 +412,24 @@ pub async fn sync_section<P: Provider>(
                     "cannot store the waiting-workflow outcome: {}",
                     e.log_text()
                 );
+            }
+            // An incomplete walk prunes nothing (rule 6). In a section of
+            // open PRs, the members it did not see are read one by one:
+            // a closed, merged or gone PR leaves now (NEX-100). A failure
+            // keeps them; they show as not seen (NEX-91).
+            if !complete && !hidden && section.open_only() {
+                match drop_closed(provider, cache, &section.key, started_ms).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(left = n, "closed PRs left an incomplete section"),
+                    Err(e) => {
+                        tracing::warn!(
+                            code = e.code().as_str(),
+                            "cannot read the unseen PRs' states: {}",
+                            e.log_text()
+                        );
+                        hold_on_rate_limit(cache, &section.key, &e, clock).await;
+                    }
+                }
             }
             // Retention, once a day, after a good sync (NEX-53). A failure
             // here keeps the rows; it does not fail the sync.
@@ -442,6 +461,50 @@ pub async fn sync_section<P: Provider>(
             Err(failure)
         }
     }
+}
+
+/// A rate limit binds the whole account: hold every section's next sync,
+/// in the cache, so other processes wait too (NEX-52, NEX-104).
+async fn hold_on_rate_limit(cache: &Cache, section_key: &str, e: &Error, clock: Clock) {
+    if let Error::RateLimited {
+        retry_after_secs, ..
+    } = e
+    {
+        let until = clock().saturating_add(wait_ms(*retry_after_secs));
+        if let Err(e) = cache.hold_sections(section_key.to_owned(), until).await {
+            tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
+        }
+    }
+}
+
+/// Unseen members one incomplete sync reads at most (NEX-100): 2 points.
+const UNSEEN_MAX: usize = 200;
+
+/// Read the states of the members an incomplete sync did not see, and
+/// take out those that are closed, merged or gone. Returns how many left.
+async fn drop_closed<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    section_key: &str,
+    started_ms: i64,
+) -> Result<usize> {
+    let unseen = cache
+        .unseen_members(section_key.to_owned(), started_ms, UNSEEN_MAX)
+        .await?;
+    let mut gone = Vec::new();
+    for ids in unseen.chunks(100) {
+        for (id, state) in provider.pr_states(ids).await? {
+            if state != Some(ngt_proto::PrState::Open) {
+                gone.push(id);
+            }
+        }
+    }
+    if gone.is_empty() {
+        return Ok(0);
+    }
+    cache
+        .drop_members(section_key.to_owned(), gone, started_ms)
+        .await
 }
 
 /// Heads whose waiting workflows one sync reads at most (NEX-89).
