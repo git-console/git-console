@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::client::Client;
 
-const STATES: &str = "query ($ids: [ID!]!) {\n  nodes(ids: $ids) { __typename ... on PullRequest { id state } }\n}\n";
+pub(crate) const STATES: &str = "query ($ids: [ID!]!) {\n  nodes(ids: $ids) { __typename ... on PullRequest { id state } }\n}\n";
 
 #[derive(Debug, Deserialize)]
 struct Data {

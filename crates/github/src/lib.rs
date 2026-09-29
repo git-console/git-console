@@ -6,6 +6,8 @@ pub mod auth;
 pub mod blobs;
 pub mod checks;
 pub mod client;
+#[cfg(test)]
+mod contract;
 pub mod detail;
 pub mod files;
 pub mod landed;

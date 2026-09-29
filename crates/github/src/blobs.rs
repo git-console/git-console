@@ -47,20 +47,7 @@ pub async fn blobs(
     }
     let mut out = Vec::with_capacity(oids.len());
     for batch in oids.chunks(BATCH) {
-        let mut query = String::from("query($owner: String!, $name: String!");
-        let mut vars = serde_json::json!({ "owner": owner, "name": name });
-        for (i, oid) in batch.iter().enumerate() {
-            let _ = write!(query, ", $o{i}: GitObjectID!");
-            vars[format!("o{i}")] = oid.as_str().into();
-        }
-        query.push_str(") { repository(owner: $owner, name: $name) {");
-        for i in 0..batch.len() {
-            let _ = write!(
-                query,
-                " b{i}: object(oid: $o{i}) {{ ... on Blob {{ isBinary isTruncated text }} }}"
-            );
-        }
-        query.push_str(" } }");
+        let (query, vars) = batch_query(owner, name, batch);
         let data = client.graphql::<Data>(&query, vars).await?.data;
         let mut nodes = data.repository.ok_or_else(|| Error::NotFound {
             what: format!("repository {full_name}"),
@@ -79,4 +66,27 @@ pub async fn blobs(
         }
     }
     Ok(out)
+}
+
+/// The query and variables for one batch: blob `i` is alias `b{i}`.
+pub(crate) fn batch_query(
+    owner: &str,
+    name: &str,
+    batch: &[String],
+) -> (String, serde_json::Value) {
+    let mut query = String::from("query($owner: String!, $name: String!");
+    let mut vars = serde_json::json!({ "owner": owner, "name": name });
+    for (i, oid) in batch.iter().enumerate() {
+        let _ = write!(query, ", $o{i}: GitObjectID!");
+        vars[format!("o{i}")] = oid.as_str().into();
+    }
+    query.push_str(") { repository(owner: $owner, name: $name) {");
+    for i in 0..batch.len() {
+        let _ = write!(
+            query,
+            " b{i}: object(oid: $o{i}) {{ ... on Blob {{ isBinary isTruncated text }} }}"
+        );
+    }
+    query.push_str(" } }");
+    (query, vars)
 }

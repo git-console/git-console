@@ -279,6 +279,20 @@ impl Client {
         }
     }
 
+    /// The whole answer, `data` and `errors`, as GitHub sent it: for the
+    /// fixture contract, which compares shapes (NEX-92).
+    #[cfg(test)]
+    pub(crate) async fn envelope(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
+        let (_, bytes) = self.send_once(&body).await?;
+        serde_json::from_slice(&bytes)
+            .map_err(|e| Error::Internal(format!("unexpected answer: {e}")))
+    }
+
     /// Run one GraphQL mutation: sent once, never retried. A retry after a
     /// timeout could apply a write twice (GitHub has no idempotency key).
     pub async fn mutate<T: DeserializeOwned>(

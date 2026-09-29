@@ -467,6 +467,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   that time on at every early return of its start function. Otherwise
   the loop wakes at once again and again: the paused test clock then
   never advances, and the test hangs (NEX-94).
+- A new fixture in `crates/github/tests/fixtures` joins the weekly
+  contract (`crates/github/src/contract.rs`): add its query and
+  variables to `cases()`, or put it in `SKIPPED` with the reason
+  (`every_fixture_is_replayed_or_skipped`, NEX-92).
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

@@ -13,7 +13,7 @@ use crate::client::Client;
 use crate::time::parse_ms;
 
 /// The next page of a commit's contexts, by the commit's node ID.
-const PAGE: &str = concat!(
+pub(crate) const PAGE: &str = concat!(
     "query ($id: ID!, $after: String!) {\n",
     "  node(id: $id) { __typename ... on Commit { statusCheckRollup {\n",
     "    contexts(first: 100, after: $after) {\n",
@@ -25,7 +25,7 @@ const PAGE: &str = concat!(
 );
 
 /// The waiting workflows of some PRs' heads, by PR node ID (NEX-89).
-const WAITING: &str = concat!(
+pub(crate) const WAITING: &str = concat!(
     "query ($ids: [ID!]!) {\n",
     "  nodes(ids: $ids) { __typename ... on PullRequest {\n",
     "    id headRefOid commits(last: 1) { nodes { commit {\n",

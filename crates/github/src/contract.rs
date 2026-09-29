@@ -1,0 +1,512 @@
+//! The fixture contract (NEX-92): our tests read recorded GitHub answers
+//! (`tests/fixtures`). GraphQL has no versions, so GitHub can change a
+//! shape and the tests would still pass. This replays the query behind
+//! each fixture and compares the shapes: keys, JSON types and
+//! `errors[].type`. Values differ from week to week and are never
+//! compared or printed.
+//!
+//! `scheduled.yml` runs it weekly and opens a Linear issue from the
+//! report; it never runs in PR CI. By hand (the token comes from `GH_TOKEN`,
+//! `GITHUB_TOKEN` or gh):
+//! `cargo test -p ngt-github --lib -- --ignored --exact contract::tests::fixtures_match_github`
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use serde_json::{Value, json};
+
+/// How to ask GitHub again for the answer behind some fixtures. Several
+/// fixtures can share one replay: the pages of one query have one shape.
+enum Replay {
+    Graphql(String, Value),
+    Rest(&'static str),
+}
+
+struct Case {
+    fixtures: &'static [&'static str],
+    replay: Replay,
+}
+
+/// Fixtures the weekly job cannot replay, and why.
+const SKIPPED: &[(&str, &str)] = &[(
+    "pr_files_sandbox_2.json",
+    "a private repo that the Actions token cannot read; REST answers are versioned",
+)];
+
+fn by_number(owner: &str, name: &str, number: u64) -> Replay {
+    Replay::Graphql(
+        crate::detail::BY_NUMBER.into(),
+        json!({ "owner": owner, "name": name, "number": number }),
+    )
+}
+
+fn by_id(id: &str) -> Replay {
+    Replay::Graphql(crate::detail::QUERY.into(), json!({ "id": id }))
+}
+
+/// cli/cli's node ID. Old-format IDs still resolve.
+const CLI_REPO: &str = "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=";
+
+fn cases() -> Vec<Case> {
+    let blobs = [
+        "e2d5ae54e7d03ea4268e2536ecd9cf3a08efdf47", // README.md: text
+        "351859b0fc8955f18b162056fb3095ffce95fc13", // a PNG: binary
+        "0000000000000000000000000000000000000000", // missing: null
+        "d793bd80f1384120ccc0d99e036a0da2c4026f8b", // a tree: {}
+        "e49624a622f0815134aaaa271e7a697a5c040e71", // a 12 MB zip
+    ]
+    .map(String::from);
+    let (blob_query, blob_vars) = crate::blobs::batch_query("cli", "cli", &blobs);
+    vec![
+        Case {
+            fixtures: &["pr_detail_cli_13788.json"],
+            replay: by_id("PR_kwDODKw3uc7tijZP"),
+        },
+        Case {
+            fixtures: &["pr_detail_cli_14318.json"],
+            replay: by_id("PR_kwDODKw3uc8AAAABB3lxFw"),
+        },
+        Case {
+            fixtures: &["pr_detail_k8s_142412.json"],
+            replay: by_id("PR_kwDOAToIks8AAAABFGvQpg"),
+        },
+        Case {
+            fixtures: &["pr_detail_cli_14474.json"],
+            replay: by_number("cli", "cli", 14474),
+        },
+        Case {
+            fixtures: &["pr_detail_pytorch_196435.json"],
+            replay: by_number("pytorch", "pytorch", 196_435),
+        },
+        Case {
+            fixtures: &["pr_detail_zephyr_105183.json"],
+            replay: by_number("zephyrproject-rtos", "zephyr", 105_183),
+        },
+        Case {
+            fixtures: &["merge_behind_servo_48468.json"],
+            replay: by_number("servo", "servo", 48468),
+        },
+        Case {
+            fixtures: &["merge_clean_servo_48224.json"],
+            replay: by_number("servo", "servo", 48224),
+        },
+        Case {
+            fixtures: &["merge_queued_servo_48441.json"],
+            replay: by_number("servo", "servo", 48441),
+        },
+        Case {
+            fixtures: &["merge_dirty_cli_13798.json"],
+            replay: by_number("cli", "cli", 13798),
+        },
+        Case {
+            fixtures: &["merge_draft_cli_13894.json"],
+            replay: by_number("cli", "cli", 13894),
+        },
+        Case {
+            fixtures: &["merge_rulesets_zephyr_120221.json"],
+            replay: by_number("zephyrproject-rtos", "zephyr", 120_221),
+        },
+        Case {
+            fixtures: &[
+                "checks_page_pytorch_196435_2.json",
+                "checks_page_pytorch_196435_3.json",
+                "checks_page_pytorch_196435_4.json",
+            ],
+            replay: Replay::Graphql(
+                crate::checks::PAGE.into(),
+                json!({
+                    "id": "C_kwDOA-j9z9oAKDY1ODhlOGY0M2E1MDgxNjY4NGU1NzBmMzc0NzU1OTFkNjhlYmNlMjg",
+                    "after": "MTAw",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["waiting_three_prs.json"],
+            replay: Replay::Graphql(
+                crate::checks::WAITING.into(),
+                json!({ "ids": [
+                    "PR_kwDODKw3uc8AAAABEKH9eQ",
+                    "PR_kwDOA5AKIc7JRgFI",
+                    "PR_kwDOA5AKIc8AAAABFYcbaw",
+                ] }),
+            ),
+        },
+        Case {
+            fixtures: &["states_cli.json"],
+            replay: Replay::Graphql(
+                crate::states::STATES.into(),
+                json!({ "ids": ["PR_kwDODKw3uc8AAAABEKVfxA", "PR_kwDODKw3uc6AVDMZ"] }),
+            ),
+        },
+        Case {
+            fixtures: &["states_missing_cli.json"],
+            replay: Replay::Graphql(
+                crate::states::STATES.into(),
+                json!({ "ids": ["PR_kwDODKw3uc8AAAABEKVfxA", "PR_kwDODKw3uc4AAAAAAAAAAA"] }),
+            ),
+        },
+        Case {
+            fixtures: &["history_cli_revert.json"],
+            replay: Replay::Graphql(
+                crate::landed::HISTORY.into(),
+                json!({ "id": CLI_REPO, "after": null }),
+            ),
+        },
+        Case {
+            fixtures: &["blobs_cli.json"],
+            replay: Replay::Graphql(blob_query, blob_vars),
+        },
+        Case {
+            fixtures: &["activity_cli_3.json"],
+            replay: Replay::Rest("/repositories/212613049/activity?per_page=3"),
+        },
+    ]
+}
+
+/// Each path with the JSON types seen there. An object with `__typename`
+/// adds `<Type>` to its path, so the members of a union stay apart; an
+/// array's elements share `[]`.
+type Shape = BTreeMap<String, BTreeSet<&'static str>>;
+
+fn shape(v: &Value) -> Shape {
+    fn walk(v: &Value, path: &str, out: &mut Shape) {
+        let kind = match v {
+            Value::Null => "null",
+            Value::Bool(_) => "bool",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        out.entry(path.to_owned()).or_default().insert(kind);
+        match v {
+            Value::Object(map) => {
+                let path = match map.get("__typename").and_then(Value::as_str) {
+                    Some(t) => {
+                        let typed = format!("{path}<{t}>");
+                        out.entry(typed.clone()).or_default().insert("object");
+                        typed
+                    }
+                    None => path.to_owned(),
+                };
+                for (key, value) in map {
+                    walk(value, &format!("{path}.{key}"), out);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk(item, &format!("{path}[]"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Shape::new();
+    walk(v, "", &mut out);
+    out
+}
+
+/// The path that holds `path`: its object, its array or its untyped self.
+fn parent(path: &str) -> &str {
+    if let Some(array) = path.strip_suffix("[]") {
+        return array;
+    }
+    if path.ends_with('>') {
+        return path.rfind('<').map_or("", |i| &path[..i]);
+    }
+    path.rfind('.').map_or("", |i| &path[..i])
+}
+
+/// A key, not an array element or a type variant: only keys can be missing.
+fn is_key(path: &str) -> bool {
+    !path.is_empty() && !path.ends_with("[]") && !path.ends_with('>')
+}
+
+fn has_object(shape: &Shape, path: &str) -> bool {
+    shape.get(path).is_some_and(|t| t.contains("object"))
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Differences {
+    /// Keys in the fixture that GitHub no longer sends.
+    missing: Vec<String>,
+    /// Keys whose non-null types do not overlap: (path, fixture, GitHub).
+    changed: Vec<(String, String, String)>,
+    /// `errors[].type`, when they differ: (fixture, GitHub).
+    errors: Option<(Vec<String>, Vec<String>)>,
+    /// Keys the query asks for that the fixture lacks: the tests do not
+    /// see them. Only for GraphQL; REST sends fields we never read.
+    not_in_fixture: Vec<String>,
+}
+
+impl Differences {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// GitHub changed a shape our code reads. Only this opens an issue: a
+    /// fixture older than its query is known and covered by newer ones.
+    fn github_changed(&self) -> bool {
+        !self.missing.is_empty() || !self.changed.is_empty() || self.errors.is_some()
+    }
+}
+
+fn error_types(answer: &Value) -> Vec<String> {
+    let mut types: Vec<String> = answer
+        .get("errors")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            e.get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("(none)")
+                .to_owned()
+        })
+        .collect();
+    types.sort();
+    types
+}
+
+/// Compare shapes. A null on either side hides what is below it: a PR's
+/// state changes from week to week, its shape should not.
+fn differences(fixture: &Value, live: &Value) -> Differences {
+    // A GraphQL answer: compare `data`; messages and locations in
+    // `errors` change, so only their types count.
+    let graphql = fixture.get("data").is_some();
+    let (f, l) = if graphql {
+        (shape(&fixture["data"]), shape(&live["data"]))
+    } else {
+        (shape(fixture), shape(live))
+    };
+    let types = |t: &BTreeSet<&str>| -> BTreeSet<String> {
+        t.iter()
+            .filter(|k| **k != "null")
+            .map(|k| (*k).to_owned())
+            .collect()
+    };
+    let mut d = Differences::default();
+    for (path, f_types) in &f {
+        match l.get(path) {
+            None if is_key(path) && has_object(&l, parent(path)) => d.missing.push(path.clone()),
+            None => {}
+            Some(l_types) => {
+                let (a, b) = (types(f_types), types(l_types));
+                if !a.is_empty() && !b.is_empty() && a.is_disjoint(&b) {
+                    let join =
+                        |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join("|");
+                    d.changed.push((path.clone(), join(&a), join(&b)));
+                }
+            }
+        }
+    }
+    for path in l.keys().filter(|_| graphql) {
+        if is_key(path) && !f.contains_key(path) && has_object(&f, parent(path)) {
+            d.not_in_fixture.push(path.clone());
+        }
+    }
+    if graphql {
+        let (a, b) = (error_types(fixture), error_types(live));
+        if a != b {
+            d.errors = Some((a, b));
+        }
+    }
+    d
+}
+
+/// What GitHub changed: this goes into the issue.
+fn write_changes(out: &mut String, fixture: &str, d: &Differences) {
+    let _ = writeln!(out, "### `{fixture}`\n");
+    for path in &d.missing {
+        let _ = writeln!(out, "- GitHub no longer sends `{path}`");
+    }
+    for (path, was, now) in &d.changed {
+        let _ = writeln!(out, "- `{path}` was {was}, is now {now}");
+    }
+    if let Some((was, now)) = &d.errors {
+        let _ = writeln!(out, "- `errors[].type` was {was:?}, is now {now:?}");
+    }
+    out.push('\n');
+}
+
+/// Keys the query asks for that an older fixture lacks: only for the log.
+fn write_notes(out: &mut String, fixture: &str, d: &Differences) {
+    for path in &d.not_in_fixture {
+        let _ = writeln!(out, "- `{fixture}` lacks `{path}`");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_names() -> BTreeSet<String> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.ends_with(".json"))
+            .collect()
+    }
+
+    fn read_fixture(name: &str) -> Value {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// A new fixture joins the weekly contract, or says why it cannot.
+    #[test]
+    fn every_fixture_is_replayed_or_skipped() {
+        let mut listed: Vec<&str> = cases()
+            .iter()
+            .flat_map(|c| c.fixtures.iter().copied())
+            .collect();
+        listed.extend(SKIPPED.iter().map(|(name, _)| *name));
+        let set: BTreeSet<String> = listed.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(set.len(), listed.len(), "a fixture is listed twice");
+        assert_eq!(set, fixture_names());
+    }
+
+    #[test]
+    fn the_same_shape_with_other_values_matches() {
+        let fixture = json!({ "data": { "node": { "__typename": "PullRequest", "number": 1,
+            "labels": { "nodes": [{ "name": "a" }] } } } });
+        let live = json!({ "data": { "node": { "__typename": "PullRequest", "number": 2,
+            "labels": { "nodes": [{ "name": "b" }, { "name": "c" }] } } } });
+        assert!(differences(&fixture, &live).is_empty());
+    }
+
+    #[test]
+    fn a_dropped_key_a_new_type_and_a_new_key_are_found() {
+        let fixture = json!({ "data": { "pr": { "number": 1, "merged": true, "title": "t" } } });
+        let live = json!({ "data": { "pr": { "number": "1", "title": "t", "draft": false } } });
+        assert_eq!(
+            differences(&fixture, &live),
+            Differences {
+                missing: vec![".pr.merged".into()],
+                changed: vec![(".pr.number".into(), "number".into(), "string".into())],
+                errors: None,
+                not_in_fixture: vec![".pr.draft".into()],
+            }
+        );
+    }
+
+    /// A fixture older than its query is a note, not a change at GitHub.
+    /// REST sends every field, also those we never read: no note either.
+    #[test]
+    fn only_a_change_at_github_asks_for_an_issue() {
+        let older = json!({ "data": { "pr": { "number": 1 } } });
+        let live = json!({ "data": { "pr": { "number": 2, "mergeable": "MERGEABLE" } } });
+        let d = differences(&older, &live);
+        assert_eq!(d.not_in_fixture, [".pr.mergeable"]);
+        assert!(!d.github_changed());
+        let rest = differences(&json!([{ "id": 1 }]), &json!([{ "id": 2, "url": "u" }]));
+        assert!(rest.is_empty());
+        assert!(differences(&live, &older).github_changed());
+    }
+
+    /// A PR that closed since the fixture has a null where an object was.
+    #[test]
+    fn a_null_on_either_side_hides_what_is_below_it() {
+        let fixture = json!({ "data": { "pr": { "queue": { "position": 1 }, "ci": null } } });
+        let live = json!({ "data": { "pr": { "queue": null, "ci": { "state": "SUCCESS" } } } });
+        assert!(differences(&fixture, &live).is_empty());
+    }
+
+    /// A check run and a status are two members of one union. A week
+    /// without statuses is not a missing key.
+    #[test]
+    fn union_members_are_compared_apart() {
+        let fixture = json!({ "data": { "nodes": [
+            { "__typename": "CheckRun", "name": "a", "conclusion": "SUCCESS" },
+            { "__typename": "StatusContext", "context": "b", "state": "SUCCESS" },
+        ] } });
+        let live = json!({ "data": { "nodes": [
+            { "__typename": "CheckRun", "name": "c", "conclusion": null },
+        ] } });
+        assert!(differences(&fixture, &live).is_empty());
+        let renamed = json!({ "data": { "nodes": [
+            { "__typename": "CheckRun", "title": "c", "conclusion": null },
+        ] } });
+        let d = differences(&fixture, &renamed);
+        assert_eq!(d.missing, [".nodes[]<CheckRun>.name"]);
+        assert_eq!(d.not_in_fixture, [".nodes[]<CheckRun>.title"]);
+    }
+
+    #[test]
+    fn error_types_count_and_messages_do_not() {
+        let fixture = json!({ "data": { "nodes": [null] },
+            "errors": [{ "type": "NOT_FOUND", "message": "Could not resolve 'a'" }] });
+        let same = json!({ "data": { "nodes": [null] },
+            "errors": [{ "type": "NOT_FOUND", "message": "Could not resolve 'b'" }] });
+        assert!(differences(&fixture, &same).is_empty());
+        let gone = json!({ "data": { "nodes": [null] } });
+        assert_eq!(
+            differences(&fixture, &gone).errors,
+            Some((vec!["NOT_FOUND".into()], vec![]))
+        );
+    }
+
+    /// The weekly job. It fails only when it cannot run; differences go to
+    /// the report (`NGT_CONTRACT_REPORT`), which the workflow turns into a
+    /// Linear issue.
+    #[tokio::test]
+    #[ignore = "asks GitHub; run weekly by scheduled.yml"]
+    async fn fixtures_match_github() {
+        use ngt_proto::Host;
+        let token = crate::auth::resolve(
+            &Host::github_com(),
+            None,
+            |k| std::env::var(k).ok(),
+            crate::auth::run_gh,
+        )
+        .expect("a token: GH_TOKEN, GITHUB_TOKEN or gh");
+        let client = crate::Client::new(Host::github_com(), token.secret).unwrap();
+        let (mut report, mut notes) = (String::new(), String::new());
+        for case in cases() {
+            let live = match &case.replay {
+                Replay::Graphql(query, vars) => client.envelope(query, vars.clone()).await,
+                Replay::Rest(path) => client.rest_get::<Value>(path).await.map(|(v, _)| v),
+            };
+            for name in case.fixtures {
+                match &live {
+                    // Our own text only: host messages stay out (ADR 0008).
+                    Err(e) => {
+                        let _ = writeln!(
+                            report,
+                            "### `{name}`\n\n- could not ask GitHub: {}\n",
+                            e.log_text()
+                        );
+                    }
+                    Ok(live) => {
+                        let d = differences(&read_fixture(name), live);
+                        if d.github_changed() {
+                            write_changes(&mut report, name, &d);
+                        }
+                        write_notes(&mut notes, name, &d);
+                    }
+                }
+            }
+        }
+        if !notes.is_empty() {
+            println!("Notes: the query asks for more than these fixtures hold.\n{notes}");
+        }
+        if report.is_empty() {
+            println!("GitHub's shapes match every replayed fixture.");
+            return;
+        }
+        let mut text = String::from(
+            "The weekly fixture contract found answers whose shape differs from \
+             `crates/github/tests/fixtures` (NEX-92). Paths only; no values.\n\n",
+        );
+        text.push_str(&report);
+        text.push_str("Not replayed:\n\n");
+        for (name, why) in SKIPPED {
+            let _ = writeln!(text, "- `{name}`: {why}");
+        }
+        println!("{text}");
+        if let Ok(path) = std::env::var("NGT_CONTRACT_REPORT") {
+            std::fs::write(path, text).unwrap();
+        }
+    }
+}

@@ -24,14 +24,17 @@ older run, never a run on `main`):
 - `ci.yml`, skipped for changes to docs only: one `check` job (fmt,
   cargo-shear, cargo-deny, clippy, test) and the `speed` job (ADR 0014).
 - `audit.yml`, always: one job with gitleaks and zizmor.
-- `scheduled.yml`: advisories daily, `cargo check` on Windows on Mondays.
+- `scheduled.yml`: advisories daily; on Mondays `cargo check` on Windows
+  and the fixture contract (NEX-92), which opens a Linear issue when
+  GitHub's answers no longer match `crates/github/tests/fixtures`.
 Dependabot for actions, cargo and the toolchain.
 
 CI minutes (NEX-54): GitHub bills each job by the started minute, and the
 Free plan gives 2,000 Linux minutes a month on private repos. So jobs that
 share a build are one job. Budget: about 5 billed minutes per PR push
 (check 2, speed 2, audit 1) and 1 for a change to docs only. Windows adds
-about 8 a week (2x rate). macOS stays off CI: its minutes cost 10x, and
+about 8 a week (2x rate); the fixture contract about 4 (a build
+without a cache). macOS stays off CI: its minutes cost 10x, and
 local builds run on macOS.
 
 Toolchain: exact `1.98.1` in `rust-toolchain.toml`; `rust-version = "1.98"`.
