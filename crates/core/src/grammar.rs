@@ -90,6 +90,10 @@ pub struct DoctorArgs {
     /// Also ask the host whose token each one is, and its scopes.
     #[arg(long)]
     pub online: bool,
+    /// Check each cache with SQLite's full integrity check (slower; also
+    /// checks UNIQUE, CHECK and NOT NULL rules).
+    #[arg(long)]
+    pub full: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]

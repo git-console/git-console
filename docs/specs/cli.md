@@ -119,13 +119,19 @@ suggestion when it has one; the text stays. Lines that ran are the bar's
 history: per account, in `<state dir>/history/<host>-<user id>` (0600),
 newest 500, no duplicates.
 
-## `ngt doctor [--online]`
+## `ngt doctor [--online] [--full]`
 
 Checks the setup and prints what a bug report needs (NEX-23). It changes no
 cache and no config: caches are opened read-only, never migrated or
 rebuilt. Like every command, it writes its own lines to the log. Offline by
 default. `--online` makes one small GraphQL call per token (the same call the
 TUI makes at start) to learn whose token it is and its scopes.
+
+Each cache gets SQLite's `quick_check` (`--full`: `integrity_check`, slower,
+which also checks UNIQUE, CHECK and NOT NULL rules), a check of references
+to rows that are gone (`foreign_key_check`), and a check of ngt's own
+times (fetches, attempts, when it saw a row) that lie in the future
+(NEX-92). All read-only; the output holds names and counts, never row data.
 
 Doctor runs even when the config file is broken, and reports it; every other
 command stops at a broken config.
@@ -144,7 +150,8 @@ JSON fields:
 | `last_account` | The account of the last TUI session |
 | `gh` | `installed`, `version` |
 | `hosts[]` | `host`, `token_source` (`GH_TOKEN`, …, or `gh`), `token_error`, `gh_active_login`, `check` |
-| `accounts[]` | `account`, `cache` (`path`, `bytes`, `schema`, `sections[]`, `error`), `token_source`, `token_error`, `check` |
+| `accounts[]` | `account`, `cache` (`path`, `bytes`, `schema`, `sections[]`, `error`, `integrity`), `token_source`, `token_error`, `check` |
+| `…integrity` | `check` (`quick_check` or `integrity_check`), `problems` (what SQLite found, at most 10, in its own words), `broken_refs` and `future_times` (row counts by table, or by `table.column`); `null` when the file could not be read |
 | `…sections[]` | `section`, `last_synced_at_ms`, `last_attempt_at_ms`, `last_error_code` (UTC ms, ADR 0004), `hidden` (`count`, `why`, `hint`: PRs an organization keeps from the token, NEX-63; the hint's authorize link is left out) |
 | `…check` | With `--online`: `ok`, `login`, `scopes`, `error` |
 | `last_run` | The last TUI run (NEX-93), or `null`: `at_ms` (when it ended), `phases` (ms since the process started: `config`, `cache_open`, `first_rows`, `first_frame`, `first_fresh`; a phase that did not happen is left out), `frames` and `keys` (`count`, `p50_us`, `p95_us`, `max_us`, `over_budget`: times over 16 ms; percentiles accurate to 0.1 ms), each `null` when there was none |
@@ -164,6 +171,14 @@ Rules:
 - A missing gh warns: environment variable tokens still work.
 - An unreadable cache fails. A cache from an older or incompatible version,
   or a failed last sync, warns.
+- A damaged cache fails and says to rebuild it: SQLite reports corruption,
+  its check finds problems, or rows point to rows that are gone. Rebuild:
+  quit ngt, delete the folder that holds `cache.db`, start again; the cache
+  holds only copies of host data. Any other cache error (I/O, a busy file,
+  a full disk) never says rebuild: the cached data is still good.
+- Times of ngt's own that lie in the future only warn, and only when the
+  cache has no other finding: the clock went back, which ngt handles
+  (NEX-91).
 - A classic token without the `repo` scope warns: private repositories stay
   hidden. Fine-grained tokens list no scopes and are not judged.
 

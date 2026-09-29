@@ -225,6 +225,7 @@ mod tests {
                         hidden: None,
                     }],
                     error: None,
+                    integrity: None,
                 },
                 token_source: Some("gh".into()),
                 token_error: None,

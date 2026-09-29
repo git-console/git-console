@@ -109,6 +109,23 @@ pub struct CacheState {
     pub schema: Option<&'static str>,
     pub sections: Vec<SectionState>,
     pub error: Option<Problem>,
+    /// SQLite's check and ngt's own rules (NEX-92); `None` when the file
+    /// could not be read.
+    pub integrity: Option<IntegrityState>,
+}
+
+/// What `cache::inspect` found about a file's soundness: names and counts.
+#[derive(Debug, Clone, Serialize)]
+pub struct IntegrityState {
+    /// `quick_check`, or `integrity_check` with `--full`.
+    pub check: &'static str,
+    /// What SQLite found; empty when the file is sound.
+    pub problems: Vec<String>,
+    /// References to rows that are gone, per table.
+    pub broken_refs: std::collections::BTreeMap<String, u64>,
+    /// ngt's own times after now (beyond the clock-step margin), per
+    /// `table.column`.
+    pub future_times: std::collections::BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -232,16 +249,29 @@ impl CacheState {
                 })
                 .collect(),
             error: None,
+            integrity: Some(IntegrityState {
+                check: info.integrity.check,
+                problems: info.integrity.problems.clone(),
+                broken_refs: info.integrity.broken_refs.iter().cloned().collect(),
+                future_times: info.integrity.future_times.iter().cloned().collect(),
+            }),
         }
     }
 
     pub fn unreadable(path: &Path, err: &Error) -> Self {
+        let mut error = Problem::from(err);
+        // Damage, not a passing I/O failure: only then say rebuild (NEX-92).
+        if err.is_damaged_cache() {
+            error.message = format!("the cache file is damaged: {}", err.log_text());
+            error.remediation = Some(REBUILD.into());
+        }
         Self {
             path: path.display().to_string(),
             bytes: 0,
             schema: None,
             sections: Vec::new(),
-            error: Some(err.into()),
+            error: Some(error),
+            integrity: None,
         }
     }
 }
@@ -363,11 +393,62 @@ fn without_links(text: &str) -> String {
         .join(" ")
 }
 
+/// What to do with a damaged cache. It holds only copies of host data.
+const REBUILD: &str = "Quit ngt, then delete the folder that holds this cache file (with its \
+    -wal and -shm files); the next start builds a new cache from the host. It holds only \
+    copies of host data.";
+
 fn cache_check(a: &Account, now_ms: i64) -> Check {
+    let check = cache_state_check(a, now_ms);
+    // Times in the future only matter when all else is fine.
+    match a.cache.integrity.as_ref().map(|i| &i.future_times) {
+        Some(future) if !future.is_empty() && check.status == Status::Ok => {
+            let n: u64 = future.values().sum();
+            Check::warn(
+                check.id,
+                format!(
+                    "{n} stored time{} lie after now ({}): the clock went back, or was ahead; \
+                     ngt handles it",
+                    if n == 1 { "" } else { "s" },
+                    future.keys().cloned().collect::<Vec<_>>().join(", ")
+                ),
+                None,
+            )
+        }
+        _ => check,
+    }
+}
+
+fn cache_state_check(a: &Account, now_ms: i64) -> Check {
     let id = format!("cache:{}", a.account);
     let c = &a.cache;
     if let Some(p) = &c.error {
         return Check::fail(id, p);
+    }
+    if let Some(i) = &c.integrity {
+        let damaged = |message: String| Problem {
+            code: ErrorCode::Cache,
+            message,
+            remediation: Some(REBUILD.into()),
+        };
+        if !i.problems.is_empty() {
+            let p = damaged(format!(
+                "the cache file is damaged ({} found {} problem{})",
+                i.check,
+                i.problems.len(),
+                if i.problems.len() == 1 { "" } else { "s" }
+            ));
+            return Check::fail(id, &p);
+        }
+        if !i.broken_refs.is_empty() {
+            let n: u64 = i.broken_refs.values().sum();
+            let p = damaged(format!(
+                "the cache holds {n} reference{} to rows that are gone ({})",
+                if n == 1 { "" } else { "s" },
+                i.broken_refs.keys().cloned().collect::<Vec<_>>().join(", ")
+            ));
+            return Check::fail(id, &p);
+        }
     }
     match c.schema {
         Some("older") => {
@@ -455,11 +536,15 @@ pub fn exit_status(report: &Report) -> u8 {
 }
 
 /// The cache files of every account on this machine, read without change.
-pub fn accounts_from_caches(cache_root: &Path) -> Vec<(PathBuf, crate::Result<CacheInfo>)> {
+pub fn accounts_from_caches(
+    cache_root: &Path,
+    full: bool,
+    now_ms: i64,
+) -> Vec<(PathBuf, crate::Result<CacheInfo>)> {
     crate::cache::inspect::find(cache_root)
         .into_iter()
         .map(|p| {
-            let info = crate::cache::inspect::inspect(&p);
+            let info = crate::cache::inspect::inspect(&p, full, now_ms);
             (p, info)
         })
         .collect()

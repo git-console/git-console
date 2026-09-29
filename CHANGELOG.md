@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt doctor` checks each cache file: SQLite's quick check (`--full`:
+  the full integrity check), references to rows that are gone, and stored
+  times in the future. A damaged cache says how to rebuild it; other cache
+  errors no longer suggest deleting the cache.
 - Opening a PR shows fresh detail at once more often: ngt fetches in the
   background the detail of the PRs you are likely to open next (the
   selected row, the 5 below it and the top 5 of the section) when they

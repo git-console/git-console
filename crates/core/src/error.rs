@@ -132,6 +132,14 @@ pub enum Error {
     CursorGone(String),
 }
 
+/// SQLite's words for a damaged file: corrupt, or not a database.
+pub fn damaged(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
+}
+
 impl Error {
     /// Whether a write that failed with this error may still have been
     /// applied (ADR 0019): the answer was lost, or the host failed after
@@ -195,8 +203,17 @@ impl Error {
                 "Fix the file, or move it away to use defaults: {}",
                 path.display()
             )),
+            // Only damage calls for a rebuild; after an I/O error the
+            // cached data is still good (NEX-92).
+            Self::Cache { source, .. } if damaged(source) => Some(
+                "The cache file is damaged. Quit ngt, then delete the cache directory; the next \
+                 start builds a new cache from the host."
+                    .into(),
+            ),
             Self::Cache { .. } => Some(
-                "The local cache can be rebuilt: close ngt and delete the cache directory.".into(),
+                "Check that the disk has room and the cache directory is writable, then try \
+                 again. The cached data stays."
+                    .into(),
             ),
             Self::Auth { remediation, .. } => Some(remediation.clone()),
             Self::CursorGone(_) => {
@@ -211,6 +228,13 @@ impl Error {
             }
             Self::Io { .. } | Self::Host { .. } | Self::NotFound { .. } | Self::Internal(_) => None,
         }
+    }
+
+    /// SQLite says the cache file is damaged (corrupt, or not a database):
+    /// rebuild it. Any other cache error (I/O, busy, full disk) is not
+    /// damage, and a rebuild would lose good data (NEX-92).
+    pub fn is_damaged_cache(&self) -> bool {
+        matches!(self, Self::Cache { source, .. } if damaged(source))
     }
 
     pub fn cache(context: impl Into<String>, source: rusqlite::Error) -> Self {

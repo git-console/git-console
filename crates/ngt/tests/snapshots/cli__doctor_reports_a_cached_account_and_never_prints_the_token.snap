@@ -9,6 +9,12 @@ expression: "doctor_json(&sb, &out)"
       "cache": {
         "bytes": 0,
         "error": null,
+        "integrity": {
+          "broken_refs": {},
+          "check": "quick_check",
+          "future_times": {},
+          "problems": []
+        },
         "path": "[root]/cache/github.com/4242/cache.db",
         "schema": "current",
         "sections": [

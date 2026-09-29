@@ -360,6 +360,14 @@ fn doctor_reports_a_cached_account_and_never_prints_the_token() {
     for call in calls.lines() {
         assert_eq!(call, "GH_TELEMETRY=0 DO_NOT_TRACK=1");
     }
+    // NEX-92: `--full` runs SQLite's full check.
+    let full = sb.run(&["doctor", "--full"], &[("PATH", &path)]);
+    assert_eq!(full.status.code(), Some(0), "{full:?}");
+    let v = doctor_json(&sb, &full);
+    assert_eq!(
+        v["accounts"][0]["cache"]["integrity"]["check"],
+        "integrity_check"
+    );
 }
 
 #[test]

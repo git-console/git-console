@@ -80,7 +80,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
     let loaded = config::load(&dirs.config_file());
     // Doctor reports a broken config instead of stopping at it.
     if let Some(grammar::Command::Doctor(args)) = &cli.command {
-        return run_doctor(&dirs, &loaded, account.as_ref(), args.online, out);
+        return run_doctor(&dirs, &loaded, account.as_ref(), args, out);
     }
     let loaded = loaded?;
     for key in &loaded.unknown_keys {
@@ -165,15 +165,15 @@ fn run_doctor(
     dirs: &Dirs,
     loaded: &Result<config::Loaded>,
     account: Option<&Selector>,
-    online: bool,
+    args: &grammar::DoctorArgs,
     out: OutputMode,
 ) -> Result<u8> {
     let world = doctor::World {
         gh: ngt_github::auth::run_gh,
         env: |k: &str| std::env::var(k).ok(),
     };
-    let (mut report, found) = doctor::gather(&world, dirs, loaded, account);
-    if online {
+    let (mut report, found) = doctor::gather(&world, dirs, loaded, account, args.full);
+    if args.online {
         runtime(false)?.block_on(doctor::check_online(&mut report, found));
     }
     ngt_core::doctor::evaluate(&mut report, ngt_core::time::now_ms());

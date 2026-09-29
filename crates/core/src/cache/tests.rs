@@ -168,7 +168,7 @@ async fn hidden_prs_are_said_until_a_fetch_sees_them() {
     let mut partial = fetch("s", 500, false, vec![]);
     partial.hidden = Some(hidden.clone());
     cache.record_section_fetch(partial).await.unwrap();
-    let info = inspect::inspect(cache.path()).unwrap();
+    let info = inspect::inspect(cache.path(), false, crate::time::now_ms()).unwrap();
     assert_eq!(info.sections[0].hidden.as_ref(), Some(&hidden));
 }
 
@@ -1104,7 +1104,7 @@ async fn inspect_reads_owner_and_freshness_without_changing_the_file() {
 
     // While the app holds the cache open.
     let before = data_bytes(&path);
-    let info = inspect::inspect(&path).unwrap();
+    let info = inspect::inspect(&path, false, crate::time::now_ms()).unwrap();
     assert_eq!(data_bytes(&path), before, "inspect changed the file");
     assert_eq!(
         (
@@ -1139,7 +1139,10 @@ async fn inspect_reads_owner_and_freshness_without_changing_the_file() {
     wait_until_closed(&path);
     let before = data_bytes(&path);
     assert_eq!(
-        inspect::inspect(&path).unwrap().login.as_deref(),
+        inspect::inspect(&path, false, crate::time::now_ms())
+            .unwrap()
+            .login
+            .as_deref(),
         Some("user7")
     );
     assert_eq!(data_bytes(&path), before, "inspect changed the closed file");
@@ -1172,10 +1175,86 @@ async fn inspect_never_rebuilds_an_incompatible_cache() {
     conn.pragma_update(None, "user_version", 99).unwrap();
     drop(conn);
     let before = data_bytes(&path);
-    let info = inspect::inspect(&path).unwrap();
+    let info = inspect::inspect(&path, false, crate::time::now_ms()).unwrap();
     assert_eq!(info.schema, inspect::SchemaState::Incompatible);
     assert!(info.sections.is_empty());
     assert_eq!(data_bytes(&path), before);
+}
+
+/// NEX-92: doctor's look finds a planted broken reference and a planted
+/// time in the future, and nothing in a sound cache. It changes nothing.
+#[tokio::test]
+async fn inspect_finds_broken_references_and_future_times() {
+    let dir = Dir::new("inspect-integrity");
+    let now = crate::time::now_ms();
+    let path = {
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        c.record_section_fetch(fetch("s", now - 1_000, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    let sound = inspect::inspect(&path, false, now).unwrap().integrity;
+    assert_eq!(
+        sound,
+        inspect::Integrity {
+            check: "quick_check",
+            ..inspect::Integrity::default()
+        }
+    );
+    assert_eq!(
+        inspect::inspect(&path, true, now).unwrap().integrity.check,
+        "integrity_check"
+    );
+
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys = OFF;
+         INSERT INTO section_members (section_key, pr_pk, first_seen_ms, last_seen_ms)
+           VALUES ('s', 9999, 1, 1);
+         UPDATE sync_state SET last_attempt_at_ms = {} WHERE scope = 'section:s';",
+        now + 24 * 3600 * 1000
+    ))
+    .unwrap();
+    drop(conn);
+    let before = data_bytes(&path);
+    let found = inspect::inspect(&path, false, now).unwrap().integrity;
+    assert!(found.problems.is_empty(), "{found:?}");
+    assert_eq!(found.broken_refs, [("section_members".to_owned(), 1)]);
+    assert_eq!(
+        found.future_times,
+        [("sync_state.last_attempt_at_ms".to_owned(), 1)]
+    );
+    assert_eq!(data_bytes(&path), before, "inspect changes nothing");
+}
+
+/// NEX-92: a damaged file is reported as damage, never read as sound.
+#[tokio::test]
+async fn inspect_reports_a_damaged_file() {
+    let dir = Dir::new("inspect-damaged");
+    let path = {
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let prs = (1..=200)
+            .map(|n| pr(1, n, "a long enough title to fill pages", 10))
+            .collect();
+        c.record_section_fetch(fetch("s", 100, true, prs))
+            .await
+            .unwrap();
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    // Overwrite the middle of the file: b-tree pages, not the header.
+    let mut bytes = std::fs::read(&path).unwrap();
+    let mid = bytes.len() / 2;
+    for b in &mut bytes[mid..mid + 4096] {
+        *b = 0xA5;
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    match inspect::inspect(&path, false, crate::time::now_ms()) {
+        Ok(info) => assert!(!info.integrity.problems.is_empty(), "{:?}", info.integrity),
+        Err(e) => assert!(e.is_damaged_cache(), "{e:?}"),
+    }
 }
 
 #[test]

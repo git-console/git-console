@@ -48,6 +48,7 @@ pub fn gather<G, E>(
     dirs: &Dirs,
     config: &Result<Loaded>,
     selected: Option<&Selector>,
+    full: bool,
 ) -> (Report, Vec<Found>)
 where
     G: Fn(&[&str]) -> std::io::Result<Output>,
@@ -72,7 +73,7 @@ where
 
     let mut found = Vec::new();
     let mut accounts = Vec::new();
-    for (path, info) in doctor::accounts_from_caches(&dirs.cache) {
+    for (path, info) in doctor::accounts_from_caches(&dirs.cache, full, ngt_core::time::now_ms()) {
         let account = match &info {
             Ok(i) => account_name(i).unwrap_or_else(|| path.display().to_string()),
             Err(_) => path.display().to_string(),

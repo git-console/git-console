@@ -30,7 +30,57 @@ pub struct CacheInfo {
     pub schema: SchemaState,
     /// Empty unless `schema` is `Current`.
     pub sections: Vec<SectionSync>,
+    /// What SQLite and the cache's own rules say about the file (NEX-92).
+    pub integrity: Integrity,
 }
+
+/// What SQLite and the cache's own rules say about one file. Names and
+/// counts only: no row data, so it can go into a bug report.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Integrity {
+    /// `quick_check`, or `integrity_check` (slower; also checks UNIQUE,
+    /// CHECK and NOT NULL).
+    pub check: &'static str,
+    /// What SQLite found, at most `PROBLEMS_SHOWN`, in its own words
+    /// (tables, indexes, pages). Empty: the file is sound.
+    pub problems: Vec<String>,
+    /// References to rows that are gone, per table (`foreign_key_check`).
+    pub broken_refs: Vec<(String, u64)>,
+    /// ngt's own times (fetches, attempts, when it saw a row) that lie
+    /// after now plus the clock-step margin, per `table.column`. After the
+    /// clock went back this is expected; ngt handles it (NEX-91).
+    pub future_times: Vec<(String, u64)>,
+}
+
+/// SQLite's findings shown at most.
+const PROBLEMS_SHOWN: usize = 10;
+
+/// The columns that hold ngt's own times, never the host's, and never a
+/// schedule time that lies ahead on purpose (`next_due_at_ms`).
+const OWN_TIMES: &[(&str, &str)] = &[
+    ("repos", "fetched_at_ms"),
+    ("repos", "ci_retention_checked_ms"),
+    ("repo_names", "last_seen_ms"),
+    ("pull_requests", "fetched_at_ms"),
+    ("pull_requests", "detail_fetched_at_ms"),
+    ("pull_requests", "last_opened_ms"),
+    ("pull_requests", "waiting_at_ms"),
+    ("section_members", "last_seen_ms"),
+    ("sync_state", "last_attempt_at_ms"),
+    ("sync_state", "last_synced_at_ms"),
+    ("sync_state", "last_synced_end_ms"),
+    ("pr_detail_state", "fetched_at_ms"),
+    ("review_changes", "fetched_at_ms"),
+    ("pr_diffs", "fetched_at_ms"),
+    ("events", "fetched_at_ms"),
+    ("event_sync", "last_attempt_ms"),
+    ("event_sync", "last_success_ms"),
+    ("world", "last_in_world_ms"),
+    ("landed_sync", "last_attempt_ms"),
+    ("landed_sync", "last_success_ms"),
+    ("workflow_runs", "fetched_at_ms"),
+    ("blobs", "fetched_at_ms"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchemaState {
@@ -69,8 +119,10 @@ pub fn find(cache_root: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Read one cache file without changing it.
-pub fn inspect(path: &Path) -> Result<CacheInfo> {
+/// Read one cache file without changing it. `full` runs SQLite's
+/// `integrity_check` instead of `quick_check`; `now_ms` is for the check
+/// of times in the future.
+pub fn inspect(path: &Path, full: bool, now_ms: i64) -> Result<CacheInfo> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -97,6 +149,7 @@ pub fn inspect(path: &Path) -> Result<CacheInfo> {
     } else {
         Vec::new()
     };
+    let integrity = integrity(&conn, full, schema == SchemaState::Current, now_ms)?;
     Ok(CacheInfo {
         path: path.to_owned(),
         bytes: ["", "-wal", "-shm"]
@@ -114,7 +167,74 @@ pub fn inspect(path: &Path) -> Result<CacheInfo> {
         scopes: meta("scopes")?,
         schema,
         sections,
+        integrity,
     })
+}
+
+/// SQLite's check, broken references, and ngt's rules the schema cannot
+/// hold. `rules`: the file has the current schema, so the rules apply.
+fn integrity(conn: &Connection, full: bool, rules: bool, now_ms: i64) -> Result<Integrity> {
+    let check = if full {
+        "integrity_check"
+    } else {
+        "quick_check"
+    };
+    let mut problems = Vec::new();
+    let found = conn
+        .prepare(&format!("PRAGMA {check}({PROBLEMS_SHOWN})"))
+        .and_then(|mut s| {
+            s.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()
+        });
+    match found {
+        Ok(lines) => problems.extend(lines.into_iter().filter(|l| l != "ok")),
+        // SQLite stopped at damage it cannot read past: that is the answer.
+        Err(e) if crate::error::damaged(&e) => problems.push(e.to_string()),
+        Err(e) => return Err(Error::cache("check the cache", e)),
+    }
+    let mut out = Integrity {
+        check,
+        problems,
+        ..Integrity::default()
+    };
+    if !rules || !out.problems.is_empty() {
+        return Ok(out);
+    }
+    let mut stmt = conn
+        .prepare("SELECT \"table\", count(*) FROM pragma_foreign_key_check GROUP BY 1 ORDER BY 1")
+        .map_err(|e| Error::cache("check references", e))?;
+    out.broken_refs = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.unsigned_abs())))
+        .and_then(Iterator::collect)
+        .map_err(|e| Error::cache("check references", e))?;
+    let limit = now_ms.saturating_add(crate::time::CLOCK_STEP_MS);
+    for (table, column) in OWN_TIMES {
+        if !has_column(conn, table, column)? {
+            continue;
+        }
+        let n: i64 = conn
+            .query_row(
+                &format!("SELECT count(*) FROM {table} WHERE {column} > ?1"),
+                [limit],
+                |r| r.get(0),
+            )
+            .map_err(|e| Error::cache("check times", e))?;
+        if n > 0 {
+            out.future_times
+                .push((format!("{table}.{column}"), n.unsigned_abs()));
+        }
+    }
+    Ok(out)
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    conn.query_row(
+        "SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2",
+        [table, column],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| n > 0)
+    .map_err(|e| Error::cache("inspect schema", e))
 }
 
 fn has_table(conn: &Connection, name: &str) -> Result<bool> {

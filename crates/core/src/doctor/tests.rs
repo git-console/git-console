@@ -30,6 +30,7 @@ fn account(name: &str, synced_ago: Option<i64>, error: Option<&str>) -> Account 
                 hidden: None,
             }],
             error: None,
+            integrity: None,
         },
         token_source: Some("gh".into()),
         token_error: None,
@@ -318,6 +319,7 @@ fn hidden_prs_are_named_without_the_link() {
                 hint: "Authorize the token in the browser (the link works for 1 hour): https://github.com/orgs/acme/sso?authorization_request=A1".into(),
             }),
         }],
+        integrity: Default::default(),
     };
     let mut r = base();
     r.accounts[0].cache = CacheState::from_info(&info);
@@ -335,4 +337,121 @@ fn hidden_prs_are_named_without_the_link() {
         )
     );
     assert!(r.ok, "a warning is not a failure");
+}
+
+fn integrity(problems: &[&str], broken: &[(&str, u64)], future: &[(&str, u64)]) -> IntegrityState {
+    let map = |v: &[(&str, u64)]| v.iter().map(|(k, n)| ((*k).to_owned(), *n)).collect();
+    IntegrityState {
+        check: "quick_check",
+        problems: problems.iter().map(|p| (*p).to_owned()).collect(),
+        broken_refs: map(broken),
+        future_times: map(future),
+    }
+}
+
+/// NEX-92: damage (SQLite's check, broken references) fails the cache
+/// check and says to rebuild; a time in the future only warns, and never
+/// hides another finding.
+#[test]
+fn a_damaged_cache_says_rebuild_and_a_future_time_warns() {
+    let with = |i: IntegrityState, error: Option<&str>| {
+        let mut r = base();
+        r.accounts = vec![account("me@github.com", Some(2 * MIN), error)];
+        r.accounts[0].cache.integrity = Some(i);
+        run(r)
+    };
+    let id = "cache:me@github.com";
+
+    let r = with(integrity(&["*** in database main ***"], &[], &[]), None);
+    let c = check(&r, id);
+    assert_eq!(c.status, Status::Fail);
+    assert!(
+        c.message.contains("damaged (quick_check found 1 problem)"),
+        "{}",
+        c.message
+    );
+    assert!(
+        c.remediation
+            .as_deref()
+            .unwrap()
+            .contains("delete the folder")
+    );
+    assert_eq!(c.code, Some(ErrorCode::Cache));
+    assert!(!r.ok);
+
+    let r = with(
+        integrity(&[], &[("section_members", 2), ("pr_checks", 1)], &[]),
+        None,
+    );
+    let c = check(&r, id);
+    assert_eq!(c.status, Status::Fail);
+    assert!(
+        c.message
+            .contains("3 references to rows that are gone (pr_checks, section_members)"),
+        "{}",
+        c.message
+    );
+
+    let r = with(
+        integrity(&[], &[], &[("sync_state.last_attempt_at_ms", 1)]),
+        None,
+    );
+    let c = check(&r, id);
+    assert_eq!(c.status, Status::Warn);
+    assert!(c.message.contains("1 stored time lie"), "{}", c.message);
+    assert!(r.ok, "a warning keeps doctor's status");
+
+    // A failed sync's warning stays the finding.
+    let r = with(
+        integrity(&[], &[], &[("world.last_in_world_ms", 3)]),
+        Some("network"),
+    );
+    assert!(
+        check(&r, id).message.contains("the last sync failed"),
+        "{:?}",
+        check(&r, id)
+    );
+}
+
+/// NEX-92: only damage says rebuild. A plain I/O or busy error does not:
+/// a rebuild would throw good data away.
+#[test]
+fn only_damage_says_rebuild() {
+    let err = |code: rusqlite::ffi::ErrorCode| {
+        Error::cache(
+            "open read-only",
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error {
+                    code,
+                    extended_code: 0,
+                },
+                None,
+            ),
+        )
+    };
+    let damaged = CacheState::unreadable(
+        Path::new("/c"),
+        &err(rusqlite::ffi::ErrorCode::DatabaseCorrupt),
+    );
+    assert!(
+        damaged
+            .error
+            .unwrap()
+            .remediation
+            .unwrap()
+            .contains("delete the folder")
+    );
+    for code in [
+        rusqlite::ffi::ErrorCode::SystemIoFailure,
+        rusqlite::ffi::ErrorCode::DatabaseBusy,
+    ] {
+        let other = CacheState::unreadable(Path::new("/c"), &err(code));
+        let p = other.error.unwrap();
+        assert!(
+            p.remediation
+                .as_deref()
+                .is_none_or(|r| !r.contains("delete")),
+            "{code:?}: {p:?}"
+        );
+    }
 }
