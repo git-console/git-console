@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The log says where a slow frame spent its time: drawing or waiting for
+  the terminal, with the bytes written. Slow key handling, slow session
+  updates and slow keys to frame get their own lines (NEX-116).
 - `ngt sync --full [--repo owner/name]`, and `:resync` (or `:sync --full`)
   in the TUI, read my world's events and landings again and replace them,
   one repo at a time, in one transaction each. Use it when `ngt doctor

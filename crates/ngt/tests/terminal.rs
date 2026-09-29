@@ -584,6 +584,23 @@ fn a_run_logs_its_phases_and_slow_frames() {
         log.contains("slow frame") && log.contains("view=\"PR list\"") && log.contains("cols=200"),
         "{log}"
     );
+    // NEX-116: the line says whether drawing or writing was slow, and how
+    // many bytes the terminal had to take.
+    let slow = log.lines().find(|l| l.contains("slow frame")).unwrap();
+    for field in ["render_ms=", "write_ms=", "bytes="] {
+        assert!(slow.contains(field), "no {field} in: {slow}");
+    }
+    assert!(!slow.contains("bytes=0 "), "{slow}");
+    // A key's time is its handling, the session updates before the next
+    // frame, the wait for that frame, and the frame. The steps on the UI
+    // loop are timed too, and a slow key says which frame it waited for.
+    for line in [
+        "step=\"key\" view=\"PR list\"",
+        "step=\"Section\"",
+        "slow key to frame",
+    ] {
+        assert!(log.contains(line), "no {line} in the log:\n{log}");
+    }
     assert!(
         log.contains("frames this run") && log.contains("keys to frame this run"),
         "{log}"

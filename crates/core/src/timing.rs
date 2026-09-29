@@ -82,9 +82,11 @@ pub fn frame(took: Duration) -> bool {
     took > frame_budget()
 }
 
-/// A key waited `took` until the frame that shows it was on screen.
-pub fn key_to_frame(took: Duration) {
+/// A key waited `took` until the frame that shows it was on screen. True
+/// when it was over the budget.
+pub fn key_to_frame(took: Duration) -> bool {
     RUN.lock().unwrap_or_else(|e| e.into_inner()).keys.add(took);
+    took > frame_budget()
 }
 
 /// This run so far, as `doctor` shows it.

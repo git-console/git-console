@@ -5,7 +5,7 @@
 //! because its restore does not pop the keyboard flags.
 
 use std::io::{self, Stdout, Write, stdout};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crossterm::cursor::Show;
@@ -33,7 +33,7 @@ static MOUSE_ON: AtomicBool = AtomicBool::new(false);
 const MOUSE_START: &[u8] = b"\x1b[?1000h\x1b[?1006h";
 const MOUSE_STOP: &[u8] = b"\x1b[?1006l\x1b[?1000l";
 
-pub type Tui = Terminal<CrosstermBackend<Stdout>>;
+pub type Tui = Terminal<CrosstermBackend<Out>>;
 
 /// The longest ngt waits for the answer to the keyboard probe. Codex uses
 /// the same; crossterm's own probe waits 2 s (NEX-78).
@@ -72,7 +72,7 @@ fn enter(kitty: bool, mouse: bool) -> io::Result<Tui> {
         out.write_all(MOUSE_START)?;
         out.flush()?;
     }
-    let mut tui = Terminal::new(CrosstermBackend::new(out))?;
+    let mut tui = Terminal::new(CrosstermBackend::new(Out::new(out)))?;
     if kitty {
         use_kitty(&mut tui)?;
     }
@@ -263,9 +263,95 @@ pub fn draw_synced<W: Write>(
     drawn.and(ended)
 }
 
+/// What the terminal had to take since the last `take_written`: bytes,
+/// and the time spent in `write` and `flush` (NEX-116).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Written {
+    pub bytes: u64,
+    pub time: Duration,
+}
+
+/// There is one terminal per process, like `ACTIVE` and `MOUSE_ON`.
+static WRITTEN_BYTES: AtomicU64 = AtomicU64::new(0);
+static WRITTEN_NS: AtomicU64 = AtomicU64::new(0);
+
+/// What was written to the terminal since the last call.
+pub fn take_written() -> Written {
+    Written {
+        bytes: WRITTEN_BYTES.swap(0, Ordering::Relaxed),
+        time: Duration::from_nanos(WRITTEN_NS.swap(0, Ordering::Relaxed)),
+    }
+}
+
+/// The terminal's writer, counting what each frame writes. It adds no
+/// buffer: a write that waits for the terminal waits here, and the time
+/// shows it. A frame's render time is its total minus this time.
+pub struct Out<W = Stdout>(W);
+
+impl<W: Write> Out<W> {
+    pub fn new(inner: W) -> Self {
+        Self(inner)
+    }
+
+    fn count(start: Instant, bytes: usize) {
+        let ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        WRITTEN_NS.fetch_add(ns, Ordering::Relaxed);
+        WRITTEN_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+}
+
+impl<W: Write> Write for Out<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let start = Instant::now();
+        let n = self.0.write(buf);
+        Self::count(start, *n.as_ref().unwrap_or(&0));
+        n
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let start = Instant::now();
+        let done = self.0.flush();
+        Self::count(start, 0);
+        done
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// A terminal that takes 5 ms for each write and each flush.
+    struct Slow(Vec<u8>);
+
+    // The sleep stands for a terminal that reads slowly; no render thread.
+    #[allow(clippy::disallowed_methods)]
+    impl Write for Slow {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(5));
+            self.0.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_writer_counts_bytes_and_the_time_the_terminal_took() {
+        let mut out = Out::new(Slow(Vec::new()));
+        take_written();
+        out.write_all(b"frame one").unwrap();
+        out.flush().unwrap();
+        let first = take_written();
+        assert_eq!(first.bytes, 9);
+        assert!(first.time >= Duration::from_millis(10), "{first:?}");
+        assert_eq!(take_written(), Written::default());
+        out.write_all(b"two").unwrap();
+        assert_eq!(take_written().bytes, 3);
+        assert_eq!(out.0.0, b"frame onetwo");
+    }
 
     #[test]
     fn the_probe_answer_is_read_from_the_terminals_bytes() {

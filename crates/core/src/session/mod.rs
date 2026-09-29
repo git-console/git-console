@@ -270,6 +270,36 @@ pub enum Update {
 }
 
 impl Update {
+    /// The variant's name, for the slow-step log (NEX-116). No host text.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Account { .. } => "Account",
+            Self::Section(_) => "Section",
+            Self::Syncing(_) => "Syncing",
+            Self::Pr(_) => "Pr",
+            Self::PrMissing(_) => "PrMissing",
+            Self::DetailFailed { .. } => "DetailFailed",
+            Self::History(_) => "History",
+            Self::Found { .. } => "Found",
+            Self::FindFailed { .. } => "FindFailed",
+            Self::Activity(_) => "Activity",
+            Self::ActivityFailed(_) => "ActivityFailed",
+            Self::Landed(_) => "Landed",
+            Self::LandedFailed(_) => "LandedFailed",
+            Self::EventsChanged => "EventsChanged",
+            Self::Diff { .. } => "Diff",
+            Self::DiffFailed { .. } => "DiffFailed",
+            Self::Colours { .. } => "Colours",
+            Self::ColoursFailed { .. } => "ColoursFailed",
+            Self::Browsing { .. } => "Browsing",
+            Self::BrowseFailed { .. } => "BrowseFailed",
+            Self::Prepared { .. } => "Prepared",
+            Self::Written { .. } => "Written",
+            Self::WriteFailed { .. } => "WriteFailed",
+            Self::Blocked { .. } => "Blocked",
+        }
+    }
+
     fn blocked(err: &Error) -> Self {
         Self::Blocked {
             code: err.code().as_str(),

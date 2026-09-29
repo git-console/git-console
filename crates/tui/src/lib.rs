@@ -158,7 +158,9 @@ async fn main_loop(
             Event::Key(key) => {
                 key_at.get_or_insert_with(std::time::Instant::now);
                 app.set_now(ngt_core::time::now_ms());
+                let (view, at) = (app.view_name(), std::time::Instant::now());
                 app.handle_key(key);
+                slow_step("key", view, at.elapsed());
                 if let Some(initial) = app.take_edit() {
                     let text = edit(tui, &mut events, initial, kitty, mouse).await?;
                     app.edited(text);
@@ -185,7 +187,9 @@ async fn main_loop(
                         timing::phase("first_fresh");
                     }
                 }
+                let (kind, at) = (ev.kind(), std::time::Instant::now());
                 app.update(&ev);
+                slow_step(kind, app.view_name(), at.elapsed());
                 // A prepared write that needs a text opens the editor.
                 if let Some(initial) = app.take_edit() {
                     let text = edit(tui, &mut events, initial, kitty, mouse).await?;
@@ -204,9 +208,11 @@ async fn main_loop(
             Event::Tick => events.request_frame(),
             Event::Draw => {
                 app.set_now(ngt_core::time::now_ms());
+                terminal::take_written();
                 let start = std::time::Instant::now();
                 terminal::draw_synced(tui, |frame| app.render(frame))?;
                 let took = start.elapsed();
+                let written = terminal::take_written();
                 drawn = true;
                 timing::phase("first_frame");
                 if timing::frame(took) {
@@ -217,11 +223,25 @@ async fn main_loop(
                         cols = size.width,
                         rows = size.height,
                         ms = took.as_secs_f64() * 1000.0,
+                        // Drawing, or waiting for the terminal (NEX-116).
+                        render_ms = took.saturating_sub(written.time).as_secs_f64() * 1000.0,
+                        write_ms = written.time.as_secs_f64() * 1000.0,
+                        bytes = written.bytes,
                         "slow frame"
                     );
                 }
                 if let Some(at) = key_at.take() {
-                    timing::key_to_frame(at.elapsed());
+                    let waited = at.elapsed();
+                    if timing::key_to_frame(waited) {
+                        // What the steps and this frame do not explain is
+                        // time the loop was not running (NEX-116).
+                        tracing::warn!(
+                            view = app.view_name(),
+                            ms = waited.as_secs_f64() * 1000.0,
+                            frame_ms = took.as_secs_f64() * 1000.0,
+                            "slow key to frame"
+                        );
+                    }
                 }
                 app.ask_prefetch();
             }
@@ -230,6 +250,15 @@ async fn main_loop(
         }
     }
     Ok(Exit::Quit)
+}
+
+/// One step on the UI loop that alone takes a frame's budget: a key or a
+/// session update (NEX-116). It names the step and the view, never the key:
+/// keys can be typed text.
+fn slow_step(step: &'static str, view: &'static str, took: std::time::Duration) {
+    if took > timing::frame_budget() {
+        tracing::warn!(step, view, ms = took.as_secs_f64() * 1000.0, "slow step");
+    }
 }
 
 /// Hand the terminal to the user's editor for a write's text (NEX-37),

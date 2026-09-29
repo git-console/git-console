@@ -223,8 +223,15 @@ Rules:
 
 The last TUI run comes from `<state dir>/last-run.json` (0600), written when
 the TUI exits. The log holds the same: one `startup phase` line per phase,
-a `slow frame` line for each frame over 16 ms (the view, its size and the
-time), and the frame and key-to-frame times at exit. Nothing leaves the
+a `slow frame` line for each frame over 16 ms (the view, its size, the
+time, and how it splits into drawing, `render_ms`, and waiting for the
+terminal, `write_ms`, with the `bytes` written), and the frame and
+key-to-frame times at exit. A key or a session update that alone takes
+16 ms on the UI loop logs `slow step` with the step (`key`, or the update's
+kind such as `Section`) and the view; the key itself is never logged. A key
+whose frame came after more than 16 ms logs `slow key to frame` with that
+frame's own time: what the steps and the frame do not explain is time the
+loop was not running (NEX-116). Nothing leaves the
 machine. Debug builds take the slow-frame budget from
 `NGT_DEBUG_FRAME_BUDGET_MS`, for tests.
 
