@@ -104,12 +104,16 @@ impl Pty {
     /// With `env` over the sandbox's environment; an empty value unsets.
     fn spawn_with(sb: &Sandbox, env: &[(&str, &str)]) -> Self {
         let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        // Neither end may pass to the app: with its own copy of the master
+        // it never sees a hang-up, and outlives a failed test (NEX-113).
+        // macOS has no close-on-exec flag for `openpt`.
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).unwrap();
         rustix::pty::grantpt(&master).unwrap();
         rustix::pty::unlockpt(&master).unwrap();
         let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
         let slave: OwnedFd = rustix::fs::open(
             name.as_c_str(),
-            OFlags::RDWR | OFlags::NOCTTY,
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .unwrap();
@@ -205,7 +209,15 @@ impl Pty {
         while let Ok(chunk) = self.output.recv_timeout(Duration::from_millis(200)) {
             self.bytes.extend_from_slice(&chunk);
         }
-        (status, self.bytes)
+        (status, std::mem::take(&mut self.bytes))
+    }
+}
+
+/// A test that fails never reaches `quit`: end the app here.
+impl Drop for Pty {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -338,6 +350,28 @@ fn ctrl_z_suspends_and_resumes() {
     );
     let (status, _) = pty.quit();
     assert_eq!(status, Some(0));
+}
+
+/// NEX-113: a test that fails drops its `Pty` without `quit`. The app
+/// must not live on: it held its own copy of the pty, so it never saw a
+/// hang-up, and ran until someone killed it.
+#[test]
+fn a_dropped_terminal_leaves_no_ngt_behind() {
+    let _one_at_a_time = serial();
+    use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+    let sb = Sandbox::new("dropped");
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    let pid = Pid::from_child(&pty.child);
+    drop(pty);
+    let end = Instant::now() + Duration::from_secs(5);
+    while test_kill_process(pid).is_ok() {
+        if Instant::now() > end {
+            let _ = kill_process(pid, Signal::KILL);
+            panic!("ngt still runs after its terminal was dropped");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// NEX-78: a terminal that never answers the keyboard probe (some SSH

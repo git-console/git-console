@@ -204,7 +204,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Terminal tests spawn ngt with `process_group(0)`: Ctrl-Z stops the whole
   process group, and must never stop the test runner. Tests in
   `crates/ngt/tests/terminal.rs` hold one lock, so the timing test never
-  shares the CPU.
+  shares the CPU. macOS `openpt` has no close-on-exec flag: set it with
+  `fcntl_setfd`, or the child keeps its own master, never sees a
+  hang-up, and outlives a failed test. `Pty`'s `Drop` kills the child
+  (NEX-113).
 - GraphQL cost counts connection requests / 100, not nodes: nested lists are
   cheap. Measure a query with `rateLimit(dryRun: true) { cost }` before
   worrying about it.
