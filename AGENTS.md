@@ -484,6 +484,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   contract (`crates/github/src/contract.rs`): add its query and
   variables to `cases()`, or put it in `SKIPPED` with the reason
   (`every_fixture_is_replayed_or_skipped`, NEX-92).
+- A job's log (NEX-31): `GET /actions/jobs/{id}/logs` needs the token
+  even on a public repo and answers 302 to a signed Azure blob link
+  (10 minutes). Read it only through `Client::job_log`: no token, allowed
+  hosts, the link never logged. The blob sends no gzip, honours `Range:
+  bytes=a-b` (206, `Content-Range: …/total`) but ignores `bytes=-N`. A
+  log starts with a BOM; a tail read starts mid-line. A check run's
+  `databaseId` is the job ID; the step-log endpoint answers 404.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

@@ -264,6 +264,10 @@ impl Provider for GitHub {
         blobs::blobs(&self.client, full_name, oids).await
     }
 
+    async fn job_log(&self, full_name: &str, job_id: u64) -> Result<ngt_core::ci::JobLog> {
+        self.client.job_log(full_name, job_id).await
+    }
+
     async fn ci_retention(&self, full_name: &str) -> Result<Option<u32>> {
         #[derive(Deserialize)]
         struct Retention {

@@ -1,7 +1,7 @@
 # 0008. Own GitHub client on reqwest, with ring
 
 Date: 2026-09-24
-Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once.
+Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end.
 
 ## Context
 The sync design depends on raw response headers: ETags, rate-limit headers,
@@ -56,3 +56,17 @@ Details: `docs/research/engineering/08-http-client.md`.
   bodies, query strings or raw reqwest error text.
 - `cargo deny` in CI watches rustls, h2 and friends for advisories.
 - Switching to aws-lc-rs later is a feature flag change if ever needed.
+
+## Amended 2026-09-29 (NEX-31): job logs
+GitHub answers a job-log request with a 302 to a signed link on its log
+storage (Azure blobs, valid for 10 minutes). The client still follows no
+redirect by itself. `Client::job_log` reads the `Location` and fetches it
+with a second client that:
+- never sends the token or GitHub's headers;
+- reads only `https://*.blob.core.windows.net` or the account's own host;
+- never logs the link or puts it in an error (its query string is a
+  credential);
+- reads a window (`Range`), the last 4 MiB of a bigger log.
+
+Tested with a fake storage (no `Authorization`, an unknown host refused, an
+expired link, a tail read) and live on cli/cli.

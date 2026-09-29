@@ -11,13 +11,18 @@
 //! - A GraphQL answer with `errors` is a failed request. Partial data is
 //!   never returned (AGENTS.md: a partial fetch never overwrites good data).
 //! - Logs hold method, host, status and duration only.
+//! - A job's log lives behind a signed link on another host (NEX-31). It is
+//!   read with a second client that never sends the token, from allowed
+//!   hosts only, and the link, a credential for 10 minutes, is never logged.
 
 use std::sync::Once;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ngt_core::{Error, Result};
 use ngt_proto::Host;
-use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
+use reqwest::header::{
+    ACCEPT, AUTHORIZATION, CONTENT_RANGE, HeaderMap, HeaderValue, LOCATION, RANGE, USER_AGENT,
+};
 use reqwest::{Response, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
@@ -27,6 +32,9 @@ use tokio::sync::Mutex;
 /// 10–30 KB and may reach 65,536 characters. 16 MiB covers a worst-case page.
 const BODY_CAP: usize = 16 * 1024 * 1024;
 const MAX_HOST_TEXT: usize = 200;
+/// The largest part of a job log read (NEX-31): its last 4 MiB, about
+/// 30,000 lines. A failure is near the end.
+pub const LOG_WINDOW: usize = 4 * 1024 * 1024;
 
 /// Tunables. Tests shorten the waits.
 #[derive(Debug, Clone)]
@@ -43,6 +51,8 @@ pub struct Pacing {
     pub query_limit: Duration,
     /// The largest answer body read, counted chunk by chunk.
     pub body_cap: usize,
+    /// The largest part of a job log read.
+    pub log_window: usize,
 }
 
 impl Default for Pacing {
@@ -56,6 +66,7 @@ impl Default for Pacing {
             request_timeout: Duration::from_secs(30),
             query_limit: Duration::from_secs(8),
             body_cap: BODY_CAP,
+            log_window: LOG_WINDOW,
         }
     }
 }
@@ -69,6 +80,11 @@ pub struct Client {
     token: SecretString,
     pacing: Pacing,
     last_request: Mutex<Option<Instant>>,
+    /// Only a client for a local test server allows http.
+    https_only: bool,
+    /// For job logs on their storage host: no token, no GitHub headers.
+    /// Built on the first log read.
+    blob: std::sync::OnceLock<reqwest::Client>,
 }
 
 /// A conditional REST answer.
@@ -221,6 +237,8 @@ impl Client {
             token,
             pacing,
             last_request: Mutex::new(None),
+            https_only,
+            blob: std::sync::OnceLock::new(),
         })
     }
 
@@ -416,6 +434,17 @@ impl Client {
         make: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
         what: &str,
     ) -> Result<(HeaderMap, Vec<u8>)> {
+        let (status, headers, bytes) = self.send_raw(make, what).await?;
+        classify(&self.host, status, &headers, &bytes)?;
+        Ok((headers, bytes))
+    }
+
+    /// `send` without the classification: the caller reads the status.
+    async fn send_raw(
+        &self,
+        make: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
+        what: &str,
+    ) -> Result<(StatusCode, HeaderMap, Vec<u8>)> {
         // Serial: hold the lock for the whole request.
         let mut last = self.last_request.lock().await;
         if let Some(prev) = *last {
@@ -461,8 +490,137 @@ impl Client {
                 message: format!("{TIMED_OUT} (HTTP {})", status.as_u16()),
             });
         }
-        classify(&self.host, status, &headers, &bytes)?;
-        Ok((headers, bytes))
+        Ok((status, headers, bytes))
+    }
+
+    /// The log of a finished job (NEX-31): GitHub answers with a signed
+    /// link to its storage; the log is read from there without the token.
+    /// Its last `log_window` bytes when it is larger. A job that still
+    /// runs has no log yet: `NotFound`.
+    pub async fn job_log(&self, repo: &str, job_id: u64) -> Result<ngt_core::ci::JobLog> {
+        let repo = crate::files::checked_name(repo)?;
+        let path = format!("/repos/{repo}/actions/jobs/{job_id}/logs");
+        checked_path(&path)?;
+        let url = format!("{}{path}", self.rest_base);
+        let (status, headers, bytes) = self
+            .send_raw(
+                |http| http.get(&url).header("X-GitHub-Api-Version", API_VERSION),
+                "GET job log",
+            )
+            .await?;
+        if status == StatusCode::NOT_FOUND {
+            return Err(Error::NotFound {
+                what: format!("the log of job {job_id}: a running job has none yet"),
+            });
+        }
+        if status != StatusCode::FOUND {
+            classify(&self.host, status, &headers, &bytes)?;
+            return Err(self.bad("GitHub sent no link to the log"));
+        }
+        let link = headers
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| reqwest::Url::parse(v).ok())
+            .ok_or_else(|| self.bad("GitHub sent no link to the log"))?;
+        if !self.log_host_allowed(&link) {
+            return Err(self.bad("the log is stored on a host ngt does not read from"));
+        }
+        let window = self.pacing.log_window as u64;
+        let (partial, head, total) = self.log_part(&link, 0, window).await?;
+        match total {
+            Some(total) if partial && total > window => {
+                let start = total - window;
+                let (_, tail, _) = self.log_part(&link, start, window).await?;
+                Ok(ngt_core::ci::JobLog {
+                    bytes: tail,
+                    total,
+                    start,
+                })
+            }
+            _ => Ok(ngt_core::ci::JobLog {
+                total: head.len() as u64,
+                bytes: head,
+                start: 0,
+            }),
+        }
+    }
+
+    /// GitHub's log storage (Azure blobs), or the account's own host.
+    /// Only a client for a local test server reads from loopback.
+    fn log_host_allowed(&self, link: &reqwest::Url) -> bool {
+        let Some(host) = link.host_str() else {
+            return false;
+        };
+        if !self.https_only {
+            return matches!(host, "127.0.0.1" | "localhost");
+        }
+        link.scheme() == "https"
+            && (host.ends_with(".blob.core.windows.net")
+                || host.eq_ignore_ascii_case(self.host.domain()))
+    }
+
+    /// `len` bytes of the log from `from`: whether the answer was a part,
+    /// its bytes, and the whole log's size if the storage said it.
+    async fn log_part(
+        &self,
+        link: &reqwest::Url,
+        from: u64,
+        len: u64,
+    ) -> Result<(bool, Vec<u8>, Option<u64>)> {
+        // Never a default client: it would follow redirects and allow http.
+        let blob = match self.blob.get() {
+            Some(client) => client,
+            None => {
+                let client = reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .https_only(self.https_only)
+                    .connect_timeout(self.pacing.connect_timeout)
+                    .read_timeout(self.pacing.read_timeout)
+                    .timeout(self.pacing.request_timeout)
+                    .build()
+                    .map_err(|e| Error::Internal(format!("cannot build HTTP client: {e}")))?;
+                self.blob.get_or_init(|| client)
+            }
+        };
+        let range = format!("bytes={from}-{}", from + len - 1);
+        // Never the error's text: it holds the link.
+        let resp = blob
+            .get(link.clone())
+            .header(RANGE, range)
+            .send()
+            .await
+            .map_err(|e| self.network(&e))?;
+        let status = resp.status();
+        tracing::debug!(%status, "GET job log part");
+        let total = resp
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit_once('/'))
+            .and_then(|(_, n)| n.parse::<u64>().ok());
+        match status {
+            StatusCode::OK | StatusCode::PARTIAL_CONTENT => {}
+            StatusCode::FORBIDDEN => {
+                return Err(self.bad("the link to the log expired; ask for it again"));
+            }
+            s => return Err(self.bad(&format!("the log storage answered HTTP {}", s.as_u16()))),
+        }
+        let cap = len as usize;
+        let bytes = read_capped(resp, cap).await.map_err(|e| match e {
+            ReadError::TooLarge => self.bad(&format!(
+                "the log storage sent more than {} KiB",
+                cap / 1024
+            )),
+            ReadError::Network(e) => self.network(&e),
+        })?;
+        Ok((status == StatusCode::PARTIAL_CONTENT, bytes, total))
+    }
+
+    fn bad(&self, message: &str) -> Error {
+        Error::Host {
+            host: self.host.to_string(),
+            message: message.into(),
+        }
     }
 
     fn network(&self, e: &reqwest::Error) -> Error {
@@ -748,6 +906,26 @@ fn install_crypto_provider() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-31: a real client reads a job log only from GitHub's log storage
+    /// (Azure blobs) or its own host, over https.
+    #[test]
+    fn logs_are_read_from_known_hosts_only() {
+        let client = Client::new(Host::github_com(), SecretString::from("t".to_owned())).unwrap();
+        let allowed = |u: &str| client.log_host_allowed(&reqwest::Url::parse(u).unwrap());
+        assert!(allowed(
+            "https://productionresultssa19.blob.core.windows.net/actions-results/a/job-logs.txt?sig=x"
+        ));
+        assert!(allowed("https://github.com/o/r/logs"));
+        assert!(!allowed("http://x.blob.core.windows.net/a"), "http");
+        assert!(!allowed("https://blob.core.windows.net.evil.com/a"));
+        assert!(!allowed("https://evil.com/x.blob.core.windows.net"));
+        assert!(!allowed("https://evilblob.core.windows.net/a"));
+        assert!(
+            !allowed("https://127.0.0.1/a"),
+            "loopback only for test clients"
+        );
+    }
 
     /// Traversal segments are refused, also encoded; a compare's three
     /// dots inside a segment are not traversal.

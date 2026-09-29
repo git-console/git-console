@@ -82,3 +82,15 @@ mod tests {
         );
     }
 }
+
+/// The part of a finished job's log that was read (NEX-31): the whole log,
+/// or its last bytes when it is larger than the window. The text is host
+/// text: clean it before it is drawn or printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobLog {
+    pub bytes: Vec<u8>,
+    /// The whole log's size.
+    pub total: u64,
+    /// Where `bytes` start in the whole log: 0 when it is all there.
+    pub start: u64,
+}

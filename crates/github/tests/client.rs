@@ -2400,3 +2400,164 @@ mod pr_states {
         assert_eq!(err.code(), ngt_core::ErrorCode::RateLimited);
     }
 }
+
+/// NEX-31: a job's log comes through a signed link on another host. The
+/// token never goes there, only allowed hosts are read, the link never
+/// shows in an error, and a big log is read from its end.
+mod job_logs {
+    use super::*;
+    use wiremock::{Request, Respond};
+
+    const LINK: &str = "/blob/job-logs.txt?sig=secret-signature";
+
+    /// Log storage that answers ranges as Azure does: 206 with
+    /// `Content-Range: bytes a-b/total`.
+    struct Storage(Vec<u8>);
+
+    impl Respond for Storage {
+        fn respond(&self, req: &Request) -> ResponseTemplate {
+            let total = self.0.len();
+            let range = req
+                .headers
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("bytes="))
+                .and_then(|v| v.split_once('-'))
+                .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)));
+            match range {
+                Some((a, b)) if a < total => {
+                    let b = b.min(total - 1);
+                    ResponseTemplate::new(206)
+                        .insert_header("content-range", format!("bytes {a}-{b}/{total}"))
+                        .set_body_bytes(self.0[a..=b].to_vec())
+                }
+                _ => ResponseTemplate::new(200).set_body_bytes(self.0.clone()),
+            }
+        }
+    }
+
+    async fn client(window: usize) -> (MockServer, Client) {
+        let server = MockServer::start().await;
+        let client = Client::for_local_test(
+            &format!("{}/graphql", server.uri()),
+            SecretString::from(TOKEN.to_owned()),
+            Pacing {
+                log_window: window,
+                ..fast()
+            },
+        )
+        .unwrap();
+        (server, client)
+    }
+
+    async fn link_to(server: &MockServer, location: &str) {
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/jobs/7/logs"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", location))
+            .mount(server)
+            .await;
+    }
+
+    fn log(n: usize) -> Vec<u8> {
+        (0..n).map(|i| b'a' + (i % 26) as u8).collect()
+    }
+
+    #[tokio::test]
+    async fn a_small_log_is_read_whole_without_the_token() {
+        let (server, client) = client(1024).await;
+        link_to(&server, &format!("{}{LINK}", server.uri())).await;
+        Mock::given(method("GET"))
+            .and(path("/blob/job-logs.txt"))
+            .respond_with(Storage(log(100)))
+            .mount(&server)
+            .await;
+        let got = client.job_log("o/r", 7).await.unwrap();
+        assert_eq!((got.bytes, got.total, got.start), (log(100), 100, 0));
+        let requests = server.received_requests().await.unwrap();
+        let auth = |r: &Request| r.headers.contains_key("authorization");
+        let api = requests
+            .iter()
+            .find(|r| r.url.path().contains("/jobs/"))
+            .unwrap();
+        let blob = requests
+            .iter()
+            .find(|r| r.url.path().starts_with("/blob"))
+            .unwrap();
+        assert!(auth(api), "GitHub gets the token");
+        assert!(!auth(blob), "the log storage never does");
+        assert!(!blob.headers.contains_key("x-github-next-global-id"));
+    }
+
+    #[tokio::test]
+    async fn a_big_log_is_read_from_its_end() {
+        let (server, client) = client(64).await;
+        link_to(&server, &format!("{}{LINK}", server.uri())).await;
+        Mock::given(method("GET"))
+            .and(path("/blob/job-logs.txt"))
+            .respond_with(Storage(log(200)))
+            .mount(&server)
+            .await;
+        let got = client.job_log("o/r", 7).await.unwrap();
+        assert_eq!(got.total, 200);
+        assert_eq!(got.start, 136);
+        assert_eq!(got.bytes, log(200)[136..].to_vec());
+    }
+
+    #[tokio::test]
+    async fn a_running_job_has_no_log_yet() {
+        let (server, client) = client(1024).await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/jobs/7/logs"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let err = client.job_log("o/r", 7).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+    }
+
+    /// Only the local test client reads from loopback; any other host is
+    /// refused before a request is made.
+    #[tokio::test]
+    async fn a_link_to_another_host_is_not_followed() {
+        let (server, client) = client(1024).await;
+        link_to(
+            &server,
+            "https://evil.example.com/job-logs.txt?sig=secret-signature",
+        )
+        .await;
+        let err = client.job_log("o/r", 7).await.unwrap_err();
+        assert!(err.to_string().contains("does not read from"), "{err}");
+        assert!(!err.to_string().contains("secret"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn an_expired_link_says_so_and_never_shows_the_link() {
+        let (server, client) = client(1024).await;
+        link_to(&server, &format!("{}{LINK}", server.uri())).await;
+        Mock::given(method("GET"))
+            .and(path("/blob/job-logs.txt"))
+            .respond_with(ResponseTemplate::new(403).set_body_string("AuthenticationFailed"))
+            .mount(&server)
+            .await;
+        let err = client.job_log("o/r", 7).await.unwrap_err();
+        assert!(err.to_string().contains("expired"), "{err}");
+        for text in [err.to_string(), err.log_text()] {
+            assert!(
+                !text.contains("secret") && !text.contains("/blob/"),
+                "{text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_redirect_without_a_link_is_an_error() {
+        let (server, client) = client(1024).await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/jobs/7/logs"))
+            .respond_with(ResponseTemplate::new(302))
+            .mount(&server)
+            .await;
+        let err = client.job_log("o/r", 7).await.unwrap_err();
+        assert!(err.to_string().contains("no link"), "{err}");
+    }
+}

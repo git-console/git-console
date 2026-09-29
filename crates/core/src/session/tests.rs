@@ -233,6 +233,10 @@ impl Provider for Fake {
         next.unwrap_or_else(|| Err(Error::Internal("no blobs answer".into())))
     }
 
+    async fn job_log(&self, _full_name: &str, _job_id: u64) -> Result<crate::ci::JobLog> {
+        Err(Error::Internal("no job logs in this fake".into()))
+    }
+
     async fn ci_retention(&self, full_name: &str) -> Result<Option<u32>> {
         self.0
             .retention_calls

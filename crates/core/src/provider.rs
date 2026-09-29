@@ -199,6 +199,15 @@ pub trait Provider {
     /// answers 403).
     fn ci_retention(&self, full_name: &str) -> impl Future<Output = Result<Option<u32>>> + Send;
 
+    /// The log of a finished job, by its check run's database ID (NEX-31):
+    /// the whole log, or its last part when it is big. A job that still
+    /// runs has none yet: `NotFound`.
+    fn job_log(
+        &self,
+        full_name: &str,
+        job_id: u64,
+    ) -> impl Future<Output = Result<crate::ci::JobLog>> + Send;
+
     /// The merge base of two commits of a repo: the best common ancestor.
     fn merge_base(
         &self,
