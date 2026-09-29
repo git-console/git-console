@@ -25,6 +25,8 @@ At start, in this order:
    (device attributes, which every terminal answers). kitty's
    documentation recommends this pair.
 3. The first frame, drawn from the cache. It does not wait for the probe.
+   It waits up to 50 ms for the cached rows, so it never shows an empty
+   list first; only the rows or a key draw it sooner (NEX-111).
 4. When the answer comes, or after 250 ms: if the terminal reported its
    flags, ngt pushes `CSI > 5 u` (disambiguate escape codes and report
    alternate keys). Then ngt reads keys.

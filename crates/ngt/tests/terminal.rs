@@ -527,10 +527,25 @@ fn a_run_logs_its_phases_and_slow_frames() {
         .unwrap()
         .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
         .collect();
-    for phase in ["config", "cache_open", "first_rows", "first_frame"] {
-        let line = format!("phase=\"{phase}\"");
-        assert!(log.contains(&line), "no {line} in the log:\n{log}");
+    let ms = |phase: &str| -> u64 {
+        let line = format!("phase=\"{phase}\" ms=");
+        let at = log
+            .find(&line)
+            .unwrap_or_else(|| panic!("no {line} in the log:\n{log}"));
+        let rest = &log[at + line.len()..];
+        rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap()]
+            .parse()
+            .unwrap()
+    };
+    for phase in ["config", "cache_open"] {
+        ms(phase);
     }
+    // NEX-111: the first frame waits for the cached rows, up to 50 ms.
+    let (rows, frame) = (ms("first_rows"), ms("first_frame"));
+    assert!(
+        rows <= frame || frame >= 50,
+        "rows at {rows} ms, first frame at {frame} ms"
+    );
     assert!(
         log.contains("slow frame") && log.contains("view=\"PR list\"") && log.contains("cols=200"),
         "{log}"

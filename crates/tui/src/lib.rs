@@ -133,6 +133,8 @@ async fn main_loop(
         ngt_core::time::now_ms() - i64::try_from(timing::since_start_ms()).unwrap_or_default();
     // The first key since the last frame: key to frame ends at the next one.
     let mut key_at: Option<std::time::Instant> = None;
+    // A frame is on screen.
+    let mut drawn = false;
     // The session usually posts cached data within a few ms. Waiting briefly
     // for it avoids a flash of "Fetching…" before the cached list; 50 ms keeps
     // the first frame inside the 100 ms cold-start budget.
@@ -189,7 +191,13 @@ async fn main_loop(
                     let text = edit(tui, &mut events, initial, kitty, mouse).await?;
                     app.edited(text);
                 }
-                events.request_frame();
+                // Before the first frame, only the section's rows draw at
+                // once: the account comes first, and drawing then would
+                // show an empty list for a frame (NEX-111). The first-frame
+                // wait still bounds it.
+                if drawn || matches!(&*ev, AppEvent::Section(_)) {
+                    events.request_frame();
+                }
             }
             Event::FocusGained => app.focus(true),
             Event::FocusLost => app.focus(false),
@@ -199,6 +207,7 @@ async fn main_loop(
                 let start = std::time::Instant::now();
                 terminal::draw_synced(tui, |frame| app.render(frame))?;
                 let took = start.elapsed();
+                drawn = true;
                 timing::phase("first_frame");
                 if timing::frame(took) {
                     // The log queue never waits for the disk.
