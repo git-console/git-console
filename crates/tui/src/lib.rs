@@ -133,6 +133,8 @@ async fn main_loop(
         ngt_core::time::now_ms() - i64::try_from(timing::since_start_ms()).unwrap_or_default();
     // The first key since the last frame: key to frame ends at the next one.
     let mut key_at: Option<std::time::Instant> = None;
+    // Time spent in steps (keys, updates) since that key (NEX-116).
+    let mut busy = std::time::Duration::ZERO;
     // A frame is on screen.
     let mut drawn = false;
     // The session usually posts cached data within a few ms. Waiting briefly
@@ -156,10 +158,14 @@ async fn main_loop(
         };
         match event {
             Event::Key(key) => {
-                key_at.get_or_insert_with(std::time::Instant::now);
+                if key_at.is_none() {
+                    key_at = Some(std::time::Instant::now());
+                    busy = std::time::Duration::ZERO;
+                }
                 app.set_now(ngt_core::time::now_ms());
                 let (view, at) = (app.view_name(), std::time::Instant::now());
                 app.handle_key(key);
+                busy += at.elapsed();
                 slow_step("key", view, at.elapsed());
                 if let Some(initial) = app.take_edit() {
                     let text = edit(tui, &mut events, initial, kitty, mouse).await?;
@@ -189,6 +195,9 @@ async fn main_loop(
                 }
                 let (kind, at) = (ev.kind(), std::time::Instant::now());
                 app.update(&ev);
+                if key_at.is_some() {
+                    busy += at.elapsed();
+                }
                 slow_step(kind, app.view_name(), at.elapsed());
                 // A prepared write that needs a text opens the editor.
                 if let Some(initial) = app.take_edit() {
@@ -234,11 +243,12 @@ async fn main_loop(
                     let waited = at.elapsed();
                     if timing::key_to_frame(waited) {
                         // What the steps and this frame do not explain is
-                        // time the loop was not running (NEX-116).
+                        // time the loop waited or was not running (NEX-116).
                         tracing::warn!(
                             view = app.view_name(),
                             ms = waited.as_secs_f64() * 1000.0,
                             frame_ms = took.as_secs_f64() * 1000.0,
+                            steps_ms = busy.as_secs_f64() * 1000.0,
                             "slow key to frame"
                         );
                     }

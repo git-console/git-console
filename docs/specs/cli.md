@@ -232,8 +232,9 @@ key-to-frame times at exit. A key or a session update that alone takes
 16 ms on the UI loop logs `slow step` with the step (`key`, or the update's
 kind such as `Section`) and the view; the key itself is never logged. A key
 whose frame came after more than 16 ms logs `slow key to frame` with that
-frame's own time: what the steps and the frame do not explain is time the
-loop was not running (NEX-116). Nothing leaves the
+frame's own time and the time of all steps since the key (`steps_ms`):
+what they do not explain is time the loop waited or was not running
+(NEX-116). Nothing leaves the
 machine. Debug builds take the slow-frame budget from
 `NGT_DEBUG_FRAME_BUDGET_MS`, for tests.
 

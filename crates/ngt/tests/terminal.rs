@@ -598,6 +598,7 @@ fn a_run_logs_its_phases_and_slow_frames() {
         "step=\"key\" view=\"PR list\"",
         "step=\"Section\"",
         "slow key to frame",
+        "steps_ms=",
     ] {
         assert!(log.contains(line), "no {line} in the log:\n{log}");
     }
