@@ -79,6 +79,12 @@ pub trait Component {
         None
     }
 
+    /// The PRs to prefetch now (NEX-94), when they changed since the last
+    /// time. The app asks after each frame.
+    fn wants_prefetch(&mut self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
     /// This view's part of the breadcrumb: the section, or the PR.
     fn crumb(&self) -> Option<String> {
         None

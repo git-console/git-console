@@ -60,6 +60,12 @@ struct State {
     gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Answers for `pr_detail`, and when each call came.
     details: Mutex<VecDeque<Result<PrDetailRecord>>>,
+    /// With no answer queued: answer `PR_<n>` with `detail_of(n)` (NEX-94).
+    auto_details: std::sync::atomic::AtomicBool,
+    /// The node each `pr_detail` call asked for.
+    detail_nodes: Mutex<Vec<String>>,
+    /// Holds the next `pr_detail` call until the sender fires or drops.
+    detail_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Answers for `pr_by_number`, and what each call asked for.
     by_number: Mutex<VecDeque<Result<PrDetailRecord>>>,
     by_number_calls: Mutex<Vec<(String, u64)>>,
@@ -163,10 +169,23 @@ impl Provider for Fake {
         Err(Error::Internal("not used".into()))
     }
 
-    async fn pr_detail(&self, _node_id: &str) -> Result<PrDetailRecord> {
+    async fn pr_detail(&self, node_id: &str) -> Result<PrDetailRecord> {
         self.0.detail_calls.lock().unwrap().push(clock());
+        self.0.detail_nodes.lock().unwrap().push(node_id.to_owned());
+        let gate = self.0.detail_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         let next = self.0.details.lock().unwrap().pop_front();
-        next.unwrap_or_else(|| Err(Error::Internal("no detail answer".into())))
+        next.unwrap_or_else(|| {
+            let number = node_id.strip_prefix("PR_").and_then(|n| n.parse().ok());
+            match number {
+                Some(n) if self.0.auto_details.load(Ordering::SeqCst) => {
+                    Ok(detail_of(n, "SUCCESS"))
+                }
+                _ => Err(Error::Internal("no detail answer".into())),
+            }
+        })
     }
 
     async fn repo_activity(
@@ -1505,6 +1524,120 @@ async fn open_session(name: &str) -> (Run, Arc<State>, Dir) {
     let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
     run.sync_done().await;
     (run, state, dir)
+}
+
+/// A connected session whose section holds PRs 1 to `n`, none with a
+/// detail yet, and a fake that answers every detail (NEX-94).
+async fn prefetch_session(name: &str, n: u64) -> (Run, Arc<State>, Dir) {
+    let dir = Dir::new(name);
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let prs: Vec<PrRecord> = (1..=n).map(pr).collect();
+    seed(&cache, prs.clone(), 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(prs);
+    state.auto_details.store(true, Ordering::SeqCst);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await;
+    (run, state, dir)
+}
+
+/// Let the session work until `pr_detail` was called `n` times, at most
+/// `within` of paused time. Prefetch sends no update to wait on.
+async fn detail_calls_reach(state: &State, n: usize, within: Duration) {
+    let end = tokio::time::Instant::now() + within;
+    while state.detail_calls.lock().unwrap().len() < n {
+        assert!(
+            tokio::time::Instant::now() < end,
+            "fewer than {n} detail calls"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// NEX-94: the session prefetches the wanted PRs whose detail is missing
+/// or older than their list row. Opening one then shows that detail at
+/// once and fetches nothing: it is younger than the 30 s open rule.
+#[tokio::test(start_paused = true)]
+async fn a_prefetched_pr_opens_without_a_fetch() {
+    fresh_clock();
+    let (mut run, state, _dir) = prefetch_session("prefetch-open", 3).await;
+    run.send(Command::Prefetch(vec![pr_id(2), pr_id(3)])).await;
+    detail_calls_reach(&state, 2, Duration::from_secs(5)).await;
+    let mut asked = state.detail_nodes.lock().unwrap().clone();
+    asked.sort();
+    assert_eq!(asked, ["PR_2", "PR_3"]);
+
+    run.send(Command::Open(pr_id(2))).await;
+    let shown = run.until(|u| matches!(u, Update::Pr(_))).await;
+    assert_eq!(
+        conclusion(&shown).as_deref(),
+        Some("SUCCESS"),
+        "the prefetched detail"
+    );
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(
+        state.detail_calls.lock().unwrap().len(),
+        2,
+        "no fetch at open"
+    );
+    // Closed (an open PR refreshes every 60 s), the same wish again, and
+    // a sync: nothing changed, so nothing is read.
+    run.send(Command::Close).await;
+    run.send(Command::Prefetch(vec![pr_id(3), pr_id(2)])).await;
+    run.sync_done().await;
+    assert_eq!(state.detail_calls.lock().unwrap().len(), 2);
+}
+
+/// NEX-94: opening PR B while A's detail fetch hangs starts B's fetch at
+/// once; A's is dropped.
+#[tokio::test(start_paused = true)]
+async fn opening_b_during_a_fetch_starts_b_at_once() {
+    fresh_clock();
+    let (mut run, state, _dir) = prefetch_session("prefetch-open-b", 2).await;
+    let (_hold_a, gate) = oneshot::channel();
+    *state.detail_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Open(pr_id(1))).await;
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    run.send(Command::Open(pr_id(2))).await;
+    let b = run
+        .until(|u| {
+            matches!(u, Update::Pr(p) if p.summary.id == pr_id(2)) && conclusion(u).is_some()
+        })
+        .await;
+    assert_eq!(conclusion(&b).as_deref(), Some("SUCCESS"));
+    assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_1", "PR_2"]);
+}
+
+/// NEX-94: prefetch starts at most `PREFETCH_PER_HOUR` fetches in any hour,
+/// and goes on when the hour has passed.
+#[tokio::test(start_paused = true)]
+async fn prefetch_keeps_to_its_hourly_budget() {
+    fresh_clock();
+    let n = PREFETCH_PER_HOUR as u64 + 10;
+    let (run, state, _dir) = prefetch_session("prefetch-budget", n).await;
+    run.send(Command::Prefetch((1..=n).map(pr_id).collect()))
+        .await;
+    detail_calls_reach(&state, PREFETCH_PER_HOUR, Duration::from_secs(60)).await;
+    // The hour passes with the user here (active every 4 minutes).
+    for _ in 0..16 {
+        tokio::time::sleep(4 * MIN).await;
+        run.send(Command::Active).await;
+    }
+    detail_calls_reach(&state, n as usize, Duration::from_secs(120)).await;
+    let calls = state.detail_calls.lock().unwrap().clone();
+    let hour = 3_600_000;
+    for (i, start) in calls.iter().enumerate() {
+        let within = calls[i..].iter().take_while(|t| **t < start + hour).count();
+        assert!(
+            within <= PREFETCH_PER_HOUR,
+            "{within} fetches in the hour from call {i}"
+        );
+    }
+    assert!(
+        calls[PREFETCH_PER_HOUR] >= calls[0] + hour,
+        "the cap waited for the hour"
+    );
 }
 
 /// NEX-26: opening a PR shows the cache at once, then fetches the detail;

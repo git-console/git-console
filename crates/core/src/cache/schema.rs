@@ -530,6 +530,12 @@ INSERT INTO pr_fts (pr_fts) VALUES ('rebuild');
     r#"
 ALTER TABLE sync_state ADD COLUMN waiting_error TEXT;
 "#,
+    // Step 24 (NEX-94): the host's `updatedAt` the detail fetch saw. A
+    // PR whose list row is newer changed since: prefetch reads it again.
+    // NULL for details stored before (they count as changed).
+    r#"
+ALTER TABLE pr_detail_state ADD COLUMN pr_updated_at_ms INTEGER;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

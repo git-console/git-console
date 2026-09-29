@@ -175,6 +175,9 @@ pub struct PrView {
 pub struct PrDetailView {
     /// Start of the fetch that stored this.
     pub fetched_at_ms: i64,
+    /// The host's `updatedAt` of the PR this fetch saw (NEX-94). `None`:
+    /// stored before ngt kept it.
+    pub pr_updated_at_ms: Option<i64>,
     /// When the stored checks were last seen: older than `fetched_at_ms`
     /// when a later answer for the same head had none (NEX-75).
     pub checks_at_ms: i64,
@@ -1136,12 +1139,13 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let Some((
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
-        (events_known, merge_json),
+        (events_known, merge_json, pr_updated_at_ms),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
-                    coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json
+                    coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
+                    pr_updated_at_ms
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -1160,7 +1164,11 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, Option<String>>(8)?,
                         r.get::<_, i64>(9)?,
                     ),
-                    (r.get::<_, bool>(10)?, r.get::<_, Option<String>>(11)?),
+                    (
+                        r.get::<_, bool>(10)?,
+                        r.get::<_, Option<String>>(11)?,
+                        r.get::<_, Option<i64>>(12)?,
+                    ),
                 ))
             },
         )
@@ -1284,6 +1292,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     Ok(Some(PrDetailView {
         head_sha,
         fetched_at_ms,
+        pr_updated_at_ms,
         checks_at_ms,
         checks,
         checks_total: count(checks_total)?,

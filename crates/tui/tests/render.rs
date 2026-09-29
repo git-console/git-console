@@ -778,6 +778,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            pr_updated_at_ms: None,
             merge_oid: Some(None),
             head_sha: None,
             fetched_at_ms: NOW - fetched_ago,
@@ -4177,4 +4178,41 @@ fn a_long_healthy_sync_is_not_stale() {
     );
     let missed = at(150_000);
     assert!(missed.contains("STALE: data from 3m ago"), "{missed}");
+}
+
+/// NEX-94: after a frame, the list asks the session to prefetch the rows
+/// it would open next: the selected row and the 5 below it, then the top
+/// 5. It asks again only when that set changed.
+#[test]
+fn the_list_asks_to_prefetch_the_rows_it_would_open_next() {
+    let prs: Vec<PrSummary> = (1..=20)
+        .map(|n| pr("org/app", n, "t", Some("a"), n as i64 * MIN, None))
+        .collect();
+    let mut h = Harness::new(IconSet::Unicode).with(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(synced(MIN, None)),
+        prs: prs.clone(),
+    });
+    let ids = |rows: &[usize]| -> Vec<PrId> { rows.iter().map(|&i| prs[i].id.clone()).collect() };
+    let prefetched = |h: &mut Harness| -> Vec<Vec<PrId>> {
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Prefetch(ids) => Some(ids),
+                _ => None,
+            })
+            .collect()
+    };
+    h.app.ask_prefetch();
+    assert_eq!(prefetched(&mut h), [ids(&[0, 1, 2, 3, 4, 5])]);
+    h.app.ask_prefetch();
+    assert!(prefetched(&mut h).is_empty(), "no change, no command");
+    for _ in 0..10 {
+        h.press(KeyCode::Char('j'));
+    }
+    h.app.ask_prefetch();
+    assert_eq!(
+        prefetched(&mut h),
+        [ids(&[10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4])]
+    );
 }

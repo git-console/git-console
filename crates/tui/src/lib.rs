@@ -223,6 +223,7 @@ async fn main_loop(
                 if let Some(at) = key_at.take() {
                     timing::key_to_frame(at.elapsed());
                 }
+                app.ask_prefetch();
             }
             Event::Quit => break,
             Event::Signal(status) => return Ok(Exit::Signal(status)),

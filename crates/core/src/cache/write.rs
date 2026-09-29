@@ -462,10 +462,11 @@ pub(super) fn record_pr_detail(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
                                       requested_total, requested_json, reviews_json, head_oid,
                                       merge_known, merge_oid, checks_at_ms, events_known,
-                                      merge_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11)
+                                      merge_json, pr_updated_at_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
+           pr_updated_at_ms = excluded.pr_updated_at_ms,
            checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
                                ELSE excluded.checks_at_ms END,
@@ -489,6 +490,8 @@ pub(super) fn record_pr_detail(
             d.merge
                 .as_ref()
                 .map(|m| serde_json::to_string(m).expect("merge facts serialize")),
+            // The version of the PR this detail is of (NEX-94).
+            d.pr.updated_at_ms,
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;

@@ -164,6 +164,7 @@ pub fn app_with_every_thread() -> (App, Sink) {
         body: "A body.".into(),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
+            pr_updated_at_ms: None,
             fetched_at_ms: NOW,
             head_sha: None,
             checks,

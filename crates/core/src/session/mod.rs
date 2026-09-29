@@ -286,6 +286,11 @@ pub enum Command {
     Refresh,
     /// Load one PR with its body; keep its detail fresh while it is open.
     Open(PrId),
+    /// The PRs the list would open next (NEX-94): the selected row, the 5
+    /// below it and the top 5 of the section. Their detail is fetched in
+    /// the background when it is older than their list row. Replaces the
+    /// last such list.
+    Prefetch(Vec<PrId>),
     /// Show the section at this index (in the order the session got them).
     Show(usize),
     /// The user left the PR view: stop refreshing its detail.
@@ -350,6 +355,17 @@ pub struct Failure {
     /// (the token is missing or refused); only `r` tries again.
     pub retry_in: Option<Duration>,
 }
+
+/// A PR's list row is newer than its stored detail, or it has none
+/// (NEX-94). Both times are the host's, so the local clock does not count.
+fn changed_since_detail(pr: &PrView) -> bool {
+    pr.detail
+        .as_ref()
+        .and_then(|d| d.pr_updated_at_ms)
+        .is_none_or(|seen| pr.summary.updated_at_ms > seen)
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
 
 fn ms(d: Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
@@ -562,6 +578,9 @@ enum Done<P> {
     Synced(std::result::Result<(), Failure>),
     /// The PR, the cache it was written to, and the result.
     Detail(PrId, std::path::PathBuf, Result<()>),
+    /// A prefetch (NEX-94): the PR, the cache it was written to, and the
+    /// result.
+    Prefetched(PrId, std::path::PathBuf, Result<()>),
     /// A `Find` that went to the host, the cache it wrote to, and the PR.
     Found(PrTarget, std::path::PathBuf, Result<PrSummary>),
     /// An event sync of my world, and the cache it wrote to.
@@ -676,6 +695,14 @@ async fn rows_of(diff: crate::diff::PrDiff) -> Result<crate::diff::rows::DiffRow
         .map_err(|e| Error::Internal(format!("the diff worker stopped: {e}")))
 }
 
+/// Prefetches in any hour at most (founder, NEX-94): 1 GraphQL point each,
+/// about 6% of the account's 5,000.
+pub const PREFETCH_PER_HOUR: usize = 300;
+
+/// A prefetch that found nothing to fetch, or failed, looks again after
+/// this. A section sync also looks again at once.
+const PREFETCH_RECHECK: Duration = Duration::from_secs(60);
+
 /// A PR detail older than this is fetched again when opened.
 const DETAIL_ON_OPEN: Duration = Duration::from_secs(30);
 
@@ -714,6 +741,12 @@ struct Session<P> {
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
+    /// The PRs to prefetch (NEX-94), from the last `Prefetch`.
+    prefetch_wanted: Vec<PrId>,
+    /// When the next prefetch may look for work; `None` while one runs.
+    prefetch_next_ms: Option<i64>,
+    /// When each prefetch of the last hour started: the budget.
+    prefetch_starts: std::collections::VecDeque<i64>,
     /// Claims of syncs that run now: the cache, the scope's key and the
     /// time claimed until. Given back if the session quits before they
     /// end (NEX-96).
@@ -884,6 +917,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(()) => {
                 self.failures = 0;
                 self.backoff_until_ms = None;
+                // New list rows may be newer than stored details (NEX-94).
+                if self.prefetch_next_ms.is_some() {
+                    self.prefetch_next_ms = Some((self.clock)());
+                }
                 self.token_reread = false;
             }
             // A refused token may have changed since connect (`gh auth
@@ -1661,6 +1698,124 @@ impl<P: Provider + Send + Sync> Session<P> {
         Some(next.max(self.backoff_until_ms.unwrap_or(next)))
     }
 
+    /// When the next prefetch may start (NEX-94): only with PRs wanted, a
+    /// connection, the user here, no backoff, and room in the hour.
+    fn prefetch_wake_ms(&self) -> Option<i64> {
+        if self.prefetch_wanted.is_empty() || self.provider.is_none() || self.blocked {
+            return None;
+        }
+        if self.presence() != Presence::Here {
+            return None; // paused while away
+        }
+        let mut at = self.prefetch_next_ms?;
+        at = at.max(self.backoff_until_ms.unwrap_or(at));
+        if self.prefetch_starts.len() >= PREFETCH_PER_HOUR
+            && let Some(oldest) = self.prefetch_starts.front()
+        {
+            at = at.max(oldest + ms(HOUR));
+        }
+        Some(at)
+    }
+
+    /// Start one prefetch: the first wanted PR whose stored detail is
+    /// missing or older than its list row, and that no other fetch reads.
+    /// `busy`: the PR the open detail fetch reads now.
+    async fn start_prefetch<'a>(&mut self, busy: Option<&PrId>) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let now = (self.clock)();
+        while self
+            .prefetch_starts
+            .front()
+            .is_some_and(|t| *t <= now - ms(HOUR))
+        {
+            self.prefetch_starts.pop_front();
+        }
+        // A full hour: `prefetch_wake_ms` waits for the oldest to age out.
+        if self.prefetch_starts.len() >= PREFETCH_PER_HOUR {
+            return None;
+        }
+        // Every other way out moves the next look on, so the loop never
+        // wakes at once again for nothing.
+        let (Some(provider), Some((cache, _))) = (self.provider.clone(), self.shown.clone()) else {
+            self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
+            return None;
+        };
+        let open = self.open_pr.as_ref().map(|(id, _)| id);
+        let mut pick = None;
+        for id in &self.prefetch_wanted {
+            if Some(id) == open || Some(id) == busy {
+                continue;
+            }
+            match cache.get_pr(id.clone()).await {
+                Ok(Some(pr)) if changed_since_detail(&pr) => {
+                    pick = Some((id.clone(), pr.node_id));
+                    break;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!("cannot read a PR to prefetch: {}", e.log_text());
+                    break;
+                }
+            }
+        }
+        let Some((id, node_id)) = pick else {
+            self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
+            return None;
+        };
+        self.prefetch_starts.push_back(now);
+        self.prefetch_next_ms = None;
+        let clock = self.clock;
+        Some(Box::pin(async move {
+            let started = clock();
+            let result = match provider.pr_detail(&node_id).await {
+                Ok(detail) => cache.record_pr_detail(started, detail).await,
+                Err(e) => Err(e),
+            };
+            Done::Prefetched(id, cache.path().to_owned(), result)
+        }))
+    }
+
+    /// Send the open PR as stored now.
+    async fn show_open_pr(&self) -> bool {
+        let (Some((cache, _)), Some((id, _))) = (&self.shown, &self.open_pr) else {
+            return true;
+        };
+        match cache.get_pr(id.clone()).await {
+            Ok(Some(pr)) => self.send(Update::Pr(Box::new(pr))).await,
+            Ok(None) => true,
+            Err(e) => {
+                tracing::warn!("cannot read the open PR: {}", e.log_text());
+                true
+            }
+        }
+    }
+
+    /// A prefetch ended: look for the next at once, or after a pause when
+    /// it failed. A rate limit binds the account (NEX-52).
+    fn prefetched(&mut self, result: &Result<()>) {
+        let now = (self.clock)();
+        match result {
+            Ok(()) => self.prefetch_next_ms = Some(now),
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "prefetch failed: {}",
+                    e.log_text()
+                );
+                if let Error::RateLimited {
+                    retry_after_secs, ..
+                } = e
+                {
+                    let until = now.saturating_add(wait_ms(*retry_after_secs));
+                    self.backoff_until_ms = Some(self.backoff_until_ms.unwrap_or(until).max(until));
+                }
+                self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
+            }
+        }
+    }
+
     fn start_detail<'a>(&mut self) -> Option<Pending<'a, P>>
     where
         P: 'a,
@@ -1840,6 +1995,9 @@ pub async fn run<P, C, F>(
         open_pr: None,
         detail_next_ms: None,
         merge_unknown: 0,
+        prefetch_wanted: Vec::new(),
+        prefetch_next_ms: None,
+        prefetch_starts: std::collections::VecDeque::new(),
         sync_claim: None,
         events_claim: None,
         state_dir,
@@ -1860,6 +2018,10 @@ pub async fn run<P, C, F>(
 
     let mut pending: Option<Pending<'_, P>> = Some(connecting(&mut connect));
     let mut detail_pending: Option<Pending<'_, P>> = None;
+    // The PR the detail fetch reads: an open of another PR drops it.
+    let mut detail_for: Option<PrId> = None;
+    // One prefetch at a time, apart from the open PR's fetch (NEX-94).
+    let mut prefetch_pending: Option<Pending<'_, P>> = None;
     let mut find_pending: Option<Pending<'_, P>> = None;
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
@@ -1895,7 +2057,15 @@ pub async fn run<P, C, F>(
         } else {
             None
         };
-        let wake_ms = earliest(earliest(section_wake, detail_wake), events_wake);
+        let prefetch_wake = if prefetch_pending.is_none() {
+            s.prefetch_wake_ms()
+        } else {
+            None
+        };
+        let wake_ms = earliest(
+            earliest(earliest(section_wake, detail_wake), events_wake),
+            prefetch_wake,
+        );
         let sleep = Duration::from_millis(wake_ms.map_or(0, |w| (w - now).max(0)) as u64);
         let alive = tokio::select! {
             cmd = commands.recv() => match cmd {
@@ -1903,7 +2073,25 @@ pub async fn run<P, C, F>(
                     s.release_claims().await;
                     return;
                 }
-                Some(Command::Open(id)) => s.activity(None).await && s.open(id).await,
+                Some(Command::Open(id)) => {
+                    // Opening never waits behind another PR's fetch
+                    // (NEX-94): that one is dropped. Its cache write is
+                    // one transaction, done or not done.
+                    if detail_for.as_ref().is_some_and(|f| *f != id) {
+                        detail_pending = None;
+                        detail_for = None;
+                    }
+                    s.activity(None).await && s.open(id).await
+                }
+                Some(Command::Prefetch(ids)) => {
+                    if ids != s.prefetch_wanted {
+                        s.prefetch_wanted = ids;
+                        if prefetch_pending.is_none() {
+                            s.prefetch_next_ms = Some(clock());
+                        }
+                    }
+                    true
+                }
                 Some(Command::Close) => {
                     s.open_pr = None;
                     s.detail_next_ms = None;
@@ -2000,6 +2188,7 @@ pub async fn run<P, C, F>(
                     | Done::Written(..)
                     | Done::Diffed(..)
                     | Done::Coloured(..)
+                    | Done::Prefetched(..)
                     | Done::Events(..) => {
                         unreachable!("finds and writes run in their own slots")
                     }
@@ -2052,15 +2241,43 @@ pub async fn run<P, C, F>(
             },
             done = async { detail_pending.as_mut().expect("guarded").await }, if detail_pending.is_some() => {
                 detail_pending = None;
+                detail_for = None;
                 match done {
                     Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
                     _ => unreachable!("only detail fetches run here"),
                 }
             },
+            done = async { prefetch_pending.as_mut().expect("guarded").await }, if prefetch_pending.is_some() => {
+                prefetch_pending = None;
+                match done {
+                    // A result for another account's cache: this account
+                    // looks for work at once.
+                    Done::Prefetched(_, cache, _)
+                        if s.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) =>
+                    {
+                        s.prefetch_next_ms = Some(clock());
+                    }
+                    Done::Prefetched(id, _, result) => {
+                        s.prefetched(&result);
+                        // Opened while it ran: show the fresh detail.
+                        if result.is_ok() && s.open_pr.as_ref().is_some_and(|(o, _)| *o == id) {
+                            s.show_open_pr().await;
+                        }
+                    }
+                    _ => unreachable!("only prefetches run here"),
+                }
+                true
+            },
             _ = tokio::time::sleep(sleep), if wake_ms.is_some() => {
                 let now = clock();
                 if detail_wake.is_some_and(|w| w <= now) {
                     detail_pending = s.start_detail();
+                    detail_for = detail_pending
+                        .as_ref()
+                        .and_then(|_| s.open_pr.as_ref().map(|(id, _)| id.clone()));
+                }
+                if prefetch_wake.is_some_and(|w| w <= now) {
+                    prefetch_pending = s.start_prefetch(detail_for.as_ref()).await;
                 }
                 if events_wake.is_some_and(|w| w <= now) {
                     events_pending = s.start_events().await;

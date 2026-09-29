@@ -125,6 +125,11 @@ struct FilterState {
     editing: bool,
 }
 
+/// Rows below the selected one that prefetch reads (NEX-94).
+const PREFETCH_BELOW: usize = 5;
+/// Rows at the top of the list that prefetch reads.
+const PREFETCH_TOP: usize = 5;
+
 pub struct PrListView {
     /// Every section, in the session's order; `active` is on screen.
     sections: Vec<Section>,
@@ -145,6 +150,8 @@ pub struct PrListView {
     blocked: Option<(String, Option<String>)>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
+    /// The PRs last asked to prefetch (NEX-94).
+    prefetch_sent: Vec<PrId>,
 }
 
 impl PrListView {
@@ -165,6 +172,7 @@ impl PrListView {
             blocked: None,
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
+            prefetch_sent: Vec::new(),
         }
     }
 
@@ -690,6 +698,29 @@ impl Component for PrListView {
 
     fn typing(&self) -> bool {
         self.filter.as_ref().is_some_and(|f| f.editing)
+    }
+
+    /// The selected row and the 5 below it, then the top 5 of the list,
+    /// as shown (founder, NEX-94).
+    fn wants_prefetch(&mut self) -> Option<Command> {
+        let rows = self
+            .cursor
+            .selected()
+            .map_or(0..0, |at| at..at + 1 + PREFETCH_BELOW)
+            .chain(0..PREFETCH_TOP);
+        let mut want: Vec<PrId> = Vec::new();
+        for pos in rows {
+            if let Some(p) = self.shown_pr(pos)
+                && !want.contains(&p.id)
+            {
+                want.push(p.id.clone());
+            }
+        }
+        if want == self.prefetch_sent {
+            return None;
+        }
+        self.prefetch_sent = want.clone();
+        Some(Command::Prefetch(want))
     }
 
     fn crumb(&self) -> Option<String> {

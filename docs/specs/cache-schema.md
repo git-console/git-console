@@ -271,6 +271,10 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
     Rules ALTER TABLE cannot add are triggers (schema step 10): `head_sha` is
     an object ID, and `sync_state.last_synced_at_ms` is never after
     `last_attempt_at_ms`.
+    The snapshot also keeps the host's `updatedAt` of the PR it saw
+    (`pr_updated_at_ms`, schema step 24, NEX-94). Prefetch reads a PR again
+    only when its list row is newer, or the column is NULL (stored before):
+    both times are the host's, so a wrong local clock cannot loop it.
     The snapshot also holds the host's merge commit (`merge_oid`, schema
     step 12, NEX-51). `merge_known = 0` marks snapshots from before that
     step: not asked, which is not "no merge commit". The PR view of a

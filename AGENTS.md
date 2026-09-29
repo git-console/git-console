@@ -460,6 +460,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `not_found`. Read such a batch in halves (`github/src/states.rs`).
   On busy repos a walk of hundreds of PRs is rarely stable in either sort
   order: PRs open and close during it (NEX-100).
+- A session job that the loop wakes at a time (`*_wake_ms`) must move
+  that time on at every early return of its start function. Otherwise
+  the loop wakes at once again and again: the paused test clock then
+  never advances, and the test hangs (NEX-94).
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Opening a PR shows fresh detail at once more often: ngt fetches in the
+  background the detail of the PRs you are likely to open next (the
+  selected row, the 5 below it and the top 5 of the section) when they
+  changed since their stored detail. At most 300 such fetches an hour
+  (about 6% of the GraphQL budget), paused while you are away. Opening a
+  PR no longer waits behind the fetch of the PR opened before.
 - ngt measures its own speed, locally: the log gets each startup phase
   (config, cache open, cached rows, first frame, fresh data), each frame
   over 16 ms with its view and size, and the run's frame and key-to-frame

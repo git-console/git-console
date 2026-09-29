@@ -1580,10 +1580,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 23 to 3, as a cache from an older release would be.
+    // Undo steps 24 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE sync_state DROP COLUMN waiting_error;
+        "ALTER TABLE pr_detail_state DROP COLUMN pr_updated_at_ms;
+         ALTER TABLE sync_state DROP COLUMN waiting_error;
          INSERT INTO pr_fts (pr_fts, rank) VALUES ('secure-delete', 0);
          ALTER TABLE sync_state DROP COLUMN last_synced_end_ms;
          ALTER TABLE landed_sync DROP COLUMN runs_full_ms;

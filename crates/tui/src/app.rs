@@ -324,6 +324,15 @@ impl App {
         self.ask_colour();
     }
 
+    /// Send the PRs the top view would open next, when they changed
+    /// (NEX-94). The main loop asks after each frame, so a burst of keys
+    /// sends one command, not one per key.
+    pub fn ask_prefetch(&mut self) {
+        if let Some(cmd) = self.top_mut().wants_prefetch() {
+            self.send(cmd);
+        }
+    }
+
     /// Send the top view's syntax colour request, if it has one (NEX-72).
     fn ask_colour(&mut self) {
         if self.theme.syntax
