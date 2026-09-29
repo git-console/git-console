@@ -74,7 +74,7 @@ impl Cursor {
     pub fn check(&self, page: &EventPage) -> Result<()> {
         if self.cache_id != page.cache_id {
             return Err(Error::CursorGone(
-                "the cursor is from another cache (rebuilt, or another account)".into(),
+                "the cursor is from another cache (rebuilt, resynced, or another account)".into(),
             ));
         }
         if self.seq < page.gone {
@@ -661,7 +661,7 @@ mod tests {
 
 /// Fields of `ngt sync` records that can hold host text (an error's
 /// message).
-pub const UNTRUSTED_SYNC: &[&str] = &["message"];
+pub const UNTRUSTED_SYNC: &[&str] = &["message", "repo"];
 
 /// A failure in `ngt sync`, as it prints: the code and the message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -684,6 +684,17 @@ impl From<&Error> for Failed {
 pub struct SyncReport {
     pub sections: Vec<SectionSynced>,
     pub world: std::result::Result<crate::events::WorldSync, Failed>,
+    /// With `--full`: each repo's resync; empty without it.
+    pub resync: Vec<RepoResynced>,
+}
+
+/// One repo's resync in `ngt sync --full` (NEX-92): the events and landed
+/// commits now stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoResynced {
+    /// `owner/name` as stored.
+    pub repo: String,
+    pub result: std::result::Result<(usize, usize), Failed>,
 }
 
 impl SyncReport {
@@ -698,6 +709,7 @@ impl SyncReport {
             .iter()
             .find_map(|s| s.result.as_ref().err())
             .or(self.world.as_ref().err())
+            .or_else(|| self.resync.iter().find_map(|r| r.result.as_ref().err()))
     }
 }
 
@@ -750,6 +762,18 @@ pub fn sync_records(account: &str, report: &SyncReport, now_ms: i64) -> Vec<Valu
             "failed_repos": null, "unknown_config_repos": [], "error": failed(f),
         }),
     });
+    for r in &report.resync {
+        out.push(match &r.result {
+            Ok((events, landed)) => json!({
+                "type": "resync", "repo": clean(&r.repo),
+                "events": events, "landed": landed, "error": null,
+            }),
+            Err(f) => json!({
+                "type": "resync", "repo": clean(&r.repo),
+                "events": null, "landed": null, "error": failed(f),
+            }),
+        });
+    }
     out.push(json!({ "type": "end", "ok": report.first_failure().is_none() }));
     out
 }

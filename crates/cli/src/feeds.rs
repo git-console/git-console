@@ -207,6 +207,15 @@ pub fn sync(report: &agent::SyncReport, out: OutputMode, account: &str, now_ms: 
                 }
                 Err(f) => format!("my world: {}", failed(f)),
             });
+            for r in &report.resync {
+                let repo = ngt_core::text::clean(&r.repo);
+                lines.push(match &r.result {
+                    Ok((events, landed)) => {
+                        format!("resync {repo}: {events} events, {landed} landed")
+                    }
+                    Err(f) => format!("resync {repo}: {}", failed(f)),
+                });
+            }
             lines.push(format!(
                 "{} · {}",
                 if report.first_failure().is_none() {
@@ -449,6 +458,19 @@ mod tests {
                 failed: vec![(7, "HTTP 502".into())],
                 unknown_config: vec![],
             }),
+            resync: vec![
+                ngt_core::agent::RepoResynced {
+                    repo: "cli/cli".into(),
+                    result: Ok((1000, 249)),
+                },
+                ngt_core::agent::RepoResynced {
+                    repo: "org/app".into(),
+                    result: Err(Failed {
+                        code: ngt_core::ErrorCode::Network,
+                        message: "cannot reach github.com".into(),
+                    }),
+                },
+            ],
         };
         let json: Value =
             serde_json::from_str(&sync(&report, OutputMode::Json, "me@github.com", NOW)).unwrap();
@@ -457,20 +479,23 @@ mod tests {
             sync(&report, OutputMode::Ndjson, "me@github.com", NOW)
                 .lines()
                 .count(),
-            5,
-            "meta, two sections, world, end"
+            7,
+            "meta, two sections, world, two resyncs, end"
         );
         assert_eq!(
             sync(&report, OutputMode::Human, "me@github.com", NOW),
             "Needs my review: 12 PRs\n\
              My PRs: failed (rate_limited): rate limited by github.com; retry in 60 s\n\
              my world: 3 repos, 5 new events, 2 landed · 1 repos failed to sync\n\
+             resync cli/cli: 1000 events, 249 landed\n\
+             resync org/app: failed (network): cannot reach github.com\n\
              synced with failures · me@github.com"
         );
         assert_eq!(report.exit_status(), 5, "rate limited");
         let ok = SyncReport {
             sections: vec![report.sections[0].clone()],
             world: Ok(WorldSync::default()),
+            resync: vec![report.resync[0].clone()],
         };
         assert_eq!(ok.exit_status(), 0);
     }

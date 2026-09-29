@@ -35,6 +35,23 @@ expression: json
       "repos": 3,
       "type": "world",
       "unknown_config_repos": []
+    },
+    {
+      "error": null,
+      "events": 1000,
+      "landed": 249,
+      "repo": "cli/cli",
+      "type": "resync"
+    },
+    {
+      "error": {
+        "code": "network",
+        "message": "cannot reach github.com"
+      },
+      "events": null,
+      "landed": null,
+      "repo": "org/app",
+      "type": "resync"
     }
   ],
   "meta": {
@@ -44,7 +61,8 @@ expression: json
     "schema": 1,
     "type": "meta",
     "untrusted_fields": [
-      "message"
+      "message",
+      "repo"
     ]
   }
 }

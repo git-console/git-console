@@ -18,6 +18,8 @@
 //!   UI can say how fresh a section is and whether the last attempt failed.
 
 use ngt_proto::{CiState, Host, PrId, PrState, ReviewDecision};
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::{Error, Result};
@@ -375,6 +377,129 @@ pub(super) fn drop_members(
         params![section_key, ids, started_ms, section_scope(section_key)],
     )
     .map_err(|e| Error::cache("drop section members", e))
+}
+
+/// The tables that hold one repo's history, parents first (NEX-92).
+/// `landed_events` has no repo column: its rows follow their events.
+const HISTORY: &[&str] = &[
+    "events",
+    "event_sync",
+    "landed_sync",
+    "landed_events",
+    "landed_commits",
+    "main_chain",
+    "release_tags",
+    "workflow_runs",
+];
+
+/// Replace one repo's history (events and landings) with the one built in
+/// the cache file at `fresh`, in one transaction (NEX-92): a reader sees
+/// the old rows or the new ones, never a mix. The new events get new
+/// numbers after the stored ones, and the cache gets a new ID, so every
+/// agent cursor answers `cursor_gone` once and lists again. Returns the
+/// events and landed commits now stored for the repo.
+pub(super) fn swap_repo_history(
+    conn: &mut Connection,
+    fresh: &Path,
+    repo_db_id: u64,
+) -> Result<(usize, usize)> {
+    let fresh = fresh
+        .to_str()
+        .ok_or_else(|| Error::Internal("the resync file has no UTF-8 path".into()))?;
+    conn.execute("ATTACH DATABASE ?1 AS fresh", [fresh])
+        .map_err(|e| Error::cache("attach the resync file", e))?;
+    let swapped = swap_in(conn, to_i64(repo_db_id, "repo ID")?);
+    let detached = conn
+        .execute("DETACH DATABASE fresh", [])
+        .map_err(|e| Error::cache("detach the resync file", e));
+    let counts = swapped?;
+    detached?;
+    Ok(counts)
+}
+
+fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
+    let err = |what: &'static str| move |e| Error::cache(what, e);
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err("begin the swap"))?;
+    // The rows of `table` that belong to the repo, in database `db`.
+    let of_repo = |db: &str, table: &str| {
+        if table == "landed_events" {
+            format!("event_key IN (SELECT event_key FROM {db}.events WHERE repo_db_id = {repo})")
+        } else {
+            format!("repo_db_id = {repo}")
+        }
+    };
+    for table in HISTORY.iter().rev() {
+        tx.execute(
+            &format!("DELETE FROM main.{table} WHERE {}", of_repo("main", table)),
+            [],
+        )
+        .map_err(err("remove the old history"))?;
+    }
+    let first_seq: i64 = tx
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM main.meta WHERE key = 'event_seq'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err("read the event counter"))?
+        .unwrap_or(0);
+    for table in HISTORY {
+        let columns: Vec<String> = tx
+            .prepare("SELECT name FROM pragma_table_info(?1)")
+            .and_then(|mut s| {
+                s.query_map([table], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()
+            })
+            .map_err(err("read the history columns"))?;
+        let values: Vec<String> = columns
+            .iter()
+            .map(|c| {
+                if *table == "events" && c == "seq" {
+                    // After every stored number, in the new order.
+                    format!("{first_seq} + row_number() OVER (ORDER BY seq)")
+                } else {
+                    c.clone()
+                }
+            })
+            .collect();
+        tx.execute(
+            &format!(
+                "INSERT INTO main.{table} ({}) SELECT {} FROM fresh.{table} WHERE {}",
+                columns.join(", "),
+                values.join(", "),
+                of_repo("fresh", table)
+            ),
+            [],
+        )
+        .map_err(err("store the new history"))?;
+    }
+    tx.execute(
+        "UPDATE main.meta SET value = CAST(
+           max(CAST(value AS INTEGER), coalesce((SELECT max(seq) FROM main.events), 0)) AS TEXT)
+         WHERE key = 'event_seq'",
+        [],
+    )
+    .map_err(err("move the event counter"))?;
+    tx.execute(
+        "UPDATE main.meta SET value = lower(hex(randomblob(16))) WHERE key = 'cache_id'",
+        [],
+    )
+    .map_err(err("renew the cache ID"))?;
+    let count = |table: &str| -> Result<usize> {
+        tx.query_row(
+            &format!("SELECT count(*) FROM main.{table} WHERE repo_db_id = ?1"),
+            [repo],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| usize::try_from(n).unwrap_or(0))
+        .map_err(err("count the new history"))
+    };
+    let counts = (count("events")?, count("landed_commits")?);
+    tx.commit().map_err(err("commit the swap"))?;
+    Ok(counts)
 }
 
 /// Hold every section's next try until `until_ms` or later (NEX-52): a

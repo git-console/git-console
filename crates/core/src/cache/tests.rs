@@ -2162,6 +2162,93 @@ mod events {
         .unwrap()
     }
 
+    /// NEX-92: a resync swaps a repo's history in one transaction. A
+    /// reader in a read transaction sees only the old rows, also after the
+    /// swap; a new read sees only the new ones, numbered after the old,
+    /// under a new cache ID. A swap that fails changes nothing.
+    #[tokio::test]
+    async fn a_resync_swaps_the_history_in_one_transaction() {
+        let dir = Dir::new("events-swap");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        cache
+            .record_repo_events(
+                run(
+                    vec![ev(1, NOW - 3), ev(2, NOW - 2), ev(3, NOW - 1)],
+                    "E1",
+                    None,
+                ),
+                50,
+                NOW,
+            )
+            .await
+            .unwrap();
+        let old_id = cache.cache_id().await.unwrap();
+        let fresh_dir = Dir::new("events-swap-fresh");
+        let fresh = Cache::open(&fresh_dir.0, &owner(1, "repo")).unwrap();
+        fresh
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        fresh
+            .record_repo_events(
+                run(vec![ev(4, NOW - 2), ev(5, NOW - 1)], "E2", None),
+                60,
+                NOW,
+            )
+            .await
+            .unwrap();
+        let fresh_path = fresh.path().to_owned();
+        drop(fresh);
+
+        let path = cache.path().to_owned();
+        let reader = Connection::open(&path).unwrap();
+        let rows = |c: &Connection| -> Vec<(String, i64)> {
+            c.prepare("SELECT event_key, seq FROM events WHERE repo_db_id = 1 ORDER BY seq")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        reader.execute_batch("BEGIN").unwrap();
+        let old = rows(&reader);
+        assert_eq!(old.len(), 3);
+        let counts = cache
+            .swap_repo_history(fresh_path.clone(), 1)
+            .await
+            .unwrap();
+        assert_eq!(counts, (2, 0));
+        assert_eq!(
+            rows(&reader),
+            old,
+            "a reader in its transaction sees the old rows"
+        );
+        reader.execute_batch("COMMIT").unwrap();
+        let new = rows(&reader);
+        let keys: Vec<&str> = new.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["activity:4", "activity:5"]);
+        assert!(
+            new[0].1 > old[2].1,
+            "new numbers after the old: {new:?} {old:?}"
+        );
+        let new_id = cache.cache_id().await.unwrap();
+        assert_ne!(new_id, old_id, "cursors must answer cursor_gone");
+
+        // A file that is not a cache: the swap fails and changes nothing.
+        let broken = fresh_dir.0.join("not-a-cache.db");
+        Connection::open(&broken)
+            .unwrap()
+            .execute_batch("CREATE TABLE unrelated (x)")
+            .unwrap();
+        assert!(cache.swap_repo_history(broken, 1).await.is_err());
+        assert_eq!(rows(&reader), new);
+        assert_eq!(cache.cache_id().await.unwrap(), new_id);
+    }
+
     /// NEX-59: a batch that fails part way (an event of another repo)
     /// stores nothing: the events and the sync state stay as they were.
     /// A later good sync whose history is complete only from a newer time

@@ -61,7 +61,7 @@ ngt pr status OWNER/NAME#N --ndjson [--sync]
   3 auth; 4 no cache yet, or no stored detail for `pr status` (run with
   `--sync`); 5 rate limited; 7
   `cursor_gone`: list again without `--after`, then go on from the new
-  `end.next`. Errors are one JSON object on stderr, with `code`,
+  `end.next` (it follows a rebuilt cache or `ngt sync --full`). Errors are one JSON object on stderr, with `code`,
   `message` and often `remediation`.
 
 Record fields: [references/records.md](references/records.md).

@@ -50,7 +50,7 @@ show the same text.
 | `pr list [--needs-review \| --section <TITLE>]` | Shows the list: the section with that title (any case), or the one with the default review-request query | not implemented yet |
 | `pr show <PR>` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | not implemented yet |
 | `pr status <PR> [--sync]` | Opens the PR; its Merge line says why it waits (NEX-79) | Records: why the PR waits, from the stored detail (`--sync` reads it from the host first); see "Agents" below |
-| `sync` | Syncs the section on screen now, like `r` | Syncs every section, then my world, once; records per part (NEX-92); see "Agents" below |
+| `sync [--full [--repo R]]` | Syncs the section on screen now, like `r`; `--full` (or `:resync`) resyncs my world, and the activity and landed views say when it failed | Syncs every section, then my world, once; `--full` also resyncs; records per part (NEX-92); see "Agents" below |
 | `doctor [--online]` | Says to run it in a shell | see below |
 | `activity [--repo R] [--actor LOGIN] [--type T]… [--since WHEN]` | Opens the feed of my world's events (also `a`). `T`: push, force-push, merge, branch (branch events show only when asked). `WHEN`: `30m`, `12h`, `7d` (default) or `last` (since I last looked), at most 90 days | Records in insertion order; see "Agents" below. `last` is refused: pass `--after` |
 | `landed [--repo R] [--since WHEN]` | Opens what landed on my world's default branches (also `L`): each commit with its PR (`#n`, `direct`, or unknown), its CI (pass, fail, running, cancelled, no runs, unknown) and the first release that holds it (a tag, `unreleased`, `no releases`, or unknown). Enter opens the commit's PR. A revert says what it reverts, and a reverted commit what reverted it. On a red commit, a footer says per red workflow what changed since it was last green. `WHEN`: `30m`, `12h`, `1d` (default) up to `30d` | A snapshot of the window as records; see "Agents" below |
@@ -73,8 +73,9 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   rows stored after it, oldest first, so an event the host listed late is
   never skipped; with a cursor, no default time window applies. `--limit N`
   (1–2000, default 500) cuts a page; `end.more` says to call again. A
-  malformed cursor is `usage` (2); a cursor from another cache (rebuilt) or
-  one older than what the retention removed is `cursor_gone` (7).
+  malformed cursor is `usage` (2); a cursor from another cache (rebuilt, or
+  resynced: `sync --full`) or one older than what the retention removed is
+  `cursor_gone` (7).
 - **`landed`** is a snapshot of its window: no cursor, and `--after` and
   `--limit` are refused. It prints at most 500 rows; `end.more` says to
   narrow it with `--repo` or `--since`. `branch` records say, per repo, the CI of the
@@ -99,14 +100,24 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   world (events and landings), as the TUI syncs them. It prints `meta`
   (`untrusted_fields`: `message`), a `section` record per section
   (`section`, `title`, `complete`, `total`, `error`), a `world` record
-  (`repos`, `new_events`, `landed`, `failed_repos`,
-  `unknown_config_repos`, `error`) and `end` (`ok`: nothing failed). An
+  (`repos`, `new_events`, `landed`: landed commits and CI runs this sync
+  wrote, `failed_repos`, `unknown_config_repos`, `error`) and `end` (`ok`: nothing failed). An
   `error` is `{code, message}`. A failed part keeps the others; the exit
   status is 0, or the status of the first failure (for example 5 for a
   rate limit), after all records printed. Without a token it stops before
   any network call (`auth`, 3). `--after`, `--fields`, `--limit` and
   `--sync` are refused (2). Human output: one line per section, one for
   my world, and `synced` or `synced with failures` with the account.
+- **`sync --full [--repo R]`** also reads my world's history again: for
+  each repo (or only `R`, which must be in the cache), its events (as far
+  back as a sync reads: 10 pages) and its landings (commits, main chain,
+  releases, runs) go into a scratch cache, then replace the stored ones in
+  one transaction; a reader sees the old rows or the new ones, never a mix.
+  A repo that fails keeps its rows; a rate limit or a refused token stops
+  the run. Events get new numbers and the cache a new ID, so every agent
+  cursor answers `cursor_gone` once. A `resync` record per repo: `repo`
+  (host text), `events` and `landed` (the events and landed commits now
+  stored for the repo), `error`. `--repo` needs `--full` (2).
 - **Human output** of `activity` and `landed` ends with the rows' count,
   the repos, the sync age and the account. Before that, one line names
   what makes the feed partial, in the TUI's words (NEX-110): repos that
@@ -200,8 +211,8 @@ Rules:
   quit ngt, delete the folder that holds `cache.db`, start again; the cache
   holds only copies of host data. Any other cache error (I/O, a busy file,
   a full disk) never says rebuild: the cached data is still good.
-- `--verify`: drift warns and names the fields and counts, with the
-  rebuild advice; no drift is ok; no answer (no token, a network error, a
+- `--verify`: drift warns and names the fields and counts, and advises
+  `ngt sync --full`; no drift is ok; no answer (no token, a network error, a
   cache from another version) warns with the reason. It never changes the
   exit status.
 - Times of ngt's own that lie in the future only warn, and only when the

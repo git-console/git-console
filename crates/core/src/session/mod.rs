@@ -286,6 +286,10 @@ pub enum Command {
     Refresh,
     /// Load one PR with its body; keep its detail fresh while it is open.
     Open(PrId),
+    /// Read my world's events and landings again and replace them, one
+    /// repo at a time (NEX-92). `Some`: only this repo (`owner/name`).
+    /// The feeds say how it went.
+    Resync(Option<String>),
     /// The PRs the list would open next (NEX-94): the selected row, the 5
     /// below it and the top 5 of the section. Their detail is fetched in
     /// the background when it is older than their list row. Replaces the
@@ -578,6 +582,12 @@ enum Done<P> {
     Synced(std::result::Result<(), Failure>),
     /// The PR, the cache it was written to, and the result.
     Detail(PrId, std::path::PathBuf, Result<()>),
+    /// A resync (NEX-92): the cache it wrote to, and each repo's outcome
+    /// (the error's text when it failed).
+    Resynced(
+        PathBuf,
+        Result<Vec<(String, std::result::Result<(), String>)>>,
+    ),
     /// A prefetch (NEX-94): the PR, the cache it was written to, and the
     /// result.
     Prefetched(PrId, std::path::PathBuf, Result<()>),
@@ -1777,6 +1787,49 @@ impl<P: Provider + Send + Sync> Session<P> {
         }))
     }
 
+    /// Start a resync of `repo` or of my whole world (NEX-92).
+    fn start_resync<'a>(&mut self, repo: Option<String>) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let Some(provider) = self.provider.clone() else {
+            self.events_problem = Some("cannot resync: not connected to the host".into());
+            return None;
+        };
+        let (cache, _) = self.shown.clone()?;
+        let clock = self.clock;
+        Some(Box::pin(async move {
+            let result = crate::events::resync(&*provider, &cache, repo.as_deref(), clock)
+                .await
+                .map(|done| {
+                    done.into_iter()
+                        .map(|(name, r)| (name, r.map(|_| ()).map_err(|e| e.to_string())))
+                        .collect()
+                });
+            Done::Resynced(cache.path().to_owned(), result)
+        }))
+    }
+
+    /// A resync ended: the feeds say so when a repo failed.
+    fn resynced(&mut self, result: Result<Vec<(String, std::result::Result<(), String>)>>) {
+        self.events_problem = match result {
+            Err(e) => Some(format!("the resync stopped: {e}")),
+            Ok(done) => {
+                let failed: Vec<&(String, std::result::Result<(), String>)> =
+                    done.iter().filter(|(_, r)| r.is_err()).collect();
+                tracing::info!(repos = done.len(), failed = failed.len(), "resync ended");
+                failed.first().map(|(name, r)| {
+                    format!(
+                        "the resync failed for {} of {} repos; {name}: {}",
+                        failed.len(),
+                        done.len(),
+                        r.as_ref().err().map_or("", String::as_str)
+                    )
+                })
+            }
+        };
+    }
+
     /// Send the open PR as stored now.
     async fn show_open_pr(&self) -> bool {
         let (Some((cache, _)), Some((id, _))) = (&self.shown, &self.open_pr) else {
@@ -2022,6 +2075,8 @@ pub async fn run<P, C, F>(
     let mut detail_for: Option<PrId> = None;
     // One prefetch at a time, apart from the open PR's fetch (NEX-94).
     let mut prefetch_pending: Option<Pending<'_, P>> = None;
+    // One resync at a time (NEX-92).
+    let mut resync_pending: Option<Pending<'_, P>> = None;
     let mut find_pending: Option<Pending<'_, P>> = None;
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
@@ -2082,6 +2137,14 @@ pub async fn run<P, C, F>(
                         detail_for = None;
                     }
                     s.activity(None).await && s.open(id).await
+                }
+                Some(Command::Resync(repo)) => {
+                    if resync_pending.is_none() {
+                        resync_pending = s.start_resync(repo);
+                    } else {
+                        tracing::info!("a resync runs already; this one is dropped");
+                    }
+                    s.activity(None).await
                 }
                 Some(Command::Prefetch(ids)) => {
                     if ids != s.prefetch_wanted {
@@ -2189,6 +2252,7 @@ pub async fn run<P, C, F>(
                     | Done::Diffed(..)
                     | Done::Coloured(..)
                     | Done::Prefetched(..)
+                    | Done::Resynced(..)
                     | Done::Events(..) => {
                         unreachable!("finds and writes run in their own slots")
                     }
@@ -2245,6 +2309,20 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
                     _ => unreachable!("only detail fetches run here"),
+                }
+            },
+            done = async { resync_pending.as_mut().expect("guarded").await }, if resync_pending.is_some() => {
+                resync_pending = None;
+                match done {
+                    // A result for an account no longer on screen changes nothing.
+                    Done::Resynced(cache, result)
+                        if s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache) =>
+                    {
+                        s.resynced(result);
+                        s.send(Update::EventsChanged).await
+                    }
+                    Done::Resynced(..) => true,
+                    _ => unreachable!("only resyncs run here"),
                 }
             },
             done = async { prefetch_pending.as_mut().expect("guarded").await }, if prefetch_pending.is_some() => {

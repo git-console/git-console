@@ -267,7 +267,12 @@ impl App {
     }
 
     /// `[aliases]` from the config, checked there.
-    pub fn set_aliases(&mut self, aliases: BTreeMap<String, String>) {
+    /// The config's aliases, over the built-in `resync` (`sync --full`,
+    /// NEX-92): a user's alias of that name wins.
+    pub fn set_aliases(&mut self, mut aliases: BTreeMap<String, String>) {
+        aliases
+            .entry("resync".into())
+            .or_insert_with(|| "sync --full".into());
         self.aliases = aliases;
     }
 
@@ -512,9 +517,13 @@ impl App {
     /// up a PR. An error leaves the bar open with the message.
     fn run_command(&mut self, cmd: grammar::Command) -> Result<(), String> {
         match cmd {
-            grammar::Command::Sync => {
+            grammar::Command::Sync(args) => {
                 self.bar = None;
-                self.send(Command::Refresh);
+                self.send(if args.full {
+                    Command::Resync(args.repo)
+                } else {
+                    Command::Refresh
+                });
             }
             grammar::Command::Activity(args) => {
                 let filter = ngt_core::events::Filter::from_args(&args)?;
@@ -1761,6 +1770,30 @@ mod tests {
         );
         bar_line(&mut app, "q");
         assert!(app.should_quit());
+    }
+
+    /// NEX-92: `:sync --full` and the built-in `:resync` ask the session
+    /// to resync my world; `--repo` names one repo. A user's own `resync`
+    /// alias wins.
+    #[test]
+    fn sync_full_and_resync_ask_for_a_resync() {
+        let (mut app, mut rx) = app_with_rx();
+        app.set_aliases(BTreeMap::new());
+        let resyncs = |rx: &mut mpsc::Receiver<Command>| -> Vec<Command> {
+            sent(rx)
+                .into_iter()
+                .filter(|c| matches!(c, Command::Resync(_)))
+                .collect()
+        };
+        bar_line(&mut app, "sync --full");
+        assert_eq!(resyncs(&mut rx), [Command::Resync(None)]);
+        bar_line(&mut app, "resync");
+        assert_eq!(resyncs(&mut rx), [Command::Resync(None)]);
+        bar_line(&mut app, "sync --full --repo cli/cli");
+        assert_eq!(resyncs(&mut rx), [Command::Resync(Some("cli/cli".into()))]);
+        app.set_aliases([("resync".to_owned(), "sync".to_owned())].into());
+        bar_line(&mut app, "resync");
+        assert!(resyncs(&mut rx).is_empty(), "the user's alias wins");
     }
 
     /// `pr list --help` shows the grammar's help; `doctor` explains where it

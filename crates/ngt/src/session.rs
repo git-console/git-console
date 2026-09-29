@@ -82,8 +82,8 @@ pub async fn source(
         let host = last.map(|o| o.account.host);
         let c = connect(dirs, selector, host).await?;
         match &fetch {
-            ngt_cli::Fetch::All => {
-                sync = Some(sync_all(&c.provider, &c.cache, &sections, &repos).await);
+            ngt_cli::Fetch::All(args) => {
+                sync = Some(sync_all(&c.provider, &c.cache, &sections, &repos, args).await);
             }
             ngt_cli::Fetch::Pr(target) => {
                 ngt_core::agent::fetch_pr(&c.provider, &c.cache, target, ngt_core::time::now_ms)
@@ -148,8 +148,9 @@ async fn sync_all<P: ngt_core::provider::Provider>(
     cache: &Cache,
     sections: &[Section],
     repos: &[String],
+    args: &ngt_core::grammar::SyncArgs,
 ) -> ngt_core::agent::SyncReport {
-    use ngt_core::agent::{Failed, SectionSynced, SyncReport};
+    use ngt_core::agent::{Failed, RepoResynced, SectionSynced, SyncReport};
     let keys: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
     let mut out = Vec::new();
     for s in sections {
@@ -183,9 +184,37 @@ async fn sync_all<P: ngt_core::provider::Provider>(
     let world = ngt_core::events::sync_world(provider, cache, repos, ngt_core::time::now_ms)
         .await
         .map_err(|e| Failed::from(&e));
+    // `--full`: read my world's history again and swap it in (NEX-92).
+    let resync = if !args.full {
+        Vec::new()
+    } else {
+        match ngt_core::events::resync(
+            provider,
+            cache,
+            args.repo.as_deref(),
+            ngt_core::time::now_ms,
+        )
+        .await
+        {
+            Ok(done) => done
+                .into_iter()
+                .map(|(repo, r)| RepoResynced {
+                    repo,
+                    result: r
+                        .map(|x| (x.events, x.landed))
+                        .map_err(|e| Failed::from(&e)),
+                })
+                .collect(),
+            Err(e) => vec![RepoResynced {
+                repo: args.repo.clone().unwrap_or_else(|| "my world".into()),
+                result: Err(Failed::from(&e)),
+            }],
+        }
+    };
     SyncReport {
         sections: out,
         world,
+        resync,
     }
 }
 

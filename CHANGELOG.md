@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt sync --full [--repo owner/name]`, and `:resync` (or `:sync --full`)
+  in the TUI, read my world's events and landings again and replace them,
+  one repo at a time, in one transaction each. Use it when `ngt doctor
+  --verify` finds drift. Agent cursors answer `cursor_gone` once after it.
 - `ngt sync` syncs every section and my world once, for scripts and
   agents: a record per section and one for my world, with any error. A
   failed part keeps the others; the exit status names the first failure.

@@ -121,8 +121,9 @@ pub enum Fetch {
     World,
     /// One PR's detail (`pr status`).
     Pr(ngt_core::grammar::PrTarget),
-    /// Every section and my world (`sync`, NEX-92).
-    All,
+    /// Every section and my world (`sync`, NEX-92); with `--full` also
+    /// the resync.
+    All(ngt_core::grammar::SyncArgs),
 }
 
 /// What a command prints, and the exit status: 0, or the status of the
@@ -151,7 +152,7 @@ where
     };
     let feed = matches!(
         command,
-        Command::Activity(_) | Command::Landed(_) | Command::Sync
+        Command::Activity(_) | Command::Landed(_) | Command::Sync(_)
     );
     let status = matches!(command, Command::Pr(PrCommand::Status(_)));
     let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
@@ -189,7 +190,7 @@ where
                 .await
                 .map(Printed::from)
         }
-        Command::Sync => {
+        Command::Sync(args) => {
             if cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some() || cli.sync {
                 return Err(Error::Usage(
                     "`sync` takes none of --after, --fields, --limit or --sync: it always \
@@ -197,7 +198,7 @@ where
                         .into(),
                 ));
             }
-            let src = source(Fetch::All).await?;
+            let src = source(Fetch::All(args.clone())).await?;
             let Some(report) = &src.sync else {
                 return Err(Error::Internal("the sync did not run".into()));
             };

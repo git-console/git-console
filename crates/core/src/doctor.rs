@@ -407,6 +407,10 @@ fn without_links(text: &str) -> String {
         .join(" ")
 }
 
+/// What to do about drift (NEX-92): read the data again first.
+const RESYNC: &str = "Run `ngt sync --full` (or `:resync` in ngt) to read the data again. If \
+    it still differs, report it with the output of `ngt doctor --verify --json`.";
+
 /// What to do with a damaged cache. It holds only copies of host data.
 const REBUILD: &str = "Quit ngt, then delete the folder that holds this cache file (with its \
     -wal and -shm files); the next start builds a new cache from the host. It holds only \
@@ -454,7 +458,7 @@ fn verify_check(account: &str, v: &VerifyState) -> Check {
             fields.join(", "),
             r.landed.drifted
         ),
-        Some(REBUILD.into()),
+        Some(RESYNC.into()),
     )
 }
 

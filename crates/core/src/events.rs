@@ -320,6 +320,125 @@ pub async fn sync_world<P: crate::provider::Provider>(
     Ok(out)
 }
 
+/// What one repo's resync stored (NEX-92).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resynced {
+    pub repo_db_id: u64,
+    pub events: usize,
+    pub landed: usize,
+}
+
+/// Read one repo's events and landings again, as a first sync would, into
+/// a scratch cache beside the account's cache; then swap them in, in one
+/// transaction (NEX-92). Readers see the old rows until the swap. Events
+/// reach back as far as a sync reads (`MAX_PAGES`); older ones are gone.
+/// A failure changes nothing in the cache.
+pub async fn resync_repo<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    repo_db_id: u64,
+    clock: crate::session::Clock,
+) -> crate::Result<Resynced> {
+    let owner = cache.owner().await?;
+    let repo = cache
+        .repo_record(repo_db_id)
+        .await?
+        .ok_or_else(|| crate::Error::NotFound {
+            what: format!("repo {repo_db_id} in the cache"),
+        })?;
+    let dir = cache
+        .path()
+        .parent()
+        .ok_or_else(|| crate::Error::Internal("the cache file has no folder".into()))?
+        .join(format!("resync-{repo_db_id}"));
+    remove_scratch(dir.clone()).await;
+    let scratch = {
+        let (dir, owner) = (dir.clone(), owner.clone());
+        tokio::task::spawn_blocking(move || crate::cache::Cache::open(&dir, &owner))
+            .await
+            .map_err(|e| crate::Error::Internal(format!("scratch cache stopped: {e}")))??
+    };
+    let built = async {
+        let started = clock();
+        scratch.record_repo(repo, started).await?;
+        let state = scratch.event_state(repo_db_id).await?;
+        let read = read_new(repo_db_id, &state, started, |after, etag| {
+            provider.repo_activity(repo_db_id, after, etag)
+        })
+        .await?;
+        scratch.record_repo_events(read, started, clock()).await?;
+        let started = clock();
+        let landed = crate::landed::sync_repo(provider, &scratch, repo_db_id, started).await?;
+        scratch.record_landed(landed, started, clock()).await?;
+        crate::Result::Ok(scratch.path().to_owned())
+    }
+    .await;
+    drop(scratch);
+    let swapped = match built {
+        Ok(fresh) => cache.swap_repo_history(fresh, repo_db_id).await,
+        Err(e) => Err(e),
+    };
+    remove_scratch(dir).await;
+    let (events, landed) = swapped?;
+    Ok(Resynced {
+        repo_db_id,
+        events,
+        landed,
+    })
+}
+
+/// Resync my world (NEX-92): `repo` (`owner/name`) or every repo of my
+/// world, one after another; each is its own swap. Returns each repo's
+/// name and outcome. A rate limit or a refused token stops the run: every
+/// next repo would fail too.
+pub async fn resync<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    repo: Option<&str>,
+    clock: crate::session::Clock,
+) -> crate::Result<Vec<(String, crate::Result<Resynced>)>> {
+    let ids =
+        match repo {
+            Some(name) => vec![cache.repo_id(name.to_owned()).await?.ok_or_else(|| {
+                crate::Error::NotFound {
+                    what: format!("{name} in the cache; sync it first"),
+                }
+            })?],
+            None => cache.world_repos(clock() - STAY.as_millis() as i64).await?,
+        };
+    let mut out = Vec::new();
+    for id in ids {
+        let name = cache
+            .repo_record(id)
+            .await?
+            .map_or_else(|| id.to_string(), |r| r.full_name);
+        let result = resync_repo(provider, cache, id, clock).await;
+        let stop = result.as_ref().is_err_and(stops_all);
+        if let Err(e) = &result {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "resync of repo {id}: {}",
+                e.log_text()
+            );
+        }
+        out.push((name, result));
+        if stop {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Remove a scratch cache folder; a missing one is fine.
+async fn remove_scratch(dir: std::path::PathBuf) {
+    let removed = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
+    if let Ok(Err(e)) = removed
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("cannot remove the resync scratch cache: {e}");
+    }
+}
+
 /// Repos whose CI retention one world sync reads at most.
 pub const RETENTION_PER_RUN: usize = 20;
 

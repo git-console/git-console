@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use ngt_proto::{AccountId, PrId};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::{Error, Result, paths};
 
@@ -253,6 +253,56 @@ impl Cache {
     }
 
     /// Store a repo seen outside a PR.
+    /// Replace one repo's events and landings with the ones in the cache
+    /// file `fresh`, in one transaction (NEX-92). Returns the events and
+    /// landed commits now stored for the repo.
+    pub async fn swap_repo_history(
+        &self,
+        fresh: PathBuf,
+        repo_db_id: u64,
+    ) -> Result<(usize, usize)> {
+        self.call(move |conn| write::swap_repo_history(conn, &fresh, repo_db_id))
+            .await
+    }
+
+    /// The owner this cache was built for: its account, login and scopes.
+    pub async fn owner(&self) -> Result<Owner> {
+        let account = self.account.clone();
+        self.call(move |conn| {
+            let meta = |key: &str| -> Result<String> {
+                conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+                    .map_err(|e| Error::cache("read the owner", e))
+            };
+            Ok(Owner {
+                account,
+                login: meta("login")?,
+                scopes: meta("scopes")?,
+            })
+        })
+        .await
+    }
+
+    /// A stored repo, as a provider would give it.
+    pub async fn repo_record(&self, repo_db_id: u64) -> Result<Option<RepoRecord>> {
+        self.call(move |conn| {
+            conn.query_row(
+                "SELECT repo_db_id, node_id, full_name, is_private FROM repos WHERE repo_db_id = ?1",
+                [write::to_i64(repo_db_id, "repo ID")?],
+                |r| {
+                    Ok(RepoRecord {
+                        db_id: r.get::<_, i64>(0)?.unsigned_abs(),
+                        node_id: r.get(1)?,
+                        full_name: r.get(2)?,
+                        is_private: r.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| Error::cache("read a repo", e))
+        })
+        .await
+    }
+
     pub async fn record_repo(&self, repo: RepoRecord, started_ms: i64) -> Result<()> {
         self.call(move |conn| write::record_repo(conn, &repo, started_ms))
             .await

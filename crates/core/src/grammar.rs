@@ -18,11 +18,22 @@ pub enum Command {
     #[command(long_about = DOCTOR_HELP)]
     Doctor(DoctorArgs),
     /// Fetch fresh data from the host now: every section and my world.
-    Sync,
+    Sync(SyncArgs),
     /// What happened in my repos: pushes, force pushes and merges.
     Activity(ActivityArgs),
     /// What landed on my repos' default branches, with its PR, CI and release.
     Landed(LandedArgs),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
+pub struct SyncArgs {
+    /// Also read my world's events and landings again and replace them
+    /// (NEX-92). Agent cursors then answer cursor_gone once.
+    #[arg(long)]
+    pub full: bool,
+    /// With --full: only this repo (owner/name).
+    #[arg(long, value_name = "OWNER/NAME", requires = "full")]
+    pub repo: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
@@ -357,7 +368,21 @@ mod tests {
             })))
         );
         assert!(parse_bar("pr list --section x --needs-review").is_err());
-        assert_eq!(parse_bar("sync").unwrap(), BarOutcome::Run(Command::Sync));
+        assert_eq!(
+            parse_bar("sync").unwrap(),
+            BarOutcome::Run(Command::Sync(SyncArgs::default()))
+        );
+        assert_eq!(
+            parse_bar("sync --full --repo cli/cli").unwrap(),
+            BarOutcome::Run(Command::Sync(SyncArgs {
+                full: true,
+                repo: Some("cli/cli".into()),
+            }))
+        );
+        assert!(
+            parse_bar("sync --repo cli/cli").is_err(),
+            "--repo needs --full"
+        );
     }
 
     #[test]

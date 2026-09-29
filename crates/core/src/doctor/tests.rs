@@ -503,7 +503,7 @@ fn verify_warns_on_drift_and_names_the_fields() {
         c.remediation
             .as_deref()
             .unwrap()
-            .contains("delete the folder")
+            .contains("ngt sync --full")
     );
     assert!(r.ok);
 

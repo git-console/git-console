@@ -3099,6 +3099,33 @@ mod events {
         assert!(problem.contains("stopped"), "{problem}");
     }
 
+    /// NEX-92: a resync that cannot run says why in the feeds, and open
+    /// views are told to read again.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_resync_is_shown_in_the_feed() {
+        fresh_clock();
+        let (mut run, _state, _dir) = open_session("resync-failed").await;
+        run.send(Command::Resync(Some("org/nope".into()))).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.send(Command::Activity {
+            filter: crate::events::Filter {
+                repo: None,
+                actor: None,
+                kinds: vec![],
+                since: crate::events::Since::Ago(crate::events::DEFAULT_SINCE),
+            },
+            look: false,
+            pinned: Some(None),
+        })
+        .await;
+        let Update::Activity(feed) = run.until(|u| matches!(u, Update::Activity(_))).await else {
+            unreachable!()
+        };
+        let problem = feed.problem.expect("the feed says the resync stopped");
+        assert!(problem.contains("the resync stopped"), "{problem}");
+        assert!(problem.contains("org/nope"), "{problem}");
+    }
+
     /// NEX-52: a config repo that cannot be looked up is reported by name,
     /// not only logged; the other repos go on.
     #[tokio::test(start_paused = true)]
@@ -3581,6 +3608,44 @@ mod landed {
                 etag: Some("Q".into()),
             }),
         ]);
+    }
+
+    /// NEX-92: a resync reads a repo's events and landings again and swaps
+    /// them in: the same history comes back, under a new cache ID, so
+    /// agent cursors answer `cursor_gone` once. A resync that fails part
+    /// way changes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_resync_replaces_a_repos_history() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-resync").await;
+        first_sync(&state);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let oids = |f: &crate::landed::Feed| -> Vec<String> {
+            f.rows.iter().map(|r| r.oid.clone()).collect()
+        };
+        let before = oids(&feed(&cache).await);
+        assert!(!before.is_empty());
+        let id = cache.cache_id().await.unwrap();
+
+        // No answers from the host: the resync fails, nothing changes.
+        let failed = crate::events::resync(&Fake(state.clone()), &cache, None, clock)
+            .await
+            .unwrap();
+        assert!(failed[0].1.is_err(), "{failed:?}");
+        assert_eq!(cache.cache_id().await.unwrap(), id);
+        assert_eq!(oids(&feed(&cache).await), before);
+
+        first_sync(&state);
+        let done = crate::events::resync(&Fake(state.clone()), &cache, None, clock)
+            .await
+            .unwrap();
+        let (name, result) = &done[0];
+        assert_eq!(name, "org/app");
+        assert_eq!(result.as_ref().unwrap().events, 3);
+        assert_ne!(cache.cache_id().await.unwrap(), id, "cursors are gone");
+        assert_eq!(oids(&feed(&cache).await), before, "the same history");
     }
 
     /// NEX-69: the merge `c` reverts the push `b`: `c` says what it
