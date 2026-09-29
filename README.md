@@ -14,7 +14,9 @@ What works (see `CHANGELOG.md`):
 - The PR view: checks, reviews, review threads, what changed since your
   review, and the diff. Approve, request changes and comment, each
   confirmed before it is sent.
-- `:ci` (`C`): a PR's checks, grouped by workflow, worst first; `l`
+- `:ci` alone: the PRs of the section on screen whose CI fails or runs,
+  failing first, with the checks that fail.
+- `:ci <pr>` (`C`): a PR's checks, grouped by workflow, worst first; `l`
   opens a job's log at its first error; `R` re-runs failed jobs after
   you confirm.
 - `:activity` (`a`): what happened in your repos since you last looked.

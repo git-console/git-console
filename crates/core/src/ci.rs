@@ -94,3 +94,37 @@ pub struct JobLog {
     /// Where `bytes` start in the whole log: 0 when it is all there.
     pub start: u64,
 }
+
+/// `:ci` alone (NEX-31): the PRs of the section on screen whose CI fails
+/// or runs, from the cache. Each with its stored checks, if its detail was
+/// read; the rest says it was not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiBoard {
+    /// The section's title.
+    pub section: String,
+    pub sync: Option<crate::cache::SyncStatus>,
+    /// Failing first, then running or waiting; newest update first.
+    pub rows: Vec<BoardRow>,
+    /// PRs in the section, and those whose CI is not known.
+    pub total: usize,
+    pub unknown: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardRow {
+    pub pr: crate::cache::PrSummary,
+    pub ci: ngt_proto::CiState,
+    /// The last detail read: its checks name what fails.
+    pub detail: Option<crate::cache::PrDetailView>,
+}
+
+/// Whether a PR's CI belongs on the board, and how bad it is: failing
+/// before running or waiting.
+pub fn board_rank(ci: CiNow) -> Option<(u8, ngt_proto::CiState)> {
+    use ngt_proto::CiState::{Error, Expected, Failure, Pending};
+    match ci {
+        CiNow::Known(Some(s @ (Failure | Error))) => Some((0, s)),
+        CiNow::Known(Some(s @ (Pending | Expected))) => Some((1, s)),
+        _ => None,
+    }
+}

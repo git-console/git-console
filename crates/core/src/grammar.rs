@@ -33,8 +33,8 @@ pub enum Command {
 pub struct CiArgs {
     #[command(subcommand)]
     pub action: Option<CiAction>,
-    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
-    #[arg(required = true)]
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID. Without
+    /// one: the section's PRs whose CI fails or runs (the TUI).
     pub pr: Option<String>,
 }
 
@@ -388,7 +388,14 @@ mod tests {
                 pr: None
             }))
         );
-        assert!(parse_bar("ci").is_err(), "a PR or `rerun` is needed");
+        assert_eq!(
+            parse_bar("ci").unwrap(),
+            BarOutcome::Run(Command::Ci(CiArgs {
+                action: None,
+                pr: None
+            })),
+            "the board"
+        );
     }
 
     #[test]

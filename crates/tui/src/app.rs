@@ -618,7 +618,14 @@ impl App {
                 let (pr, rerun) = match (&args.action, &args.pr) {
                     (Some(grammar::CiAction::Rerun(r)), _) => (&r.pr, true),
                     (None, Some(pr)) => (pr, false),
-                    (None, None) => return Err("name a pull request: ci owner/repo#123".into()),
+                    // The section's failing and running PRs (NEX-31).
+                    (None, None) => {
+                        self.bar = None;
+                        self.handle_action(Action::Push(Box::new(
+                            crate::components::ci_board::CiBoardView::new(),
+                        )));
+                        return Ok(());
+                    }
                 };
                 self.ci_rerun_hint = rerun;
                 let target = PrTarget::parse(pr).map_err(|e| e.to_string())?;
@@ -810,12 +817,21 @@ impl App {
             Action::Back => {
                 if self.stack.len() > 1 {
                     let view = self.stack.pop().expect("more than one view");
-                    // Back on the list, or out of a PR opened from another
-                    // view: no PR is open, stop its refresh.
-                    let was_pr = view.name() == crate::components::pr_detail::NAME;
+                    // Back on the list, or out of a PR or its checks to a
+                    // view that shows no PR: stop the PR's refresh.
+                    let showed_pr = [
+                        crate::components::pr_detail::NAME,
+                        crate::components::ci::NAME,
+                    ]
+                    .contains(&view.name());
+                    let shows_pr = self.top().name() == crate::components::pr_detail::NAME;
                     self.forward.push(view);
-                    if self.stack.len() == 1 || was_pr {
+                    if self.stack.len() == 1 || (showed_pr && !shows_pr) {
                         self.send(Command::Close);
+                    }
+                    // The cache may have changed while the view was hidden.
+                    if let Some(cmd) = self.top().on_section_changed() {
+                        self.send(cmd);
                     }
                 }
             }
@@ -938,6 +954,11 @@ impl App {
         }
         if matches!(event, Update::EventsChanged)
             && let Some(cmd) = self.top().on_events_changed()
+        {
+            self.send(cmd);
+        }
+        if matches!(event, Update::Section(_))
+            && let Some(cmd) = self.top().on_section_changed()
         {
             self.send(cmd);
         }
@@ -1623,6 +1644,32 @@ mod tests {
             (
                 "ci, loaded",
                 Box::new(|| Box::new(ci_view(true)) as Box<dyn Component>),
+            ),
+            (
+                "ci board, reading",
+                Box::new(|| {
+                    Box::new(crate::components::ci_board::CiBoardView::new()) as Box<dyn Component>
+                }),
+            ),
+            (
+                "ci board, loaded",
+                Box::new(|| {
+                    let mut view = crate::components::ci_board::CiBoardView::new();
+                    view.update(&Update::CiBoard(std::sync::Arc::new(
+                        ngt_core::ci::CiBoard {
+                            section: "Review queue".into(),
+                            sync: None,
+                            rows: vec![ngt_core::ci::BoardRow {
+                                pr: fixture_pr(),
+                                ci: ngt_proto::CiState::Failure,
+                                detail: None,
+                            }],
+                            total: 1,
+                            unknown: 0,
+                        },
+                    )));
+                    Box::new(view) as Box<dyn Component>
+                }),
             ),
             (
                 "log, reading",

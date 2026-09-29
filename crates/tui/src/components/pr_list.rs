@@ -862,6 +862,8 @@ impl Component for PrListView {
             | Update::JobLog { .. }
             | Update::JobLogFailed { .. }
             | Update::RerunPrepared(_)
+            | Update::CiBoard(_)
+            | Update::CiBoardFailed(_)
             | Update::RerunRefused { .. }
             | Update::Rerun { .. }
             | Update::Colours { .. }

@@ -626,6 +626,99 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-31: the `:ci` board at the list limit: 1,000 failing or running
+/// PRs, each with a detail of 60 checks. Its arrival and every key fit
+/// the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
+    use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView};
+    use ngt_core::ci::{BoardRow, CiBoard};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Char(':')));
+    app.handle_key(KeyEvent::from(KeyCode::Char('c')));
+    app.handle_key(KeyEvent::from(KeyCode::Char('i')));
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let checks: Vec<CheckRecord> = (0..60u64)
+        .map(|i| CheckRecord {
+            key: format!("run:{i}"),
+            kind: CheckKind::Run,
+            name: format!("job {i} (ubuntu-latest, stable)"),
+            workflow: Some(format!("Workflow {}", i % 6)),
+            event: Some("pull_request".into()),
+            status: Some("COMPLETED".into()),
+            conclusion: Some(if i % 7 == 0 { "FAILURE" } else { "SUCCESS" }.into()),
+            started_at_ms: Some(1_000),
+            completed_at_ms: Some(61_000),
+            url: None,
+        })
+        .collect();
+    let detail = PrDetailView {
+        fetched_at_ms: 1,
+        pr_updated_at_ms: None,
+        checks_at_ms: 1,
+        head_sha: None,
+        checks_total: checks.len() as u64,
+        checks,
+        events_known: true,
+        merge: None,
+        reviews: vec![],
+        requested_reviewers: vec![],
+        requested_total: 0,
+        threads: vec![],
+        threads_total: 0,
+        merge_oid: None,
+    };
+    let board = CiBoard {
+        section: "Review queue".into(),
+        sync: None,
+        rows: (0..ngt_core::session::LIST_LIMIT as u64)
+            .map(|i| BoardRow {
+                pr: queue::pr(i),
+                ci: ngt_proto::CiState::Failure,
+                detail: Some(detail.clone()),
+            })
+            .collect(),
+        total: ngt_core::session::LIST_LIMIT,
+        unknown: 0,
+    };
+    // The session builds each board off the UI loop. The view drops the
+    // one before on it, so that is timed.
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let update = ngt_core::session::Update::CiBoard(std::sync::Arc::new(board.clone()));
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!("ci board: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
 /// NEX-31: a job's log at its limit: the last 4 MiB read, about 30,000
 /// lines. Its arrival (laid out before it reaches the UI loop) and every
 /// key, errors included, fit the budget.

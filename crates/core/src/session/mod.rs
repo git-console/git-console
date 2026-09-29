@@ -207,6 +207,9 @@ pub enum Update {
     Landed(Box<crate::landed::Feed>),
     /// Reading what landed failed.
     LandedFailed(String),
+    /// `:ci` alone: the section's failing and running PRs (NEX-31).
+    CiBoard(std::sync::Arc<crate::ci::CiBoard>),
+    CiBoardFailed(String),
     /// New events, landed commits or runs arrived: an open activity or
     /// landed view may read again.
     EventsChanged,
@@ -219,7 +222,10 @@ pub enum Update {
         current: bool,
     },
     /// Fetching a diff failed; a stored one, if any, stays on screen.
-    DiffFailed { id: PrId, message: String },
+    DiffFailed {
+        id: PrId,
+        message: String,
+    },
     /// A finished job's log, laid out as rows off the UI loop (NEX-31).
     JobLog {
         job_id: u64,
@@ -236,7 +242,10 @@ pub enum Update {
     RerunPrepared(Box<crate::rerun::RerunPlan>),
     /// A re-run that did not reach the host: refused before asking, not
     /// prepared, or another write runs. Nothing was sent.
-    RerunRefused { pr: PrId, message: String },
+    RerunRefused {
+        pr: PrId,
+        message: String,
+    },
     /// A re-run was sent. `refresh_failed`: reading the PR again after it
     /// failed, so its checks on screen are from before.
     Rerun {
@@ -253,11 +262,18 @@ pub enum Update {
         files: Vec<(String, Vec<crate::syntax::LineColours>)>,
     },
     /// Reading the files for syntax colour failed: the diff stays plain.
-    ColoursFailed { id: PrId, message: String },
+    ColoursFailed {
+        id: PrId,
+        message: String,
+    },
     /// The browser is starting on this page (NEX-70).
-    Browsing { url: String },
+    Browsing {
+        url: String,
+    },
     /// The page did not open: why, with the URL when there is one.
-    BrowseFailed { message: String },
+    BrowseFailed {
+        message: String,
+    },
     /// A write is ready to confirm: what it depends on, read just now.
     Prepared {
         target: WriteTarget,
@@ -310,6 +326,8 @@ impl Update {
             Self::ActivityFailed(_) => "ActivityFailed",
             Self::Landed(_) => "Landed",
             Self::LandedFailed(_) => "LandedFailed",
+            Self::CiBoard(_) => "CiBoard",
+            Self::CiBoardFailed(_) => "CiBoardFailed",
             Self::EventsChanged => "EventsChanged",
             Self::Diff { .. } => "Diff",
             Self::DiffFailed { .. } => "DiffFailed",
@@ -381,6 +399,9 @@ pub enum Command {
     SyncEvents,
     /// Read what landed in my world (NEX-50).
     Landed(crate::landed::Filter),
+    /// Read the board of failing and running PRs of the section on screen
+    /// from the cache (NEX-31). Answered with `CiBoard` or `CiBoardFailed`.
+    CiBoard,
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
@@ -1643,6 +1664,32 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// The section's PRs whose CI fails or runs, with their stored checks.
+    /// Only the cache: a sync keeps them fresh.
+    async fn ci_board(&self) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return self
+                .send(Update::CiBoardFailed("no account yet".into()))
+                .await;
+        };
+        let now = (self.clock)();
+        let section = self.section().clone();
+        match cache
+            .ci_board(section.key, section.title, LIST_LIMIT, now)
+            .await
+        {
+            Ok(board) => self.send(Update::CiBoard(std::sync::Arc::new(board))).await,
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "cannot read the ci board: {}",
+                    e.log_text()
+                );
+                self.send(Update::CiBoardFailed(e.to_string())).await
+            }
+        }
+    }
+
     /// When my world's events are due, if the session can read them now.
     fn events_wake_ms(&self) -> Option<i64> {
         if self.provider.is_none() || self.blocked {
@@ -2421,6 +2468,7 @@ pub async fn run<P, C, F>(
                 Some(Command::Landed(filter)) => {
                     s.activity(None).await && s.landed_feed(filter).await
                 }
+                Some(Command::CiBoard) => s.ci_board().await,
                 Some(Command::SyncEvents) => {
                     if s.provider.is_some() {
                         s.events_next_ms = Some(clock());

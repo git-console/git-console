@@ -4639,3 +4639,199 @@ mod ci_view {
         );
     }
 }
+
+/// NEX-31: `:ci` alone, the section's PRs whose CI fails or runs.
+mod ci_board {
+    use super::*;
+    use ngt_core::ci::{BoardRow, CiBoard};
+
+    /// Two failing PRs (one with its checks read), one running PR whose
+    /// stored checks are for an older commit, one whose workflows wait for
+    /// approval; two PRs with unknown CI.
+    fn board() -> CiBoard {
+        let q = queue();
+        let mut older = with_detail(MIN).detail.unwrap();
+        older.head_sha = Some("0ld".into());
+        let mut waits = q[3].clone();
+        waits.details.as_mut().unwrap().waiting = Some(2);
+        CiBoard {
+            section: "Review queue".into(),
+            sync: Some(synced(MIN, None)),
+            rows: vec![
+                BoardRow {
+                    pr: q[0].clone(),
+                    ci: CiState::Failure,
+                    detail: with_detail(MIN).detail,
+                },
+                BoardRow {
+                    pr: q[4].clone(),
+                    ci: CiState::Error,
+                    detail: None,
+                },
+                BoardRow {
+                    pr: q[1].clone(),
+                    ci: CiState::Pending,
+                    detail: Some(older),
+                },
+                BoardRow {
+                    pr: waits,
+                    ci: CiState::Expected,
+                    detail: None,
+                },
+            ],
+            total: q.len(),
+            unknown: 2,
+        }
+    }
+
+    /// The list, then `:ci`: the app asks the session for the board.
+    fn asked(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "ci");
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h).contains(&Command::CiBoard),
+            "asked for the board"
+        );
+        h
+    }
+
+    fn shown(icons: IconSet) -> Harness {
+        let mut h = asked(icons);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(board())));
+        h
+    }
+
+    #[test]
+    fn ci_board_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_board_200x50() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn ci_board_ascii_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_board_while_reading() {
+        insta::assert_snapshot!(asked(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_board_with_nothing_failing() {
+        let mut h = asked(IconSet::Unicode);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(CiBoard {
+            rows: Vec::new(),
+            unknown: 0,
+            ..board()
+        })));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// A failed read says so; the board it had stays.
+    #[test]
+    fn a_failed_read_keeps_the_board_and_says_why() {
+        let mut h = shown(IconSet::Unicode);
+        h.app
+            .update(&Update::CiBoardFailed("cache is locked".into()));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("cache is locked"), "{screen}");
+        assert!(screen.contains("org/api-gateway#4812"), "{screen}");
+    }
+
+    /// Enter opens the chosen PR's checks; `r` reads the board again.
+    #[test]
+    fn enter_opens_the_chosen_prs_checks_and_r_reads_again() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('r'));
+        assert!(commands_of(&mut h).contains(&Command::CiBoard));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[4].id.clone()));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("org/billing#1204"), "{screen}");
+        assert!(!screen.contains("Review queue"), "left the board: {screen}");
+    }
+
+    /// A sync or a stored detail changes the section: the board reads
+    /// itself again.
+    #[test]
+    fn a_changed_section_reads_the_board_again() {
+        let mut h = shown(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.app.update(&Update::Section(normal()));
+        assert_eq!(commands_of(&mut h), [Command::CiBoard]);
+    }
+
+    /// Back from a PR's checks stops the PR's refresh and reads the board
+    /// again: the checks were read meanwhile.
+    #[test]
+    fn back_from_the_checks_closes_the_pr_and_reads_the_board_again() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Enter);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(commands_of(&mut h), [Command::Close, Command::CiBoard]);
+    }
+
+    /// A new board keeps the cursor on the same PR, wherever it moved.
+    #[test]
+    fn a_new_board_keeps_the_chosen_pr() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let mut b = board();
+        b.rows.rotate_right(1);
+        assert_eq!(b.rows[2].pr.id, queue()[4].id, "the chosen PR moved");
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[4].id.clone()));
+    }
+}
+
+mod ci_board_scroll {
+    use super::*;
+    use ngt_core::ci::{BoardRow, CiBoard};
+
+    /// 30 failing PRs of 2 lines each: moving down scrolls one PR at a
+    /// time, and `G` shows the last PR.
+    #[test]
+    fn the_chosen_pr_stays_on_screen_and_scrolls_by_one() {
+        let rows: Vec<BoardRow> = (1..=30)
+            .map(|n| BoardRow {
+                pr: pr("org/app", n, "t", Some("a"), n as i64 * MIN, None),
+                ci: CiState::Failure,
+                detail: None,
+            })
+            .collect();
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "ci");
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(CiBoard {
+            section: "Review queue".into(),
+            sync: None,
+            total: 30,
+            unknown: 0,
+            rows,
+        })));
+        // 24 rows: the header, its gap, then 10 PRs of 2 lines each.
+        assert_eq!(numbers_on(&h.screen(80, 24)).first(), Some(&1));
+        for _ in 0..10 {
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(80, 24);
+        let shown = numbers_on(&screen);
+        // #11 and its line fit only one PR lower; #12 starts below.
+        assert_eq!(shown.first(), Some(&2), "{screen}");
+        assert_eq!(shown.last(), Some(&12), "{screen}");
+        h.press(KeyCode::Char('G'));
+        assert_eq!(numbers_on(&h.screen(80, 24)).last(), Some(&30));
+    }
+}

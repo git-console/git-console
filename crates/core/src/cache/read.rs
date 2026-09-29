@@ -232,6 +232,50 @@ pub(super) fn section(
     Ok(view)
 }
 
+/// The `:ci` board (NEX-31): the section's PRs whose CI fails or runs
+/// at `now_ms`, failing first, each with its stored detail. One read
+/// transaction, so the list and the details are one moment's.
+pub(super) fn ci_board(
+    conn: &Connection,
+    host: &Host,
+    section_key: &str,
+    title: String,
+    limit: usize,
+    now_ms: i64,
+) -> Result<crate::ci::CiBoard> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let sync = sync_status(&tx, section_key)?;
+    let prs = list_section(&tx, host, section_key, limit)?;
+    let total = prs.len();
+    let mut unknown = 0;
+    let mut ranked = Vec::new();
+    for pr in prs {
+        let ci = pr.details.as_ref().map(|d| d.ci(now_ms));
+        match ci.and_then(crate::ci::board_rank) {
+            Some((rank, state)) => ranked.push((rank, state, pr)),
+            None if matches!(ci, None | Some(crate::ci::CiNow::Unknown(_))) => unknown += 1,
+            None => {}
+        }
+    }
+    // Stable: within a rank the section's order (newest update first).
+    ranked.sort_by_key(|r| r.0);
+    let mut rows = Vec::with_capacity(ranked.len());
+    for (_, ci, pr) in ranked {
+        let detail = get_pr_in(&tx, host, &pr.id)?.and_then(|v| v.detail);
+        rows.push(crate::ci::BoardRow { pr, ci, detail });
+    }
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(crate::ci::CiBoard {
+        section: title,
+        sync,
+        rows,
+        total,
+        unknown,
+    })
+}
+
 /// What the sync schedule needs from `sync_state`, shared by processes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScheduleState {

@@ -119,7 +119,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `d` in PR view | `tool pr diff <id> [--file <path>]` | `pr_diff` | read |
 | `t` in PR view | `tool pr comments <id> --unresolved --json` | `pr_comments` | read |
 | `C` in list or PR view / `:ci <pr>` (built, NEX-31) | not in the CLI yet | — | read |
-| `:ci` / `:ci --failed --since 24h` | `tool ci failures --since 24h --json` | `ci_failures` | read |
+| `:ci` (built for the section on screen, NEX-31) / `:ci --failed --since 24h` | `tool ci failures --since 24h --json` | `ci_failures` | read |
 | `l` on a job | `tool ci log <run-id> --tail` (NDJSON stream) | `ci_log` | stream |
 | `/` or `:search <q>` | `tool search "<q>" --json` | `search` | read, local FTS5 |
 | `:xray pr <id>` | `tool pr tree <id> --json` | `pr_tree` | read |

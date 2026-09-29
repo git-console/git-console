@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:ci` alone opens the CI board: the PRs of the section on screen whose
+  CI fails or runs, failing first, each with the checks that fail or run.
+  It reads only the cache, again after each sync, and says how old it
+  is; Enter opens a PR's checks (NEX-31).
 - `ngt ci rerun <pr>` lists the failed workflow runs of a PR's head and
   re-runs their failed jobs with `--confirm`, one run at a time, each
   sent once; without it nothing is sent and it exits 6 (NEX-31).

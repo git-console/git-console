@@ -491,6 +491,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   bytes=a-b` (206, `Content-Range: …/total`) but ignores `bytes=-N`. A
   log starts with a BOM; a tail read starts mid-line. A check run's
   `databaseId` is the job ID; the step-log endpoint answers 404.
+- A view built from cached rows (the `:ci` board) reads again through
+  `Component::on_section_changed`: after each `Update::Section` and on
+  Back to it. Otherwise it shows "not read yet" for a PR the next view
+  just read. GitHub search's `status:` filter lags the real rollup (3
+  vs 5 failing on cli/cli); compare with `statusCheckRollup` instead.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

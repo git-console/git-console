@@ -3315,3 +3315,49 @@ async fn the_wal_shrinks_after_a_reader_held_it() {
         "the WAL is {after} bytes"
     );
 }
+
+/// NEX-31: the `:ci` board holds the section's failing PRs first, then
+/// the running ones, each group in the section's order; it counts PRs
+/// whose CI is not known and brings each PR's stored checks.
+#[tokio::test]
+async fn the_ci_board_ranks_failing_first_and_counts_unknown_ci() {
+    let dir = Dir::new("ci-board");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_pr_detail(50, detail(vec![check("run:1", "FAILURE")], vec![]))
+        .await
+        .unwrap();
+    let prs = vec![
+        with_ci(pr(1, 1, "a", 100), Some(CiState::Failure), None),
+        with_ci(pr(1, 2, "b", 500), Some(CiState::Pending), None),
+        with_ci(pr(1, 3, "c", 400), Some(CiState::Success), None),
+        pr(1, 4, "d", 600),
+        with_ci(pr(1, 5, "e", 300), Some(CiState::Error), None),
+    ];
+    cache
+        .record_section_fetch(fetch("s", 100, true, prs))
+        .await
+        .unwrap();
+    let board = cache
+        .ci_board("s".into(), "Review queue".into(), 100, 200)
+        .await
+        .unwrap();
+    let rows: Vec<(u64, CiState, bool)> = board
+        .rows
+        .iter()
+        .map(|r| (r.pr.id.number, r.ci, r.detail.is_some()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (5, CiState::Error, false),
+            (1, CiState::Failure, true),
+            (2, CiState::Pending, false),
+        ]
+    );
+    assert_eq!((board.total, board.unknown), (5, 1));
+    assert_eq!(board.section, "Review queue");
+    assert_eq!(board.sync.unwrap().last_synced_at_ms, Some(100));
+    let checks = &board.rows[1].detail.as_ref().unwrap().checks;
+    assert_eq!(checks[0].conclusion.as_deref(), Some("FAILURE"));
+}

@@ -7,6 +7,7 @@
 pub mod activity;
 mod checks;
 pub mod ci;
+pub mod ci_board;
 pub mod command_bar;
 pub mod diff;
 pub mod input;
@@ -112,6 +113,13 @@ pub trait Component {
     /// What to ask the session when new events arrive, if this view shows
     /// them (the activity feed).
     fn on_events_changed(&self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
+    /// What to ask the session when the section on screen may have
+    /// changed in the cache (a sync, a stored detail, or Back to this
+    /// view), if this view reads it (the CI board).
+    fn on_section_changed(&self) -> Option<ngt_core::session::Command> {
         None
     }
 
