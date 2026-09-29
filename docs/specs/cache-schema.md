@@ -504,8 +504,9 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
       leaves stored times in the future. A stored time more than
       `time::CLOCK_STEP_MS` (15 min) after a fetch's start means the clock
       stepped: the fetch counts as the newer news for the section, the
-      details and the detail snapshot, and the section's last attempt
-      moves back with it. The session ignores a stored last attempt, claim
+      details, the detail snapshot, the diff, the repo (a rename), the
+      "since your review" result and a workflow run (a re-run's state,
+      NEX-112), and the section's last attempt moves back with it. The session ignores a stored last attempt, claim
       or wait that lies further ahead than any real one can (`sane`).
       The same rule decides a section's error (NEX-117): a failed sync
       after a step is stored and shown, and a good sync after a step

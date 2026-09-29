@@ -807,13 +807,15 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
          ON CONFLICT (repo_db_id) DO UPDATE SET
            node_id = excluded.node_id, full_name = excluded.full_name,
            is_private = excluded.is_private, fetched_at_ms = excluded.fetched_at_ms
-         WHERE excluded.fetched_at_ms >= repos.fetched_at_ms",
+         WHERE excluded.fetched_at_ms >= repos.fetched_at_ms
+            OR repos.fetched_at_ms > excluded.fetched_at_ms + ?6",
         params![
             repo_id,
             pr.repo.node_id,
             pr.repo.full_name,
             pr.repo.is_private,
-            started
+            started,
+            CLOCK_STEP_MS
         ],
     )
     .map_err(|e| Error::cache(format!("store repo of {}", what()), e))?;
@@ -1110,6 +1112,7 @@ pub(super) fn record_since_review(
                reviewed_found = excluded.reviewed_found, files_json = excluded.files_json,
                files_complete = excluded.files_complete
              WHERE excluded.fetched_at_ms >= review_changes.fetched_at_ms
+                OR review_changes.fetched_at_ms > excluded.fetched_at_ms + ?12
                 OR excluded.reviewed_oid <> review_changes.reviewed_oid
                 OR excluded.head_oid <> review_changes.head_oid",
             params![
@@ -1124,6 +1127,7 @@ pub(super) fn record_since_review(
                 s.reviewed_found,
                 files,
                 s.files_complete,
+                CLOCK_STEP_MS,
             ],
         )
         .map_err(|e| Error::cache("store review changes", e))?;
@@ -1404,13 +1408,15 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
          ON CONFLICT (repo_db_id) DO UPDATE SET
            node_id = excluded.node_id, full_name = excluded.full_name,
            is_private = excluded.is_private, fetched_at_ms = excluded.fetched_at_ms
-         WHERE excluded.fetched_at_ms >= repos.fetched_at_ms",
+         WHERE excluded.fetched_at_ms >= repos.fetched_at_ms
+            OR repos.fetched_at_ms > excluded.fetched_at_ms + ?6",
         params![
             to_i64(repo.db_id, "repo ID")?,
             repo.node_id,
             repo.full_name,
             repo.is_private,
-            started_ms
+            started_ms,
+            CLOCK_STEP_MS
         ],
     )
     .map_err(|e| Error::cache(format!("store repo {}", repo.full_name), e))?;
@@ -1671,7 +1677,8 @@ pub(super) fn record_landed(
                    status = excluded.status, conclusion = excluded.conclusion,
                    attempt = excluded.attempt, name = excluded.name,
                    fetched_at_ms = excluded.fetched_at_ms
-                 WHERE excluded.fetched_at_ms >= workflow_runs.fetched_at_ms",
+                 WHERE excluded.fetched_at_ms >= workflow_runs.fetched_at_ms
+                    OR workflow_runs.fetched_at_ms > excluded.fetched_at_ms + ?12",
             )
             .map_err(|e| Error::cache("prepare runs", e))?;
         for r in &l.runs {
@@ -1687,7 +1694,8 @@ pub(super) fn record_landed(
                     r.conclusion,
                     i64::from(r.attempt),
                     r.created_at_ms,
-                    started_ms
+                    started_ms,
+                    CLOCK_STEP_MS
                 ])
                 .map_err(|e| Error::cache(format!("store run {}", r.run_id), e))?;
         }

@@ -1766,6 +1766,32 @@ mod since_review {
         assert_eq!(d.base_ref.as_deref(), Some("main"));
     }
 
+    /// NEX-112: after the clock steps back, a newer result for the same
+    /// pair of commits still replaces the stored one (the NEX-91 rule).
+    #[tokio::test]
+    async fn after_a_clock_step_a_newer_result_replaces_the_stored_one() {
+        const HOUR: i64 = 3_600_000;
+        let t = 10 * HOUR;
+        let dir = Dir::new("review-clock-step");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", t, true, vec![reviewed_on(B, Some(Some(A)))]))
+            .await
+            .unwrap();
+        cache
+            .record_since_review(id(1, 1), t, changes(B))
+            .await
+            .unwrap();
+        let mut newer = changes(B);
+        newer.force_pushes = 1;
+        cache
+            .record_since_review(id(1, 1), t - HOUR, newer.clone())
+            .await
+            .unwrap();
+        let shown = cache.get_pr(id(1, 1)).await.unwrap().unwrap().since_review;
+        assert_eq!(shown, Some(newer));
+    }
+
     fn reviewed_on(head: &str, mine: Option<Option<&str>>) -> PrRecord {
         let mut p = pr(1, 1, "a", 10);
         p.details = Some(PrDetails {
@@ -2889,6 +2915,95 @@ async fn merge_facts_round_trip() {
         let sql = format!("UPDATE pr_detail_state SET merge_json = {bad}");
         assert!(conn.execute_batch(&sql).is_err(), "{bad}");
     }
+}
+
+/// NEX-112: after the clock steps back, a newer write still replaces a
+/// repo's name and a re-run's state. Both upserts compared fetch times
+/// without the clock-step margin, so the change waited for the clock.
+#[tokio::test]
+async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
+    use crate::landed::{RepoLanded, WorkflowRun};
+    const HOUR: i64 = 3_600_000;
+    let t = 10 * HOUR;
+    let back = t - HOUR;
+    let dir = Dir::new("clock-step-upserts");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let read = |cache: &Cache, sql: &'static str| {
+        let cache = cache.clone();
+        async move {
+            cache
+                .call(move |c| {
+                    c.query_row(sql, [], |r| r.get::<_, String>(0))
+                        .map_err(|e| Error::cache("read", e))
+                })
+                .await
+                .unwrap()
+        }
+    };
+    let repo = |name: &str| RepoRecord {
+        db_id: 1,
+        node_id: "R_1".into(),
+        full_name: name.into(),
+        is_private: false,
+    };
+    cache.record_repo(repo("org/old"), t).await.unwrap();
+    cache.record_repo(repo("org/new"), back).await.unwrap();
+    assert_eq!(
+        read(&cache, "SELECT full_name FROM repos WHERE repo_db_id = 1").await,
+        "org/new"
+    );
+    // The same through a section fetch, which stores each PR's repo.
+    let mut p = pr(1, 1, "a", 10);
+    p.repo.full_name = "org/later".into();
+    cache
+        .record_section_fetch(fetch("s", t + HOUR, true, vec![p.clone()]))
+        .await
+        .unwrap();
+    p.repo.full_name = "org/latest".into();
+    cache
+        .record_section_fetch(fetch("s", t, true, vec![p]))
+        .await
+        .unwrap();
+    assert_eq!(
+        read(&cache, "SELECT full_name FROM repos WHERE repo_db_id = 1").await,
+        "org/latest"
+    );
+
+    let landed = |status: &str| RepoLanded {
+        repo_db_id: 1,
+        branch: None,
+        commits: vec![],
+        events: vec![],
+        runs: vec![WorkflowRun {
+            run_id: 9,
+            workflow_id: 1,
+            name: "ci".into(),
+            event: "push".into(),
+            head_sha: "e".repeat(40),
+            status: status.into(),
+            conclusion: None,
+            attempt: 1,
+            created_at_ms: 1,
+        }],
+        push: None,
+        queue: None,
+        runs_full: false,
+        chain: None,
+        releases: None,
+    };
+    cache
+        .record_landed(landed("completed"), t, t)
+        .await
+        .unwrap();
+    cache
+        .record_landed(landed("in_progress"), back, back)
+        .await
+        .unwrap();
+    assert_eq!(
+        read(&cache, "SELECT status FROM workflow_runs WHERE run_id = 9").await,
+        "in_progress",
+        "the re-run's new state lands"
+    );
 }
 
 /// NEX-117: after the clock steps back, a failed sync still shows its

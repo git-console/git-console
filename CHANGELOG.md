@@ -213,6 +213,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- After the clock stepped back more than 15 minutes, a repo rename, a new
+  "since your review" result and a re-run's state waited for the clock
+  to catch up. They now follow the same clock-step rule (NEX-112).
 - After the clock stepped back more than 15 minutes, a failed sync was
   not shown, and a good sync did not clear an old error. Both now follow
   the clock-step rule that fetches already used (NEX-117).
