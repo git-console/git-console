@@ -569,6 +569,13 @@ impl Cache {
             .await
     }
 
+    /// Local search over every cached PR (NEX-32). See [`read::search`].
+    pub async fn search(&self, input: String, limit: usize) -> Result<crate::search::Found> {
+        let host = self.account.host.clone();
+        self.call(move |conn| read::search(conn, &host, &input, limit))
+            .await
+    }
+
     /// One PR by stable ID, or `None` if it is not cached.
     pub async fn get_pr(&self, id: PrId) -> Result<Option<PrView>> {
         let host = self.account.host.clone();
@@ -652,10 +659,45 @@ fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Conne
     // as it was.
     conn.execute_batch("PRAGMA optimize = 0x10002;")
         .map_err(|e| Error::cache("optimize", e))?;
+    forget_index_statistics(&conn)?;
     write_owner(&conn, owner)?;
+    // FTS5 keeps its statements prepared with the plans `optimize` gave
+    // them; forgotten statistics count only on a new connection (NEX-32).
+    drop(conn);
     // SQLite gives its WAL and SHM files the main file's mode (0600); the
     // `database_files_are_private` test guards this.
-    Ok(conn)
+    connect(path)
+}
+
+/// Keep the search indexes' own tables out of the planner's statistics.
+/// FTS5 looks up its pages with SQL; statistics taken while an index was
+/// nearly empty (a new cache: 2 rows) make every write of that session
+/// slow, and slower as the index grows: 3,000 PRs took 11 s instead of
+/// 2 s (NEX-32). Without statistics the planner uses the keys. Takes
+/// effect on the next connection.
+fn forget_index_statistics(conn: &Connection) -> Result<()> {
+    let fail = |e| Error::cache("forget search index statistics", e);
+    let mut sql = String::new();
+    for table in ["sqlite_stat1", "sqlite_stat4"] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT count(*) > 0 FROM sqlite_schema WHERE name = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .map_err(fail)?;
+        if exists {
+            sql.push_str(&format!(
+                "DELETE FROM {table} WHERE tbl GLOB 'pr_fts_*' OR tbl GLOB 'pr_trigram_*';"
+            ));
+        }
+    }
+    if !sql.is_empty() {
+        // `ANALYZE sqlite_schema` loads the statistics again.
+        conn.execute_batch(&format!("{sql} ANALYZE sqlite_schema;"))
+            .map_err(fail)?;
+    }
+    Ok(())
 }
 
 /// The size the WAL shrinks back to after a checkpoint (NEX-83). Without

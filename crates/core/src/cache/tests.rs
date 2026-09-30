@@ -1049,6 +1049,120 @@ async fn opening_and_listing_two_thousand_prs_is_fast() {
     );
 }
 
+/// NEX-32, wall clock: a search over 10,000 PRs with 4 KB bodies (the
+/// size of cli/cli's, templates included) answers while the user types.
+/// Words follow Zipf's law over 2,000 words, as text does; each query
+/// term sits at the rank that gives the share of PRs it has in cli/cli
+/// (`token` in about 11%, `the` in almost all). CI runs it alone.
+#[tokio::test]
+#[ignore = "wall clock: CI runs it alone after the other tests"]
+async fn searching_ten_thousand_prs_is_fast() {
+    const VOCAB: usize = 2_000;
+    // Query terms at fixed ranks; every other rank is a filler word.
+    const PLACED: &[(usize, &str)] = &[
+        (0, "the"),
+        (1, "a"),
+        (2, "to"),
+        (3, "fix"),
+        (30, "gh"),
+        (400, "token"),
+        (500, "login"),
+        (700, "refresh"),
+        (900, "flaky"),
+        (1_200, "codespaces"),
+    ];
+    // Fillers are letters picked at random, 3 to 9 of them: repeated
+    // fillers such as `word17` share trigrams no real text shares, and
+    // made writes 30 times slower than cli/cli's text.
+    let mut letters: u64 = 7;
+    let vocab: Vec<String> = (0..VOCAB)
+        .map(|r| match PLACED.iter().find(|(at, _)| *at == r) {
+            Some((_, w)) => (*w).to_owned(),
+            None => {
+                let mut next = || {
+                    letters = letters.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    (letters >> 33) as usize
+                };
+                let len = 3 + next() % 7;
+                (0..len)
+                    .map(|_| (b'a' + (next() % 26) as u8) as char)
+                    .collect()
+            }
+        })
+        .collect();
+    let mut cumulative = Vec::with_capacity(VOCAB);
+    let mut sum = 0.0;
+    for r in 0..VOCAB {
+        sum += 1.0 / (r as f64 + 1.0);
+        cumulative.push(sum);
+    }
+    let mut seed: u64 = 42;
+    let mut word = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let x = (seed >> 11) as f64 / (1u64 << 53) as f64 * sum;
+        vocab[cumulative.partition_point(|&c| c < x).min(VOCAB - 1)].as_str()
+    };
+    let mut make = |n: u64, at: i64| {
+        let title: Vec<&str> = (0..6).map(|_| word()).collect();
+        let mut p = pr(1 + n % 40, n, &title.join(" "), at);
+        p.body = (0..600).map(|_| word()).collect::<Vec<_>>().join(" ");
+        p
+    };
+    let dir = Dir::new("search-perf");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let prs: Vec<PrRecord> = (1..=10_000).map(|n| make(n, n as i64)).collect();
+    cache
+        .record_section_fetch(fetch("s", 100, true, prs))
+        .await
+        .unwrap();
+    // Both indexes make writes dearer: a sync that changes 50 PRs in a
+    // full cache must stay short, as it holds the cache thread.
+    let changed: Vec<PrRecord> = (1..=50).map(|n| make(n * 7, 20_000 + n as i64)).collect();
+    let start = Instant::now();
+    cache
+        .record_section_fetch(fetch("s", 200, false, changed))
+        .await
+        .unwrap();
+    let write = start.elapsed();
+    eprintln!("a sync that changes 50 PRs: {write:?}");
+    // About 100 ms in this debug build, 90 ms in release. Statistics
+    // taken while the index was nearly empty made it 2.3 s (NEX-32).
+    assert!(write.as_millis() < 500, "a sync of 50 PRs took {write:?}");
+    let mut worst = Vec::new();
+    for q in [
+        "the",
+        "token refresh",
+        "gh",
+        "oken",
+        "flaky login",
+        "zz9",
+        "codespace",
+        "re",
+        "ab",
+    ] {
+        let mut times = Vec::new();
+        let mut total = 0;
+        for _ in 0..5 {
+            let start = Instant::now();
+            total = cache.search(q.into(), 200).await.unwrap().total;
+            times.push(start.elapsed());
+        }
+        times.sort();
+        eprintln!("search {q:?}: {total} PRs, median {:?}", times[2]);
+        // Fillers hold no digit: `zz9` is in no PR.
+        assert_eq!(total == 0, q == "zz9", "{q}: {total} PRs");
+        worst.push((times[2], q));
+    }
+    worst.sort();
+    let (median, q) = worst[worst.len() - 1];
+    // At most about 50 ms in this debug build (the snippets are Rust),
+    // 30 ms in release. 200 ms leaves room for a slower runner and still
+    // catches a 4x regression.
+    assert!(median.as_millis() < 200, "search {q:?} took {median:?}");
+}
+
 /// Bytes of the database and its WAL, to prove a reader changed nothing.
 /// A WAL reader creates empty `-wal` and `-shm` files when they are missing,
 /// so a missing WAL counts as empty. The shared-memory file is left out:
@@ -1652,17 +1766,34 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     let dir = Dir::new("detail-migrate");
     let path = {
         let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-        let row = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+        let row = with_ci(pr(1, 1, "legacy_title", 10), Some(CiState::Success), None);
         c.record_section_fetch(fetch("s", 100, true, vec![row]))
             .await
             .unwrap();
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 24 to 3, as a cache from an older release would be.
+    // Undo steps 25 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pr_detail_state DROP COLUMN pr_updated_at_ms;
+        "DROP TRIGGER pr_ai; DROP TRIGGER pr_ad; DROP TRIGGER pr_au;
+         DROP TABLE pr_trigram; DROP TABLE pr_fts;
+         CREATE VIRTUAL TABLE pr_fts USING fts5 (title, body,
+           content = 'pull_requests', content_rowid = 'pk',
+           tokenize = \"unicode61 remove_diacritics 2 tokenchars '-_'\", prefix = '2 3');
+         INSERT INTO pr_fts (pr_fts) VALUES ('rebuild');
+         CREATE TRIGGER pr_ai AFTER INSERT ON pull_requests BEGIN
+           INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
+         END;
+         CREATE TRIGGER pr_ad AFTER DELETE ON pull_requests BEGIN
+           INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+         END;
+         CREATE TRIGGER pr_au AFTER UPDATE OF title, body ON pull_requests
+           WHEN old.title IS NOT new.title OR old.body IS NOT new.body BEGIN
+           INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+           INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
+         END;
+         ALTER TABLE pr_detail_state DROP COLUMN pr_updated_at_ms;
          ALTER TABLE sync_state DROP COLUMN waiting_error;
          INSERT INTO pr_fts (pr_fts, rank) VALUES ('secure-delete', 0);
          ALTER TABLE sync_state DROP COLUMN last_synced_end_ms;
@@ -1725,6 +1856,18 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     let d = summary(&c, 1, 1).await.details.expect("details kept");
     assert_eq!(d.ci_state, Some(CiState::Success));
     assert_eq!(d.my_review, None);
+    // NEX-32: both search indexes hold the old row after the upgrade.
+    let hits = |q: &'static str| {
+        let c = c.clone();
+        async move { c.search(q.into(), 10).await.unwrap().total }
+    };
+    assert_eq!((hits("legacy").await, hits("egac").await), (1, 1));
+    let mut renamed = pr(1, 1, "renamed_widget", 20);
+    renamed.details = None;
+    c.record_section_fetch(fetch("s", 150, true, vec![renamed]))
+        .await
+        .unwrap();
+    assert_eq!((hits("widget").await, hits("dget").await), (1, 1));
     c.record_pr_detail(200, detail(vec![check("run:1", "SUCCESS")], vec![]))
         .await
         .unwrap();
@@ -3217,6 +3360,11 @@ async fn pruned_text_leaves_the_file() {
     for word in ["zqxjkvtitleword", "wvbnmqbodyword"] {
         assert!(!holds(&after, word), "`{word}` is still in the file");
     }
+    // NEX-32: the trigram index holds three characters at a time.
+    assert!(holds(&before, "zqx"), "the test sees a trigram");
+    for trigram in ["zqx", "wvb"] {
+        assert!(!holds(&after, trigram), "`{trigram}` is still in the file");
+    }
 }
 
 /// NEX-83: the WAL shrinks back after checkpoints instead of staying at
@@ -3360,4 +3508,206 @@ async fn the_ci_board_ranks_failing_first_and_counts_unknown_ci() {
     assert_eq!(board.sync.unwrap().last_synced_at_ms, Some(100));
     let checks = &board.rows[1].detail.as_ref().unwrap().checks;
     assert_eq!(checks[0].conclusion.as_deref(), Some("FAILURE"));
+}
+
+/// NEX-32: local search over titles and bodies.
+mod search {
+    use super::*;
+
+    fn titled(number: u64, title: &str, body: &str, updated: i64) -> PrRecord {
+        let mut p = pr(1, number, title, updated);
+        p.body = body.into();
+        p
+    }
+
+    async fn cache_with(name: &str, prs: Vec<PrRecord>) -> (Dir, Cache) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, prs))
+            .await
+            .unwrap();
+        (dir, cache)
+    }
+
+    async fn numbers(cache: &Cache, q: &str) -> Vec<u64> {
+        cache
+            .search(q.into(), 50)
+            .await
+            .unwrap()
+            .hits
+            .iter()
+            .map(|h| h.pr.id.number)
+            .collect()
+    }
+
+    /// Words split on `-` and `_`, prefixes, text inside a word, and
+    /// terms under 3 characters: each finds what a reviewer means.
+    #[tokio::test]
+    async fn it_finds_words_prefixes_identifiers_and_text_inside_words() {
+        let (_d, c) = cache_with(
+            "search-find",
+            vec![
+                titled(1, "Fix refresh_token reuse", "", 10),
+                titled(2, "Bump serde_json", "", 20),
+                titled(3, "Speed up gh pr-list", "", 30),
+                titled(4, "Rename accessToken", "", 40),
+                titled(5, "Support codespaces", "", 50),
+                titled(6, "Unrelated", "nothing here", 60),
+            ],
+        )
+        .await;
+        assert_eq!(numbers(&c, "refresh_token").await, [1]);
+        assert_eq!(numbers(&c, "serde").await, [2]);
+        assert_eq!(numbers(&c, "list").await, [3]);
+        assert_eq!(numbers(&c, "pr-list").await, [3]);
+        assert_eq!(numbers(&c, "gh").await, [3], "2 characters, as a word");
+        assert_eq!(numbers(&c, "codespace").await, [5], "a prefix");
+        // `token` is a word in #1 and text inside a word in #4: the word
+        // hit ranks first.
+        assert_eq!(numbers(&c, "token").await, [1, 4]);
+        let found = c.search("token".into(), 50).await.unwrap();
+        assert_eq!(
+            found.hits.iter().map(|h| h.words).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert_eq!(found.total, 2);
+        assert_eq!(numbers(&c, "TOKEN").await, [1, 4], "any case");
+    }
+
+    /// A title hit outranks a body hit; every term must match; the total
+    /// counts every match while the list stops at the limit.
+    #[tokio::test]
+    async fn titles_rank_first_and_every_term_must_match() {
+        let (_d, c) = cache_with(
+            "search-rank",
+            vec![
+                titled(1, "Session cleanup", "the token refresh path retries", 90),
+                titled(2, "Token refresh race", "a fix", 10),
+                titled(3, "Token parser", "no second word", 50),
+            ],
+        )
+        .await;
+        assert_eq!(numbers(&c, "token refresh").await, [2, 1]);
+        let one = c.search("token".into(), 1).await.unwrap();
+        assert_eq!((one.hits.len(), one.total), (1, 3));
+        let hit = &c.search("refresh".into(), 50).await.unwrap().hits[1];
+        assert_eq!(hit.pr.id.number, 1);
+        assert_eq!(hit.field, Some(crate::search::Field::Body));
+        let marked: Vec<_> = hit.snippet.iter().filter(|p| p.hit).collect();
+        assert_eq!(marked.len(), 1);
+        assert_eq!(marked[0].text, "refresh");
+    }
+
+    /// FTS5 syntax typed by a user is text: never an error, never an
+    /// operator.
+    #[tokio::test]
+    async fn odd_input_is_text_not_syntax() {
+        let (_d, c) = cache_with(
+            "search-odd",
+            vec![
+                titled(1, "Add --json flag", "say \"hi\" OR bye", 10),
+                titled(2, "NEAR the title:field", "", 20),
+            ],
+        )
+        .await;
+        for q in [
+            "",
+            "   ",
+            "\"",
+            "\"\"",
+            "*",
+            "^",
+            "--",
+            "(",
+            ")",
+            "OR",
+            "AND NOT",
+            "NEAR(a b)",
+            "title:x",
+            "a:b",
+            "'",
+            "\\",
+            "%",
+            "_",
+            "\u{0}",
+            "🙂",
+            "c++",
+        ] {
+            let r = c.search(q.into(), 50).await;
+            assert!(r.is_ok(), "{q:?}: {r:?}");
+        }
+        assert_eq!(numbers(&c, "--json").await, [1]);
+        assert_eq!(numbers(&c, "\"hi\"").await, [1]);
+        assert_eq!(numbers(&c, "OR").await, [1], "a word, not an operator");
+        assert_eq!(numbers(&c, "title:field").await, [2]);
+        assert_eq!(numbers(&c, "NEAR").await, [2]);
+        assert!(numbers(&c, "").await.is_empty());
+    }
+
+    /// Both indexes follow a changed title and a deleted row.
+    #[tokio::test]
+    async fn the_indexes_follow_changes_and_deletes() {
+        let (_d, c) = cache_with("search-follow", vec![titled(1, "flaky login", "", 10)]).await;
+        assert_eq!(numbers(&c, "flaky").await, [1]);
+        assert_eq!(numbers(&c, "laky").await, [1], "trigram");
+        c.record_section_fetch(fetch("s", 200, true, vec![titled(1, "login race", "", 20)]))
+            .await
+            .unwrap();
+        assert!(numbers(&c, "flaky").await.is_empty());
+        assert!(numbers(&c, "laky").await.is_empty());
+        assert_eq!(numbers(&c, "race").await, [1]);
+        c.call(|conn: &mut Connection| {
+            conn.execute("DELETE FROM section_members", [])
+                .and_then(|_| conn.execute("DELETE FROM pull_requests", []))
+                .and_then(|_| {
+                    conn.execute(
+                        "INSERT INTO pr_trigram (pr_trigram) VALUES ('integrity-check')",
+                        [],
+                    )
+                })
+                .and_then(|_| {
+                    conn.execute("INSERT INTO pr_fts (pr_fts) VALUES ('integrity-check')", [])
+                })
+                .map_err(|e| crate::Error::cache("delete", e))
+        })
+        .await
+        .unwrap();
+        assert!(numbers(&c, "race").await.is_empty());
+        assert!(numbers(&c, "gin").await.is_empty());
+    }
+}
+
+/// NEX-32: the search indexes' tables never carry planner statistics.
+/// Taken while an index is nearly empty, they made writes 5 times slower
+/// for the rest of the session.
+#[tokio::test]
+async fn the_search_indexes_have_no_planner_statistics() {
+    let dir = Dir::new("fts-stats");
+    let stats = |cache: Cache| async move {
+        cache
+            .call(|conn: &mut Connection| {
+                conn.query_row(
+                    "SELECT count(*) FROM sqlite_stat1
+                     WHERE tbl GLOB 'pr_fts_*' OR tbl GLOB 'pr_trigram_*'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(|e| crate::Error::cache("stats", e))
+            })
+            .await
+            .unwrap()
+    };
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(stats(cache.clone()).await, 0, "a new cache");
+    let prs: Vec<PrRecord> = (1..=50).map(|n| pr(1, n, "some title", n as i64)).collect();
+    cache
+        .record_section_fetch(fetch("s", 100, true, prs))
+        .await
+        .unwrap();
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(stats(cache).await, 0, "an opened cache with rows");
 }

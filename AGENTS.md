@@ -501,6 +501,19 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   bytes=a-b` (206, `Content-Range: …/total`) but ignores `bytes=-N`. A
   log starts with a BOM; a tail read starts mid-line. A check run's
   `databaseId` is the job ID; the step-log endpoint answers 404.
+- FTS5 plans its own page lookups with the statistics of its shadow
+  tables. `PRAGMA optimize` on a new cache records them while the index
+  is nearly empty, and every later write of that connection gets slower
+  as the index grows (3,000 PRs: 11 s against 2 s). Deleting the rows is
+  not enough: FTS5 keeps its statements prepared, so open the connection
+  again (`forget_index_statistics`, NEX-32). Profile with `sample <pid>`;
+  a cache thread busy in `pread` is reading pages it should not need.
+- FTS5 `secure-delete` makes a changed body cost a page write per term:
+  50 changed bodies in 10,000 PRs took 0.5 s (2 s with trigrams) against
+  30 ms without. Remove deleted text with `optimize` after a prune.
+- A search term goes to FTS5 quoted (`"…"*`); unquoted, `pr-list` and
+  `--json` are syntax errors. FTS5 `snippet()` reads each body again: build
+  snippets from the row (`search::snippet`).
 - Job logs (NEX-31): an expired log answers HTTP 410 with the body
   "Server Error". Real failed jobs often mark only the runner's "Process
   completed with exit code 1."; the cause is the output above it

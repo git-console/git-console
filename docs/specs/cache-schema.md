@@ -171,26 +171,47 @@ CREATE TABLE sync_state (              -- ADR 0007, 0015
   last_error         TEXT
 ) STRICT, WITHOUT ROWID;
 
+-- Schema step 25 (NEX-32): words, and text inside words.
 CREATE VIRTUAL TABLE pr_fts USING fts5 (
   title, body,
   content = 'pull_requests', content_rowid = 'pk',
-  tokenize = "unicode61 remove_diacritics 2 tokenchars '-_'",
+  tokenize = "unicode61 remove_diacritics 2",
   prefix = '2 3'
+);
+CREATE VIRTUAL TABLE pr_trigram USING fts5 (
+  title, body,
+  content = 'pull_requests', content_rowid = 'pk',
+  tokenize = "trigram remove_diacritics 1"
 );
 CREATE TRIGGER pr_ai AFTER INSERT ON pull_requests BEGIN
   INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
+  INSERT INTO pr_trigram (rowid, title, body) VALUES (new.pk, new.title, new.body);
 END;
-CREATE TRIGGER pr_ad AFTER DELETE ON pull_requests BEGIN
-  INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
-END;
-CREATE TRIGGER pr_au AFTER UPDATE OF title, body ON pull_requests
-  WHEN old.title IS NOT new.title OR old.body IS NOT new.body BEGIN
-  INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
-  INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
-END;
+-- pr_ad and pr_au delete from and write to both indexes the same way.
 ```
 
-Comments and commit messages join the FTS index when their tables arrive (P0).
+Search (`Cache::search`, `crate::search`, NEX-32):
+- `pr_fts` splits words on `-` and `_`, so `token` finds `refresh_token`
+  and `list` finds `pr-list`. Each typed term is a prefix (`codespace`
+  finds `codespaces`). `pr_trigram` finds a term inside a word (`token` in
+  `accessToken`). A term under 3 characters uses `pr_fts` only.
+- A PR matches when it holds every term, in either index. PRs that hold
+  every term as a word come first, by bm25 with the title weighted 10 to
+  1; then the rest, newest update first.
+- Every term is quoted, so FTS5 syntax typed by a user is text.
+- The snippet comes from the row, not from FTS5 `snippet()`: that read each
+  body again and took 30 to 70 ms for 200 rows.
+- The indexes' shadow tables carry no planner statistics
+  (`forget_index_statistics`), and the connection opens again after
+  `PRAGMA optimize`. Statistics taken while an index was nearly empty made
+  every write of a new cache's first session 5 times slower, growing with
+  the index: a sync that changed 50 PRs in a 10,000-PR cache took 2.3 s.
+- Numbers (release, 10,000 PRs of 4 KB, `searching_ten_thousand_prs_is_fast`):
+  a search 3 to 30 ms; a sync that changes 50 PRs 90 ms; both indexes add
+  about 110 MB to 33 MB of rows.
+
+Review comments and commit messages join the search when their parts of
+NEX-32 land.
 
 ## Rules
 
@@ -530,10 +551,13 @@ Comments and commit messages join the FTS index when their tables arrive (P0).
       (`wal_checkpoint(TRUNCATE)`), without waiting: when another process
       reads, a later checkpoint does it.
     - Retention means the text is gone: `secure_delete` overwrites
-      deleted rows, FTS5 `secure-delete` (schema step 22, which also
-      rebuilds the index once) removes their terms, and a prune that
-      deleted rows empties the WAL. A prune of 2,000 PRs costs about 6 %
-      more (293 ms against 275 ms, release build).
+      deleted rows and freed pages. A prune that deleted rows rewrites
+      both search indexes (FTS5 `optimize`), which drops the deleted
+      rows' terms, then empties the WAL. About 1 s at 10,000 PRs, at most
+      once a day. Schema step 22 used FTS5 `secure-delete` instead; step
+      25 turned it off: it made a sync that changes 50 bodies in a
+      10,000-PR cache take 0.5 s, and 2 s with the trigram index (NEX-32).
+      Text an edit replaced stays in the index until the next prune.
     - The bundled SQLite must be 3.51.3 or later: older ones can corrupt a
       WAL database when two connections write or checkpoint at once
       (`the_bundled_sqlite_is_safe`).

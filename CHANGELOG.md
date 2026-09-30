@@ -230,6 +230,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A new cache wrote its first session's syncs up to 5 times slower, and
+  slower as it grew: planner statistics taken while the search index was
+  nearly empty. A sync that changes 50 PRs in a 10,000-PR cache now
+  takes about 90 ms, not 0.5 to 2 s (NEX-32).
 - A job's log opens where it says why it failed, also for Rust tests: a
   panic counts as an error. When the only error is the runner's "exit
   code" line, the log opens with that line at the bottom, under the

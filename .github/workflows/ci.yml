@@ -44,8 +44,9 @@ jobs:
       - run: cargo test --workspace --locked
       # Wall clock: alone after the other tests, so nothing shares the CPU.
       # Its test binary is built by the step above (NEX-54).
-      - name: Cache open and first 50 rows (20 ms)
-        run: cargo test --locked -p ngt-core --lib -- --ignored --exact cache::tests::opening_and_listing_two_thousand_prs_is_fast
+      # One at a time: they must not share the CPU either (NEX-32).
+      - name: Cache open (20 ms) and search over 10,000 PRs (200 ms)
+        run: cargo test --locked -p ngt-core --lib -- --ignored --exact --test-threads=1 cache::tests::opening_and_listing_two_thousand_prs_is_fast cache::tests::searching_ten_thousand_prs_is_fast
 
   # Speed gates (NEX-12, ADR 0014). Pinned to 24.04: instruction counts
   # depend on the OS, libc and Valgrind; move on purpose and reset the caps.

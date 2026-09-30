@@ -1470,6 +1470,17 @@ pub(super) fn prune(conn: &mut Connection, now_ms: i64, sections: &[String]) -> 
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin prune", e))?;
     let deleted = prune_in(&tx, now_ms, sections)?;
+    if deleted > 0 {
+        // A deleted row leaves only a delete marker in the full-text
+        // indexes; its terms stay in older segments. Rewriting both drops
+        // them, and `secure_delete` zeroes the freed pages (NEX-83,
+        // NEX-32). About 1 s at 10,000 PRs, at most once a day.
+        tx.execute_batch(
+            "INSERT INTO pr_fts (pr_fts) VALUES ('optimize');
+             INSERT INTO pr_trigram (pr_trigram) VALUES ('optimize');",
+        )
+        .map_err(|e| Error::cache("rewrite the search index", e))?;
+    }
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
     after_prune(conn, deleted);
     Ok(deleted)

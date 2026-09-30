@@ -1,0 +1,287 @@
+//! Local full-text search over the cache (NEX-32, ADR 0010).
+//!
+//! Two FTS5 indexes cover each PR's title and body: `pr_fts` holds words
+//! (unicode61, split on `-` and `_`) and `pr_trigram` holds every three
+//! characters. A PR matches when each typed term is found in it, as a
+//! word or word prefix, or as text inside a word. Terms under three
+//! characters use the word index only: trigrams cannot find them.
+//!
+//! Every term is quoted, so FTS5 syntax typed by the user (`OR`, `NEAR`,
+//! `title:`, `*`, `"`) is text, never an operator.
+
+use crate::cache::PrSummary;
+
+/// At most this many terms count; the rest of the input is ignored.
+pub const MAX_TERMS: usize = 16;
+/// A longer term is cut to this many characters.
+pub const MAX_TERM_CHARS: usize = 100;
+
+/// Characters of context shown before the first match.
+const BEFORE: usize = 30;
+/// Characters a snippet shows at most.
+const WINDOW: usize = 120;
+
+/// One typed term as the two indexes read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Term {
+    /// The term as typed, in lower case: the snippet looks for it.
+    pub text: String,
+    /// A quoted prefix query for the word index; `None` when the term has
+    /// no letter or digit (the index has no word for it).
+    pub words: Option<String>,
+    /// A quoted query for the trigram index; `None` under 3 characters.
+    pub trigram: Option<String>,
+}
+
+/// The terms of `input`, each quoted for FTS5. Empty when nothing in it
+/// can match.
+pub fn terms(input: &str) -> Vec<Term> {
+    input
+        .split_whitespace()
+        .filter_map(|raw| {
+            let raw: String = raw.chars().take(MAX_TERM_CHARS).collect();
+            let quoted = format!("\"{}\"", raw.replace('"', "\"\""));
+            let words = raw
+                .chars()
+                .any(char::is_alphanumeric)
+                .then(|| format!("{quoted}*"));
+            let trigram = (raw.chars().count() >= 3).then_some(quoted);
+            (words.is_some() || trigram.is_some()).then(|| Term {
+                text: raw.to_lowercase(),
+                words,
+                trigram,
+            })
+        })
+        .take(MAX_TERMS)
+        .collect()
+}
+
+/// Which text of a PR matched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Title,
+    Body,
+}
+
+/// A run of snippet text; `hit` marks the matched part. Host text, cleaned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub text: String,
+    pub hit: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    pub pr: PrSummary,
+    /// `None` when no single index holds every term (each matched in a
+    /// different way): the title then stands for the PR.
+    pub field: Option<Field>,
+    /// Around the match; empty when the index gave none.
+    pub snippet: Vec<Part>,
+    /// Every term matched as a word or word prefix. These hits come
+    /// first; the rest matched some term only inside a word.
+    pub words: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// Best first, at most the limit asked for.
+    pub hits: Vec<Hit>,
+    /// Every PR that matched.
+    pub total: usize,
+}
+
+/// Where the terms show in a PR: the title when one is in it, else the
+/// body, as a window around the first match with every term marked.
+/// Found in the text, not the index: FTS5's `snippet()` reads each body
+/// again and took 30 to 70 ms for 200 rows. `None` when no term shows as
+/// typed (a word that differs by accents, say): the title stands in.
+pub fn snippet(title: &str, body: &str, terms: &[Term]) -> (Option<Field>, Vec<Part>) {
+    // A term and, for `refresh_token`, its words: the index split them.
+    let mut needles: Vec<Vec<char>> = Vec::new();
+    for t in terms {
+        needles.push(t.text.chars().collect());
+        let words: Vec<&str> = t
+            .text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        if words.len() > 1 {
+            needles.extend(words.iter().map(|w| w.chars().collect()));
+        }
+    }
+    for (field, text) in [(Field::Title, title), (Field::Body, body)] {
+        if let Some(parts) = window(text, &needles) {
+            return (Some(field), parts);
+        }
+    }
+    (None, Vec::new())
+}
+
+fn window(text: &str, needles: &[Vec<char>]) -> Option<Vec<Part>> {
+    let chars: Vec<char> = text.chars().collect();
+    // One lower-case char per char, so positions stay the same.
+    let low: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let find = |n: &[char], from: usize| -> Option<usize> {
+        (from..=low.len().checked_sub(n.len())?).find(|&i| low[i..i + n.len()] == *n)
+    };
+    let first = needles.iter().filter_map(|n| find(n, 0)).min()?;
+    let start = first.saturating_sub(BEFORE);
+    let end = (start + WINDOW).min(chars.len());
+    // Every match inside the window, merged where they touch.
+    let mut marks: Vec<(usize, usize)> = Vec::new();
+    for n in needles.iter().filter(|n| !n.is_empty()) {
+        let mut at = start;
+        while let Some(i) = find(n, at).filter(|&i| i < end) {
+            marks.push((i, (i + n.len()).min(end)));
+            at = i + n.len();
+        }
+    }
+    marks.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (a, b) in marks {
+        match merged.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    let mut parts = Vec::new();
+    let push = |from: usize, to: usize, hit: bool, parts: &mut Vec<Part>| {
+        if from < to {
+            let raw = crate::text::clean(&chars[from..to].iter().collect::<String>());
+            let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            // Keep the space at a cut: `the token` must not read `thetoken`.
+            let text = match (
+                raw.starts_with(char::is_whitespace),
+                raw.ends_with(char::is_whitespace),
+            ) {
+                _ if text.is_empty() => " ".to_owned(),
+                (true, true) => format!(" {text} "),
+                (true, false) => format!(" {text}"),
+                (false, true) => format!("{text} "),
+                (false, false) => text,
+            };
+            parts.push(Part { text, hit });
+        }
+    };
+    if start > 0 {
+        parts.push(Part {
+            text: "…".into(),
+            hit: false,
+        });
+    }
+    let mut at = start;
+    for (a, b) in merged {
+        push(at, a, false, &mut parts);
+        push(a, b, true, &mut parts);
+        at = b;
+    }
+    push(at, end, false, &mut parts);
+    if end < chars.len() {
+        parts.push(Part {
+            text: "…".into(),
+            hit: false,
+        });
+    }
+    Some(parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(input: &str) -> Vec<Option<String>> {
+        terms(input).into_iter().map(|t| t.words).collect()
+    }
+
+    fn trigrams(input: &str) -> Vec<Option<String>> {
+        terms(input).into_iter().map(|t| t.trigram).collect()
+    }
+
+    /// Typed FTS5 syntax is text: every term is one quoted phrase.
+    #[test]
+    fn every_term_is_quoted() {
+        assert_eq!(
+            words(r#"token OR "a NEAR(b) title:x"#),
+            [
+                Some(r#""token"*"#.into()),
+                Some(r#""OR"*"#.into()),
+                Some(r#""""a"*"#.into()),
+                Some(r#""NEAR(b)"*"#.into()),
+                Some(r#""title:x"*"#.into()),
+            ]
+        );
+        assert_eq!(trigrams("gh token")[0], None, "under 3 characters");
+        assert_eq!(trigrams("gh token")[1], Some(r#""token""#.into()));
+    }
+
+    /// A term with no letter or digit has no word; one under 3 characters
+    /// has no trigram either, and is dropped.
+    #[test]
+    fn terms_that_cannot_match_are_dropped() {
+        assert!(terms("").is_empty());
+        assert!(terms("  \t ").is_empty());
+        assert!(terms("-- **").is_empty());
+        let t = terms("+++");
+        assert_eq!(t.len(), 1);
+        assert_eq!(
+            (t[0].words.as_deref(), t[0].trigram.as_deref()),
+            (None, Some(r#""+++""#))
+        );
+    }
+
+    #[test]
+    fn terms_are_bounded() {
+        assert_eq!(terms(&"ab ".repeat(100)).len(), MAX_TERMS);
+        let long = "x".repeat(500);
+        let t = &terms(&long)[0];
+        assert_eq!(t.trigram.as_ref().unwrap().len(), MAX_TERM_CHARS + 2);
+    }
+
+    fn shown(parts: &[Part]) -> String {
+        parts
+            .iter()
+            .map(|p| {
+                if p.hit {
+                    format!("[{}]", p.text)
+                } else {
+                    p.text.clone()
+                }
+            })
+            .collect()
+    }
+
+    /// The title when a term is in it, else a window of the body, with
+    /// each term marked in any case; host text is cleaned.
+    #[test]
+    fn a_snippet_marks_the_terms_where_they_show() {
+        let t = terms("token Refresh");
+        let (field, parts) = snippet("Fix Token refresh", "body", &t);
+        assert_eq!(field, Some(Field::Title));
+        assert_eq!(shown(&parts), "Fix [Token] [refresh]");
+        let body = format!(
+            "{} the\ntoken\u{1b}[31m path {}",
+            "x ".repeat(40),
+            "y ".repeat(80)
+        );
+        let (field, parts) = snippet("Session cleanup", &body, &t);
+        assert_eq!(field, Some(Field::Body));
+        let s = shown(&parts);
+        assert!(s.starts_with("…"), "{s}");
+        assert!(s.ends_with("…"), "{s}");
+        assert!(s.contains(" the [token] [31m path "), "{s}");
+        assert!(parts.iter().all(|p| !p.text.contains('\u{1b}')));
+    }
+
+    /// `refresh_token` also marks `refresh-token`: the index matched its
+    /// words. No term shown: no field.
+    #[test]
+    fn a_snippet_finds_the_words_of_an_identifier() {
+        let (_, parts) = snippet("Rename refresh-token", "", &terms("refresh_token"));
+        assert_eq!(shown(&parts), "Rename [refresh]-[token]");
+        assert_eq!(snippet("Café", "", &terms("cafe")), (None, Vec::new()));
+    }
+}

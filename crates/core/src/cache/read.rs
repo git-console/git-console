@@ -409,6 +409,112 @@ fn list_section(
     Ok(out)
 }
 
+/// Local search (NEX-32): the PRs holding every term of `input`, best
+/// first, at most `limit`, with the total. One read transaction. See
+/// `crate::search` for how terms match.
+pub(super) fn search(
+    conn: &Connection,
+    host: &Host,
+    input: &str,
+    limit: usize,
+) -> Result<crate::search::Found> {
+    use crate::search::{self, Found, Hit};
+    let terms = search::terms(input);
+    if terms.is_empty() {
+        return Ok(Found {
+            hits: Vec::new(),
+            total: 0,
+        });
+    }
+    // Each term: its word hits and its trigram hits. A PR holds them all.
+    let mut args: Vec<String> = Vec::new();
+    let mut sets = Vec::new();
+    for t in &terms {
+        let mut either = Vec::new();
+        if let Some(w) = &t.words {
+            args.push(w.clone());
+            either.push(format!(
+                "SELECT rowid AS pk FROM pr_fts WHERE pr_fts MATCH ?{}",
+                args.len()
+            ));
+        }
+        if let Some(g) = &t.trigram {
+            args.push(g.clone());
+            either.push(format!(
+                "SELECT rowid AS pk FROM pr_trigram WHERE pr_trigram MATCH ?{}",
+                args.len()
+            ));
+        }
+        sets.push(format!("SELECT pk FROM ({})", either.join(" UNION ")));
+    }
+    let hits = sets.join(" INTERSECT ");
+    // Every term as a word or prefix: these rank by bm25, title first.
+    let all_words = terms
+        .iter()
+        .map(|t| t.words.clone())
+        .collect::<Option<Vec<_>>>()
+        .map(|w| w.join(" "));
+    let fail = |e| Error::cache("search", e);
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let ranked = match &all_words {
+        Some(w) => {
+            args.push(w.clone());
+            format!(
+                "SELECT rowid AS pk, bm25(pr_fts, 10.0, 1.0) AS score
+                 FROM pr_fts WHERE pr_fts MATCH ?{}",
+                args.len()
+            )
+        }
+        None => "SELECT NULL AS pk, NULL AS score WHERE 0".to_owned(),
+    };
+    args.push(limit.min(i64::MAX as usize).to_string());
+    let sql = format!(
+        "WITH hits(pk) AS MATERIALIZED ({hits}),
+              ranked(pk, score) AS MATERIALIZED ({ranked})
+         SELECT {COLUMNS}, ranked.score IS NOT NULL, p.pk, (SELECT count(*) FROM hits)
+         FROM hits JOIN pull_requests p ON p.pk = hits.pk
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         LEFT JOIN ranked ON ranked.pk = p.pk
+         ORDER BY ranked.score IS NULL, ranked.score, p.updated_at_ms DESC, p.pk DESC
+         LIMIT CAST(?{} AS INTEGER)",
+        args.len()
+    );
+    let mut stmt = tx.prepare(&sql).map_err(fail)?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(&args), |row| {
+            Ok((
+                raw(row),
+                row.get::<_, bool>(COLUMN_COUNT)?,
+                row.get::<_, i64>(COLUMN_COUNT + 1)?,
+                row.get::<_, i64>(COLUMN_COUNT + 2)?,
+            ))
+        })
+        .map_err(fail)?;
+    // Every row carries the total: the matches are found once.
+    let mut total = 0;
+    let mut hits = Vec::new();
+    for row in rows {
+        let (raw, words, _pk, all) = row.map_err(fail)?;
+        total = all;
+        let (pr, body) = raw?.into_summary(host)?;
+        let (field, snippet) = search::snippet(&pr.title, &body, &terms);
+        hits.push(Hit {
+            pr,
+            field,
+            snippet,
+            words,
+        });
+    }
+    drop(stmt);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Found {
+        hits,
+        total: usize::try_from(total).unwrap_or_default(),
+    })
+}
+
 /// The PRs fetched most recently, with their node IDs, at most `limit`:
 /// the sample of `doctor --verify` (NEX-92).
 pub(super) fn recent_prs(

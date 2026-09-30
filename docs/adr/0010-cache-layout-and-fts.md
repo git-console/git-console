@@ -1,7 +1,7 @@
 # 0010. Cache per account, membership model, external-content FTS
 
 Date: 2026-09-24
-Status: Accepted 2026-09-24 (founder: paths, encryption, account contexts).
+Status: Accepted 2026-09-24 (founder: paths, encryption, account contexts). Amended 2026-09-30 (NEX-32): two search indexes, see the note before "Consequences".
 Supersedes the FTS part of 0002.
 
 ## Context
@@ -49,6 +49,17 @@ table; later research found that external-content fits better.
 Details: `docs/research/engineering/10-schema-open-questions.md`,
 `docs/research/engineering/12-multiple-accounts.md`,
 `docs/specs/cache-schema.md`.
+
+## Amended 2026-09-30 (NEX-32): two search indexes
+- The founder chose two FTS5 tables over the same rows: `pr_fts`
+  (unicode61, now splitting on `-` and `_`) for words, prefixes and
+  ranking, and `pr_trigram` for text inside words. Trigram alone finds
+  nothing under 3 characters (`gh`, `ci`); words alone miss `token` in
+  `accessToken`. Measured on 10,000 PRs of real cli/cli text: index 28 MB
+  for words, 84 MB for trigrams; every query under 5 ms.
+- FTS5 `secure-delete` is off: a prune rewrites both indexes instead
+  (`docs/specs/cache-schema.md`). The indexes' tables carry no planner
+  statistics.
 
 ## Consequences
 - Removing an account means deleting its directories.

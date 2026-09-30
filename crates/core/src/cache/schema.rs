@@ -536,6 +536,45 @@ ALTER TABLE sync_state ADD COLUMN waiting_error TEXT;
     r#"
 ALTER TABLE pr_detail_state ADD COLUMN pr_updated_at_ms INTEGER;
 "#,
+    // Step 25 (NEX-32): search finds words and text inside words. The
+    // word index splits on `-` and `_`, so `token` finds `refresh_token`;
+    // a trigram index finds `token` in `accessToken`. One set of triggers
+    // keeps both; both are rebuilt from the rows. FTS5 `secure-delete`
+    // (step 22) is off again: it made a sync that changes 50 bodies in a
+    // 10,000-PR cache take 0.5 s, 2 s with trigrams. A prune now rewrites
+    // both indexes instead (`optimize`), so pruned text still leaves.
+    r#"
+DROP TRIGGER pr_ai; DROP TRIGGER pr_ad; DROP TRIGGER pr_au;
+DROP TABLE pr_fts;
+CREATE VIRTUAL TABLE pr_fts USING fts5 (
+  title, body,
+  content = 'pull_requests', content_rowid = 'pk',
+  tokenize = "unicode61 remove_diacritics 2",
+  prefix = '2 3'
+);
+CREATE VIRTUAL TABLE pr_trigram USING fts5 (
+  title, body,
+  content = 'pull_requests', content_rowid = 'pk',
+  tokenize = "trigram remove_diacritics 1"
+);
+CREATE TRIGGER pr_ai AFTER INSERT ON pull_requests BEGIN
+  INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
+  INSERT INTO pr_trigram (rowid, title, body) VALUES (new.pk, new.title, new.body);
+END;
+CREATE TRIGGER pr_ad AFTER DELETE ON pull_requests BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+  INSERT INTO pr_trigram (pr_trigram, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+END;
+CREATE TRIGGER pr_au AFTER UPDATE OF title, body ON pull_requests
+  WHEN old.title IS NOT new.title OR old.body IS NOT new.body BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+  INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
+  INSERT INTO pr_trigram (pr_trigram, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+  INSERT INTO pr_trigram (rowid, title, body) VALUES (new.pk, new.title, new.body);
+END;
+INSERT INTO pr_fts (pr_fts) VALUES ('rebuild');
+INSERT INTO pr_trigram (pr_trigram) VALUES ('rebuild');
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.
