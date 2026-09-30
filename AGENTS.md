@@ -240,6 +240,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   rows only when the list stopped at `LIST_LIMIT`.
 - Two `spawn_blocking` tasks that read, change and write one file lose
   updates. Await such writes in order (the session's history save does).
+- Read-only mode (NEX-82): the binary wraps every provider in
+  `provider::Guarded`, which refuses `write` and `rerun_failed`. A new
+  write method on `Provider` must be refused there too, and get a test in
+  `read_only_refuses_every_write_before_it_is_sent`.
 - Writes go prepare, confirm, send once (ADR 0019). Mutations use
   `Client::mutate`, which never retries; never send one through `graphql`.
 - crossterm's `EventStream` reader thread holds crossterm's global reader

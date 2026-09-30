@@ -2581,6 +2581,31 @@ mod writes {
                 .any(|u| matches!(u, Update::Pr(_)))
         );
     }
+
+    /// NEX-82: read-only mode refuses each write before the provider sees
+    /// it, and passes reads through. Without it, writes go through.
+    #[tokio::test]
+    async fn read_only_refuses_every_write_before_it_is_sent() {
+        use crate::provider::{Guarded, Provider};
+        let state = Arc::new(State::default());
+        let locked = Guarded::new(Fake(state.clone()), true);
+        let w = write(WriteKind::Approve);
+        let refused = locked.write(&w).await.unwrap_err();
+        assert_eq!(refused.code(), crate::error::ErrorCode::ReadOnly);
+        assert!(!refused.may_have_applied());
+        let refused = locked.rerun_failed("org/app", 7).await.unwrap_err();
+        assert_eq!(refused.code(), crate::error::ErrorCode::ReadOnly);
+        assert!(state.writes.lock().unwrap().is_empty(), "no write sent");
+        assert!(state.reruns.lock().unwrap().is_empty(), "no re-run sent");
+        state.contexts.lock().unwrap().push_back(Ok(context(false)));
+        assert!(locked.write_context("PR_1").await.is_ok(), "reads pass");
+
+        let open = Guarded::new(Fake(state.clone()), false);
+        open.write(&w).await.unwrap();
+        open.rerun_failed("org/app", 7).await.unwrap();
+        assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Approve]);
+        assert_eq!(*state.reruns.lock().unwrap(), [7]);
+    }
 }
 
 mod since_review {

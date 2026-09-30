@@ -6,9 +6,9 @@ use std::future::Future;
 
 use ngt_proto::AccountId;
 
-use crate::Result;
 use crate::cache::{PrDetailRecord, PrRecord};
 use crate::review::{Write, WriteContext};
+use crate::{Error, Result};
 
 /// The account a token belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,4 +248,231 @@ pub trait Provider {
         a: &str,
         b: &str,
     ) -> impl Future<Output = Result<String>> + Send;
+}
+
+/// A provider that refuses every write in read-only mode (NEX-82). The
+/// binary wraps each provider it builds in it, so read-only holds for the
+/// TUI, the CLI and any later front-end. A new write method must be
+/// refused here, not delegated.
+pub struct Guarded<P> {
+    inner: P,
+    read_only: bool,
+}
+
+impl<P> Guarded<P> {
+    pub fn new(inner: P, read_only: bool) -> Self {
+        Self { inner, read_only }
+    }
+}
+
+impl<P: Provider> Provider for Guarded<P> {
+    fn viewer(&self) -> impl Future<Output = Result<Viewer>> + Send {
+        self.inner.viewer()
+    }
+
+    fn search_prs(&self, query: &str) -> impl Future<Output = Result<SearchResult>> + Send {
+        self.inner.search_prs(query)
+    }
+
+    fn pr_detail(&self, node_id: &str) -> impl Future<Output = Result<PrDetailRecord>> + Send {
+        self.inner.pr_detail(node_id)
+    }
+
+    fn pr_by_number(
+        &self,
+        full_name: &str,
+        number: u64,
+    ) -> impl Future<Output = Result<PrDetailRecord>> + Send {
+        self.inner.pr_by_number(full_name, number)
+    }
+
+    fn waiting_workflows(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Waiting>>> + Send {
+        self.inner.waiting_workflows(node_ids)
+    }
+
+    fn prs_by_id(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<crate::cache::PrRecord>>> + Send {
+        self.inner.prs_by_id(node_ids)
+    }
+
+    fn pr_states(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, Option<ngt_proto::PrState>)>>> + Send {
+        self.inner.pr_states(node_ids)
+    }
+
+    fn repo_activity(
+        &self,
+        repo_db_id: u64,
+        after: Option<String>,
+        etag: Option<String>,
+    ) -> impl Future<Output = Result<crate::events::ActivityPage>> + Send {
+        self.inner.repo_activity(repo_db_id, after, etag)
+    }
+
+    fn repo(
+        &self,
+        full_name: &str,
+    ) -> impl Future<Output = Result<crate::cache::RepoRecord>> + Send {
+        self.inner.repo(full_name)
+    }
+
+    fn pr_diff(
+        &self,
+        full_name: &str,
+        number: u64,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::diff::PrDiff>> + Send {
+        self.inner.pr_diff(full_name, number, started_ms)
+    }
+
+    fn since_review(
+        &self,
+        node_id: &str,
+        reviewed: &crate::review::ReviewedAt,
+    ) -> impl Future<Output = Result<crate::review::SinceReview>> + Send {
+        self.inner.since_review(node_id, reviewed)
+    }
+
+    fn write_context(&self, node_id: &str) -> impl Future<Output = Result<WriteContext>> + Send {
+        self.inner.write_context(node_id)
+    }
+
+    fn write(&self, write: &Write) -> impl Future<Output = Result<()>> + Send {
+        let sent = (!self.read_only).then(|| self.inner.write(write));
+        async move {
+            match sent {
+                Some(f) => f.await,
+                None => Err(Error::ReadOnly),
+            }
+        }
+    }
+
+    fn main_history(
+        &self,
+        repo_node_id: &str,
+        after: Option<String>,
+    ) -> impl Future<Output = Result<crate::landed::MainHistory>> + Send {
+        self.inner.main_history(repo_node_id, after)
+    }
+
+    fn merged_prs(
+        &self,
+        repo_node_id: &str,
+        branch: &str,
+        since_ms: i64,
+    ) -> impl Future<Output = Result<crate::landed::MergedPrs>> + Send {
+        self.inner.merged_prs(repo_node_id, branch, since_ms)
+    }
+
+    fn commit_prs(
+        &self,
+        repo_node_id: &str,
+        branch: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, crate::landed::PrLink)>>> + Send {
+        self.inner.commit_prs(repo_node_id, branch, oids)
+    }
+
+    fn workflow_runs(
+        &self,
+        repo_db_id: u64,
+        event: &str,
+        branch: &str,
+        from_day: &str,
+        page: u32,
+        etag: Option<String>,
+    ) -> impl Future<Output = Result<crate::landed::RunsPage>> + Send {
+        self.inner
+            .workflow_runs(repo_db_id, event, branch, from_day, page, etag)
+    }
+
+    fn tags(
+        &self,
+        repo_node_id: &str,
+        from_ms: i64,
+    ) -> impl Future<Output = Result<crate::landed::TagList>> + Send {
+        self.inner.tags(repo_node_id, from_ms)
+    }
+
+    fn blobs(
+        &self,
+        full_name: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, Option<crate::diff::Blob>)>>> + Send {
+        self.inner.blobs(full_name, oids)
+    }
+
+    fn ci_retention(&self, full_name: &str) -> impl Future<Output = Result<Option<u32>>> + Send {
+        self.inner.ci_retention(full_name)
+    }
+
+    fn run_of_job(
+        &self,
+        full_name: &str,
+        job_id: u64,
+    ) -> impl Future<Output = Result<crate::rerun::RunInfo>> + Send {
+        self.inner.run_of_job(full_name, job_id)
+    }
+
+    fn run_info(
+        &self,
+        full_name: &str,
+        run_id: u64,
+    ) -> impl Future<Output = Result<crate::rerun::RunInfo>> + Send {
+        self.inner.run_info(full_name, run_id)
+    }
+
+    fn failed_jobs(
+        &self,
+        full_name: &str,
+        run_id: u64,
+    ) -> impl Future<Output = Result<Vec<String>>> + Send {
+        self.inner.failed_jobs(full_name, run_id)
+    }
+
+    fn runs_for_head(
+        &self,
+        full_name: &str,
+        head_sha: &str,
+    ) -> impl Future<Output = Result<Vec<crate::rerun::RunInfo>>> + Send {
+        self.inner.runs_for_head(full_name, head_sha)
+    }
+
+    fn rerun_failed(
+        &self,
+        full_name: &str,
+        run_id: u64,
+    ) -> impl Future<Output = Result<()>> + Send {
+        let sent = (!self.read_only).then(|| self.inner.rerun_failed(full_name, run_id));
+        async move {
+            match sent {
+                Some(f) => f.await,
+                None => Err(Error::ReadOnly),
+            }
+        }
+    }
+
+    fn job_log(
+        &self,
+        full_name: &str,
+        job_id: u64,
+    ) -> impl Future<Output = Result<crate::ci::JobLog>> + Send {
+        self.inner.job_log(full_name, job_id)
+    }
+
+    fn merge_base(
+        &self,
+        repo_db_id: u64,
+        a: &str,
+        b: &str,
+    ) -> impl Future<Output = Result<String>> + Send {
+        self.inner.merge_base(repo_db_id, a, b)
+    }
 }

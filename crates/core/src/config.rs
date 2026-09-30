@@ -23,6 +23,16 @@ pub struct Config {
     pub aliases: BTreeMap<String, String>,
     /// `[changes]`: the change flow (NEX-48).
     pub changes: ChangesConfig,
+    /// `[safety]` (NEX-82).
+    pub safety: SafetyConfig,
+}
+
+/// `[safety]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SafetyConfig {
+    /// Refuse every write: review actions and CI re-runs.
+    pub read_only: bool,
 }
 
 /// `[changes]`.
@@ -76,6 +86,26 @@ pub fn kitty_keyboard(config: Option<bool>, env: impl Fn(&str) -> Option<String>
     let wsl = set("WSL_DISTRO_NAME").is_some();
     let vscode = set("TERM_PROGRAM").is_some_and(|p| p == "vscode");
     Ok(!(wsl && vscode))
+}
+
+/// Whether ngt refuses every write (NEX-82): `[safety] read_only`, or
+/// `NGT_READ_ONLY`. The variable can turn it on, never off: an agent that
+/// sets `NGT_READ_ONLY=0` does not unlock a config that says read-only.
+pub fn read_only(config: bool, env: impl Fn(&str) -> Option<String>) -> Result<bool> {
+    const VAR: &str = "NGT_READ_ONLY";
+    let on = match env(VAR).as_deref().map(str::trim) {
+        None | Some("") => false,
+        Some(v) => match v.to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" | "yes" => true,
+            "0" | "false" | "off" | "no" => false,
+            _ => {
+                return Err(Error::Usage(format!(
+                    "{VAR} must be 1 or 0 (or true, false, on, off, yes, no)"
+                )));
+            }
+        },
+    };
+    Ok(config || on)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -245,6 +275,30 @@ mod tests {
         let loaded = parse("[ui]\nkitty_keyboard = false\n").unwrap();
         assert_eq!(loaded.config.ui.kitty_keyboard, Some(false));
         assert!(parse("[ui]\nkitty_keyboard = \"no\"\n").is_err());
+    }
+
+    /// NEX-82: the config or the variable turns read-only on; the variable
+    /// never turns a config lock off.
+    #[test]
+    fn read_only_comes_from_the_config_or_the_variable() {
+        let with =
+            |value: &'static str| move |k: &str| (k == "NGT_READ_ONLY").then(|| value.into());
+        let unset = |_: &str| None;
+        assert!(!read_only(false, unset).unwrap());
+        assert!(read_only(true, unset).unwrap());
+        assert!(read_only(false, with("1")).unwrap());
+        assert!(read_only(false, with(" Yes ")).unwrap());
+        assert!(!read_only(false, with("0")).unwrap());
+        assert!(!read_only(false, with("")).unwrap());
+        assert!(read_only(true, with("0")).unwrap(), "no unlock");
+        assert!(read_only(true, with("false")).unwrap(), "no unlock");
+        let err = read_only(false, with("please")).unwrap_err();
+        assert_eq!(err.code(), crate::ErrorCode::Usage);
+        let loaded = parse("[safety]\nread_only = true\n").unwrap();
+        assert!(loaded.config.safety.read_only);
+        assert!(loaded.unknown_keys.is_empty());
+        assert!(!parse("").unwrap().config.safety.read_only);
+        assert!(parse("[safety]\nread_only = \"yes\"\n").is_err());
     }
 
     #[test]

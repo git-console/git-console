@@ -25,6 +25,7 @@ Exit status:
   5    rate_limited
   6    refused_write: a write without --confirm
   7    cursor_gone: list again without --after
+  8    read_only: a write in read-only mode; nothing was sent
   101  crash; the message names the log
   128+n  the TUI stopped by signal n
 Errors are one JSON object on stderr when stdout is not a terminal.
@@ -35,6 +36,7 @@ Environment:
   NGT_CACHE_DIR    cache directory (default ~/.cache/ngt)
   NGT_STATE_DIR    state and logs (default ~/.local/state/ngt)
   NGT_LOG          log level, for example debug
+  NGT_READ_ONLY    1: refuse every write (also [safety] read_only)
   NO_COLOR         set and not empty: no colour
   GH_TOKEN, GITHUB_TOKEN  a token instead of the gh CLI's
                    (GH_ENTERPRISE_TOKEN for GitHub Enterprise Server)";

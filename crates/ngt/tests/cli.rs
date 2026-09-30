@@ -836,3 +836,56 @@ fn ci_rerun_checks_its_input_and_needs_a_token() {
     assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
     assert_eq!(json_error(&no_token)["error"]["code"], "auth");
 }
+
+/// NEX-82: read-only mode refuses a confirmed write before it reads
+/// anything: exit 8, not the missing token's 3. The config or the
+/// variable turns it on; the variable cannot turn a config lock off. A
+/// dry run still works (here it stops at the token, as without the lock).
+#[test]
+fn read_only_refuses_a_confirmed_write_before_anything_else() {
+    let sb = Sandbox::new("read-only");
+    let confirmed = ["--json", "ci", "rerun", "o/r#1", "--confirm"];
+    let refused = |env: &[(&str, &str)]| {
+        let out = sb.run(&confirmed, env);
+        assert_eq!(out.status.code(), Some(8), "{env:?}: {out:?}");
+        let err = json_error(&out);
+        assert_eq!(err["error"]["code"], "read_only");
+        assert!(
+            err["error"]["remediation"]
+                .as_str()
+                .unwrap()
+                .contains("NGT_READ_ONLY")
+        );
+    };
+    refused(&[("NGT_READ_ONLY", "1")]);
+    let dry = sb.run(
+        &["--json", "ci", "rerun", "o/r#1"],
+        &[("NGT_READ_ONLY", "1")],
+    );
+    assert_eq!(
+        json_error(&dry)["error"]["code"],
+        "auth",
+        "a dry run is no write"
+    );
+    let bad = sb.run(&confirmed, &[("NGT_READ_ONLY", "maybe")]);
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+
+    std::fs::write(
+        sb.root.join("config/config.toml"),
+        "[safety]\nread_only = true\n",
+    )
+    .unwrap();
+    refused(&[]);
+    refused(&[("NGT_READ_ONLY", "0")]);
+    let doctor = sb.run(&["--json", "doctor"], &[("NGT_READ_ONLY", "0")]);
+    let report = doctor_json(&sb, &doctor);
+    assert_eq!(report["config"]["read_only"], true);
+    assert!(
+        report["checks"][0]["message"]
+            .as_str()
+            .unwrap()
+            .ends_with("read-only: writes are off"),
+        "{}",
+        report["checks"][0]
+    );
+}

@@ -68,6 +68,9 @@ pub struct ConfigState {
     pub error: Option<Problem>,
     /// Keys the app does not know; it ignores them.
     pub unknown_keys: Vec<String>,
+    /// Writes are off (NEX-82): `[safety] read_only` or `NGT_READ_ONLY`.
+    /// `None` when the config or the variable cannot be read.
+    pub read_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -322,6 +325,12 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
         (None, true) => Check::ok("config", "config file loaded"),
         (None, false) => Check::ok("config", "no config file; defaults in use"),
     });
+    if report.config.read_only == Some(true)
+        && let Some(c) = checks.last_mut()
+        && c.status != Status::Fail
+    {
+        c.message.push_str("; read-only: writes are off");
+    }
 
     for h in &report.hosts {
         let id = format!("token:{}", h.host);

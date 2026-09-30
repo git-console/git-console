@@ -4,6 +4,7 @@
 use ngt_core::account::Selector;
 use ngt_core::cache::{Cache, Owner};
 use ngt_core::paths::Dirs;
+use ngt_core::provider::Guarded;
 use ngt_core::session::{self, Command, Connected, Section, Update};
 use ngt_core::{Error, Result, accounts};
 use ngt_github::{Client, GitHub, auth};
@@ -20,6 +21,7 @@ pub fn start(
     selector: Option<Selector>,
     sections: Vec<Section>,
     repos: Vec<String>,
+    read_only: bool,
 ) -> impl FnOnce(mpsc::Sender<Update>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()> {
     move |updates, commands| {
         tokio::spawn(async move {
@@ -39,7 +41,8 @@ pub fn start(
             // Without --account, stay on the last session's host; gh's active
             // account there decides the login.
             let state_dir = dirs.state.clone();
-            let connect = move || connect(dirs.clone(), selector.clone(), last_host.clone());
+            let connect =
+                move || connect(dirs.clone(), selector.clone(), last_host.clone(), read_only);
             let setup = session::Setup {
                 sections,
                 state_dir: Some(state_dir),
@@ -69,8 +72,13 @@ pub async fn source(
     selector: Option<Selector>,
     sections: Vec<Section>,
     repos: Vec<String>,
+    read_only: bool,
     fetch: ngt_cli::Fetch,
 ) -> Result<ngt_cli::feeds::Source> {
+    // A refused write reads nothing first; the provider refuses it too.
+    if read_only && matches!(fetch, ngt_cli::Fetch::Rerun { confirm: true, .. }) {
+        return Err(Error::ReadOnly);
+    }
     let last = {
         let state = dirs.state.clone();
         tokio::task::spawn_blocking(move || accounts::last(&state))
@@ -81,7 +89,7 @@ pub async fn source(
     let mut rerun = None;
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = last.map(|o| o.account.host);
-        let c = connect(dirs, selector, host).await?;
+        let c = connect(dirs, selector, host, read_only).await?;
         match &fetch {
             ngt_cli::Fetch::All(args) => {
                 sync = Some(sync_all(&c.provider, &c.cache, &sections, &repos, args).await);
@@ -335,7 +343,8 @@ async fn connect(
     dirs: Dirs,
     selector: Option<Selector>,
     last_host: Option<Host>,
-) -> Result<Connected<GitHub>> {
+    read_only: bool,
+) -> Result<Connected<Guarded<GitHub>>> {
     let host = match &selector {
         Some(s) => Host::parse(&s.host).map_err(|e| Error::Usage(e.to_string()))?,
         None => last_host.unwrap_or_else(Host::github_com),
@@ -389,7 +398,7 @@ async fn connect(
         .await;
     }
     Ok(Connected {
-        provider,
+        provider: Guarded::new(provider, read_only),
         cache,
         label: label(&owner),
     })

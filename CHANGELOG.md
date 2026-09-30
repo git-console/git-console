@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Read-only mode: `NGT_READ_ONLY=1` or `[safety] read_only = true`
+  refuses every write (review actions and CI re-runs) before it is sent,
+  in the CLI (exit 8, `read_only`) and the TUI. The variable cannot turn
+  off a lock the config sets. `ngt doctor` shows it (NEX-82).
 - `:next` shows the same queue in the TUI, with each PR's reasons in
   words and how old the data is. It syncs in the background when the data
   is older than 5 minutes, and on `r`. `z` snoozes a PR until its head,

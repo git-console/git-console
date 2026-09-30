@@ -54,28 +54,44 @@ const COMMAND_QUEUE: usize = 16;
 /// a crash.
 const SESSION_EXIT: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How the TUI looks and what it may do.
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    pub icons: IconSet,
+    pub color: bool,
+    /// ngt may use the kitty keyboard protocol if the terminal speaks it.
+    pub kitty_keyboard: bool,
+    /// ngt asks for the mouse wheel (NEX-97).
+    pub mouse: bool,
+    /// Writes are off (NEX-82): the write keys say so and send nothing.
+    pub read_only: bool,
+}
+
 /// Run the TUI until the user quits or a signal asks us to stop.
 ///
 /// `sections` must be the list the session got, in the same order;
-/// `aliases` are the config's command-bar aliases. `kitty_keyboard`: ngt
-/// may use the kitty keyboard protocol if the terminal speaks it. `mouse`:
-/// ngt asks for the mouse wheel (NEX-97). `start`
+/// `aliases` are the config's command-bar aliases. `start`
 /// starts the session worker: it gets the sender for updates to the UI and
 /// the receiver for commands from it, and returns the worker's task, which
 /// quitting waits for.
 pub async fn run(
-    icons: IconSet,
-    color: bool,
-    kitty_keyboard: bool,
-    mouse: bool,
+    options: Options,
     sections: Vec<ngt_core::session::Section>,
     aliases: std::collections::BTreeMap<String, String>,
     start: impl FnOnce(mpsc::Sender<AppEvent>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()>,
 ) -> Result<Exit> {
+    let Options {
+        icons,
+        color,
+        kitty_keyboard,
+        mouse,
+        read_only,
+    } = options;
     let (updates_tx, updates_rx) = mpsc::channel(WORKER_QUEUE);
     let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
     let mut app = App::new(Theme::new(icons, color), sections, commands_tx);
     app.set_aliases(aliases);
+    app.set_read_only(read_only);
     // Reads the system time-zone database: before the first frame, on the
     // blocking pool (ADR 0020). UTC if it cannot be read.
     let tz = tokio::task::spawn_blocking(|| {

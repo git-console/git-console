@@ -2074,6 +2074,39 @@ mod writes {
         h
     }
 
+    /// NEX-82: in read-only mode a write key says so and sends nothing:
+    /// no prepare, so no dialog. A re-run in the CI view neither.
+    #[test]
+    fn read_only_mode_says_so_and_sends_nothing() {
+        let mut h = loaded();
+        h.app.set_read_only(true);
+        h.press(KeyCode::Char('v'));
+        let cmds = commands_of(&mut h);
+        assert!(
+            !cmds.iter().any(|c| matches!(c, Command::Prepare { .. })),
+            "{cmds:?}"
+        );
+        assert!(!h.app.dialog_open());
+        assert!(
+            h.screen(80, 24).contains("read-only mode"),
+            "{}",
+            h.screen(80, 24)
+        );
+
+        let mut h = super::ci_view::shown(IconSet::Unicode);
+        h.app.set_read_only(true);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('R'));
+        let cmds = commands_of(&mut h);
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, Command::PrepareRerun { .. })),
+            "{cmds:?}"
+        );
+        assert!(h.screen(80, 24).contains("read-only mode"));
+    }
+
     /// NEX-60 (P6): the prepare carries the head the user saw. If the PR
     /// moved since, the confirmation says so before anything is sent.
     #[test]

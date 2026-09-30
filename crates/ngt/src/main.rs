@@ -83,6 +83,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
         return run_doctor(&dirs, &loaded, account.as_ref(), args, out);
     }
     let loaded = loaded?;
+    let read_only = config::read_only(loaded.config.safety.read_only, |k| std::env::var(k).ok())?;
     for key in &loaded.unknown_keys {
         tracing::warn!(
             "unknown config key `{key}` in {}",
@@ -103,7 +104,14 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
             let repos = loaded.config.changes.repos.clone();
             let sections = loaded.sections.clone();
             let printed = runtime(false)?.block_on(ngt_cli::run(cli, out, |fetch| {
-                session::source(dirs.clone(), account.clone(), sections, repos, fetch)
+                session::source(
+                    dirs.clone(),
+                    account.clone(),
+                    sections,
+                    repos,
+                    read_only,
+                    fetch,
+                )
             }))?;
             // A closed pipe (`ngt landed --ndjson | head -1`) is not an error.
             let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
@@ -124,11 +132,14 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
             ngt_core::timing::phase("config");
             let rt = runtime(true)?;
             let exit = rt.block_on(ngt_tui::run(
-                loaded.config.ui.icons,
-                // https://no-color.org: set and not empty means no colour.
-                std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
-                kitty,
-                loaded.config.ui.mouse.unwrap_or(true),
+                ngt_tui::Options {
+                    icons: loaded.config.ui.icons,
+                    // https://no-color.org: set and not empty means no colour.
+                    color: std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+                    kitty_keyboard: kitty,
+                    mouse: loaded.config.ui.mouse.unwrap_or(true),
+                    read_only,
+                },
                 loaded.sections.clone(),
                 loaded.config.aliases.clone(),
                 session::start(
@@ -136,6 +147,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
                     account,
                     loaded.sections.clone(),
                     loaded.config.changes.repos.clone(),
+                    read_only,
                 ),
             ));
             // A dropped runtime waits for its blocking tasks. A hung `gh`

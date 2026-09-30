@@ -139,3 +139,30 @@ without releases) after new landings and every 15 minutes, 1 history
 page when a release is new, and one REST compare per new release whose
 commit is not on the default branch.
 
+
+## `[safety]`
+
+```toml
+[safety]
+read_only = true
+```
+
+| Key | Values | Default |
+|---|---|---|
+| `read_only` | `true`, `false` | `false` |
+
+Read-only mode (NEX-82) refuses every write before it is sent: the review
+actions (approve, request changes, comment, reply, resolve or unresolve,
+re-request a review, draft or ready) and CI re-runs. The CLI stops with
+`read_only` (exit 8); the TUI says "read-only mode" and opens no dialog.
+Reads and dry runs work as before.
+
+`NGT_READ_ONLY=1` does the same (`1`, `true`, `on`, `yes`; `0`, `false`,
+`off`, `no` or empty leave it to the config; any other value is a usage
+error). The variable can only turn read-only on: `NGT_READ_ONLY=0` does
+not unlock a config that says `read_only = true`. `ngt doctor` shows
+whether writes are off.
+
+Use it for agents that run without a person watching. It stops ngt's own
+writes; it does not stop an agent that has other tools (`gh`, the API)
+and a token.

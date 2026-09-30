@@ -166,15 +166,21 @@ where
         arch: std::env::consts::ARCH,
         paths: Paths::new(&config_file, &dirs.cache, &dirs.state),
         config: match config {
-            Ok(loaded) => ConfigState {
-                exists: config_file.is_file(),
-                error: None,
-                unknown_keys: loaded.unknown_keys.clone(),
-            },
+            Ok(loaded) => {
+                let read_only =
+                    ngt_core::config::read_only(loaded.config.safety.read_only, &world.env);
+                ConfigState {
+                    exists: config_file.is_file(),
+                    error: read_only.as_ref().err().map(Problem::from),
+                    unknown_keys: loaded.unknown_keys.clone(),
+                    read_only: read_only.ok(),
+                }
+            }
             Err(e) => ConfigState {
                 exists: config_file.is_file(),
                 error: Some(Problem::from(e)),
                 unknown_keys: Vec::new(),
+                read_only: None,
             },
         },
         selected_account,

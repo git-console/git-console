@@ -25,6 +25,8 @@ pub enum ErrorCode {
     Internal,
     /// An agent's cursor points into history ngt no longer holds (NEX-62).
     CursorGone,
+    /// A write in read-only mode (NEX-82). Nothing was sent.
+    ReadOnly,
 }
 
 impl serde::Serialize for ErrorCode {
@@ -51,6 +53,7 @@ impl ErrorCode {
             Self::NotImplemented => "not_implemented",
             Self::Internal => "internal",
             Self::CursorGone => "cursor_gone",
+            Self::ReadOnly => "read_only",
         }
     }
 
@@ -63,6 +66,7 @@ impl ErrorCode {
             Self::RateLimited => 5,
             Self::RefusedWrite => 6,
             Self::CursorGone => 7,
+            Self::ReadOnly => 8,
             Self::Interrupted => 130,
             Self::Config
             | Self::Io
@@ -130,6 +134,9 @@ pub enum Error {
     /// cursor is from another cache (a rebuilt one). List again.
     #[error("{0}")]
     CursorGone(String),
+    /// Read-only mode refused a write before it was sent (NEX-82).
+    #[error("read-only mode: ngt sends no writes; nothing was sent")]
+    ReadOnly,
 }
 
 /// SQLite's words for a damaged file: corrupt, or not a database.
@@ -192,6 +199,7 @@ impl Error {
             Self::NotImplemented(_) => ErrorCode::NotImplemented,
             Self::Internal(_) => ErrorCode::Internal,
             Self::CursorGone(_) => ErrorCode::CursorGone,
+            Self::ReadOnly => ErrorCode::ReadOnly,
         }
     }
 
@@ -226,6 +234,11 @@ impl Error {
             Self::NotImplemented(_) => {
                 Some("Run `ngt` on a terminal: the TUI has this command.".into())
             }
+            Self::ReadOnly => Some(
+                "To write, unset NGT_READ_ONLY and remove `read_only = true` from `[safety]` in \
+                 the config."
+                    .into(),
+            ),
             Self::Io { .. } | Self::Host { .. } | Self::NotFound { .. } | Self::Internal(_) => None,
         }
     }
@@ -274,6 +287,7 @@ mod tests {
             (ErrorCode::NotImplemented, "not_implemented", 1),
             (ErrorCode::Internal, "internal", 1),
             (ErrorCode::CursorGone, "cursor_gone", 7),
+            (ErrorCode::ReadOnly, "read_only", 8),
         ];
         for (code, name, status) in table {
             assert_eq!(code.as_str(), name);

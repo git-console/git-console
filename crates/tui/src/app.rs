@@ -236,6 +236,9 @@ pub struct App {
     drafts: HashMap<DraftKey, String>,
     /// Local times in views (ADR 0020); UTC until `set_time_zone`.
     tz: jiff::tz::TimeZone,
+    /// Writes are off (NEX-82). The provider refuses them too; this says
+    /// so before a dialog opens.
+    read_only: bool,
 }
 
 /// A key tells the session "the user is here" at most this often: enough
@@ -270,7 +273,13 @@ impl App {
             edit: None,
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
+            read_only: false,
         }
+    }
+
+    /// Read-only mode (NEX-82): a write key says so and sends nothing.
+    pub fn set_read_only(&mut self, on: bool) {
+        self.read_only = on;
     }
 
     /// The user's time zone, loaded by the main loop off the render path.
@@ -868,6 +877,12 @@ impl App {
                     PrDetailView::new(*pr).with_viewer(self.account.as_deref()),
                 ));
                 self.send(Command::Open(id));
+            }
+            Action::Send(Command::Prepare { target, .. }) if self.read_only => {
+                self.notify(&target.pr, ngt_core::Error::ReadOnly.to_string(), true);
+            }
+            Action::Send(Command::PrepareRerun { pr, .. }) if self.read_only => {
+                self.notify(&pr, ngt_core::Error::ReadOnly.to_string(), true);
             }
             Action::Send(Command::Prepare { target, kind }) => {
                 if self.flow.is_some() {

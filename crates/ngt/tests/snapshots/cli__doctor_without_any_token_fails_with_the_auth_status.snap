@@ -33,6 +33,7 @@ expression: "doctor_json(&sb, &out)"
   "config": {
     "error": null,
     "exists": false,
+    "read_only": false,
     "unknown_keys": []
   },
   "gh": {
