@@ -574,6 +574,10 @@ impl App {
             grammar::Command::Doctor(_) => {
                 return Err("doctor runs in a shell: ngt doctor".into());
             }
+            // The view comes with NEX-64's second part.
+            grammar::Command::Next => {
+                return Err("not in the TUI yet; in a shell: ngt next --sync".into());
+            }
             grammar::Command::Pr(PrCommand::List(args)) => {
                 let index =
                     if let Some(title) = &args.section {

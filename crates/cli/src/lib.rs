@@ -124,6 +124,8 @@ pub enum Fetch {
     /// Every section and my world (`sync`, NEX-92); with `--full` also
     /// the resync.
     All(ngt_core::grammar::SyncArgs),
+    /// `:next`'s three built-in searches, then my PRs' details (NEX-64).
+    Next,
     /// Prepare the re-runs of a PR's failed runs, and send them with
     /// `confirm` (`ci rerun`, NEX-31, ADR 0024).
     Rerun {
@@ -168,14 +170,22 @@ where
             ..
         })
     );
+    let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
     let search = matches!(command, Command::Search(_));
+    let next = matches!(command, Command::Next);
+    if next && paging {
+        return Err(Error::Usage(
+            "`next` prints the whole queue: --after, --fields and --limit work only with \
+             `activity`, `landed` and `search`"
+                .into(),
+        ));
+    }
     // `search` reads only the cache; `ngt sync` first refreshes it.
     if search && cli.sync {
         return Err(Error::Usage(
             "`search` reads only the cache: run `ngt sync` first for fresh data".into(),
         ));
     }
-    let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
     if status && paging {
         return Err(Error::Usage(
             "`pr status` prints one record: --after, --fields and --limit work only with \
@@ -191,7 +201,7 @@ where
                 .into(),
         ));
     }
-    if !feed && !status && !rerun && !search && cli.feed_flags() {
+    if !feed && !status && !rerun && !search && !next && cli.feed_flags() {
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with `activity`, \
              `landed`, `search` and `pr status`"
@@ -258,6 +268,15 @@ where
             feeds::activity(args, &cli.options(), out, &src)
                 .await
                 .map(Printed::from)
+        }
+        Command::Next => {
+            let src = source(if cli.sync {
+                Fetch::Next
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            feeds::next(out, &src).await.map(Printed::from)
         }
         Command::Search(args) => {
             let src = source(Fetch::Nothing).await?;

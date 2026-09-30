@@ -576,6 +576,13 @@ impl Cache {
             .await
     }
 
+    /// What `:next` is derived from. See [`read::next_inputs`].
+    pub async fn next_inputs(&self, limit: usize) -> Result<crate::next::Inputs> {
+        let host = self.account.host.clone();
+        self.call(move |conn| read::next_inputs(conn, &host, limit))
+            .await
+    }
+
     /// One PR by stable ID, or `None` if it is not cached.
     pub async fn get_pr(&self, id: PrId) -> Result<Option<PrView>> {
         let host = self.account.host.clone();

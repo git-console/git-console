@@ -21,6 +21,7 @@ pub mod grammar;
 pub mod history;
 pub mod landed;
 pub mod merge;
+pub mod next;
 pub mod paths;
 pub mod provider;
 pub mod rerun;

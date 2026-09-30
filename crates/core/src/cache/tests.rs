@@ -4020,3 +4020,193 @@ mod search_more {
         );
     }
 }
+
+/// NEX-64: `:next` from what the three built-in searches and my PRs'
+/// details stored.
+mod next {
+    use super::*;
+    use crate::merge::{MergeFacts, QueueEntry};
+    use crate::next::{Reason, Source, derive};
+
+    const NOW: i64 = 1_000_000;
+
+    fn row(
+        number: u64,
+        updated: i64,
+        ci: Option<CiState>,
+        review: Option<ReviewDecision>,
+    ) -> PrRecord {
+        with_ci(pr(1, number, &format!("PR {number}"), updated), ci, review)
+    }
+
+    fn reviewed_row(number: u64, updated: i64, my_review_on: Option<&str>) -> PrRecord {
+        let mut p = row(number, updated, Some(CiState::Success), None);
+        let d = p.details.as_mut().unwrap();
+        d.my_review = my_review_on.map(|oid| {
+            Some(crate::review::ReviewedAt {
+                commit_oid: oid.into(),
+                submitted_at_ms: 1,
+            })
+        });
+        p
+    }
+
+    fn facts(state: &str, queue: Option<u32>) -> MergeFacts {
+        MergeFacts {
+            state: Some(state.into()),
+            mergeable: Some("MERGEABLE".into()),
+            queue: queue.map(|position| QueueEntry {
+                position,
+                state: "QUEUED".into(),
+                eta_secs: None,
+            }),
+            rules: None,
+        }
+    }
+
+    async fn store(cache: &Cache, source: Source, prs: Vec<PrRecord>) {
+        cache
+            .record_section_fetch(fetch(&source.section().key, 100, true, prs))
+            .await
+            .unwrap();
+    }
+
+    async fn stored_detail(cache: &Cache, p: PrRecord, merge: MergeFacts) {
+        let mut d = detail(vec![], vec![]);
+        d.pr = p;
+        d.merge = Some(merge);
+        cache.record_pr_detail(200, d).await.unwrap();
+    }
+
+    fn codes(q: &crate::next::NextQueue) -> Vec<(u64, Vec<&'static str>)> {
+        q.rows
+            .iter()
+            .map(|r| (r.pr.id.number, r.reasons.iter().map(Reason::code).collect()))
+            .collect()
+    }
+
+    /// Every reason from stored facts, others first, the oldest update
+    /// first within a group; what ngt cannot tell is counted, not shown.
+    #[tokio::test]
+    async fn the_queue_gives_a_reason_per_pr_in_the_founders_order() {
+        let dir = Dir::new("next-queue");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let head = "a".repeat(40);
+        let old = "b".repeat(40);
+        store(
+            &cache,
+            Source::ReviewRequested,
+            vec![
+                row(1, 50, None, None),
+                row(2, 40, None, None),
+                reviewed_row(3, 30, Some(&old)),
+            ],
+        )
+        .await;
+        store(
+            &cache,
+            Source::Reviewed,
+            vec![
+                reviewed_row(3, 30, Some(&old)),  // asked again, and new commits
+                reviewed_row(4, 20, Some(&old)),  // new commits
+                reviewed_row(5, 10, Some(&head)), // nothing new: not in the queue
+                reviewed_row(6, 5, None),         // my review not known
+            ],
+        )
+        .await;
+        let mine = vec![
+            row(
+                10,
+                90,
+                Some(CiState::Failure),
+                Some(ReviewDecision::ChangesRequested),
+            ),
+            row(
+                11,
+                80,
+                Some(CiState::Success),
+                Some(ReviewDecision::Approved),
+            ),
+            row(
+                12,
+                70,
+                Some(CiState::Success),
+                Some(ReviewDecision::Approved),
+            ),
+            row(
+                13,
+                60,
+                Some(CiState::Success),
+                Some(ReviewDecision::Approved),
+            ),
+            row(
+                14,
+                55,
+                Some(CiState::Pending),
+                Some(ReviewDecision::ReviewRequired),
+            ),
+            // GitHub lets it merge (UNSTABLE: only checks that are not
+            // required fail), but it is not green: not ready to merge.
+            row(
+                15,
+                85,
+                Some(CiState::Failure),
+                Some(ReviewDecision::Approved),
+            ),
+            // Blocked only by reviews to come: it waits on others.
+            row(
+                16,
+                45,
+                Some(CiState::Success),
+                Some(ReviewDecision::ReviewRequired),
+            ),
+        ];
+        store(&cache, Source::Mine, mine.clone()).await;
+        stored_detail(&cache, mine[0].clone(), facts("BLOCKED", None)).await;
+        stored_detail(&cache, mine[1].clone(), facts("DIRTY", None)).await;
+        stored_detail(&cache, mine[2].clone(), facts("CLEAN", None)).await;
+        stored_detail(&cache, mine[3].clone(), facts("CLEAN", Some(2))).await;
+        stored_detail(&cache, mine[5].clone(), facts("UNSTABLE", None)).await;
+        stored_detail(&cache, mine[6].clone(), facts("BLOCKED", None)).await;
+        // #14 has no stored detail: its merge state is not known.
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(
+            codes(&q),
+            [
+                (3, vec!["review_requested", "re_review"]),
+                (2, vec!["review_requested"]),
+                (1, vec!["review_requested"]),
+                (4, vec!["re_review"]),
+                (15, vec!["ci_failed_on_mine"]),
+                (10, vec!["changes_requested_on_mine", "ci_failed_on_mine"]),
+                (11, vec!["blocked"]),
+                (13, vec!["in_merge_queue"]),
+                (12, vec!["ready_to_merge"]),
+            ]
+        );
+        let blocked = q.rows.iter().find(|r| r.pr.id.number == 11).unwrap();
+        let Reason::Blocked(b) = &blocked.reasons[0] else {
+            unreachable!()
+        };
+        assert_eq!(
+            b.iter().map(|b| b.code()).collect::<Vec<_>>(),
+            ["conflicts"]
+        );
+        assert_eq!(q.unknown.review_not_known, 1);
+        assert_eq!(q.unknown.merge_not_read, 1);
+        assert!(q.sources.iter().all(|(_, s)| s.is_some()));
+    }
+
+    /// The prune keeps the built-in searches' rows as it keeps the
+    /// configured sections'.
+    #[tokio::test]
+    async fn the_prune_keeps_the_built_in_searches() {
+        let dir = Dir::new("next-prune");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        store(&cache, Source::Reviewed, vec![row(1, 50, None, None)]).await;
+        let keep = crate::session::kept_sections(&["other".to_owned()]);
+        cache.prune(100, keep).await.unwrap();
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(q.unknown.review_not_known, 1, "the row is still there");
+    }
+}

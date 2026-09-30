@@ -23,6 +23,9 @@ pub enum Command {
     Activity(ActivityArgs),
     /// What landed on my repos' default branches, with its PR, CI and release.
     Landed(LandedArgs),
+    /// The PRs that wait on me, each with its reasons.
+    #[command(long_about = NEXT_HELP)]
+    Next,
     /// A pull request's checks, grouped by workflow (TUI only for now);
     /// `ci rerun` re-runs their failed jobs.
     Ci(CiArgs),
@@ -30,6 +33,15 @@ pub enum Command {
     #[command(long_about = SEARCH_HELP)]
     Search(SearchArgs),
 }
+
+const NEXT_HELP: &str = "The PRs that wait on me, each with its reasons.
+
+Derived from what ngt stored, never guessed: review requested of me, new
+commits since my review, my PRs with changes requested or failing CI, my
+PRs blocked (and why), and my PRs ready to merge or in the merge queue.
+Others' PRs come first. Three built-in searches feed it; --sync reads
+them, and the details of my PRs, first. What ngt could not tell is
+counted in the meta record, never shown as a reason.";
 
 const SEARCH_HELP: &str = "Find cached PRs (title, body, comments, commits) and landed commits.
 

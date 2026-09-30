@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt next --json|--ndjson [--sync]` lists the PRs that wait on you,
+  each with its reasons: review requested, new commits since your
+  review, your PRs with changes requested or failing CI, your PRs blocked
+  by something you can act on, and your PRs ready to merge or in the
+  merge queue. Others' PRs come first. Only stored facts: what ngt could
+  not tell is counted, never guessed (NEX-64).
 - `:search <terms>` finds cached PRs by the words in their title, body,
   review comments or commit messages, and landed commits by their
   headline, as you type: words, word starts, parts of names such as

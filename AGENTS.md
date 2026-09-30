@@ -517,6 +517,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   VACUUM can renumber it, so rebuild those indexes after one (NEX-32).
   Every prune that deletes indexed text rewrites the indexes (`optimize`)
   and empties the WAL; the events prune did not until NEX-32 part 3.
+- A section's key is its normalized query, so a built-in search with a
+  configured section's query shares its rows (`:next`, NEX-64). The daily
+  prune forgets every section it is not told about: pass built-in
+  searches through `session::kept_sections`, or their rows vanish.
 - A pushed view sends its `reopen()` command at once: a view that asks
   for data on its own must not ask again when it is pushed (the search
   view once sent two queries and dropped the answer to the first).

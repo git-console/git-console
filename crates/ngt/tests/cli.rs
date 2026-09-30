@@ -645,6 +645,40 @@ mod agent {
         }
     }
 
+    /// NEX-64: `ngt next` reads the cache only; its JSON is golden, with
+    /// times masked. The fixture's review queue has the same query as
+    /// `:next`'s "review requested" search, so it shares its rows; the
+    /// other two searches never synced.
+    #[test]
+    fn next_json_is_golden() {
+        let sb = Sandbox::new("agent-next");
+        let out = sb.run(&["next", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "no cache yet");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 2);
+        let out = sb.run(&["next", "--json"], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["meta"]["read_at_ms"] = "[time]".into();
+        v["meta"]["sources"][0]["synced_at_ms"] = "[time]".into();
+        for row in v["items"].as_array_mut().unwrap() {
+            row["updated_at_ms"] = "[time]".into();
+            row["read_at_ms"] = "[time]".into();
+        }
+        insta::assert_json_snapshot!(v);
+        for args in [
+            &["next", "--ndjson", "--after", "x"][..],
+            &["next", "--ndjson", "--limit", "1"][..],
+            &["next", "--ndjson", "--fields", "id"][..],
+        ] {
+            assert_eq!(sb.run(args, &[]).status.code(), Some(2), "{args:?}");
+        }
+    }
+
     /// `landed` is a snapshot: its shape without data, and no cursor.
     #[test]
     fn landed_is_a_snapshot() {

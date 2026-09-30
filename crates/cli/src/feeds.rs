@@ -193,6 +193,63 @@ pub async fn search(
     Ok(render(out, meta, rows, end, None))
 }
 
+/// The PRs that wait on me (NEX-64), others first.
+pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
+    use ngt_core::text::clean;
+    let inputs = src.cache.next_inputs(ngt_core::session::LIST_LIMIT).await?;
+    let q = ngt_core::next::derive(inputs, src.now_ms);
+    if out == OutputMode::Human {
+        let mut lines: Vec<String> = q
+            .rows
+            .iter()
+            .map(|r| {
+                let reasons: Vec<&str> = r.reasons.iter().map(|x| x.code()).collect();
+                format!(
+                    "{}#{}  {}  [{}]",
+                    clean(&r.pr.pr_ref.full_name),
+                    r.pr.pr_ref.number,
+                    clean(&r.pr.title),
+                    reasons.join(", ")
+                )
+            })
+            .collect();
+        let u = &q.unknown;
+        let unknown = u.merge_not_read + u.state_not_known + u.review_not_known;
+        let never = q.sources.iter().filter(|(_, sync)| sync.is_none()).count();
+        let mut notes = Vec::new();
+        if never > 0 {
+            notes.push(format!("{never} of 3 searches never synced"));
+        }
+        if unknown > 0 {
+            notes.push(format!("{unknown} PRs not known yet"));
+        }
+        // A sync helps only a search that never ran or a merge state not
+        // read; CI or reviews GitHub did not give stay unknown.
+        if never > 0 || u.merge_not_read > 0 {
+            notes.push("run with --sync".into());
+        }
+        lines.push(format!(
+            "{} PRs wait on you{} · from the cache · {}",
+            q.rows.len(),
+            if notes.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", notes.join(", "))
+            },
+            src.account
+        ));
+        return Ok(lines.join("\n"));
+    }
+    let rows = q.rows.iter().map(agent::next_row).collect();
+    Ok(render(
+        out,
+        agent::next_meta(&src.account, &q, src.now_ms),
+        rows,
+        agent::next_end(&q),
+        None,
+    ))
+}
+
 /// Why one PR waits (NEX-101), from the stored detail: GitHub's merge
 /// state and what blocks it. Without a stored detail: `not_found`, with
 /// the hint to pass `--sync`.

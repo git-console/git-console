@@ -481,10 +481,20 @@ fn ms(d: Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
+/// The sections whose rows the prune keeps: the configured ones and
+/// `:next`'s built-in searches (NEX-64).
+pub fn kept_sections(configured: &[String]) -> Vec<String> {
+    let mut keep = configured.to_vec();
+    keep.extend(crate::next::keys());
+    keep.sort();
+    keep.dedup();
+    keep
+}
+
 /// Fetch one section and record the result, success or failure. On failure
 /// the cache also gets the earliest time of the next try, so a restart or
 /// another process waits too. `configured`: every configured section's
-/// key, for the daily prune. `failures` counts the failures just before
+/// key, for the daily prune; `:next`'s built-in searches are added. `failures` counts the failures just before
 /// this attempt.
 pub async fn sync_section<P: Provider>(
     provider: &P,
@@ -558,8 +568,9 @@ pub async fn sync_section<P: Provider>(
                 }
             }
             // Retention, once a day, after a good sync (NEX-53). A failure
-            // here keeps the rows; it does not fail the sync.
-            match cache.prune_if_due(clock(), configured.to_vec()).await {
+            // here keeps the rows; it does not fail the sync. `:next`'s
+            // built-in searches are sections too (NEX-64).
+            match cache.prune_if_due(clock(), kept_sections(configured)).await {
                 Ok(Some(n)) => tracing::info!(deleted = n, "pruned the cache"),
                 Ok(None) => {}
                 Err(e) => tracing::warn!("cannot prune the cache: {}", e.log_text()),

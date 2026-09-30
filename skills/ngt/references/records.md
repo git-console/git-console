@@ -36,6 +36,19 @@ stored detail is `not_found` (exit 4).
 | `branch` | per repo: `repo`, `tip` (newest landed commit), `landed_at_ms`, `ci`, `failed` |
 | `end` | `count`, `total` (can exceed `count`), `more` (true: at most 500 rows are printed; narrow with `--repo` or `--since`), `next` (`null`: a snapshot has no cursor) |
 
+## `ngt next [--sync]` (NEX-64)
+
+The PRs that wait on me, one record each, derived from stored facts only.
+Three built-in searches feed it (review requested of me, my open PRs, and
+others' open PRs I reviewed); `--sync` reads them, then my PRs' details,
+first.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"next"`), `account`, `read_at_ms`, `sources` (`[{source, synced_at_ms, complete, error}]` for `review_requested`, `mine`, `reviewed`; `synced_at_ms: null` means never synced), `unknown` (`merge_not_read`: my PRs whose merge state was not read; `state_not_known`: my PRs whose CI or review decision is not known; `review_not_known`: PRs I reviewed whose latest review of mine is not known), `untrusted_fields` |
+| `pr` | `id`, `repo`, `number`, `title`, `author`, `draft`, `group` (1 review requested, 2 re-review, 3 changes requested or CI failed on mine, 4 blocked, 5 ready to merge or in the merge queue), `reasons` (`[{code}]` in group order; codes: `review_requested`, `re_review`, `changes_requested_on_mine`, `ci_failed_on_mine`, `blocked` (with `blockers`, as in `pr status`: only those the author can act on), `in_merge_queue` (with `position`, `state`), `ready_to_merge` (approved and green)), `updated_at_ms`, `read_at_ms` |
+| `end` | `count`, `more` (false), `next` (`null`) |
+
 ## `ngt search <TERM>...` (NEX-32)
 
 The cached PRs whose title, body, review comments or commit messages hold

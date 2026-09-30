@@ -1,0 +1,86 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 2,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "author": "author-1",
+      "draft": false,
+      "group": 1,
+      "id": "pr:gh:1001:10001",
+      "number": 10001,
+      "read_at_ms": "[time]",
+      "reasons": [
+        {
+          "code": "review_requested"
+        }
+      ],
+      "repo": "example-org/service-01",
+      "title": "Refactor the session token refresh path so retries back off (1)",
+      "type": "pr",
+      "updated_at_ms": "[time]"
+    },
+    {
+      "author": "author-0",
+      "draft": true,
+      "group": 1,
+      "id": "pr:gh:1000:10000",
+      "number": 10000,
+      "read_at_ms": "[time]",
+      "reasons": [
+        {
+          "code": "review_requested"
+        }
+      ],
+      "repo": "example-org/service-00",
+      "title": "Refactor the session token refresh path so retries back off (0)",
+      "type": "pr",
+      "updated_at_ms": "[time]"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "next",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "sources": [
+      {
+        "complete": true,
+        "error": null,
+        "source": "review_requested",
+        "synced_at_ms": "[time]"
+      },
+      {
+        "complete": null,
+        "error": null,
+        "source": "mine",
+        "synced_at_ms": null
+      },
+      {
+        "complete": null,
+        "error": null,
+        "source": "reviewed",
+        "synced_at_ms": null
+      }
+    ],
+    "type": "meta",
+    "unknown": {
+      "merge_not_read": 0,
+      "review_not_known": 0,
+      "state_not_known": 0
+    },
+    "untrusted_fields": [
+      "repo",
+      "title",
+      "author",
+      "blockers"
+    ]
+  }
+}

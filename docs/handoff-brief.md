@@ -123,7 +123,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `l` on a job | `tool ci log <run-id> --tail` (NDJSON stream) | `ci_log` | stream |
 | `:search <q>` (built, NEX-32; `/` stays the list filter) | `tool search <q> --json` (built) | `search` | read, local FTS5 |
 | `:xray pr <id>` | `tool pr tree <id> --json` | `pr_tree` | read |
-| `:next` | `tool next --json` | `next` | read |
+| `:next` (view: NEX-64 part 2) | `tool next --json` (built, NEX-64) | `next` | read |
 | `:pulse` | `tool pulse --json` | `pulse` | read |
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
 | `v` on a PR (ADR 0019) | `tool pr approve <id> --confirm` | `pr_approve` | write, confirmed |

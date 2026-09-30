@@ -700,6 +700,38 @@ fn search_commits(
     Ok((commits, usize::try_from(total).unwrap_or_default()))
 }
 
+/// What `:next` needs (NEX-64): each built-in search's rows and sync, and
+/// the stored details of my PRs. One read transaction, so the rows and
+/// the details are one moment's.
+pub(super) fn next_inputs(
+    conn: &Connection,
+    host: &Host,
+    limit: usize,
+) -> Result<crate::next::Inputs> {
+    use crate::next::{Inputs, Source};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let mut inputs = Inputs::default();
+    for source in Source::ALL {
+        let key = source.section().key;
+        let rows = list_section(&tx, host, &key, limit)?;
+        inputs.syncs.push((source, sync_status(&tx, &key)?));
+        match source {
+            Source::ReviewRequested => inputs.review_requested = rows,
+            Source::Mine => inputs.mine = rows,
+            Source::Reviewed => inputs.reviewed = rows,
+        }
+    }
+    for pr in &inputs.mine {
+        if let Some(detail) = get_pr_in(&tx, host, &pr.id)?.and_then(|v| v.detail) {
+            inputs.details.insert(pr.id.clone(), detail);
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(inputs)
+}
+
 /// The PRs fetched most recently, with their node IDs, at most `limit`:
 /// the sample of `doctor --verify` (NEX-92).
 pub(super) fn recent_prs(

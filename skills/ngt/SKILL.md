@@ -15,6 +15,7 @@ ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
 ngt pr status OWNER/NAME#N --ndjson [--sync]
 ngt ci rerun  OWNER/NAME#N --ndjson [--confirm]
 ngt search    TERM... --ndjson [--limit N] [--fields a,b]
+ngt next      --ndjson [--sync]
 ```
 
 - `--ndjson`: one JSON record per line. `--json`: one object
@@ -26,6 +27,9 @@ ngt search    TERM... --ndjson [--limit N] [--fields a,b]
 
 ## Answer common questions
 
+- **What waits on me?** `ngt next --ndjson --sync`: the PRs that wait on
+  the user, each with reason codes, others' PRs first. Read
+  `meta.unknown` and `meta.sources` before you call the queue complete.
 - **Which PR was about X?** `ngt search token refresh --ndjson`: the cached
   PRs whose title, body, review comments or commit messages hold every
   term, then the

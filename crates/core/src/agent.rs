@@ -536,11 +536,98 @@ pub fn pr_status_end() -> Value {
     json!({ "type": "end", "count": 1, "more": false, "next": null })
 }
 
+/// One blocker as a record: its code, and the checks, count or approvals
+/// that go with it.
+fn blocker_record(b: &crate::merge::Blocker) -> Value {
+    use crate::merge::Blocker;
+    let names = |v: &[String]| v.iter().map(|n| clean(n)).collect::<Vec<_>>();
+    match b {
+        Blocker::RequiredChecksFailing(v)
+        | Blocker::RequiredChecksMissing(v)
+        | Blocker::RequiredChecksPending(v) => json!({ "code": b.code(), "checks": names(v) }),
+        Blocker::WorkflowsWaiting(n) | Blocker::ThreadsUnresolved(n) => {
+            json!({ "code": b.code(), "count": n })
+        }
+        Blocker::ReviewRequired(k) => json!({ "code": b.code(), "approvals_required": k }),
+        _ => json!({ "code": b.code() }),
+    }
+}
+
+// `ngt next` (NEX-64): the PRs that wait on me, with a reason each.
+
+/// Fields of a `next` record that hold host text.
+pub const UNTRUSTED_NEXT: &[&str] = &["repo", "title", "author", "blockers"];
+
+/// The `meta` record of `next`: each built-in search's freshness, and
+/// what ngt could not tell.
+pub fn next_meta(account: &str, q: &crate::next::NextQueue, now_ms: i64) -> Value {
+    use crate::next::Source;
+    json!({
+        "type": "meta",
+        "schema": SCHEMA,
+        "command": "next",
+        "account": account,
+        "read_at_ms": now_ms,
+        "sources": q.sources.iter().map(|(s, sync)| json!({
+            "source": match s {
+                Source::ReviewRequested => "review_requested",
+                Source::Mine => "mine",
+                Source::Reviewed => "reviewed",
+            },
+            "synced_at_ms": sync.as_ref().and_then(|s| s.last_synced_at_ms),
+            "complete": sync.as_ref().and_then(|s| s.complete),
+            "error": sync.as_ref().and_then(|s| s.last_error.as_ref()).map(|e| e.code.clone()),
+        })).collect::<Vec<_>>(),
+        "unknown": {
+            "merge_not_read": q.unknown.merge_not_read,
+            "state_not_known": q.unknown.state_not_known,
+            "review_not_known": q.unknown.review_not_known,
+        },
+        "untrusted_fields": UNTRUSTED_NEXT,
+    })
+}
+
+/// One PR that waits on me: its reasons in order, the first decides its
+/// `group` (1 review requested … 5 ready to merge).
+pub fn next_row(row: &crate::next::NextRow) -> Value {
+    use crate::next::Reason;
+    let pr = &row.pr;
+    json!({
+        "type": "pr",
+        "id": pr.id.to_string(),
+        "repo": clean(&pr.pr_ref.full_name),
+        "number": pr.pr_ref.number,
+        "title": clean(&pr.title),
+        "author": pr.author_login.as_deref().map(clean),
+        "draft": pr.is_draft,
+        "group": row.group(),
+        "reasons": row.reasons.iter().map(|r| match r {
+            Reason::Blocked(b) => json!({
+                "code": r.code(),
+                "blockers": b.iter().map(blocker_record).collect::<Vec<_>>(),
+            }),
+            Reason::InMergeQueue(q) => json!({
+                "code": r.code(),
+                "position": q.position,
+                "state": clean(&q.state),
+            }),
+            _ => json!({ "code": r.code() }),
+        }).collect::<Vec<_>>(),
+        "updated_at_ms": pr.updated_at_ms,
+        "read_at_ms": pr.fetched_at_ms,
+    })
+}
+
+/// The `end` record of `next`: the whole queue, no cursor.
+pub fn next_end(q: &crate::next::NextQueue) -> Value {
+    json!({ "type": "end", "count": q.rows.len(), "more": false, "next": null })
+}
+
 /// Why one PR waits (NEX-79): the verdict, the blockers as fixed codes,
 /// and the facts they come from. What ngt does not know for the PR's
 /// head is `"unknown"`, never a guess.
 pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64) -> Value {
-    use crate::merge::{self, Blocker, Verdict};
+    use crate::merge::{self, Verdict};
     use ngt_proto::{PrState, ReviewDecision};
     let s = &pr.summary;
     let row = s.details.as_ref();
@@ -565,16 +652,6 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64) -> Value {
     let verbatim = |v: Option<&String>| v.map_or_else(unknown, |v| json!(clean(v)));
     let names = |v: &[String]| v.iter().map(|n| clean(n)).collect::<Vec<_>>();
     let rules = facts.and_then(|f| f.rules.as_ref());
-    let blocker = |b: &Blocker| match b {
-        Blocker::RequiredChecksFailing(v)
-        | Blocker::RequiredChecksMissing(v)
-        | Blocker::RequiredChecksPending(v) => json!({ "code": b.code(), "checks": names(v) }),
-        Blocker::WorkflowsWaiting(n) | Blocker::ThreadsUnresolved(n) => {
-            json!({ "code": b.code(), "count": n })
-        }
-        Blocker::ReviewRequired(k) => json!({ "code": b.code(), "approvals_required": k }),
-        _ => json!({ "code": b.code() }),
-    };
     json!({
         "type": "pr_status",
         "id": s.id.to_string(),
@@ -588,7 +665,7 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64) -> Value {
             PrState::Open => merge::words(&verdict, &blockers),
             other => other.as_str().to_owned(),
         },
-        "blockers": blockers.iter().map(blocker).collect::<Vec<_>>(),
+        "blockers": blockers.iter().map(blocker_record).collect::<Vec<_>>(),
         "merge_state": verbatim(facts.and_then(|f| f.state.as_ref())),
         "mergeable": verbatim(facts.and_then(|f| f.mergeable.as_ref())),
         "queue": facts.map_or_else(unknown, |f| {
