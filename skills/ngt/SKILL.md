@@ -14,6 +14,7 @@ ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-p
 ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
 ngt pr status OWNER/NAME#N --ndjson [--sync]
 ngt ci rerun  OWNER/NAME#N --ndjson [--confirm]
+ngt search    TERM... --ndjson [--limit N] [--fields a,b]
 ```
 
 - `--ndjson`: one JSON record per line. `--json`: one object
@@ -25,6 +26,10 @@ ngt ci rerun  OWNER/NAME#N --ndjson [--confirm]
 
 ## Answer common questions
 
+- **Which PR was about X?** `ngt search token refresh --ndjson`: the cached
+  PRs whose title or body holds every term, best first. Only the cache;
+  run `ngt sync` first for fresh data. Put a term that starts with `-`
+  after `--`.
 - **What happened since I last looked?** Run `ngt activity --ndjson` once
   and keep `end.next`. Next time, pass it with `--after`. Rows come in the
   order ngt stored them, so an event GitHub listed late is not lost. If

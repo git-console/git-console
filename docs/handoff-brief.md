@@ -121,7 +121,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `C` in list or PR view / `:ci <pr>` (built, NEX-31) | not in the CLI yet | — | read |
 | `:ci` (built for the section on screen, NEX-31) / `:ci --failed --since 24h` | `tool ci failures --since 24h --json` | `ci_failures` | read |
 | `l` on a job | `tool ci log <run-id> --tail` (NDJSON stream) | `ci_log` | stream |
-| `/` or `:search <q>` | `tool search "<q>" --json` | `search` | read, local FTS5 |
+| `:search <q>` (built, NEX-32; `/` stays the list filter) | `tool search <q> --json` (built) | `search` | read, local FTS5 |
 | `:xray pr <id>` | `tool pr tree <id> --json` | `pr_tree` | read |
 | `:next` | `tool next --json` | `next` | read |
 | `:pulse` | `tool pulse --json` | `pulse` | read |

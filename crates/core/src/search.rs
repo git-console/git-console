@@ -11,6 +11,9 @@
 
 use crate::cache::PrSummary;
 
+/// The most hits a search returns; `Found::total` counts them all.
+pub const LIMIT: usize = 200;
+
 /// At most this many terms count; the rest of the input is ignored.
 pub const MAX_TERMS: usize = 16;
 /// A longer term is cut to this many characters.
@@ -70,14 +73,39 @@ pub struct Part {
     pub hit: bool,
 }
 
+/// A window of the text around the match. `cut_start` and `cut_end`
+/// say the text goes on before or after it: each front-end marks that
+/// with its own ellipsis (the TUI's icon set has an ascii one).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Snippet {
+    pub parts: Vec<Part>,
+    pub cut_start: bool,
+    pub cut_end: bool,
+}
+
+impl Snippet {
+    /// The text, with `ellipsis` where it was cut.
+    pub fn text(&self, ellipsis: &str) -> String {
+        let mut out = String::new();
+        if self.cut_start {
+            out.push_str(ellipsis);
+        }
+        out.extend(self.parts.iter().map(|p| p.text.as_str()));
+        if self.cut_end {
+            out.push_str(ellipsis);
+        }
+        out
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
     pub pr: PrSummary,
     /// `None` when no single index holds every term (each matched in a
     /// different way): the title then stands for the PR.
     pub field: Option<Field>,
-    /// Around the match; empty when the index gave none.
-    pub snippet: Vec<Part>,
+    /// Around the match; empty when no term shows as typed.
+    pub snippet: Snippet,
     /// Every term matched as a word or word prefix. These hits come
     /// first; the rest matched some term only inside a word.
     pub words: bool,
@@ -96,7 +124,7 @@ pub struct Found {
 /// Found in the text, not the index: FTS5's `snippet()` reads each body
 /// again and took 30 to 70 ms for 200 rows. `None` when no term shows as
 /// typed (a word that differs by accents, say): the title stands in.
-pub fn snippet(title: &str, body: &str, terms: &[Term]) -> (Option<Field>, Vec<Part>) {
+pub fn snippet(title: &str, body: &str, terms: &[Term]) -> (Option<Field>, Snippet) {
     // A term and, for `refresh_token`, its words: the index split them.
     let mut needles: Vec<Vec<char>> = Vec::new();
     for t in terms {
@@ -115,10 +143,10 @@ pub fn snippet(title: &str, body: &str, terms: &[Term]) -> (Option<Field>, Vec<P
             return (Some(field), parts);
         }
     }
-    (None, Vec::new())
+    (None, Snippet::default())
 }
 
-fn window(text: &str, needles: &[Vec<char>]) -> Option<Vec<Part>> {
+fn window(text: &str, needles: &[Vec<char>]) -> Option<Snippet> {
     let chars: Vec<char> = text.chars().collect();
     // One lower-case char per char, so positions stay the same.
     let low: Vec<char> = chars
@@ -167,12 +195,6 @@ fn window(text: &str, needles: &[Vec<char>]) -> Option<Vec<Part>> {
             parts.push(Part { text, hit });
         }
     };
-    if start > 0 {
-        parts.push(Part {
-            text: "…".into(),
-            hit: false,
-        });
-    }
     let mut at = start;
     for (a, b) in merged {
         push(at, a, false, &mut parts);
@@ -180,13 +202,11 @@ fn window(text: &str, needles: &[Vec<char>]) -> Option<Vec<Part>> {
         at = b;
     }
     push(at, end, false, &mut parts);
-    if end < chars.len() {
-        parts.push(Part {
-            text: "…".into(),
-            hit: false,
-        });
-    }
-    Some(parts)
+    Some(Snippet {
+        parts,
+        cut_start: start > 0,
+        cut_end: end < chars.len(),
+    })
 }
 
 #[cfg(test)]
@@ -241,17 +261,23 @@ mod tests {
         assert_eq!(t.trigram.as_ref().unwrap().len(), MAX_TERM_CHARS + 2);
     }
 
-    fn shown(parts: &[Part]) -> String {
-        parts
-            .iter()
-            .map(|p| {
-                if p.hit {
-                    format!("[{}]", p.text)
-                } else {
-                    p.text.clone()
-                }
-            })
-            .collect()
+    fn shown(s: &Snippet) -> String {
+        let marked = Snippet {
+            parts: s
+                .parts
+                .iter()
+                .map(|p| Part {
+                    text: if p.hit {
+                        format!("[{}]", p.text)
+                    } else {
+                        p.text.clone()
+                    },
+                    hit: p.hit,
+                })
+                .collect(),
+            ..s.clone()
+        };
+        marked.text("...")
     }
 
     /// The title when a term is in it, else a window of the body, with
@@ -270,10 +296,9 @@ mod tests {
         let (field, parts) = snippet("Session cleanup", &body, &t);
         assert_eq!(field, Some(Field::Body));
         let s = shown(&parts);
-        assert!(s.starts_with("…"), "{s}");
-        assert!(s.ends_with("…"), "{s}");
+        assert!(s.starts_with("...") && s.ends_with("..."), "cut: {s}");
         assert!(s.contains(" the [token] [31m path "), "{s}");
-        assert!(parts.iter().all(|p| !p.text.contains('\u{1b}')));
+        assert!(parts.parts.iter().all(|p| !p.text.contains('\u{1b}')));
     }
 
     /// `refresh_token` also marks `refresh-token`: the index matched its
@@ -282,6 +307,11 @@ mod tests {
     fn a_snippet_finds_the_words_of_an_identifier() {
         let (_, parts) = snippet("Rename refresh-token", "", &terms("refresh_token"));
         assert_eq!(shown(&parts), "Rename [refresh]-[token]");
-        assert_eq!(snippet("Café", "", &terms("cafe")), (None, Vec::new()));
+        assert_eq!(
+            snippet("Café", "", &terms("cafe")),
+            (None, Snippet::default())
+        );
+        let (_, whole) = snippet("Fix it", "", &terms("fix"));
+        assert!(!whole.cut_start && !whole.cut_end, "a short title is whole");
     }
 }

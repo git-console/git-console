@@ -26,6 +26,33 @@ pub enum Command {
     /// A pull request's checks, grouped by workflow (TUI only for now);
     /// `ci rerun` re-runs their failed jobs.
     Ci(CiArgs),
+    /// Find cached pull requests by the words in their title or body.
+    #[command(long_about = SEARCH_HELP)]
+    Search(SearchArgs),
+}
+
+const SEARCH_HELP: &str = "Find cached pull requests by the words in their title or body.
+
+Local only: it reads the cache, never the host, so it finds what a sync
+stored. A PR must hold every term. A term matches a word, the start of a
+word (`codespace` finds `codespaces`), a part of a name joined by - or _
+(`token` finds `refresh_token`), or, from 3 characters, text inside a
+word (`token` finds `accessToken`). Search syntax is text: `OR`, quotes
+and `*` are searched as typed. To search for a term that starts with -,
+put -- first: `ngt search -- --json`.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct SearchArgs {
+    /// The terms to find; a PR must hold them all.
+    #[arg(required = true, num_args = 1.., value_name = "TERM")]
+    pub terms: Vec<String>,
+}
+
+impl SearchArgs {
+    /// The terms as one query.
+    pub fn query(&self) -> String {
+        self.terms.join(" ")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
@@ -396,6 +423,31 @@ mod tests {
             })),
             "the board"
         );
+    }
+
+    /// NEX-32: `search` takes the rest of the line as terms; at least one.
+    #[test]
+    fn search_takes_its_terms() {
+        let BarOutcome::Run(Command::Search(args)) = parse_bar("search token  refresh").unwrap()
+        else {
+            panic!("not a search");
+        };
+        assert_eq!(args.terms, ["token", "refresh"]);
+        assert_eq!(args.query(), "token refresh");
+        let BarOutcome::Run(Command::Search(args)) = parse_bar("search \"token refresh\"").unwrap()
+        else {
+            panic!("not a search");
+        };
+        assert_eq!(
+            args.query(),
+            "token refresh",
+            "quotes group, the query is the same"
+        );
+        assert!(parse_bar("search").is_err(), "a term is needed");
+        let BarOutcome::Run(Command::Search(args)) = parse_bar("search -- --json").unwrap() else {
+            panic!("not a search");
+        };
+        assert_eq!(args.terms, ["--json"], "-- lets a term start with -");
     }
 
     #[test]

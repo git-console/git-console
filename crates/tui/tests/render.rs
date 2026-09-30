@@ -4867,3 +4867,232 @@ mod ci_board_scroll {
         assert_eq!(numbers_on(&h.screen(80, 24)).last(), Some(&30));
     }
 }
+
+/// NEX-32: `:search`, the cached PRs that hold every term.
+mod search_view {
+    use super::*;
+    use ngt_core::search::{Field, Found, Hit, Part, Snippet};
+
+    fn part(text: &str, hit: bool) -> Part {
+        Part {
+            text: text.into(),
+            hit,
+        }
+    }
+
+    /// A title hit, a body hit, and one whose terms matched in different
+    /// ways (no snippet); 42 PRs in all.
+    fn found() -> Found {
+        let q = queue();
+        Found {
+            hits: vec![
+                Hit {
+                    pr: q[0].clone(),
+                    field: Some(Field::Title),
+                    snippet: Snippet {
+                        parts: vec![
+                            part("Fix ", false),
+                            part("token", true),
+                            part(" ", false),
+                            part("refresh", true),
+                            part(" race in session middleware", false),
+                        ],
+                        cut_start: false,
+                        cut_end: false,
+                    },
+                    words: true,
+                },
+                Hit {
+                    pr: q[2].clone(),
+                    field: Some(Field::Body),
+                    snippet: Snippet {
+                        parts: vec![
+                            part("a new ", false),
+                            part("token", true),
+                            part(" on each ", false),
+                            part("refresh", true),
+                            part(
+                                " of the public endpoints and a much longer line of text after it",
+                                false,
+                            ),
+                        ],
+                        cut_start: true,
+                        cut_end: true,
+                    },
+                    words: true,
+                },
+                Hit {
+                    pr: q[1].clone(),
+                    field: None,
+                    snippet: Snippet::default(),
+                    words: false,
+                },
+            ],
+            total: 42,
+        }
+    }
+
+    fn search_for(h: &mut Harness, text: &str) {
+        let _ = commands_of(h);
+        h.press(KeyCode::Char(':'));
+        type_text(h, &format!("search {text}"));
+        h.press(KeyCode::Enter);
+    }
+
+    fn searches(h: &mut Harness) -> Vec<(u64, String)> {
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Search { seq, query } => Some((seq, query)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn answered(h: &mut Harness, seq: u64, found: Found) {
+        h.app.update(&Update::Searched {
+            seq,
+            found: std::sync::Arc::new(found),
+        });
+    }
+
+    fn shown(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        search_for(&mut h, "token refresh");
+        assert_eq!(searches(&mut h), [(1, "token refresh".to_owned())]);
+        answered(&mut h, 1, found());
+        h
+    }
+
+    #[test]
+    fn search_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn search_200x50() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn search_ascii_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn search_while_searching() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        search_for(&mut h, "token");
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn search_with_no_match() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        search_for(&mut h, "zzz");
+        answered(
+            &mut h,
+            1,
+            Found {
+                hits: vec![],
+                total: 0,
+            },
+        );
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// Each change of the input asks again with the next number; an
+    /// answer to an older query never shows.
+    #[test]
+    fn typing_refines_and_a_late_answer_is_dropped() {
+        let mut h = shown(IconSet::Unicode);
+        type_text(&mut h, " x");
+        assert_eq!(
+            searches(&mut h),
+            [
+                (2, "token refresh".to_owned()),
+                (3, "token refresh x".to_owned())
+            ]
+        );
+        answered(&mut h, 2, found());
+        assert!(
+            h.screen(80, 24).contains("searching"),
+            "still waiting for 3"
+        );
+        answered(
+            &mut h,
+            3,
+            Found {
+                hits: vec![],
+                total: 0,
+            },
+        );
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("No cached PR matches"), "{screen}");
+        // Emptied, the input asks nothing and shows nothing.
+        for _ in 0.."token refresh x".len() {
+            h.press(KeyCode::Backspace);
+        }
+        assert!(searches(&mut h).iter().all(|(_, q)| !q.is_empty()));
+        assert!(h.screen(80, 24).contains("Type to search"));
+    }
+
+    /// Down moves while typing; Enter opens the chosen PR.
+    #[test]
+    fn enter_opens_the_chosen_pr_while_typing() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[2].id.clone()));
+    }
+
+    /// Esc leaves the input: letter keys work again; `/` goes back to it;
+    /// Esc on the results goes back to the list.
+    #[test]
+    fn esc_leaves_the_input_then_goes_back() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[1].id.clone()));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "s");
+        assert_eq!(searches(&mut h).last().unwrap().1, "token refreshs");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("search "), "back on the list: {screen}");
+    }
+
+    /// The terms are drawn in the match style (underlined, so they show
+    /// without colour); the text around them is not.
+    #[test]
+    fn the_terms_are_marked_in_the_snippet() {
+        use ratatui::style::Modifier;
+        let h = shown(IconSet::Unicode);
+        let buf = h.drawn(80, 24);
+        let row = 5;
+        let line: String = (0..80)
+            .map(|x| buf.buffer()[(x, row)].symbol().to_owned())
+            .collect();
+        let at = line.find("token").expect("the snippet row") as u16;
+        let fix = line.find("Fix").expect("text before the term") as u16;
+        let underlined = |x: u16| {
+            buf.buffer()[(x, row)]
+                .modifier
+                .contains(Modifier::UNDERLINED)
+        };
+        assert!(underlined(at), "{line}");
+        assert!(!underlined(fix), "{line}");
+    }
+
+    /// A sync changes the cache: the same query runs again.
+    #[test]
+    fn a_changed_section_searches_again() {
+        let mut h = shown(IconSet::Unicode);
+        h.app.update(&Update::Section(normal()));
+        assert_eq!(searches(&mut h), [(2, "token refresh".to_owned())]);
+    }
+}

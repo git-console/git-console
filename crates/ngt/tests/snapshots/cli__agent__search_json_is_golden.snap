@@ -1,0 +1,56 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 2,
+    "more": true,
+    "next": null,
+    "total": 12,
+    "type": "end"
+  },
+  "items": [
+    {
+      "draft": true,
+      "id": "pr:gh:1000:10000",
+      "matched_in": "title",
+      "number": 10000,
+      "read_at_ms": "[time]",
+      "repo": "example-org/service-00",
+      "snippet": "Refactor the session token refresh path so retries back off (0)",
+      "state": "open",
+      "title": "Refactor the session token refresh path so retries back off (0)",
+      "type": "pr",
+      "updated_at_ms": "[time]",
+      "words": true
+    },
+    {
+      "draft": false,
+      "id": "pr:gh:1001:10001",
+      "matched_in": "title",
+      "number": 10001,
+      "read_at_ms": "[time]",
+      "repo": "example-org/service-01",
+      "snippet": "Refactor the session token refresh path so retries back off (1)",
+      "state": "open",
+      "title": "Refactor the session token refresh path so retries back off (1)",
+      "type": "pr",
+      "updated_at_ms": "[time]",
+      "words": true
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "search",
+    "query": "token refresh",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "title",
+      "snippet"
+    ]
+  }
+}

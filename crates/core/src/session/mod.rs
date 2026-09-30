@@ -238,6 +238,16 @@ pub enum Update {
         not_ready: bool,
         message: String,
     },
+    /// The PRs a search found (NEX-32), for the query sent as `seq`.
+    Searched {
+        seq: u64,
+        found: std::sync::Arc<crate::search::Found>,
+    },
+    /// A search failed; `seq` names the query.
+    SearchFailed {
+        seq: u64,
+        message: String,
+    },
     /// A re-run ready to confirm (NEX-31, ADR 0024).
     RerunPrepared(Box<crate::rerun::RerunPlan>),
     /// A re-run that did not reach the host: refused before asking, not
@@ -332,6 +342,8 @@ impl Update {
             Self::Diff { .. } => "Diff",
             Self::DiffFailed { .. } => "DiffFailed",
             Self::JobLog { .. } => "JobLog",
+            Self::Searched { .. } => "Searched",
+            Self::SearchFailed { .. } => "SearchFailed",
             Self::JobLogFailed { .. } => "JobLogFailed",
             Self::RerunPrepared(_) => "RerunPrepared",
             Self::RerunRefused { .. } => "RerunRefused",
@@ -415,6 +427,10 @@ pub enum Command {
     /// a check run's database ID. Not stored. Answered with `JobLog` or
     /// `JobLogFailed`; a newer request replaces one still running.
     JobLog { repo: String, job_id: u64 },
+    /// Search the cached PRs (NEX-32). Only the cache, never the host.
+    /// Answered with `Searched` or `SearchFailed` carrying `seq`; a newer
+    /// search replaces one still running, so the newest query wins.
+    Search { seq: u64, query: String },
     /// Colour these files of the PR's stored diff (NEX-72): read their
     /// text (stored, else from the host), then colour it in a worker.
     /// Answered with `Colours` or `ColoursFailed`.
@@ -691,6 +707,8 @@ enum Done<P> {
     Coloured(PrId, PathBuf, Result<Coloured>),
     /// A job's log, laid out as rows.
     Logged(u64, Result<crate::ci_log::LogRows>),
+    /// A search, and the cache of the account it read.
+    Searched(u64, PathBuf, Result<crate::search::Found>),
     /// A re-run prepared, and the cache of the account it read for.
     RerunPrepared(PrId, PathBuf, Result<crate::rerun::RerunPlan>),
     /// A re-run sent: what happened, and whether reading the PR again worked.
@@ -1853,6 +1871,35 @@ impl<P: Provider + Send + Sync> Session<P> {
         (true, Some(fetch))
     }
 
+    /// A search's answer, if it is for the account still on screen.
+    async fn searched(
+        &self,
+        seq: u64,
+        cache: PathBuf,
+        found: Result<crate::search::Found>,
+    ) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true;
+        }
+        match found {
+            Ok(found) => {
+                self.send(Update::Searched {
+                    seq,
+                    found: std::sync::Arc::new(found),
+                })
+                .await
+            }
+            Err(e) => {
+                tracing::warn!(code = e.code().as_str(), "search failed: {}", e.log_text());
+                self.send(Update::SearchFailed {
+                    seq,
+                    message: e.to_string(),
+                })
+                .await
+            }
+        }
+    }
+
     async fn diffed(
         &self,
         id: PrId,
@@ -2359,6 +2406,7 @@ pub async fn run<P, C, F>(
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
+    let mut search_pending: Option<Pending<'_, P>> = None;
     // One colour job at a time; later requests wait in order (NEX-72).
     let mut colour_pending: Option<Pending<'_, P>> = None;
     let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>)> =
@@ -2501,6 +2549,23 @@ pub async fn run<P, C, F>(
                         .await
                     }
                 },
+                Some(Command::Search { seq, query }) => match s.shown.clone() {
+                    Some((cache, _)) => {
+                        // A newer search replaces one still running.
+                        search_pending = Some(Box::pin(async move {
+                            let found = cache.search(query, crate::search::LIMIT).await;
+                            Done::Searched(seq, cache.path().to_owned(), found)
+                        }));
+                        true
+                    }
+                    None => {
+                        s.send(Update::SearchFailed {
+                            seq,
+                            message: "no account yet".into(),
+                        })
+                        .await
+                    }
+                },
                 Some(Command::OpenDiff(id)) => {
                     let (alive, fetch) = s.open_diff(id).await;
                     if fetch.is_some() {
@@ -2584,6 +2649,7 @@ pub async fn run<P, C, F>(
                     | Done::Diffed(..)
                     | Done::Coloured(..)
                     | Done::Logged(..)
+                    | Done::Searched(..)
                     | Done::RerunPrepared(..)
                     | Done::Rerun(..)
                     | Done::Prefetched(..)
@@ -2617,6 +2683,13 @@ pub async fn run<P, C, F>(
                         }
                     }
                     _ => unreachable!("only event syncs run here"),
+                }
+            },
+            done = async { search_pending.as_mut().expect("guarded").await }, if search_pending.is_some() => {
+                search_pending = None;
+                match done {
+                    Done::Searched(seq, cache, found) => s.searched(seq, cache, found).await,
+                    _ => unreachable!("only searches run here"),
                 }
             },
             done = async { log_pending.as_mut().expect("guarded").await }, if log_pending.is_some() => {

@@ -36,6 +36,20 @@ stored detail is `not_found` (exit 4).
 | `branch` | per repo: `repo`, `tip` (newest landed commit), `landed_at_ms`, `ci`, `failed` |
 | `end` | `count`, `total` (can exceed `count`), `more` (true: at most 500 rows are printed; narrow with `--repo` or `--since`), `next` (`null`: a snapshot has no cursor) |
 
+## `ngt search <TERM>...` (NEX-32)
+
+The cached PRs whose title or body holds every term, best first: PRs that
+hold every term as a word, then those with a term only inside a word,
+each group by rank. Only the cache: `read_at_ms` on each row says when
+ngt last read that PR. `--limit` caps the list (at most 200); `--after`
+and `--sync` are usage errors.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"search"`), `account`, `read_at_ms`, `query`, `untrusted_fields` |
+| `pr` | `id`, `repo`, `number`, `title`, `state` (`open`, `closed`, `merged`), `draft`, `matched_in` (`title`, `body`, or `null` when the terms matched in different ways), `snippet` (the text around the match; `...` where it was cut; empty when `matched_in` is `null`), `words` (every term matched as a word), `updated_at_ms`, `read_at_ms` |
+| `end` | `count`, `total` (every PR that matched), `more` (true when `total` exceeds `count`), `next` (`null`: no cursor) |
+
 ## `ngt ci rerun <PR> [--confirm]` (NEX-31, ADR 0024)
 
 A write. It reads the PR from GitHub, then every workflow run of its head

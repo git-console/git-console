@@ -3594,7 +3594,7 @@ mod search {
         let hit = &c.search("refresh".into(), 50).await.unwrap().hits[1];
         assert_eq!(hit.pr.id.number, 1);
         assert_eq!(hit.field, Some(crate::search::Field::Body));
-        let marked: Vec<_> = hit.snippet.iter().filter(|p| p.hit).collect();
+        let marked: Vec<_> = hit.snippet.parts.iter().filter(|p| p.hit).collect();
         assert_eq!(marked.len(), 1);
         assert_eq!(marked[0].text, "refresh");
     }

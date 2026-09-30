@@ -449,8 +449,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `#{mouse_sgr_flag}`; crossterm parses SGR wheel bytes whether or not ngt
   asked for them, so test the modes sent, not only the keys.
 - SQLite keeps deleted text in free pages, the WAL and FTS segments
-  unless told otherwise: `secure_delete`, FTS5 `secure-delete` and a
-  `wal_checkpoint(TRUNCATE)` after the prune (NEX-83). Prove it by
+  unless told otherwise: `secure_delete`, an FTS5 `optimize` of both
+  search indexes after a prune (NEX-32 replaced FTS5 `secure-delete`) and
+  a `wal_checkpoint(TRUNCATE)` after the prune (NEX-83). Prove it by
   searching the file bytes. A checkpoint shrinks the WAL only at its next
   reset; `journal_size_limit` alone leaves a big write's WAL in place.
 - A view's `update` runs on the UI loop. Work that grows with host data
@@ -511,6 +512,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - FTS5 `secure-delete` makes a changed body cost a page write per term:
   50 changed bodies in 10,000 PRs took 0.5 s (2 s with trigrams) against
   30 ms without. Remove deleted text with `optimize` after a prune.
+- A pushed view sends its `reopen()` command at once: a view that asks
+  for data on its own must not ask again when it is pushed (the search
+  view once sent two queries and dropped the answer to the first).
 - A search term goes to FTS5 quoted (`"…"*`); unquoted, `pr-list` and
   `--json` are syntax errors. FTS5 `snippet()` reads each body again: build
   snippets from the row (`search::snippet`).

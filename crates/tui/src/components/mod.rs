@@ -16,6 +16,7 @@ pub mod list_view;
 pub mod log;
 pub mod pr_detail;
 pub mod pr_list;
+pub mod search;
 pub(crate) mod text;
 
 use crossterm::event::KeyEvent;

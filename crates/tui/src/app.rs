@@ -612,6 +612,14 @@ impl App {
                 self.ci_target = None;
                 self.send(Command::Find(target));
             }
+            grammar::Command::Search(args) => {
+                self.bar = None;
+                // Pushed, the view asks for its query (`reopen`).
+                self.handle_action(Action::Push(Box::new(
+                    crate::components::search::SearchView::new(&args.query()),
+                )));
+                return Ok(());
+            }
             grammar::Command::Ci(args) => {
                 // `ci rerun` in the TUI opens the checks: `R` re-runs one
                 // run there, after asking (ADR 0024).
@@ -1644,6 +1652,27 @@ mod tests {
             (
                 "ci, loaded",
                 Box::new(|| Box::new(ci_view(true)) as Box<dyn Component>),
+            ),
+            (
+                "search, loaded",
+                Box::new(|| {
+                    let mut view = crate::components::search::SearchView::new("token");
+                    let _ = view.reopen();
+                    view.update(&Update::Searched {
+                        seq: 1,
+                        found: std::sync::Arc::new(ngt_core::search::Found {
+                            hits: vec![ngt_core::search::Hit {
+                                pr: fixture_pr(),
+                                field: Some(ngt_core::search::Field::Title),
+                                snippet: ngt_core::search::Snippet::default(),
+                                words: true,
+                            }],
+                            total: 1,
+                        }),
+                    });
+                    view.handle_key(KeyEvent::from(KeyCode::Esc));
+                    Box::new(view) as Box<dyn Component>
+                }),
             ),
             (
                 "ci board, reading",

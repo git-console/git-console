@@ -125,6 +125,62 @@ pub async fn landed(
     Ok(render(out, meta, rows, agent::landed_end(&feed), gaps))
 }
 
+/// The cached PRs that hold every term (NEX-32), best first. Only the
+/// cache; `--limit` caps the list at `search::LIMIT`.
+pub async fn search(
+    args: &ngt_core::grammar::SearchArgs,
+    opts: &Options,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    use ngt_core::text::clean;
+    if opts.after.is_some() {
+        return Err(Error::Usage(
+            "`search` lists the best matches first: --after works only with `activity`".into(),
+        ));
+    }
+    if let Some(f) = &opts.fields {
+        agent::check_fields("search", f)?;
+    }
+    let limit = opts
+        .limit
+        .unwrap_or(ngt_core::search::LIMIT)
+        .min(ngt_core::search::LIMIT);
+    let query = args.query();
+    let found = src.cache.search(query.clone(), limit).await?;
+    if out == OutputMode::Human {
+        let mut lines: Vec<String> = found
+            .hits
+            .iter()
+            .map(|h| {
+                let snippet = h.snippet.text("...");
+                format!(
+                    "{}#{}  {}\n    {}",
+                    clean(&h.pr.pr_ref.full_name),
+                    h.pr.pr_ref.number,
+                    clean(&h.pr.title),
+                    snippet
+                )
+            })
+            .collect();
+        lines.push(format!(
+            "{} of {} PRs · from the cache · {}",
+            found.hits.len(),
+            found.total,
+            src.account
+        ));
+        return Ok(lines.join("\n"));
+    }
+    let meta = agent::search_meta(&src.account, &query, src.now_ms);
+    let end = agent::search_end(&found);
+    let rows = found
+        .hits
+        .iter()
+        .map(|h| agent::project(agent::search_hit(h), opts.fields.as_deref()))
+        .collect();
+    Ok(render(out, meta, rows, end, None))
+}
+
 /// Why one PR waits (NEX-101), from the stored detail: GitHub's merge
 /// state and what blocks it. Without a stored detail: `not_found`, with
 /// the hint to pass `--sync`.

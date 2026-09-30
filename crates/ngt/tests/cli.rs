@@ -592,6 +592,59 @@ mod agent {
         assert!(std::fs::read(&db).unwrap() == bytes, "the cache changed");
     }
 
+    /// NEX-32: `search` reads the cache only; its JSON is golden, with
+    /// times masked. Best first: every fixture title matches as words, so
+    /// the newest update wins.
+    #[test]
+    fn search_json_is_golden() {
+        let sb = Sandbox::new("agent-search");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 12);
+        let out = sb.run(
+            &["search", "token", "refresh", "--json", "--limit", "2"],
+            &[],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["meta"]["read_at_ms"] = "[time]".into();
+        for row in v["items"].as_array_mut().unwrap() {
+            row["updated_at_ms"] = "[time]".into();
+            row["read_at_ms"] = "[time]".into();
+        }
+        insta::assert_json_snapshot!(v);
+        // Search syntax is text; a term that starts with - follows --.
+        let out = records(&sb.run(&["search", "--ndjson", "--", "--json", "OR"], &[]));
+        assert_eq!(out.last().unwrap()["total"], 0);
+        let out = records(&sb.run(&["search", "--ndjson", "--fields", "number", "back"], &[]));
+        assert_eq!(out.len(), 12 + 2, "meta, every PR, end");
+        assert_eq!(
+            out[1],
+            serde_json::json!({ "type": "pr", "number": 10_000 })
+        );
+    }
+
+    /// Wrong uses of `search` are usage errors; no cache yet is not found.
+    #[test]
+    fn search_refuses_what_it_cannot_do() {
+        let sb = Sandbox::new("agent-search-wrong");
+        let out = sb.run(&["search", "token", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "no cache yet");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 2);
+        for args in [
+            &["search", "--json"][..],
+            &["search", "token", "--sync"][..],
+            &["search", "token", "--ndjson", "--after", "x"][..],
+            &["search", "token", "--ndjson", "--fields", "nope"][..],
+        ] {
+            let out = sb.run(args, &[]);
+            assert_eq!(out.status.code(), Some(2), "{args:?}");
+        }
+    }
+
     /// `landed` is a snapshot: its shape without data, and no cursor.
     #[test]
     fn landed_is_a_snapshot() {

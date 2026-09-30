@@ -105,6 +105,19 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
         "activity" => &[
             "id", "seq", "repo", "kind", "ref", "before", "after", "actor", "at", "at_ms",
         ],
+        "search" => &[
+            "id",
+            "repo",
+            "number",
+            "title",
+            "state",
+            "draft",
+            "matched_in",
+            "snippet",
+            "words",
+            "updated_at_ms",
+            "read_at_ms",
+        ],
         _ => &[
             "repo",
             "oid",
@@ -310,6 +323,62 @@ pub fn landed_end(feed: &Feed) -> Value {
         "count": feed.rows.len(),
         "total": feed.total,
         "more": (feed.rows.len() as u64) < feed.total,
+        "next": Value::Null,
+    })
+}
+
+// `ngt search` (NEX-32): cached PRs whose title or body holds every term.
+
+/// Fields of a search record that hold host text.
+pub const UNTRUSTED_SEARCH: &[&str] = &["repo", "title", "snippet"];
+
+/// The `meta` record of `search`. Only the cache: no sync time, each row
+/// says when ngt read it.
+pub fn search_meta(account: &str, query: &str, now_ms: i64) -> Value {
+    json!({
+        "type": "meta",
+        "schema": SCHEMA,
+        "command": "search",
+        "account": account,
+        "read_at_ms": now_ms,
+        "query": clean(query),
+        "untrusted_fields": UNTRUSTED_SEARCH,
+    })
+}
+
+/// One PR a search found. `matched_in` is `title`, `body`, or null when
+/// the terms matched in different ways; `words` is true when every term
+/// matched as a word (these rank first).
+pub fn search_hit(hit: &crate::search::Hit) -> Value {
+    use crate::search::Field;
+    let pr = &hit.pr;
+    json!({
+        "type": "pr",
+        "id": pr.id.to_string(),
+        "repo": clean(&pr.pr_ref.full_name),
+        "number": pr.pr_ref.number,
+        "title": clean(&pr.title),
+        "state": pr.state.as_str(),
+        "draft": pr.is_draft,
+        "matched_in": match hit.field {
+            Some(Field::Title) => Value::from("title"),
+            Some(Field::Body) => Value::from("body"),
+            None => Value::Null,
+        },
+        "snippet": hit.snippet.text("..."),
+        "words": hit.words,
+        "updated_at_ms": pr.updated_at_ms,
+        "read_at_ms": pr.fetched_at_ms,
+    })
+}
+
+/// The `end` record of `search`: best first, no cursor.
+pub fn search_end(found: &crate::search::Found) -> Value {
+    json!({
+        "type": "end",
+        "count": found.hits.len(),
+        "total": found.total,
+        "more": found.hits.len() < found.total,
         "next": Value::Null,
     })
 }

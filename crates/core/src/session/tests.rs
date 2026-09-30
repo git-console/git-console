@@ -5299,3 +5299,33 @@ mod rerun {
         assert_eq!(state.reruns.lock().unwrap().len(), 2, "each sent once");
     }
 }
+
+/// NEX-32: a search reads the cache of the account on screen and echoes
+/// the query's number, so the view can drop an older answer.
+#[tokio::test(start_paused = true)]
+async fn a_search_answers_with_its_query_number() {
+    fresh_clock();
+    let (mut run, _state, _dir) = open_session("search").await;
+    run.send(Command::Search {
+        seq: 5,
+        query: "body".into(),
+    })
+    .await;
+    let Update::Searched { seq, found } = run.until(|u| matches!(u, Update::Searched { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(seq, 5);
+    assert_eq!(found.total, 1);
+    assert_eq!(found.hits[0].pr.id, pr_id(1));
+    run.send(Command::Search {
+        seq: 6,
+        query: "nothing-like-it".into(),
+    })
+    .await;
+    let Update::Searched { seq, found } = run.until(|u| matches!(u, Update::Searched { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!((seq, found.total), (6, 0));
+}

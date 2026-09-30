@@ -168,6 +168,13 @@ where
             ..
         })
     );
+    let search = matches!(command, Command::Search(_));
+    // `search` reads only the cache; `ngt sync` first refreshes it.
+    if search && cli.sync {
+        return Err(Error::Usage(
+            "`search` reads only the cache: run `ngt sync` first for fresh data".into(),
+        ));
+    }
     let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
     if status && paging {
         return Err(Error::Usage(
@@ -184,10 +191,10 @@ where
                 .into(),
         ));
     }
-    if !feed && !status && !rerun && cli.feed_flags() {
+    if !feed && !status && !rerun && !search && cli.feed_flags() {
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with `activity`, \
-             `landed` and `pr status`"
+             `landed`, `search` and `pr status`"
                 .into(),
         ));
     }
@@ -249,6 +256,12 @@ where
         Command::Activity(args) => {
             let src = source(world(cli.sync)).await?;
             feeds::activity(args, &cli.options(), out, &src)
+                .await
+                .map(Printed::from)
+        }
+        Command::Search(args) => {
+            let src = source(Fetch::Nothing).await?;
+            feeds::search(args, &cli.options(), out, &src)
                 .await
                 .map(Printed::from)
         }

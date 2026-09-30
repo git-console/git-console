@@ -626,6 +626,88 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-32: `:search` at its limit: 200 hits, each with a long snippet.
+/// Their arrival and every key, typing included, fit the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_search_repaints_within_budget() {
+    use ngt_core::search::{Field, Found, Hit, Part, Snippet};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    for c in ":search token".chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let hits: Vec<Hit> = (0..ngt_core::search::LIMIT as u64)
+        .map(|i| Hit {
+            pr: queue::pr(i),
+            field: Some(Field::Body),
+            snippet: Snippet {
+                parts: vec![
+                    Part {
+                        text: "the session ".repeat(4),
+                        hit: false,
+                    },
+                    Part {
+                        text: "token".into(),
+                        hit: true,
+                    },
+                    Part {
+                        text: " refresh path retries with back-off ".repeat(3),
+                        hit: false,
+                    },
+                ],
+                cut_start: true,
+                cut_end: true,
+            },
+            words: true,
+        })
+        .collect();
+    let found = Found { total: 5_000, hits };
+    let mut arrivals: Vec<Duration> = (1..=20u64)
+        .map(|seq| {
+            // Each answer is for the newest query the view sent.
+            app.handle_key(KeyEvent::from(KeyCode::Char(if seq % 2 == 0 {
+                'x'
+            } else {
+                'y'
+            })));
+            let update = ngt_core::session::Update::Searched {
+                seq: seq + 1,
+                found: std::sync::Arc::new(found.clone()),
+            };
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Up,
+        KeyCode::Char('z'),
+        KeyCode::Backspace,
+    ];
+    let mut times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!("search: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
 /// NEX-31: the `:ci` board at the list limit: 1,000 failing or running
 /// PRs, each with a detail of 60 checks. Its arrival and every key fit
 /// the budget.
