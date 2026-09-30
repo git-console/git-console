@@ -1156,7 +1156,10 @@ pub struct RerunReport {
     pub pr_ref: ngt_proto::PrRef,
     /// The head the runs were read for.
     pub head: String,
+    /// The re-runs were sent (`--confirm` with the matching plan).
     pub confirm: bool,
+    /// What the dry run names; `--confirm` needs it (NEX-45).
+    pub plan_id: String,
     pub runs: Vec<(crate::rerun::RerunPlan, Option<crate::rerun::RerunOutcome>)>,
 }
 
@@ -1198,6 +1201,7 @@ pub fn rerun_records(
         pr: report.pr_ref.to_string(),
         head: report.head.clone(),
         confirm: report.confirm,
+        plan_id: report.plan_id.clone(),
         untrusted_fields: UNTRUSTED_RERUN,
         // The meta names the PR: its repo counts even with no run.
         trust: Trust::strictest(
@@ -1595,6 +1599,7 @@ mod rerun_tests {
             pr_ref: pr_ref.clone(),
             head: "a".repeat(40),
             confirm,
+            plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
             runs: outcomes
                 .iter()
                 .enumerate()
@@ -1968,6 +1973,7 @@ mod golden {
                     pr_ref: pr_ref.clone(),
                     head: "a".repeat(40),
                     confirm,
+                    plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
                     runs: outcomes
                         .into_iter()
                         .enumerate()

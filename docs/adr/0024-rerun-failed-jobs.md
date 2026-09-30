@@ -42,5 +42,7 @@ A re-run uses the three steps of ADR 0019, with its own small types
 ## Consequences
 - The CLI's `ngt ci rerun <pr>` (NEX-31, next) uses the same steps: without
   `--confirm` it prints what it would re-run and exits 6 (`refused_write`).
+  Since NEX-45, `--confirm` takes the dry run's `plan_id` and sends only
+  those runs at those attempts (exit 11 when they changed).
 - A single job's re-run (`/actions/jobs/{id}/rerun`) can follow the same
   way when it is asked for.

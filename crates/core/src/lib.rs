@@ -24,6 +24,7 @@ pub mod landed;
 pub mod merge;
 pub mod next;
 pub mod paths;
+pub mod plan;
 pub mod provider;
 pub mod records;
 pub mod rerun;

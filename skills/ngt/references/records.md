@@ -70,17 +70,19 @@ and `--sync` are usage errors.
 | `commit` | a landed commit: `repo`, `oid`, `headline`, `snippet`, `pr` (the number it landed through, or `null`), `author`, `landed_at_ms`, `words` |
 | `end` | `count` (records printed), `total` (every PR that matched), `commits_total` (every landed commit that matched), `more` (true when either list was cut), `next` (`null`: no cursor) |
 
-## `ngt ci rerun <PR> [--confirm]` (NEX-31, ADR 0024)
+## `ngt ci rerun <PR> [--confirm <PLAN_ID>]` (NEX-31, ADR 0024)
 
 A write. It reads the PR from GitHub, then every workflow run of its head
 that ended with a job that did not pass. Without `--confirm` nothing is
-sent and the exit status is 6 (0 when nothing failed). With `--confirm`
-each run is sent once, one at a time; the exit status is 1 when one is
-`unknown` or `failed`.
+sent and the exit status is 6 (0 when nothing failed); `meta.plan_id`
+names what it would send. `--confirm <plan_id>` sends each run once, one
+at a time; the exit status is 1 when one is `unknown` or `failed`. When
+the head or a failed run (or its attempt) changed since the dry run,
+nothing is sent and the exit status is 11 (`plan_stale`) (NEX-45).
 
 | Record | Fields |
 |---|---|
-| `meta` | `schema`, `command` (`"ci rerun"`), `account`, `read_at_ms`, `pr`, `head`, `confirm`, `untrusted_fields` |
+| `meta` | `schema`, `command` (`"ci rerun"`), `account`, `read_at_ms`, `pr`, `head`, `confirm`, `plan_id`, `untrusted_fields` |
 | `rerun` | `run_id`, `workflow`, `attempt` (before), `commit`, `jobs` (the jobs that did not pass), `outcome` (`would_rerun`, `started`, `accepted`, `unknown`, `failed`), `new_attempt` (for `started`), `message` (for `unknown` and `failed`) |
 | `end` | `runs`, `sent` |
 

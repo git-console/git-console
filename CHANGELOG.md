@@ -6,6 +6,12 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Changed
+- `ngt ci rerun --confirm` takes the `plan_id` its dry run printed, and
+  sends only what that dry run showed. When the PR's head or its failed
+  runs changed since, it sends nothing and exits 11 (`plan_stale`). A
+  bare `--confirm` is now a usage error (NEX-45).
+
 ### Added
 - `ngt next` marks each PR the user snoozed in the TUI and that has not
   changed since (`snoozed: true`, and a count in `meta`). It hides

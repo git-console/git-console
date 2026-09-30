@@ -18,7 +18,7 @@ threads, fix, then wait with `ngt watch pr` in a background monitor.
 ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-push|merge|branch] [--since 12h] [--limit N] [--fields a,b]
 ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
 ngt pr status OWNER/NAME#N --ndjson [--sync]
-ngt ci rerun  OWNER/NAME#N --ndjson [--confirm]
+ngt ci rerun  OWNER/NAME#N --ndjson [--confirm PLAN_ID]
 ngt ci failures OWNER/NAME#N --ndjson [--max-bytes N]
 ngt pr threads OWNER/NAME#N --ndjson [--sync] [--unresolved] [--after CURSOR]
 ngt watch pr  OWNER/NAME#N --until checks|failure|ready|merged|review
@@ -89,9 +89,12 @@ ngt next      --ndjson [--sync]
   at the first failed check; then run `ngt ci failures`.
 - **Re-run the failed jobs of a PR?** `ngt ci rerun OWNER/NAME#N --ndjson`
   is a write. Without `--confirm` it sends nothing: it lists each failed
-  run of the PR's head (`outcome: "would_rerun"`) and exits 6. Show that
-  list to the user; add `--confirm` only when they asked for the re-run.
-  With it, each run is sent once: `started` (with `new_attempt`),
+  run of the PR's head (`outcome: "would_rerun"`), prints a `plan_id` in
+  `meta` and exits 6. Show that list to the user; add
+  `--confirm <plan_id>` only when they asked for the re-run. It sends
+  exactly what the dry run showed: when the head or the runs changed
+  since, it sends nothing and exits 11 (`plan_stale`); run the dry run
+  again and show the new list. Each run is sent once: `started` (with `new_attempt`),
   `accepted` (GitHub has not shown the attempt yet), `unknown` (the
   answer was lost: check the run before you try again) or `failed`.
 - **Is main green?** Read the `branch` records of `ngt landed`: one per
@@ -130,7 +133,9 @@ ngt next      --ndjson [--sync]
   `cursor_gone`: list again without `--after`, then go on from the new
   `end.next` (it follows a rebuilt cache or `ngt sync --full`); 8
   `read_only`: writes are off, nothing was sent; do not try another way;
-  9 and 10: a `watch` ended without its state (see its `end` record). Errors are one JSON object on stderr, with `code`,
+  9 and 10: a `watch` ended without its state (see its `end` record);
+  11 `plan_stale`: the write changed since its dry run, nothing was
+  sent. Errors are one JSON object on stderr, with `code`,
   `message` and often `remediation`.
 
 Record fields: [references/records.md](references/records.md). The

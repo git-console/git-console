@@ -630,7 +630,10 @@ pub struct RerunMeta {
     pub read_at_ms: i64,
     pub pr: String,
     pub head: String,
+    /// The re-runs were sent.
     pub confirm: bool,
+    /// Pass it to `--confirm` to send what this dry run names (NEX-45).
+    pub plan_id: String,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }

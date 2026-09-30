@@ -23,11 +23,12 @@ Exit status:
   3    auth: no token, or the host refused it
   4    not_found
   5    rate_limited
-  6    refused_write: a write without --confirm
+  6    refused_write: a write without --confirm (a dry run)
   7    cursor_gone: list again without --after
   8    read_only: a write in read-only mode; nothing was sent
   9    watch_ended: the PR closed or merged before the watched state
   10   watch_timeout: the watched state had not come at --timeout
+  11   plan_stale: the write changed since its dry run; nothing was sent
   101  crash; the message names the log
   128+n  the TUI stopped by signal n
 Errors are one JSON object on stderr when stdout is not a terminal.
@@ -139,7 +140,8 @@ pub enum Fetch {
     /// `confirm` (`ci rerun`, NEX-31, ADR 0024).
     Rerun {
         target: ngt_core::grammar::PrTarget,
-        confirm: bool,
+        /// The dry run's `plan_id`; `None`: a dry run.
+        confirm: Option<String>,
     },
     /// Why a PR's CI failed (`ci failures`, NEX-81).
     Failures {
@@ -319,7 +321,7 @@ where
                 let target = ngt_core::grammar::PrTarget::parse(&r.pr)?;
                 let src = source(Fetch::Rerun {
                     target,
-                    confirm: r.confirm,
+                    confirm: r.confirm.clone(),
                 })
                 .await?;
                 let Some(report) = &src.rerun else {

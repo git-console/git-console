@@ -22,8 +22,9 @@ prints bounded records. Only step 5 writes, and only when the user agrees.
    threads with a new comment.
 4. **Fix, test and push** in the user's working copy, as they asked.
 5. **Only when the user agrees:** re-run a flaky check with
-   `ngt ci rerun OWNER/NAME#N --ndjson --confirm` (without `--confirm` it
-   only says what it would re-run). Answering or resolving a thread is the
+   `ngt ci rerun OWNER/NAME#N --ndjson`, show the user what it would
+   re-run, then `--confirm <plan_id>` with the `plan_id` it printed. Exit
+   11 means the runs changed since: run it again without `--confirm`. Answering or resolving a thread is the
    user's decision; the ngt CLI has no command that writes threads.
 6. **Wait, do not poll.** Run the watch in a background monitor (Claude
    Code: the Monitor tool):

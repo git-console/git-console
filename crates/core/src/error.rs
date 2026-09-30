@@ -32,6 +32,8 @@ pub enum ErrorCode {
     WatchEnded,
     /// `watch`: the state had not come at the timeout (NEX-81).
     WatchTimeout,
+    /// A write's plan ID does not match what it would send now (NEX-45).
+    PlanStale,
 }
 
 impl schemars::JsonSchema for ErrorCode {
@@ -71,6 +73,7 @@ impl ErrorCode {
         Self::ReadOnly,
         Self::WatchEnded,
         Self::WatchTimeout,
+        Self::PlanStale,
     ];
 
     /// The name agents match on.
@@ -93,6 +96,7 @@ impl ErrorCode {
             Self::ReadOnly => "read_only",
             Self::WatchEnded => "watch_ended",
             Self::WatchTimeout => "watch_timeout",
+            Self::PlanStale => "plan_stale",
         }
     }
 
@@ -108,6 +112,7 @@ impl ErrorCode {
             Self::ReadOnly => 8,
             Self::WatchEnded => 9,
             Self::WatchTimeout => 10,
+            Self::PlanStale => 11,
             Self::Interrupted => 130,
             Self::Config
             | Self::Io
@@ -178,6 +183,9 @@ pub enum Error {
     /// Read-only mode refused a write before it was sent (NEX-82).
     #[error("read-only mode: ngt sends no writes; nothing was sent")]
     ReadOnly,
+    /// `--confirm <plan_id>` no longer matches the write (NEX-45).
+    #[error("{0}")]
+    PlanStale(String),
 }
 
 /// SQLite's words for a damaged file: corrupt, or not a database.
@@ -241,6 +249,7 @@ impl Error {
             Self::Internal(_) => ErrorCode::Internal,
             Self::CursorGone(_) => ErrorCode::CursorGone,
             Self::ReadOnly => ErrorCode::ReadOnly,
+            Self::PlanStale(_) => ErrorCode::PlanStale,
         }
     }
 
@@ -275,6 +284,11 @@ impl Error {
             Self::NotImplemented(_) => {
                 Some("Run `ngt` on a terminal: the TUI has this command.".into())
             }
+            Self::PlanStale(_) => Some(
+                "Run the command again without --confirm, check what it would send, then \
+                 confirm with the plan_id it prints."
+                    .into(),
+            ),
             Self::ReadOnly => Some(
                 "To write, unset NGT_READ_ONLY and remove `read_only = true` from `[safety]` in \
                  the config."
@@ -331,6 +345,7 @@ mod tests {
             (ErrorCode::ReadOnly, "read_only", 8),
             (ErrorCode::WatchEnded, "watch_ended", 9),
             (ErrorCode::WatchTimeout, "watch_timeout", 10),
+            (ErrorCode::PlanStale, "plan_stale", 11),
         ];
         for (code, name, status) in table {
             assert_eq!(code.as_str(), name);

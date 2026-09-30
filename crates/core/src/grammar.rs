@@ -191,7 +191,9 @@ pub struct CiFailuresArgs {
 const RERUN_HELP: &str = "Re-run the failed jobs of every failed workflow run on the PR's head.
 
 Without --confirm nothing is sent: it prints each run it would re-run, with
-its jobs, and exits with status 6 (refused_write). With --confirm it sends
+its jobs and a plan_id, and exits with status 6 (refused_write). With
+--confirm <plan_id> it checks that the runs to re-run are still the ones
+that plan named (else exit 11, plan_stale, and nothing is sent), then sends
 one run at a time, each once (GitHub has no idempotency key), and reports
 whether each re-run started. Needs the repo scope, or Actions write for a
 fine-grained token.";
@@ -200,9 +202,9 @@ fine-grained token.";
 pub struct CiRerunArgs {
     /// A pull request: `owner/repo#123`, a URL, or a stable ID.
     pub pr: String,
-    /// Send the re-runs. Without it, only say what would be re-run.
-    #[arg(long)]
-    pub confirm: bool,
+    /// Send the re-runs the dry run named: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
@@ -567,11 +569,11 @@ mod tests {
             }))
         );
         assert_eq!(
-            parse_bar("ci rerun o/r#12 --confirm").unwrap(),
+            parse_bar("ci rerun o/r#12 --confirm p1.abc.1234").unwrap(),
             BarOutcome::Run(Command::Ci(CiArgs {
                 action: Some(CiAction::Rerun(CiRerunArgs {
                     pr: "o/r#12".into(),
-                    confirm: true
+                    confirm: Some("p1.abc.1234".into())
                 })),
                 pr: None
             }))

@@ -77,7 +77,15 @@ pub async fn source(
 ) -> Result<ngt_cli::feeds::Source> {
     let state_dir = dirs.state.clone();
     // A refused write reads nothing first; the provider refuses it too.
-    if read_only && matches!(fetch, ngt_cli::Fetch::Rerun { confirm: true, .. }) {
+    if read_only
+        && matches!(
+            fetch,
+            ngt_cli::Fetch::Rerun {
+                confirm: Some(_),
+                ..
+            }
+        )
+    {
         return Err(Error::ReadOnly);
     }
     let last = {
@@ -97,7 +105,7 @@ pub async fn source(
                 sync = Some(sync_all(&c.provider, &c.cache, &sections, &repos, args).await);
             }
             ngt_cli::Fetch::Rerun { target, confirm } => {
-                rerun = Some(rerun_pr(&c.provider, &c.cache, target, *confirm).await?);
+                rerun = Some(rerun_pr(&c.provider, &c.cache, target, confirm.as_deref()).await?);
             }
             ngt_cli::Fetch::Failures { target, max_bytes } => {
                 failures = Some(
@@ -259,7 +267,7 @@ async fn rerun_pr<P: ngt_core::provider::Provider>(
     provider: &P,
     cache: &Cache,
     target: &ngt_core::grammar::PrTarget,
-    confirm: bool,
+    confirm: Option<&str>,
 ) -> Result<ngt_core::agent::RerunReport> {
     ngt_core::agent::fetch_pr(provider, cache, target, ngt_core::time::now_ms).await?;
     let pr = ngt_core::agent::pr_for_status(cache, target).await?;
@@ -272,9 +280,15 @@ async fn rerun_pr<P: ngt_core::provider::Provider>(
             what: "the PR's head commit".into(),
         })?;
     let plans = ngt_core::rerun::plans(provider, &pr.summary.id, &pr.summary.pr_ref, &head).await?;
+    // Only the plan the dry run showed is sent (NEX-45): nothing goes out
+    // when the head or the runs changed since.
+    let plan_id = ngt_core::rerun::plan_id(&pr.summary.id, &head, &plans);
+    if let Some(given) = confirm {
+        ngt_core::plan::check(given, &plan_id)?;
+    }
     let mut runs = Vec::with_capacity(plans.len());
     for plan in plans {
-        let outcome = if confirm {
+        let outcome = if confirm.is_some() {
             let o = ngt_core::rerun::send(provider, &plan).await;
             // The kind only: a failure's text is the host's (ADR 0008).
             tracing::info!(
@@ -291,7 +305,8 @@ async fn rerun_pr<P: ngt_core::provider::Provider>(
     Ok(ngt_core::agent::RerunReport {
         pr_ref: pr.summary.pr_ref,
         head,
-        confirm,
+        confirm: confirm.is_some(),
+        plan_id,
         runs,
     })
 }

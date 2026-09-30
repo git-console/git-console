@@ -36,6 +36,21 @@ pub struct RerunPlan {
     pub pr_head: Option<String>,
 }
 
+/// The plan ID of re-running these runs of a PR's head (NEX-45): each
+/// run and its attempt, so a new attempt or another failed run is
+/// another plan.
+pub fn plan_id(pr: &PrId, head: &str, plans: &[RerunPlan]) -> String {
+    let mut runs: Vec<String> = plans
+        .iter()
+        .map(|p| format!("{}:{}", p.run.id, p.run.attempt))
+        .collect();
+    runs.sort();
+    let pr = pr.to_string();
+    let mut parts = vec!["ci rerun", pr.as_str(), head];
+    parts.extend(runs.iter().map(String::as_str));
+    crate::plan::id(head, &parts)
+}
+
 /// What happened after the request was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RerunOutcome {
@@ -247,6 +262,44 @@ mod tests {
             describe(&plan("completed", &["a"], &"a".repeat(40))).len(),
             3
         );
+    }
+
+    /// NEX-45: a dry run's plan ID confirms only what it showed. Another
+    /// head, another run, a new attempt or another PR is another plan;
+    /// the order the host lists runs in is not.
+    #[test]
+    fn the_plan_id_names_the_head_and_each_run_attempt() {
+        let head = "a".repeat(40);
+        let one = plan("completed", &["a"], &head);
+        let two = RerunPlan {
+            run: RunInfo {
+                id: 43,
+                ..one.run.clone()
+            },
+            ..one.clone()
+        };
+        let id = |plans: &[RerunPlan]| plan_id(&one.pr, &head, plans);
+        let both = id(&[one.clone(), two.clone()]);
+        assert!(both.starts_with("p1.aaaaaaaaaaaa."), "{both}");
+        assert_eq!(both, id(&[two.clone(), one.clone()]));
+        assert_ne!(both, id(std::slice::from_ref(&one)));
+        assert_ne!(
+            both,
+            plan_id(&one.pr, &"b".repeat(40), &[one.clone(), two.clone()])
+        );
+        let again = RerunPlan {
+            run: RunInfo {
+                attempt: 2,
+                ..two.run.clone()
+            },
+            ..two.clone()
+        };
+        assert_ne!(both, id(&[one.clone(), again]));
+        let other_pr = PrId {
+            number: 8,
+            ..one.pr.clone()
+        };
+        assert_ne!(both, plan_id(&other_pr, &head, &[one, two]));
     }
 
     #[test]

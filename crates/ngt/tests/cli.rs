@@ -991,7 +991,13 @@ fn ci_rerun_checks_its_input_and_needs_a_token() {
         "auth",
         "--ndjson is taken"
     );
-    let no_token = sb.run(&["--json", "ci", "rerun", "o/r#1", "--confirm"], &[]);
+    // NEX-45: `--confirm` names the plan the dry run printed.
+    let bare = sb.run(&["--json", "ci", "rerun", "o/r#1", "--confirm"], &[]);
+    assert_eq!(json_error(&bare)["error"]["code"], "usage", "{bare:?}");
+    let no_token = sb.run(
+        &["--json", "ci", "rerun", "o/r#1", "--confirm", "p1.abc.0123"],
+        &[],
+    );
     assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
     assert_eq!(json_error(&no_token)["error"]["code"], "auth");
 }
@@ -1003,7 +1009,7 @@ fn ci_rerun_checks_its_input_and_needs_a_token() {
 #[test]
 fn read_only_refuses_a_confirmed_write_before_anything_else() {
     let sb = Sandbox::new("read-only");
-    let confirmed = ["--json", "ci", "rerun", "o/r#1", "--confirm"];
+    let confirmed = ["--json", "ci", "rerun", "o/r#1", "--confirm", "p1.abc.0123"];
     let refused = |env: &[(&str, &str)]| {
         let out = sb.run(&confirmed, env);
         assert_eq!(out.status.code(), Some(8), "{env:?}: {out:?}");

@@ -761,9 +761,14 @@
               "type": "string"
             },
             "confirm": {
+              "description": "The re-runs were sent.",
               "type": "boolean"
             },
             "head": {
+              "type": "string"
+            },
+            "plan_id": {
+              "description": "Pass it to `--confirm` to send what this dry run names (NEX-45).",
               "type": "string"
             },
             "pr": {
@@ -796,6 +801,7 @@
             "pr",
             "head",
             "confirm",
+            "plan_id",
             "untrusted_fields",
             "trust"
           ],
@@ -3544,7 +3550,8 @@
           "cursor_gone",
           "read_only",
           "watch_ended",
-          "watch_timeout"
+          "watch_timeout",
+          "plan_stale"
         ],
         "type": "string"
       }
@@ -3574,6 +3581,7 @@
     "network": 1,
     "not_found": 4,
     "not_implemented": 1,
+    "plan_stale": 11,
     "rate_limited": 5,
     "read_only": 8,
     "refused_write": 6,

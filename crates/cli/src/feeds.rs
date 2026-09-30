@@ -541,7 +541,10 @@ pub fn rerun(
                     report.head.chars().take(12).collect::<String>()
                 ));
             } else if !report.confirm {
-                lines.push("nothing was sent; add --confirm to send these re-runs".into());
+                lines.push(format!(
+                    "nothing was sent; to send these re-runs: --confirm {}",
+                    report.plan_id
+                ));
             }
             lines.push(format!("as {account}"));
             lines.join("\n")
@@ -952,6 +955,7 @@ mod tests {
             pr_ref: pr_ref.clone(),
             head: "a".repeat(40),
             confirm,
+            plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
             runs: vec![
                 (plan(11, "Lint", &["lint", "vet"]), outcomes[0].clone()),
                 (plan(12, "Tests", &["test (linux)"]), outcomes[1].clone()),

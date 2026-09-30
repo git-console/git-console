@@ -6,5 +6,5 @@ Lint · run 11 · attempt 1 · jobs: lint, vet
   would re-run
 Tests · run 12 · attempt 1 · jobs: test (linux)
   would re-run
-nothing was sent; add --confirm to send these re-runs
+nothing was sent; to send these re-runs: --confirm p1.aaaaaaaaaaaa.0123456789abcdef
 as me@github.com
