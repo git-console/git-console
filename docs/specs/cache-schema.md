@@ -227,6 +227,12 @@ changes: a detail write deletes the commits no longer in the PR and adds
 the new ones, so the indexes change only for what changed. An answer that
 did not ask for commits keeps the stored ones.
 
+Schema step 28 (NEX-81) adds, for `pr threads`, each comment's
+`author_association` and `state` (`SUBMITTED`, or `PENDING` for the
+viewer's own unsent review), verbatim, and each thread's
+`viewer_can_resolve` (0 or 1). Rows stored before are NULL: not known,
+and the records say `"unknown"`. The next detail fetch fills them.
+
 ## Rules
 
 1. One section fetch is one transaction (`Cache::record_section_fetch`). A

@@ -688,6 +688,16 @@ CREATE TRIGGER pr_commit_au AFTER UPDATE OF message ON pr_commits
   INSERT INTO pr_commit_trigram (rowid, message) VALUES (new.commit_pk, new.message);
 END;
 "#,
+    // Step 28 (NEX-81): for `pr threads`, each comment's author tie to
+    // the repo and its state (a PENDING one is the viewer's unsent
+    // review), and whether the viewer may resolve a thread. NULL for
+    // rows stored before: not known.
+    r#"
+ALTER TABLE review_comments ADD COLUMN author_association TEXT;
+ALTER TABLE review_comments ADD COLUMN state TEXT;
+ALTER TABLE review_threads ADD COLUMN viewer_can_resolve INTEGER
+  CHECK (viewer_can_resolve IN (0, 1));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

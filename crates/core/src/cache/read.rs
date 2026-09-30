@@ -1626,7 +1626,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let mut stmt = conn
         .prepare(
             "SELECT thread_node_id, path, line, original_line, start_line, diff_side,
-                    is_resolved, is_outdated, comments_total
+                    is_resolved, is_outdated, comments_total, viewer_can_resolve
              FROM review_threads WHERE pr_pk = ?1
              ORDER BY path, coalesce(line, original_line), thread_node_id",
         )
@@ -1643,13 +1643,15 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                 r.get::<_, bool>(6)?,
                 r.get::<_, bool>(7)?,
                 r.get::<_, i64>(8)?,
+                r.get::<_, Option<bool>>(9)?,
             ))
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
         .map_err(err("read threads"))?;
     let mut comments = conn
         .prepare(
-            "SELECT comment_db_id, author_login, author_is_bot, body, created_at_ms, diff_hunk
+            "SELECT comment_db_id, author_login, author_is_bot, body, created_at_ms, diff_hunk,
+                    author_association, state
              FROM review_comments WHERE thread_node_id = ?1
              ORDER BY created_at_ms, comment_db_id",
         )
@@ -1659,7 +1661,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
             .transpose()
     };
     let mut threads = Vec::with_capacity(rows.len());
-    for (node_id, path, l, ol, sl, side, resolved, outdated, total) in rows {
+    for (node_id, path, l, ol, sl, side, resolved, outdated, total, can_resolve) in rows {
         let list = comments
             .query_map([&node_id], |r| {
                 Ok(CommentRecord {
@@ -1669,6 +1671,8 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                     body: r.get(3)?,
                     created_at_ms: r.get(4)?,
                     diff_hunk: r.get(5)?,
+                    author_association: r.get(6)?,
+                    state: r.get(7)?,
                 })
             })
             .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
@@ -1684,6 +1688,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
             is_outdated: outdated,
             comments: list,
             comments_total: count(total)?,
+            viewer_can_resolve: can_resolve,
         });
     }
     Ok(Some(PrDetailView {

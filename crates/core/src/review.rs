@@ -399,6 +399,8 @@ mod tests {
             body: String::new(),
             created_at_ms: at,
             diff_hunk: String::new(),
+            author_association: None,
+            state: None,
         };
         let th = |comments: Vec<CommentRecord>| ThreadRecord {
             node_id: "T".into(),
@@ -411,6 +413,7 @@ mod tests {
             is_outdated: false,
             comments_total: comments.len() as u64,
             comments,
+            viewer_can_resolve: None,
         };
         let threads = vec![
             th(vec![c("lena", 10), c("me", 120), c("jdoe", 130)]),

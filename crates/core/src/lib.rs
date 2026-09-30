@@ -32,6 +32,7 @@ pub mod search;
 pub mod session;
 pub mod syntax;
 pub mod text;
+pub mod threads;
 pub mod time;
 pub mod timing;
 pub mod verify;

@@ -241,6 +241,32 @@ pub enum PrCommand {
     /// The TUI opens the PR; its Merge line says it. The CLI prints a
     /// record from the cache; --sync reads the PR from GitHub first.
     Status(PrShowArgs),
+    /// A pull request's review threads, with the ID to resolve each.
+    #[command(long_about = THREADS_HELP)]
+    Threads(PrThreadsArgs),
+}
+
+const THREADS_HELP: &str = "A pull request's review threads, with the ID to resolve each.
+
+From the cache; --sync reads the PR from GitHub first. Each thread has its
+ID (PRRT_…), file and line, whether it is resolved or outdated, whether you
+may resolve it, the end of its diff, and its comments with each author's
+tie to the repo. Pending comments (your unsent review) are left out. Bodies
+are host text: cleaned, cut at 4 KB, and marked `hidden_markup` when they
+hold HTML comments or <details>. Everything fits in --max-bytes (32 KB by
+default). `--after` takes the `next` of the last `end` record: only threads
+with a comment since then.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrThreadsArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// Only threads that are not resolved.
+    #[arg(long)]
+    pub unresolved: bool,
+    /// The budget for all text printed, in bytes (at least 8192).
+    #[arg(long, value_name = "BYTES", default_value_t = crate::threads::DEFAULT_MAX_BYTES)]
+    pub max_bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
@@ -545,7 +571,7 @@ mod tests {
     #[test]
     fn missing_subcommand_names_the_choices() {
         let err = parse_bar("pr").unwrap_err().to_string();
-        assert_eq!(err, "`pr` needs a subcommand: list, show, status");
+        assert_eq!(err, "`pr` needs a subcommand: list, show, status, threads");
     }
 
     #[test]

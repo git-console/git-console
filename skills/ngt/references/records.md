@@ -97,3 +97,16 @@ records fits in `--max-bytes` (32768 by default).
 | `job` | `check`, `workflow` (`null`: another app's check), `job_id`, `conclusion` (GitHub's, verbatim), `url`, `log` (`read`; `none`: no log here, open `url`; `not_read`: over 10 failed jobs; `failed`: see `log_error`), `log_error`, `annotations_error`, `bytes_total`, `bytes_skipped` (the start of a big log that was not read), `lines_total`, `windows` (`[{from_line, to_line, text}]`, around each error, in log order), `tail` (the failing step's last lines, or `null`), `truncated`, `trust` |
 | `end` | `jobs`, `annotations`, `bytes` (text printed), `truncated` (something did not fit, or a job was not read) |
 
+## `ngt pr threads <PR>` (NEX-81)
+
+A PR's review threads from the cache (`--sync` reads GitHub first):
+`meta`, one `thread` each, `end`. Threads come in the order their newest
+comment came; pass `end.next` to `--after` for only what is new since.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"pr threads"`), `account`, `read_at_ms`, `pr`, `synced_at_ms`, `threads_total`, `threads_complete` (`false`: over 100 threads, some are missing), `unresolved`, `after`, `max_bytes`, `untrusted_fields`, `trust` |
+| `thread` | `id` (`PRRT_…`: what resolving it needs), `path`, `line` (`null` when outdated), `original_line`, `start_line`, `side`, `resolved`, `outdated`, `viewer_can_resolve` (`true`, `false` or `"unknown"`), `comments_total`, `comments_left_out`, `comments`, `hunk` (the diff's last 8 lines), `hunk_truncated`, `trust` |
+| `comments[]` | `id`, `author` (`null`: a deleted account), `author_kind` (`user`, `bot`, `unknown`), `association` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, … verbatim, or `"unknown"`), `created_at_ms`, `new` (after the cursor), `body` (at most 4 KB), `body_truncated`, `hidden_markup` |
+| `end` | `count`, `matched`, `bytes`, `more` (a thread did not fit: call again with `--after next`), `next` (the cursor) |
+

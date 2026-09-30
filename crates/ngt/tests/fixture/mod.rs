@@ -176,12 +176,17 @@ fn repo() -> RepoRecord {
 #[allow(dead_code)]
 impl Events {
     /// Store a PR detail from a real answer (a `pullRequest` by owner,
-    /// name and number), read now (NEX-101).
+    /// name and number, or a `node` by ID), read now (NEX-101).
     pub fn store_detail(&self, answer: &str) {
         let v: serde_json::Value = serde_json::from_str(answer).unwrap();
-        let data: ngt_github::detail::ByNumberData =
-            serde_json::from_value(v["data"].clone()).unwrap();
-        let (detail, _) = ngt_github::detail::to_record(&Host::github_com(), data.into()).unwrap();
+        let data: ngt_github::detail::DetailData = if v["data"].get("node").is_some() {
+            serde_json::from_value(v["data"].clone()).unwrap()
+        } else {
+            serde_json::from_value::<ngt_github::detail::ByNumberData>(v["data"].clone())
+                .unwrap()
+                .into()
+        };
+        let (detail, _) = ngt_github::detail::to_record(&Host::github_com(), data).unwrap();
         self.rt
             .block_on(
                 self.cache

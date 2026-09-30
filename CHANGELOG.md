@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt pr threads <PR>` lists a PR's review threads for agents: each
+  with the ID to resolve it, its file, line and diff end, and its
+  comments with each author's tie to the repo. Pending comments are left
+  out; bodies are cut at 4 KB and marked when they hide markup; the
+  output fits `--max-bytes` and pages with `--after` (NEX-81).
 - `ngt ci failures <PR>` says why a PR's CI failed: each failed check,
   its annotations on code, and the log lines around each error, then the
   failing step's end, inside `--max-bytes` (32 KB by default). At most

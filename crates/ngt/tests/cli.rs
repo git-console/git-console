@@ -213,7 +213,7 @@ fn missing_subcommand_names_the_choices() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         json_error(&out)["error"]["message"],
-        "`pr` needs a subcommand: list, show, status"
+        "`pr` needs a subcommand: list, show, status, threads"
     );
 }
 
@@ -761,6 +761,119 @@ mod agent {
         let types: Vec<&str> = rows.iter().map(|r| r["type"].as_str().unwrap()).collect();
         assert_eq!(types, ["meta", "pr_status", "end"]);
         assert_eq!(rows[1]["verdict"], "blocked");
+    }
+
+    /// NEX-81: `pr threads` from a real stored detail (cli/cli#14318, 9
+    /// threads): every field, bodies cleaned and marked, the cursor.
+    #[test]
+    fn pr_threads_json_is_golden() {
+        let sb = Sandbox::new("agent-pr-threads");
+        let store = events(&sb);
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_cli_14318.json"
+        ));
+        let out = sb.run(&["pr", "threads", "cli/cli#14318", "--json"], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for key in ["read_at_ms", "synced_at_ms"] {
+            v["meta"][key] = "[time]".into();
+        }
+        insta::assert_json_snapshot!(v);
+    }
+
+    /// The cursor pages without skipping: with a small budget, `next`
+    /// leads on until every thread came once; then nothing is new.
+    #[test]
+    fn pr_threads_page_with_the_cursor() {
+        let sb = Sandbox::new("agent-pr-threads-page");
+        let store = events(&sb);
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_cli_14318.json"
+        ));
+        let all = records(&sb.run(&["pr", "threads", "cli/cli#14318", "--ndjson"], &[]));
+        let every: Vec<String> = all
+            .iter()
+            .filter(|r| r["type"] == "thread")
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect();
+        let mut seen = Vec::new();
+        let mut after: Option<String> = None;
+        for _ in 0..20 {
+            let mut args = vec![
+                "pr",
+                "threads",
+                "cli/cli#14318",
+                "--ndjson",
+                "--max-bytes",
+                "8192",
+            ];
+            if let Some(a) = &after {
+                args.extend(["--after", a.as_str()]);
+            }
+            let page = records(&sb.run(&args, &[]));
+            seen.extend(
+                page.iter()
+                    .filter(|r| r["type"] == "thread")
+                    .map(|r| r["id"].as_str().unwrap().to_owned()),
+            );
+            let end = page.last().unwrap();
+            after = end["next"].as_str().map(str::to_owned);
+            if end["more"] == false {
+                break;
+            }
+        }
+        assert_eq!(seen, every, "each thread once, in order");
+        let later = records(&sb.run(
+            &[
+                "pr",
+                "threads",
+                "cli/cli#14318",
+                "--ndjson",
+                "--after",
+                after.as_deref().unwrap(),
+            ],
+            &[],
+        ));
+        assert_eq!(later.len(), 2, "meta and end: nothing new");
+        let open = records(&sb.run(
+            &["pr", "threads", "cli/cli#14318", "--ndjson", "--unresolved"],
+            &[],
+        ));
+        assert!(
+            open.iter()
+                .filter(|r| r["type"] == "thread")
+                .all(|r| r["resolved"] == false)
+        );
+    }
+
+    /// Without a stored detail: `not_found` with the hint to sync. A bad
+    /// cursor, a small budget and paging flags are usage errors.
+    #[test]
+    fn pr_threads_says_what_to_do() {
+        let sb = Sandbox::new("agent-pr-threads-wrong");
+        let _store = events(&sb);
+        let out = sb.run(&["pr", "threads", "cli/cli#1", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        assert!(
+            json_error(&out)["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("--sync")
+        );
+        for args in [
+            &["pr", "threads", "cli/cli#1", "--after", "v1.x"][..],
+            &["pr", "threads", "cli/cli#1", "--max-bytes", "100"],
+            &["pr", "threads", "cli/cli#1", "--fields", "id"],
+            &["pr", "threads", "cli/cli#1", "--limit", "5"],
+        ] {
+            let out = sb.run(args, &[]);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        }
     }
 
     /// Without a stored detail: `not_found` with the hint to sync. Paging

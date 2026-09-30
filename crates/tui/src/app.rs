@@ -624,6 +624,15 @@ impl App {
             }
             // `pr status` in the TUI is the PR view: its Merge line says
             // why the PR waits (NEX-101).
+            // `pr threads`: the PR view lists its threads.
+            grammar::Command::Pr(PrCommand::Threads(grammar::PrThreadsArgs { pr, .. })) => {
+                let target = PrTarget::parse(&pr).map_err(|e| e.to_string())?;
+                if let Some(bar) = self.bar.as_mut() {
+                    bar.finding(target.clone());
+                }
+                self.ci_target = None;
+                self.send(Command::Find(target));
+            }
             grammar::Command::Pr(PrCommand::Show(args) | PrCommand::Status(args)) => {
                 let target = PrTarget::parse(&args.pr).map_err(|e| e.to_string())?;
                 if let Some(bar) = self.bar.as_mut() {

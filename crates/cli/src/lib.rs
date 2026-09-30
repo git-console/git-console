@@ -126,6 +126,8 @@ pub enum Fetch {
     World,
     /// One PR's detail (`pr status`).
     Pr(ngt_core::grammar::PrTarget),
+    /// One PR's detail, read once (`pr threads`, NEX-81).
+    Detail(ngt_core::grammar::PrTarget),
     /// Every section and my world (`sync`, NEX-92); with `--full` also
     /// the resync.
     All(ngt_core::grammar::SyncArgs),
@@ -173,6 +175,14 @@ where
         Command::Activity(_) | Command::Landed(_) | Command::Sync(_)
     );
     let status = matches!(command, Command::Pr(PrCommand::Status(_)));
+    let threads = matches!(command, Command::Pr(PrCommand::Threads(_)));
+    if threads && (cli.fields.is_some() || cli.limit.is_some()) {
+        return Err(Error::Usage(
+            "`pr threads` takes --after, --sync and --max-bytes; --fields and --limit work \
+             only with `activity`, `landed` and `search`"
+                .into(),
+        ));
+    }
     // `ci rerun` and `ci failures` print records and always read GitHub.
     let rerun = matches!(
         command,
@@ -213,11 +223,11 @@ where
                 .into(),
         ));
     }
-    if !feed && !status && !rerun && !search && !next && cli.feed_flags() {
+    if !feed && !status && !threads && !rerun && !search && !next && cli.feed_flags() {
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
-             print records: `activity`, `landed`, `search`, `next`, `pr status`, `ci rerun`, \
-             `ci failures` and `sync`"
+             print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr threads`, \
+             `ci rerun`, `ci failures` and `sync`"
                 .into(),
         ));
     }
@@ -271,6 +281,24 @@ where
             ngt_core::grammar::PrTarget::parse(&args.pr)
                 .map_err(|e| Error::Usage(e.to_string()))?;
             Err(Error::NotImplemented("pr show"))
+        }
+        Command::Pr(PrCommand::Threads(args)) => {
+            ngt_core::threads::check_budget(args.max_bytes)?;
+            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            let after = cli
+                .after
+                .as_deref()
+                .map(ngt_core::threads::Cursor::parse)
+                .transpose()?;
+            let src = source(if cli.sync {
+                Fetch::Detail(target.clone())
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            feeds::threads(&target, args, after, out, &src)
+                .await
+                .map(Printed::from)
         }
         Command::Pr(PrCommand::Status(args)) => {
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;

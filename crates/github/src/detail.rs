@@ -260,6 +260,8 @@ struct GqlThread {
     original_line: Option<u64>,
     start_line: Option<u64>,
     diff_side: Option<String>,
+    /// Missing (not asked): `None`, never `false`.
+    viewer_can_resolve: Option<bool>,
     comments: Page<GqlComment>,
 }
 
@@ -271,6 +273,8 @@ struct GqlComment {
     body: String,
     created_at: String,
     diff_hunk: Option<String>,
+    author_association: Option<String>,
+    state: Option<String>,
 }
 
 /// Convert the answer for one PR. The checks hold the first page; `Read`
@@ -413,6 +417,8 @@ fn thread(t: GqlThread) -> Result<ThreadRecord, String> {
                 body: c.body,
                 created_at_ms: parse_ms(&c.created_at).ok_or("comment time")?,
                 diff_hunk: c.diff_hunk.unwrap_or_default(),
+                author_association: c.author_association,
+                state: c.state,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -427,6 +433,7 @@ fn thread(t: GqlThread) -> Result<ThreadRecord, String> {
         is_outdated: t.is_outdated,
         comments,
         comments_total: t.comments.total_count,
+        viewer_can_resolve: t.viewer_can_resolve,
     })
 }
 
@@ -493,6 +500,19 @@ mod tests {
         for t in &d.threads {
             assert_eq!(t.comments.len() as u64, t.comments_total);
             assert!(t.comments.iter().all(|c| !c.diff_hunk.is_empty()));
+            // NEX-81: a non-member may not resolve; each comment says its
+            // author's tie to the repo and that it was sent.
+            assert_eq!(t.viewer_can_resolve, Some(false));
+            assert!(
+                t.comments
+                    .iter()
+                    .all(|c| c.state.as_deref() == Some("SUBMITTED"))
+            );
+            assert!(
+                t.comments
+                    .iter()
+                    .all(|c| c.author_association.as_deref() == Some("CONTRIBUTOR"))
+            );
         }
         assert_eq!(d.requested_total, 2);
         assert_eq!(d.reviews[0].state, "COMMENTED");

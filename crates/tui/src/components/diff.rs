@@ -918,6 +918,7 @@ mod tests {
             is_outdated: false,
             comments: vec![],
             comments_total: 0,
+            viewer_can_resolve: None,
         };
         let marked = |threads: &[ThreadRecord]| {
             let mut v = DiffView::new(pr(), threads);

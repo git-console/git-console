@@ -140,9 +140,12 @@ pub fn app_with_every_thread() -> (App, Sink) {
                     ),
                     created_at_ms: NOW - (c as i64) * 60_000,
                     diff_hunk: hunk.into(),
+                    author_association: None,
+                    state: None,
                 })
                 .collect(),
             comments_total: 50,
+            viewer_can_resolve: None,
         })
         .collect();
     let checks = (0..100)

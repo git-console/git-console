@@ -131,6 +131,12 @@ pub struct CommentRecord {
     pub created_at_ms: i64,
     /// The diff lines the comment was written on, as GitHub sends them.
     pub diff_hunk: String,
+    /// The author's tie to the repo (`OWNER`, `MEMBER`, `COLLABORATOR`,
+    /// `CONTRIBUTOR`, `NONE`, …), verbatim; `None`: stored before NEX-81.
+    pub author_association: Option<String>,
+    /// `SUBMITTED` or `PENDING` (the viewer's own unsent review),
+    /// verbatim; `None`: stored before NEX-81.
+    pub state: Option<String>,
 }
 
 /// One review thread on a file line.
@@ -149,6 +155,9 @@ pub struct ThreadRecord {
     pub comments: Vec<CommentRecord>,
     /// Comments the host reported; can exceed `comments.len()`.
     pub comments_total: u64,
+    /// Whether the token's user may resolve the thread; `None`: stored
+    /// before NEX-81.
+    pub viewer_can_resolve: Option<bool>,
 }
 
 /// The latest review of one reviewer.
@@ -697,8 +706,8 @@ pub(super) fn record_pr_detail(
         tx.execute(
             "INSERT INTO review_threads (thread_node_id, pr_pk, path, line, original_line,
                                          start_line, diff_side, is_resolved, is_outdated,
-                                         comments_total)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                         comments_total, viewer_can_resolve)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 t.node_id,
                 pk,
@@ -710,14 +719,16 @@ pub(super) fn record_pr_detail(
                 t.is_resolved,
                 t.is_outdated,
                 to_i64(t.comments_total, "comment total")?,
+                t.viewer_can_resolve,
             ],
         )
         .map_err(|e| Error::cache("store thread", e))?;
         for c in &t.comments {
             tx.execute(
                 "INSERT INTO review_comments (comment_db_id, thread_node_id, author_login,
-                                              author_is_bot, body, created_at_ms, diff_hunk)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                                              author_is_bot, body, created_at_ms, diff_hunk,
+                                              author_association, state)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     to_i64(c.db_id, "comment ID")?,
                     t.node_id,
@@ -726,6 +737,8 @@ pub(super) fn record_pr_detail(
                     c.body,
                     c.created_at_ms,
                     c.diff_hunk,
+                    c.author_association,
+                    c.state,
                 ],
             )
             .map_err(|e| Error::cache("store comment", e))?;

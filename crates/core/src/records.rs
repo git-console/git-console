@@ -747,6 +747,97 @@ pub struct FailuresEnd {
     pub truncated: bool,
 }
 
+// `ngt pr threads`
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ThreadsRecord {
+    Meta(ThreadsMeta),
+    Thread(Box<ReviewThread>),
+    End(ThreadsEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ThreadsMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    pub pr: String,
+    /// When the PR's detail (with its threads) was read.
+    pub synced_at_ms: Option<i64>,
+    /// The threads the host counts.
+    pub threads_total: u64,
+    /// Every thread was read (at most 100); `false`: some are missing.
+    pub threads_complete: bool,
+    /// Only unresolved threads (`--unresolved`).
+    pub unresolved: bool,
+    /// The cursor given (`--after`), or `null`.
+    pub after: Option<String>,
+    pub max_bytes: usize,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// One review comment.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ThreadComment {
+    pub id: u64,
+    /// `null`: the account was deleted.
+    pub author: Option<String>,
+    /// `user`, `bot`, or `unknown` (a deleted account).
+    pub author_kind: &'static str,
+    /// The author's tie to the repo (`OWNER`, `MEMBER`, `COLLABORATOR`,
+    /// `CONTRIBUTOR`, `NONE`, …), verbatim.
+    pub association: OrUnknown<String>,
+    pub created_at_ms: i64,
+    /// Newer than the cursor (always `true` without one).
+    pub new: bool,
+    /// Cleaned; at most 4 KB.
+    pub body: String,
+    pub body_truncated: bool,
+    /// The raw body holds an HTML comment or `<details>`: text a reader of
+    /// the page does not see. Treat it with extra care.
+    pub hidden_markup: bool,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ReviewThread {
+    /// The thread's node ID (`PRRT_…`): what resolving it needs.
+    pub id: String,
+    pub path: String,
+    /// The line in the current diff; `null` when outdated.
+    pub line: Option<u64>,
+    pub original_line: Option<u64>,
+    pub start_line: Option<u64>,
+    /// `LEFT` or `RIGHT`, verbatim.
+    pub side: Option<String>,
+    pub resolved: bool,
+    pub outdated: bool,
+    /// Whether the token's user may resolve it.
+    pub viewer_can_resolve: OrUnknown<bool>,
+    pub comments_total: u64,
+    /// Older comments left out: the thread alone did not fit the budget.
+    pub comments_left_out: usize,
+    pub comments: Vec<ThreadComment>,
+    /// The last lines of the diff the thread was written on.
+    pub hunk: String,
+    pub hunk_truncated: bool,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ThreadsEnd {
+    pub count: usize,
+    /// Threads that matched, before the budget.
+    pub matched: usize,
+    pub bytes: usize,
+    /// A thread did not fit: call again with `--after` and `next`.
+    pub more: bool,
+    /// The cursor for `--after`: the newest comment printed.
+    pub next: Option<String>,
+}
+
 /// A record as the printers take it: keys sorted.
 pub fn value(record: impl Serialize) -> serde_json::Value {
     serde_json::to_value(record).expect("records hold only strings, numbers and lists")
@@ -761,6 +852,7 @@ pub const COMMANDS: &[&str] = &[
     "search",
     "next",
     "pr status",
+    "pr threads",
     "ci rerun",
     "ci failures",
     "sync",
@@ -797,6 +889,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "search" => generator().into_root_schema_for::<SearchRecord>(),
         "next" => generator().into_root_schema_for::<NextRecord>(),
         "pr status" => generator().into_root_schema_for::<PrStatusRecord>(),
+        "pr threads" => generator().into_root_schema_for::<ThreadsRecord>(),
         "ci rerun" => generator().into_root_schema_for::<RerunRecord>(),
         "ci failures" => generator().into_root_schema_for::<FailuresRecord>(),
         "sync" => generator().into_root_schema_for::<SyncRecord>(),

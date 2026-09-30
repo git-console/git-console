@@ -257,6 +257,99 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
     ))
 }
 
+/// A PR's review threads (NEX-81), from the stored detail: the records,
+/// or per thread its place and comments in human output. Without a
+/// stored detail: `not_found`, with the hint to pass `--sync`.
+pub async fn threads(
+    target: &ngt_core::grammar::PrTarget,
+    args: &ngt_core::grammar::PrThreadsArgs,
+    after: Option<ngt_core::threads::Cursor>,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let pr = agent::pr_for_status(&src.cache, target).await?;
+    let stored = pr.detail.as_ref().map_or(&[][..], |d| d.threads.as_slice());
+    let shown = ngt_core::threads::select(stored, args.unresolved, after, args.max_bytes);
+    let vis = src.cache.visibility().await?;
+    let records = agent::threads_records(
+        &src.account,
+        &pr,
+        &shown,
+        (args.unresolved, after, args.max_bytes),
+        src.now_ms,
+        &vis,
+    );
+    Ok(match out {
+        OutputMode::Ndjson => records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        OutputMode::Json => serde_json::json!({
+            "meta": records[0],
+            "items": records[1..records.len() - 1],
+            "end": records[records.len() - 1],
+        })
+        .to_string(),
+        OutputMode::Human => {
+            let mut lines = Vec::new();
+            for t in records.iter().filter(|r| r["type"] == "thread") {
+                let at = t["line"]
+                    .as_u64()
+                    .or(t["original_line"].as_u64())
+                    .map_or(String::new(), |l| format!(":{l}"));
+                let mut notes = Vec::new();
+                if t["resolved"] == true {
+                    notes.push("resolved");
+                }
+                if t["outdated"] == true {
+                    notes.push("outdated");
+                }
+                lines.push(format!(
+                    "● {}{at}{} · {}",
+                    t["path"].as_str().unwrap_or_default(),
+                    if notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", notes.join(", "))
+                    },
+                    t["id"].as_str().unwrap_or_default()
+                ));
+                for c in t["comments"].as_array().into_iter().flatten() {
+                    let who = c["author"].as_str().unwrap_or("deleted account");
+                    let tie = c["association"].as_str().unwrap_or("unknown");
+                    let mark = if c["hidden_markup"] == true {
+                        " · hidden markup"
+                    } else {
+                        ""
+                    };
+                    lines.push(format!(
+                        "  {who} ({tie}) · {}{mark}",
+                        ngt_core::time::ago(src.now_ms, c["created_at_ms"].as_i64().unwrap_or(0))
+                    ));
+                    for l in c["body"].as_str().unwrap_or_default().lines() {
+                        lines.push(format!("    {l}"));
+                    }
+                }
+            }
+            let end = &records[records.len() - 1];
+            lines.push(format!(
+                "{} of {} threads on {}{} · {}",
+                end["count"],
+                end["matched"],
+                pr.summary.pr_ref,
+                if end["more"] == true {
+                    " · more: --after ".to_owned() + end["next"].as_str().unwrap_or_default()
+                } else {
+                    String::new()
+                },
+                src.account
+            ));
+            lines.join("\n")
+        }
+    })
+}
+
 /// Why one PR waits (NEX-101), from the stored detail: GitHub's merge
 /// state and what blocks it. Without a stored detail: `not_found`, with
 /// the hint to pass `--sync`.

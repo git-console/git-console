@@ -766,6 +766,8 @@ fn comment(id: u64, who: &str, body: &str, ago: i64) -> CommentRecord {
         body: body.into(),
         created_at_ms: NOW - ago,
         diff_hunk: "@@ -80,6 +80,9 @@ fn refresh() {\n     let token = cache.get();\n+    let _guard = lock.lock();\n+    if token.expired() {".into(),
+        author_association: Some("MEMBER".into()),
+        state: Some("SUBMITTED".into()),
     }
 }
 
@@ -827,6 +829,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                         comment(2, "mkoenig", "Good catch, moving it.", 30 * MIN),
                     ],
                     comments_total: 2,
+                    viewer_can_resolve: Some(true),
                 },
                 ThreadRecord {
                     node_id: "T_2".into(),
@@ -839,6 +842,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                     is_outdated: true,
                     comments: vec![comment(3, "lena-s", "nit", 2 * HOUR)],
                     comments_total: 1,
+                    viewer_can_resolve: Some(true),
                 },
             ],
             threads_total: 2,

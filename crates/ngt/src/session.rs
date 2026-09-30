@@ -113,6 +113,18 @@ pub async fn source(
             ngt_cli::Fetch::Next => {
                 next_sync(&c.provider, &c.cache, &sections).await?;
             }
+            ngt_cli::Fetch::Detail(target) => {
+                let (name, number) = ngt_core::agent::name_and_number(&c.cache, target).await?;
+                ngt_core::agent::read_pr(
+                    &c.provider,
+                    &c.cache,
+                    &name,
+                    number,
+                    ngt_core::time::now_ms,
+                )
+                .await?;
+                tracing::info!("PR detail read once for a command");
+            }
             ngt_cli::Fetch::Pr(target) => {
                 ngt_core::agent::fetch_pr(&c.provider, &c.cache, target, ngt_core::time::now_ms)
                     .await?;

@@ -1217,6 +1217,92 @@ pub fn rerun_records(
     out.into_iter().map(value).collect()
 }
 
+/// Host text in `pr threads` records (NEX-81).
+pub const UNTRUSTED_THREADS: &[&str] = &["path", "author", "body", "hunk"];
+
+/// The records of `ngt pr threads`: `meta`, one `thread` per thread
+/// shown, `end` with the cursor for `--after`.
+pub fn threads_records(
+    account: &str,
+    pr: &crate::cache::PrView,
+    shown: &crate::threads::Shown,
+    filter: (bool, Option<crate::threads::Cursor>, usize),
+    now_ms: i64,
+    vis: &Visibility,
+) -> Vec<Value> {
+    use crate::records::ThreadsRecord as T;
+    let (unresolved, after, max_bytes) = filter;
+    let trust = Trust::host_text(vis.of_id(pr.summary.id.repo_db_id));
+    let detail = pr.detail.as_ref();
+    let mut out = vec![T::Meta(r::ThreadsMeta {
+        schema: SCHEMA,
+        command: "pr threads",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        pr: pr.summary.pr_ref.to_string(),
+        synced_at_ms: detail.map(|d| d.fetched_at_ms),
+        threads_total: detail.map_or(0, |d| d.threads_total),
+        threads_complete: detail.is_some_and(|d| d.threads.len() as u64 >= d.threads_total),
+        unresolved,
+        after: after.map(|c| c.encode()),
+        max_bytes,
+        untrusted_fields: UNTRUSTED_THREADS,
+        trust,
+    })];
+    for t in &shown.threads {
+        let th = &t.thread;
+        out.push(T::Thread(Box::new(r::ReviewThread {
+            id: th.node_id.clone(),
+            path: clean(&th.path),
+            line: th.line,
+            original_line: th.original_line,
+            start_line: th.start_line,
+            side: th.diff_side.as_deref().map(clean),
+            resolved: th.is_resolved,
+            outdated: th.is_outdated,
+            viewer_can_resolve: th
+                .viewer_can_resolve
+                .map_or(OrUnknown::UNKNOWN, OrUnknown::Known),
+            comments_total: th.comments_total,
+            comments_left_out: t.comments_left_out,
+            comments: t
+                .comments
+                .iter()
+                .map(|c| r::ThreadComment {
+                    id: c.comment.db_id,
+                    author: c.comment.author_login.as_deref().map(clean),
+                    author_kind: match (&c.comment.author_login, c.comment.author_is_bot) {
+                        (None, _) => "unknown",
+                        (Some(_), true) => "bot",
+                        (Some(_), false) => "user",
+                    },
+                    association: c
+                        .comment
+                        .author_association
+                        .as_deref()
+                        .map_or(OrUnknown::UNKNOWN, |a| OrUnknown::Known(clean(a))),
+                    created_at_ms: c.comment.created_at_ms,
+                    new: c.new,
+                    body: c.body.clone(),
+                    body_truncated: c.body_truncated,
+                    hidden_markup: c.hidden_markup,
+                })
+                .collect(),
+            hunk: t.hunk.clone(),
+            hunk_truncated: t.hunk_truncated,
+            trust,
+        })));
+    }
+    out.push(T::End(r::ThreadsEnd {
+        count: shown.threads.len(),
+        matched: shown.matched,
+        bytes: shown.bytes,
+        more: shown.more,
+        next: shown.next.map(|c| c.encode()),
+    }));
+    out.into_iter().map(value).collect()
+}
+
 /// Host text in `ci failures` records (NEX-81).
 pub const UNTRUSTED_FAILURES: &[&str] = &[
     "check", "workflow", "url", "path", "title", "message", "text",
@@ -1891,6 +1977,48 @@ mod golden {
                 truncated,
             };
             out.extend(failures_records("me@github.com", &report, 10, &vis));
+        }
+        // `pr threads` (NEX-81): a thread stored before step 28 (its
+        // association and resolve right are not known) with a deleted
+        // author and a body that hides markup.
+        {
+            use crate::cache::{CommentRecord, ThreadRecord};
+            let thread = ThreadRecord {
+                node_id: "PRRT_1".into(),
+                path: "src/lib.rs".into(),
+                line: None,
+                original_line: Some(9),
+                start_line: None,
+                diff_side: Some("RIGHT".into()),
+                is_resolved: false,
+                is_outdated: true,
+                comments: vec![CommentRecord {
+                    db_id: 11,
+                    author_login: None,
+                    author_is_bot: false,
+                    body: "Fix this.\n<details>more</details>".into(),
+                    created_at_ms: 4,
+                    diff_hunk: "@@ -1 +1 @@\n+fn a() {}".into(),
+                    author_association: None,
+                    state: None,
+                }],
+                comments_total: 3,
+                viewer_can_resolve: None,
+            };
+            let shown = crate::threads::select(
+                std::slice::from_ref(&thread),
+                true,
+                None,
+                crate::threads::DEFAULT_MAX_BYTES,
+            );
+            out.extend(threads_records(
+                "me@github.com",
+                &view,
+                &shown,
+                (true, None, crate::threads::DEFAULT_MAX_BYTES),
+                10,
+                &vis,
+            ));
         }
         // One line per record, as `--ndjson` prints them: the bytes count.
         let lines: Vec<String> = out.iter().map(Value::to_string).collect();

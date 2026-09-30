@@ -62,10 +62,13 @@ fragment Detail on PullRequest {
   reviewThreads(first: 100) {
     totalCount
     nodes {
-      id isResolved isOutdated path line originalLine startLine diffSide
+      id isResolved isOutdated path line originalLine startLine diffSide viewerCanResolve
       comments(first: 50) {
         totalCount
-        nodes { databaseId author { login __typename } body createdAt diffHunk }
+        nodes {
+          databaseId author { login __typename } body createdAt diffHunk
+          authorAssociation state
+        }
       }
     }
   }

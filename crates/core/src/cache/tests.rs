@@ -1447,9 +1447,12 @@ fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
                 body: format!("comment {c}"),
                 created_at_ms: c as i64,
                 diff_hunk: "@@ -1,3 +1,4 @@\n fn a() {}\n+fn b() {}".into(),
+                author_association: None,
+                state: None,
             })
             .collect(),
         comments_total: comment_ids.len() as u64,
+        viewer_can_resolve: None,
     }
 }
 
@@ -1774,10 +1777,13 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 27 to 3, as a cache from an older release would be.
+    // Undo steps 28 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE pr_commit_fts; DROP TABLE pr_commit_trigram; DROP TABLE pr_commits;
+        "ALTER TABLE review_comments DROP COLUMN author_association;
+         ALTER TABLE review_comments DROP COLUMN state;
+         ALTER TABLE review_threads DROP COLUMN viewer_can_resolve;
+         DROP TABLE pr_commit_fts; DROP TABLE pr_commit_trigram; DROP TABLE pr_commits;
          DROP TABLE comment_fts; DROP TABLE comment_trigram;
          DROP TABLE landed_fts; DROP TABLE landed_trigram;
          DROP TRIGGER comment_ai; DROP TRIGGER comment_ad; DROP TRIGGER comment_au;
