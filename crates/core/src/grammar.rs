@@ -103,6 +103,28 @@ pub enum CiAction {
     /// head (a write, ADR 0024).
     #[command(long_about = RERUN_HELP)]
     Rerun(CiRerunArgs),
+    /// Why the PR's CI failed: file annotations and the log lines around
+    /// each error, inside a byte budget.
+    #[command(long_about = FAILURES_HELP)]
+    Failures(CiFailuresArgs),
+}
+
+const FAILURES_HELP: &str = "Why the PR's CI failed: file annotations and the log lines around each error, inside a byte budget.
+
+Reads the PR's checks from GitHub now, then for each failed check its
+annotations on a file and line, and, for a GitHub Actions job, its log:
+the lines around each error first, then the log's last lines. Everything
+fits in --max-bytes (32 KB by default); what did not fit is marked
+`truncated`. At most 10 failed jobs are read. A job that is still running
+has no log yet; a failed job's log is there as soon as the job ends.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct CiFailuresArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// The budget for all text printed, in bytes (at least 1024).
+    #[arg(long, value_name = "BYTES", default_value_t = crate::failures::DEFAULT_MAX_BYTES)]
+    pub max_bytes: usize,
 }
 
 const RERUN_HELP: &str = "Re-run the failed jobs of every failed workflow run on the PR's head.

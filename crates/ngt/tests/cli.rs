@@ -979,3 +979,28 @@ fn schema_prints_the_committed_contract() {
     let ndjson = sb.run(&["schema", "--ndjson"], &[]);
     assert_eq!(ndjson.status.code(), Some(2), "{ndjson:?}");
 }
+
+/// NEX-81: `ci failures` checks its budget and flags before it reads
+/// anything, then needs a token: it always reads GitHub.
+#[test]
+fn ci_failures_checks_its_input_and_needs_a_token() {
+    let sb = Sandbox::new("cifailures");
+    let small = sb.run(
+        &["--json", "ci", "failures", "o/r#1", "--max-bytes", "100"],
+        &[],
+    );
+    assert_eq!(small.status.code(), Some(2), "{small:?}");
+    assert!(
+        json_error(&small)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--max-bytes must be at least 1024")
+    );
+    let paged = sb.run(&["--ndjson", "--sync", "ci", "failures", "o/r#1"], &[]);
+    assert_eq!(json_error(&paged)["error"]["code"], "usage");
+    let bad = sb.run(&["--json", "ci", "failures", "not-a-pr"], &[]);
+    assert_eq!(json_error(&bad)["error"]["code"], "usage");
+    let no_token = sb.run(&["--ndjson", "ci", "failures", "o/r#1"], &[]);
+    assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
+    assert_eq!(json_error(&no_token)["error"]["code"], "auth");
+}

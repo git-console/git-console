@@ -1,0 +1,2507 @@
+﻿2026-09-12T23:54:26.8859143Z Current runner version: '2.337.0'
+2026-09-12T23:54:26.8895851Z ##[group]Runner Image Provisioner
+2026-09-12T23:54:26.8897223Z Hosted Compute Agent
+2026-09-12T23:54:26.8898156Z Version: 20260828.587
+2026-09-12T23:54:26.8899348Z Commit: abac92662cab4cc7352de4f9f9d2e2419aad9c29
+2026-09-12T23:54:26.8900832Z Build Date: 2026-08-28T16:44:25Z
+2026-09-12T23:54:26.8901946Z Worker ID: {b46513a4-50d0-46cb-bb4e-e45a6d3a8a5a}
+2026-09-12T23:54:26.8903271Z Azure Region: eastus
+2026-09-12T23:54:26.8904179Z ##[endgroup]
+2026-09-12T23:54:26.8906553Z ##[group]Operating System
+2026-09-12T23:54:26.8907660Z Ubuntu
+2026-09-12T23:54:26.8908529Z 24.04.5
+2026-09-12T23:54:26.8909397Z LTS
+2026-09-12T23:54:26.8910520Z ##[endgroup]
+2026-09-12T23:54:26.8911513Z ##[group]Runner Image
+2026-09-12T23:54:26.8912501Z Image: ubuntu-24.04
+2026-09-12T23:54:26.8913451Z Version: 20260907.300.1
+2026-09-12T23:54:26.8915556Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20260907.300/images/ubuntu/Ubuntu2404-Readme.md
+2026-09-12T23:54:26.8918355Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20260907.300
+2026-09-12T23:54:26.8920351Z ##[endgroup]
+2026-09-12T23:54:26.8925470Z ##[group]GITHUB_TOKEN Permissions
+2026-09-12T23:54:26.8928383Z Actions: read
+2026-09-12T23:54:26.8929773Z ArtifactMetadata: read
+2026-09-12T23:54:26.8930825Z Attestations: read
+2026-09-12T23:54:26.8931709Z Checks: read
+2026-09-12T23:54:26.8932677Z CodeQuality: read
+2026-09-12T23:54:26.8933620Z Contents: read
+2026-09-12T23:54:26.8934620Z Deployments: read
+2026-09-12T23:54:26.8935510Z Discussions: read
+2026-09-12T23:54:26.8936410Z Drives: read
+2026-09-12T23:54:26.8937412Z Issues: read
+2026-09-12T23:54:26.8938308Z Metadata: read
+2026-09-12T23:54:26.8939283Z Models: read
+2026-09-12T23:54:26.8940632Z Packages: read
+2026-09-12T23:54:26.8941515Z Pages: read
+2026-09-12T23:54:26.8942467Z PullRequests: read
+2026-09-12T23:54:26.8943412Z RepositoryProjects: read
+2026-09-12T23:54:26.8944593Z SecurityEvents: read
+2026-09-12T23:54:26.8945518Z Statuses: read
+2026-09-12T23:54:26.8946536Z VulnerabilityAlerts: read
+2026-09-12T23:54:26.8947585Z ##[endgroup]
+2026-09-12T23:54:26.8950799Z Secret source: None
+2026-09-12T23:54:26.8952342Z Cache mode: write
+2026-09-12T23:54:26.8953409Z Prepare workflow directory
+2026-09-12T23:54:26.9735127Z Prepare all required actions
+2026-09-12T23:54:26.9808893Z Getting action download info
+2026-09-12T23:54:27.1820878Z Download action repository 'actions/checkout@v7' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-09-12T23:54:27.3802596Z Complete job name: base
+2026-09-12T23:54:27.4503586Z ##[group]Run actions/checkout@v7
+2026-09-12T23:54:27.4504479Z with:
+2026-09-12T23:54:27.4504932Z   persist-credentials: false
+2026-09-12T23:54:27.4505483Z   repository: rust-lang/rust-clippy
+2026-09-12T23:54:27.4509132Z   token: ***
+2026-09-12T23:54:27.4509833Z   ssh-strict: true
+2026-09-12T23:54:27.4510292Z   ssh-user: git
+2026-09-12T23:54:27.4510723Z   clean: true
+2026-09-12T23:54:27.4511177Z   sparse-checkout-cone-mode: true
+2026-09-12T23:54:27.4511731Z   fetch-depth: 1
+2026-09-12T23:54:27.4512161Z   fetch-tags: false
+2026-09-12T23:54:27.4512608Z   show-progress: true
+2026-09-12T23:54:27.4513068Z   lfs: false
+2026-09-12T23:54:27.4513483Z   submodules: false
+2026-09-12T23:54:27.4513936Z   set-safe-directory: true
+2026-09-12T23:54:27.4514446Z   allow-unsafe-pr-checkout: false
+2026-09-12T23:54:27.4515230Z env:
+2026-09-12T23:54:27.4515655Z   RUST_BACKTRACE: 1
+2026-09-12T23:54:27.4516279Z   CARGO_TARGET_DIR: /home/runner/work/rust-clippy/rust-clippy/target
+2026-09-12T23:54:27.4517002Z   NO_FMT_TEST: 1
+2026-09-12T23:54:27.4517435Z   CARGO_INCREMENTAL: 0
+2026-09-12T23:54:27.4517913Z   RUSTFLAGS: -D warnings
+2026-09-12T23:54:27.4518381Z ##[endgroup]
+2026-09-12T23:54:27.5483358Z Syncing repository: rust-lang/rust-clippy
+2026-09-12T23:54:27.5485217Z ##[group]Getting Git version info
+2026-09-12T23:54:27.5486187Z Working directory is '/home/runner/work/rust-clippy/rust-clippy'
+2026-09-12T23:54:27.5487276Z [command]/usr/bin/git version
+2026-09-12T23:54:27.5600692Z git version 2.55.0
+2026-09-12T23:54:27.5622111Z ##[endgroup]
+2026-09-12T23:54:27.5633243Z Temporarily overriding HOME='/home/runner/work/_temp/5968257f-914b-4ffe-a235-089be98df2af' before making global git config changes
+2026-09-12T23:54:27.5635969Z Adding repository directory to the temporary git global config as a safe directory
+2026-09-12T23:54:27.5639022Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/rust-clippy/rust-clippy
+2026-09-12T23:54:27.5689159Z Deleting the contents of '/home/runner/work/rust-clippy/rust-clippy'
+2026-09-12T23:54:27.5693347Z ##[group]Determining repository object format
+2026-09-12T23:54:27.5695050Z ##[endgroup]
+2026-09-12T23:54:27.5696373Z ##[group]Initializing the repository
+2026-09-12T23:54:27.5700592Z [command]/usr/bin/git init /home/runner/work/rust-clippy/rust-clippy
+2026-09-12T23:54:27.5826862Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-09-12T23:54:27.5828302Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-09-12T23:54:27.5829954Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-09-12T23:54:27.5831201Z hint: call:
+2026-09-12T23:54:27.5831976Z hint:
+2026-09-12T23:54:27.5832925Z hint: 	git config --global init.defaultBranch <name>
+2026-09-12T23:54:27.5834088Z hint:
+2026-09-12T23:54:27.5835215Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-09-12T23:54:27.5836949Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-09-12T23:54:27.5838269Z hint:
+2026-09-12T23:54:27.5838992Z hint: 	git branch -m <name>
+2026-09-12T23:54:27.5840079Z hint:
+2026-09-12T23:54:27.5841154Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-09-12T23:54:27.5843090Z Initialized empty Git repository in /home/runner/work/rust-clippy/rust-clippy/.git/
+2026-09-12T23:54:27.5846127Z [command]/usr/bin/git remote add origin https://github.com/rust-lang/rust-clippy
+2026-09-12T23:54:27.5894370Z ##[endgroup]
+2026-09-12T23:54:27.5895679Z ##[group]Disabling automatic garbage collection
+2026-09-12T23:54:27.5898680Z [command]/usr/bin/git config --local gc.auto 0
+2026-09-12T23:54:27.5929397Z ##[endgroup]
+2026-09-12T23:54:27.5931001Z ##[group]Setting up auth
+2026-09-12T23:54:27.5931951Z Removing SSH command configuration
+2026-09-12T23:54:27.5936774Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-09-12T23:54:27.5970277Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-09-12T23:54:27.6363536Z Removing HTTP extra header
+2026-09-12T23:54:27.6369838Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-09-12T23:54:27.6403979Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-09-12T23:54:27.6624197Z Removing includeIf entries pointing to credentials config files
+2026-09-12T23:54:27.6630083Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-09-12T23:54:27.6670733Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-09-12T23:54:27.6897036Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-09-12T23:54:27.6935894Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/rust-clippy/rust-clippy/.git.path /home/runner/work/_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config
+2026-09-12T23:54:27.6968128Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/rust-clippy/rust-clippy/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config
+2026-09-12T23:54:27.7003578Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config
+2026-09-12T23:54:27.7036706Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config
+2026-09-12T23:54:27.7065113Z ##[endgroup]
+2026-09-12T23:54:27.7066468Z ##[group]Fetching the repository
+2026-09-12T23:54:27.7075249Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +13487d5e03a055a912b5ee7d3b73ce38f3042fc1:refs/remotes/pull/17729/merge
+2026-09-12T23:54:28.7159955Z From https://github.com/rust-lang/rust-clippy
+2026-09-12T23:54:28.7162848Z  * [new ref]         13487d5e03a055a912b5ee7d3b73ce38f3042fc1 -> pull/17729/merge
+2026-09-12T23:54:28.7169005Z ##[endgroup]
+2026-09-12T23:54:28.7171984Z ##[group]Determining the checkout info
+2026-09-12T23:54:28.7174646Z ##[endgroup]
+2026-09-12T23:54:28.7176298Z [command]/usr/bin/git sparse-checkout disable
+2026-09-12T23:54:28.7224364Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-09-12T23:54:28.7252669Z ##[group]Checking out the ref
+2026-09-12T23:54:28.7255263Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/17729/merge
+2026-09-12T23:54:28.9685620Z Note: switching to 'refs/remotes/pull/17729/merge'.
+2026-09-12T23:54:28.9686192Z 
+2026-09-12T23:54:28.9686478Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-09-12T23:54:28.9687074Z changes and commit them, and you can discard any commits you make in this
+2026-09-12T23:54:28.9687654Z state without impacting any branches by switching back to a branch.
+2026-09-12T23:54:28.9687986Z 
+2026-09-12T23:54:28.9688225Z If you want to create a new branch to retain commits you create, you may
+2026-09-12T23:54:28.9688761Z do so (now or later) by using -c with the switch command. Example:
+2026-09-12T23:54:28.9689056Z 
+2026-09-12T23:54:28.9689193Z   git switch -c <new-branch-name>
+2026-09-12T23:54:28.9689643Z 
+2026-09-12T23:54:28.9689840Z Or undo this operation with:
+2026-09-12T23:54:28.9690048Z 
+2026-09-12T23:54:28.9690173Z   git switch -
+2026-09-12T23:54:28.9690354Z 
+2026-09-12T23:54:28.9690641Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-09-12T23:54:28.9690995Z 
+2026-09-12T23:54:28.9691639Z HEAD is now at 13487d5 Merge f2b6fc611f89a190bdbe64fdfe3b82ef9f8f9aa9 into 0d9ed5f0c1f78b58cc3faa24ec975dec1606991f
+2026-09-12T23:54:28.9703948Z ##[endgroup]
+2026-09-12T23:54:28.9750129Z [command]/usr/bin/git log -1 --format=%H
+2026-09-12T23:54:28.9774051Z 13487d5e03a055a912b5ee7d3b73ce38f3042fc1
+2026-09-12T23:54:28.9784454Z ##[group]Removing auth
+2026-09-12T23:54:28.9785105Z Removing SSH command configuration
+2026-09-12T23:54:28.9789391Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-09-12T23:54:28.9821003Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-09-12T23:54:29.0041552Z Removing HTTP extra header
+2026-09-12T23:54:29.0045097Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-09-12T23:54:29.0080593Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-09-12T23:54:29.0305881Z Removing includeIf entries pointing to credentials config files
+2026-09-12T23:54:29.0312122Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-09-12T23:54:29.0342150Z includeif.gitdir:/home/runner/work/rust-clippy/rust-clippy/.git.path
+2026-09-12T23:54:29.0343207Z includeif.gitdir:/home/runner/work/rust-clippy/rust-clippy/.git/worktrees/*.path
+2026-09-12T23:54:29.0344606Z includeif.gitdir:/github/workspace/.git.path
+2026-09-12T23:54:29.0345311Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-09-12T23:54:29.0351428Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/rust-clippy/rust-clippy/.git.path
+2026-09-12T23:54:29.0373000Z /home/runner/work/_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config
+2026-09-12T23:54:29.0382968Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/rust-clippy/rust-clippy/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-c5d76911\-1abd\-4a7f\-9d34\-39f5832ed6ea\.config
+2026-09-12T23:54:29.0413942Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/rust-clippy/rust-clippy/.git/worktrees/*.path
+2026-09-12T23:54:29.0436783Z /home/runner/work/_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config
+2026-09-12T23:54:29.0444724Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/rust-clippy/rust-clippy/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-c5d76911\-1abd\-4a7f\-9d34\-39f5832ed6ea\.config
+2026-09-12T23:54:29.0475831Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-09-12T23:54:29.0498216Z /github/runner_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config
+2026-09-12T23:54:29.0508045Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-c5d76911\-1abd\-4a7f\-9d34\-39f5832ed6ea\.config
+2026-09-12T23:54:29.0538076Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-09-12T23:54:29.0559059Z /github/runner_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config
+2026-09-12T23:54:29.0643371Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-c5d76911\-1abd\-4a7f\-9d34\-39f5832ed6ea\.config
+2026-09-12T23:54:29.0692192Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-09-12T23:54:29.0915795Z Removing credentials config '/home/runner/work/_temp/git-credentials-c5d76911-1abd-4a7f-9d34-39f5832ed6ea.config'
+2026-09-12T23:54:29.0924253Z ##[endgroup]
+2026-09-12T23:54:29.1202388Z ##[group]Run # Use a way compatible with Rustup pre-1.28.0 and Rustup 1.28.0
+2026-09-12T23:54:29.1203103Z [36;1m# Use a way compatible with Rustup pre-1.28.0 and Rustup 1.28.0[0m
+2026-09-12T23:54:29.1203645Z [36;1mrustup show active-toolchain || rustup toolchain install[0m
+2026-09-12T23:54:29.1244720Z shell: /usr/bin/bash -e {0}
+2026-09-12T23:54:29.1245069Z env:
+2026-09-12T23:54:29.1245324Z   RUST_BACKTRACE: 1
+2026-09-12T23:54:29.1245701Z   CARGO_TARGET_DIR: /home/runner/work/rust-clippy/rust-clippy/target
+2026-09-12T23:54:29.1246117Z   NO_FMT_TEST: 1
+2026-09-12T23:54:29.1246395Z   CARGO_INCREMENTAL: 0
+2026-09-12T23:54:29.1246670Z   RUSTFLAGS: -D warnings
+2026-09-12T23:54:29.1246951Z ##[endgroup]
+2026-09-12T23:54:29.1900354Z info: syncing channel updates for nightly-2026-09-01-x86_64-unknown-linux-gnu
+2026-09-12T23:54:29.3268501Z info: latest update on 2026-09-01 for version 1.100.0-nightly (0dfb098f3 2026-08-31)
+2026-09-12T23:54:29.3272308Z info: downloading 7 components
+2026-09-12T23:54:48.1867587Z warn: the missing active toolchain `nightly-2026-09-01-x86_64-unknown-linux-gnu` has been auto-installed
+2026-09-12T23:54:48.1869116Z nightly-2026-09-01-x86_64-unknown-linux-gnu (overridden by '/home/runner/work/rust-clippy/rust-clippy/rust-toolchain.toml')
+2026-09-12T23:54:48.1871161Z warn: auto-installation is deprecated for most `rustup` commands
+2026-09-12T23:54:48.1872790Z warn: scripts relying on this behavior in `rustup` may stop working in the future
+2026-09-12T23:54:48.1874021Z warn: to install the active toolchain, use `rustup install` instead
+2026-09-12T23:54:48.1875421Z warn: see <https://github.com/rust-lang/rustup/issues/4836> for more info
+2026-09-12T23:54:48.1981698Z ##[group]Run cargo build --tests --features internal
+2026-09-12T23:54:48.1982129Z [36;1mcargo build --tests --features internal[0m
+2026-09-12T23:54:48.2018710Z shell: /usr/bin/bash -e {0}
+2026-09-12T23:54:48.2019026Z env:
+2026-09-12T23:54:48.2019229Z   RUST_BACKTRACE: 1
+2026-09-12T23:54:48.2019841Z   CARGO_TARGET_DIR: /home/runner/work/rust-clippy/rust-clippy/target
+2026-09-12T23:54:48.2020231Z   NO_FMT_TEST: 1
+2026-09-12T23:54:48.2020453Z   CARGO_INCREMENTAL: 0
+2026-09-12T23:54:48.2020677Z   RUSTFLAGS: -D warnings
+2026-09-12T23:54:48.2020901Z ##[endgroup]
+2026-09-12T23:54:48.2687989Z     Updating crates.io index
+2026-09-12T23:54:48.7124284Z      Locking 168 packages to highest Rust 1.100.0-nightly compatible versions
+2026-09-12T23:54:48.7130181Z       Adding anstream v0.6.21 (available: v1.0.0)
+2026-09-12T23:54:48.7149459Z       Adding cargo-platform v0.3.1 (available: v0.3.3)
+2026-09-12T23:54:48.7203423Z       Adding pulldown-cmark v0.11.3 (available: v0.13.4)
+2026-09-12T23:54:48.7464029Z  Downloading crates ...
+2026-09-12T23:54:48.8487214Z   Downloaded addr2line v0.25.1
+2026-09-12T23:54:48.8510249Z   Downloaded anyhow v1.0.104
+2026-09-12T23:54:48.8551173Z   Downloaded color-spantrace v0.3.0
+2026-09-12T23:54:48.8571100Z   Downloaded anstyle-query v1.1.5
+2026-09-12T23:54:48.8583747Z   Downloaded anstream v0.6.21
+2026-09-12T23:54:48.8605024Z   Downloaded basic-toml v0.1.10
+2026-09-12T23:54:48.8732770Z   Downloaded cargo_metadata v0.23.1
+2026-09-12T23:54:48.8757380Z   Downloaded quote v1.0.47
+2026-09-12T23:54:48.8795801Z   Downloaded anstyle v1.0.14
+2026-09-12T23:54:48.8815507Z   Downloaded crossbeam-channel v0.5.17
+2026-09-12T23:54:48.8873840Z   Downloaded once_cell v1.21.4
+2026-09-12T23:54:48.8900693Z   Downloaded annotate-snippets v0.11.5
+2026-09-12T23:54:48.8922458Z   Downloaded icu_properties v2.3.0
+2026-09-12T23:54:48.8953165Z   Downloaded nom v7.1.3
+2026-09-12T23:54:48.9011927Z   Downloaded pulldown-cmark-escape v0.11.0
+2026-09-12T23:54:48.9018968Z   Downloaded adler2 v2.0.1
+2026-09-12T23:54:48.9041066Z   Downloaded askama_parser v0.16.1
+2026-09-12T23:54:48.9107542Z   Downloaded anstyle-parse v0.2.7
+2026-09-12T23:54:48.9135595Z   Downloaded itoa v1.0.18
+2026-09-12T23:54:48.9152252Z   Downloaded aho-corasick v1.1.5
+2026-09-12T23:54:48.9203910Z   Downloaded errno v0.3.14
+2026-09-12T23:54:48.9230646Z   Downloaded percent-encoding v2.3.2
+2026-09-12T23:54:48.9231332Z   Downloaded same-file v1.0.6
+2026-09-12T23:54:48.9243086Z   Downloaded potential_utf v0.1.6
+2026-09-12T23:54:48.9253418Z   Downloaded serde_derive v1.0.229
+2026-09-12T23:54:48.9290547Z   Downloaded is_terminal_polyfill v1.70.2
+2026-09-12T23:54:48.9299115Z   Downloaded pin-project-lite v0.2.17
+2026-09-12T23:54:48.9368879Z   Downloaded quine-mc_cluskey v0.2.4
+2026-09-12T23:54:48.9376855Z   Downloaded spanned v0.4.1
+2026-09-12T23:54:48.9386411Z   Downloaded stable_deref_trait v1.2.1
+2026-09-12T23:54:48.9395449Z   Downloaded equivalent v1.0.2
+2026-09-12T23:54:48.9405890Z   Downloaded tinystr v0.8.4
+2026-09-12T23:54:48.9427323Z   Downloaded thiserror v2.0.20
+2026-09-12T23:54:48.9514156Z   Downloaded thiserror-impl v1.0.69
+2026-09-12T23:54:48.9531447Z   Downloaded zerovec-derive v0.11.6
+2026-09-12T23:54:48.9558425Z   Downloaded tempfile v3.27.0
+2026-09-12T23:54:48.9589636Z   Downloaded winnow v1.0.4
+2026-09-12T23:54:48.9704360Z   Downloaded url v2.5.8
+2026-09-12T23:54:48.9728653Z   Downloaded yoke-derive v0.8.2
+2026-09-12T23:54:48.9739598Z   Downloaded toml_writer v1.1.2+spec-1.1.0
+2026-09-12T23:54:48.9752444Z   Downloaded walkdir v2.5.0
+2026-09-12T23:54:48.9769548Z   Downloaded indenter v0.3.4
+2026-09-12T23:54:48.9781357Z   Downloaded utf8parse v0.2.2
+2026-09-12T23:54:48.9790119Z   Downloaded zerovec v0.11.8
+2026-09-12T23:54:48.9847806Z   Downloaded zmij v1.0.23
+2026-09-12T23:54:48.9864716Z   Downloaded toml_parser v1.1.3+spec-1.1.0
+2026-09-12T23:54:48.9887335Z   Downloaded unit-prefix v0.5.2
+2026-09-12T23:54:48.9898089Z   Downloaded yoke v0.8.3
+2026-09-12T23:54:48.9915974Z   Downloaded ui_test v0.30.7
+2026-09-12T23:54:48.9977495Z   Downloaded unicode-width v0.2.2
+2026-09-12T23:54:49.0033055Z   Downloaded cfg-if v1.0.4
+2026-09-12T23:54:49.0045800Z   Downloaded colorchoice v1.0.5
+2026-09-12T23:54:49.0054645Z   Downloaded comma v1.0.0
+2026-09-12T23:54:49.0060998Z   Downloaded levenshtein v1.0.5
+2026-09-12T23:54:49.0066433Z   Downloaded thread_local v1.1.10
+2026-09-12T23:54:49.0078587Z   Downloaded color-print v0.3.7
+2026-09-12T23:54:49.0088283Z   Downloaded colored v3.1.1
+2026-09-12T23:54:49.0114739Z   Downloaded serde_spanned v1.1.1
+2026-09-12T23:54:49.0125093Z   Downloaded askama_macros v0.16.1
+2026-09-12T23:54:49.0135365Z   Downloaded utf8_iter v1.0.4
+2026-09-12T23:54:49.0144894Z   Downloaded cargo-platform v0.3.1
+2026-09-12T23:54:49.0156065Z   Downloaded form_urlencoded v1.2.2
+2026-09-12T23:54:49.0163355Z   Downloaded rustc-hash v2.1.3
+2026-09-12T23:54:49.0175358Z   Downloaded tracing-error v0.2.1
+2026-09-12T23:54:49.0184728Z   Downloaded zerofrom v0.1.8
+2026-09-12T23:54:49.0193574Z   Downloaded color-print-proc-macro v0.3.7
+2026-09-12T23:54:49.0209541Z   Downloaded idna_adapter v1.2.2
+2026-09-12T23:54:49.0217926Z   Downloaded lazy_static v1.5.0
+2026-09-12T23:54:49.0234883Z   Downloaded rustc_version v0.4.1
+2026-09-12T23:54:49.0246698Z   Downloaded tinyvec_macros v0.1.1
+2026-09-12T23:54:49.0254150Z   Downloaded zerofrom-derive v0.1.7
+2026-09-12T23:54:49.0263595Z   Downloaded rustfix v0.8.7
+2026-09-12T23:54:49.0275592Z   Downloaded glob v0.3.4
+2026-09-12T23:54:49.0289369Z   Downloaded rustc-demangle v0.1.28
+2026-09-12T23:54:49.0305412Z   Downloaded either v1.18.0
+2026-09-12T23:54:49.0318968Z   Downloaded smallvec v1.16.1
+2026-09-12T23:54:49.0331347Z   Downloaded owo-colors v4.4.0
+2026-09-12T23:54:49.0348744Z   Downloaded synstructure v0.13.2
+2026-09-12T23:54:49.0358020Z   Downloaded thiserror v1.0.69
+2026-09-12T23:54:49.0412591Z   Downloaded thiserror-impl v2.0.20
+2026-09-12T23:54:49.0426031Z   Downloaded writeable v0.6.4
+2026-09-12T23:54:49.0445593Z   Downloaded autocfg v1.5.1
+2026-09-12T23:54:49.0463046Z   Downloaded serde v1.0.229
+2026-09-12T23:54:49.0495739Z   Downloaded toml_datetime v1.1.1+spec-1.1.0
+2026-09-12T23:54:49.0507200Z   Downloaded unicase v2.9.0
+2026-09-12T23:54:49.0520127Z   Downloaded arrayvec v0.7.8
+2026-09-12T23:54:49.0539456Z   Downloaded crossbeam-utils v0.8.23
+2026-09-12T23:54:49.0566796Z   Downloaded semver v1.0.28
+2026-09-12T23:54:49.0588841Z   Downloaded sharded-slab v0.1.7
+2026-09-12T23:54:49.0620730Z   Downloaded fastrand v2.5.0
+2026-09-12T23:54:49.0633359Z   Downloaded litemap v0.8.3
+2026-09-12T23:54:49.0655144Z   Downloaded console v0.16.6
+2026-09-12T23:54:49.0672994Z   Downloaded displaydoc v0.2.7
+2026-09-12T23:54:49.0691965Z   Downloaded camino v1.2.5
+2026-09-12T23:54:49.0708382Z   Downloaded tinyvec v1.13.2
+2026-09-12T23:54:49.0741502Z   Downloaded tracing-core v0.1.36
+2026-09-12T23:54:49.0766821Z   Downloaded unicode-ident v1.0.24
+2026-09-12T23:54:49.0798410Z   Downloaded unicode-script v0.5.8
+2026-09-12T23:54:49.0823420Z   Downloaded askama v0.16.1
+2026-09-12T23:54:49.0862998Z   Downloaded backtrace v0.3.76
+2026-09-12T23:54:49.0925761Z   Downloaded bitflags v2.13.2
+2026-09-12T23:54:49.0965435Z   Downloaded eyre v0.6.14
+2026-09-12T23:54:49.0996505Z   Downloaded getrandom v0.4.3
+2026-09-12T23:54:49.1033217Z   Downloaded icu_collections v2.3.0
+2026-09-12T23:54:49.1094477Z   Downloaded proc-macro2 v1.0.107
+2026-09-12T23:54:49.1122766Z   Downloaded serde_core v1.0.229
+2026-09-12T23:54:49.1148626Z   Downloaded toml v1.1.6+spec-1.1.0
+2026-09-12T23:54:49.1187955Z   Downloaded icu_locale_core v2.3.0
+2026-09-12T23:54:49.1256238Z   Downloaded icu_normalizer_data v2.3.0
+2026-09-12T23:54:49.1277199Z   Downloaded icu_provider v2.3.1
+2026-09-12T23:54:49.1302752Z   Downloaded indicatif v0.18.6
+2026-09-12T23:54:49.1336948Z   Downloaded memchr v2.8.3
+2026-09-12T23:54:49.1390657Z   Downloaded minimal-lexical v0.2.1
+2026-09-12T23:54:49.1435278Z   Downloaded miniz_oxide v0.8.9
+2026-09-12T23:54:49.1458836Z   Downloaded prettydiff v0.9.0
+2026-09-12T23:54:49.1481312Z   Downloaded rustc_apfloat v0.2.3+llvm-462a31f5a5ab
+2026-09-12T23:54:49.1507302Z   Downloaded zerotrie v0.2.5
+2026-09-12T23:54:49.1545077Z   Downloaded regex v1.13.1
+2026-09-12T23:54:49.1596272Z   Downloaded askama_derive v0.16.1
+2026-09-12T23:54:49.1635666Z   Downloaded idna v1.1.0
+2026-09-12T23:54:49.1670023Z   Downloaded indexmap v2.14.2
+2026-09-12T23:54:49.1711654Z   Downloaded rustix v1.1.4
+2026-09-12T23:54:49.2005557Z   Downloaded unicode-normalization v0.1.25
+2026-09-12T23:54:49.2039841Z   Downloaded pulldown-cmark v0.11.3
+2026-09-12T23:54:49.2087783Z   Downloaded icu_properties_data v2.3.0
+2026-09-12T23:54:49.2195769Z   Downloaded itertools v0.15.0
+2026-09-12T23:54:49.2267135Z   Downloaded serde_json v1.0.151
+2026-09-12T23:54:49.2339638Z   Downloaded hashbrown v0.17.1
+2026-09-12T23:54:49.2391198Z   Downloaded portable-atomic v1.15.0
+2026-09-12T23:54:49.2463662Z   Downloaded tracing-subscriber v0.3.23
+2026-09-12T23:54:49.2545207Z   Downloaded syn v2.0.119
+2026-09-12T23:54:49.2647237Z   Downloaded gimli v0.32.3
+2026-09-12T23:54:49.2736366Z   Downloaded syn v3.0.5
+2026-09-12T23:54:49.2842309Z   Downloaded bstr v1.13.1
+2026-09-12T23:54:49.2918112Z   Downloaded object v0.37.3
+2026-09-12T23:54:49.3025206Z   Downloaded regex-syntax v0.8.11
+2026-09-12T23:54:49.3089702Z   Downloaded icu_normalizer v2.3.0
+2026-09-12T23:54:49.3183734Z   Downloaded tracing v0.1.44
+2026-09-12T23:54:49.3335630Z   Downloaded color-eyre v0.6.5
+2026-09-12T23:54:49.3406410Z   Downloaded regex-automata v0.4.18
+2026-09-12T23:54:49.3552348Z   Downloaded libc v0.2.189
+2026-09-12T23:54:49.3996065Z   Downloaded linux-raw-sys v0.12.1
+2026-09-12T23:54:50.1955781Z    Compiling proc-macro2 v1.0.107
+2026-09-12T23:54:50.1957740Z    Compiling quote v1.0.47
+2026-09-12T23:54:50.1958683Z    Compiling unicode-ident v1.0.24
+2026-09-12T23:54:50.1961342Z    Compiling memchr v2.8.3
+2026-09-12T23:54:50.2590765Z    Compiling stable_deref_trait v1.2.1
+2026-09-12T23:54:50.2871060Z    Compiling serde_core v1.0.229
+2026-09-12T23:54:50.3750922Z    Compiling once_cell v1.21.4
+2026-09-12T23:54:50.5288595Z    Compiling cfg-if v1.0.4
+2026-09-12T23:54:50.5580737Z    Compiling libc v0.2.189
+2026-09-12T23:54:50.9170850Z    Compiling syn v3.0.5
+2026-09-12T23:54:50.9490510Z    Compiling syn v2.0.119
+2026-09-12T23:54:50.9891115Z    Compiling smallvec v1.16.1
+2026-09-12T23:54:52.1479684Z    Compiling writeable v0.6.4
+2026-09-12T23:54:52.3450953Z    Compiling bitflags v2.13.2
+2026-09-12T23:54:52.5760720Z    Compiling litemap v0.8.3
+2026-09-12T23:54:52.7841245Z    Compiling regex-syntax v0.8.11
+2026-09-12T23:54:53.3260986Z    Compiling icu_properties_data v2.3.0
+2026-09-12T23:54:53.4190679Z    Compiling serde v1.0.229
+2026-09-12T23:54:53.5690599Z    Compiling zmij v1.0.23
+2026-09-12T23:54:53.6940870Z    Compiling icu_normalizer_data v2.3.0
+2026-09-12T23:54:53.7920685Z    Compiling utf8_iter v1.0.4
+2026-09-12T23:54:53.9130597Z    Compiling aho-corasick v1.1.5
+2026-09-12T23:54:55.8301005Z    Compiling synstructure v0.13.2
+2026-09-12T23:54:55.9680978Z    Compiling zerovec-derive v0.11.6
+2026-09-12T23:54:56.1430629Z    Compiling displaydoc v0.2.7
+2026-09-12T23:54:56.1721352Z    Compiling serde_derive v1.0.229
+2026-09-12T23:54:56.3730967Z    Compiling zerofrom-derive v0.1.7
+2026-09-12T23:54:56.7061156Z    Compiling yoke-derive v0.8.2
+2026-09-12T23:54:56.9411160Z    Compiling tracing-core v0.1.36
+2026-09-12T23:54:57.4890510Z    Compiling serde_json v1.0.151
+2026-09-12T23:54:57.4920217Z    Compiling zerofrom v0.1.8
+2026-09-12T23:54:57.5601552Z    Compiling rustc_apfloat v0.2.3+llvm-462a31f5a5ab
+2026-09-12T23:54:57.6210865Z    Compiling yoke v0.8.3
+2026-09-12T23:54:57.6830398Z    Compiling itoa v1.0.18
+2026-09-12T23:54:57.7631083Z    Compiling zerovec v0.11.8
+2026-09-12T23:54:57.7641305Z    Compiling zerotrie v0.2.5
+2026-09-12T23:54:57.8140946Z    Compiling regex-automata v0.4.18
+2026-09-12T23:54:58.3571369Z    Compiling tinystr v0.8.4
+2026-09-12T23:54:58.4140555Z    Compiling potential_utf v0.1.6
+2026-09-12T23:54:58.4961186Z    Compiling icu_locale_core v2.3.0
+2026-09-12T23:54:58.5001121Z    Compiling icu_collections v2.3.0
+2026-09-12T23:54:59.0611485Z    Compiling winnow v1.0.4
+2026-09-12T23:54:59.4170594Z    Compiling icu_provider v2.3.1
+2026-09-12T23:54:59.7011166Z    Compiling camino v1.2.5
+2026-09-12T23:54:59.7660794Z    Compiling pin-project-lite v0.2.17
+2026-09-12T23:54:59.8097320Z    Compiling thiserror v2.0.20
+2026-09-12T23:54:59.8391177Z    Compiling hashbrown v0.17.1
+2026-09-12T23:54:59.8700516Z    Compiling equivalent v1.0.2
+2026-09-12T23:54:59.9950632Z    Compiling lazy_static v1.5.0
+2026-09-12T23:55:00.0381017Z    Compiling either v1.18.0
+2026-09-12T23:55:00.0801010Z    Compiling sharded-slab v0.1.7
+2026-09-12T23:55:00.2248566Z    Compiling itertools v0.15.0
+2026-09-12T23:55:00.4681134Z    Compiling indexmap v2.14.2
+2026-09-12T23:55:00.7248414Z    Compiling tracing v0.1.44
+2026-09-12T23:55:00.8970309Z    Compiling icu_normalizer v2.3.0
+2026-09-12T23:55:01.1610595Z    Compiling icu_properties v2.3.0
+2026-09-12T23:55:01.5080701Z    Compiling toml_parser v1.1.3+spec-1.1.0
+2026-09-12T23:55:02.6930972Z    Compiling thiserror-impl v2.0.20
+2026-09-12T23:55:02.8581288Z    Compiling semver v1.0.28
+2026-09-12T23:55:03.1530539Z    Compiling thread_local v1.1.10
+2026-09-12T23:55:03.3020161Z    Compiling toml_datetime v1.1.1+spec-1.1.0
+2026-09-12T23:55:03.3130626Z    Compiling arrayvec v0.7.8
+2026-09-12T23:55:03.4647801Z    Compiling autocfg v1.5.1
+2026-09-12T23:55:03.4961241Z    Compiling object v0.37.3
+2026-09-12T23:55:03.6160663Z    Compiling serde_spanned v1.1.1
+2026-09-12T23:55:03.6830662Z    Compiling toml v1.1.6+spec-1.1.0
+2026-09-12T23:55:03.7809089Z    Compiling eyre v0.6.14
+2026-09-12T23:55:03.8894070Z    Compiling clippy_utils v0.1.100 (/home/runner/work/rust-clippy/rust-clippy/clippy_utils)
+2026-09-12T23:55:03.8950213Z    Compiling tracing-subscriber v0.3.23
+2026-09-12T23:55:04.3271118Z    Compiling idna_adapter v1.2.2
+2026-09-12T23:55:04.7590706Z    Compiling cargo-platform v0.3.1
+2026-09-12T23:55:04.9680985Z    Compiling color-spantrace v0.3.0
+2026-09-12T23:55:05.1140623Z    Compiling percent-encoding v2.3.2
+2026-09-12T23:55:05.2281235Z    Compiling getrandom v0.4.3
+2026-09-12T23:55:05.3460991Z    Compiling tinyvec_macros v0.1.1
+2026-09-12T23:55:05.3770890Z    Compiling owo-colors v4.4.0
+2026-09-12T23:55:05.5461930Z    Compiling rustix v1.1.4
+2026-09-12T23:55:05.7390524Z    Compiling adler2 v2.0.1
+2026-09-12T23:55:05.7510476Z    Compiling gimli v0.32.3
+2026-09-12T23:55:05.8011038Z    Compiling anstyle v1.0.14
+2026-09-12T23:55:05.9800743Z    Compiling minimal-lexical v0.2.1
+2026-09-12T23:55:06.1907289Z    Compiling nom v7.1.3
+2026-09-12T23:55:06.2640858Z    Compiling miniz_oxide v0.8.9
+2026-09-12T23:55:06.6310625Z    Compiling tinyvec v1.13.2
+2026-09-12T23:55:07.0190668Z    Compiling form_urlencoded v1.2.2
+2026-09-12T23:55:07.1540670Z    Compiling cargo_metadata v0.23.1
+2026-09-12T23:55:08.0421393Z    Compiling clippy_config v0.1.100 (/home/runner/work/rust-clippy/rust-clippy/clippy_config)
+2026-09-12T23:55:08.3860567Z    Compiling addr2line v0.25.1
+2026-09-12T23:55:08.7220694Z    Compiling tracing-error v0.2.1
+2026-09-12T23:55:08.8280588Z    Compiling idna v1.1.0
+2026-09-12T23:55:09.7126441Z    Compiling regex v1.13.1
+2026-09-12T23:55:10.1630743Z    Compiling utf8parse v0.2.2
+2026-09-12T23:55:10.2090675Z    Compiling crossbeam-utils v0.8.23
+2026-09-12T23:55:10.3460694Z    Compiling portable-atomic v1.15.0
+2026-09-12T23:55:10.6690570Z    Compiling unicode-width v0.2.2
+2026-09-12T23:55:10.8470957Z    Compiling rustc-demangle v0.1.28
+2026-09-12T23:55:11.1150351Z    Compiling anyhow v1.0.104
+2026-09-12T23:55:11.2577363Z    Compiling rustc-hash v2.1.3
+2026-09-12T23:55:11.2721712Z    Compiling rustc_tools_util v0.4.2 (/home/runner/work/rust-clippy/rust-clippy/rustc_tools_util)
+2026-09-12T23:55:11.3040555Z    Compiling thiserror v1.0.69
+2026-09-12T23:55:11.4580563Z    Compiling indenter v0.3.4
+2026-09-12T23:55:11.4771451Z    Compiling linux-raw-sys v0.12.1
+2026-09-12T23:55:11.8189800Z    Compiling clippy v0.1.100 (/home/runner/work/rust-clippy/rust-clippy)
+2026-09-12T23:55:11.9400346Z    Compiling askama_parser v0.16.1
+2026-09-12T23:55:12.5001053Z    Compiling backtrace v0.3.76
+2026-09-12T23:55:13.8570600Z    Compiling anstyle-parse v0.2.7
+2026-09-12T23:55:13.9651068Z    Compiling url v2.5.8
+2026-09-12T23:55:14.4190691Z    Compiling color-print-proc-macro v0.3.7
+2026-09-12T23:55:14.9340999Z    Compiling unicode-normalization v0.1.25
+2026-09-12T23:55:15.2589830Z    Compiling basic-toml v0.1.10
+2026-09-12T23:55:15.2961060Z    Compiling thiserror-impl v1.0.69
+2026-09-12T23:55:15.8951506Z    Compiling anstyle-query v1.1.5
+2026-09-12T23:55:15.9380616Z    Compiling quine-mc_cluskey v0.2.4
+2026-09-12T23:55:16.1980021Z    Compiling fastrand v2.5.0
+2026-09-12T23:55:16.3071414Z    Compiling declare_clippy_lint v0.1.100 (/home/runner/work/rust-clippy/rust-clippy/declare_clippy_lint)
+2026-09-12T23:55:16.3804289Z    Compiling unicode-script v0.5.8
+2026-09-12T23:55:16.4270776Z    Compiling colorchoice v1.0.5
+2026-09-12T23:55:16.4660815Z    Compiling glob v0.3.4
+2026-09-12T23:55:16.6550645Z    Compiling is_terminal_polyfill v1.70.2
+2026-09-12T23:55:16.6901143Z    Compiling anstream v0.6.21
+2026-09-12T23:55:16.7280763Z    Compiling askama_derive v0.16.1
+2026-09-12T23:55:16.9371170Z    Compiling clippy_lints v0.1.100 (/home/runner/work/rust-clippy/rust-clippy/clippy_lints)
+2026-09-12T23:55:18.0890706Z    Compiling tempfile v3.27.0
+2026-09-12T23:55:18.5130664Z    Compiling color-print v0.3.7
+2026-09-12T23:55:18.5450648Z    Compiling color-eyre v0.6.5
+2026-09-12T23:55:19.6790724Z    Compiling console v0.16.6
+2026-09-12T23:55:19.7111019Z    Compiling clippy_lints_internal v0.0.1 (/home/runner/work/rust-clippy/rust-clippy/clippy_lints_internal)
+2026-09-12T23:55:20.3270881Z    Compiling bstr v1.13.1
+2026-09-12T23:55:20.4361021Z    Compiling pulldown-cmark v0.11.3
+2026-09-12T23:55:20.5260535Z    Compiling unit-prefix v0.5.2
+2026-09-12T23:55:20.5910603Z    Compiling indicatif v0.18.6
+2026-09-12T23:55:21.0370631Z    Compiling spanned v0.4.1
+2026-09-12T23:55:21.2360497Z    Compiling askama_macros v0.16.1
+2026-09-12T23:55:21.4590698Z    Compiling crossbeam-channel v0.5.17
+2026-09-12T23:55:21.6040752Z    Compiling rustfix v0.8.7
+2026-09-12T23:55:21.8946170Z    Compiling annotate-snippets v0.11.5
+2026-09-12T23:55:22.0510985Z    Compiling prettydiff v0.9.0
+2026-09-12T23:55:22.4110432Z    Compiling rustc_version v0.4.1
+2026-09-12T23:55:22.6240858Z    Compiling comma v1.0.0
+2026-09-12T23:55:22.6860778Z    Compiling colored v3.1.1
+2026-09-12T23:55:22.6990981Z    Compiling unicase v2.9.0
+2026-09-12T23:55:22.8323215Z    Compiling pulldown-cmark-escape v0.11.0
+2026-09-12T23:55:22.8381913Z    Compiling levenshtein v1.0.5
+2026-09-12T23:55:22.8911038Z    Compiling same-file v1.0.6
+2026-09-12T23:55:22.9730672Z    Compiling walkdir v2.5.0
+2026-09-12T23:55:23.0210630Z    Compiling ui_test v0.30.7
+2026-09-12T23:55:23.2570797Z    Compiling askama v0.16.1
+2026-09-12T23:55:55.5176486Z     Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 07s
+2026-09-12T23:55:55.6552221Z ##[group]Run cargo test --features internal
+2026-09-12T23:55:55.6552639Z [36;1mcargo test --features internal[0m
+2026-09-12T23:55:55.6588146Z shell: /usr/bin/bash -e {0}
+2026-09-12T23:55:55.6588400Z env:
+2026-09-12T23:55:55.6588594Z   RUST_BACKTRACE: 1
+2026-09-12T23:55:55.6588938Z   CARGO_TARGET_DIR: /home/runner/work/rust-clippy/rust-clippy/target
+2026-09-12T23:55:55.6589301Z   NO_FMT_TEST: 1
+2026-09-12T23:55:55.6589782Z   CARGO_INCREMENTAL: 0
+2026-09-12T23:55:55.6590027Z   RUSTFLAGS: -D warnings
+2026-09-12T23:55:55.6590256Z ##[endgroup]
+2026-09-12T23:55:55.7796106Z     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+2026-09-12T23:55:55.8701174Z      Running unittests src/driver.rs (target/debug/build/clippy/adca00d930e8a81c/out/clippy_driver-adca00d930e8a81c)
+2026-09-12T23:55:55.8760425Z 
+2026-09-12T23:55:55.8760677Z running 2 tests
+2026-09-12T23:55:55.8768139Z test test_has_arg ... ok
+2026-09-12T23:55:55.8768576Z test test_arg_value ... ok
+2026-09-12T23:55:55.8768945Z 
+2026-09-12T23:55:55.8769341Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-09-12T23:55:55.8770614Z 
+2026-09-12T23:55:55.8777984Z      Running tests/check-fmt.rs (target/debug/build/clippy/f130e732ed8787a5/out/check_fmt-f130e732ed8787a5)
+2026-09-12T23:55:55.8787139Z 
+2026-09-12T23:55:55.8787305Z running 1 test
+2026-09-12T23:55:55.8789394Z test fmt ... ok
+2026-09-12T23:55:55.8789803Z 
+2026-09-12T23:55:55.8790152Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+2026-09-12T23:55:55.8790499Z 
+2026-09-12T23:55:55.8792323Z      Running tests/compile-test.rs (target/debug/build/clippy/2dc44c1b16ccfe68/out/compile_test-2dc44c1b16ccfe68)
+2026-09-12T23:56:21.2417540Z Building dependencies ... ok
+2026-09-12T23:56:21.2914614Z tests/ui/absurd-extreme-comparisons.rs ... ok
+2026-09-12T23:56:21.3180396Z tests/ui/approx_const.rs ... ok
+2026-09-12T23:56:21.4457236Z Building aux file tests/ui/auxiliary/proc_macros.rs ... ok
+2026-09-12T23:56:21.4891469Z tests/ui/allow_attributes_without_reason.rs ... ok
+2026-09-12T23:56:21.4920855Z tests/ui/arc_with_non_send_sync.rs ... ok
+2026-09-12T23:56:21.4941500Z tests/ui/almost_complete_range.rs ... ok
+2026-09-12T23:56:21.5191329Z tests/ui/as_conversions.rs ... ok
+2026-09-12T23:56:21.5222965Z tests/ui/almost_complete_range.fixed ... ok
+2026-09-12T23:56:21.5445914Z tests/ui/as_pointer_underscore.rs ... ok
+2026-09-12T23:56:21.5492215Z tests/ui/as_ptr_cast_mut.rs ... ok
+2026-09-12T23:56:21.5669220Z tests/ui/as_pointer_underscore.fixed ... ok
+2026-09-12T23:56:21.5820608Z tests/ui/as_ptr_cast_mut.fixed ... ok
+2026-09-12T23:56:21.5873088Z tests/ui/as_ptr_cast_mut_unfixable.rs ... ok
+2026-09-12T23:56:21.6070125Z tests/ui/as_underscore.rs ... ok
+2026-09-12T23:56:21.6159134Z tests/ui/as_underscore_unfixable.rs ... ok
+2026-09-12T23:56:21.6160793Z tests/ui/asm_syntax_not_x86.rs ... ignored (in-test comment)
+2026-09-12T23:56:21.6322217Z tests/ui/as_underscore.fixed ... ok
+2026-09-12T23:56:21.6400468Z tests/ui/asm_syntax_x86.rs ... ok
+2026-09-12T23:56:21.6741504Z tests/ui/assertions_on_constants.rs ... ok
+2026-09-12T23:56:21.6970873Z tests/ui/assert_is_empty.rs ... ok
+2026-09-12T23:56:21.7206241Z tests/ui/assertions_on_result_states.rs ... ok
+2026-09-12T23:56:21.7555417Z tests/ui/assert_is_empty.fixed ... ok
+2026-09-12T23:56:21.7607920Z tests/ui/assertions_on_result_states.fixed ... ok
+2026-09-12T23:56:21.8063822Z tests/ui/assign_ops.rs ... ok
+2026-09-12T23:56:21.8199305Z Building aux file tests/ui/auxiliary/proc_macro_derive.rs ... ok
+2026-09-12T23:56:21.8581227Z tests/ui/assign_ops.fixed ... ok
+2026-09-12T23:56:21.8629265Z tests/ui/allow_attributes.rs ... ok
+2026-09-12T23:56:21.8635826Z tests/ui/assigning_clones.rs ... ok
+2026-09-12T23:56:21.9010828Z tests/ui/allow_attributes.fixed ... ok
+2026-09-12T23:56:21.9116506Z tests/ui/async_yields_async.rs ... ok
+2026-09-12T23:56:21.9321731Z tests/ui/attrs.rs ... ok
+2026-09-12T23:56:21.9552499Z tests/ui/assigning_clones.fixed ... ok
+2026-09-12T23:56:21.9574467Z tests/ui/author.rs ... ok
+2026-09-12T23:56:21.9747532Z tests/ui/async_yields_async.fixed ... ok
+2026-09-12T23:56:22.0155378Z tests/ui/arithmetic_side_effects.rs ... ok
+2026-09-12T23:56:22.0192824Z tests/ui/await_holding_refcell_ref.rs ... ok
+2026-09-12T23:56:22.0410608Z tests/ui/bad_bit_masks.rs ... ok
+2026-09-12T23:56:22.0610361Z tests/ui/await_holding_lock.rs ... ok
+2026-09-12T23:56:22.0641546Z tests/ui/bind_instead_of_map.rs ... ok
+2026-09-12T23:56:22.0834667Z tests/ui/big_endian_bytes.rs ... ok
+2026-09-12T23:56:22.0900857Z tests/ui/blanket_clippy_restriction_lints.rs ... ok
+2026-09-12T23:56:22.0940191Z tests/ui/bind_instead_of_map_multipart.rs ... ok
+2026-09-12T23:56:22.1022735Z tests/ui/bind_instead_of_map.fixed ... ok
+2026-09-12T23:56:22.1270654Z tests/ui/big_endian_bytes.1.fixed ... ok
+2026-09-12T23:56:22.1281985Z tests/ui/bind_instead_of_map_multipart.fixed ... ok
+2026-09-12T23:56:22.1298480Z tests/ui/big_endian_bytes.2.fixed ... ok
+2026-09-12T23:56:22.1431179Z tests/ui/block_scrutinee.rs ... ok
+2026-09-12T23:56:22.1590552Z tests/ui/block_scrutinee_2024.rs ... ok
+2026-09-12T23:56:22.1594830Z tests/ui/blocks_in_conditions_2021.rs ... ok
+2026-09-12T23:56:22.1772353Z tests/ui/block_scrutinee.1.fixed ... ok
+2026-09-12T23:56:22.1892305Z tests/ui/block_scrutinee.2.fixed ... ok
+2026-09-12T23:56:22.1948734Z tests/ui/blocks_in_conditions_2021.fixed ... ok
+2026-09-12T23:56:22.2063675Z tests/ui/blocks_in_conditions_unfixable.rs ... ok
+2026-09-12T23:56:22.2551280Z tests/ui/bool_comparison.rs ... ok
+2026-09-12T23:56:22.2640426Z tests/ui/bool_to_int_with_if.rs ... ok
+2026-09-12T23:56:22.3160816Z tests/ui/bool_to_int_with_if.fixed ... ok
+2026-09-12T23:56:22.3190359Z tests/ui/bool_comparison.fixed ... ok
+2026-09-12T23:56:22.3328387Z tests/ui/bool_assert_comparison.rs ... ok
+2026-09-12T23:56:22.3521896Z tests/ui/borrow_and_ref_as_ptr.rs ... ok
+2026-09-12T23:56:22.3700729Z tests/ui/borrow_as_ptr.rs ... ok
+2026-09-12T23:56:22.3811336Z tests/ui/borrow_and_ref_as_ptr.fixed ... ok
+2026-09-12T23:56:22.4050763Z tests/ui/borrow_as_ptr_no_std.rs ... ok
+2026-09-12T23:56:22.4170690Z tests/ui/borrow_as_ptr.fixed ... ok
+2026-09-12T23:56:22.4353578Z tests/ui/borrow_as_ptr_no_std.fixed ... ok
+2026-09-12T23:56:22.4442739Z tests/ui/bool_assert_comparison.fixed ... ok
+2026-09-12T23:56:22.4450234Z Building aux file tests/ui/auxiliary/proc_macro_attr.rs ... ok
+2026-09-12T23:56:22.4453431Z tests/ui/borrow_as_ptr_raw_ref.rs ... ok
+2026-09-12T23:56:22.4810764Z tests/ui/borrow_deref_ref_unfixable.rs ... ok
+2026-09-12T23:56:22.4816494Z tests/ui/borrow_as_ptr_raw_ref.fixed ... ok
+2026-09-12T23:56:22.5026481Z tests/ui/blocks_in_conditions.rs ... ok
+2026-09-12T23:56:22.5041399Z tests/ui/borrow_deref_ref.rs ... ok
+2026-09-12T23:56:22.5271269Z Building aux file tests/ui/auxiliary/interior_mutable_const.rs ... ok
+2026-09-12T23:56:22.5290228Z tests/ui/borrowed_box.rs ... ok
+2026-09-12T23:56:22.5600798Z tests/ui/blocks_in_conditions.fixed ... ok
+2026-09-12T23:56:22.5680648Z tests/ui/borrow_deref_ref.fixed ... ok
+2026-09-12T23:56:22.5749255Z tests/ui/borrowed_box.fixed ... ok
+2026-09-12T23:56:22.6000803Z tests/ui/box_collection.rs ... ok
+2026-09-12T23:56:22.6071238Z tests/ui/box_default_no_std.rs ... ok
+2026-09-12T23:56:22.6130482Z tests/ui/borrow_interior_mutable_const.rs ... ok
+2026-09-12T23:56:22.6260757Z tests/ui/box_default.rs ... ok
+2026-09-12T23:56:22.6343596Z tests/ui/builtin_type_shadow.rs ... ok
+2026-09-12T23:56:22.6458140Z tests/ui/by_ref_peekable_peek.rs ... ok
+2026-09-12T23:56:22.6540752Z tests/ui/boxed_local.rs ... ok
+2026-09-12T23:56:22.6750846Z tests/ui/byte_char_slices.rs ... ok
+2026-09-12T23:56:22.6773769Z tests/ui/box_default.fixed ... ok
+2026-09-12T23:56:22.6843963Z tests/ui/by_ref_peekable_peek.1.fixed ... ok
+2026-09-12T23:56:22.6870902Z tests/ui/by_ref_peekable_peek.2.fixed ... ok
+2026-09-12T23:56:22.7127964Z tests/ui/by_ref_peekable_peek.3.fixed ... ok
+2026-09-12T23:56:22.7194607Z tests/ui/byte_char_slices.fixed ... ok
+2026-09-12T23:56:22.7231206Z tests/ui/bytes_count_to_len.rs ... ok
+2026-09-12T23:56:22.7311513Z tests/ui/bytecount.rs ... ok
+2026-09-12T23:56:22.7462297Z tests/ui/bytes_nth.rs ... ok
+2026-09-12T23:56:22.7581096Z tests/ui/bytes_count_to_len.fixed ... ok
+2026-09-12T23:56:22.7611630Z tests/ui/case_sensitive_file_extension_comparisons.rs ... ok
+2026-09-12T23:56:22.7755632Z tests/ui/bytes_nth.fixed ... ok
+2026-09-12T23:56:22.7987598Z tests/ui/cast_abs_to_unsigned.rs ... ok
+2026-09-12T23:56:22.8017853Z tests/ui/case_sensitive_file_extension_comparisons.fixed ... ok
+2026-09-12T23:56:22.8240758Z tests/ui/cast_alignment.rs ... ok
+2026-09-12T23:56:22.8270695Z tests/ui/cast_enum_constructor.rs ... ok
+2026-09-12T23:56:22.8355700Z tests/ui/cast_abs_to_unsigned.fixed ... ok
+2026-09-12T23:56:22.8481217Z tests/ui/cast.rs ... ok
+2026-09-12T23:56:22.8631226Z tests/ui/cast_lossless_bool.rs ... ok
+2026-09-12T23:56:22.8660630Z tests/ui/cast_lossless_float.rs ... ok
+2026-09-12T23:56:22.8770126Z tests/ui/cast_lossless_integer_unfixable.rs ... ok
+2026-09-12T23:56:22.8859138Z tests/ui/cast_lossless_integer.rs ... ok
+2026-09-12T23:56:22.8970703Z tests/ui/cast_lossless_float.fixed ... ok
+2026-09-12T23:56:22.8999905Z tests/ui/cast_lossless_bool.fixed ... ok
+2026-09-12T23:56:22.9121335Z tests/ui/cast_nan_to_int.rs ... ok
+2026-09-12T23:56:22.9290865Z tests/ui/cast_lossless_integer.fixed ... ok
+2026-09-12T23:56:22.9380635Z tests/ui/cast_raw_slice_pointer_cast_no_std.rs ... ok
+2026-09-12T23:56:22.9417447Z tests/ui/cast_raw_slice_pointer_cast.rs ... ok
+2026-09-12T23:56:22.9450416Z tests/ui/cast_size.rs ... ok
+2026-09-12T23:56:22.9451160Z tests/ui/cast_size.rs (revision `r32bit`) ... ignored (in-test comment)
+2026-09-12T23:56:22.9451975Z tests/ui/cast_size.rs (revision `r64bit`) ... ok
+2026-09-12T23:56:22.9680990Z tests/ui/cast_slice_different_sizes.rs ... ok
+2026-09-12T23:56:22.9689372Z tests/ui/cfg_attr_cargo_clippy.rs ... ok
+2026-09-12T23:56:22.9700507Z tests/ui/cast_raw_slice_pointer_cast_no_std.fixed ... ok
+2026-09-12T23:56:22.9790623Z tests/ui/cast_raw_slice_pointer_cast.fixed ... ok
+2026-09-12T23:56:22.9986072Z tests/ui/cfg_attr_cargo_clippy.fixed ... ok
+2026-09-12T23:56:23.0015532Z tests/ui/cfg_not_test.rs ... ok
+2026-09-12T23:56:23.0040438Z tests/ui/cfg_attr_rustfmt.rs ... ok
+2026-09-12T23:56:23.0158515Z tests/ui/char_indices_as_byte_indices.rs ... ok
+2026-09-12T23:56:23.0269349Z tests/ui/char_lit_as_u8.rs ... ok
+2026-09-12T23:56:23.0320802Z tests/ui/char_lit_as_u8_unfixable.rs ... ok
+2026-09-12T23:56:23.0350882Z tests/ui/cfg_attr_rustfmt.fixed ... ok
+2026-09-12T23:56:23.0517028Z tests/ui/char_lit_as_u8.fixed ... ok
+2026-09-12T23:56:23.0545345Z tests/ui/char_indices_as_byte_indices.fixed ... ok
+2026-09-12T23:56:23.0840739Z tests/ui/checked_conversions.rs ... ok
+2026-09-12T23:56:23.0857210Z tests/ui/chunks_exact_to_as_chunks.rs ... ok
+2026-09-12T23:56:23.0953502Z tests/ui/chunks_exact_to_as_chunks_fixable.rs ... ok
+2026-09-12T23:56:23.1131157Z tests/ui/clippy_all_group.rs ... ok
+2026-09-12T23:56:23.1316806Z tests/ui/checked_conversions.fixed ... ok
+2026-09-12T23:56:23.1368032Z tests/ui/chunks_exact_to_as_chunks_fixable.fixed ... ok
+2026-09-12T23:56:23.1624325Z tests/ui/clear_with_drain.rs ... ok
+2026-09-12T23:56:23.1630759Z tests/ui/clone_on_copy_impl.rs ... ok
+2026-09-12T23:56:23.1870734Z tests/ui/clone_on_ref_ptr.rs ... ok
+2026-09-12T23:56:23.2050544Z tests/ui/clone_on_copy.rs ... ok
+2026-09-12T23:56:23.2054194Z tests/ui/cloned_instead_of_copied.rs ... ok
+2026-09-12T23:56:23.2400676Z tests/ui/clone_on_ref_ptr.fixed ... ok
+2026-09-12T23:56:23.2531021Z tests/ui/cloned_instead_of_copied.fixed ... ok
+2026-09-12T23:56:23.2620735Z tests/ui/clear_with_drain.fixed ... ok
+2026-09-12T23:56:23.2671299Z tests/ui/clone_on_copy.fixed ... ok
+2026-09-12T23:56:23.2897449Z tests/ui/cmp_null.rs ... ok
+2026-09-12T23:56:23.2925262Z tests/ui/cloned_ref_to_slice_refs.rs ... ok
+2026-09-12T23:56:23.2947693Z tests/ui/coerce_container_to_any.rs ... ok
+2026-09-12T23:56:23.3313107Z tests/ui/coerce_container_to_any.fixed ... ok
+2026-09-12T23:56:23.3370512Z tests/ui/cmp_null.fixed ... ok
+2026-09-12T23:56:23.3460973Z tests/ui/cloned_ref_to_slice_refs.fixed ... ok
+2026-09-12T23:56:23.3629200Z tests/ui/cognitive_complexity_attr_used.rs ... ok
+2026-09-12T23:56:23.3800710Z tests/ui/collapsible_else_if_unfixable.rs ... ok
+2026-09-12T23:56:23.3802715Z tests/ui/cognitive_complexity.rs ... ok
+2026-09-12T23:56:23.3860639Z tests/ui/collapsible_else_if.rs ... ok
+2026-09-12T23:56:23.4063076Z tests/ui/collapsible_if_unfixable.rs ... ok
+2026-09-12T23:56:23.4261121Z tests/ui/collapsible_if.rs ... ok
+2026-09-12T23:56:23.4368182Z tests/ui/collapsible_else_if.fixed ... ok
+2026-09-12T23:56:23.4560887Z tests/ui/collapsible_if_let_chains.rs ... ok
+2026-09-12T23:56:23.4600533Z tests/ui/collapsible_if_let_chains.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:23.4630318Z tests/ui/collapsible_if_let_chains.rs (revision `edition2024`) ... ok
+2026-09-12T23:56:23.4776592Z tests/ui/collapsible_match2.rs ... ok
+2026-09-12T23:56:23.4790996Z tests/ui/collapsible_if.fixed ... ok
+2026-09-12T23:56:23.4894330Z tests/ui/collapsible_if_let_chains.edition2024.fixed ... ok
+2026-09-12T23:56:23.5011508Z tests/ui/collapsible_match.rs ... ok
+2026-09-12T23:56:23.5120060Z tests/ui/collapsible_match_fixable.rs ... ok
+2026-09-12T23:56:23.5328618Z tests/ui/collapsible_str_replace.rs ... ok
+2026-09-12T23:56:23.5490672Z tests/ui/collapsible_match_fixable.fixed ... ok
+2026-09-12T23:56:23.5586924Z tests/ui/collection_is_never_read.rs ... ok
+2026-09-12T23:56:23.5598356Z tests/ui/comparison_chain.rs ... ok
+2026-09-12T23:56:23.5810678Z tests/ui/collapsible_str_replace.fixed ... ok
+2026-09-12T23:56:23.5907229Z tests/ui/confusing_method_to_numeric_cast.rs ... ok
+2026-09-12T23:56:23.5909090Z tests/ui/comparison_to_empty.rs ... ok
+2026-09-12T23:56:23.6120659Z tests/ui/const_comparisons.rs ... ok
+2026-09-12T23:56:23.6230708Z tests/ui/confusing_method_to_numeric_cast.fixed ... ok
+2026-09-12T23:56:23.6290746Z tests/ui/comparison_to_empty.fixed ... ok
+2026-09-12T23:56:23.6311016Z tests/ui/const_is_empty.rs ... ok
+2026-09-12T23:56:23.6473311Z tests/ui/copy_iterator.rs ... ok
+2026-09-12T23:56:23.6500235Z tests/ui/crate_in_macro_def.rs ... ok
+2026-09-12T23:56:23.6638784Z tests/ui/create_dir.rs ... ok
+2026-09-12T23:56:23.6683031Z tests/ui/custom_ice_message.rs ... ok
+2026-09-12T23:56:23.6880740Z tests/ui/crate_in_macro_def.fixed ... ok
+2026-09-12T23:56:23.7040813Z tests/ui/create_dir.fixed ... ok
+2026-09-12T23:56:23.7192373Z tests/ui/decimal_literal_representation.rs ... ok
+2026-09-12T23:56:23.7214667Z tests/ui/decimal_bitwise_operands.rs ... ok
+2026-09-12T23:56:23.7400810Z tests/ui/debug_assert_with_mut_call.rs ... ok
+2026-09-12T23:56:23.7467883Z tests/ui/decimal_literal_representation.fixed ... ok
+2026-09-12T23:56:23.7551315Z tests/ui/def_id_nocore.rs ... ok
+2026-09-12T23:56:23.7631250Z tests/ui/declare_interior_mutable_const.rs ... ok
+2026-09-12T23:56:23.7803594Z tests/ui/default_instead_of_iter_empty.rs ... ok
+2026-09-12T23:56:23.7836384Z tests/ui/default_instead_of_iter_empty_no_std.rs ... ok
+2026-09-12T23:56:23.7950791Z tests/ui/default_constructed_unit_structs.rs ... ok
+2026-09-12T23:56:23.8099266Z tests/ui/default_instead_of_iter_empty_no_std.fixed ... ok
+2026-09-12T23:56:23.8121703Z tests/ui/default_instead_of_iter_empty.fixed ... ok
+2026-09-12T23:56:23.8122599Z tests/ui/default_numeric_fallback_f64.rs ... ok
+2026-09-12T23:56:23.8483708Z tests/ui/default_constructed_unit_structs.fixed ... ok
+2026-09-12T23:56:23.8506612Z tests/ui/default_numeric_fallback_f64.fixed ... ok
+2026-09-12T23:56:23.8659990Z tests/ui/default_numeric_fallback_i32.rs ... ok
+2026-09-12T23:56:23.8729818Z tests/ui/default_trait_access.rs ... ok
+2026-09-12T23:56:23.8829822Z tests/ui/default_union_representation.rs ... ok
+2026-09-12T23:56:23.8850174Z tests/ui/default_trait_access_unfixable.rs ... ok
+2026-09-12T23:56:23.9177695Z tests/ui/deprecated.rs ... ok
+2026-09-12T23:56:23.9204977Z tests/ui/default_numeric_fallback_i32.fixed ... ok
+2026-09-12T23:56:23.9240094Z tests/ui/default_trait_access.fixed ... ok
+2026-09-12T23:56:23.9331511Z tests/ui/deref_addrof.rs ... ok
+2026-09-12T23:56:23.9470833Z tests/ui/deref_addrof_double_trigger.rs ... ok
+2026-09-12T23:56:23.9562090Z tests/ui/deref_addrof_macro.rs ... ok
+2026-09-12T23:56:23.9683090Z tests/ui/deref_addrof.fixed ... ok
+2026-09-12T23:56:23.9720637Z tests/ui/deref_by_slicing.rs ... ok
+2026-09-12T23:56:23.9900807Z tests/ui/derivable_impls_derive_const.rs ... ok
+2026-09-12T23:56:24.0060704Z tests/ui/deref_by_slicing.fixed ... ok
+2026-09-12T23:56:24.0132695Z tests/ui/derive.rs ... ok
+2026-09-12T23:56:24.0220509Z tests/ui/derivable_impls.rs ... ok
+2026-09-12T23:56:24.0250392Z tests/ui/derivable_impls_derive_const.fixed ... ok
+2026-09-12T23:56:24.0657968Z tests/ui/derived_hash_with_manual_eq.rs ... ok
+2026-09-12T23:56:24.0683826Z tests/ui/derive_ord_xor_partial_ord.rs ... ok
+2026-09-12T23:56:24.0892044Z tests/ui/derivable_impls.fixed ... ok
+2026-09-12T23:56:24.0951229Z tests/ui/derive_partial_eq_without_eq.rs ... ok
+2026-09-12T23:56:24.0970670Z tests/ui/disallowed_script_idents.rs ... ok
+2026-09-12T23:56:24.1080678Z tests/ui/disallowed_names.rs ... ok
+2026-09-12T23:56:24.1248422Z tests/ui/doc_broken_link.rs ... ok
+2026-09-12T23:56:24.1274707Z tests/ui/diverging_sub_expression.rs ... ok
+2026-09-12T23:56:24.1517773Z tests/ui/doc_link_with_quotes.rs ... ok
+2026-09-12T23:56:24.1564745Z tests/ui/doc_errors.rs ... ok
+2026-09-12T23:56:24.1630816Z tests/ui/doc_suspicious_footnotes.rs ... ok
+2026-09-12T23:56:24.1841337Z tests/ui/derive_partial_eq_without_eq.fixed ... ok
+2026-09-12T23:56:24.1842152Z tests/ui/doc_suspicious_footnotes_include.rs ... ok
+2026-09-12T23:56:24.1912408Z tests/ui/doc_suspicious_footnotes.fixed ... ok
+2026-09-12T23:56:24.2024160Z tests/ui/doc_unsafe.rs ... ok
+2026-09-12T23:56:24.2182905Z tests/ui/double_comparison.rs ... ok
+2026-09-12T23:56:24.2325000Z tests/ui/double_must_use_proc_macro.rs ... ok
+2026-09-12T23:56:24.2350562Z tests/ui/double_must_use.rs ... ok
+2026-09-12T23:56:24.2440668Z tests/ui/double_ended_iterator_last.rs ... ok
+2026-09-12T23:56:24.2510916Z tests/ui/double_comparison.fixed ... ok
+2026-09-12T23:56:24.2751067Z tests/ui/double_must_use.fixed ... ok
+2026-09-12T23:56:24.2780268Z tests/ui/double_must_use_unfixable.rs ... ok
+2026-09-12T23:56:24.2991539Z Building aux file tests/ui/auxiliary/macro_rules.rs ... ok
+2026-09-12T23:56:24.3000633Z tests/ui/double_ended_iterator_last.fixed ... ok
+2026-09-12T23:56:24.3027805Z tests/ui/drain_collect_nostd.rs ... ok
+2026-09-12T23:56:24.3230855Z tests/ui/drain_collect.rs ... ok
+2026-09-12T23:56:24.3271123Z tests/ui/drain_collect_nostd.fixed ... ok
+2026-09-12T23:56:24.3410891Z tests/ui/drop_non_drop.rs ... ok
+2026-09-12T23:56:24.3590736Z tests/ui/duplicate_underscore_argument.rs ... ok
+2026-09-12T23:56:24.3616756Z tests/ui/double_parens.rs ... ok
+2026-09-12T23:56:24.3637412Z tests/ui/drain_collect.fixed ... ok
+2026-09-12T23:56:24.3680050Z tests/ui/duplicated_attributes.rs ... ok
+2026-09-12T23:56:24.3971136Z tests/ui/duration_suboptimal_units_days_weeks.rs ... ok
+2026-09-12T23:56:24.3990171Z tests/ui/duration_subsec.rs ... ok
+2026-09-12T23:56:24.4150219Z tests/ui/duration_suboptimal_units.rs ... ok
+2026-09-12T23:56:24.4160884Z tests/ui/double_parens.fixed ... ok
+2026-09-12T23:56:24.4244866Z tests/ui/duration_suboptimal_units_days_weeks.fixed ... ok
+2026-09-12T23:56:24.4280763Z tests/ui/duration_subsec.fixed ... ok
+2026-09-12T23:56:24.4615075Z tests/ui/duration_suboptimal_units.fixed ... ok
+2026-09-12T23:56:24.4792805Z tests/ui/eager_transmute.rs ... ok
+2026-09-12T23:56:24.4796053Z tests/ui/else_if_without_else.rs ... ok
+2026-09-12T23:56:24.4942981Z tests/ui/elidable_lifetime_names.rs ... ok
+2026-09-12T23:56:24.4950641Z tests/ui/empty_docs.rs ... ok
+2026-09-12T23:56:24.5103008Z tests/ui/empty_drop.rs ... ok
+2026-09-12T23:56:24.5370926Z tests/ui/empty_enum_variants_with_brackets.rs ... ok
+2026-09-12T23:56:24.5381899Z tests/ui/empty_drop.fixed ... ok
+2026-09-12T23:56:24.5479809Z tests/ui/eager_transmute.fixed ... ok
+2026-09-12T23:56:24.5550617Z tests/ui/elidable_lifetime_names.fixed ... ok
+2026-09-12T23:56:24.5660544Z tests/ui/empty_enums.rs ... ok
+2026-09-12T23:56:24.5733788Z tests/ui/empty_loop.rs ... ok
+2026-09-12T23:56:24.5790265Z tests/ui/empty_enum_variants_with_brackets.fixed ... ok
+2026-09-12T23:56:24.5817513Z tests/ui/empty_loop_intrinsic.rs ... ok
+2026-09-12T23:56:24.5916659Z tests/ui/empty_loop_no_std.rs ... ok
+2026-09-12T23:56:24.6029278Z tests/ui/empty_structs_with_brackets.rs ... ok
+2026-09-12T23:56:24.6131755Z tests/ui/entry_btree.rs ... ok
+2026-09-12T23:56:24.6328077Z tests/ui/empty_structs_with_brackets.fixed ... ok
+2026-09-12T23:56:24.6370586Z tests/ui/entry_unfixable.rs ... ok
+2026-09-12T23:56:24.6440298Z tests/ui/entry_btree.fixed ... ok
+2026-09-12T23:56:24.6537945Z tests/ui/entry.rs ... ok
+2026-09-12T23:56:24.6690748Z tests/ui/enum_clike_unportable_variant.rs ... ok
+2026-09-12T23:56:24.6722145Z tests/ui/enum_glob_use.rs ... ok
+2026-09-12T23:56:24.6754967Z tests/ui/entry_with_else.rs ... ok
+2026-09-12T23:56:24.7051170Z tests/ui/enum_glob_use.fixed ... ok
+2026-09-12T23:56:24.7080358Z tests/ui/enum_variants.rs ... ok
+2026-09-12T23:56:24.7120683Z tests/ui/entry_with_else.fixed ... ok
+2026-09-12T23:56:24.7340478Z tests/ui/entry.fixed ... ok
+2026-09-12T23:56:24.7506650Z tests/ui/eprint_with_newline.rs ... ok
+2026-09-12T23:56:24.7658089Z tests/ui/eq_op.rs ... ok
+2026-09-12T23:56:24.7770191Z tests/ui/eq_op_macros.rs ... ok
+2026-09-12T23:56:24.7961785Z tests/ui/eprint_with_newline.fixed ... ok
+2026-09-12T23:56:24.7988400Z tests/ui/equatable_if_let_const_cmp.rs ... ok
+2026-09-12T23:56:24.8046166Z tests/ui/equatable_if_let.rs ... ok
+2026-09-12T23:56:24.8179249Z tests/ui/erasing_op.rs ... ok
+2026-09-12T23:56:24.8290809Z tests/ui/err_expect.rs ... ok
+2026-09-12T23:56:24.8310906Z tests/ui/equatable_if_let_const_cmp.fixed ... ok
+2026-09-12T23:56:24.8550903Z tests/ui/error_impl_error.rs ... ok
+2026-09-12T23:56:24.8650561Z tests/ui/err_expect.fixed ... ok
+2026-09-12T23:56:24.8711167Z tests/ui/equatable_if_let.fixed ... ok
+2026-09-12T23:56:24.8808064Z tests/ui/eta_nostd.rs ... ok
+2026-09-12T23:56:24.9056994Z tests/ui/exhaustive_items.rs ... ok
+2026-09-12T23:56:24.9101824Z tests/ui/eta_nostd.fixed ... ok
+2026-09-12T23:56:24.9160711Z tests/ui/excessive_precision.rs ... ok
+2026-09-12T23:56:24.9354891Z tests/ui/exhaustive_items.fixed ... ok
+2026-09-12T23:56:24.9430303Z tests/ui/exit1.rs ... ok
+2026-09-12T23:56:24.9632021Z tests/ui/excessive_precision.fixed ... ok
+2026-09-12T23:56:24.9653566Z tests/ui/exit2.rs ... ok
+2026-09-12T23:56:24.9670659Z tests/ui/exit1_compile_flag_test.rs ... ok
+2026-09-12T23:56:24.9907934Z tests/ui/exit3.rs ... ok
+2026-09-12T23:56:24.9937405Z tests/ui/exit3_compile_flag_test.rs ... ok
+2026-09-12T23:56:24.9965686Z tests/ui/exit2_compile_flag_test.rs ... ok
+2026-09-12T23:56:25.0170709Z tests/ui/eta.rs ... ok
+2026-09-12T23:56:25.0240686Z tests/ui/exit4.rs ... ok
+2026-09-12T23:56:25.0360509Z tests/ui/expect.rs ... ok
+2026-09-12T23:56:25.0630190Z tests/ui/expect_tool_lint_rfc_2383.rs ... ok
+2026-09-12T23:56:25.0724807Z tests/ui/expect_fun_call.rs ... ok
+2026-09-12T23:56:25.1438839Z tests/ui/expect_fun_call.fixed ... ok
+2026-09-12T23:56:25.1570386Z tests/ui/explicit_auto_deref.rs ... ok
+2026-09-12T23:56:25.1631701Z tests/ui/explicit_counter_loop.rs ... ok
+2026-09-12T23:56:25.1680776Z tests/ui/eta.fixed ... ok
+2026-09-12T23:56:25.2127290Z tests/ui/explicit_into_iter_loop.rs ... ok
+2026-09-12T23:56:25.2181003Z tests/ui/explicit_deref_methods.rs ... ok
+2026-09-12T23:56:25.2426932Z tests/ui/explicit_auto_deref.fixed ... ok
+2026-09-12T23:56:25.2581176Z tests/ui/explicit_iter_loop.rs ... ok
+2026-09-12T23:56:25.2601003Z tests/ui/explicit_into_iter_loop.fixed ... ok
+2026-09-12T23:56:25.2726530Z tests/ui/explicit_deref_methods.fixed ... ok
+2026-09-12T23:56:25.2905663Z tests/ui/explicit_write_in_test.rs ... ok
+2026-09-12T23:56:25.3018868Z tests/ui/explicit_write.rs ... ok
+2026-09-12T23:56:25.3150942Z tests/ui/extend_with_drain.rs ... ok
+2026-09-12T23:56:25.3390719Z tests/ui/explicit_iter_loop.fixed ... ok
+2026-09-12T23:56:25.3450420Z tests/ui/extra_unused_lifetimes.rs ... ok
+2026-09-12T23:56:25.3510600Z tests/ui/explicit_write.fixed ... ok
+2026-09-12T23:56:25.3580391Z tests/ui/extend_with_drain.fixed ... ok
+2026-09-12T23:56:25.3728396Z tests/ui/extra_unused_type_parameters_unfixable.rs ... ok
+2026-09-12T23:56:25.3900851Z tests/ui/extra_unused_type_parameters.rs ... ok
+2026-09-12T23:56:25.4022495Z tests/ui/fallible_impl_from.rs ... ok
+2026-09-12T23:56:25.4080330Z tests/ui/field_scoped_visibility_modifiers.rs ... ok
+2026-09-12T23:56:25.4207149Z tests/ui/field_reassign_with_default.rs ... ok
+2026-09-12T23:56:25.4350171Z tests/ui/filetype_is_file.rs ... ok
+2026-09-12T23:56:25.4500720Z tests/ui/extra_unused_type_parameters.fixed ... ok
+2026-09-12T23:56:25.4701242Z tests/ui/filter_map_bool_then_unfixable.rs ... ok
+2026-09-12T23:56:25.4795943Z tests/ui/filter_map_bool_then.rs ... ok
+2026-09-12T23:56:25.4876465Z tests/ui/filter_map_next.rs ... ok
+2026-09-12T23:56:25.4884915Z tests/ui/filter_map_identity.rs ... ok
+2026-09-12T23:56:25.5320697Z tests/ui/filter_map_next.fixed ... ok
+2026-09-12T23:56:25.5340450Z tests/ui/filter_map_identity.fixed ... ok
+2026-09-12T23:56:25.5350304Z Building aux file tests/ui/auxiliary/option_helpers.rs ... ok
+2026-09-12T23:56:25.5564630Z tests/ui/filter_map_bool_then.fixed ... ok
+2026-09-12T23:56:25.5640373Z tests/ui/filter_next_unfixable.rs ... ok
+2026-09-12T23:56:25.5680873Z tests/ui/flat_map_identity.rs ... ok
+2026-09-12T23:56:25.5778111Z tests/ui/filter_next.rs ... ok
+2026-09-12T23:56:25.5895055Z tests/ui/flat_map_option.rs ... ok
+2026-09-12T23:56:25.5940069Z tests/ui/float_arithmetic.rs ... ok
+2026-09-12T23:56:25.5968655Z tests/ui/flat_map_identity.fixed ... ok
+2026-09-12T23:56:25.6177775Z tests/ui/filter_next.fixed ... ok
+2026-09-12T23:56:25.6240883Z tests/ui/flat_map_option.fixed ... ok
+2026-09-12T23:56:25.6410547Z tests/ui/float_cmp_const.rs ... ok
+2026-09-12T23:56:25.6474012Z tests/ui/float_cmp.rs ... ok
+2026-09-12T23:56:25.6540850Z tests/ui/float_equality_without_abs.rs ... ok
+2026-09-12T23:56:25.6710885Z tests/ui/floating_point_abs.rs ... ok
+2026-09-12T23:56:25.6731187Z tests/ui/floating_point_arithmetic_nostd.rs ... ok
+2026-09-12T23:56:25.6795976Z tests/ui/floating_point_exp.rs ... ok
+2026-09-12T23:56:25.6901454Z tests/ui/floating_point_hypot.rs ... ok
+2026-09-12T23:56:25.7114641Z tests/ui/floating_point_exp.fixed ... ok
+2026-09-12T23:56:25.7150459Z tests/ui/floating_point_abs.fixed ... ok
+2026-09-12T23:56:25.7257256Z tests/ui/floating_point_log.rs ... ok
+2026-09-12T23:56:25.7267056Z tests/ui/floating_point_hypot.fixed ... ok
+2026-09-12T23:56:25.7433263Z tests/ui/floating_point_logbase.rs ... ok
+2026-09-12T23:56:25.7617937Z tests/ui/floating_point_log.fixed ... ok
+2026-09-12T23:56:25.7754425Z tests/ui/floating_point_powf.rs ... ok
+2026-09-12T23:56:25.7776740Z tests/ui/floating_point_mul_add.rs ... ok
+2026-09-12T23:56:25.7813792Z tests/ui/floating_point_logbase.fixed ... ok
+2026-09-12T23:56:25.8020650Z tests/ui/floating_point_powi.rs ... ok
+2026-09-12T23:56:25.8113365Z tests/ui/floating_point_powf.fixed ... ok
+2026-09-12T23:56:25.8120365Z tests/ui/floating_point_rad.rs ... ok
+2026-09-12T23:56:25.8244114Z tests/ui/floating_point_mul_add.fixed ... ok
+2026-09-12T23:56:25.8370522Z tests/ui/floating_point_powi.fixed ... ok
+2026-09-12T23:56:25.8470505Z tests/ui/floating_point_rad.fixed ... ok
+2026-09-12T23:56:25.8530481Z tests/ui/fn_params_excessive_bools.rs ... ok
+2026-09-12T23:56:25.8615831Z tests/ui/fn_to_numeric_cast.rs ... ok
+2026-09-12T23:56:25.8680693Z tests/ui/fn_to_numeric_cast.rs (revision `r32bit`) ... ignored (in-test comment)
+2026-09-12T23:56:25.8710397Z tests/ui/fn_to_numeric_cast.rs (revision `r64bit`) ... ok
+2026-09-12T23:56:25.8711371Z tests/ui/fn_to_numeric_cast_any.rs ... ok
+2026-09-12T23:56:25.8837398Z tests/ui/for_unbounded_range.rs ... ok
+2026-09-12T23:56:25.8999054Z tests/ui/forget_non_drop.rs ... ok
+2026-09-12T23:56:25.9044749Z tests/ui/for_kv_map.rs ... ok
+2026-09-12T23:56:25.9196151Z tests/ui/for_unbounded_range.fixed ... ok
+2026-09-12T23:56:25.9620737Z tests/ui/for_kv_map.fixed ... ok
+2026-09-12T23:56:25.9650671Z tests/ui/format_collect.rs ... ok
+2026-09-12T23:56:25.9747006Z tests/ui/format.rs ... ok
+2026-09-12T23:56:26.0031348Z tests/ui/format_args.rs ... ok
+2026-09-12T23:56:26.0255036Z tests/ui/format_push_string.rs ... ok
+2026-09-12T23:56:26.0333807Z tests/ui/format.fixed ... ok
+2026-09-12T23:56:26.0620808Z tests/ui/format_push_string_no_core.rs ... ok
+2026-09-12T23:56:26.0764272Z tests/ui/format_in_format_args_unfixable.rs ... ok
+2026-09-12T23:56:26.0770868Z tests/ui/format_push_string.fixed ... ok
+2026-09-12T23:56:26.0904882Z tests/ui/format_push_string_no_std.rs ... ok
+2026-09-12T23:56:26.1000539Z tests/ui/format_args.fixed ... ok
+2026-09-12T23:56:26.1044358Z tests/ui/format_push_string_no_std_unfixable.rs ... ok
+2026-09-12T23:56:26.1200652Z tests/ui/format_push_string_no_std.fixed ... ok
+2026-09-12T23:56:26.1385140Z tests/ui/formatting.rs ... ok
+2026-09-12T23:56:26.1430575Z tests/ui/four_forward_slashes.rs ... ok
+2026-09-12T23:56:26.1448936Z tests/ui/format_push_string_unfixable.rs ... ok
+2026-09-12T23:56:26.1520458Z tests/ui/four_forward_slashes_bare_cr.rs ... ok
+2026-09-12T23:56:26.1701035Z tests/ui/four_forward_slashes_first_line.rs ... ok
+2026-09-12T23:56:26.1773506Z tests/ui/four_forward_slashes.fixed ... ok
+2026-09-12T23:56:26.1851040Z tests/ui/from_over_into_unfixable.rs ... ok
+2026-09-12T23:56:26.1905716Z tests/ui/from_over_into.rs ... ok
+2026-09-12T23:56:26.1980628Z tests/ui/four_forward_slashes_first_line.fixed ... ok
+2026-09-12T23:56:26.2141049Z tests/ui/from_raw_with_void_ptr.rs ... ok
+2026-09-12T23:56:26.2298316Z tests/ui/from_over_into.fixed ... ok
+2026-09-12T23:56:26.2395970Z tests/ui/from_str_radix_10.rs ... ok
+2026-09-12T23:56:26.2514531Z tests/ui/functions.rs ... ok
+2026-09-12T23:56:26.2890595Z tests/ui/from_str_radix_10.fixed ... ok
+2026-09-12T23:56:26.3010426Z tests/ui/get_first.rs ... ok
+2026-09-12T23:56:26.3250652Z tests/ui/functions_maxlines.rs ... ok
+2026-09-12T23:56:26.3370943Z tests/ui/get_last_with_len.rs ... ok
+2026-09-12T23:56:26.3470640Z tests/ui/get_first.fixed ... ok
+2026-09-12T23:56:26.3811502Z tests/ui/get_last_with_len.fixed ... ok
+2026-09-12T23:56:26.3863355Z tests/ui/get_unwrap.rs ... ok
+2026-09-12T23:56:26.4002730Z tests/ui/future_not_send.rs ... ok
+2026-09-12T23:56:26.4050781Z tests/ui/future_not_send.rs (revision `current`) ... ok
+2026-09-12T23:56:26.4070414Z tests/ui/future_not_send.rs (revision `next`) ... ok
+2026-09-12T23:56:26.4140440Z tests/ui/host_endian_bytes.rs ... ok
+2026-09-12T23:56:26.4460748Z tests/ui/get_unwrap.fixed ... ok
+2026-09-12T23:56:26.4550438Z tests/ui/host_endian_bytes.1.fixed ... ok
+2026-09-12T23:56:26.4770109Z tests/ui/identity_op.rs ... ok
+2026-09-12T23:56:26.4851723Z tests/ui/if_let_mutex.rs ... ok
+2026-09-12T23:56:26.4871038Z tests/ui/if_let_mutex.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:26.4898016Z tests/ui/if_let_mutex.rs (revision `edition2024`) ... ok
+2026-09-12T23:56:26.4920325Z tests/ui/host_endian_bytes.2.fixed ... ok
+2026-09-12T23:56:26.5023429Z tests/ui/if_not_else.rs ... ok
+2026-09-12T23:56:26.5250594Z tests/ui/if_not_else_bittest.rs ... ok
+2026-09-12T23:56:26.5381084Z tests/ui/identity_op.fixed ... ok
+2026-09-12T23:56:26.5636598Z tests/ui/if_not_else.fixed ... ok
+2026-09-12T23:56:26.5688853Z tests/ui/if_same_then_else.rs ... ok
+2026-09-12T23:56:26.5788409Z tests/ui/if_same_then_else2.rs ... ok
+2026-09-12T23:56:26.5990655Z tests/ui/if_then_some_else_none_unfixable.rs ... ok
+2026-09-12T23:56:26.6148123Z tests/ui/ifs_same_cond.rs ... ok
+2026-09-12T23:56:26.6160822Z tests/ui/ignore_without_reason.rs ... ok
+2026-09-12T23:56:26.6196846Z tests/ui/if_then_some_else_none.rs ... ok
+2026-09-12T23:56:26.6450719Z tests/ui/ignored_unit_patterns.rs ... ok
+2026-09-12T23:56:26.6630593Z tests/ui/impl_hash_with_borrow_str_and_bytes.rs ... ok
+2026-09-12T23:56:26.6710318Z tests/ui/impl.rs ... ok
+2026-09-12T23:56:26.6890683Z tests/ui/ignored_unit_patterns.fixed ... ok
+2026-09-12T23:56:26.6947632Z tests/ui/if_then_some_else_none.fixed ... ok
+2026-09-12T23:56:26.7040590Z tests/ui/impl_trait_in_params.rs ... ok
+2026-09-12T23:56:26.7281125Z tests/ui/implicit_clone.rs ... ok
+2026-09-12T23:56:26.7492295Z tests/ui/implicit_hasher.rs ... ok
+2026-09-12T23:56:26.7554821Z tests/ui/implicit_saturating_add.rs ... ok
+2026-09-12T23:56:26.7656598Z tests/ui/implicit_return.rs ... ok
+2026-09-12T23:56:26.7830299Z tests/ui/implicit_clone.fixed ... ok
+2026-09-12T23:56:26.7948300Z tests/ui/implicit_saturating_add.fixed ... ok
+2026-09-12T23:56:26.7967642Z tests/ui/implicit_hasher.fixed ... ok
+2026-09-12T23:56:26.8330672Z tests/ui/implicit_return.fixed ... ok
+2026-09-12T23:56:26.8557048Z tests/ui/implied_bounds_in_impls.rs ... ok
+2026-09-12T23:56:26.8630661Z tests/ui/implicit_saturating_sub.rs ... ok
+2026-09-12T23:56:26.8661026Z tests/ui/inconsistent_digit_grouping.rs ... ok
+2026-09-12T23:56:26.8666027Z tests/ui/incompatible_msrv.rs ... ok
+2026-09-12T23:56:26.8930550Z tests/ui/inconsistent_digit_grouping.fixed ... ok
+2026-09-12T23:56:26.8991199Z tests/ui/inconsistent_struct_constructor.rs ... ok
+2026-09-12T23:56:26.9030585Z tests/ui/implied_bounds_in_impls.fixed ... ok
+2026-09-12T23:56:26.9174387Z tests/ui/implicit_saturating_sub.fixed ... ok
+2026-09-12T23:56:26.9322244Z tests/ui/inconsistent_struct_constructor.fixed ... ok
+2026-09-12T23:56:26.9350918Z tests/ui/indexing_slicing_index.rs ... ok
+2026-09-12T23:56:26.9651788Z tests/ui/indexing_slicing_slice.rs ... ok
+2026-09-12T23:56:26.9687636Z tests/ui/ineffective_open_options.rs ... ok
+2026-09-12T23:56:26.9740660Z tests/ui/inefficient_to_string.rs ... ok
+2026-09-12T23:56:26.9990731Z tests/ui/ineffective_open_options.fixed ... ok
+2026-09-12T23:56:27.0015057Z tests/ui/infallible_destructuring_match.rs ... ok
+2026-09-12T23:56:27.0130703Z tests/ui/inefficient_to_string.fixed ... ok
+2026-09-12T23:56:27.0180373Z tests/ui/ineffective_bit_masks.rs ... ok
+2026-09-12T23:56:27.0294076Z tests/ui/infallible_try_from.rs ... ok
+2026-09-12T23:56:27.0313013Z tests/ui/infallible_destructuring_match.fixed ... ok
+2026-09-12T23:56:27.0710719Z tests/ui/infinite_iter.rs ... ok
+2026-09-12T23:56:27.0721025Z tests/ui/init_numbered_fields.rs ... ok
+2026-09-12T23:56:27.0820910Z tests/ui/inherent_to_string.rs ... ok
+2026-09-12T23:56:27.1012952Z tests/ui/inline_fn_without_body.rs ... ok
+2026-09-12T23:56:27.1082376Z tests/ui/init_numbered_fields.fixed ... ok
+2026-09-12T23:56:27.1083573Z tests/ui/inline_modules_cfg_test.rs ... ok
+2026-09-12T23:56:27.1170403Z tests/ui/infinite_loops.rs ... ok
+2026-09-12T23:56:27.1301140Z tests/ui/inline_fn_without_body.fixed ... ok
+2026-09-12T23:56:27.1470344Z tests/ui/inspect_for_each.rs ... ok
+2026-09-12T23:56:27.1518399Z tests/ui/int_plus_one.rs ... ok
+2026-09-12T23:56:27.1520952Z tests/ui/inline_trait_bounds.rs ... ok
+2026-09-12T23:56:27.1620870Z tests/ui/integer_division.rs ... ok
+2026-09-12T23:56:27.1786344Z tests/ui/int_plus_one.fixed ... ok
+2026-09-12T23:56:27.1879805Z tests/ui/inline_trait_bounds.fixed ... ok
+2026-09-12T23:56:27.1929864Z tests/ui/integer_division_remainder_used.rs ... ok
+2026-09-12T23:56:27.2194179Z tests/ui/into_iter_on_ref.rs ... ok
+2026-09-12T23:56:27.2275545Z tests/ui/invalid_nonzero.rs ... ok
+2026-09-12T23:56:27.2312676Z tests/ui/into_iter_without_iter.rs ... ok
+2026-09-12T23:56:27.2445977Z tests/ui/invalid_upcast_comparisons.rs ... ok
+2026-09-12T23:56:27.2578024Z tests/ui/invalid_nonzero.fixed ... ok
+2026-09-12T23:56:27.2623541Z tests/ui/invisible_characters_unfixable.rs ... ok
+2026-09-12T23:56:27.2760635Z tests/ui/into_iter_on_ref.fixed ... ok
+2026-09-12T23:56:27.2894978Z tests/ui/ip_constant_from_external.rs ... ok
+2026-09-12T23:56:27.2910480Z tests/ui/io_other_error.rs ... ok
+2026-09-12T23:56:27.3062715Z tests/ui/is_digit_ascii_radix.rs ... ok
+2026-09-12T23:56:27.3064500Z tests/ui/ip_constant.rs ... ok
+2026-09-12T23:56:27.3151066Z tests/ui/issue-111399.rs ... ok
+2026-09-12T23:56:27.3240821Z tests/ui/io_other_error.fixed ... ok
+2026-09-12T23:56:27.3381042Z tests/ui/is_digit_ascii_radix.fixed ... ok
+2026-09-12T23:56:27.3419683Z tests/ui/issue-3145.rs ... ok
+2026-09-12T23:56:27.3490716Z tests/ui/ip_constant.fixed ... ok
+2026-09-12T23:56:27.3650718Z tests/ui/issue-7447.rs ... ok
+2026-09-12T23:56:27.3750512Z tests/ui/issue_2356.rs ... ok
+2026-09-12T23:56:27.3823831Z tests/ui/issue_4266.rs ... ok
+2026-09-12T23:56:27.3825085Z tests/ui/items_after_statement.rs ... ok
+2026-09-12T23:56:27.4039978Z tests/ui/issue_2356.fixed ... ok
+2026-09-12T23:56:27.4103554Z tests/ui/iter_cloned_collect.rs ... ok
+2026-09-12T23:56:27.4410649Z tests/ui/iter_count.rs ... ok
+2026-09-12T23:56:27.4551242Z tests/ui/iter_cloned_collect.fixed ... ok
+2026-09-12T23:56:27.4754302Z tests/ui/iter_filter_is_ok.rs ... ok
+2026-09-12T23:56:27.4888571Z tests/ui/iter_count.fixed ... ok
+2026-09-12T23:56:27.4974524Z tests/ui/iter_filter_is_some.rs ... ok
+2026-09-12T23:56:27.5348744Z tests/ui/iter_next_loop.rs ... ok
+2026-09-12T23:56:27.5574492Z tests/ui/iter_filter_is_ok.fixed ... ok
+2026-09-12T23:56:27.5770611Z tests/ui/iter_next_slice.rs ... ok
+2026-09-12T23:56:27.5831237Z tests/ui/iter_kv_map.rs ... ok
+2026-09-12T23:56:27.5939411Z tests/ui/iter_filter_is_some.fixed ... ok
+2026-09-12T23:56:27.6011309Z tests/ui/iter_not_returning_iterator.rs ... ok
+2026-09-12T23:56:27.6110664Z tests/ui/iter_next_slice.fixed ... ok
+2026-09-12T23:56:27.6376115Z tests/ui/iter_nth_zero.rs ... ok
+2026-09-12T23:56:27.6380355Z tests/ui/iter_nth.rs ... ok
+2026-09-12T23:56:27.6768806Z tests/ui/iter_kv_map.fixed ... ok
+2026-09-12T23:56:27.6810311Z tests/ui/iter_nth_zero.fixed ... ok
+2026-09-12T23:56:27.6824325Z tests/ui/iter_on_empty_collections.rs ... ok
+2026-09-12T23:56:27.6851750Z tests/ui/iter_nth.fixed ... ok
+2026-09-12T23:56:27.7278509Z tests/ui/iter_on_single_items.rs ... ok
+2026-09-12T23:56:27.7337056Z tests/ui/iter_out_of_bounds.rs ... ok
+2026-09-12T23:56:27.7337644Z tests/ui/iter_over_hash_type.rs ... ok
+2026-09-12T23:56:27.7355821Z tests/ui/iter_on_empty_collections.fixed ... ok
+2026-09-12T23:56:27.7753956Z tests/ui/iter_skip_next_unfixable.rs ... ok
+2026-09-12T23:56:27.7787400Z tests/ui/iter_on_single_items.fixed ... ok
+2026-09-12T23:56:27.7830705Z tests/ui/iter_skip_next.rs ... ok
+2026-09-12T23:56:27.8128757Z tests/ui/iter_skip_zero.rs ... ok
+2026-09-12T23:56:27.8230493Z tests/ui/iter_skip_next.fixed ... ok
+2026-09-12T23:56:27.8350609Z tests/ui/iter_overeager_cloned.rs ... ok
+2026-09-12T23:56:27.8351280Z tests/ui/iter_with_drain.rs ... ok
+2026-09-12T23:56:27.8540518Z tests/ui/iter_skip_zero.fixed ... ok
+2026-09-12T23:56:27.8823831Z tests/ui/iter_without_into_iter.rs ... ok
+2026-09-12T23:56:27.8841438Z tests/ui/iter_with_drain.fixed ... ok
+2026-09-12T23:56:27.8863771Z tests/ui/iterator_step_by_zero.rs ... ok
+2026-09-12T23:56:27.9150783Z tests/ui/large_digit_groups.rs ... ok
+2026-09-12T23:56:27.9170418Z tests/ui/join_absolute_paths.rs ... ok
+2026-09-12T23:56:27.9173742Z tests/ui/iter_overeager_cloned.fixed ... ok
+2026-09-12T23:56:27.9431576Z tests/ui/large_digit_groups.fixed ... ok
+2026-09-12T23:56:27.9496610Z tests/ui/join_absolute_paths.1.fixed ... ok
+2026-09-12T23:56:27.9520635Z tests/ui/join_absolute_paths.2.fixed ... ok
+2026-09-12T23:56:27.9780928Z tests/ui/large_enum_variant_no_std.rs ... ok
+2026-09-12T23:56:27.9917869Z tests/ui/large_enum_variant.rs ... ok
+2026-09-12T23:56:27.9931873Z tests/ui/large_enum_variant.rs (revision `r32bit`) ... ignored (in-test comment)
+2026-09-12T23:56:27.9933027Z tests/ui/large_enum_variant.rs (revision `r64bit`) ... ok
+2026-09-12T23:56:28.0223436Z tests/ui/large_futures.rs ... ok
+2026-09-12T23:56:28.0442081Z tests/ui/large_futures_next_solver.rs ... ok
+2026-09-12T23:56:28.0443154Z tests/ui/large_futures_next_solver.rs (revision `current`) ... ok
+2026-09-12T23:56:28.0463985Z tests/ui/large_futures_next_solver.rs (revision `next`) ... ok
+2026-09-12T23:56:28.0470705Z tests/ui/large_stack_arrays.rs ... ok
+2026-09-12T23:56:28.0884576Z tests/ui/large_futures.fixed ... ok
+2026-09-12T23:56:28.0910969Z tests/ui/large_types_passed_by_value.rs ... ok
+2026-09-12T23:56:28.1000549Z tests/ui/large_stack_frames.rs ... ok
+2026-09-12T23:56:28.1280633Z tests/ui/legacy_numeric_constants_unfixable.rs ... ok
+2026-09-12T23:56:28.1370615Z tests/ui/legacy_numeric_constants.rs ... ok
+2026-09-12T23:56:28.1561190Z tests/ui/len_without_is_empty_expect.rs ... ok
+2026-09-12T23:56:28.1766986Z tests/ui/legacy_numeric_constants.fixed ... ok
+2026-09-12T23:56:28.1853823Z tests/ui/len_without_is_empty.rs ... ok
+2026-09-12T23:56:28.2078767Z tests/ui/len_zero_ranges.rs ... ok
+2026-09-12T23:56:28.2317144Z tests/ui/len_zero.rs ... ok
+2026-09-12T23:56:28.2410817Z tests/ui/len_zero_ranges.fixed ... ok
+2026-09-12T23:56:28.2880694Z tests/ui/let_if_seq.rs ... ok
+2026-09-12T23:56:28.3046258Z tests/ui/len_zero.fixed ... ok
+2026-09-12T23:56:28.3412987Z tests/ui/let_and_return.rs ... ok
+2026-09-12T23:56:28.3430865Z tests/ui/let_and_return.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:28.3480188Z tests/ui/let_and_return.rs (revision `edition2024`) ... ok
+2026-09-12T23:56:28.3500482Z tests/ui/let_underscore_future.rs ... ok
+2026-09-12T23:56:28.3601238Z tests/ui/let_and_return.edition2021.fixed ... ok
+2026-09-12T23:56:28.3790390Z tests/ui/let_underscore_lock.rs ... ok
+2026-09-12T23:56:28.4101217Z tests/ui/let_and_return.edition2024.fixed ... ok
+2026-09-12T23:56:28.4102981Z tests/ui/let_underscore_must_use.rs ... ok
+2026-09-12T23:56:28.4160260Z tests/ui/let_underscore_untyped.rs ... ok
+2026-09-12T23:56:28.4451446Z tests/ui/let_with_type_underscore.rs ... ok
+2026-09-12T23:56:28.4597158Z tests/ui/lines_filter_map_ok.rs ... ok
+2026-09-12T23:56:28.4801725Z tests/ui/let_with_type_underscore.fixed ... ok
+2026-09-12T23:56:28.4817268Z tests/ui/let_unit.rs ... ok
+2026-09-12T23:56:28.5018705Z tests/ui/lines_filter_map_ok.fixed ... ok
+2026-09-12T23:56:28.5157343Z tests/ui/linkedlist.rs ... ok
+2026-09-12T23:56:28.5409159Z tests/ui/let_unit.fixed ... ok
+2026-09-12T23:56:28.5560328Z tests/ui/literals.rs ... ok
+2026-09-12T23:56:28.5650678Z tests/ui/literal_string_with_formatting_arg.rs ... ok
+2026-09-12T23:56:28.5887229Z tests/ui/large_const_arrays.rs ... ok
+2026-09-12T23:56:28.5930715Z tests/ui/lossy_float_literal.rs ... ok
+2026-09-12T23:56:28.6040989Z tests/ui/little_endian_bytes.rs ... ok
+2026-09-12T23:56:28.6125830Z Building aux file tests/ui/auxiliary/macro_use_helper.rs ... ok
+2026-09-12T23:56:28.6223954Z tests/ui/lossy_float_literal.fixed ... ok
+2026-09-12T23:56:28.6432773Z tests/ui/little_endian_bytes.1.fixed ... ok
+2026-09-12T23:56:28.6611143Z tests/ui/macro_use_imports.rs ... ok
+2026-09-12T23:56:28.6671055Z tests/ui/little_endian_bytes.2.fixed ... ok
+2026-09-12T23:56:28.6889018Z tests/ui/macro_use_imports_expect.rs ... ok
+2026-09-12T23:56:28.7051048Z tests/ui/macro_use_imports.fixed ... ok
+2026-09-12T23:56:28.7201514Z tests/ui/manual_abs_diff.rs ... ok
+2026-09-12T23:56:28.7280965Z tests/ui/manual_arithmetic_check-2.rs ... ok
+2026-09-12T23:56:28.7380166Z tests/ui/manual_arithmetic_check.rs ... ok
+2026-09-12T23:56:28.7674120Z tests/ui/manual_abs_diff.fixed ... ok
+2026-09-12T23:56:28.7700995Z tests/ui/manual_arithmetic_check.fixed ... ok
+2026-09-12T23:56:28.8281161Z tests/ui/manual_assert.rs ... ok
+2026-09-12T23:56:28.8282553Z tests/ui/manual_async_fn.rs ... ok
+2026-09-12T23:56:28.8294359Z tests/ui/manual_assert.rs (revision `edition2018`) ... ok
+2026-09-12T23:56:28.8321003Z tests/ui/manual_assert.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:28.8631997Z tests/ui/manual_assert_eq.rs ... ok
+2026-09-12T23:56:28.8727230Z tests/ui/manual_assert.edition2018.fixed ... ok
+2026-09-12T23:56:28.8790372Z tests/ui/manual_async_fn.fixed ... ok
+2026-09-12T23:56:28.9160720Z tests/ui/manual_assert.edition2021.fixed ... ok
+2026-09-12T23:56:28.9310674Z tests/ui/manual_bit_width.rs ... ok
+2026-09-12T23:56:28.9620668Z tests/ui/manual_assert_eq.fixed ... ok
+2026-09-12T23:56:28.9640730Z tests/ui/manual_bits.rs ... ok
+2026-09-12T23:56:28.9641792Z tests/ui/manual_bit_width.fixed ... ok
+2026-09-12T23:56:28.9980340Z tests/ui/manual_bits.fixed ... ok
+2026-09-12T23:56:29.0026351Z tests/ui/manual_checked_ops.rs ... ok
+2026-09-12T23:56:29.0406202Z tests/ui/manual_c_str_literals.rs ... ok
+2026-09-12T23:56:29.0434725Z tests/ui/manual_clear.rs ... ok
+2026-09-12T23:56:29.0435607Z tests/ui/manual_c_str_literals.rs (revision `edition2018`) ... ok
+2026-09-12T23:56:29.0436477Z tests/ui/manual_c_str_literals.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:29.0787920Z tests/ui/manual_clear.fixed ... ok
+2026-09-12T23:56:29.0789825Z tests/ui/manual_c_str_literals.edition2021.fixed ... ok
+2026-09-12T23:56:29.1041108Z tests/ui/manual_clamp.rs ... ok
+2026-09-12T23:56:29.1206366Z tests/ui/manual_dangling_ptr.rs ... ok
+2026-09-12T23:56:29.1520818Z tests/ui/manual_dangling_ptr.fixed ... ok
+2026-09-12T23:56:29.1590231Z tests/ui/manual_contains.rs ... ok
+2026-09-12T23:56:29.1851787Z tests/ui/manual_clamp.fixed ... ok
+2026-09-12T23:56:29.2090666Z tests/ui/manual_div_ceil.rs ... ok
+2026-09-12T23:56:29.2241836Z tests/ui/manual_contains.fixed ... ok
+2026-09-12T23:56:29.2334432Z tests/ui/manual_div_ceil_with_feature.rs ... ok
+2026-09-12T23:56:29.2528758Z tests/ui/manual_div_ceil.fixed ... ok
+2026-09-12T23:56:29.2720659Z tests/ui/manual_div_ceil_with_feature.fixed ... ok
+2026-09-12T23:56:29.2940785Z tests/ui/manual_filter.rs ... ok
+2026-09-12T23:56:29.3057577Z tests/ui/manual_filter_unfixable.rs ... ok
+2026-09-12T23:56:29.3089349Z tests/ui/large_const_arrays.fixed ... ok
+2026-09-12T23:56:29.3460688Z tests/ui/manual_find.rs ... ok
+2026-09-12T23:56:29.3550083Z tests/ui/manual_filter.fixed ... ok
+2026-09-12T23:56:29.3651860Z tests/ui/manual_filter_map.rs ... ok
+2026-09-12T23:56:29.4031166Z tests/ui/manual_find_fixable.rs ... ok
+2026-09-12T23:56:29.4428159Z tests/ui/manual_flatten.rs ... ok
+2026-09-12T23:56:29.4450739Z tests/ui/manual_filter_map.fixed ... ok
+2026-09-12T23:56:29.4510365Z tests/ui/manual_find_map.rs ... ok
+2026-09-12T23:56:29.4830597Z tests/ui/manual_find_fixable.fixed ... ok
+2026-09-12T23:56:29.4890335Z tests/ui/manual_float_methods.rs ... ok
+2026-09-12T23:56:29.5190717Z tests/ui/manual_find_map.fixed ... ok
+2026-09-12T23:56:29.5254332Z tests/ui/manual_float_methods.1.fixed ... ok
+2026-09-12T23:56:29.5280242Z tests/ui/manual_flatten.fixed ... ok
+2026-09-12T23:56:29.5340267Z tests/ui/manual_hash_one.rs ... ok
+2026-09-12T23:56:29.5585632Z tests/ui/manual_float_methods.2.fixed ... ok
+2026-09-12T23:56:29.5630372Z tests/ui/manual_float_methods.3.fixed ... ok
+2026-09-12T23:56:29.5660107Z tests/ui/manual_hash_one.fixed ... ok
+2026-09-12T23:56:29.5923094Z tests/ui/manual_ilog2.rs ... ok
+2026-09-12T23:56:29.5950540Z tests/ui/manual_instant_elapsed.rs ... ok
+2026-09-12T23:56:29.5951191Z tests/ui/manual_ignore_case_cmp.rs ... ok
+2026-09-12T23:56:29.6247010Z tests/ui/manual_ilog2.fixed ... ok
+2026-09-12T23:56:29.6280542Z tests/ui/manual_instant_elapsed.fixed ... ok
+2026-09-12T23:56:29.6360392Z tests/ui/manual_inspect.rs ... ok
+2026-09-12T23:56:29.6470773Z tests/ui/manual_ignore_case_cmp.fixed ... ok
+2026-09-12T23:56:29.6820649Z tests/ui/manual_is_multiple_of.rs ... ok
+2026-09-12T23:56:29.6880481Z tests/ui/manual_is_ascii_check.rs ... ok
+2026-09-12T23:56:29.6920360Z tests/ui/manual_is_power_of_two.rs ... ok
+2026-09-12T23:56:29.7111675Z tests/ui/manual_inspect.fixed ... ok
+2026-09-12T23:56:29.7230555Z tests/ui/manual_is_power_of_two.fixed ... ok
+2026-09-12T23:56:29.7350499Z tests/ui/manual_is_ascii_check.fixed ... ok
+2026-09-12T23:56:29.7417127Z tests/ui/manual_is_multiple_of.fixed ... ok
+2026-09-12T23:56:29.7653229Z tests/ui/manual_isolate_lowest_one.rs ... ok
+2026-09-12T23:56:29.8258814Z tests/ui/manual_let_else.rs ... ok
+2026-09-12T23:56:29.8360508Z tests/ui/manual_isolate_lowest_one.fixed ... ok
+2026-09-12T23:56:29.8362068Z tests/ui/manual_let_else_match.rs ... ok
+2026-09-12T23:56:29.8690837Z tests/ui/manual_let_else_question_mark.rs ... ok
+2026-09-12T23:56:29.8750808Z tests/ui/manual_is_variant_and.rs ... ok
+2026-09-12T23:56:29.8935901Z tests/ui/manual_let_else.fixed ... ok
+2026-09-12T23:56:29.8992400Z tests/ui/manual_let_else_match.fixed ... ok
+2026-09-12T23:56:29.9024661Z tests/ui/manual_let_else_question_mark.fixed ... ok
+2026-09-12T23:56:29.9280806Z tests/ui/manual_let_else_unfixable.rs ... ok
+2026-09-12T23:56:29.9371317Z tests/ui/manual_main_separator_str.rs ... ok
+2026-09-12T23:56:29.9723197Z tests/ui/manual_main_separator_str.fixed ... ok
+2026-09-12T23:56:29.9746764Z tests/ui/manual_is_variant_and.fixed ... ok
+2026-09-12T23:56:29.9826462Z tests/ui/manual_map_option.rs ... ok
+2026-09-12T23:56:29.9870700Z tests/ui/manual_map_option_2.rs ... ok
+2026-09-12T23:56:30.0087174Z tests/ui/manual_next_back.rs ... ok
+2026-09-12T23:56:30.0173462Z tests/ui/manual_midpoint.rs ... ok
+2026-09-12T23:56:30.0401059Z tests/ui/manual_map_option_2.fixed ... ok
+2026-09-12T23:56:30.0450663Z tests/ui/manual_next_back.fixed ... ok
+2026-09-12T23:56:30.0500441Z tests/ui/manual_map_option.fixed ... ok
+2026-09-12T23:56:30.0580631Z tests/ui/manual_midpoint.fixed ... ok
+2026-09-12T23:56:30.0690075Z tests/ui/manual_non_exhaustive_struct.rs ... ok
+2026-09-12T23:56:30.0697035Z tests/ui/manual_non_exhaustive_enum.rs ... ok
+2026-09-12T23:56:30.0760273Z tests/ui/manual_noop_waker.rs ... ok
+2026-09-12T23:56:30.1131613Z tests/ui/manual_ok_err.rs ... ok
+2026-09-12T23:56:30.1170356Z tests/ui/manual_ok_or.rs ... ok
+2026-09-12T23:56:30.1200727Z tests/ui/manual_option_as_slice.rs ... ok
+2026-09-12T23:56:30.1440718Z tests/ui/manual_option_zip.rs ... ok
+2026-09-12T23:56:30.1541161Z tests/ui/manual_ok_or.fixed ... ok
+2026-09-12T23:56:30.1550235Z tests/ui/manual_option_as_slice.fixed ... ok
+2026-09-12T23:56:30.1551899Z tests/ui/manual_ok_err.fixed ... ok
+2026-09-12T23:56:30.2040984Z tests/ui/manual_pattern_char_comparison.rs ... ok
+2026-09-12T23:56:30.2060507Z tests/ui/manual_option_zip.fixed ... ok
+2026-09-12T23:56:30.2150371Z tests/ui/manual_pop_if_unfixable.rs ... ok
+2026-09-12T23:56:30.2470995Z tests/ui/manual_range_patterns.rs ... ok
+2026-09-12T23:56:30.2490488Z tests/ui/manual_pattern_char_comparison.fixed ... ok
+2026-09-12T23:56:30.2560808Z tests/ui/manual_rem_euclid.rs ... ok
+2026-09-12T23:56:30.2561403Z tests/ui/manual_pop_if.rs ... ok
+2026-09-12T23:56:30.2861935Z tests/ui/manual_range_patterns.fixed ... ok
+2026-09-12T23:56:30.2890288Z tests/ui/manual_repeat_n.rs ... ok
+2026-09-12T23:56:30.2940585Z tests/ui/manual_rem_euclid.fixed ... ok
+2026-09-12T23:56:30.3240692Z tests/ui/manual_repeat_n.fixed ... ok
+2026-09-12T23:56:30.3340575Z tests/ui/manual_pop_if.fixed ... ok
+2026-09-12T23:56:30.3426398Z tests/ui/manual_rotate.rs ... ok
+2026-09-12T23:56:30.3758477Z tests/ui/manual_saturating_arithmetic.rs ... ok
+2026-09-12T23:56:30.3830893Z tests/ui/manual_rotate.fixed ... ok
+2026-09-12T23:56:30.4098320Z tests/ui/manual_slice_fill.rs ... ok
+2026-09-12T23:56:30.4130532Z tests/ui/manual_saturating_arithmetic.fixed ... ok
+2026-09-12T23:56:30.4310677Z tests/ui/manual_slice_size_calculation.rs ... ok
+2026-09-12T23:56:30.4746320Z tests/ui/manual_slice_size_calculation.fixed ... ok
+2026-09-12T23:56:30.4786957Z tests/ui/manual_slice_fill.fixed ... ok
+2026-09-12T23:56:30.4968229Z tests/ui/manual_split_once.rs ... ok
+2026-09-12T23:56:30.5049339Z tests/ui/manual_retain.rs ... ok
+2026-09-12T23:56:30.5238210Z tests/ui/manual_string_new.rs ... ok
+2026-09-12T23:56:30.5260814Z tests/ui/manual_str_repeat.rs ... ok
+2026-09-12T23:56:30.5650704Z tests/ui/manual_str_repeat.fixed ... ok
+2026-09-12T23:56:30.5669290Z tests/ui/manual_split_once.fixed ... ok
+2026-09-12T23:56:30.5707210Z tests/ui/manual_string_new.fixed ... ok
+2026-09-12T23:56:30.6052102Z tests/ui/manual_strip_fixable.rs ... ok
+2026-09-12T23:56:30.6160375Z tests/ui/manual_swap_auto_fix.rs ... ok
+2026-09-12T23:56:30.6229258Z tests/ui/manual_strip.rs ... ok
+2026-09-12T23:56:30.6321006Z tests/ui/manual_strip_fixable.fixed ... ok
+2026-09-12T23:56:30.6521091Z tests/ui/manual_swap_auto_fix.fixed ... ok
+2026-09-12T23:56:30.6610638Z tests/ui/manual_take_nocore.rs ... ok
+2026-09-12T23:56:30.6640293Z tests/ui/manual_take.rs ... ok
+2026-09-12T23:56:30.6761258Z tests/ui/manual_retain.fixed ... ok
+2026-09-12T23:56:30.6762677Z tests/ui/manual_take_nostd.rs ... ok
+2026-09-12T23:56:30.6942845Z tests/ui/manual_take.fixed ... ok
+2026-09-12T23:56:30.6996189Z tests/ui/manual_take_nostd.fixed ... ok
+2026-09-12T23:56:30.7277341Z tests/ui/manual_try_fold.rs ... ok
+2026-09-12T23:56:30.7340140Z tests/ui/manual_unwrap_or_default_unfixable.rs ... ok
+2026-09-12T23:56:30.7491496Z tests/ui/manual_unwrap_or_default.rs ... ok
+2026-09-12T23:56:30.7508640Z tests/ui/manual_unwrap_or.rs ... ok
+2026-09-12T23:56:30.7690835Z tests/ui/many_single_char_names.rs ... ok
+2026-09-12T23:56:30.7771294Z tests/ui/manual_while_let_some.rs ... ok
+2026-09-12T23:56:30.8025867Z tests/ui/manual_unwrap_or_default.fixed ... ok
+2026-09-12T23:56:30.8060318Z tests/ui/map_all_any_identity.rs ... ok
+2026-09-12T23:56:30.8134821Z tests/ui/manual_while_let_some.fixed ... ok
+2026-09-12T23:56:30.8180667Z tests/ui/manual_unwrap_or.fixed ... ok
+2026-09-12T23:56:30.8410398Z tests/ui/map_all_any_identity.fixed ... ok
+2026-09-12T23:56:30.8470657Z tests/ui/map_collect_result_unit.rs ... ok
+2026-09-12T23:56:30.8520289Z tests/ui/map_err.rs ... ok
+2026-09-12T23:56:30.8810693Z tests/ui/map_collect_result_unit.fixed ... ok
+2026-09-12T23:56:30.8871043Z tests/ui/map_flatten.rs ... ok
+2026-09-12T23:56:30.8900547Z tests/ui/map_clone.rs ... ok
+2026-09-12T23:56:30.8979067Z tests/ui/map_flatten_fixable.rs ... ok
+2026-09-12T23:56:30.9237033Z tests/ui/map_flatten.fixed ... ok
+2026-09-12T23:56:30.9431438Z tests/ui/map_flatten_fixable.fixed ... ok
+2026-09-12T23:56:30.9540570Z tests/ui/map_clone.fixed ... ok
+2026-09-12T23:56:30.9650716Z tests/ui/map_or_identity.rs ... ok
+2026-09-12T23:56:30.9694535Z tests/ui/map_identity.rs ... ok
+2026-09-12T23:56:30.9769808Z tests/ui/map_unit_fn.rs ... ok
+2026-09-12T23:56:30.9969285Z tests/ui/map_or_identity.fixed ... ok
+2026-09-12T23:56:31.0341144Z tests/ui/map_unwrap_or.rs ... ok
+2026-09-12T23:56:31.0367336Z tests/ui/map_identity.fixed ... ok
+2026-09-12T23:56:31.0598939Z tests/ui/map_with_unused_argument_over_ranges.rs ... ok
+2026-09-12T23:56:31.0621042Z tests/ui/map_unwrap_or_fixable.rs ... ok
+2026-09-12T23:56:31.0691956Z tests/ui/map_with_unused_argument_over_ranges_nostd.rs ... ok
+2026-09-12T23:56:31.0838827Z tests/ui/match_as_ref.rs ... ok
+2026-09-12T23:56:31.0928426Z tests/ui/map_with_unused_argument_over_ranges_nostd.fixed ... ok
+2026-09-12T23:56:31.1201791Z tests/ui/match_as_ref.fixed ... ok
+2026-09-12T23:56:31.1230435Z tests/ui/map_with_unused_argument_over_ranges.fixed ... ok
+2026-09-12T23:56:31.1370589Z tests/ui/map_unwrap_or_fixable.fixed ... ok
+2026-09-12T23:56:31.1490599Z tests/ui/match_bool.rs ... ok
+2026-09-12T23:56:31.1530702Z tests/ui/match_like_matches_macro_if_let_guard.rs ... ok
+2026-09-12T23:56:31.1746259Z tests/ui/match_like_matches_macro.rs ... ok
+2026-09-12T23:56:31.1780453Z tests/ui/match_overlapping_arm.rs ... ok
+2026-09-12T23:56:31.1843327Z tests/ui/match_bool.fixed ... ok
+2026-09-12T23:56:31.2060694Z tests/ui/match_ref_pats.rs ... ok
+2026-09-12T23:56:31.2220583Z tests/ui/match_result_ok.rs ... ok
+2026-09-12T23:56:31.2260656Z tests/ui/match_like_matches_macro.fixed ... ok
+2026-09-12T23:56:31.2359775Z tests/ui/match_same_arms.rs ... ok
+2026-09-12T23:56:31.2518583Z tests/ui/match_ref_pats.fixed ... ok
+2026-09-12T23:56:31.2520382Z tests/ui/match_result_ok.fixed ... ok
+2026-09-12T23:56:31.2804713Z tests/ui/match_same_arms_expect.rs ... ok
+2026-09-12T23:56:31.2897878Z tests/ui/match_same_arms.fixed ... ok
+2026-09-12T23:56:31.3024085Z tests/ui/match_same_arms_non_exhaustive.rs ... ok
+2026-09-12T23:56:31.3110572Z tests/ui/match_same_arms2.rs ... ok
+2026-09-12T23:56:31.3288421Z tests/ui/match_single_binding2.rs ... ok
+2026-09-12T23:56:31.3373710Z tests/ui/match_same_arms_non_exhaustive.fixed ... ok
+2026-09-12T23:56:31.3657589Z tests/ui/match_single_binding2.fixed ... ok
+2026-09-12T23:56:31.3670872Z tests/ui/match_same_arms2.fixed ... ok
+2026-09-12T23:56:31.3861411Z tests/ui/match_str_case_mismatch.rs ... ok
+2026-09-12T23:56:31.4033607Z tests/ui/match_single_binding.rs ... ok
+2026-09-12T23:56:31.4060832Z tests/ui/match_wildcard_for_single_variants.rs ... ok
+2026-09-12T23:56:31.4110352Z tests/ui/match_wild_err_arm.rs ... ok
+2026-09-12T23:56:31.4320774Z tests/ui/match_str_case_mismatch.fixed ... ok
+2026-09-12T23:56:31.4450868Z tests/ui/match_wildcard_for_single_variants.fixed ... ok
+2026-09-12T23:56:31.4480137Z tests/ui/mem_forget.rs ... ok
+2026-09-12T23:56:31.4720750Z tests/ui/mem_replace_option_with_none.rs ... ok
+2026-09-12T23:56:31.4781949Z tests/ui/mem_replace_option_with_none_no_std.rs ... ok
+2026-09-12T23:56:31.4820334Z tests/ui/mem_replace_option_with_some.rs ... ok
+2026-09-12T23:56:31.4941039Z tests/ui/match_single_binding.fixed ... ok
+2026-09-12T23:56:31.5030277Z tests/ui/mem_replace_option_with_none.fixed ... ok
+2026-09-12T23:56:31.5031659Z tests/ui/mem_replace_option_with_none_no_std.fixed ... ok
+2026-09-12T23:56:31.5100968Z tests/ui/mem_replace_option_with_some.fixed ... ok
+2026-09-12T23:56:31.5220297Z tests/ui/mem_replace_option_with_some_no_std.rs ... ok
+2026-09-12T23:56:31.5352152Z tests/ui/mem_replace_with_default_no_std.rs ... ok
+2026-09-12T23:56:31.5476979Z tests/ui/mem_replace_with_uninit.rs ... ok
+2026-09-12T23:56:31.5567500Z tests/ui/mem_replace_option_with_some_no_std.fixed ... ok
+2026-09-12T23:56:31.5620613Z tests/ui/mem_replace_with_default_no_std.fixed ... ok
+2026-09-12T23:56:31.5710669Z tests/ui/mem_replace_with_default.rs ... ok
+2026-09-12T23:56:31.5820556Z tests/ui/mem_replace_with_uninit.fixed ... ok
+2026-09-12T23:56:31.5951621Z tests/ui/methods.rs ... ok
+2026-09-12T23:56:31.5964867Z tests/ui/mem_replace_with_uninit_unfixable.rs ... ok
+2026-09-12T23:56:31.6220148Z tests/ui/mem_replace_with_default.fixed ... ok
+2026-09-12T23:56:31.6300626Z tests/ui/min_rust_version_attr.rs ... ok
+2026-09-12T23:56:31.6390501Z tests/ui/min_max.rs ... ok
+2026-09-12T23:56:31.6480821Z tests/ui/min_ident_chars.rs ... ok
+2026-09-12T23:56:31.6490422Z tests/ui/min_rust_version_invalid_attr.rs ... ok
+2026-09-12T23:56:31.6705981Z tests/ui/mismatching_type_param_order.rs ... ok
+2026-09-12T23:56:31.6731253Z tests/ui/misnamed_getters_2021.rs ... ok
+2026-09-12T23:56:31.6835873Z tests/ui/misnamed_getters.rs ... ok
+2026-09-12T23:56:31.6990951Z tests/ui/mismatched_bit_width_type.rs ... ok
+2026-09-12T23:56:31.7015415Z tests/ui/misnamed_getters_2021.fixed ... ok
+2026-09-12T23:56:31.7104308Z tests/ui/misrefactored_assign_op.rs ... ok
+2026-09-12T23:56:31.7216570Z tests/ui/misnamed_getters.fixed ... ok
+2026-09-12T23:56:31.7390521Z tests/ui/mismatched_bit_width_type.fixed ... ok
+2026-09-12T23:56:31.7501419Z tests/ui/misrefactored_assign_op.1.fixed ... ok
+2026-09-12T23:56:31.7600652Z tests/ui/misrefactored_assign_op.2.fixed ... ok
+2026-09-12T23:56:31.7981148Z tests/ui/missing_asserts_for_indexing_unfixable.rs ... ok
+2026-09-12T23:56:31.8306211Z tests/ui/missing_asserts_for_indexing.rs ... ok
+2026-09-12T23:56:31.8468906Z tests/ui/missing_fields_in_debug.rs ... ok
+2026-09-12T23:56:31.8534976Z tests/ui/missing_const_for_thread_local.rs ... ok
+2026-09-12T23:56:31.8691556Z tests/ui/missing_assert_message.rs ... ok
+2026-09-12T23:56:31.8710888Z tests/ui/missing_assert_message.rs (revision `edition2015`) ... ok
+2026-09-12T23:56:31.8740558Z tests/ui/missing_assert_message.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:31.8860686Z tests/ui/missing_inline.rs ... ok
+2026-09-12T23:56:31.9010606Z tests/ui/missing_inline_executable.rs ... ok
+2026-09-12T23:56:31.9160767Z tests/ui/missing_asserts_for_indexing.fixed ... ok
+2026-09-12T23:56:31.9230427Z tests/ui/missing_inline_proc_macro.rs ... ok
+2026-09-12T23:56:31.9293027Z tests/ui/missing_inline_test_crate.rs ... ok
+2026-09-12T23:56:31.9401436Z tests/ui/missing_const_for_thread_local.fixed ... ok
+2026-09-12T23:56:31.9547417Z tests/ui/missing_spin_loop_no_std.rs ... ok
+2026-09-12T23:56:31.9594462Z tests/ui/missing_panics_doc.rs ... FAILED
+2026-09-12T23:56:31.9595882Z tests/ui/missing_spin_loop.rs ... ok
+2026-09-12T23:56:31.9810837Z tests/ui/missing_spin_loop_no_std.fixed ... ok
+2026-09-12T23:56:31.9850910Z tests/ui/missing_trait_methods.rs ... ok
+2026-09-12T23:56:31.9910506Z tests/ui/missing_spin_loop.fixed ... ok
+2026-09-12T23:56:31.9955869Z tests/ui/missing_transmute_annotations.rs ... ok
+2026-09-12T23:56:32.0144696Z tests/ui/missing_transmute_annotations_unfixable.rs ... ok
+2026-09-12T23:56:32.0220942Z tests/ui/mixed_attributes_style.rs ... ok
+2026-09-12T23:56:32.0224786Z tests/ui/mistyped_literal_suffix.rs ... ok
+2026-09-12T23:56:32.0350786Z tests/ui/missing_transmute_annotations.fixed ... ok
+2026-09-12T23:56:32.0503830Z tests/ui/mistyped_literal_suffix.fixed ... ok
+2026-09-12T23:56:32.0522883Z tests/ui/module_inception.rs ... ok
+2026-09-12T23:56:32.0597530Z tests/ui/mixed_read_write_in_expression.rs ... ok
+2026-09-12T23:56:32.0651617Z tests/ui/module_name_repetitions.rs ... ok
+2026-09-12T23:56:32.0930778Z tests/ui/modulo_arithmetic_float.rs ... ok
+2026-09-12T23:56:32.0950538Z tests/ui/modulo_arithmetic_integral.rs ... ok
+2026-09-12T23:56:32.0960870Z tests/ui/modulo_one.rs ... ok
+2026-09-12T23:56:32.1020542Z tests/ui/modulo_arithmetic_integral_const.rs ... ok
+2026-09-12T23:56:32.1210547Z tests/ui/msrv_attributes_without_early_lints.rs ... ok
+2026-09-12T23:56:32.1211251Z tests/ui/multi_assignments.rs ... ok
+2026-09-12T23:56:32.1257339Z tests/ui/multiple_bound_locations.rs ... ok
+2026-09-12T23:56:32.1258796Z tests/ui/multiple_inherent_impl_cfg.rs ... ok
+2026-09-12T23:56:32.1561263Z tests/ui/must_use_unit_unfixable.rs ... ok
+2026-09-12T23:56:32.1590518Z tests/ui/must_use_unit.rs ... ok
+2026-09-12T23:56:32.1680483Z tests/ui/must_use_candidates.rs ... ok
+2026-09-12T23:56:32.1883552Z tests/ui/must_use_unit.fixed ... ok
+2026-09-12T23:56:32.1940346Z tests/ui/mut_from_ref.rs ... ok
+2026-09-12T23:56:32.2122027Z tests/ui/must_use_candidates.fixed ... ok
+2026-09-12T23:56:32.2334933Z tests/ui/mut_mut.rs ... ok
+2026-09-12T23:56:32.2390814Z tests/ui/multiple_unsafe_ops_per_block.rs ... ok
+2026-09-12T23:56:32.2413586Z tests/ui/mut_key.rs ... ok
+2026-09-12T23:56:32.2475398Z tests/ui/mut_mut_unfixable.rs ... ok
+2026-09-12T23:56:32.2790607Z tests/ui/mut_mut.fixed ... ok
+2026-09-12T23:56:32.2794080Z tests/ui/mut_mutex_lock.rs ... ok
+2026-09-12T23:56:32.2807109Z tests/ui/mut_range_bound.rs ... ok
+2026-09-12T23:56:32.2880703Z tests/ui/mutex_atomic.rs ... ok
+2026-09-12T23:56:32.3116933Z tests/ui/mutex_atomic_unfixable.rs ... ok
+2026-09-12T23:56:32.3149289Z tests/ui/mut_mutex_lock.fixed ... ok
+2026-09-12T23:56:32.3170328Z tests/ui/mutex_atomic.fixed ... ok
+2026-09-12T23:56:32.3179276Z tests/ui/needless_arbitrary_self_type.rs ... ok
+2026-09-12T23:56:32.3416565Z tests/ui/needless_arbitrary_self_type_unfixable.rs ... ok
+2026-09-12T23:56:32.3536366Z tests/ui/needless_arbitrary_self_type.fixed ... ok
+2026-09-12T23:56:32.3565629Z tests/ui/needless_as_bytes.rs ... ok
+2026-09-12T23:56:32.3620665Z tests/ui/needless_bitwise_bool.rs ... ok
+2026-09-12T23:56:32.3820866Z tests/ui/needless_arbitrary_self_type_unfixable.fixed ... ok
+2026-09-12T23:56:32.3930533Z tests/ui/needless_bool_assign.rs ... ok
+2026-09-12T23:56:32.3970414Z tests/ui/needless_bitwise_bool.fixed ... ok
+2026-09-12T23:56:32.4010180Z tests/ui/needless_as_bytes.fixed ... ok
+2026-09-12T23:56:32.4292367Z tests/ui/needless_bool_assign.fixed ... ok
+2026-09-12T23:56:32.4294599Z tests/ui/needless_borrow_false_positive_16200.rs ... ok
+2026-09-12T23:56:32.4423978Z tests/ui/needless_borrow_pat.rs ... ok
+2026-09-12T23:56:32.4520942Z tests/ui/needless_borrow.rs ... ok
+2026-09-12T23:56:32.4610746Z tests/ui/needless_borrow_false_positive_16200.fixed ... ok
+2026-09-12T23:56:32.4782264Z tests/ui/needless_borrowed_ref.rs ... ok
+2026-09-12T23:56:32.4798046Z tests/ui/needless_borrow_pat.fixed ... ok
+2026-09-12T23:56:32.5156768Z tests/ui/needless_borrow.fixed ... ok
+2026-09-12T23:56:32.5221352Z tests/ui/needless_borrowed_ref.fixed ... ok
+2026-09-12T23:56:32.5234417Z tests/ui/needless_character_iteration.rs ... ok
+2026-09-12T23:56:32.5611910Z tests/ui/needless_borrows_for_generic_args.rs ... ok
+2026-09-12T23:56:32.5631112Z tests/ui/needless_character_iteration.fixed ... ok
+2026-09-12T23:56:32.6346185Z tests/ui/needless_collect.rs ... ok
+2026-09-12T23:56:32.6450979Z tests/ui/needless_continue.rs ... ok
+2026-09-12T23:56:32.6476443Z tests/ui/needless_collect_indirect.rs ... ok
+2026-09-12T23:56:32.6590602Z tests/ui/needless_borrows_for_generic_args.fixed ... ok
+2026-09-12T23:56:32.6781901Z tests/ui/needless_doc_main.rs ... ok
+2026-09-12T23:56:32.6886164Z tests/ui/needless_else.rs ... ok
+2026-09-12T23:56:32.7198927Z tests/ui/needless_else.fixed ... ok
+2026-09-12T23:56:32.7425457Z tests/ui/needless_collect.fixed ... ok
+2026-09-12T23:56:32.7501878Z tests/ui/needless_for_each_fixable.rs ... ok
+2026-09-12T23:56:32.7581951Z tests/ui/needless_collect_indirect.fixed ... ok
+2026-09-12T23:56:32.7582844Z tests/ui/needless_for_each_unfixable.rs ... ok
+2026-09-12T23:56:32.7810458Z tests/ui/needless_ifs.rs ... ok
+2026-09-12T23:56:32.8133202Z tests/ui/needless_ifs.fixed ... ok
+2026-09-12T23:56:32.8166985Z tests/ui/needless_for_each_fixable.fixed ... ok
+2026-09-12T23:56:32.8553314Z tests/ui/needless_late_init.rs ... ok
+2026-09-12T23:56:32.8690529Z tests/ui/needless_maybe_sized.rs ... ok
+2026-09-12T23:56:32.8768743Z tests/ui/needless_lifetimes.rs ... ok
+2026-09-12T23:56:32.8890779Z tests/ui/needless_match.rs ... ok
+2026-09-12T23:56:32.9210876Z tests/ui/needless_maybe_sized.fixed ... ok
+2026-09-12T23:56:32.9261040Z tests/ui/needless_late_init.fixed ... ok
+2026-09-12T23:56:32.9532454Z tests/ui/needless_match.fixed ... ok
+2026-09-12T23:56:32.9571275Z tests/ui/needless_nonzero_get_unfixable.rs ... ok
+2026-09-12T23:56:32.9704207Z tests/ui/needless_lifetimes.fixed ... ok
+2026-09-12T23:56:32.9886908Z tests/ui/needless_nonzero_get.rs ... ok
+2026-09-12T23:56:32.9973234Z tests/ui/needless_option_take.rs ... ok
+2026-09-12T23:56:33.0030437Z tests/ui/needless_parens_on_range_literals.rs ... ok
+2026-09-12T23:56:33.0036674Z tests/ui/needless_option_as_deref.rs ... ok
+2026-09-12T23:56:33.0311855Z tests/ui/needless_parens_on_range_literals.fixed ... ok
+2026-09-12T23:56:33.0340905Z tests/ui/needless_option_take.fixed ... ok
+2026-09-12T23:56:33.0437957Z tests/ui/needless_nonzero_get.fixed ... ok
+2026-09-12T23:56:33.0490904Z tests/ui/needless_option_as_deref.fixed ... ok
+2026-09-12T23:56:33.0736794Z tests/ui/needless_pass_by_ref_mut_2021.rs ... ok
+2026-09-12T23:56:33.0738456Z tests/ui/needless_pass_by_ref_mut2.rs ... ok
+2026-09-12T23:56:33.1060837Z tests/ui/needless_pass_by_value_proc_macro.rs ... ok
+2026-09-12T23:56:33.1140374Z tests/ui/needless_pass_by_ref_mut2.fixed ... ok
+2026-09-12T23:56:33.1322822Z tests/ui/needless_pass_by_value.rs ... ok
+2026-09-12T23:56:33.1390800Z tests/ui/needless_pub_self.rs ... ok
+2026-09-12T23:56:33.1539090Z tests/ui/needless_pass_by_ref_mut.rs ... ok
+2026-09-12T23:56:33.1687305Z tests/ui/needless_pub_self.fixed ... ok
+2026-09-12T23:56:33.1817841Z tests/ui/needless_question_mark.rs ... ok
+2026-09-12T23:56:33.2041553Z tests/ui/needless_raw_string.rs ... ok
+2026-09-12T23:56:33.2288377Z tests/ui/needless_question_mark.fixed ... ok
+2026-09-12T23:56:33.2360459Z tests/ui/needless_raw_string.fixed ... ok
+2026-09-12T23:56:33.2434598Z tests/ui/needless_range_loop2.rs ... ok
+2026-09-12T23:56:33.2600082Z tests/ui/needless_range_loop.rs ... ok
+2026-09-12T23:56:33.2674064Z tests/ui/needless_raw_string_hashes.rs ... ok
+2026-09-12T23:56:33.2948924Z tests/ui/needless_raw_string_hashes.fixed ... ok
+2026-09-12T23:56:33.3052784Z tests/ui/needless_return_with_question_mark.rs ... ok
+2026-09-12T23:56:33.3077822Z tests/ui/needless_splitn.rs ... ok
+2026-09-12T23:56:33.3461419Z tests/ui/needless_return.rs ... ok
+2026-09-12T23:56:33.3496811Z tests/ui/needless_splitn.fixed ... ok
+2026-09-12T23:56:33.3634739Z tests/ui/needless_type_cast.rs ... ok
+2026-09-12T23:56:33.3671342Z tests/ui/needless_return_with_question_mark.fixed ... ok
+2026-09-12T23:56:33.3841671Z tests/ui/needless_type_cast_unfixable.rs ... ok
+2026-09-12T23:56:33.3950483Z tests/ui/needless_update.rs ... ok
+2026-09-12T23:56:33.4220747Z tests/ui/neg_cmp_op_on_partial_ord.rs ... ok
+2026-09-12T23:56:33.4280544Z tests/ui/needless_type_cast.fixed ... ok
+2026-09-12T23:56:33.4360477Z tests/ui/needless_return.fixed ... ok
+2026-09-12T23:56:33.4407008Z tests/ui/neg_multiply.rs ... ok
+2026-09-12T23:56:33.4558137Z tests/ui/never_loop_fixable.rs ... ok
+2026-09-12T23:56:33.4690719Z tests/ui/never_loop_iterator_reduction.rs ... ok
+2026-09-12T23:56:33.4761490Z tests/ui/neg_multiply.fixed ... ok
+2026-09-12T23:56:33.4890799Z tests/ui/never_loop_fixable.fixed ... ok
+2026-09-12T23:56:33.5051245Z tests/ui/new_ret_no_self_overflow.rs ... ok
+2026-09-12T23:56:33.5290743Z tests/ui/never_loop.rs ... ok
+2026-09-12T23:56:33.5350626Z tests/ui/new_ret_no_self.rs ... ok
+2026-09-12T23:56:33.5547986Z tests/ui/new_without_default.rs ... ok
+2026-09-12T23:56:33.5658631Z tests/ui/no_effect_async_fn.rs ... ok
+2026-09-12T23:56:33.5713975Z tests/ui/no_effect.rs ... ok
+2026-09-12T23:56:33.5730373Z tests/ui/no_effect_replace.rs ... ok
+2026-09-12T23:56:33.6003553Z tests/ui/no_mangle_with_rust_abi.rs ... ok
+2026-09-12T23:56:33.6031715Z tests/ui/no_effect_return.rs ... ok
+2026-09-12T23:56:33.6050544Z tests/ui/no_mangle_with_rust_abi_2021.rs ... ok
+2026-09-12T23:56:33.6213995Z tests/ui/new_without_default.fixed ... ok
+2026-09-12T23:56:33.6306175Z tests/ui/non_ascii_literal_unfixable.rs ... ok
+2026-09-12T23:56:33.6611930Z tests/ui/non_canonical_partial_ord_impl_fully_qual.rs ... ok
+2026-09-12T23:56:33.6690381Z tests/ui/non_canonical_clone_impl.rs ... ok
+2026-09-12T23:56:33.6750858Z tests/ui/non_expressive_names.rs ... ok
+2026-09-12T23:56:33.6777565Z tests/ui/non_canonical_partial_ord_impl.rs ... ok
+2026-09-12T23:56:33.6842176Z tests/ui/non_expressive_names_error_recovery.rs ... ok
+2026-09-12T23:56:33.6980721Z tests/ui/non_minimal_cfg.rs ... ok
+2026-09-12T23:56:33.7145434Z tests/ui/non_canonical_clone_impl.fixed ... ok
+2026-09-12T23:56:33.7187841Z tests/ui/non_expressive_names_error_recovery.fixed ... ok
+2026-09-12T23:56:33.7250865Z tests/ui/non_minimal_cfg.fixed ... ok
+2026-09-12T23:56:33.7418111Z tests/ui/non_minimal_cfg2.rs ... ok
+2026-09-12T23:56:33.7502531Z tests/ui/non_octal_unix_permissions.rs ... ok
+2026-09-12T23:56:33.7527760Z tests/ui/non_canonical_partial_ord_impl.fixed ... ok
+2026-09-12T23:56:33.7658672Z tests/ui/non_send_fields_in_send_ty.rs ... ok
+2026-09-12T23:56:33.7850292Z tests/ui/non_zero_suggestions.rs ... ok
+2026-09-12T23:56:33.7871380Z tests/ui/non_octal_unix_permissions.fixed ... ok
+2026-09-12T23:56:33.7890977Z tests/ui/non_zero_suggestions_unfixable.rs ... ok
+2026-09-12T23:56:33.8150489Z tests/ui/nonminimal_bool_methods_unfixable.rs ... ok
+2026-09-12T23:56:33.8260718Z tests/ui/non_zero_suggestions.fixed ... ok
+2026-09-12T23:56:33.8354414Z tests/ui/nonminimal_bool.rs ... ok
+2026-09-12T23:56:33.8676351Z tests/ui/octal_escapes.rs ... ok
+2026-09-12T23:56:33.8755739Z tests/ui/nonnull_unchecked_on_box_ptr.rs ... ok
+2026-09-12T23:56:33.8763715Z tests/ui/obfuscated_if_else.rs ... ok
+2026-09-12T23:56:33.8781797Z tests/ui/nonminimal_bool_methods.rs ... ok
+2026-09-12T23:56:33.9080741Z tests/ui/ok_expect.rs ... ok
+2026-09-12T23:56:33.9200837Z tests/ui/obfuscated_if_else.fixed ... ok
+2026-09-12T23:56:33.9310791Z tests/ui/nonnull_unchecked_on_box_ptr.fixed ... ok
+2026-09-12T23:56:33.9470979Z tests/ui/nonminimal_bool_methods.fixed ... ok
+2026-09-12T23:56:33.9502035Z tests/ui/ok_expect.fixed ... ok
+2026-09-12T23:56:33.9717710Z tests/ui/only_used_in_recursion2.rs ... ok
+2026-09-12T23:56:33.9719091Z tests/ui/only_used_in_recursion.rs ... ok
+2026-09-12T23:56:33.9920672Z tests/ui/open_options.rs ... ok
+2026-09-12T23:56:34.0015847Z tests/ui/open_options_fixable.rs ... ok
+2026-09-12T23:56:34.0045627Z tests/ui/option_as_ref_cloned.rs ... ok
+2026-09-12T23:56:34.0073745Z tests/ui/op_ref.rs ... ok
+2026-09-12T23:56:34.0287294Z tests/ui/open_options_fixable.fixed ... ok
+2026-09-12T23:56:34.0341902Z tests/ui/option_as_ref_cloned.fixed ... ok
+2026-09-12T23:56:34.0472489Z tests/ui/option_as_ref_deref.rs ... ok
+2026-09-12T23:56:34.0654932Z tests/ui/option_env_unwrap.rs ... ok
+2026-09-12T23:56:34.0700726Z tests/ui/op_ref.fixed ... ok
+2026-09-12T23:56:34.0780367Z tests/ui/option_filter_map.rs ... ok
+2026-09-12T23:56:34.0950658Z tests/ui/option_as_ref_deref.fixed ... ok
+2026-09-12T23:56:34.1001286Z tests/ui/option_map_or_none.rs ... ok
+2026-09-12T23:56:34.1172269Z tests/ui/option_filter_map.fixed ... ok
+2026-09-12T23:56:34.1284994Z tests/ui/option_map_or_none.fixed ... ok
+2026-09-12T23:56:34.1526222Z tests/ui/option_map_unit_fn_fixable.rs ... ok
+2026-09-12T23:56:34.1573228Z tests/ui/option_map_unit_fn_unfixable.rs ... ok
+2026-09-12T23:56:34.1809276Z tests/ui/option_if_let_else.rs ... ok
+2026-09-12T23:56:34.1942784Z tests/ui/option_zip_none.rs ... ok
+2026-09-12T23:56:34.1990855Z tests/ui/option_map_unit_fn_fixable.fixed ... ok
+2026-09-12T23:56:34.2120665Z tests/ui/option_option.rs ... ok
+2026-09-12T23:56:34.2270687Z tests/ui/option_zip_none_unfixable.rs ... ok
+2026-09-12T23:56:34.2342546Z tests/ui/option_zip_none.fixed ... ok
+2026-09-12T23:56:34.2750333Z tests/ui/overly_complex_bool_expr.rs ... ok
+2026-09-12T23:56:34.2770594Z tests/ui/or_then_unwrap.rs ... ok
+2026-09-12T23:56:34.2792509Z tests/ui/option_if_let_else.fixed ... ok
+2026-09-12T23:56:34.3120496Z tests/ui/overly_complex_bool_expr.fixed ... ok
+2026-09-12T23:56:34.3121154Z tests/ui/owned_cow.rs ... ok
+2026-09-12T23:56:34.3180396Z tests/ui/or_then_unwrap.fixed ... ok
+2026-09-12T23:56:34.3434962Z tests/ui/or_fun_call.rs ... ok
+2026-09-12T23:56:34.3491206Z tests/ui/owned_cow.fixed ... ok
+2026-09-12T23:56:34.3561682Z tests/ui/panic_in_result_fn_assertions.rs ... ok
+2026-09-12T23:56:34.3577280Z tests/ui/panic_in_result_fn.rs ... ok
+2026-09-12T23:56:34.3936650Z tests/ui/panic_in_result_fn_debug_assertions.rs ... ok
+2026-09-12T23:56:34.3960506Z tests/ui/panicking_overflow_checks.rs ... ok
+2026-09-12T23:56:34.4184813Z tests/ui/panicking_macros.rs ... ok
+2026-09-12T23:56:34.4204556Z tests/ui/partialeq_ne_impl.rs ... ok
+2026-09-12T23:56:34.4220730Z tests/ui/partial_pub_fields.rs ... ok
+2026-09-12T23:56:34.4540987Z tests/ui/path_buf_push_overwrite.rs ... ok
+2026-09-12T23:56:34.4542381Z tests/ui/path_ends_with_ext.rs ... ok
+2026-09-12T23:56:34.4600325Z tests/ui/or_fun_call.fixed ... ok
+2026-09-12T23:56:34.4610540Z tests/ui/partialeq_to_none.rs ... ok
+2026-09-12T23:56:34.4799937Z tests/ui/path_buf_push_overwrite.fixed ... ok
+2026-09-12T23:56:34.4892105Z tests/ui/path_ends_with_ext.fixed ... ok
+2026-09-12T23:56:34.4926617Z tests/ui/pathbuf_init_then_push.rs ... ok
+2026-09-12T23:56:34.4944299Z tests/ui/partialeq_to_none.fixed ... ok
+2026-09-12T23:56:34.5180117Z tests/ui/permissions_set_readonly_false.rs ... ok
+2026-09-12T23:56:34.5240407Z tests/ui/patterns.rs ... ok
+2026-09-12T23:56:34.5281179Z tests/ui/pathbuf_init_then_push.fixed ... ok
+2026-09-12T23:56:34.5510610Z tests/ui/pointers_in_nomem_asm_block.rs ... ok
+2026-09-12T23:56:34.5600397Z tests/ui/patterns.fixed ... ok
+2026-09-12T23:56:34.5690483Z tests/ui/pointer_format.rs ... ok
+2026-09-12T23:56:34.5730312Z tests/ui/precedence.rs ... ok
+2026-09-12T23:56:34.5842633Z tests/ui/precedence_bits.rs ... ok
+2026-09-12T23:56:34.6050668Z tests/ui/print_in_format_impl.rs ... ok
+2026-09-12T23:56:34.6088555Z tests/ui/precedence.fixed ... ok
+2026-09-12T23:56:34.6236297Z tests/ui/precedence_bits.fixed ... ok
+2026-09-12T23:56:34.6325361Z tests/ui/print_stderr.rs ... ok
+2026-09-12T23:56:34.6483278Z tests/ui/print_stdout.rs ... ok
+2026-09-12T23:56:34.6536194Z tests/ui/print_stdout_build_script.rs ... ok
+2026-09-12T23:56:34.6591138Z tests/ui/print_literal.rs ... ok
+2026-09-12T23:56:34.6812101Z tests/ui/print_with_newline.rs ... ok
+2026-09-12T23:56:34.6858624Z tests/ui/println_empty_string_unfixable.rs ... ok
+2026-09-12T23:56:34.6920842Z tests/ui/println_empty_string.rs ... ok
+2026-09-12T23:56:34.7166017Z tests/ui/proc_macro.rs ... ok
+2026-09-12T23:56:34.7221294Z tests/ui/println_empty_string.fixed ... ok
+2026-09-12T23:56:34.7238688Z tests/ui/print_with_newline.fixed ... ok
+2026-09-12T23:56:34.7269870Z tests/ui/print_literal.fixed ... ok
+2026-09-12T23:56:34.7680852Z tests/ui/ptr_eq.rs ... ok
+2026-09-12T23:56:34.7751548Z tests/ui/ptr_cast_constness.rs ... ok
+2026-09-12T23:56:34.7880415Z tests/ui/ptr_as_ptr.rs ... ok
+2026-09-12T23:56:34.8035271Z tests/ui/ptr_eq.fixed ... ok
+2026-09-12T23:56:34.8083507Z tests/ui/ptr_arg.rs ... ok
+2026-09-12T23:56:34.8106115Z tests/ui/ptr_cast_constness.fixed ... ok
+2026-09-12T23:56:34.8381389Z tests/ui/ptr_eq_no_std.rs ... ok
+2026-09-12T23:56:34.8411003Z tests/ui/ptr_offset_by_literal.rs ... ok
+2026-09-12T23:56:34.8464275Z tests/ui/ptr_as_ptr.fixed ... ok
+2026-09-12T23:56:34.8471105Z tests/ui/ptr_offset_with_cast.rs ... ok
+2026-09-12T23:56:34.8713653Z tests/ui/ptr_eq_no_std.fixed ... ok
+2026-09-12T23:56:34.8715106Z tests/ui/pub_use.rs ... ok
+2026-09-12T23:56:34.8794788Z tests/ui/ptr_offset_by_literal.fixed ... ok
+2026-09-12T23:56:34.8853401Z tests/ui/ptr_offset_with_cast.fixed ... ok
+2026-09-12T23:56:34.9054041Z tests/ui/pub_with_shorthand.rs ... ok
+2026-09-12T23:56:34.9054623Z tests/ui/pub_without_shorthand.rs ... ok
+2026-09-12T23:56:34.9129885Z tests/ui/question_mark_used.rs ... ok
+2026-09-12T23:56:34.9373763Z tests/ui/pub_with_shorthand.fixed ... ok
+2026-09-12T23:56:34.9380924Z tests/ui/pub_without_shorthand.fixed ... ok
+2026-09-12T23:56:34.9470511Z tests/ui/range.rs ... ok
+2026-09-12T23:56:34.9789879Z tests/ui/range.fixed ... ok
+2026-09-12T23:56:34.9930620Z tests/ui/range_contains.rs ... ok
+2026-09-12T23:56:35.0082954Z tests/ui/question_mark.rs ... ok
+2026-09-12T23:56:35.0143145Z tests/ui/range_plus_minus_one.rs ... ok
+2026-09-12T23:56:35.0200418Z tests/ui/range_unfixable.rs ... ok
+2026-09-12T23:56:35.0390655Z tests/ui/range_contains.fixed ... ok
+2026-09-12T23:56:35.0510467Z tests/ui/rc_buffer.rs ... ok
+2026-09-12T23:56:35.0750679Z tests/ui/rc_buffer_arc.rs ... ok
+2026-09-12T23:56:35.0810325Z tests/ui/rc_buffer.fixed ... ok
+2026-09-12T23:56:35.0831070Z tests/ui/range_plus_minus_one.fixed ... ok
+2026-09-12T23:56:35.1091476Z tests/ui/rc_buffer_arc.fixed ... ok
+2026-09-12T23:56:35.1092901Z tests/ui/rc_mutex.rs ... ok
+2026-09-12T23:56:35.1124194Z tests/ui/rc_buffer_redefined_string.rs ... ok
+2026-09-12T23:56:35.1242029Z tests/ui/question_mark.fixed ... ok
+2026-09-12T23:56:35.1510639Z tests/ui/read_line_without_trim.rs ... ok
+2026-09-12T23:56:35.1600549Z tests/ui/readonly_write_lock.rs ... ok
+2026-09-12T23:56:35.1863887Z tests/ui/read_line_without_trim.fixed ... ok
+2026-09-12T23:56:35.1920169Z tests/ui/read_zero_byte_vec.rs ... ok
+2026-09-12T23:56:35.1980794Z tests/ui/readonly_write_lock.fixed ... ok
+2026-09-12T23:56:35.2138965Z tests/ui/recursive_format_impl.rs ... ok
+2026-09-12T23:56:35.2290552Z tests/ui/redundant_as_str.rs ... ok
+2026-09-12T23:56:35.2310870Z tests/ui/redundant_allocation_fixable.rs ... ok
+2026-09-12T23:56:35.2328620Z tests/ui/redundant_allocation.rs ... ok
+2026-09-12T23:56:35.2571176Z tests/ui/redundant_as_str.fixed ... ok
+2026-09-12T23:56:35.2651237Z tests/ui/redundant_allocation_fixable.fixed ... ok
+2026-09-12T23:56:35.2680185Z tests/ui/redundant_at_rest_pattern.rs ... ok
+2026-09-12T23:56:35.2910617Z tests/ui/redundant_clone-comptime.rs ... ok
+2026-09-12T23:56:35.3010445Z tests/ui/redundant_at_rest_pattern.fixed ... ok
+2026-09-12T23:56:35.3260719Z tests/ui/redundant_clone-comptime.fixed ... ok
+2026-09-12T23:56:35.3287780Z tests/ui/redundant_async_block.rs ... ok
+2026-09-12T23:56:35.3460587Z tests/ui/redundant_closure_call_early.rs ... ok
+2026-09-12T23:56:35.3799154Z tests/ui/redundant_closure_call_late.rs ... ok
+2026-09-12T23:56:35.3820725Z tests/ui/redundant_clone.rs ... ok
+2026-09-12T23:56:35.4165057Z tests/ui/redundant_closure_call_fixable.rs ... ok
+2026-09-12T23:56:35.4256452Z tests/ui/redundant_async_block.fixed ... ok
+2026-09-12T23:56:35.4664773Z tests/ui/redundant_field_names.rs ... ok
+2026-09-12T23:56:35.4741209Z tests/ui/redundant_else.rs ... ok
+2026-09-12T23:56:35.4770684Z tests/ui/redundant_clone.fixed ... ok
+2026-09-12T23:56:35.4949968Z tests/ui/redundant_closure_call_fixable.fixed ... ok
+2026-09-12T23:56:35.5041305Z tests/ui/redundant_field_names.fixed ... ok
+2026-09-12T23:56:35.5317278Z tests/ui/redundant_else.fixed ... ok
+2026-09-12T23:56:35.5515791Z tests/ui/redundant_pattern_matching_drop_order.rs ... ok
+2026-09-12T23:56:35.5644318Z tests/ui/redundant_guards.rs ... ok
+2026-09-12T23:56:35.5668882Z tests/ui/redundant_pattern_matching_if_let_true.rs ... ok
+2026-09-12T23:56:35.5727986Z tests/ui/redundant_locals.rs ... ok
+2026-09-12T23:56:35.5913209Z tests/ui/redundant_pattern_matching_drop_order.fixed ... ok
+2026-09-12T23:56:35.5942313Z tests/ui/redundant_pattern_matching_if_let_true.fixed ... ok
+2026-09-12T23:56:35.6236368Z tests/ui/redundant_pattern_matching_ipaddr.rs ... ok
+2026-09-12T23:56:35.6380896Z tests/ui/redundant_guards.fixed ... ok
+2026-09-12T23:56:35.6400235Z tests/ui/redundant_pattern_matching_poll.rs ... ok
+2026-09-12T23:56:35.6626995Z tests/ui/redundant_pattern_matching_ipaddr.fixed ... ok
+2026-09-12T23:56:35.6650315Z tests/ui/redundant_pattern_matching_option.rs ... ok
+2026-09-12T23:56:35.6791402Z tests/ui/redundant_pattern_matching_poll.fixed ... ok
+2026-09-12T23:56:35.7010741Z tests/ui/redundant_pattern_matching_result.rs ... ok
+2026-09-12T23:56:35.7100537Z tests/ui/redundant_pub_crate.rs ... ok
+2026-09-12T23:56:35.7224493Z tests/ui/redundant_pattern_matching_option.fixed ... ok
+2026-09-12T23:56:35.7225992Z tests/ui/redundant_slicing.rs ... ok
+2026-09-12T23:56:35.7457838Z tests/ui/redundant_pub_crate.fixed ... ok
+2026-09-12T23:56:35.7521686Z tests/ui/redundant_pattern_matching_result.fixed ... ok
+2026-09-12T23:56:35.7660633Z tests/ui/redundant_slicing.fixed ... ok
+2026-09-12T23:56:35.7681520Z tests/ui/redundant_static_lifetimes.rs ... ok
+2026-09-12T23:56:35.7800760Z tests/ui/redundant_static_lifetimes_multiple.rs ... ok
+2026-09-12T23:56:35.8134955Z tests/ui/redundant_static_lifetimes.fixed ... ok
+2026-09-12T23:56:35.8236010Z tests/ui/redundant_test_prefix.rs ... ok
+2026-09-12T23:56:35.8390786Z tests/ui/redundant_type_annotations.rs ... ok
+2026-09-12T23:56:35.8720918Z tests/ui/redundant_test_prefix_unfixable.rs ... ok
+2026-09-12T23:56:35.8765737Z tests/ui/ref_binding_to_reference.rs ... ok
+2026-09-12T23:56:35.8842365Z tests/ui/ref_as_ptr.rs ... ok
+2026-09-12T23:56:35.8932289Z tests/ui/redundant_test_prefix.fixed ... ok
+2026-09-12T23:56:35.9120632Z tests/ui/ref_binding_to_reference.fixed ... ok
+2026-09-12T23:56:35.9122407Z tests/ui/ref_option_ref.rs ... ok
+2026-09-12T23:56:35.9291247Z tests/ui/ref_patterns.rs ... ok
+2026-09-12T23:56:35.9388435Z tests/ui/ref_as_ptr.fixed ... ok
+2026-09-12T23:56:35.9521002Z tests/ui/renamed_builtin_attr.rs ... ok
+2026-09-12T23:56:35.9591663Z tests/ui/rename.rs ... ok
+2026-09-12T23:56:35.9758743Z tests/ui/repeat_once.rs ... ok
+2026-09-12T23:56:35.9820515Z tests/ui/renamed_builtin_attr.fixed ... ok
+2026-09-12T23:56:35.9850123Z tests/ui/regex.rs ... ok
+2026-09-12T23:56:35.9880293Z tests/ui/rename.fixed ... ok
+2026-09-12T23:56:36.0046213Z tests/ui/repeat_once.fixed ... ok
+2026-09-12T23:56:36.0099243Z tests/ui/repeat_vec_with_capacity_nostd.rs ... ok
+2026-09-12T23:56:36.0130594Z tests/ui/repeat_vec_with_capacity.rs ... ok
+2026-09-12T23:56:36.0321622Z tests/ui/repr_packed_without_abi.rs ... ok
+2026-09-12T23:56:36.0329810Z tests/ui/repeat_vec_with_capacity_nostd.fixed ... ok
+2026-09-12T23:56:36.0478066Z tests/ui/repeat_vec_with_capacity.fixed ... ok
+2026-09-12T23:56:36.0479965Z tests/ui/replace_box.rs ... ok
+2026-09-12T23:56:36.0698690Z tests/ui/rest_pat_in_fully_bound_structs.rs ... ok
+2026-09-12T23:56:36.0703376Z tests/ui/reserve_after_initialization.rs ... ok
+2026-09-12T23:56:36.0967005Z Building aux file tests/ui/auxiliary/non-exhaustive-struct.rs ... ok
+2026-09-12T23:56:36.1011603Z tests/ui/replace_box.fixed ... ok
+2026-09-12T23:56:36.1012198Z tests/ui/rest_pat_in_fully_bound_structs.fixed ... ok
+2026-09-12T23:56:36.1080731Z tests/ui/reserve_after_initialization.fixed ... ok
+2026-09-12T23:56:36.1350848Z tests/ui/result_map_or_into_option.rs ... ok
+2026-09-12T23:56:36.1358349Z tests/ui/rest_pattern_accessible_field.rs ... ok
+2026-09-12T23:56:36.1421454Z tests/ui/result_filter_map.rs ... ok
+2026-09-12T23:56:36.1460409Z tests/ui/result_large_err.rs ... ok
+2026-09-12T23:56:36.1689704Z tests/ui/result_map_or_into_option.fixed ... ok
+2026-09-12T23:56:36.1728617Z tests/ui/rest_pattern_accessible_field.fixed ... ok
+2026-09-12T23:56:36.1730209Z tests/ui/result_filter_map.fixed ... ok
+2026-09-12T23:56:36.2021806Z tests/ui/result_unit_error_no_std.rs ... ok
+2026-09-12T23:56:36.2040879Z tests/ui/result_map_unit_fn_fixable.rs ... ok
+2026-09-12T23:56:36.2102144Z tests/ui/result_unit_error.rs ... ok
+2026-09-12T23:56:36.2116167Z tests/ui/result_map_unit_fn_unfixable.rs ... ok
+2026-09-12T23:56:36.2471911Z tests/ui/return_self_not_must_use.rs ... ok
+2026-09-12T23:56:36.2513922Z tests/ui/result_map_unit_fn_fixable.fixed ... ok
+2026-09-12T23:56:36.2514611Z tests/ui/reversed_empty_ranges_fixable.rs ... ok
+2026-09-12T23:56:36.2871416Z tests/ui/return_and_then.rs ... ok
+2026-09-12T23:56:36.2891650Z tests/ui/reversed_empty_ranges_loops_unfixable.rs ... ok
+2026-09-12T23:56:36.2981562Z tests/ui/reversed_empty_ranges_fixable.fixed ... ok
+2026-09-12T23:56:36.3071337Z tests/ui/reversed_empty_ranges_loops_fixable.rs ... ok
+2026-09-12T23:56:36.3204989Z tests/ui/reversed_empty_ranges_unfixable.rs ... ok
+2026-09-12T23:56:36.3473067Z tests/ui/same_functions_in_if_condition.rs ... ok
+2026-09-12T23:56:36.3563160Z tests/ui/reversed_empty_ranges_loops_fixable.fixed ... ok
+2026-09-12T23:56:36.3710563Z tests/ui/return_and_then.fixed ... ok
+2026-09-12T23:56:36.3831263Z tests/ui/same_length_and_capacity.rs ... ok
+2026-09-12T23:56:36.3923303Z tests/ui/same_name_method.rs ... ok
+2026-09-12T23:56:36.3960404Z tests/ui/same_item_push.rs ... ok
+2026-09-12T23:56:36.4089869Z tests/ui/search_is_some.rs ... ok
+2026-09-12T23:56:36.4279678Z tests/ui/search_is_some_fixable_none_2021.rs ... ok
+2026-09-12T23:56:36.4440920Z tests/ui/search_is_some_fixable_some_2021.rs ... ok
+2026-09-12T23:56:36.4650782Z tests/ui/search_is_some_fixable_none_2021.fixed ... ok
+2026-09-12T23:56:36.4740433Z tests/ui/search_is_some_fixable_some_2021.fixed ... ok
+2026-09-12T23:56:36.5010672Z tests/ui/seek_from_current.rs ... ok
+2026-09-12T23:56:36.5321018Z tests/ui/seek_to_start_instead_of_rewind.rs ... ok
+2026-09-12T23:56:36.5380496Z tests/ui/search_is_some_fixable_none.rs ... ok
+2026-09-12T23:56:36.5391666Z tests/ui/search_is_some_fixable_some.rs ... ok
+2026-09-12T23:56:36.5490642Z tests/ui/seek_from_current.fixed ... ok
+2026-09-12T23:56:36.5912677Z tests/ui/seek_to_start_instead_of_rewind.fixed ... ok
+2026-09-12T23:56:36.5960081Z tests/ui/self_assignment.rs ... ok
+2026-09-12T23:56:36.6270635Z tests/ui/self_named_constructors.rs ... ok
+2026-09-12T23:56:36.6492572Z tests/ui/search_is_some_fixable_none.fixed ... ok
+2026-09-12T23:56:36.6519865Z tests/ui/semicolon_if_nothing_returned.rs ... ok
+2026-09-12T23:56:36.6540999Z tests/ui/search_is_some_fixable_some.fixed ... ok
+2026-09-12T23:56:36.6666110Z tests/ui/semicolon_inside_block.rs ... ok
+2026-09-12T23:56:36.6784865Z tests/ui/semicolon_inside_block_stmt_expr_attrs.rs ... ok
+2026-09-12T23:56:36.6916489Z tests/ui/semicolon_outside_block.rs ... ok
+2026-09-12T23:56:36.7029033Z tests/ui/semicolon_inside_block.fixed ... ok
+2026-09-12T23:56:36.7044064Z tests/ui/semicolon_inside_block_stmt_expr_attrs.fixed ... ok
+2026-09-12T23:56:36.7075412Z tests/ui/semicolon_if_nothing_returned.fixed ... ok
+2026-09-12T23:56:36.7325286Z tests/ui/semicolon_outside_block.fixed ... ok
+2026-09-12T23:56:36.7380563Z tests/ui/serde.rs ... ok
+2026-09-12T23:56:36.7635141Z tests/ui/set_contains_or_insert.rs ... ok
+2026-09-12T23:56:36.7666245Z tests/ui/shadow.rs ... ok
+2026-09-12T23:56:36.7689408Z tests/ui/short_circuit_statement.rs ... ok
+2026-09-12T23:56:36.7690736Z tests/ui/should_panic_without_expect.rs ... ok
+2026-09-12T23:56:36.7991605Z tests/ui/short_circuit_statement.fixed ... ok
+2026-09-12T23:56:36.8140760Z tests/ui/similar_names.rs ... ok
+2026-09-12T23:56:36.8362516Z tests/ui/significant_drop_tightening.rs ... ok
+2026-09-12T23:56:36.8511062Z tests/ui/single_call_fn.rs ... ok
+2026-09-12T23:56:36.8561294Z tests/ui/single_char_add_str.rs ... ok
+2026-09-12T23:56:36.8862911Z tests/ui/single_char_lifetime_names.rs ... ok
+2026-09-12T23:56:36.8914984Z tests/ui/single_char_add_str.fixed ... ok
+2026-09-12T23:56:36.8970660Z tests/ui/significant_drop_tightening.fixed ... ok
+2026-09-12T23:56:36.9220898Z tests/ui/single_component_path_imports_macro.rs ... ok
+2026-09-12T23:56:36.9321529Z tests/ui/single_component_path_imports.rs ... ok
+2026-09-12T23:56:36.9360118Z tests/ui/single_char_pattern.rs ... ok
+2026-09-12T23:56:36.9551804Z tests/ui/single_component_path_imports_nested_first.rs ... ok
+2026-09-12T23:56:36.9686286Z tests/ui/single_component_path_imports.fixed ... ok
+2026-09-12T23:56:36.9740155Z tests/ui/single_char_pattern.fixed ... ok
+2026-09-12T23:56:36.9809759Z tests/ui/single_component_path_imports_self_after.rs ... ok
+2026-09-12T23:56:36.9840991Z tests/ui/significant_drop_in_scrutinee.rs ... ok
+2026-09-12T23:56:37.0060761Z tests/ui/single_component_path_imports_self_before.rs ... ok
+2026-09-12T23:56:37.0090838Z tests/ui/single_element_loop_nofix.rs ... ok
+2026-09-12T23:56:37.0419352Z tests/ui/single_element_loop.rs ... ok
+2026-09-12T23:56:37.0510601Z tests/ui/single_match_else_deref_patterns.rs ... ok
+2026-09-12T23:56:37.0801022Z tests/ui/single_match_else.rs ... ok
+2026-09-12T23:56:37.0831141Z tests/ui/single_match_else_deref_patterns.fixed ... ok
+2026-09-12T23:56:37.0870643Z tests/ui/single_match.rs ... ok
+2026-09-12T23:56:37.0958897Z tests/ui/single_element_loop.fixed ... ok
+2026-09-12T23:56:37.1280733Z tests/ui/single_option_map.rs ... ok
+2026-09-12T23:56:37.1460753Z tests/ui/single_match_else.fixed ... ok
+2026-09-12T23:56:37.1621138Z tests/ui/single_range_in_vec_init_unfixable.rs ... ok
+2026-09-12T23:56:37.1701726Z tests/ui/single_match.fixed ... ok
+2026-09-12T23:56:37.1850638Z tests/ui/single_range_in_vec_init.old_range.1.fixed ... ok
+2026-09-12T23:56:37.1920416Z tests/ui/single_range_in_vec_init.rs ... ok
+2026-09-12T23:56:37.1950463Z tests/ui/single_range_in_vec_init.rs (revision `old_range`) ... ok
+2026-09-12T23:56:37.1980511Z tests/ui/single_range_in_vec_init.rs (revision `new_range`) ... ok
+2026-09-12T23:56:37.2047726Z tests/ui/single_range_in_vec_init.old_range.2.fixed ... ok
+2026-09-12T23:56:37.2077175Z tests/ui/size_of_ref.rs ... ok
+2026-09-12T23:56:37.2210040Z tests/ui/skip_while_next.rs ... ok
+2026-09-12T23:56:37.2392996Z tests/ui/single_range_in_vec_init.new_range.1.fixed ... ok
+2026-09-12T23:56:37.2431227Z tests/ui/sliced_string_as_bytes.rs ... ok
+2026-09-12T23:56:37.2454948Z tests/ui/single_range_in_vec_init.new_range.2.fixed ... ok
+2026-09-12T23:56:37.2726024Z tests/ui/sliced_string_as_bytes.fixed ... ok
+2026-09-12T23:56:37.2727635Z tests/ui/slow_vector_initialization.rs ... ok
+2026-09-12T23:56:37.2890636Z tests/ui/some_filter.rs ... ok
+2026-09-12T23:56:37.2980485Z tests/ui/stable_sort_primitive.rs ... ok
+2026-09-12T23:56:37.3101615Z tests/ui/slow_vector_initialization.fixed ... ok
+2026-09-12T23:56:37.3115255Z tests/ui/starts_ends_with.rs ... ok
+2026-09-12T23:56:37.3266835Z tests/ui/some_filter.fixed ... ok
+2026-09-12T23:56:37.3379309Z tests/ui/stable_sort_primitive.fixed ... ok
+2026-09-12T23:56:37.3481694Z tests/ui/starts_ends_with.fixed ... ok
+2026-09-12T23:56:37.3560919Z tests/ui/std_instead_of_core_unfixable.rs ... ok
+2026-09-12T23:56:37.3640504Z tests/ui/std_instead_of_core.rs ... ok
+2026-09-12T23:56:37.3902210Z tests/ui/str_split.rs ... ok
+2026-09-12T23:56:37.3960505Z tests/ui/string_add.rs ... ok
+2026-09-12T23:56:37.4078013Z tests/ui/std_instead_of_core.fixed ... ok
+2026-09-12T23:56:37.4168003Z tests/ui/str_to_string.rs ... ok
+2026-09-12T23:56:37.4350623Z tests/ui/string_add_assign.rs ... ok
+2026-09-12T23:56:37.4481994Z tests/ui/str_split.fixed ... ok
+2026-09-12T23:56:37.4523135Z tests/ui/string_extend.rs ... ok
+2026-09-12T23:56:37.4578975Z tests/ui/str_to_string.fixed ... ok
+2026-09-12T23:56:37.4793157Z tests/ui/string_add_assign.fixed ... ok
+2026-09-12T23:56:37.4865698Z tests/ui/string_from_utf8_as_bytes.rs ... ok
+2026-09-12T23:56:37.4875676Z tests/ui/string_extend.fixed ... ok
+2026-09-12T23:56:37.5170050Z tests/ui/string_lit_as_bytes.rs ... ok
+2026-09-12T23:56:37.5226582Z tests/ui/string_slice.rs ... ok
+2026-09-12T23:56:37.5227447Z tests/ui/string_lit_chars_any.rs ... ok
+2026-09-12T23:56:37.5240117Z tests/ui/string_from_utf8_as_bytes.fixed ... ok
+2026-09-12T23:56:37.5501747Z tests/ui/string_lit_as_bytes.fixed ... ok
+2026-09-12T23:56:37.5520756Z tests/ui/struct_excessive_bools.rs ... ok
+2026-09-12T23:56:37.5644480Z tests/ui/string_lit_chars_any.fixed ... ok
+2026-09-12T23:56:37.5811312Z tests/ui/strlen_on_c_strings.rs ... ok
+2026-09-12T23:56:37.5990809Z tests/ui/struct_fields.rs ... ok
+2026-09-12T23:56:37.6016067Z tests/ui/suspicious_command_arg_space.rs ... ok
+2026-09-12T23:56:37.6119906Z tests/ui/suspicious_arithmetic_impl.rs ... ok
+2026-09-12T23:56:37.6270650Z tests/ui/strlen_on_c_strings.fixed ... ok
+2026-09-12T23:56:37.6326482Z tests/ui/suspicious_command_arg_space.fixed ... ok
+2026-09-12T23:56:37.6332973Z tests/ui/suspicious_doc_comments.rs ... ok
+2026-09-12T23:56:37.6418192Z tests/ui/suspicious_doc_comments_unfixable.rs ... ok
+2026-09-12T23:56:37.6610749Z tests/ui/suspicious_doc_comments.fixed ... ok
+2026-09-12T23:56:37.6760591Z tests/ui/suspicious_map.rs ... ok
+2026-09-12T23:56:37.7000597Z tests/ui/suspicious_splitn.rs ... ok
+2026-09-12T23:56:37.7240778Z tests/ui/suspicious_operation_groupings.rs ... ok
+2026-09-12T23:56:37.7241527Z tests/ui/suspicious_to_owned.rs ... ok
+2026-09-12T23:56:37.7321109Z tests/ui/suspicious_unary_op_formatting.rs ... ok
+2026-09-12T23:56:37.7589221Z tests/ui/suspicious_to_owned.1.fixed ... ok
+2026-09-12T23:56:37.7710916Z tests/ui/suspicious_to_owned.2.fixed ... ok
+2026-09-12T23:56:37.7822015Z tests/ui/suspicious_operation_groupings.fixed ... ok
+2026-09-12T23:56:37.7871138Z Building aux file tests/ui/auxiliary/proc_macro_suspicious_else_formatting.rs ... ok
+2026-09-12T23:56:37.7934000Z tests/ui/suspicious_xor_used_as_pow.rs ... ok
+2026-09-12T23:56:37.8114787Z tests/ui/swap_ptr_to_ref.rs ... ok
+2026-09-12T23:56:37.8234125Z tests/ui/swap_ptr_to_ref_unfixable.rs ... ok
+2026-09-12T23:56:37.8290316Z tests/ui/suspicious_else_formatting.rs ... ok
+2026-09-12T23:56:37.8450511Z tests/ui/swap_ptr_to_ref.fixed ... ok
+2026-09-12T23:56:37.8460396Z tests/ui/swap.rs ... ok
+2026-09-12T23:56:37.8650816Z tests/ui/swap_with_temporary_unfixable.rs ... ok
+2026-09-12T23:56:37.8720625Z tests/ui/swap_with_temporary.rs ... ok
+2026-09-12T23:56:37.8780217Z tests/ui/tabs_in_doc_comments.rs ... ok
+2026-09-12T23:56:37.8989320Z tests/ui/temporary_assignment.rs ... ok
+2026-09-12T23:56:37.9031569Z tests/ui/tabs_in_doc_comments.fixed ... ok
+2026-09-12T23:56:37.9109878Z tests/ui/swap.fixed ... ok
+2026-09-12T23:56:37.9172941Z tests/ui/swap_with_temporary.fixed ... ok
+2026-09-12T23:56:37.9309395Z tests/ui/test_attr_in_doctest.rs ... ok
+2026-09-12T23:56:37.9353811Z tests/ui/tests_outside_test_module.rs ... ok
+2026-09-12T23:56:37.9477204Z tests/ui/to_string_trait_impl.rs ... ok
+2026-09-12T23:56:37.9522357Z tests/ui/to_digit_is_some.rs ... ok
+2026-09-12T23:56:37.9631945Z tests/ui/too_long_first_doc_paragraph-fix.rs ... ok
+2026-09-12T23:56:37.9733393Z tests/ui/too_long_first_doc_paragraph.rs ... ok
+2026-09-12T23:56:37.9820850Z tests/ui/to_digit_is_some.fixed ... ok
+2026-09-12T23:56:37.9891084Z tests/ui/toplevel_ref_arg.rs ... ok
+2026-09-12T23:56:37.9892210Z tests/ui/too_long_first_doc_paragraph-fix.fixed ... ok
+2026-09-12T23:56:38.0098138Z tests/ui/track-diagnostics-clippy.rs ... ok
+2026-09-12T23:56:38.0104509Z tests/ui/toplevel_ref_arg_non_rustfix.rs ... ok
+2026-09-12T23:56:38.0270698Z tests/ui/track-diagnostics.rs ... ok
+2026-09-12T23:56:38.0301386Z tests/ui/toplevel_ref_arg.fixed ... ok
+2026-09-12T23:56:38.0407106Z tests/ui/track-diagnostics-clippy.fixed ... ok
+2026-09-12T23:56:38.0523921Z tests/ui/trailing_zeros.rs ... ok
+2026-09-12T23:56:38.0610570Z tests/ui/trailing_empty_array.rs ... ok
+2026-09-12T23:56:38.0676206Z tests/ui/trait_duplication_in_bounds_assoc_const_eq.rs ... ok
+2026-09-12T23:56:38.0763113Z tests/ui/trait_duplication_in_bounds.rs ... ok
+2026-09-12T23:56:38.0820279Z tests/ui/trailing_zeros.fixed ... ok
+2026-09-12T23:56:38.0928183Z tests/ui/trait_duplication_in_bounds_assoc_const_eq.fixed ... ok
+2026-09-12T23:56:38.0941301Z tests/ui/transmute_32bit.rs ... ignored (in-test comment)
+2026-09-12T23:56:38.1130862Z tests/ui/trait_duplication_in_bounds_unfixable.rs ... ok
+2026-09-12T23:56:38.1211553Z tests/ui/transmute_64bit.rs ... ok
+2026-09-12T23:56:38.1231834Z tests/ui/trait_duplication_in_bounds.fixed ... ok
+2026-09-12T23:56:38.1377057Z tests/ui/transmute.rs ... ok
+2026-09-12T23:56:38.1572938Z tests/ui/transmute_null_to_fn.rs ... ok
+2026-09-12T23:56:38.1598017Z tests/ui/transmute_collection.rs ... ok
+2026-09-12T23:56:38.1702069Z tests/ui/transmute_int_to_non_zero.rs ... ok
+2026-09-12T23:56:38.1917435Z tests/ui/transmute_ref_to_ref.rs ... ok
+2026-09-12T23:56:38.1920820Z tests/ui/transmute_ptr_to_ptr.rs ... ok
+2026-09-12T23:56:38.2028090Z tests/ui/transmute_int_to_non_zero.fixed ... ok
+2026-09-12T23:56:38.2237372Z tests/ui/transmute_ref_to_ref.fixed ... ok
+2026-09-12T23:56:38.2259756Z tests/ui/transmute_ptr_to_ref.rs ... ok
+2026-09-12T23:56:38.2318604Z tests/ui/transmute_ref_to_ref_no_std.rs ... ok
+2026-09-12T23:56:38.2343492Z tests/ui/transmute_ptr_to_ptr.fixed ... ok
+2026-09-12T23:56:38.2599315Z tests/ui/transmute_ref_to_ref_no_std.fixed ... ok
+2026-09-12T23:56:38.2756200Z tests/ui/transmute_ptr_to_ref.fixed ... ok
+2026-09-12T23:56:38.2790707Z tests/ui/transmutes_expressible_as_ptr_casts.rs ... ok
+2026-09-12T23:56:38.2960623Z tests/ui/transmuting_null.rs ... ok
+2026-09-12T23:56:38.3021128Z tests/ui/transmute_undefined_repr.rs ... ok
+2026-09-12T23:56:38.3162272Z tests/ui/transmutes_expressible_as_ptr_casts.fixed ... ok
+2026-09-12T23:56:38.3210673Z tests/ui/trim_split_whitespace.rs ... ok
+2026-09-12T23:56:38.3581111Z tests/ui/trim_split_whitespace.fixed ... ok
+2026-09-12T23:56:38.3582462Z tests/ui/trivially_copy_pass_by_ref.rs ... ok
+2026-09-12T23:56:38.3710620Z tests/ui/try_err.rs ... ok
+2026-09-12T23:56:38.3860541Z tests/ui/tuple_array_conversions.rs ... ok
+2026-09-12T23:56:38.3922477Z tests/ui/ty_fn_sig.rs ... ok
+2026-09-12T23:56:38.4097480Z tests/ui/trivially_copy_pass_by_ref.fixed ... ok
+2026-09-12T23:56:38.4181251Z tests/ui/try_err.fixed ... ok
+2026-09-12T23:56:38.4230494Z tests/ui/type_complexity.rs ... ok
+2026-09-12T23:56:38.4419704Z tests/ui/type_id_on_box.rs ... ok
+2026-09-12T23:56:38.4530712Z tests/ui/type_id_on_box_unfixable.rs ... ok
+2026-09-12T23:56:38.4591231Z tests/ui/unbuffered_bytes.rs ... ok
+2026-09-12T23:56:38.4791130Z tests/ui/type_id_on_box.fixed ... ok
+2026-09-12T23:56:38.4890455Z tests/ui/unchecked_time_subtraction.rs ... ok
+2026-09-12T23:56:38.4920911Z tests/ui/unchecked_time_subtraction_unfixable.rs ... ok
+2026-09-12T23:56:38.5070717Z tests/ui/type_repetition_in_bounds.rs ... ok
+2026-09-12T23:56:38.5209986Z tests/ui/unchecked_time_subtraction.fixed ... ok
+2026-09-12T23:56:38.5365560Z tests/ui/uninhabited_references.rs ... ok
+2026-09-12T23:56:38.5386385Z tests/ui/unicode.rs ... ok
+2026-09-12T23:56:38.5580575Z tests/ui/uninit_assumed_init.rs ... ok
+2026-09-12T23:56:38.5620826Z tests/ui/unconditional_recursion.rs ... ok
+2026-09-12T23:56:38.5850735Z tests/ui/unicode.fixed ... ok
+2026-09-12T23:56:38.6084864Z tests/ui/uninit_vec.rs ... ok
+2026-09-12T23:56:38.6414935Z tests/ui/unit_arg.rs ... ok
+2026-09-12T23:56:38.6501126Z tests/ui/uninlined_format_args_panic.edition2018.fixed ... ok
+2026-09-12T23:56:38.6901479Z tests/ui/unit_arg_fixable.rs ... ok
+2026-09-12T23:56:38.6906648Z tests/ui/uninlined_format_args_panic.edition2021.fixed ... ok
+2026-09-12T23:56:38.6918872Z tests/ui/uninlined_format_args_panic.rs ... ok
+2026-09-12T23:56:38.6920411Z tests/ui/uninlined_format_args_panic.rs (revision `edition2018`) ... ok
+2026-09-12T23:56:38.6921439Z tests/ui/uninlined_format_args_panic.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:38.6922432Z tests/ui/uninlined_format_args_panic.rs (revision `edition2024`) ... ok
+2026-09-12T23:56:38.7284460Z tests/ui/unit_arg_fixable.fixed ... ok
+2026-09-12T23:56:38.7305668Z tests/ui/uninlined_format_args_panic.edition2024.fixed ... ok
+2026-09-12T23:56:38.7350678Z tests/ui/unit_cmp.rs ... ok
+2026-09-12T23:56:38.7560771Z tests/ui/unknown_attribute.rs ... ok
+2026-09-12T23:56:38.7605540Z tests/ui/unit_hash.rs ... ok
+2026-09-12T23:56:38.7610691Z tests/ui/uninlined_format_args.rs ... ok
+2026-09-12T23:56:38.7650975Z tests/ui/unit_return_expecting_ord.rs ... ok
+2026-09-12T23:56:38.7874162Z tests/ui/unit_hash.fixed ... ok
+2026-09-12T23:56:38.8044479Z tests/ui/unnecessary_box_returns.rs ... ok
+2026-09-12T23:56:38.8200599Z tests/ui/unknown_clippy_lints.rs ... ok
+2026-09-12T23:56:38.8354834Z tests/ui/unnecessary_cast_unfixable.rs ... ok
+2026-09-12T23:56:38.8488541Z tests/ui/unknown_clippy_lints.fixed ... ok
+2026-09-12T23:56:38.8510758Z Building aux file tests/ui/auxiliary/extern_fake_libc.rs ... ok
+2026-09-12T23:56:38.8619849Z tests/ui/unnecessary_clippy_cfg.rs ... ok
+2026-09-12T23:56:38.8800643Z tests/ui/unnecessary_fallible_conversions.rs ... ok
+2026-09-12T23:56:38.9060611Z tests/ui/unnecessary_fallible_conversions_unfixable.rs ... ok
+2026-09-12T23:56:38.9150494Z tests/ui/unnecessary_fallible_conversions.fixed ... ok
+2026-09-12T23:56:38.9190749Z tests/ui/uninlined_format_args.fixed ... ok
+2026-09-12T23:56:38.9499809Z tests/ui/unnecessary_first_then_check.rs ... ok
+2026-09-12T23:56:38.9540341Z tests/ui/unnecessary_find_map.rs ... ok
+2026-09-12T23:56:38.9631288Z tests/ui/unnecessary_filter_map.rs ... ok
+2026-09-12T23:56:38.9834589Z tests/ui/unnecessary_cast.rs ... ok
+2026-09-12T23:56:38.9838589Z tests/ui/unnecessary_first_then_check.fixed ... ok
+2026-09-12T23:56:38.9914771Z tests/ui/unnecessary_fold_unfixable.rs ... ok
+2026-09-12T23:56:39.0221224Z tests/ui/unnecessary_get_then_check.rs ... ok
+2026-09-12T23:56:39.0575369Z tests/ui/unnecessary_get_then_check.fixed ... ok
+2026-09-12T23:56:39.0630959Z tests/ui/unnecessary_iter_cloned.rs ... ok
+2026-09-12T23:56:39.0846440Z tests/ui/unnecessary_fold.rs ... ok
+2026-09-12T23:56:39.0944624Z tests/ui/unnecessary_cast.fixed ... ok
+2026-09-12T23:56:39.0990704Z tests/ui/unnecessary_join.rs ... ok
+2026-09-12T23:56:39.1400741Z tests/ui/unnecessary_iter_cloned.fixed ... ok
+2026-09-12T23:56:39.1420224Z tests/ui/unnecessary_join.fixed ... ok
+2026-09-12T23:56:39.1731682Z tests/ui/unnecessary_literal_bound.rs ... ok
+2026-09-12T23:56:39.1750572Z tests/ui/unnecessary_lazy_eval_unfixable.rs ... ok
+2026-09-12T23:56:39.1780128Z tests/ui/unnecessary_fold.fixed ... ok
+2026-09-12T23:56:39.2033529Z tests/ui/unnecessary_literal_bound.fixed ... ok
+2026-09-12T23:56:39.2315593Z tests/ui/unnecessary_lazy_eval.rs ... ok
+2026-09-12T23:56:39.2341021Z tests/ui/unnecessary_literal_unwrap_unfixable.rs ... ok
+2026-09-12T23:56:39.2435041Z tests/ui/unnecessary_literal_unwrap.rs ... ok
+2026-09-12T23:56:39.2438121Z tests/ui/unnecessary_map_on_constructor.rs ... ok
+2026-09-12T23:56:39.2804240Z tests/ui/unnecessary_map_on_constructor.fixed ... ok
+2026-09-12T23:56:39.2913737Z tests/ui/unnecessary_literal_unwrap.fixed ... ok
+2026-09-12T23:56:39.3140638Z tests/ui/unnecessary_map_or.rs ... ok
+2026-09-12T23:56:39.3230597Z tests/ui/unnecessary_map_or_result_bool_unfixable.rs ... ok
+2026-09-12T23:56:39.3280291Z tests/ui/unnecessary_lazy_eval.fixed ... ok
+2026-09-12T23:56:39.3290581Z tests/ui/unnecessary_map_or_result_bool.rs ... ok
+2026-09-12T23:56:39.3610900Z tests/ui/unnecessary_map_or_result_bool.fixed ... ok
+2026-09-12T23:56:39.3710415Z Building aux file tests/ui/auxiliary/external_consts.rs ... ok
+2026-09-12T23:56:39.3777942Z tests/ui/unnecessary_mut_passed.rs ... ok
+2026-09-12T23:56:39.3802387Z tests/ui/unnecessary_map_or.fixed ... ok
+2026-09-12T23:56:39.4185803Z tests/ui/unnecessary_min_or_max.rs ... ok
+2026-09-12T23:56:39.4253778Z tests/ui/unnecessary_mut_passed.fixed ... ok
+2026-09-12T23:56:39.4280767Z tests/ui/unnecessary_option_map_or_else.rs ... ok
+2026-09-12T23:56:39.4293284Z tests/ui/unnecessary_operation.rs ... ok
+2026-09-12T23:56:39.4597907Z tests/ui/unnecessary_min_or_max.fixed ... ok
+2026-09-12T23:56:39.4661940Z tests/ui/unnecessary_option_map_or_else.fixed ... ok
+2026-09-12T23:56:39.4717152Z tests/ui/unnecessary_os_str_debug_formatting.rs ... ok
+2026-09-12T23:56:39.4874332Z tests/ui/unnecessary_operation.fixed ... ok
+2026-09-12T23:56:39.4920366Z tests/ui/unnecessary_owned_empty_strings.rs ... ok
+2026-09-12T23:56:39.5080590Z tests/ui/unnecessary_rest_pattern.rs ... ok
+2026-09-12T23:56:39.5220799Z tests/ui/unnecessary_owned_empty_strings.fixed ... ok
+2026-09-12T23:56:39.5227257Z tests/ui/unnecessary_path_debug_formatting.rs ... ok
+2026-09-12T23:56:39.5367380Z tests/ui/unnecessary_result_map_or_else.rs ... ok
+2026-09-12T23:56:39.5472112Z tests/ui/unnecessary_rest_pattern.fixed ... ok
+2026-09-12T23:56:39.5560325Z tests/ui/unnecessary_self_imports.rs ... ok
+2026-09-12T23:56:39.5607994Z tests/ui/unnecessary_safety_comment.rs ... ok
+2026-09-12T23:56:39.5746401Z tests/ui/unnecessary_result_map_or_else.fixed ... ok
+2026-09-12T23:56:39.5814985Z tests/ui/unnecessary_self_imports.fixed ... ok
+2026-09-12T23:56:39.5865388Z tests/ui/unnecessary_semicolon_feature_stmt_expr_attributes.rs ... ok
+2026-09-12T23:56:39.6143180Z tests/ui/unnecessary_semicolon_feature_stmt_expr_attributes.fixed ... ok
+2026-09-12T23:56:39.6180736Z tests/ui/unnecessary_sort_by_no_core.rs ... ok
+2026-09-12T23:56:39.6460717Z tests/ui/unnecessary_semicolon.rs ... ok
+2026-09-12T23:56:39.6463004Z tests/ui/unnecessary_semicolon.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:39.6491676Z tests/ui/unnecessary_semicolon.rs (revision `edition2024`) ... ok
+2026-09-12T23:56:39.6520412Z tests/ui/unnecessary_sort_by_no_std.rs ... ok
+2026-09-12T23:56:39.6623129Z tests/ui/unnecessary_semicolon.edition2021.fixed ... ok
+2026-09-12T23:56:39.6669218Z tests/ui/unnecessary_sort_by.rs ... ok
+2026-09-12T23:56:39.6791829Z tests/ui/unnecessary_sort_by_no_std.fixed ... ok
+2026-09-12T23:56:39.6911427Z tests/ui/unnecessary_semicolon.edition2024.fixed ... ok
+2026-09-12T23:56:39.7175002Z tests/ui/unnecessary_struct_initialization.rs ... ok
+2026-09-12T23:56:39.7342145Z tests/ui/unnecessary_to_owned_on_split.rs ... ok
+2026-09-12T23:56:39.7470143Z tests/ui/unnecessary_sort_by.fixed ... ok
+2026-09-12T23:56:39.7621645Z tests/ui/unnecessary_struct_initialization.fixed ... ok
+2026-09-12T23:56:39.7740958Z tests/ui/unnecessary_to_owned_on_split.fixed ... ok
+2026-09-12T23:56:39.8010808Z tests/ui/unnecessary_trailing_comma.rs ... ok
+2026-09-12T23:56:39.8090558Z tests/ui/unnecessary_unsafety_doc.rs ... ok
+2026-09-12T23:56:39.8255436Z Building aux file tests/ui/auxiliary/unnecessary_unwrap_unchecked_helper.rs ... ok
+2026-09-12T23:56:39.8511413Z tests/ui/unnecessary_trailing_comma.fixed ... ok
+2026-09-12T23:56:39.8533505Z tests/ui/unnecessary_to_owned.rs ... ok
+2026-09-12T23:56:39.8548582Z tests/ui/unnecessary_wraps.rs ... ok
+2026-09-12T23:56:39.8785533Z tests/ui/unneeded_field_pattern.rs ... ok
+2026-09-12T23:56:39.8849999Z tests/ui/unnecessary_unwrap_unchecked.rs ... ok
+2026-09-12T23:56:39.8984708Z Building aux file tests/ui/auxiliary/non-exhaustive-enum.rs ... ok
+2026-09-12T23:56:39.9182901Z tests/ui/unneeded_wildcard_pattern.rs ... ok
+2026-09-12T23:56:39.9354206Z tests/ui/unnecessary_unwrap_unchecked.fixed ... ok
+2026-09-12T23:56:39.9472332Z tests/ui/unneeded_struct_pattern.rs ... ok
+2026-09-12T23:56:39.9550979Z tests/ui/unneeded_wildcard_pattern.fixed ... ok
+2026-09-12T23:56:39.9854240Z tests/ui/unneeded_struct_pattern.fixed ... ok
+2026-09-12T23:56:39.9910709Z tests/ui/unnecessary_to_owned.fixed ... ok
+2026-09-12T23:56:39.9912066Z tests/ui/unnested_or_patterns.rs ... ok
+2026-09-12T23:56:39.9940745Z tests/ui/unnested_or_patterns2.rs ... ok
+2026-09-12T23:56:40.0184015Z tests/ui/unreadable_literal.rs ... ok
+2026-09-12T23:56:40.0280677Z tests/ui/unnested_or_patterns2.fixed ... ok
+2026-09-12T23:56:40.0380473Z tests/ui/unnested_or_patterns.fixed ... ok
+2026-09-12T23:56:40.0530910Z tests/ui/unreadable_literal.fixed ... ok
+2026-09-12T23:56:40.0570359Z tests/ui/unsafe_removed_from_name.rs ... ok
+2026-09-12T23:56:40.0586631Z tests/ui/unsafe_derive_deserialize.rs ... ok
+2026-09-12T23:56:40.0756143Z tests/ui/unseparated_prefix_literals.rs ... ok
+2026-09-12T23:56:40.0861326Z tests/ui/unused_async_trait_impl_no_std.rs ... ok
+2026-09-12T23:56:40.1084185Z tests/ui/unused_async_trait_impl.rs ... ok
+2026-09-12T23:56:40.1130348Z tests/ui/unused_async.rs ... ok
+2026-09-12T23:56:40.1150249Z tests/ui/unused_async_trait_impl_no_std.fixed ... ok
+2026-09-12T23:56:40.1190614Z tests/ui/unseparated_prefix_literals.fixed ... ok
+2026-09-12T23:56:40.1590719Z tests/ui/unused_async_trait_impl.fixed ... ok
+2026-09-12T23:56:40.1622643Z tests/ui/unused_format_specs.rs ... ok
+2026-09-12T23:56:40.1680864Z tests/ui/unused_format_specs_width.rs ... ok
+2026-09-12T23:56:40.1831345Z tests/ui/unused_enumerate_index.rs ... ok
+2026-09-12T23:56:40.2162928Z tests/ui/unused_format_specs.1.fixed ... ok
+2026-09-12T23:56:40.2183849Z tests/ui/unused_format_specs.2.fixed ... ok
+2026-09-12T23:56:40.2481877Z tests/ui/unused_enumerate_index.fixed ... ok
+2026-09-12T23:56:40.2540406Z tests/ui/unused_result_ok.rs ... ok
+2026-09-12T23:56:40.2646693Z tests/ui/unused_io_amount.rs ... ok
+2026-09-12T23:56:40.2730432Z tests/ui/unused_peekable.rs ... ok
+2026-09-12T23:56:40.2751995Z tests/ui/unused_rounding.rs ... ok
+2026-09-12T23:56:40.2794070Z tests/ui/unused_result_ok.fixed ... ok
+2026-09-12T23:56:40.3039935Z tests/ui/unused_rounding.fixed ... ok
+2026-09-12T23:56:40.3180518Z tests/ui/unused_self.rs ... ok
+2026-09-12T23:56:40.3423122Z tests/ui/unused_trait_names.rs ... ok
+2026-09-12T23:56:40.3542977Z tests/ui/unwrap_expect_used.rs ... ok
+2026-09-12T23:56:40.3621743Z tests/ui/unused_unit.rs ... ok
+2026-09-12T23:56:40.3630472Z tests/ui/unused_unit.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:40.3660214Z tests/ui/unused_unit.rs (revision `edition2024`) ... ok
+2026-09-12T23:56:40.3716523Z tests/ui/unwrap_in_result.rs ... ok
+2026-09-12T23:56:40.3892829Z tests/ui/unused_unit.edition2021.fixed ... ok
+2026-09-12T23:56:40.4045196Z tests/ui/unwrap_or.rs ... ok
+2026-09-12T23:56:40.4061159Z tests/ui/unused_unit.edition2024.fixed ... ok
+2026-09-12T23:56:40.4173154Z tests/ui/unused_trait_names.fixed ... ok
+2026-09-12T23:56:40.4358375Z tests/ui/unwrap_or.fixed ... ok
+2026-09-12T23:56:40.4380380Z tests/ui/upper_case_acronyms.rs ... ok
+2026-09-12T23:56:40.4480696Z tests/ui/unwrap_or_else_default.rs ... ok
+2026-09-12T23:56:40.4646186Z tests/ui/upper_case_acronyms.fixed ... ok
+2026-09-12T23:56:40.4680669Z tests/ui/use_debug.rs ... ok
+2026-09-12T23:56:40.5032902Z tests/ui/use_self_structs.rs ... ok
+2026-09-12T23:56:40.5070511Z tests/ui/unwrap_or_else_default.fixed ... ok
+2026-09-12T23:56:40.5132416Z tests/ui/use_self_trait.rs ... ok
+2026-09-12T23:56:40.5398899Z tests/ui/use_self_structs.fixed ... ok
+2026-09-12T23:56:40.5500482Z tests/ui/use_self_trait.fixed ... ok
+2026-09-12T23:56:40.5676754Z tests/ui/used_underscore_binding.rs ... ok
+2026-09-12T23:56:40.5787688Z tests/ui/use_self.rs ... ok
+2026-09-12T23:56:40.5831796Z tests/ui/useful_asref.rs ... ok
+2026-09-12T23:56:40.5890553Z Building aux file tests/ui/auxiliary/external_item.rs ... ok
+2026-09-12T23:56:40.6230694Z tests/ui/useless_attribute.rs ... ok
+2026-09-12T23:56:40.6310548Z tests/ui/used_underscore_items.rs ... ok
+2026-09-12T23:56:40.6583686Z tests/ui/useless_attribute.fixed ... ok
+2026-09-12T23:56:40.6660476Z tests/ui/useless_asref.rs ... ok
+2026-09-12T23:56:40.6935357Z tests/ui/useless_concat.rs ... ok
+2026-09-12T23:56:40.7024268Z tests/ui/use_self.fixed ... ok
+2026-09-12T23:56:40.7289042Z tests/ui/useless_concat.fixed ... ok
+2026-09-12T23:56:40.7400337Z tests/ui/useless_borrows_in_formatting.rs ... ok
+2026-09-12T23:56:40.7576946Z tests/ui/useless_asref.fixed ... ok
+2026-09-12T23:56:40.7867842Z tests/ui/useless_conversion_try.rs ... ok
+2026-09-12T23:56:40.7980766Z tests/ui/useless_nonzero_new_unchecked.rs ... ok
+2026-09-12T23:56:40.8282914Z tests/ui/useless_borrows_in_formatting.fixed ... ok
+2026-09-12T23:56:40.8350653Z tests/ui/useless_nonzero_new_unchecked.fixed ... ok
+2026-09-12T23:56:40.8550713Z tests/ui/useless_conversion.rs ... ok
+2026-09-12T23:56:40.8633978Z tests/ui/useless_vec_unfixable.rs ... ok
+2026-09-12T23:56:40.8760562Z tests/ui/vec_box_sized.rs ... ok
+2026-09-12T23:56:40.8948836Z tests/ui/useless_vec.rs ... ok
+2026-09-12T23:56:40.9040668Z tests/ui/vec_resize_to_zero.rs ... ok
+2026-09-12T23:56:40.9140382Z tests/ui/vec_init_then_push.rs ... ok
+2026-09-12T23:56:40.9350659Z tests/ui/vec_resize_to_zero.fixed ... ok
+2026-09-12T23:56:40.9486747Z tests/ui/verbose_file_reads.rs ... ok
+2026-09-12T23:56:40.9781766Z tests/ui/useless_conversion.fixed ... ok
+2026-09-12T23:56:40.9824925Z tests/ui/useless_vec.fixed ... ok
+2026-09-12T23:56:40.9866183Z tests/ui/waker_clone_wake.rs ... ok
+2026-09-12T23:56:41.0060597Z tests/ui/volatile_composites.rs ... ok
+2026-09-12T23:56:41.0121160Z tests/ui/while_float.rs ... ok
+2026-09-12T23:56:41.0150680Z tests/ui/waker_clone_wake.fixed ... ok
+2026-09-12T23:56:41.0500874Z tests/ui/while_immutable_condition.rs ... ok
+2026-09-12T23:56:41.0758133Z tests/ui/while_let_loop.rs ... ok
+2026-09-12T23:56:41.0836067Z tests/ui/wild_in_or_pats.rs ... ok
+2026-09-12T23:56:41.0997128Z tests/ui/wildcard_enum_match_arm.rs ... ok
+2026-09-12T23:56:41.1250863Z Building aux file tests/ui/auxiliary/wildcard_imports_helper.rs ... ok
+2026-09-12T23:56:41.1415944Z tests/ui/wildcard_enum_match_arm.fixed ... ok
+2026-09-12T23:56:41.1501584Z tests/ui/while_let_on_iterator.rs ... ok
+2026-09-12T23:56:41.1746280Z tests/ui/wildcard_imports_cfgtest.rs ... ok
+2026-09-12T23:56:41.1761690Z tests/ui/wildcard_imports.rs ... ok
+2026-09-12T23:56:41.2190676Z tests/ui/with_capacity_zero.rs ... ok
+2026-09-12T23:56:41.2241001Z tests/ui/wildcard_imports_2021.edition2018.fixed ... ok
+2026-09-12T23:56:41.2270311Z tests/ui/wildcard_imports_2021.rs ... ok
+2026-09-12T23:56:41.2300409Z tests/ui/wildcard_imports_2021.rs (revision `edition2018`) ... ok
+2026-09-12T23:56:41.2330320Z tests/ui/wildcard_imports_2021.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:41.2532381Z tests/ui/wildcard_imports.fixed ... ok
+2026-09-12T23:56:41.2600861Z tests/ui/with_capacity_zero.fixed ... ok
+2026-09-12T23:56:41.2724349Z tests/ui/wildcard_imports_2021.edition2021.fixed ... ok
+2026-09-12T23:56:41.2950669Z tests/ui/write_literal_unfixable.rs ... ok
+2026-09-12T23:56:41.3070844Z tests/ui/while_let_on_iterator.fixed ... ok
+2026-09-12T23:56:41.3235632Z tests/ui/write_with_newline.rs ... ok
+2026-09-12T23:56:41.3270148Z tests/ui/writeln_empty_string.rs ... ok
+2026-09-12T23:56:41.3380770Z tests/ui/writeln_empty_string_unfixable.rs ... ok
+2026-09-12T23:56:41.3550889Z tests/ui/write_literal.rs ... ok
+2026-09-12T23:56:41.3551462Z tests/ui/writeln_empty_string.fixed ... ok
+2026-09-12T23:56:41.3701441Z tests/ui/write_with_newline.fixed ... ok
+2026-09-12T23:56:41.3980662Z tests/ui/wrong_self_convention2.rs ... ok
+2026-09-12T23:56:41.4024288Z tests/ui/wrong_self_convention.rs ... ok
+2026-09-12T23:56:41.4070440Z tests/ui/wrong_self_conventions_mut.rs ... ok
+2026-09-12T23:56:41.4225169Z tests/ui/zero_div_zero.rs ... ok
+2026-09-12T23:56:41.4260510Z tests/ui/write_literal.fixed ... ok
+2026-09-12T23:56:41.4335749Z tests/ui/zero_ptr.rs ... ok
+2026-09-12T23:56:41.4400686Z tests/ui/zero_offset.rs ... ok
+2026-09-12T23:56:41.4489361Z tests/ui/zero_ptr_no_std.rs ... ok
+2026-09-12T23:56:41.4609265Z tests/ui/zero_ptr.fixed ... ok
+2026-09-12T23:56:41.4611043Z tests/ui/zero_repeat_side_effects_never_pattern.rs ... ok
+2026-09-12T23:56:41.4773389Z tests/ui/zero_ptr_no_std.fixed ... ok
+2026-09-12T23:56:41.4810639Z tests/ui/zero_repeat_side_effects.rs ... ok
+2026-09-12T23:56:41.4912469Z tests/ui/zero_repeat_side_effects_unfixable.rs ... ok
+2026-09-12T23:56:41.4921195Z tests/ui/zero_repeat_side_effects_never_pattern.fixed ... ok
+2026-09-12T23:56:41.5170678Z tests/ui/zero_sized_btreemap_values.rs ... ok
+2026-09-12T23:56:41.5252268Z tests/ui/zero_repeat_side_effects.fixed ... ok
+2026-09-12T23:56:41.5346146Z tests/ui/zero_sized_hashmap_values.rs ... ok
+2026-09-12T23:56:41.5560762Z tests/ui/zombie_processes_fixable.rs ... ok
+2026-09-12T23:56:41.5578161Z tests/ui/zombie_processes.rs ... ok
+2026-09-12T23:56:41.5610548Z tests/ui/{literal_string_with_formatting_args}.rs ... ok
+2026-09-12T23:56:41.5670507Z tests/ui/author/blocks.rs ... ok
+2026-09-12T23:56:41.5824323Z tests/ui/author/if.rs ... ok
+2026-09-12T23:56:41.5851196Z tests/ui/author/call.rs ... ok
+2026-09-12T23:56:41.5854909Z tests/ui/zombie_processes_fixable.fixed ... ok
+2026-09-12T23:56:41.5932468Z tests/ui/author/issue_17240.rs ... ok
+2026-09-12T23:56:41.6140696Z tests/ui/author/issue_3849.rs ... ok
+2026-09-12T23:56:41.6162325Z tests/ui/author/macro_in_closure.rs ... ok
+2026-09-12T23:56:41.6171791Z tests/ui/author/loop.rs ... ok
+2026-09-12T23:56:41.6310559Z tests/ui/author/macro_in_loop.rs ... ok
+2026-09-12T23:56:41.6420612Z tests/ui/author/matches.rs ... ok
+2026-09-12T23:56:41.6444383Z tests/ui/author/repeat.rs ... ok
+2026-09-12T23:56:41.6466206Z tests/ui/author/struct.rs ... ok
+2026-09-12T23:56:41.6793186Z tests/ui/branches_sharing_code/false_positives.rs ... ok
+2026-09-12T23:56:41.6953329Z tests/ui/branches_sharing_code/shared_at_top.rs ... ok
+2026-09-12T23:56:41.7040719Z tests/ui/branches_sharing_code/shared_at_top_and_bottom.rs ... ok
+2026-09-12T23:56:41.7246309Z tests/ui/branches_sharing_code/shared_match_tail.rs ... ok
+2026-09-12T23:56:41.7284324Z tests/ui/branches_sharing_code/shared_at_bottom.rs ... ok
+2026-09-12T23:56:41.7405274Z tests/ui/checked_unwrap/complex_conditionals.rs ... ok
+2026-09-12T23:56:41.7510883Z tests/ui/branches_sharing_code/valid_if_blocks.rs ... ok
+2026-09-12T23:56:41.7600642Z tests/ui/checked_unwrap/complex_conditionals_nested.rs ... ok
+2026-09-12T23:56:41.7660955Z tests/ui/branches_sharing_code/shared_match_tail.fixed ... ok
+2026-09-12T23:56:41.7745491Z tests/ui/checked_unwrap/if_let_chains.rs ... ok
+2026-09-12T23:56:41.7990072Z tests/ui/cmp_owned/comparison_flip.rs ... ok
+2026-09-12T23:56:41.8030493Z tests/ui/cmp_owned/asymmetric_partial_eq.rs ... ok
+2026-09-12T23:56:41.8302386Z tests/ui/cmp_owned/with_suggestion.rs ... ok
+2026-09-12T23:56:41.8321776Z tests/ui/cmp_owned/comparison_flip.fixed ... ok
+2026-09-12T23:56:41.8373407Z tests/ui/checked_unwrap/simple_conditionals.rs ... ok
+2026-09-12T23:56:41.8462717Z tests/ui/cmp_owned/asymmetric_partial_eq.fixed ... ok
+2026-09-12T23:56:41.8640871Z tests/ui/crashes/associated-constant-ice.rs ... ok
+2026-09-12T23:56:41.8712073Z tests/ui/crashes/cc_seme.rs ... ok
+2026-09-12T23:56:41.8748135Z tests/ui/cmp_owned/without_suggestion.rs ... ok
+2026-09-12T23:56:41.8808987Z tests/ui/cmp_owned/with_suggestion.fixed ... ok
+2026-09-12T23:56:41.8917196Z tests/ui/crashes/elidable_lifetime_names_impl_trait.rs ... ok
+2026-09-12T23:56:41.9022383Z tests/ui/crashes/enum-glob-import-crate.rs ... ok
+2026-09-12T23:56:41.9030277Z tests/ui/crashes/ice-10148.rs ... ok
+2026-09-12T23:56:41.9106080Z tests/ui/crashes/ice-10508a.rs ... ok
+2026-09-12T23:56:41.9190484Z tests/ui/crashes/elidable_lifetime_names_impl_trait.fixed ... ok
+2026-09-12T23:56:41.9300366Z tests/ui/crashes/ice-10912.rs ... ok
+2026-09-12T23:56:41.9318121Z tests/ui/crashes/ice-10508b.rs ... ok
+2026-09-12T23:56:41.9344777Z tests/ui/crashes/ice-10508c.rs ... ok
+2026-09-12T23:56:41.9544949Z tests/ui/crashes/ice-11065.rs ... ok
+2026-09-12T23:56:41.9559952Z tests/ui/crashes/ice-11337.rs ... ok
+2026-09-12T23:56:41.9630524Z tests/ui/crashes/ice-11230.rs ... ok
+2026-09-12T23:56:41.9690456Z tests/ui/crashes/ice-11422.rs ... ok
+2026-09-12T23:56:41.9830734Z tests/ui/crashes/ice-11803.rs ... ok
+2026-09-12T23:56:41.9845852Z tests/ui/crashes/ice-11755.rs ... ok
+2026-09-12T23:56:41.9950610Z tests/ui/crashes/ice-11422.fixed ... ok
+2026-09-12T23:56:41.9951290Z tests/ui/crashes/ice-11230.fixed ... ok
+2026-09-12T23:56:42.0170572Z tests/ui/crashes/ice-12253.rs ... ok
+2026-09-12T23:56:42.0189999Z tests/ui/crashes/ice-11939.rs ... ok
+2026-09-12T23:56:42.0198510Z tests/ui/crashes/ice-12585.rs ... ok
+2026-09-12T23:56:42.0229998Z tests/ui/crashes/ice-12491.rs ... ok
+2026-09-12T23:56:42.0454948Z tests/ui/crashes/ice-12979.rs ... ok
+2026-09-12T23:56:42.0476610Z tests/ui/crashes/ice-12616.rs ... ok
+2026-09-12T23:56:42.0482205Z tests/ui/crashes/ice-12491.fixed ... ok
+2026-09-12T23:56:42.0591278Z tests/ui/crashes/ice-13544-original.rs ... ok
+2026-09-12T23:56:42.0680800Z tests/ui/crashes/ice-12979.1.fixed ... ok
+2026-09-12T23:56:42.0720918Z tests/ui/crashes/ice-12979.2.fixed ... ok
+2026-09-12T23:56:42.0755577Z tests/ui/crashes/ice-12616.fixed ... ok
+2026-09-12T23:56:42.0950637Z tests/ui/crashes/ice-13862.rs ... ok
+2026-09-12T23:56:42.1014927Z tests/ui/crashes/ice-14303.rs ... ok
+2026-09-12T23:56:42.1030487Z tests/ui/crashes/ice-13544-reduced.rs ... ok
+2026-09-12T23:56:42.1031111Z tests/ui/crashes/ice-14325.rs ... ok
+2026-09-12T23:56:42.1278937Z tests/ui/crashes/ice-15666.rs ... ok
+2026-09-12T23:56:42.1287366Z tests/ui/crashes/ice-15657.rs ... ok
+2026-09-12T23:56:42.1302086Z tests/ui/crashes/ice-15684.rs ... ok
+2026-09-12T23:56:42.1309411Z tests/ui/crashes/ice-14935.rs ... ok
+2026-09-12T23:56:42.1548521Z tests/ui/crashes/ice-15666.fixed ... ok
+2026-09-12T23:56:42.1570553Z tests/ui/crashes/ice-1588.rs ... ok
+2026-09-12T23:56:42.1596478Z tests/ui/crashes/ice-16950.rs ... ok
+2026-09-12T23:56:42.1620676Z tests/ui/crashes/ice-17352.rs ... ok
+2026-09-12T23:56:42.1847419Z tests/ui/crashes/ice-1969.rs ... ok
+2026-09-12T23:56:42.1854375Z tests/ui/crashes/ice-1782.rs ... ok
+2026-09-12T23:56:42.1857498Z tests/ui/crashes/ice-2594.rs ... ok
+2026-09-12T23:56:42.1858032Z tests/ui/crashes/ice-2499.rs ... ok
+2026-09-12T23:56:42.2165372Z tests/ui/crashes/ice-2760.rs ... ok
+2026-09-12T23:56:42.2176189Z tests/ui/crashes/ice-2727.rs ... ok
+2026-09-12T23:56:42.2193134Z tests/ui/crashes/ice-2862.rs ... ok
+2026-09-12T23:56:42.2299131Z tests/ui/crashes/ice-2774.rs ... ok
+2026-09-12T23:56:42.2471469Z tests/ui/crashes/ice-2865.rs ... ok
+2026-09-12T23:56:42.2482658Z tests/ui/crashes/ice-3462.rs ... ok
+2026-09-12T23:56:42.2483191Z tests/ui/crashes/ice-3151.rs ... ok
+2026-09-12T23:56:42.2737149Z tests/ui/crashes/ice-2774.fixed ... ok
+2026-09-12T23:56:42.2787712Z tests/ui/crashes/ice-360.rs ... ok
+2026-09-12T23:56:42.2788748Z tests/ui/crashes/ice-3717.rs ... ok
+2026-09-12T23:56:42.2949203Z tests/ui/crashes/ice-3747.rs ... ok
+2026-09-12T23:56:42.3043799Z tests/ui/crashes/ice-3891.rs ... ok
+2026-09-12T23:56:42.3075376Z tests/ui/crashes/ice-3717.fixed ... ok
+2026-09-12T23:56:42.3339001Z tests/ui/crashes/ice-4121.rs ... ok
+2026-09-12T23:56:42.3380375Z tests/ui/crashes/ice-4545.rs ... ok
+2026-09-12T23:56:42.3381291Z tests/ui/crashes/ice-3969.rs ... ok
+2026-09-12T23:56:42.3641406Z tests/ui/crashes/ice-4671.rs ... ok
+2026-09-12T23:56:42.3660236Z tests/ui/crashes/ice-4579.rs ... ok
+2026-09-12T23:56:42.3751069Z tests/ui/crashes/ice-4727.rs ... ok
+2026-09-12T23:56:42.3861670Z Building aux file tests/ui/crashes/auxiliary/proc_macro_crash.rs ... ok
+2026-09-12T23:56:42.3978877Z tests/ui/crashes/ice-4760.rs ... ok
+2026-09-12T23:56:42.4040551Z tests/ui/crashes/ice-4775.rs ... ok
+2026-09-12T23:56:42.4071007Z tests/ui/crashes/ice-4968.rs ... ok
+2026-09-12T23:56:42.4130381Z tests/ui/crashes/ice-3741.rs ... ok
+2026-09-12T23:56:42.4262534Z tests/ui/crashes/ice-5207.rs ... ok
+2026-09-12T23:56:42.4345727Z tests/ui/crashes/ice-5238.rs ... ok
+2026-09-12T23:56:42.4353310Z tests/ui/crashes/ice-5223.rs ... ok
+2026-09-12T23:56:42.4479036Z tests/ui/crashes/ice-5389.rs ... ok
+2026-09-12T23:56:42.4559107Z tests/ui/crashes/ice-5497.rs ... ok
+2026-09-12T23:56:42.4609283Z tests/ui/crashes/ice-5835.rs ... ok
+2026-09-12T23:56:42.4641184Z tests/ui/crashes/ice-5579.rs ... ok
+2026-09-12T23:56:42.4731851Z tests/ui/crashes/ice-5872.rs ... ok
+2026-09-12T23:56:42.4875130Z tests/ui/crashes/ice-5944.rs ... ok
+2026-09-12T23:56:42.4905385Z tests/ui/crashes/ice-5835.fixed ... ok
+2026-09-12T23:56:42.4905958Z tests/ui/crashes/ice-6139.rs ... ok
+2026-09-12T23:56:42.5000539Z tests/ui/crashes/ice-5872.fixed ... ok
+2026-09-12T23:56:42.5185745Z tests/ui/crashes/ice-6250.rs ... ok
+2026-09-12T23:56:42.5186956Z tests/ui/crashes/ice-6179.rs ... ok
+2026-09-12T23:56:42.5261716Z tests/ui/crashes/ice-6153.rs ... ok
+2026-09-12T23:56:42.5407501Z tests/ui/crashes/ice-6251.rs ... ok
+2026-09-12T23:56:42.5530528Z tests/ui/crashes/ice-6250.fixed ... ok
+2026-09-12T23:56:42.5574014Z tests/ui/crashes/ice-6254.rs ... ok
+2026-09-12T23:56:42.5672766Z tests/ui/crashes/ice-6255.rs ... ok
+2026-09-12T23:56:42.5780563Z tests/ui/crashes/ice-6252.rs ... ok
+2026-09-12T23:56:42.5791436Z tests/ui/crashes/ice-6256.rs ... ok
+2026-09-12T23:56:42.5818754Z tests/ui/crashes/ice-6332.rs ... ok
+2026-09-12T23:56:42.6000641Z tests/ui/crashes/ice-6539.rs ... ok
+2026-09-12T23:56:42.6091044Z tests/ui/crashes/ice-6792.rs ... ok
+2026-09-12T23:56:42.6110944Z tests/ui/crashes/ice-6793.rs ... ok
+2026-09-12T23:56:42.6140112Z tests/ui/crashes/ice-6840.rs ... ok
+2026-09-12T23:56:42.6237785Z tests/ui/crashes/ice-700.rs ... ok
+2026-09-12T23:56:42.6349990Z tests/ui/crashes/ice-7012.rs ... ok
+2026-09-12T23:56:42.6351317Z tests/ui/crashes/ice-7126.rs ... ok
+2026-09-12T23:56:42.6450567Z tests/ui/crashes/ice-7169.rs ... ok
+2026-09-12T23:56:42.6540914Z tests/ui/crashes/ice-7231.rs ... ok
+2026-09-12T23:56:42.6648288Z tests/ui/crashes/ice-7340.rs ... ok
+2026-09-12T23:56:42.6761263Z tests/ui/crashes/ice-7169.fixed ... ok
+2026-09-12T23:56:42.6780877Z tests/ui/crashes/ice-7410.rs ... ok
+2026-09-12T23:56:42.6800373Z Building aux file tests/ui/crashes/auxiliary/ice-7272-aux.rs ... ok
+2026-09-12T23:56:42.6940528Z tests/ui/crashes/ice-7423.rs ... ok
+2026-09-12T23:56:42.7031204Z tests/ui/crashes/ice-7869.rs ... ok
+2026-09-12T23:56:42.7034423Z tests/ui/crashes/ice-7272.rs ... ok
+2026-09-12T23:56:42.7050081Z tests/ui/crashes/ice-7868.rs ... ok
+2026-09-12T23:56:42.7202063Z tests/ui/crashes/ice-7934.rs ... ok
+2026-09-12T23:56:42.7331028Z tests/ui/crashes/ice-8250.rs ... ok
+2026-09-12T23:56:42.7368993Z tests/ui/crashes/ice-8386.rs ... ok
+2026-09-12T23:56:42.7504651Z Building aux file tests/ui/crashes/auxiliary/ice-8681-aux.rs ... ok
+2026-09-12T23:56:42.7520954Z tests/ui/crashes/ice-8821.rs ... ok
+2026-09-12T23:56:42.7670544Z tests/ui/crashes/ice-8250.fixed ... ok
+2026-09-12T23:56:42.7730401Z tests/ui/crashes/ice-8850.rs ... ok
+2026-09-12T23:56:42.7796379Z tests/ui/crashes/ice-8681.rs ... ok
+2026-09-12T23:56:42.7830068Z tests/ui/crashes/ice-9041.rs ... ok
+2026-09-12T23:56:42.7920551Z tests/ui/crashes/ice-9238.rs ... ok
+2026-09-12T23:56:42.8010370Z tests/ui/crashes/ice-8850.fixed ... ok
+2026-09-12T23:56:42.8032644Z tests/ui/crashes/ice-9242.rs ... ok
+2026-09-12T23:56:42.8076756Z tests/ui/crashes/ice-9041.fixed ... ok
+2026-09-12T23:56:42.8198486Z tests/ui/crashes/ice-9405.rs ... ok
+2026-09-12T23:56:42.8266354Z tests/ui/crashes/ice-9459.rs ... ok
+2026-09-12T23:56:42.8353007Z tests/ui/crashes/ice-9414.rs ... ok
+2026-09-12T23:56:42.8430536Z tests/ui/crashes/ice-9463.rs ... ok
+2026-09-12T23:56:42.8470707Z tests/ui/crashes/ice-9625.rs ... ok
+2026-09-12T23:56:42.8471618Z tests/ui/crashes/ice-96721.rs ... ok
+2026-09-12T23:56:42.8617736Z tests/ui/crashes/ice-9746.rs ... ok
+2026-09-12T23:56:42.8761520Z tests/ui/crashes/ice-96721.fixed ... ok
+2026-09-12T23:56:42.8785420Z tests/ui/crashes/ice-rust-107877.rs ... ok
+2026-09-12T23:56:42.8800900Z tests/ui/crashes/ice_exact_size.rs ... ok
+2026-09-12T23:56:42.8915021Z tests/ui/crashes/if_same_then_else.rs ... ok
+2026-09-12T23:56:42.9070472Z tests/ui/crashes/inherent_impl.rs ... ok
+2026-09-12T23:56:42.9071155Z tests/ui/crashes/implements-trait.rs ... ok
+2026-09-12T23:56:42.9130623Z tests/ui/crashes/issue-825.rs ... ok
+2026-09-12T23:56:42.9249219Z tests/ui/crashes/issues_loop_mut_cond.rs ... ok
+2026-09-12T23:56:42.9373936Z tests/ui/crashes/mgca-16691.rs ... ok
+2026-09-12T23:56:42.9379757Z tests/ui/crashes/match_same_arms_const.rs ... ok
+2026-09-12T23:56:42.9380974Z tests/ui/crashes/missing_const_for_fn_14774.rs ... ok
+2026-09-12T23:56:42.9610765Z tests/ui/crashes/needless_borrow_fp.rs ... ok
+2026-09-12T23:56:42.9670535Z tests/ui/crashes/needless_pass_by_value-w-late-bound.rs ... ok
+2026-09-12T23:56:42.9701377Z tests/ui/crashes/missing_const_for_fn_14774.fixed ... ok
+2026-09-12T23:56:42.9739855Z tests/ui/crashes/regressions.rs ... ok
+2026-09-12T23:56:42.9900612Z tests/ui/crashes/returns.rs ... ok
+2026-09-12T23:56:42.9915876Z tests/ui/crashes/needless_pass_by_value-w-late-bound.fixed ... ok
+2026-09-12T23:56:42.9940531Z tests/ui/crashes/shadow.rs ... ok
+2026-09-12T23:56:43.0000567Z tests/ui/crashes/single-match-else.rs ... ok
+2026-09-12T23:56:43.0126181Z tests/ui/crashes/unreachable-array-or-slice.rs ... ok
+2026-09-12T23:56:43.0177699Z tests/ui/crashes/trivial_bounds.rs ... ok
+2026-09-12T23:56:43.0224030Z tests/ui/crate_level_checks/entrypoint_recursion.rs ... ok
+2026-09-12T23:56:43.0375597Z tests/ui/crate_level_checks/no_std_main_recursion.rs ... ok
+2026-09-12T23:56:43.0450994Z tests/ui/crate_level_checks/no_std_swap.rs ... ok
+2026-09-12T23:56:43.0468560Z tests/ui/crashes/used_underscore_binding_macro.rs ... ok
+2026-09-12T23:56:43.0530115Z tests/ui/crate_level_checks/std_main_recursion.rs ... ok
+2026-09-12T23:56:43.0700615Z tests/ui/crate_level_checks/no_std_swap.fixed ... ok
+2026-09-12T23:56:43.0964665Z tests/ui/dbg_macro/dbg_macro_unfixable.rs ... ok
+2026-09-12T23:56:43.1014948Z tests/ui/doc/doc_comment_double_space_linebreaks.rs ... ok
+2026-09-12T23:56:43.1060637Z tests/ui/doc/doc-fixable.rs ... ok
+2026-09-12T23:56:43.1290775Z tests/ui/doc/doc_include_without_cfg.rs ... ok
+2026-09-12T23:56:43.1321005Z tests/ui/doc/doc_comment_double_space_linebreaks.fixed ... ok
+2026-09-12T23:56:43.1390326Z tests/ui/dbg_macro/dbg_macro.rs ... ok
+2026-09-12T23:56:43.1440264Z tests/ui/doc/doc-fixable.fixed ... ok
+2026-09-12T23:56:43.1590713Z tests/ui/doc/doc_include_without_cfg.fixed ... ok
+2026-09-12T23:56:43.1623413Z tests/ui/doc/doc_lazy_blockquote.rs ... ok
+2026-09-12T23:56:43.1760656Z tests/ui/doc/doc_lazy_list.rs ... ok
+2026-09-12T23:56:43.1810367Z tests/ui/dbg_macro/dbg_macro.fixed ... ok
+2026-09-12T23:56:43.1856419Z tests/ui/doc/doc_lazy_blockquote.fixed ... ok
+2026-09-12T23:56:43.1895827Z tests/ui/doc/doc_markdown-issue_13097.rs ... ok
+2026-09-12T23:56:43.2080837Z tests/ui/doc/doc_lazy_list.fixed ... ok
+2026-09-12T23:56:43.2137183Z tests/ui/doc/doc_markdown-issue_13097.fixed ... ok
+2026-09-12T23:56:43.2156832Z tests/ui/doc/doc_nested_refdef_list_item.rs ... ok
+2026-09-12T23:56:43.2191087Z tests/ui/doc/doc_nested_refdef_blockquote.rs ... ok
+2026-09-12T23:56:43.2440732Z tests/ui/doc/doc_overindented_list_items.rs ... ok
+2026-09-12T23:56:43.2460341Z tests/ui/doc/doc_paragraph_missing_punctuation_split_16169.rs ... ok
+2026-09-12T23:56:43.2500446Z tests/ui/doc/doc_nested_refdef_list_item.fixed ... ok
+2026-09-12T23:56:43.2502875Z tests/ui/doc/doc_nested_refdef_blockquote.fixed ... ok
+2026-09-12T23:56:43.2659189Z tests/ui/doc/doc_paragraphs_missing_punctuation_emoji.rs ... ok
+2026-09-12T23:56:43.2680940Z tests/ui/doc/doc_overindented_list_items.fixed ... ok
+2026-09-12T23:56:43.2687785Z tests/ui/doc/doc_paragraphs_missing_punctuation_unfixable.rs ... ok
+2026-09-12T23:56:43.2844057Z tests/ui/doc/doc_paragraphs_missing_punctuation.rs ... ok
+2026-09-12T23:56:43.2921187Z tests/ui/doc/footnote_issue_13183.rs ... ok
+2026-09-12T23:56:43.2941091Z tests/ui/doc/issue_10262.rs ... ok
+2026-09-12T23:56:43.2993068Z tests/ui/doc/issue_12795.rs ... ok
+2026-09-12T23:56:43.3199200Z tests/ui/doc/issue_1832.rs ... ok
+2026-09-12T23:56:43.3200765Z tests/ui/doc/issue_10262.fixed ... ok
+2026-09-12T23:56:43.3211539Z tests/ui/doc/doc_paragraphs_missing_punctuation.fixed ... ok
+2026-09-12T23:56:43.3250318Z tests/ui/doc/issue_12795.fixed ... ok
+2026-09-12T23:56:43.3435663Z tests/ui/doc/issue_902.rs ... ok
+2026-09-12T23:56:43.3460290Z tests/ui/doc/issue_9473.rs ... ok
+2026-09-12T23:56:43.3490207Z tests/ui/doc/link_adjacent.rs ... ok
+2026-09-12T23:56:43.3591212Z tests/ui/doc/needless_doctest_main.rs ... ok
+2026-09-12T23:56:43.3679279Z tests/ui/doc/issue_9473.fixed ... ok
+2026-09-12T23:56:43.3736096Z tests/ui/doc/unbalanced_ticks.rs ... ok
+2026-09-12T23:56:43.3737155Z tests/ui/doc/link_adjacent.fixed ... ok
+2026-09-12T23:56:43.4033262Z tests/ui/empty_line_after/doc_comments.rs ... ok
+2026-09-12T23:56:43.4051575Z tests/ui/index_refutable_slice/slice_indexing_in_macro.rs ... ok
+2026-09-12T23:56:43.4081513Z tests/ui/empty_line_after/outer_attribute.rs ... ok
+2026-09-12T23:56:43.4361953Z tests/ui/empty_line_after/doc_comments.1.fixed ... ok
+2026-09-12T23:56:43.4390530Z tests/ui/index_refutable_slice/slice_indexing_in_macro.fixed ... ok
+2026-09-12T23:56:43.4460270Z tests/ui/empty_line_after/doc_comments.2.fixed ... ok
+2026-09-12T23:56:43.4551267Z tests/ui/index_refutable_slice/if_let_slice_binding.rs ... ok
+2026-09-12T23:56:43.4720723Z tests/ui/empty_line_after/outer_attribute.1.fixed ... ok
+2026-09-12T23:56:43.4734073Z tests/ui/empty_line_after/outer_attribute.2.fixed ... ok
+2026-09-12T23:56:43.4776235Z tests/ui/items_after_test_module/after_proc_macros.rs ... ok
+2026-09-12T23:56:43.5032422Z tests/ui/items_after_test_module/imported_module.rs ... ok
+2026-09-12T23:56:43.5070295Z tests/ui/items_after_test_module/in_submodule.rs ... ok
+2026-09-12T23:56:43.5130446Z tests/ui/items_after_test_module/multiple_modules.rs ... ok
+2026-09-12T23:56:43.5260993Z tests/ui/index_refutable_slice/if_let_slice_binding.fixed ... ok
+2026-09-12T23:56:43.5336781Z tests/ui/items_after_test_module/root_module.rs ... ok
+2026-09-12T23:56:43.5670984Z tests/ui/items_after_test_module/root_module.fixed ... ok
+2026-09-12T23:56:43.5672718Z tests/ui/manual_memcpy/with_loop_counters.rs ... ok
+2026-09-12T23:56:43.5757277Z Building aux file tests/ui/missing_const_for_fn/auxiliary/helper.rs ... ok
+2026-09-12T23:56:43.6001993Z tests/ui/missing_const_for_fn/const_trait.rs ... ok
+2026-09-12T23:56:43.6090632Z tests/ui/manual_memcpy/with_loop_counters.fixed ... ok
+2026-09-12T23:56:43.6130298Z tests/ui/manual_memcpy/without_loop_counters.rs ... ok
+2026-09-12T23:56:43.6317197Z tests/ui/missing_const_for_fn/const_trait.fixed ... ok
+2026-09-12T23:56:43.6491029Z tests/ui/missing_const_for_fn/cant_be_const.rs ... ok
+2026-09-12T23:56:43.6611258Z tests/ui/mixed_attributes_style/global_allow.rs ... ok
+2026-09-12T23:56:43.6760739Z tests/ui/mixed_attributes_style/mod_declaration.rs ... ok
+2026-09-12T23:56:43.6841329Z tests/ui/missing_const_for_fn/could_be_const.rs ... ok
+2026-09-12T23:56:43.6900885Z tests/ui/manual_memcpy/without_loop_counters.fixed ... ok
+2026-09-12T23:56:43.7100615Z tests/ui/needless_bool/early_return.rs ... ok
+2026-09-12T23:56:43.7223539Z tests/ui/needless_bool/simple.rs ... ok
+2026-09-12T23:56:43.7284323Z tests/ui/missing_const_for_fn/could_be_const.fixed ... ok
+2026-09-12T23:56:43.7341173Z tests/ui/needless_bool/fixable.rs ... ok
+2026-09-12T23:56:43.7437807Z tests/ui/needless_bool/early_return.fixed ... ok
+2026-09-12T23:56:43.7636529Z Building aux file tests/ui/non_std_lazy_static/auxiliary/once_cell.rs ... ok
+2026-09-12T23:56:43.7698768Z tests/ui/needless_bool/fixable.fixed ... ok
+2026-09-12T23:56:43.7867253Z tests/ui/non_std_lazy_static/non_std_lazy_static_other_once_cell.rs ... ok
+2026-09-12T23:56:43.7990708Z Building aux file tests/ui/non_std_lazy_static/auxiliary/lazy_static.rs ... ok
+2026-09-12T23:56:43.8150629Z tests/ui/out_of_bounds_indexing/issue-3102.rs ... ok
+2026-09-12T23:56:43.8340189Z tests/ui/non_std_lazy_static/non_std_lazy_static_no_std.rs ... ok
+2026-09-12T23:56:43.8360373Z tests/ui/non_std_lazy_static/non_std_lazy_static_unfixable.rs ... ok
+2026-09-12T23:56:43.8470570Z tests/ui/non_std_lazy_static/non_std_lazy_static_fixable.rs ... ok
+2026-09-12T23:56:43.8500552Z tests/ui/out_of_bounds_indexing/simple.rs ... ok
+2026-09-12T23:56:43.8650568Z tests/ui/pattern_type_mismatch/mutability.rs ... ok
+2026-09-12T23:56:43.8651056Z tests/ui/pattern_type_mismatch/pattern_alternatives.rs ... ok
+2026-09-12T23:56:43.8805215Z tests/ui/pattern_type_mismatch/pattern_structs.rs ... ok
+2026-09-12T23:56:43.8870630Z tests/ui/non_std_lazy_static/non_std_lazy_static_fixable.fixed ... ok
+2026-09-12T23:56:43.9100616Z tests/ui/pattern_type_mismatch/pattern_tuples.rs ... ok
+2026-09-12T23:56:43.9130527Z Building aux file tests/ui/pattern_type_mismatch/auxiliary/external.rs ... ok
+2026-09-12T23:56:43.9380530Z tests/ui/rc_clone_in_vec_init/rc.rs ... ok
+2026-09-12T23:56:43.9384940Z tests/ui/rc_clone_in_vec_init/arc.rs ... ok
+2026-09-12T23:56:43.9561732Z tests/ui/pattern_type_mismatch/syntax.rs ... ok
+2026-09-12T23:56:43.9675484Z tests/ui/rc_clone_in_vec_init/weak.rs ... ok
+2026-09-12T23:56:43.9800670Z tests/ui/should_impl_trait/corner_cases.rs ... ok
+2026-09-12T23:56:44.0101724Z tests/ui/size_of_in_element_count/expressions.rs ... ok
+2026-09-12T23:56:44.0146474Z tests/ui/should_impl_trait/method_list_1.rs ... ok
+2026-09-12T23:56:44.0148463Z tests/ui/should_impl_trait/method_list_1.rs (revision `edition2015`) ... ok
+2026-09-12T23:56:44.0150227Z tests/ui/should_impl_trait/method_list_1.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:44.0162001Z tests/ui/size_of_in_element_count/functions.rs ... ok
+2026-09-12T23:56:44.0294615Z tests/ui/crashes/third-party/conf_allowlisted.rs ... ok
+2026-09-12T23:56:44.0336415Z tests/ui/should_impl_trait/method_list_2.rs ... ok
+2026-09-12T23:56:44.0339247Z tests/ui/should_impl_trait/method_list_2.rs (revision `edition2015`) ... ok
+2026-09-12T23:56:44.0340587Z tests/ui/should_impl_trait/method_list_2.rs (revision `edition2021`) ... ok
+2026-09-12T23:56:44.0340587Z    Compiling sync-queue v0.1.0 (/home/runner/work/sync-queue/sync-queue)
+2026-09-12T23:56:44.0340587Z error[E0308]: mismatched types
+2026-09-12T23:56:44.0340587Z  --> src/lib.rs:9:9
+2026-09-12T23:56:44.0340587Z   |
+2026-09-12T23:56:44.0340587Z 8 |     pub fn get(&self, id: u64) -> String {
+2026-09-12T23:56:44.0340587Z   |                                   ------ expected `String` because of return type
+2026-09-12T23:56:44.0340587Z 9 |         self.items.get(&id)
+2026-09-12T23:56:44.0340587Z   |         ^^^^^^^^^^^^^^^^^^^ expected `String`, found `Option<&String>`
+2026-09-12T23:56:44.0340587Z   |
+2026-09-12T23:56:44.0340587Z   = note: expected struct `String`
+2026-09-12T23:56:44.0340587Z                found enum `Option<&String>`
+2026-09-12T23:56:44.0340587Z 
+2026-09-12T23:56:44.0340587Z error[E0308]: mismatched types
+2026-09-12T23:56:44.0340587Z   --> src/lib.rs:13:9
+2026-09-12T23:56:44.0340587Z    |
+2026-09-12T23:56:44.0340587Z 12 |     pub fn total(&self) -> u32 {
+2026-09-12T23:56:44.0340587Z    |                            --- expected `u32` because of return type
+2026-09-12T23:56:44.0340587Z 13 |         self.items.len()
+2026-09-12T23:56:44.0340587Z    |         ^^^^^^^^^^^^^^^^ expected `u32`, found `usize`
+2026-09-12T23:56:44.0340587Z    |
+2026-09-12T23:56:44.0340587Z help: you can convert a `usize` to a `u32` and panic if the converted value doesn't fit
+2026-09-12T23:56:44.0340587Z    |
+2026-09-12T23:56:44.0340587Z 13 |         self.items.len().try_into().unwrap()
+2026-09-12T23:56:44.0340587Z    |                         ++++++++++++++++++++
+2026-09-12T23:56:44.0340587Z 
+2026-09-12T23:56:44.0340587Z error[E0308]: mismatched types
+2026-09-12T23:56:44.0340587Z     --> src/lib.rs:17:31
+2026-09-12T23:56:44.0340587Z      |
+2026-09-12T23:56:44.0340587Z 17   |         self.items.insert(id, item);
+2026-09-12T23:56:44.0340587Z      |                    ------     ^^^^- help: try using a conversion method: `.to_string()`
+2026-09-12T23:56:44.0340587Z      |                    |          |
+2026-09-12T23:56:44.0340587Z      |                    |          expected `String`, found `&str`
+2026-09-12T23:56:44.0340587Z      |                    arguments to this method are incorrect
+2026-09-12T23:56:44.0340587Z      |
+2026-09-12T23:56:44.0340587Z help: the return type of this call is `&str` due to the type of the argument passed
+2026-09-12T23:56:44.0340587Z     --> src/lib.rs:17:9
+2026-09-12T23:56:44.0340587Z      |
+2026-09-12T23:56:44.0340587Z 17   |         self.items.insert(id, item);
+2026-09-12T23:56:44.0340587Z      |         ^^^^^^^^^^^^^^^^^^^^^^----^
+2026-09-12T23:56:44.0340587Z      |                               |
+2026-09-12T23:56:44.0340587Z      |                               this argument influences the return type of `insert`
+2026-09-12T23:56:44.0340587Z note: method defined here
+2026-09-12T23:56:44.0340587Z     --> /home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/collections/hash/map.rs:1203:12
+2026-09-12T23:56:44.0340587Z      |
+2026-09-12T23:56:44.0340587Z 1203 |     pub fn insert(&mut self, k: K, v: V) -> Option<V> {
+2026-09-12T23:56:44.0340587Z      |            ^^^^^^
+2026-09-12T23:56:44.0340587Z 
+2026-09-12T23:56:44.0340587Z For more information about this error, try `rustc --explain E0308`.
+2026-09-12T23:56:44.0340587Z error: could not compile `sync-queue` (lib) due to 3 previous errors
+2026-09-12T23:56:44.1578971Z ##[error]Process completed with exit code 101.
+2026-09-12T23:56:44.1731665Z Post job cleanup.
+2026-09-12T23:56:44.2537242Z [command]/usr/bin/git version
+2026-09-12T23:56:44.2580888Z git version 2.55.0
+2026-09-12T23:56:44.2617887Z Temporarily overriding HOME='/home/runner/work/_temp/1125577b-b2cb-4a9c-9f6e-5c29787c9b4c' before making global git config changes
+2026-09-12T23:56:44.2619246Z Adding repository directory to the temporary git global config as a safe directory
+2026-09-12T23:56:44.2624097Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/rust-clippy/rust-clippy
+2026-09-12T23:56:44.2654258Z Removing SSH command configuration
+2026-09-12T23:56:44.2660582Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-09-12T23:56:44.2695069Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-09-12T23:56:44.2924122Z Removing HTTP extra header
+2026-09-12T23:56:44.2928800Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-09-12T23:56:44.2962241Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-09-12T23:56:44.3181768Z Removing includeIf entries pointing to credentials config files
+2026-09-12T23:56:44.3187018Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-09-12T23:56:44.3216142Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-09-12T23:56:44.3585075Z Cleaning up orphan processes

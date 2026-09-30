@@ -232,6 +232,14 @@ pub trait Provider {
     fn rerun_failed(&self, full_name: &str, run_id: u64)
     -> impl Future<Output = Result<()>> + Send;
 
+    /// A check run's annotations, at most 50 (NEX-81). Actions keeps at
+    /// most 10 errors and 10 warnings per step.
+    fn check_annotations(
+        &self,
+        full_name: &str,
+        check_run_id: u64,
+    ) -> impl Future<Output = Result<Vec<crate::failures::Annotation>>> + Send;
+
     /// The log of a finished job, by its check run's database ID (NEX-31):
     /// the whole log, or its last part when it is big. A job that still
     /// runs has none yet: `NotFound`.
@@ -465,6 +473,14 @@ impl<P: Provider> Provider for Guarded<P> {
         job_id: u64,
     ) -> impl Future<Output = Result<crate::ci::JobLog>> + Send {
         self.inner.job_log(full_name, job_id)
+    }
+
+    fn check_annotations(
+        &self,
+        full_name: &str,
+        check_run_id: u64,
+    ) -> impl Future<Output = Result<Vec<crate::failures::Annotation>>> + Send {
+        self.inner.check_annotations(full_name, check_run_id)
     }
 
     fn merge_base(

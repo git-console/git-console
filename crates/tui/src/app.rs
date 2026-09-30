@@ -645,6 +645,8 @@ impl App {
                 // run there, after asking (ADR 0024).
                 let (pr, rerun) = match (&args.action, &args.pr) {
                     (Some(grammar::CiAction::Rerun(r)), _) => (&r.pr, true),
+                    // The checks view shows the failed jobs; `l` opens a log.
+                    (Some(grammar::CiAction::Failures(f)), _) => (&f.pr, false),
                     (None, Some(pr)) => (pr, false),
                     // The section's failing and running PRs (NEX-31).
                     (None, None) => {

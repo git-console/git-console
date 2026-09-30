@@ -293,6 +293,14 @@ impl Provider for GitHub {
         self.client.job_log(full_name, job_id).await
     }
 
+    async fn check_annotations(
+        &self,
+        full_name: &str,
+        check_run_id: u64,
+    ) -> Result<Vec<ngt_core::failures::Annotation>> {
+        actions::check_annotations(&self.client, full_name, check_run_id).await
+    }
+
     async fn ci_retention(&self, full_name: &str) -> Result<Option<u32>> {
         #[derive(Deserialize)]
         struct Retention {

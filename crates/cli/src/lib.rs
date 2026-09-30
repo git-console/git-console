@@ -137,6 +137,11 @@ pub enum Fetch {
         target: ngt_core::grammar::PrTarget,
         confirm: bool,
     },
+    /// Why a PR's CI failed (`ci failures`, NEX-81).
+    Failures {
+        target: ngt_core::grammar::PrTarget,
+        max_bytes: usize,
+    },
 }
 
 /// What a command prints, and the exit status: 0, or the status of the
@@ -168,10 +173,13 @@ where
         Command::Activity(_) | Command::Landed(_) | Command::Sync(_)
     );
     let status = matches!(command, Command::Pr(PrCommand::Status(_)));
+    // `ci rerun` and `ci failures` print records and always read GitHub.
     let rerun = matches!(
         command,
         Command::Ci(ngt_core::grammar::CiArgs {
-            action: Some(ngt_core::grammar::CiAction::Rerun(_)),
+            action: Some(
+                ngt_core::grammar::CiAction::Rerun(_) | ngt_core::grammar::CiAction::Failures(_)
+            ),
             ..
         })
     );
@@ -198,25 +206,43 @@ where
                 .into(),
         ));
     }
-    // `ci rerun` prints a record per run and always reads GitHub.
     if rerun && (paging || cli.sync) {
         return Err(Error::Usage(
-            "`ci rerun` takes --ndjson or --json, and none of --after, --fields, --limit or \
-             --sync: it always reads GitHub"
+            "`ci rerun` and `ci failures` take --ndjson or --json, and none of --after, \
+             --fields, --limit or --sync: they always read GitHub"
                 .into(),
         ));
     }
     if !feed && !status && !rerun && !search && !next && cli.feed_flags() {
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
-             print records: `activity`, `landed`, `search`, `next`, `pr status`, `ci rerun` \
-             and `sync`"
+             print records: `activity`, `landed`, `search`, `next`, `pr status`, `ci rerun`, \
+             `ci failures` and `sync`"
                 .into(),
         ));
     }
     match command {
         Command::Pr(PrCommand::List(_)) => Err(Error::NotImplemented("pr list")),
         Command::Ci(args) => match &args.action {
+            Some(ngt_core::grammar::CiAction::Failures(f)) => {
+                ngt_core::failures::check_budget(f.max_bytes)?;
+                let target = ngt_core::grammar::PrTarget::parse(&f.pr)?;
+                let src = source(Fetch::Failures {
+                    target,
+                    max_bytes: f.max_bytes,
+                })
+                .await?;
+                let Some(report) = &src.failures else {
+                    return Err(Error::Internal("the failures were not read".into()));
+                };
+                Ok(Printed::from(feeds::failures(
+                    report,
+                    out,
+                    &src.account,
+                    src.now_ms,
+                    &src.cache.visibility().await?,
+                )))
+            }
             Some(ngt_core::grammar::CiAction::Rerun(r)) => {
                 let target = ngt_core::grammar::PrTarget::parse(&r.pr)?;
                 let src = source(Fetch::Rerun {

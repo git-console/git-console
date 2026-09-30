@@ -526,21 +526,50 @@ pub async fn fetch_pr<P: crate::provider::Provider>(
     };
     let mut tries = 0;
     loop {
-        let started = clock();
-        let detail = provider.pr_by_number(&full_name, number).await?;
-        let id = ngt_proto::PrId {
-            host: cache.account().host.clone(),
-            repo_db_id: detail.pr.repo.db_id,
-            number: detail.pr.number,
-        };
-        cache.record_pr_detail(started, detail).await?;
-        let pr = cache.get_pr(id).await?.ok_or_else(not_stored)?;
+        let pr = read_pr(provider, cache, &full_name, number, clock).await?;
         let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
         if verdict != crate::merge::Verdict::Unknown || tries >= crate::merge::RETRIES {
             return Ok(());
         }
         tries += 1;
         tokio::time::sleep(crate::merge::RETRY).await;
+    }
+}
+
+/// Read one PR's detail from the host, store it, and give the stored PR.
+pub async fn read_pr<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    full_name: &str,
+    number: u64,
+    clock: crate::session::Clock,
+) -> Result<crate::cache::PrView> {
+    let started = clock();
+    let detail = provider.pr_by_number(full_name, number).await?;
+    let id = ngt_proto::PrId {
+        host: cache.account().host.clone(),
+        repo_db_id: detail.pr.repo.db_id,
+        number: detail.pr.number,
+    };
+    cache.record_pr_detail(started, detail).await?;
+    cache.get_pr(id).await?.ok_or_else(not_stored)
+}
+
+/// The name and number a target names: a stable ID must be in the cache.
+pub async fn name_and_number(
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+) -> Result<(String, u64)> {
+    use crate::grammar::PrTarget;
+    find_pr(cache, target).await?;
+    match target {
+        PrTarget::Ref {
+            full_name, number, ..
+        } => Ok((full_name.clone(), *number)),
+        PrTarget::Id(id) => {
+            let pr = cache.get_pr(id.clone()).await?.ok_or_else(not_stored)?;
+            Ok((pr.summary.pr_ref.full_name.clone(), pr.summary.id.number))
+        }
     }
 }
 
@@ -1188,6 +1217,180 @@ pub fn rerun_records(
     out.into_iter().map(value).collect()
 }
 
+/// Host text in `ci failures` records (NEX-81).
+pub const UNTRUSTED_FAILURES: &[&str] = &[
+    "check", "workflow", "url", "path", "title", "message", "text",
+];
+
+/// What `ngt ci failures` found: the failed checks of the PR's head, each
+/// with its kept annotations and log excerpt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailuresReport {
+    pub pr_ref: ngt_proto::PrRef,
+    pub head: Option<String>,
+    pub checks_at_ms: Option<i64>,
+    pub checks_complete: bool,
+    pub max_bytes: usize,
+    pub jobs: Vec<crate::failures::JobOut>,
+    pub bytes: usize,
+    pub truncated: bool,
+}
+
+/// `ngt ci failures`: read the PR's detail once (its checks), then for
+/// each failed check its annotations and, for an Actions job, its log; at
+/// most `failures::MAX_JOBS`. A rate limit or a refused token stops the
+/// command; any other failure is told on its job.
+pub async fn read_failures<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+    max_bytes: usize,
+    clock: crate::session::Clock,
+) -> Result<FailuresReport> {
+    use crate::failures::{self, JobRead};
+    let (full_name, number) = name_and_number(cache, target).await?;
+    let pr = read_pr(provider, cache, &full_name, number, clock).await?;
+    let detail = pr.detail.as_ref().ok_or_else(not_stored)?;
+    let stops = |e: &Error| {
+        matches!(
+            e.code(),
+            crate::ErrorCode::RateLimited | crate::ErrorCode::Auth
+        )
+    };
+    let mut reads = Vec::new();
+    for (i, check) in failures::failed(&detail.checks, detail.events_known)
+        .into_iter()
+        .enumerate()
+    {
+        let skipped = i >= failures::MAX_JOBS;
+        let job_id = failures::job_id(check);
+        let annotations = match (failures::check_run_id(check), skipped) {
+            (Some(id), false) => match provider.check_annotations(&full_name, id).await {
+                Err(e) if stops(&e) => return Err(e),
+                other => Some(other.map_err(|e| Failed::from(&e))),
+            },
+            _ => None,
+        };
+        let log = match (job_id, skipped) {
+            (Some(id), false) => match provider.job_log(&full_name, id).await {
+                Err(e) if stops(&e) => return Err(e),
+                other => Some(other.map_err(|e| Failed::from(&e))),
+            },
+            _ => None,
+        };
+        reads.push(JobRead {
+            check: check.clone(),
+            job_id,
+            annotations,
+            log,
+            skipped,
+        });
+    }
+    let (jobs, bytes, truncated) = failures::build(reads, max_bytes);
+    Ok(FailuresReport {
+        pr_ref: pr.summary.pr_ref.clone(),
+        head: detail.head_sha.clone(),
+        checks_at_ms: Some(detail.checks_at_ms),
+        checks_complete: detail.checks.len() as u64 >= detail.checks_total,
+        max_bytes,
+        jobs,
+        bytes,
+        truncated,
+    })
+}
+
+/// The records of `ngt ci failures`: `meta`, each kept annotation, one
+/// `job` per failed check, and `end`.
+pub fn failures_records(
+    account: &str,
+    report: &FailuresReport,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Vec<Value> {
+    use crate::records::FailuresRecord as F;
+    let trust = Trust::host_text(vis.of_name(&report.pr_ref.full_name));
+    let failure = |f: &Failed| r::Failure {
+        code: f.code.as_str(),
+        message: clean(&f.message),
+    };
+    let window = |w: &crate::failures::Window| r::LogWindow {
+        from_line: w.from_line,
+        to_line: w.to_line,
+        text: w.text.clone(),
+    };
+    let mut out = vec![F::Meta(r::FailuresMeta {
+        schema: SCHEMA,
+        command: "ci failures",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        pr: report.pr_ref.to_string(),
+        head: report.head.clone(),
+        checks_at_ms: report.checks_at_ms,
+        checks_complete: report.checks_complete,
+        max_bytes: report.max_bytes,
+        untrusted_fields: UNTRUSTED_FAILURES,
+        trust,
+    })];
+    let mut annotations = 0;
+    for job in &report.jobs {
+        let check = clean(&job.read.check.name);
+        for a in &job.annotations {
+            annotations += 1;
+            out.push(F::Annotation(r::CheckAnnotation {
+                check: check.clone(),
+                job_id: job.read.job_id,
+                path: clean(&a.path),
+                line: a.start_line,
+                end_line: a.end_line,
+                level: clean(&a.level),
+                title: clean(&a.title),
+                message: clean(&a.message),
+                trust,
+            }));
+        }
+    }
+    for job in &report.jobs {
+        let c = &job.read.check;
+        let (log, log_error) = match (&job.read.log, job.read.skipped) {
+            (_, true) => ("not_read", None),
+            (None, false) => ("none", None),
+            (Some(Ok(_)), false) => ("read", None),
+            (Some(Err(f)), false) => ("failed", Some(failure(f))),
+        };
+        let e = job.excerpt.as_ref();
+        out.push(F::Job(Box::new(r::FailedJob {
+            check: clean(&c.name),
+            workflow: c.workflow.as_deref().map(clean),
+            job_id: job.read.job_id,
+            conclusion: c
+                .conclusion
+                .clone()
+                .unwrap_or_else(|| crate::checks::raw(c)),
+            url: c.url.as_deref().map(clean),
+            log,
+            log_error,
+            annotations_error: match &job.read.annotations {
+                Some(Err(f)) => Some(failure(f)),
+                _ => None,
+            },
+            bytes_total: job.log_total,
+            bytes_skipped: job.log_skipped,
+            lines_total: e.map(|e| e.lines_total),
+            windows: e.map_or_else(Vec::new, |e| e.windows.iter().map(window).collect()),
+            tail: e.and_then(|e| e.tail.as_ref()).map(window),
+            truncated: e.is_some_and(|e| e.truncated),
+            trust,
+        })));
+    }
+    out.push(F::End(r::FailuresEnd {
+        jobs: report.jobs.len(),
+        annotations,
+        bytes: report.bytes,
+        truncated: report.truncated,
+    }));
+    out.into_iter().map(value).collect()
+}
+
 #[cfg(test)]
 mod rerun_tests {
     use super::*;
@@ -1599,6 +1802,95 @@ mod golden {
                 10,
                 &vis,
             ));
+        }
+        // `ci failures` (NEX-81): a job read, another app's check, a log
+        // that failed, and a job over the limit.
+        {
+            use crate::cache::{CheckKind, CheckRecord};
+            use crate::failures::{Annotation, JobRead};
+            let check = |key: &str, name: &str, workflow: Option<&str>| CheckRecord {
+                key: key.into(),
+                kind: CheckKind::Run,
+                name: name.into(),
+                workflow: workflow.map(Into::into),
+                event: Some("pull_request".into()),
+                status: Some("COMPLETED".into()),
+                conclusion: Some("FAILURE".into()),
+                started_at_ms: None,
+                completed_at_ms: None,
+                url: Some("https://github.com/o/r/actions/runs/1/job/5".into()),
+            };
+            let log = "2026-09-12T23:56:21.1Z Compiling app\n\
+                       2026-09-12T23:56:21.2Z error[E0308]: mismatched types\n\
+                       2026-09-12T23:56:21.3Z  --> src/lib.rs:9:9\n\
+                       2026-09-12T23:56:21.4Z ##[error]Process completed with exit code 101.\n";
+            let reads = vec![
+                JobRead {
+                    check: check("run:5", "build", Some("CI")),
+                    job_id: Some(5),
+                    annotations: Some(Ok(vec![
+                        Annotation {
+                            path: "src/lib.rs".into(),
+                            start_line: 9,
+                            end_line: 9,
+                            level: "failure".into(),
+                            title: "mismatched types".into(),
+                            message: "expected `String`".into(),
+                        },
+                        Annotation {
+                            path: ".github".into(),
+                            start_line: 33,
+                            end_line: 33,
+                            level: "failure".into(),
+                            title: String::new(),
+                            message: "Process completed with exit code 101.".into(),
+                        },
+                    ])),
+                    log: Some(Ok(crate::ci::JobLog {
+                        bytes: log.as_bytes().to_vec(),
+                        total: log.len() as u64,
+                        start: 0,
+                    })),
+                    skipped: false,
+                },
+                JobRead {
+                    check: check("run:6", "vercel", None),
+                    job_id: None,
+                    annotations: Some(Err(failed(crate::ErrorCode::NotFound))),
+                    log: None,
+                    skipped: false,
+                },
+                JobRead {
+                    check: check("run:7", "test", Some("CI")),
+                    job_id: Some(7),
+                    annotations: Some(Ok(vec![])),
+                    log: Some(Err(failed(crate::ErrorCode::Host))),
+                    skipped: false,
+                },
+                JobRead {
+                    check: check("run:8", "lint", Some("CI")),
+                    job_id: Some(8),
+                    annotations: None,
+                    log: None,
+                    skipped: true,
+                },
+            ];
+            let (jobs, bytes, truncated) = crate::failures::build(reads, 32 * 1024);
+            let report = FailuresReport {
+                pr_ref: PrRef {
+                    host: Host::github_com(),
+                    full_name: "o/r".into(),
+                    number: 7,
+                },
+                head: Some("a".repeat(40)),
+                checks_at_ms: Some(9),
+                checks_complete: false,
+                max_bytes: 32 * 1024,
+                jobs,
+                bytes,
+                truncated,
+            };
+            out.extend(failures_records("me@github.com", &report, 10, &vis));
         }
         // One line per record, as `--ndjson` prints them: the bytes count.
         let lines: Vec<String> = out.iter().map(Value::to_string).collect();

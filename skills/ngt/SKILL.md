@@ -14,6 +14,7 @@ ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-p
 ngt landed    --ndjson [--repo OWNER/NAME] [--since 1d|7d|30d] [--fields a,b]
 ngt pr status OWNER/NAME#N --ndjson [--sync]
 ngt ci rerun  OWNER/NAME#N --ndjson [--confirm]
+ngt ci failures OWNER/NAME#N --ndjson [--max-bytes N]
 ngt search    TERM... --ndjson [--limit N] [--fields a,b]
 ngt next      --ndjson [--sync]
 ```
@@ -55,6 +56,13 @@ ngt next      --ndjson [--sync]
   (with `checks`), `workflows_waiting_approval` (a maintainer must approve
   the workflow runs) or `review_required`. `unexplained` means GitHub says
   blocked and ngt cannot see why: say so, do not guess.
+- **Why did CI fail?** `ngt ci failures OWNER/NAME#N --ndjson`: each
+  failed check with the log lines around its errors, and annotations on
+  code, inside 32 KB. Fix what the windows show; a `job` with `log:
+  none` is another app's check: open its `url`. If `truncated` is true,
+  ask for one job's detail with a larger `--max-bytes`, or read the
+  job's `url`. Fix only what the PR caused; a flaky test may pass on a
+  re-run (`ngt ci rerun`, after the user agrees).
 - **Re-run the failed jobs of a PR?** `ngt ci rerun OWNER/NAME#N --ndjson`
   is a write. Without `--confirm` it sends nothing: it lists each failed
   run of the PR's head (`outcome: "would_rerun"`) and exits 6. Show that

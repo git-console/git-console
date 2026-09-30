@@ -26,6 +26,8 @@ pub struct Source {
     pub sync: Option<agent::SyncReport>,
     /// What `ci rerun` found and did (NEX-31); `None` for other commands.
     pub rerun: Option<agent::RerunReport>,
+    /// What `ci failures` read (NEX-81); `None` for other commands.
+    pub failures: Option<agent::FailuresReport>,
 }
 
 /// The CLI-only options of the two commands.
@@ -285,6 +287,86 @@ pub async fn pr_status(
         }
         _ => render(out, meta, vec![row], end, None),
     })
+}
+
+/// `ngt ci failures` (NEX-81): the records, or per failed check its
+/// annotations and log lines in human output.
+pub fn failures(
+    report: &agent::FailuresReport,
+    out: OutputMode,
+    account: &str,
+    now_ms: i64,
+    vis: &Visibility,
+) -> String {
+    let records = agent::failures_records(account, report, now_ms, vis);
+    match out {
+        OutputMode::Ndjson => records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        OutputMode::Json => serde_json::json!({
+            "meta": records[0],
+            "items": records[1..records.len() - 1],
+            "end": records[records.len() - 1],
+        })
+        .to_string(),
+        OutputMode::Human => {
+            let mut lines = Vec::new();
+            for job in records.iter().filter(|r| r["type"] == "job") {
+                let s = |k: &str| job[k].as_str().unwrap_or_default().to_owned();
+                let workflow = job["workflow"]
+                    .as_str()
+                    .map_or(String::new(), |w| format!(" ({w})"));
+                lines.push(format!("✗ {}{workflow} · {}", s("check"), s("conclusion")));
+                for a in records
+                    .iter()
+                    .filter(|r| r["type"] == "annotation" && r["check"] == job["check"])
+                {
+                    lines.push(format!(
+                        "  {}:{} {}: {}",
+                        a["path"].as_str().unwrap_or_default(),
+                        a["line"],
+                        a["level"].as_str().unwrap_or_default(),
+                        a["message"].as_str().unwrap_or_default()
+                    ));
+                }
+                match job["log"].as_str() {
+                    Some("none") => lines.push(format!("  no log here: {}", s("url"))),
+                    Some("not_read") => lines.push("  log not read: over 10 failed jobs".into()),
+                    Some("failed") => lines.push(format!(
+                        "  log not read: {}",
+                        job["log_error"]["message"].as_str().unwrap_or_default()
+                    )),
+                    _ => {}
+                }
+                let windows = job["windows"].as_array().cloned().unwrap_or_default();
+                for w in windows
+                    .iter()
+                    .chain(job["tail"].as_object().map(|_| &job["tail"]))
+                {
+                    lines.push(format!("  lines {}-{}:", w["from_line"], w["to_line"]));
+                    for l in w["text"].as_str().unwrap_or_default().lines() {
+                        lines.push(format!("    {l}"));
+                    }
+                }
+            }
+            let end = &records[records.len() - 1];
+            lines.push(format!(
+                "{} failed checks on {} · {} of {} bytes{} · {account}",
+                end["jobs"],
+                report.pr_ref,
+                end["bytes"],
+                report.max_bytes,
+                if end["truncated"] == true {
+                    " · truncated"
+                } else {
+                    ""
+                }
+            ));
+            lines.join("\n")
+        }
+    }
 }
 
 /// `ngt ci rerun` (NEX-31, ADR 0024): the records, or a line per run in

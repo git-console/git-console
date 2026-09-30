@@ -650,6 +650,103 @@ pub struct RerunEnd {
     pub sent: bool,
 }
 
+// `ngt ci failures`
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FailuresRecord {
+    Meta(FailuresMeta),
+    Annotation(CheckAnnotation),
+    Job(Box<FailedJob>),
+    End(FailuresEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FailuresMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `owner/repo#n`.
+    pub pr: String,
+    /// The head the checks are for; `null` when GitHub gave none.
+    pub head: Option<String>,
+    /// When the checks were read.
+    pub checks_at_ms: Option<i64>,
+    /// Every check of the head was read; `false`: some are left out, so a
+    /// failure may be missing.
+    pub checks_complete: bool,
+    /// The budget for the text of all records (`--max-bytes`).
+    pub max_bytes: usize,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// A check run's annotation on a file and line.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct CheckAnnotation {
+    /// The check's name, as in its `job` record.
+    pub check: String,
+    pub job_id: Option<u64>,
+    pub path: String,
+    pub line: u32,
+    pub end_line: u32,
+    /// `failure` or `warning`.
+    pub level: String,
+    pub title: String,
+    pub message: String,
+    pub trust: Trust,
+}
+
+/// Lines of a job's log, numbered from 1 within what ngt read.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct LogWindow {
+    pub from_line: usize,
+    pub to_line: usize,
+    pub text: String,
+}
+
+/// One failed check, with what its log says.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FailedJob {
+    pub check: String,
+    pub workflow: Option<String>,
+    /// The GitHub Actions job; `null` for another app's check or a commit
+    /// status, which have no log here.
+    pub job_id: Option<u64>,
+    /// GitHub's conclusion or state, verbatim.
+    pub conclusion: String,
+    /// The check's page on the host.
+    pub url: Option<String>,
+    /// `read`; `none` (not an Actions job: open `url`); `not_read` (more
+    /// failed jobs than ngt reads, 10); `failed` (see `log_error`).
+    pub log: &'static str,
+    pub log_error: Option<Failure>,
+    pub annotations_error: Option<Failure>,
+    /// The whole log's size, and the bytes at its start that were not read
+    /// (a big log is read from its end).
+    pub bytes_total: Option<u64>,
+    pub bytes_skipped: Option<u64>,
+    pub lines_total: Option<usize>,
+    /// Around each error line, in log order.
+    pub windows: Vec<LogWindow>,
+    /// The log's last lines, after the windows.
+    pub tail: Option<LogWindow>,
+    /// A window or the tail was cut or left out for the budget.
+    pub truncated: bool,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FailuresEnd {
+    pub jobs: usize,
+    pub annotations: usize,
+    /// Text bytes printed, within `max_bytes`.
+    pub bytes: usize,
+    /// Something was left out for the budget or the job limit.
+    pub truncated: bool,
+}
+
 /// A record as the printers take it: keys sorted.
 pub fn value(record: impl Serialize) -> serde_json::Value {
     serde_json::to_value(record).expect("records hold only strings, numbers and lists")
@@ -665,6 +762,7 @@ pub const COMMANDS: &[&str] = &[
     "next",
     "pr status",
     "ci rerun",
+    "ci failures",
     "sync",
 ];
 
@@ -700,6 +798,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "next" => generator().into_root_schema_for::<NextRecord>(),
         "pr status" => generator().into_root_schema_for::<PrStatusRecord>(),
         "ci rerun" => generator().into_root_schema_for::<RerunRecord>(),
+        "ci failures" => generator().into_root_schema_for::<FailuresRecord>(),
         "sync" => generator().into_root_schema_for::<SyncRecord>(),
         _ => return None,
     })

@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt ci failures <PR>` says why a PR's CI failed: each failed check,
+  its annotations on code, and the log lines around each error, then the
+  failing step's end, inside `--max-bytes` (32 KB by default). At most
+  10 failed jobs are read (NEX-81).
 - Trust labels: every agent record row has `trust: {integrity,
   confidentiality}`, and `meta.trust` is the strictest of the result.
   Host text is always `untrusted`; confidentiality comes from the repo's

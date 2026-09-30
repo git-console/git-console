@@ -117,3 +117,40 @@ pub async fn rerun_failed(client: &Client, full_name: &str, run_id: u64) -> Resu
         )
         .await
 }
+
+#[derive(Deserialize)]
+struct AnnotationJson {
+    path: Option<String>,
+    start_line: Option<u32>,
+    end_line: Option<u32>,
+    annotation_level: Option<String>,
+    title: Option<String>,
+    message: Option<String>,
+}
+
+/// A check run's annotations (NEX-81), at most 50: Actions keeps at most
+/// 10 errors and 10 warnings per step. A field GitHub leaves out is
+/// empty or 0, which `Annotation::about_code` drops.
+pub async fn check_annotations(
+    client: &Client,
+    full_name: &str,
+    check_run_id: u64,
+) -> Result<Vec<ngt_core::failures::Annotation>> {
+    let name = checked_name(full_name)?;
+    let (rows, _) = client
+        .rest_get::<Vec<AnnotationJson>>(&format!(
+            "/repos/{name}/check-runs/{check_run_id}/annotations?per_page=50"
+        ))
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|a| ngt_core::failures::Annotation {
+            path: a.path.unwrap_or_default(),
+            start_line: a.start_line.unwrap_or(0),
+            end_line: a.end_line.or(a.start_line).unwrap_or(0),
+            level: a.annotation_level.unwrap_or_default(),
+            title: a.title.unwrap_or_default(),
+            message: a.message.unwrap_or_default(),
+        })
+        .collect())
+}

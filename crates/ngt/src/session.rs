@@ -87,6 +87,7 @@ pub async fn source(
     };
     let mut sync = None;
     let mut rerun = None;
+    let mut failures = None;
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = last.map(|o| o.account.host);
         let c = connect(dirs, selector, host, read_only).await?;
@@ -96,6 +97,18 @@ pub async fn source(
             }
             ngt_cli::Fetch::Rerun { target, confirm } => {
                 rerun = Some(rerun_pr(&c.provider, &c.cache, target, *confirm).await?);
+            }
+            ngt_cli::Fetch::Failures { target, max_bytes } => {
+                failures = Some(
+                    ngt_core::agent::read_failures(
+                        &c.provider,
+                        &c.cache,
+                        target,
+                        *max_bytes,
+                        ngt_core::time::now_ms,
+                    )
+                    .await?,
+                );
             }
             ngt_cli::Fetch::Next => {
                 next_sync(&c.provider, &c.cache, &sections).await?;
@@ -153,6 +166,7 @@ pub async fn source(
         now_ms: now,
         sync,
         rerun,
+        failures,
     })
 }
 

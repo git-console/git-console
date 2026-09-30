@@ -160,6 +160,20 @@ fn cases() -> Vec<Case> {
             fixtures: &["activity_cli_3.json"],
             replay: Replay::Rest("/repositories/212613049/activity?per_page=3"),
         },
+        // NEX-81. GitHub deletes check runs after the repo's retention
+        // (90 days by default): record new ones when these go.
+        Case {
+            fixtures: &["annotations_servo_clippy.json"],
+            replay: Replay::Rest(
+                "/repos/servo/servo/check-runs/109862428211/annotations?per_page=50",
+            ),
+        },
+        Case {
+            fixtures: &["annotations_pytest_generic.json"],
+            replay: Replay::Rest(
+                "/repos/pytest-dev/pytest/check-runs/107020279639/annotations?per_page=50",
+            ),
+        },
     ]
 }
 

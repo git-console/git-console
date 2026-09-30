@@ -273,6 +273,14 @@ impl Provider for Fake {
         next.unwrap_or(Ok(()))
     }
 
+    async fn check_annotations(
+        &self,
+        _full_name: &str,
+        _check_run_id: u64,
+    ) -> Result<Vec<crate::failures::Annotation>> {
+        Err(Error::Internal("no annotations answer".into()))
+    }
+
     async fn job_log(&self, _full_name: &str, _job_id: u64) -> Result<crate::ci::JobLog> {
         let next = self.0.job_logs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no job log answer".into())))
@@ -5475,4 +5483,64 @@ async fn next_without_a_connection_says_why_it_cannot_sync() {
             (false, Some("cannot sync: not connected to the host".into()))
         ]
     );
+}
+
+/// NEX-81: `ci failures` reads each failed Actions job's log. A log that
+/// fails is told on its job; a rate limit stops the whole command.
+#[tokio::test(start_paused = true)]
+async fn failures_read_each_failed_job_and_stop_at_a_rate_limit() {
+    fresh_clock();
+    let dir = Dir::new("failures");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let mut detail = detail_of(1, "FAILURE");
+    detail.checks[0].workflow = Some("CI".into());
+    detail.checks[0].event = Some("pull_request".into());
+    let mut lint = detail.checks[0].clone();
+    lint.key = "run:2".into();
+    lint.name = "lint".into();
+    detail.checks.push(lint);
+    detail.checks_total = 2;
+    let log = "2026-09-30T10:00:00.1Z error: the build broke here\n\
+               2026-09-30T10:00:00.2Z ##[error]Process completed with exit code 1.\n";
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .push_back(Ok(detail.clone()));
+    state.job_logs.lock().unwrap().extend([
+        Ok(crate::ci::JobLog {
+            bytes: log.as_bytes().to_vec(),
+            total: log.len() as u64,
+            start: 0,
+        }),
+        Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 410".into(),
+        }),
+    ]);
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let fake = Fake(state.clone());
+    let report = crate::agent::read_failures(&fake, &cache, &target, 32 * 1024, clock)
+        .await
+        .unwrap();
+    assert_eq!(report.jobs.len(), 2);
+    let read = report.jobs[0].excerpt.as_ref().unwrap();
+    assert!(read.windows[0].text.contains("the build broke here"));
+    assert!(matches!(&report.jobs[1].read.log, Some(Err(f)) if f.code == crate::ErrorCode::Host));
+    assert!(report.checks_complete);
+
+    state.by_number.lock().unwrap().push_back(Ok(detail));
+    state
+        .job_logs
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        }));
+    let err = crate::agent::read_failures(&fake, &cache, &target, 32 * 1024, clock)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::RateLimited);
 }

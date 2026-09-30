@@ -551,6 +551,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `docs/specs/schema.json`. The gate refuses a removed, renamed or
   narrowed field even then. Never enable schemars' `preserve_order`: it
   reorders every record's keys.
+- CI logs (NEX-81): about 60 failed public Rust jobs held no rustc
+  `error[E…]`; CI fails mostly on tests and lints. The runner ends a
+  failing step with "Process completed with exit code N." and then logs
+  its own cleanup (about 18 lines of git config): the cause is above
+  that line, never after it. Most check-run annotations are the runner's
+  own, on `.github`.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

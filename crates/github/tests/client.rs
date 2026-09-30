@@ -2598,6 +2598,48 @@ mod actions {
         (server, client)
     }
 
+    /// NEX-81: a check run's annotations, from real answers. servo's
+    /// clippy run has two on code and two of the runner's own; pytest's
+    /// only the runner's.
+    #[tokio::test]
+    async fn annotations_are_read_as_github_gives_them() {
+        let (server, client) = client().await;
+        for (id, fixture) in [
+            (1, include_str!("fixtures/annotations_servo_clippy.json")),
+            (2, include_str!("fixtures/annotations_pytest_generic.json")),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(format!("/repos/o/r/check-runs/{id}/annotations")))
+                .respond_with(ResponseTemplate::new(200).set_body_string(fixture))
+                .mount(&server)
+                .await;
+        }
+        let servo = ngt_github::actions::check_annotations(&client, "o/r", 1)
+            .await
+            .unwrap();
+        assert_eq!(servo.len(), 4);
+        let kept: Vec<_> = servo.iter().filter(|a| a.about_code()).collect();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(
+            kept[0].path,
+            "components/script/dom/document/animation_manager.rs"
+        );
+        assert_eq!(
+            (kept[0].start_line, kept[0].level.as_str()),
+            (214, "failure")
+        );
+        assert!(
+            kept[0]
+                .message
+                .starts_with("error: deref which would be done by auto-deref")
+        );
+        let pytest = ngt_github::actions::check_annotations(&client, "o/r", 2)
+            .await
+            .unwrap();
+        assert_eq!(pytest.len(), 2);
+        assert!(pytest.iter().all(|a| !a.about_code()), "only the runner's");
+    }
+
     #[tokio::test]
     async fn a_job_leads_to_its_run_and_its_failed_jobs() {
         let (server, client) = client().await;

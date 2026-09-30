@@ -83,3 +83,17 @@ each run is sent once, one at a time; the exit status is 1 when one is
 | `meta` | `schema`, `command` (`"ci rerun"`), `account`, `read_at_ms`, `pr`, `head`, `confirm`, `untrusted_fields` |
 | `rerun` | `run_id`, `workflow`, `attempt` (before), `commit`, `jobs` (the jobs that did not pass), `outcome` (`would_rerun`, `started`, `accepted`, `unknown`, `failed`), `new_attempt` (for `started`), `message` (for `unknown` and `failed`) |
 | `end` | `runs`, `sent` |
+
+## `ngt ci failures <PR>` (NEX-81)
+
+Why a PR's CI failed, read from GitHub now: `meta`, one `annotation` per
+annotation on code, one `job` per failed check, `end`. The text of all
+records fits in `--max-bytes` (32768 by default).
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"ci failures"`), `account`, `read_at_ms`, `pr`, `head`, `checks_at_ms`, `checks_complete` (`false`: GitHub listed more checks than ngt read, so a failure may be missing), `max_bytes`, `untrusted_fields`, `trust` |
+| `annotation` | `check`, `job_id`, `path`, `line`, `end_line`, `level` (`failure`, `warning`), `title`, `message`, `trust` |
+| `job` | `check`, `workflow` (`null`: another app's check), `job_id`, `conclusion` (GitHub's, verbatim), `url`, `log` (`read`; `none`: no log here, open `url`; `not_read`: over 10 failed jobs; `failed`: see `log_error`), `log_error`, `annotations_error`, `bytes_total`, `bytes_skipped` (the start of a big log that was not read), `lines_total`, `windows` (`[{from_line, to_line, text}]`, around each error, in log order), `tail` (the failing step's last lines, or `null`), `truncated`, `trust` |
+| `end` | `jobs`, `annotations`, `bytes` (text printed), `truncated` (something did not fit, or a job was not read) |
+
