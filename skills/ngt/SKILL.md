@@ -21,6 +21,8 @@ ngt pr status OWNER/NAME#N --ndjson [--sync]
 ngt ci rerun  OWNER/NAME#N --ndjson [--confirm PLAN_ID]
 ngt ci failures OWNER/NAME#N --ndjson [--max-bytes N]
 ngt pr threads OWNER/NAME#N --ndjson [--sync] [--unresolved] [--after CURSOR]
+ngt pr reply  OWNER/NAME#N THREAD --ndjson --body TEXT [--confirm PLAN_ID]
+ngt pr resolve OWNER/NAME#N THREAD --ndjson [--confirm PLAN_ID]
 ngt watch pr  OWNER/NAME#N --until checks|failure|ready|merged|review
 ngt search    TERM... --ndjson [--limit N] [--fields a,b]
 ngt next      --ndjson [--sync]
@@ -97,6 +99,16 @@ ngt next      --ndjson [--sync]
   again and show the new list. Each run is sent once: `started` (with `new_attempt`),
   `accepted` (GitHub has not shown the attempt yet), `unknown` (the
   answer was lost: check the run before you try again) or `failed`.
+- **Answer the reviewers?** `ngt pr reply`, `resolve`, `unresolve`,
+  `comment`, `approve`, `request-changes`, `ready`, `draft` and
+  `request-review` are writes on the same rule: without `--confirm` they
+  send nothing, print what they would send (`write.lines`, `write.body`)
+  and a `meta.plan_id`, and exit 6. Show that to the user; confirm with
+  `--confirm <plan_id>` only when they agreed to exactly that. Exit 11:
+  something changed since (a new push, another text); run the dry run
+  again. `THREAD` is a thread's `id` from `ngt pr threads`. Text comes
+  from `--body`, or `--body-file PATH` (`-` reads stdin). Exit 2 with
+  "nothing was sent" means the PR does not allow it now.
 - **Is main green?** Read the `branch` records of `ngt landed`: one per
   repo, with the newest landed commit (`tip`) and its `ci`.
 - **What broke main?** A red `landed` row has `red`: per workflow, the last

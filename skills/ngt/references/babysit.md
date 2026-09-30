@@ -24,8 +24,12 @@ prints bounded records. Only step 5 writes, and only when the user agrees.
 5. **Only when the user agrees:** re-run a flaky check with
    `ngt ci rerun OWNER/NAME#N --ndjson`, show the user what it would
    re-run, then `--confirm <plan_id>` with the `plan_id` it printed. Exit
-   11 means the runs changed since: run it again without `--confirm`. Answering or resolving a thread is the
-   user's decision; the ngt CLI has no command that writes threads.
+   11 means the runs changed since: run it again without `--confirm`.
+   Answer or resolve a thread the same way, and only when the user
+   agrees to the exact text: `ngt pr reply OWNER/NAME#N THREAD --ndjson
+   --body TEXT`, show `write.lines` and `write.body`, then
+   `--confirm <plan_id>`. After a fix, `ngt pr resolve OWNER/NAME#N
+   THREAD` resolves the thread it answered.
 6. **Wait, do not poll.** Run the watch in a background monitor (Claude
    Code: the Monitor tool):
    `ngt watch pr OWNER/NAME#N --until failure` while checks run, then
@@ -70,13 +74,25 @@ Code, in `.claude/settings.json`:
       "Bash(ngt schema:*)",
       "Bash(ngt sync:*)"
     ],
-    "ask": ["Bash(ngt ci rerun:*)"]
+    "ask": [
+      "Bash(ngt ci rerun:*)",
+      "Bash(ngt pr approve:*)",
+      "Bash(ngt pr request-changes:*)",
+      "Bash(ngt pr comment:*)",
+      "Bash(ngt pr reply:*)",
+      "Bash(ngt pr resolve:*)",
+      "Bash(ngt pr unresolve:*)",
+      "Bash(ngt pr ready:*)",
+      "Bash(ngt pr draft:*)",
+      "Bash(ngt pr request-review:*)"
+    ]
   }
 }
 ```
 
-`ngt ci rerun` is under `ask` also without `--confirm`: a rule matches the
-start of the command, not its flags. For a run with no person watching,
+The writes are under `ask` also without `--confirm`: a rule matches the
+start of the command, not its flags. Each write has its own command, so
+no read rule (`ngt pr threads:*`) ever allows one. For a run with no person watching,
 set `NGT_READ_ONLY=1`: ngt then refuses every write itself (exit 8),
 whatever the agent types.
 

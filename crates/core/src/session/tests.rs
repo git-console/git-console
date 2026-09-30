@@ -5657,3 +5657,115 @@ async fn watch_prints_changes_and_ends_when_its_state_comes() {
     let (outcome, _) = watch(Until::Checks).await;
     assert_eq!(outcome.unwrap_err().code(), crate::ErrorCode::RateLimited);
 }
+
+/// NEX-45: a review write from the command line. A dry run and a stale
+/// plan send nothing; the dry run's plan ID sends the write once; a thread
+/// the PR does not hold is refused before the host is asked.
+#[tokio::test(start_paused = true)]
+async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
+    use crate::review::{WriteContext, WriteKind};
+    use crate::writes::{Outcome, Request};
+    fresh_clock();
+    let dir = Dir::new("cli-writes");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let mut detail = detail_of(1, "SUCCESS");
+    detail.threads = vec![crate::cache::ThreadRecord {
+        node_id: "PRRT_1".into(),
+        path: "src/lib.rs".into(),
+        line: Some(9),
+        original_line: Some(9),
+        start_line: None,
+        diff_side: Some("RIGHT".into()),
+        is_resolved: false,
+        is_outdated: false,
+        comments_total: 0,
+        comments: vec![],
+        viewer_can_resolve: Some(true),
+    }];
+    detail.threads_total = 1;
+    let context = |head: &str| WriteContext {
+        head_oid: head.repeat(40),
+        viewer_is_author: false,
+        is_draft: false,
+        pending: None,
+        reviewers: vec![],
+    };
+    let answer = |state: &State, head: &str| {
+        state
+            .by_number
+            .lock()
+            .unwrap()
+            .extend((0..4).map(|_| Ok(detail.clone())));
+        state.contexts.lock().unwrap().push_back(Ok(context(head)));
+    };
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let fake = Fake(state.clone());
+    let reply = Request {
+        kind: WriteKind::Reply,
+        thread: Some("PRRT_1".into()),
+        login: None,
+        body: Some("Fixed in the next push.".into()),
+    };
+    let run = |confirm: Option<String>| {
+        let (fake, cache, target, reply) = (&fake, &cache, &target, &reply);
+        async move { crate::writes::run(fake, cache, target, reply, confirm.as_deref(), clock).await }
+    };
+
+    answer(&state, "a");
+    let dry = run(None).await.unwrap();
+    assert_eq!(dry.outcome, None);
+    assert_eq!(dry.exit_status(), 6);
+    assert!(
+        dry.plan_id.starts_with("p1.aaaaaaaaaaaa."),
+        "{}",
+        dry.plan_id
+    );
+    assert!(state.writes.lock().unwrap().is_empty(), "a dry run sends");
+
+    // The head moved: nothing is sent.
+    answer(&state, "b");
+    let err = run(Some(dry.plan_id.clone())).await.unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::PlanStale);
+    assert!(
+        state.writes.lock().unwrap().is_empty(),
+        "a stale plan sends"
+    );
+
+    answer(&state, "a");
+    let sent = run(Some(dry.plan_id.clone())).await.unwrap();
+    assert_eq!(sent.outcome, Some(Outcome::Sent));
+    assert_eq!(sent.exit_status(), 0);
+    assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Reply]);
+
+    // A lost answer is unknown, not an error and not "sent".
+    answer(&state, "a");
+    state
+        .write_results
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        }));
+    let lost = run(Some(dry.plan_id.clone())).await.unwrap();
+    assert!(matches!(lost.outcome, Some(Outcome::Unknown(_))));
+    assert_eq!(lost.exit_status(), 1);
+
+    // Another PR's thread: refused before the host is asked.
+    state.contexts.lock().unwrap().clear();
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..4).map(|_| Ok(detail.clone())));
+    let other = Request {
+        thread: Some("PRRT_9".into()),
+        ..reply.clone()
+    };
+    let err = crate::writes::run(&fake, &cache, &target, &other, None, clock)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::NotFound);
+    assert_eq!(state.writes.lock().unwrap().len(), 2);
+}

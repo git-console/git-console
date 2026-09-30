@@ -236,10 +236,41 @@ mod tests {
 
     #[test]
     fn recent_use_breaks_ties_within_a_tier() {
-        assert_eq!(texts("pr ", &[]), ["list", "show", "status", "threads"]);
+        assert_eq!(
+            texts("pr ", &[]),
+            [
+                "list",
+                "show",
+                "status",
+                "threads",
+                "approve",
+                "request-changes",
+                "comment",
+                "reply",
+                "resolve",
+                "unresolve",
+                "ready",
+                "draft",
+                "request-review"
+            ]
+        );
         assert_eq!(
             texts("pr ", &["pr show o/r#1", "pr list"]),
-            ["show", "list", "status", "threads"]
+            [
+                "show",
+                "list",
+                "status",
+                "threads",
+                "approve",
+                "request-changes",
+                "comment",
+                "reply",
+                "resolve",
+                "unresolve",
+                "ready",
+                "draft",
+                "request-review"
+            ]
         );
         assert_eq!(
             texts("c", &[]),

@@ -14,7 +14,7 @@ use crate::events::{EventPage, FeedRow};
 use crate::landed::{Ci, Feed, LandedRow, PrLink, RedWorkflow, Release};
 use crate::records::{
     self as r, ActivityRecord, Confidentiality, Integrity, LandedRecord, NextRecord, OrUnknown,
-    PrStatusRecord, RerunRecord, SearchRecord, SyncRecord, Trust, Visibility, value,
+    PrStatusRecord, RerunRecord, SearchRecord, SyncRecord, Trust, Visibility, WriteRecord, value,
 };
 use crate::text::clean;
 use crate::{Error, Result};
@@ -1239,6 +1239,67 @@ pub fn rerun_records(
     out.into_iter().map(value).collect()
 }
 
+/// Host text in review write records (NEX-45).
+pub const UNTRUSTED_WRITE: &[&str] = &["reviewer", "lines", "message"];
+
+/// The records of a review write (NEX-45): `meta`, one `write`, `end`.
+pub fn write_records(
+    account: &str,
+    report: &crate::writes::Report,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Vec<Value> {
+    use crate::review::WriteKind as K;
+    use crate::writes::Outcome;
+    let trust = Trust::host_text(vis.of_name(&report.pr_ref.full_name));
+    let (outcome, message) = match &report.outcome {
+        None => ("would_send", None),
+        Some(Outcome::Sent) => ("sent", None),
+        Some(Outcome::Unknown(m)) => ("unknown", Some(clean(m))),
+    };
+    let action = match report.kind {
+        K::Approve => "approve",
+        K::RequestChanges => "request_changes",
+        K::Comment => "comment",
+        K::Reply => "reply",
+        K::Resolve => "resolve",
+        K::Unresolve => "unresolve",
+        K::Ready => "ready",
+        K::Draft => "draft",
+        K::RequestReview => "request_review",
+    };
+    [
+        WriteRecord::Meta(r::WriteMeta {
+            schema: SCHEMA,
+            command: crate::writes::command(report.kind),
+            account: account.to_owned(),
+            read_at_ms: now_ms,
+            pr: report.pr_ref.to_string(),
+            head: report.head.clone(),
+            confirm: report.outcome.is_some(),
+            plan_id: report.plan_id.clone(),
+            untrusted_fields: UNTRUSTED_WRITE,
+            trust,
+        }),
+        WriteRecord::Write(r::WriteRow {
+            action,
+            thread: report.thread.clone(),
+            reviewer: report.reviewer.as_deref().map(clean),
+            body: report.body.clone(),
+            lines: report.lines.iter().map(|l| clean(l)).collect(),
+            outcome,
+            message,
+            trust,
+        }),
+        WriteRecord::End(r::WriteEnd {
+            sent: report.outcome.is_some(),
+        }),
+    ]
+    .into_iter()
+    .map(value)
+    .collect()
+}
+
 /// Host text in `watch pr` records (NEX-81).
 pub const UNTRUSTED_WATCH: &[&str] = &["failed_checks"];
 
@@ -1979,6 +2040,44 @@ mod golden {
                         .enumerate()
                         .map(|(i, o)| (plan(i as u64 + 1), o))
                         .collect(),
+                },
+                10,
+                &vis,
+            ));
+        }
+        // Review writes (NEX-45): a dry run, a sent reply, a lost answer.
+        for (kind, thread, reviewer, body, outcome) in [
+            (crate::review::WriteKind::Approve, None, None, None, None),
+            (
+                crate::review::WriteKind::Reply,
+                Some("PRRT_1"),
+                None,
+                Some("Fixed."),
+                Some(crate::writes::Outcome::Sent),
+            ),
+            (
+                crate::review::WriteKind::RequestReview,
+                None,
+                Some("mona\u{1b}[31m"),
+                None,
+                Some(crate::writes::Outcome::Unknown("timed out".into())),
+            ),
+        ] {
+            out.extend(write_records(
+                "me@github.com",
+                &crate::writes::Report {
+                    pr_ref: pr_ref.clone(),
+                    head: "a".repeat(40),
+                    kind,
+                    thread: thread.map(str::to_owned),
+                    reviewer: reviewer.map(str::to_owned),
+                    body: body.map(str::to_owned),
+                    lines: vec![
+                        format!("{} {pr_ref}", kind.verb()),
+                        "head commit aaaaaaaaaaaa".into(),
+                    ],
+                    plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
+                    outcome,
                 },
                 10,
                 &vis,

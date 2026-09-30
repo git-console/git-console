@@ -86,6 +86,22 @@ nothing is sent and the exit status is 11 (`plan_stale`) (NEX-45).
 | `rerun` | `run_id`, `workflow`, `attempt` (before), `commit`, `jobs` (the jobs that did not pass), `outcome` (`would_rerun`, `started`, `accepted`, `unknown`, `failed`), `new_attempt` (for `started`), `message` (for `unknown` and `failed`) |
 | `end` | `runs`, `sent` |
 
+## `ngt pr approve|request-changes|comment|reply|resolve|unresolve|ready|draft|request-review` (NEX-45, ADR 0019)
+
+Review writes. Each reads the PR and what the write depends on from
+GitHub. Without `--confirm` nothing is sent and the exit status is 6;
+`meta.plan_id` names the write. `--confirm <plan_id>` sends it once; the
+exit status is 0 when GitHub said it was done, 1 when the answer was lost
+(`unknown`). When the head, the text, the thread, the reviewer or the
+pending review changed since the dry run, nothing is sent and the exit
+status is 11 (`plan_stale`). `ngt schema "pr write"` prints the records.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (for example `"pr reply"`), `account`, `read_at_ms`, `pr`, `head`, `confirm`, `plan_id`, `untrusted_fields` |
+| `write` | `action` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`), `thread`, `reviewer`, `body` (the text as sent), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
+| `end` | `sent` |
+
 ## `ngt ci failures <PR>` (NEX-81)
 
 Why a PR's CI failed, read from GitHub now: `meta`, one `annotation` per

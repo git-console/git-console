@@ -658,6 +658,59 @@ pub struct RerunEnd {
     pub sent: bool,
 }
 
+// `ngt pr approve`, `comment`, `reply`, `resolve` … (NEX-45)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WriteRecord {
+    Meta(WriteMeta),
+    Write(WriteRow),
+    End(WriteEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WriteMeta {
+    pub schema: u32,
+    /// The command, for example `"pr approve"`.
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    pub pr: String,
+    /// The PR's head commit the write is for.
+    pub head: String,
+    /// The write was sent.
+    pub confirm: bool,
+    /// Pass it to `--confirm` to send what this dry run names.
+    pub plan_id: String,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WriteRow {
+    /// `approve`, `request_changes`, `comment`, `reply`, `resolve`,
+    /// `unresolve`, `ready`, `draft` or `request_review`.
+    pub action: &'static str,
+    /// The review thread's ID, for thread writes.
+    pub thread: Option<String>,
+    /// The login asked to review again, for `request_review`.
+    pub reviewer: Option<String>,
+    /// The text sent with the write, as given.
+    pub body: Option<String>,
+    /// What the write does, as the TUI's confirmation says it.
+    pub lines: Vec<String>,
+    /// `would_send`, `sent` or `unknown` (the answer was lost: read the
+    /// PR before you try again).
+    pub outcome: &'static str,
+    pub message: Option<String>,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WriteEnd {
+    pub sent: bool,
+}
+
 // `ngt ci failures`
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -932,6 +985,20 @@ pub const COMMANDS: &[&str] = &[
     "ci failures",
     "sync",
     "watch pr",
+    "pr write",
+];
+
+/// The review writes: `ngt schema` names their shared records `pr write`.
+pub const WRITE_COMMANDS: &[&str] = &[
+    "pr approve",
+    "pr request-changes",
+    "pr comment",
+    "pr reply",
+    "pr resolve",
+    "pr unresolve",
+    "pr ready",
+    "pr draft",
+    "pr request-review",
 ];
 
 /// The error line on stderr.
@@ -970,6 +1037,8 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "ci failures" => generator().into_root_schema_for::<FailuresRecord>(),
         "watch pr" => generator().into_root_schema_for::<WatchRecord>(),
         "sync" => generator().into_root_schema_for::<SyncRecord>(),
+        "pr write" => generator().into_root_schema_for::<WriteRecord>(),
+        c if WRITE_COMMANDS.contains(&c) => generator().into_root_schema_for::<WriteRecord>(),
         _ => return None,
     })
 }
@@ -981,6 +1050,7 @@ pub fn document(command: Option<&str>) -> crate::Result<serde_json::Value> {
     let names: Vec<&str> = match command {
         None => COMMANDS.to_vec(),
         Some(c) if COMMANDS.contains(&c) => vec![c],
+        Some(c) if WRITE_COMMANDS.contains(&c) => vec!["pr write"],
         Some(c) => {
             return Err(crate::Error::Usage(format!(
                 "`{}` prints no records; schemas: {}",

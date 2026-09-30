@@ -13,6 +13,13 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- Review writes in the grammar: `ngt pr approve`, `request-changes`,
+  `comment`, `reply <PR> <THREAD>`, `resolve`, `unresolve`, `ready`,
+  `draft` and `request-review <PR> <LOGIN>`. In a shell, each prints a
+  dry run with a `plan_id` and exits 6; `--confirm <plan_id>` sends it
+  once, and a changed PR or text sends nothing (exit 11). Text comes from
+  `--body` or `--body-file` (`-` reads stdin). In the TUI's `:` bar they
+  open the PR and the same confirmation dialog as the keys (NEX-45).
 - `ngt next` marks each PR the user snoozed in the TUI and that has not
   changed since (`snoozed: true`, and a count in `meta`). It hides
   nothing and never changes the snoozes (NEX-120).

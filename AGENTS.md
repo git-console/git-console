@@ -574,6 +574,17 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.
 
+- Writes from the CLI bind to their dry run (NEX-45): the dry run prints
+  a `plan_id` (`plan.rs`), and `--confirm <plan_id>` sends only when the
+  plan is the same now (else exit 11, `plan_stale`). Review writes go
+  through `ngt_core::writes::run`; a new write kind or a new field it
+  sends must go into `writes::plan_id`.
+- A `:` bar command that needs a PR's node ID waits for `Update::Pr`:
+  `Found` carries only the summary (`BarWrite` in `app.rs`).
+- zsh (the shell here) does not split `$var` into words. A probe script
+  that keeps cargo's test filter in a variable needs `${=var}`; else
+  cargo reads one bad argument and the probe proves nothing.
+
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,
 plain words, no jargon or invented process labels. This applies to commit

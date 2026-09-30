@@ -143,6 +143,12 @@ pub enum Fetch {
         /// The dry run's `plan_id`; `None`: a dry run.
         confirm: Option<String>,
     },
+    /// Plan a review write, and send it with the dry run's `plan_id`
+    /// (`pr approve`, `pr reply` …, NEX-45).
+    Write {
+        target: ngt_core::grammar::PrTarget,
+        call: ngt_core::grammar::WriteCall,
+    },
     /// Why a PR's CI failed (`ci failures`, NEX-81).
     Failures {
         target: ngt_core::grammar::PrTarget,
@@ -258,6 +264,41 @@ where
         })
     );
     let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
+    // Review writes (NEX-45) print records and always read GitHub.
+    let write = match command {
+        Command::Pr(p) => p.write(),
+        _ => None,
+    };
+    if write.is_some() && (paging || cli.sync) {
+        return Err(Error::Usage(
+            "review writes take --ndjson or --json, and none of --after, --fields, --limit \
+             or --sync: they always read GitHub"
+                .into(),
+        ));
+    }
+    if let Some(call) = write {
+        let target = ngt_core::grammar::PrTarget::parse(&call.pr)?;
+        if call.kind.needs_body() && call.text.body.is_none() && call.text.body_file.is_none() {
+            return Err(Error::Usage(format!(
+                "`{}` needs a text: --body TEXT or --body-file PATH (- reads stdin)",
+                ngt_core::writes::command(call.kind)
+            )));
+        }
+        let src = source(Fetch::Write { target, call }).await?;
+        let Some(report) = &src.write else {
+            return Err(Error::Internal("the write was not planned".into()));
+        };
+        return Ok(Printed {
+            text: feeds::write(
+                report,
+                out,
+                &src.account,
+                src.now_ms,
+                &src.cache.visibility().await?,
+            ),
+            status: report.exit_status(),
+        });
+    }
     let search = matches!(command, Command::Search(_));
     let next = matches!(command, Command::Next);
     if next && paging {
@@ -291,7 +332,7 @@ where
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
              print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr threads`, \
-             `ci rerun`, `ci failures` and `sync`"
+             `ci rerun`, `ci failures`, `sync` and the review writes"
                 .into(),
         ));
     }
@@ -340,6 +381,17 @@ where
             }
             None => Err(Error::NotImplemented("ci")),
         },
+        Command::Pr(
+            PrCommand::Approve(_)
+            | PrCommand::RequestChanges(_)
+            | PrCommand::Comment(_)
+            | PrCommand::Reply(_)
+            | PrCommand::Resolve(_)
+            | PrCommand::Unresolve(_)
+            | PrCommand::Ready(_)
+            | PrCommand::Draft(_)
+            | PrCommand::RequestReview(_),
+        ) => Err(Error::Internal("a review write was not run".into())),
         Command::Pr(PrCommand::Show(args)) => {
             // A bad PR is a usage error, even before the command exists.
             ngt_core::grammar::PrTarget::parse(&args.pr)

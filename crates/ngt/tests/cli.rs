@@ -213,7 +213,7 @@ fn missing_subcommand_names_the_choices() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         json_error(&out)["error"]["message"],
-        "`pr` needs a subcommand: list, show, status, threads"
+        "`pr` needs a subcommand: list, show, status, threads, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review"
     );
 }
 
@@ -1000,6 +1000,99 @@ fn ci_rerun_checks_its_input_and_needs_a_token() {
     );
     assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
     assert_eq!(json_error(&no_token)["error"]["code"], "auth");
+}
+
+/// NEX-45: the review writes check their input before they read GitHub:
+/// a missing text, both text flags, a paging flag and an unreadable file
+/// stop first. Without a token they stop at auth, sending nothing; in
+/// read-only mode a confirmed one stops before that.
+#[test]
+fn review_writes_check_their_input_before_the_host() {
+    let sb = Sandbox::new("review-writes");
+    let code = |args: &[&str], env: &[(&str, &str)]| {
+        let out = sb.run(args, env);
+        (
+            out.status.code(),
+            json_error(&out)["error"]["code"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        )
+    };
+    let usage = (Some(2), "usage".to_owned());
+    assert_eq!(code(&["--json", "pr", "comment", "o/r#1"], &[]), usage);
+    assert_eq!(
+        code(
+            &[
+                "--json",
+                "pr",
+                "comment",
+                "o/r#1",
+                "--body",
+                "x",
+                "--body-file",
+                "f"
+            ],
+            &[]
+        ),
+        usage
+    );
+    assert_eq!(
+        code(&["--json", "--sync", "pr", "approve", "o/r#1"], &[]),
+        usage
+    );
+    assert_eq!(code(&["--json", "pr", "reply", "o/r#1"], &[]), usage);
+    assert_eq!(
+        code(
+            &["--json", "pr", "resolve", "o/r#1", "PRRT_1", "--body", "x"],
+            &[]
+        ),
+        usage,
+        "resolve takes no text"
+    );
+    let missing = sb.root.join("no-such-file");
+    assert_eq!(
+        code(
+            &[
+                "--json",
+                "pr",
+                "comment",
+                "o/r#1",
+                "--body-file",
+                missing.to_str().unwrap()
+            ],
+            &[]
+        ),
+        (Some(1), "io".to_owned())
+    );
+    let auth = (Some(3), "auth".to_owned());
+    for args in [
+        &["--json", "pr", "approve", "o/r#1"][..],
+        &["--ndjson", "pr", "comment", "o/r#1", "--body", "hi"],
+        &["--json", "pr", "resolve", "o/r#1", "PRRT_1"],
+        &["--json", "pr", "request-review", "o/r#1", "mona"],
+        &[
+            "--json",
+            "pr",
+            "approve",
+            "o/r#1",
+            "--confirm",
+            "p1.abc.0123",
+        ],
+    ] {
+        assert_eq!(code(args, &[]), auth, "{args:?}");
+    }
+    assert_eq!(
+        code(
+            &["--json", "pr", "draft", "o/r#1", "--confirm", "p1.abc.0123"],
+            &[("NGT_READ_ONLY", "1")]
+        ),
+        (Some(8), "read_only".to_owned())
+    );
+    let schema = sb.run(&["--json", "schema", "pr approve"], &[]);
+    assert_eq!(schema.status.code(), Some(0), "{schema:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&schema.stdout).unwrap();
+    assert!(doc["commands"]["pr write"].is_object(), "{doc}");
 }
 
 /// NEX-82: read-only mode refuses a confirmed write before it reads

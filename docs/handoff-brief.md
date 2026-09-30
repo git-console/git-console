@@ -126,8 +126,8 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:next` (view: NEX-64 part 2) | `tool next --json` (built, NEX-64) | `next` | read |
 | `:pulse` | `tool pulse --json` | `pulse` | read |
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
-| `v` on a PR (ADR 0019) | `tool pr approve <id> --confirm` | `pr_approve` | write, confirmed |
-| `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> --confirm` | `pr_resolve` | write, confirmed |
+| `v` on a PR (ADR 0019) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_approve` | write, confirmed |
+| `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_resolve` | write, confirmed |
 | `:activity` (`a`) | `tool activity --ndjson [--after <cursor>]` | later | read, built (NEX-49, NEX-62) |
 | `:landed` (`L`) | `tool landed --ndjson` | later | read, built (NEX-50, NEX-62) |
 | `:fleet <filter>` | `tool fleet merge --filter "author:bot ci:pass" --dry-run` | `fleet_preview` | bulk, dry-run first |

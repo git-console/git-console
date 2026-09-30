@@ -141,6 +141,22 @@ enum Flow {
     SendingRerun(PrId),
 }
 
+/// A review write from the `:` bar (NEX-45). The bar finds the PR and
+/// opens it; the PR's node ID then starts the same dialog as the keys.
+/// `--body` and the login fill in what the dialog would ask.
+#[derive(Debug, Clone)]
+struct BarWrite {
+    target: PrTarget,
+    /// The PR, once found.
+    pr: Option<PrId>,
+    kind: WriteKind,
+    thread: Option<String>,
+    login: Option<String>,
+    body: Option<String>,
+    /// `Prepare` went out: later updates of the PR start nothing.
+    sent: bool,
+}
+
 /// A kept text, per PR, write and thread: a failed or cancelled write
 /// never loses what was typed.
 type DraftKey = (PrId, WriteKind, Option<String>);
@@ -230,6 +246,8 @@ pub struct App {
     ci_target: Option<PrTarget>,
     /// `:ci rerun`: say how to re-run once the checks open.
     ci_rerun_hint: bool,
+    /// A review write from the bar, until its dialog opens (NEX-45).
+    bar_write: Option<BarWrite>,
     /// The text the editor should start with, when the main loop should
     /// open it.
     edit: Option<String>,
@@ -270,6 +288,7 @@ impl App {
             finding: None,
             ci_target: None,
             ci_rerun_hint: false,
+            bar_write: None,
             edit: None,
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
@@ -408,6 +427,89 @@ impl App {
     fn notify(&mut self, pr: &PrId, text: String, bad: bool) {
         for view in self.stack.iter_mut().chain(self.forward.iter_mut()) {
             view.notice(pr, text.clone(), bad);
+        }
+    }
+
+    /// The PR of a bar write arrived (NEX-45): check the thread, then
+    /// prepare the write as its key would. A thread write waits for the
+    /// PR's threads.
+    fn bar_prepare(&mut self, view: &ngt_core::cache::PrView) {
+        let Some(bw) = self.bar_write.clone() else {
+            return;
+        };
+        if let Some(thread) = &bw.thread {
+            let Some(detail) = &view.detail else {
+                return; // not read yet: the next update has it
+            };
+            if !detail.threads.iter().any(|t| t.node_id == *thread) {
+                self.bar_write = None;
+                return self.notify(
+                    &view.summary.id,
+                    format!(
+                        "no review thread {} on this PR; nothing was sent",
+                        clean(thread)
+                    ),
+                    true,
+                );
+            }
+        }
+        let target = WriteTarget {
+            pr: view.summary.id.clone(),
+            pr_ref: view.summary.pr_ref.clone(),
+            node_id: view.node_id.clone(),
+            thread: bw.thread.clone(),
+            seen_head: view
+                .summary
+                .details
+                .as_ref()
+                .and_then(|d| d.head_sha.clone()),
+        };
+        // Kept until `Prepared`, for the text and the reviewer.
+        self.handle_action(Action::Send(Command::Prepare {
+            target,
+            kind: bw.kind,
+        }));
+        if matches!(&self.flow, Some(Flow::Preparing(t, _)) if t.pr == view.summary.id) {
+            self.bar_write = Some(BarWrite { sent: true, ..bw });
+        } else {
+            self.bar_write = None;
+        }
+    }
+
+    /// A bar write's context arrived: fill in `--body` and the login,
+    /// then ask as the keys do. What the bar did not give, the dialog asks.
+    fn bar_advance(&mut self, mut w: Box<Write>, bw: BarWrite) {
+        let pr = w.target.pr.clone();
+        if let Some(text) = &bw.body {
+            match review::check_body(text) {
+                Ok(body) => w.body = Some(body),
+                Err(why) => return self.notify(&pr, why, true),
+            }
+        }
+        if let Some(login) = &bw.login {
+            match w
+                .context
+                .reviewers
+                .iter()
+                .find(|r| r.login.eq_ignore_ascii_case(login))
+            {
+                Some(r) => w.reviewer = Some(r.clone()),
+                None => {
+                    return self.notify(
+                        &pr,
+                        format!(
+                            "{} has not reviewed this PR; nothing was sent",
+                            clean(login)
+                        ),
+                        true,
+                    );
+                }
+            }
+        }
+        if w.body.is_some() || w.reviewer.is_some() {
+            self.flow = Some(Flow::Confirming(w));
+        } else {
+            self.advance(w);
         }
     }
 
@@ -596,6 +698,49 @@ impl App {
                     crate::components::next::NextView::new(),
                 )));
                 return Ok(());
+            }
+            grammar::Command::Pr(
+                p @ (PrCommand::Approve(_)
+                | PrCommand::RequestChanges(_)
+                | PrCommand::Comment(_)
+                | PrCommand::Reply(_)
+                | PrCommand::Resolve(_)
+                | PrCommand::Unresolve(_)
+                | PrCommand::Ready(_)
+                | PrCommand::Draft(_)
+                | PrCommand::RequestReview(_)),
+            ) => {
+                let Some(call) = p.write() else {
+                    return Ok(());
+                };
+                if self.read_only {
+                    return Err(ngt_core::Error::ReadOnly.to_string());
+                }
+                if call.confirm.is_some() {
+                    return Err("--confirm is for the shell; here the dialog asks".into());
+                }
+                if call.text.body_file.is_some() {
+                    return Err(
+                        "--body-file is for the shell; use --body, or leave it out to write \
+                         in your editor"
+                            .into(),
+                    );
+                }
+                let target = PrTarget::parse(&call.pr).map_err(|e| e.to_string())?;
+                if let Some(bar) = self.bar.as_mut() {
+                    bar.finding(target.clone());
+                }
+                self.ci_target = None;
+                self.bar_write = Some(BarWrite {
+                    target: target.clone(),
+                    pr: None,
+                    kind: call.kind,
+                    thread: call.thread,
+                    login: call.login,
+                    body: call.text.body,
+                    sent: false,
+                });
+                self.send(Command::Find(target));
             }
             grammar::Command::Pr(PrCommand::List(args)) => {
                 let index =
@@ -989,6 +1134,7 @@ impl App {
                 self.flow = None;
                 self.edit = None;
                 self.drafts.clear();
+                self.bar_write = None;
                 // The bar and the help belong to the old account's views.
                 self.bar = None;
                 self.help = None;
@@ -1011,19 +1157,36 @@ impl App {
             self.send(cmd);
         }
         match event {
+            Update::Pr(view)
+                if self
+                    .bar_write
+                    .as_ref()
+                    .is_some_and(|w| !w.sent && w.pr.as_ref() == Some(&view.summary.id)) =>
+            {
+                self.bar_prepare(view);
+            }
             Update::Prepared {
                 target,
                 kind,
                 context,
             } if matches!(&self.flow, Some(Flow::Preparing(t, k)) if t == target && k == kind) => {
                 self.flow = None;
-                self.advance(Box::new(Write {
+                let w = Box::new(Write {
                     target: target.clone(),
                     kind: *kind,
                     context: context.clone(),
                     body: None,
                     reviewer: None,
-                }));
+                });
+                match self.bar_write.take() {
+                    Some(bw) if bw.pr.as_ref() == Some(&target.pr) && bw.kind == *kind => {
+                        self.bar_advance(w, bw);
+                    }
+                    other => {
+                        self.bar_write = other;
+                        self.advance(w);
+                    }
+                }
             }
             Update::Written {
                 target,
@@ -1060,6 +1223,7 @@ impl App {
             } if matches!(&self.flow, Some(Flow::Preparing(t, k) | Flow::Sending(t, k)) if t == target && k == kind) =>
             {
                 self.flow = None;
+                self.bar_write = None;
                 let text = match (unknown, refresh_failed) {
                     (false, _) => message.clone(),
                     (true, None) => format!(
@@ -1134,6 +1298,9 @@ impl App {
                             );
                         }
                     } else {
+                        if let Some(w) = self.bar_write.as_mut().filter(|w| w.target == *target) {
+                            w.pr = Some(pr.id.clone());
+                        }
                         self.handle_action(Action::Open(pr.clone()));
                     }
                 } else if self.finding.as_ref() == Some(target) {
@@ -1151,6 +1318,9 @@ impl App {
                 }
                 if self.ci_target.as_ref() == Some(target) {
                     self.ci_target = None;
+                }
+                if self.bar_write.as_ref().is_some_and(|w| w.target == *target) {
+                    self.bar_write = None;
                 }
                 // The view that asked shows the message.
                 if self.finding.as_ref() == Some(target) {

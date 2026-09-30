@@ -77,17 +77,24 @@ pub async fn source(
 ) -> Result<ngt_cli::feeds::Source> {
     let state_dir = dirs.state.clone();
     // A refused write reads nothing first; the provider refuses it too.
-    if read_only
-        && matches!(
-            fetch,
-            ngt_cli::Fetch::Rerun {
-                confirm: Some(_),
-                ..
-            }
-        )
-    {
+    let confirmed = match &fetch {
+        ngt_cli::Fetch::Rerun { confirm, .. } => confirm.is_some(),
+        ngt_cli::Fetch::Write { call, .. } => call.confirm.is_some(),
+        _ => false,
+    };
+    if read_only && confirmed {
         return Err(Error::ReadOnly);
     }
+    // The text first: a bad file needs no token and no read.
+    let body = match &fetch {
+        ngt_cli::Fetch::Write { call, .. } => {
+            let text = call.text.clone();
+            tokio::task::spawn_blocking(move || ngt_core::writes::read_body(&text))
+                .await
+                .map_err(|e| Error::Internal(format!("reading the text stopped: {e}")))??
+        }
+        _ => None,
+    };
     let last = {
         let state = dirs.state.clone();
         tokio::task::spawn_blocking(move || accounts::last(&state))
@@ -96,6 +103,7 @@ pub async fn source(
     };
     let mut sync = None;
     let mut rerun = None;
+    let mut write = None;
     let mut failures = None;
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = last.map(|o| o.account.host);
@@ -106,6 +114,25 @@ pub async fn source(
             }
             ngt_cli::Fetch::Rerun { target, confirm } => {
                 rerun = Some(rerun_pr(&c.provider, &c.cache, target, confirm.as_deref()).await?);
+            }
+            ngt_cli::Fetch::Write { target, call } => {
+                let req = ngt_core::writes::Request {
+                    kind: call.kind,
+                    thread: call.thread.clone(),
+                    login: call.login.clone(),
+                    body,
+                };
+                write = Some(
+                    ngt_core::writes::run(
+                        &c.provider,
+                        &c.cache,
+                        target,
+                        &req,
+                        call.confirm.as_deref(),
+                        ngt_core::time::now_ms,
+                    )
+                    .await?,
+                );
             }
             ngt_cli::Fetch::Failures { target, max_bytes } => {
                 failures = Some(
@@ -187,6 +214,7 @@ pub async fn source(
         now_ms: now,
         sync,
         rerun,
+        write,
         failures,
         state_dir,
     })

@@ -2078,6 +2078,84 @@ mod writes {
         h
     }
 
+    /// Type a line into the `:` bar and run it.
+    fn bar(h: &mut Harness, line: &str) {
+        h.press(KeyCode::Char(':'));
+        type_text(h, line);
+        h.press(KeyCode::Enter);
+    }
+
+    /// Answer the bar's lookup with the fixture PR, then its detail.
+    fn found(h: &mut Harness) {
+        let target = commands_of(h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Find(t) => Some(t),
+                _ => None,
+            })
+            .expect("a lookup");
+        h.app.update(&Update::Found {
+            target,
+            pr: Box::new(queue()[0].clone()),
+        });
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+    }
+
+    /// NEX-45: a write in the `:` bar opens the PR and the same dialog as
+    /// its key, with `--body` filled in; only `y` sends it, once. A thread
+    /// the PR does not hold, `--confirm` and read-only mode send nothing.
+    #[test]
+    fn a_bar_write_opens_the_same_dialog() {
+        let pr_ref = queue()[0].pr_ref.to_string();
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        bar(&mut h, &format!("pr comment {pr_ref} --body LGTM"));
+        found(&mut h);
+        // A refresh of the PR while the write prepares starts nothing.
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        let screen = h.screen(120, 24);
+        assert!(!screen.contains("another write"), "{screen}");
+        assert_eq!(prepared(&mut h, context(vec![])), WriteKind::Comment);
+        assert!(h.app.dialog_open());
+        assert_eq!(h.app.take_edit(), None, "the text came with the command");
+        h.press(KeyCode::Char('y'));
+        let sent = writes(&mut h);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].kind, WriteKind::Comment);
+        assert_eq!(sent[0].body.as_deref(), Some("LGTM"));
+
+        // `resolve` names its thread; the dialog asks before it sends.
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        bar(&mut h, &format!("pr resolve {pr_ref} T_1"));
+        found(&mut h);
+        assert_eq!(prepared(&mut h, context(vec![])), WriteKind::Resolve);
+        h.press(KeyCode::Esc);
+        assert!(writes(&mut h).is_empty(), "Esc sends nothing");
+
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        bar(&mut h, &format!("pr reply {pr_ref} T_9 --body hi"));
+        found(&mut h);
+        let cmds = commands_of(&mut h);
+        assert!(
+            !cmds.iter().any(|c| matches!(c, Command::Prepare { .. })),
+            "{cmds:?}"
+        );
+        let screen = h.screen(120, 24);
+        assert!(screen.contains("no review thread T_9"), "{screen}");
+
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        bar(&mut h, &format!("pr approve {pr_ref} --confirm p1.x.y"));
+        assert!(h.screen(120, 24).contains("the dialog asks"));
+        h.app.set_read_only(true);
+        h.press(KeyCode::Esc);
+        bar(&mut h, &format!("pr approve {pr_ref}"));
+        assert!(h.screen(120, 24).contains("read-only"));
+        let cmds = commands_of(&mut h);
+        assert!(
+            !cmds.iter().any(|c| matches!(c, Command::Find(_))),
+            "{cmds:?}"
+        );
+    }
+
     /// NEX-82: in read-only mode a write key says so and sends nothing:
     /// no prepare, so no dialog. A re-run in the CI view neither.
     #[test]

@@ -307,6 +307,158 @@ pub enum PrCommand {
     /// A pull request's review threads, with the ID to resolve each.
     #[command(long_about = THREADS_HELP)]
     Threads(PrThreadsArgs),
+    /// Approve the pull request, for its head commit. A write.
+    #[command(after_help = WRITE_HELP)]
+    Approve(PrTextWriteArgs),
+    /// Request changes on the pull request, with a text. A write.
+    #[command(after_help = WRITE_HELP)]
+    RequestChanges(PrTextWriteArgs),
+    /// Comment on the pull request (not on a line). A write.
+    #[command(after_help = WRITE_HELP)]
+    Comment(PrTextWriteArgs),
+    /// Reply to a review thread (its ID from `pr threads`). A write.
+    #[command(after_help = WRITE_HELP)]
+    Reply(PrThreadTextArgs),
+    /// Resolve a review thread (its ID from `pr threads`). A write.
+    #[command(after_help = WRITE_HELP)]
+    Resolve(PrThreadWriteArgs),
+    /// Unresolve a review thread (its ID from `pr threads`). A write.
+    #[command(after_help = WRITE_HELP)]
+    Unresolve(PrThreadWriteArgs),
+    /// Mark a draft pull request ready for review. A write.
+    #[command(after_help = WRITE_HELP)]
+    Ready(PrWriteArgs),
+    /// Convert the pull request to a draft. A write.
+    #[command(after_help = WRITE_HELP)]
+    Draft(PrWriteArgs),
+    /// Ask a user who reviewed the pull request to review it again. A write.
+    #[command(after_help = WRITE_HELP)]
+    RequestReview(PrReviewerArgs),
+}
+
+const WRITE_HELP: &str =
+    "Without --confirm nothing is sent: it reads the PR from GitHub, prints what
+it would send and a plan_id, and exits with status 6 (refused_write). With
+--confirm <plan_id> it sends the write once, if it is still the one that
+plan named: same head commit, same text, same thread or reviewer (else exit
+11, plan_stale, and nothing is sent). In the TUI's : bar the command opens
+the confirmation dialog instead.";
+
+/// A write's text: `--body` or `--body-file`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
+pub struct BodyArgs {
+    /// The text to send.
+    #[arg(long, value_name = "TEXT", conflicts_with = "body_file")]
+    pub body: Option<String>,
+    /// Read the text from this file; `-` reads stdin.
+    #[arg(long, value_name = "PATH")]
+    pub body_file: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrTextWriteArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    #[command(flatten)]
+    pub text: BodyArgs,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrThreadTextArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// The review thread's ID (`PRRT_…`, from `pr threads`).
+    pub thread: String,
+    #[command(flatten)]
+    pub text: BodyArgs,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrThreadWriteArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// The review thread's ID (`PRRT_…`, from `pr threads`).
+    pub thread: String,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrWriteArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrReviewerArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// The login of a user who reviewed it.
+    pub login: String,
+    /// Send what the dry run showed: pass the `plan_id` it printed.
+    #[arg(long, value_name = "PLAN_ID")]
+    pub confirm: Option<String>,
+}
+
+/// A review write the grammar names (NEX-45), whatever its command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteCall {
+    pub pr: String,
+    pub kind: crate::review::WriteKind,
+    pub thread: Option<String>,
+    pub login: Option<String>,
+    pub text: BodyArgs,
+    pub confirm: Option<String>,
+}
+
+impl PrCommand {
+    /// The write this command asks for; `None` for a read.
+    pub fn write(&self) -> Option<WriteCall> {
+        use crate::review::WriteKind as K;
+        let call =
+            |pr: &String, kind, text: Option<&BodyArgs>, confirm: &Option<String>| WriteCall {
+                pr: pr.clone(),
+                kind,
+                thread: None,
+                login: None,
+                text: text.cloned().unwrap_or_default(),
+                confirm: confirm.clone(),
+            };
+        Some(match self {
+            Self::List(_) | Self::Show(_) | Self::Status(_) | Self::Threads(_) => return None,
+            Self::Approve(a) => call(&a.pr, K::Approve, Some(&a.text), &a.confirm),
+            Self::RequestChanges(a) => call(&a.pr, K::RequestChanges, Some(&a.text), &a.confirm),
+            Self::Comment(a) => call(&a.pr, K::Comment, Some(&a.text), &a.confirm),
+            Self::Reply(a) => WriteCall {
+                thread: Some(a.thread.clone()),
+                ..call(&a.pr, K::Reply, Some(&a.text), &a.confirm)
+            },
+            Self::Resolve(a) => WriteCall {
+                thread: Some(a.thread.clone()),
+                ..call(&a.pr, K::Resolve, None, &a.confirm)
+            },
+            Self::Unresolve(a) => WriteCall {
+                thread: Some(a.thread.clone()),
+                ..call(&a.pr, K::Unresolve, None, &a.confirm)
+            },
+            Self::Ready(a) => call(&a.pr, K::Ready, None, &a.confirm),
+            Self::Draft(a) => call(&a.pr, K::Draft, None, &a.confirm),
+            Self::RequestReview(a) => WriteCall {
+                login: Some(a.login.clone()),
+                ..call(&a.pr, K::RequestReview, None, &a.confirm)
+            },
+        })
+    }
 }
 
 const THREADS_HELP: &str = "A pull request's review threads, with the ID to resolve each.
@@ -634,7 +786,10 @@ mod tests {
     #[test]
     fn missing_subcommand_names_the_choices() {
         let err = parse_bar("pr").unwrap_err().to_string();
-        assert_eq!(err, "`pr` needs a subcommand: list, show, status, threads");
+        assert_eq!(
+            err,
+            "`pr` needs a subcommand: list, show, status, threads, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review"
+        );
     }
 
     #[test]

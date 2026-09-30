@@ -26,6 +26,9 @@ pub struct Source {
     pub sync: Option<agent::SyncReport>,
     /// What `ci rerun` found and did (NEX-31); `None` for other commands.
     pub rerun: Option<agent::RerunReport>,
+    /// What a review write planned and did (NEX-45); `None` for other
+    /// commands.
+    pub write: Option<ngt_core::writes::Report>,
     /// What `ci failures` read (NEX-81); `None` for other commands.
     pub failures: Option<agent::FailuresReport>,
     /// Where the TUI keeps local state: `next` reads its snoozes.
@@ -479,6 +482,44 @@ pub fn failures(
 
 /// `ngt ci rerun` (NEX-31, ADR 0024): the records, or a line per run in
 /// human output. A dry run ends with how to send.
+/// A review write's records (NEX-45): `meta`, one `write`, `end`.
+pub fn write(
+    report: &ngt_core::writes::Report,
+    out: OutputMode,
+    account: &str,
+    now_ms: i64,
+    vis: &Visibility,
+) -> String {
+    let records = agent::write_records(account, report, now_ms, vis);
+    match out {
+        OutputMode::Ndjson => records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        OutputMode::Json => serde_json::json!({
+            "meta": records[0],
+            "items": records[1..records.len() - 1],
+            "end": records[records.len() - 1],
+        })
+        .to_string(),
+        OutputMode::Human => {
+            use ngt_core::writes::Outcome;
+            let clean = ngt_core::text::clean;
+            let mut lines: Vec<String> = report.lines.iter().map(|l| clean(l)).collect();
+            if let Some(body) = &report.body {
+                lines.push(format!("text: {} characters", body.chars().count()));
+            }
+            lines.push(match &report.outcome {
+                None => format!("nothing was sent; to send it: --confirm {}", report.plan_id),
+                Some(Outcome::Sent) => "sent".into(),
+                Some(Outcome::Unknown(m)) => format!("unknown: {}", clean(m)),
+            });
+            lines.join("\n")
+        }
+    }
+}
+
 pub fn rerun(
     report: &agent::RerunReport,
     out: OutputMode,

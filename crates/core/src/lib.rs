@@ -39,5 +39,6 @@ pub mod timing;
 pub mod verify;
 pub mod watch;
 pub mod web;
+pub mod writes;
 
 pub use error::{Error, ErrorCode, Result};
