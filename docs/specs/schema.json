@@ -1483,6 +1483,12 @@
               "minimum": 0,
               "type": "integer"
             },
+            "snoozed": {
+              "description": "Rows the user snoozed in the TUI (NEX-120).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "sources": {
               "description": "Each built-in search's freshness.",
               "items": {
@@ -1511,6 +1517,7 @@
             "read_at_ms",
             "sources",
             "unknown",
+            "snoozed",
             "untrusted_fields",
             "trust"
           ],
@@ -1555,6 +1562,10 @@
             "repo": {
               "type": "string"
             },
+            "snoozed": {
+              "description": "The user snoozed it in the TUI (`z`), and it has not changed since\n(NEX-120). It still waits; the user chose to see it later.",
+              "type": "boolean"
+            },
             "title": {
               "type": "string"
             },
@@ -1577,6 +1588,7 @@
             "reasons",
             "updated_at_ms",
             "read_at_ms",
+            "snoozed",
             "trust"
           ],
           "type": "object"

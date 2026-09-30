@@ -563,6 +563,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   command with an optional argument (`ci [PR]`) parses a wrong
   subcommand as that argument. `gh skill publish --dry-run` validates
   the spec locally (its only warning: no `license`, NEX-8).
+- Agent mode (NEX-82) refuses the TUI when `CLAUDECODE` or another agent
+  variable is set, and tmux passes the session's environment on. A live
+  check of the TUI from an agent session starts ngt with
+  `env -u CLAUDECODE -u CLAUDE_CODE -u AI_AGENT …`; the log says "an agent
+  runs ngt with a command" when this was missed.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

@@ -485,6 +485,8 @@ pub struct NextMeta {
     pub sources: Vec<NextSource>,
     /// What ngt could not tell.
     pub unknown: NextUnknown,
+    /// Rows the user snoozed in the TUI (NEX-120).
+    pub snoozed: usize,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }
@@ -537,6 +539,9 @@ pub struct NextPr {
     pub reasons: Vec<Reason>,
     pub updated_at_ms: i64,
     pub read_at_ms: i64,
+    /// The user snoozed it in the TUI (`z`), and it has not changed since
+    /// (NEX-120). It still waits; the user chose to see it later.
+    pub snoozed: bool,
     pub trust: Trust,
 }
 

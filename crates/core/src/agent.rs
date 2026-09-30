@@ -655,6 +655,7 @@ pub fn next_meta(
     q: &crate::next::NextQueue,
     now_ms: i64,
     vis: &Visibility,
+    snoozes: &crate::next::snooze::Snoozes,
 ) -> Value {
     use crate::next::Source;
     let trust = Trust::strictest(
@@ -689,6 +690,11 @@ pub fn next_meta(
             state_not_known: q.unknown.state_not_known,
             review_not_known: q.unknown.review_not_known,
         },
+        snoozed: q
+            .rows
+            .iter()
+            .filter(|r| crate::next::snooze::holds(snoozes, &r.pr))
+            .count(),
         untrusted_fields: UNTRUSTED_NEXT,
         trust,
     }))
@@ -696,7 +702,11 @@ pub fn next_meta(
 
 /// One PR that waits on me: its reasons in order, the first decides its
 /// `group` (1 review requested … 5 ready to merge).
-pub fn next_row(row: &crate::next::NextRow, vis: &Visibility) -> Value {
+pub fn next_row(
+    row: &crate::next::NextRow,
+    vis: &Visibility,
+    snoozes: &crate::next::snooze::Snoozes,
+) -> Value {
     use crate::next::Reason;
     let pr = &row.pr;
     value(NextRecord::Pr(r::NextPr {
@@ -727,6 +737,7 @@ pub fn next_row(row: &crate::next::NextRow, vis: &Visibility) -> Value {
             .collect(),
         updated_at_ms: pr.updated_at_ms,
         read_at_ms: pr.fetched_at_ms,
+        snoozed: crate::next::snooze::holds(snoozes, pr),
         trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
     }))
 }
@@ -1843,8 +1854,14 @@ mod golden {
                 ),
             ],
         };
-        out.push(next_meta("me@github.com", &queue, 10, &vis));
-        out.push(next_row(&queue.rows[0], &vis));
+        // NEX-120: the row is snoozed at its present state.
+        let snoozes: crate::next::snooze::Snoozes = [(
+            queue.rows[0].pr.id.to_string(),
+            crate::next::fingerprint(&queue.rows[0].pr),
+        )]
+        .into();
+        out.push(next_meta("me@github.com", &queue, 10, &vis, &snoozes));
+        out.push(next_row(&queue.rows[0], &vis, &snoozes));
         out.push(next_end(&queue));
 
         let view = PrView {

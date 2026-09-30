@@ -681,6 +681,50 @@ mod agent {
         }
     }
 
+    /// NEX-120: `next` marks the PRs the user snoozed in the TUI while
+    /// they have not changed; a snooze taken at another state holds no
+    /// more. The CLI never changes the snooze file.
+    #[test]
+    fn next_marks_what_the_tui_snoozed() {
+        let sb = Sandbox::new("agent-next-snoozed");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 2);
+        let owner = fixture::owner();
+        let cache = ngt_core::cache::Cache::open(&sb.root.join("cache"), &owner).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let inputs = rt.block_on(cache.next_inputs(1000)).unwrap();
+        let prs = &inputs.review_requested;
+        assert_eq!(prs.len(), 2);
+        let snoozes: ngt_core::next::snooze::Snoozes = [
+            (prs[0].id.to_string(), ngt_core::next::fingerprint(&prs[0])),
+            (prs[1].id.to_string(), "an older head|-|-".to_owned()),
+        ]
+        .into();
+        drop(cache);
+        let file = ngt_core::next::snooze::file(&sb.root.join("state"), &owner.account);
+        ngt_core::next::snooze::save(&file, &snoozes).unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        let rows = records(&sb.run(&["next", "--ndjson"], &[]));
+        assert_eq!(rows[0]["snoozed"], 1);
+        let marked: Vec<(String, bool)> = rows
+            .iter()
+            .filter(|r| r["type"] == "pr")
+            .map(|r| (r["id"].as_str().unwrap().to_owned(), r["snoozed"] == true))
+            .collect();
+        assert!(
+            marked.contains(&(prs[0].id.to_string(), true)),
+            "{marked:?}"
+        );
+        assert!(
+            marked.contains(&(prs[1].id.to_string(), false)),
+            "changed since: awake"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), before, "reads are inert");
+    }
+
     /// `landed` is a snapshot: its shape without data, and no cursor.
     #[test]
     fn landed_is_a_snapshot() {

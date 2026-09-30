@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt next` marks each PR the user snoozed in the TUI and that has not
+  changed since (`snoozed: true`, and a count in `meta`). It hides
+  nothing and never changes the snoozes (NEX-120).
 - The agent skill has a recipe to take a PR to green or to merge
   (`skills/ngt/references/babysit.md`): status, CI failures, review
   threads, fix, then wait with `ngt watch pr`; with permission rules

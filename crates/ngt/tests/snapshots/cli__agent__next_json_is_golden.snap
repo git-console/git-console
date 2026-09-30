@@ -23,6 +23,7 @@ expression: v
         }
       ],
       "repo": "example-org/service-01",
+      "snoozed": false,
       "title": "Refactor the session token refresh path so retries back off (1)",
       "trust": {
         "confidentiality": "public",
@@ -44,6 +45,7 @@ expression: v
         }
       ],
       "repo": "example-org/service-00",
+      "snoozed": false,
       "title": "Refactor the session token refresh path so retries back off (0)",
       "trust": {
         "confidentiality": "private",
@@ -58,6 +60,7 @@ expression: v
     "command": "next",
     "read_at_ms": "[time]",
     "schema": 1,
+    "snoozed": 0,
     "sources": [
       {
         "complete": true,

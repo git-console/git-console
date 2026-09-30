@@ -28,6 +28,8 @@ pub struct Source {
     pub rerun: Option<agent::RerunReport>,
     /// What `ci failures` read (NEX-81); `None` for other commands.
     pub failures: Option<agent::FailuresReport>,
+    /// Where the TUI keeps local state: `next` reads its snoozes.
+    pub state_dir: std::path::PathBuf,
 }
 
 /// The CLI-only options of the two commands.
@@ -201,9 +203,13 @@ pub async fn search(
 
 /// The PRs that wait on me (NEX-64), others first.
 pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
+    use ngt_core::next::snooze;
     use ngt_core::text::clean;
     let inputs = src.cache.next_inputs(ngt_core::session::LIST_LIMIT).await?;
     let q = ngt_core::next::derive(inputs, src.now_ms);
+    // The TUI's snoozes (NEX-120): read, never changed here. A file that
+    // cannot be read counts as none: every PR shows as awake.
+    let snoozes = snooze::read(snooze::file(&src.state_dir, src.cache.account())).await;
     if out == OutputMode::Human {
         let mut lines: Vec<String> = q
             .rows
@@ -211,11 +217,16 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
             .map(|r| {
                 let reasons: Vec<&str> = r.reasons.iter().map(|x| x.code()).collect();
                 format!(
-                    "{}#{}  {}  [{}]",
+                    "{}#{}  {}  [{}]{}",
                     clean(&r.pr.pr_ref.full_name),
                     r.pr.pr_ref.number,
                     clean(&r.pr.title),
-                    reasons.join(", ")
+                    reasons.join(", "),
+                    if snooze::holds(&snoozes, &r.pr) {
+                        "  (snoozed)"
+                    } else {
+                        ""
+                    }
                 )
             })
             .collect();
@@ -247,10 +258,14 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
         return Ok(lines.join("\n"));
     }
     let vis = src.cache.visibility().await?;
-    let rows = q.rows.iter().map(|r| agent::next_row(r, &vis)).collect();
+    let rows = q
+        .rows
+        .iter()
+        .map(|r| agent::next_row(r, &vis, &snoozes))
+        .collect();
     Ok(render(
         out,
-        agent::next_meta(&src.account, &q, src.now_ms, &vis),
+        agent::next_meta(&src.account, &q, src.now_ms, &vis, &snoozes),
         rows,
         agent::next_end(&q),
         None,

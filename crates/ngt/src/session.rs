@@ -75,6 +75,7 @@ pub async fn source(
     read_only: bool,
     fetch: ngt_cli::Fetch,
 ) -> Result<ngt_cli::feeds::Source> {
+    let state_dir = dirs.state.clone();
     // A refused write reads nothing first; the provider refuses it too.
     if read_only && matches!(fetch, ngt_cli::Fetch::Rerun { confirm: true, .. }) {
         return Err(Error::ReadOnly);
@@ -179,6 +180,7 @@ pub async fn source(
         sync,
         rerun,
         failures,
+        state_dir,
     })
 }
 

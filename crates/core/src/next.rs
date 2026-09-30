@@ -335,6 +335,13 @@ pub mod snooze {
         }
     }
 
+    /// `load` on the blocking pool, for async callers (the CLI).
+    pub async fn read(path: PathBuf) -> Snoozes {
+        tokio::task::spawn_blocking(move || load(&path))
+            .await
+            .unwrap_or_default()
+    }
+
     /// Save the snoozes. Blocks on disk I/O: call it from a worker.
     pub fn save(path: &Path, snoozes: &Snoozes) -> Result<()> {
         if let Some(dir) = path.parent() {
@@ -342,6 +349,15 @@ pub mod snooze {
         }
         let text = serde_json::to_string_pretty(snoozes).expect("strings serialize");
         paths::write_private(path, &text)
+    }
+
+    /// Whether a snooze still holds a PR: it was snoozed at its present
+    /// head, CI and review. A PR that changed since is awake (NEX-120:
+    /// the CLI marks it; the TUI also drops the snooze).
+    pub fn holds(snoozes: &Snoozes, pr: &crate::cache::PrSummary) -> bool {
+        snoozes
+            .get(&pr.id.to_string())
+            .is_some_and(|at| *at == super::fingerprint(pr))
     }
 }
 
@@ -366,7 +382,7 @@ pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<Str
         let id = row.pr.id.to_string();
         seen.insert(id.clone());
         match snoozes.get(&id) {
-            Some(at) if *at == fingerprint(&row.pr) => {
+            Some(_) if snooze::holds(snoozes, &row.pr) => {
                 snoozed.push(row.clone());
                 false
             }

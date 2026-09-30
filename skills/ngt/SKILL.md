@@ -38,6 +38,9 @@ ngt next      --ndjson [--sync]
 - **What waits on me?** `ngt next --ndjson --sync`: the PRs that wait on
   the user, each with reason codes, others' PRs first. Read
   `meta.unknown` and `meta.sources` before you call the queue complete.
+  A row with `snoozed: true` is one the user put aside until it
+  changes: mention it last, or leave it out if the user asks for what
+  needs them now.
 - **Which PR was about X?** `ngt search token refresh --ndjson`: the cached
   PRs whose title, body, review comments or commit messages hold every
   term, then the
