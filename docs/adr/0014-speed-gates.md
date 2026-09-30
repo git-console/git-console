@@ -1,7 +1,7 @@
 # 0014. Speed gates: gungraun, a pseudo-terminal test and vt100
 
 Date: 2026-09-25
-Status: Accepted 2026-09-25 by the founder (NEX-12)
+Status: Accepted 2026-09-25 by the founder (NEX-12). Amended 2026-09-30 (NEX-74): the cold start's p95 is a coarse stall gate, see the note at the end.
 
 ## Context
 The brief makes two budgets non-negotiable: cold start from cache under
@@ -23,7 +23,7 @@ zellij, yazi, gitui or Codex gate speed in CI, so there is no template to copy.
 |---|---|---|
 | Keystroke to repaint | gungraun counts the instructions of one key plus one frame under Valgrind. A fixed cap per bench (measured on CI times 1.5) fails the job | `crates/tui/benches/frame.rs` |
 | Same, wall time | Release-only test: median and p99 under 16 ms | `crates/tui/tests/frame_budget.rs` |
-| Cold start | The debug binary on a pseudo-terminal, 30 runs: median < 100 ms, p95 < 150 ms, from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
+| Cold start | The debug binary on a pseudo-terminal, 30 runs: median < 100 ms, p95 < 500 ms (a stall gate, NEX-74), from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
 | Sync markers | The same run checks that every frame sits between the DEC 2026 markers; `render.rs` also checks them on a byte buffer | both |
 | Terminal smoke | The same run checks the screen, a clean `q` exit and the restored screen. The same app runs inside apt's tmux too | `crates/ngt/tests/terminal.rs` |
 | Key to frame | Added 2026-09-28 (NEX-78). The binary on a pseudo-terminal: from `j` to the end of the frame that shows it, 60 keys, p95 under 16 ms in release. The debug run in CI uses 50 ms, a coarse gate | `crates/ngt/tests/terminal.rs` |
@@ -79,3 +79,19 @@ The `speed gates` CI job runs on `ubuntu-24.04`, not `ubuntu-latest`.
 - The one wall-clock cache test (`opening_and_listing_two_thousand_prs_is_fast`,
   20 ms) is ignored by `cargo test`; the check job runs it alone, after the
   other tests, so no other test shares the CPU (NEX-54).
+
+## Amended 2026-09-30 (NEX-74): the cold start's p95
+
+The cold start test failed on CI three times in about 30 runs (PRs #110
+and #114, the second in both the debug and the release job) with no
+change in ngt: median 24 to 35 ms, p95 172 to 256 ms, against 150 ms.
+Locally the same branch and `main` both gave a median of 27 ms and a p95
+under 40 ms. Of 30 starts the p95 is the second slowest, so one hiccup of
+a shared runner sets it; research doc 25 found only regressions of 50%
+or more reliable in wall time on shared runners.
+
+The founder chose to gate the median at the budget (100 ms) and keep the
+p95 as a coarse stall gate at 500 ms. A real regression moves the median;
+a stall of the app still fails. Precision stays with the instruction
+counts of the frame bench.
+

@@ -46,8 +46,15 @@ const KEYS: usize = 60;
 /// 12 ms on CI); there the gate is coarse and catches a late frame, not a
 /// slow one. CI runs it in debug; `--release` checks 16 ms.
 const KEY_BUDGET: Duration = Duration::from_millis(if cfg!(debug_assertions) { 50 } else { 16 });
+/// The cold start budget (brief): the median of 30 starts must keep it.
 const MEDIAN_BUDGET: Duration = Duration::from_millis(100);
-const P95_BUDGET: Duration = Duration::from_millis(150);
+/// A coarse gate against stalls, not the budget (NEX-74). Of 30 starts
+/// the p95 is the second slowest, and one hiccup of a shared runner sets
+/// it: CI saw 172 to 256 ms with a median of 24 to 35 ms and no change
+/// in ngt (local runs: p95 under 40 ms). A real regression moves the
+/// median; a stall of the app (a blocking call, a lost wake-up) still
+/// passes 500 ms.
+const P95_BUDGET: Duration = Duration::from_millis(500);
 
 struct Sandbox {
     root: PathBuf,

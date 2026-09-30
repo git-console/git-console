@@ -420,7 +420,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   raises macOS automation prompts; ask the founder to check it by hand.
 - Wall time on shared CI runners varies by up to about 50% with no code
   change. Gate precision with instruction counts (gungraun); keep
-  wall-clock tests as coarse smoke gates (doc 25, NEX-74).
+  wall-clock tests as coarse smoke gates (doc 25, NEX-74). The cold start
+  gates its median at the 100 ms budget; its p95 over 30 runs is the
+  second slowest start, one runner hiccup, so it is a 500 ms stall gate.
 - GitHub's `statusCheckRollup.state` depends on the query: alone it
   counts only the newest run of each check (the merge box's answer);
   next to `contexts` it counts every run, and a replaced cancelled run
