@@ -480,6 +480,16 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   - A 3-hour session cycling every view: RSS 20 to 220 MB, no upward
     trend. About 0.45% of frames took over 16 ms, loaded or quiet
     (NEX-116).
+- Slow frames and keys in live runs come from outside ngt (NEX-116,
+  2026-09-30). Slow frames spend their time writing to the pty (15 to
+  31 ms for 4.5 to 9 KB into tmux), never drawing (under 6 ms). Three
+  30-minute runs side by side (tmux; a pty whose reader never waits;
+  tmux with one write per frame) had no slow frame at all. Their only
+  slow keys (73 ms, frame 1.6 ms, steps 0.01 ms) came in two processes
+  at the same moment: a machine-wide pause. Before you blame ngt for a
+  slow key, check `steps_ms` and another process's log. Keep the Mac
+  awake in long runs (`caffeinate -i`): idle sleep stops the key cycle
+  and compresses memory, so RSS drops.
 - A new fixture in `crates/github/tests/fixtures` joins the weekly
   contract (`crates/github/src/contract.rs`): add its query and
   variables to `cases()`, or put it in `SKIPPED` with the reason
