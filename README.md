@@ -30,9 +30,13 @@ What works (see `CHANGELOG.md`):
   PR, the CI on it, the first release that holds it, and what changed
   since a red workflow was last green.
 - A `:` command bar, `/` filter and `?` help.
-- For agents and scripts: `ngt activity` and `ngt landed` print JSON
-  records with a resume cursor; `skills/ngt/SKILL.md` says how to use
-  them.
+- For agents and scripts: JSON records from `ngt next`, `activity`,
+  `landed`, `search`, `pr status`, `pr threads` and `ci failures`, and
+  `ngt watch pr` to wait for a PR without polling (`ngt schema` prints
+  their JSON Schema). The skill (`skills/ngt/SKILL.md`, and
+  `references/babysit.md` to take a PR to green) installs with
+  `gh skill install torbenlabs97/next-gen-tui ngt`. `NGT_READ_ONLY=1`
+  keeps an unattended agent from writing.
 - `ngt doctor` checks the setup and prints what a bug report needs.
 
 ## Why

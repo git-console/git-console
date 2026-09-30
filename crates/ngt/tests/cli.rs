@@ -1157,3 +1157,102 @@ fn watch_checks_its_input_and_needs_a_token() {
     assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
     assert_eq!(json_error(&no_token)["error"]["code"], "auth");
 }
+
+/// NEX-81: the agent skill keeps the Agent Skills rules
+/// (agentskills.io; `gh skill publish --dry-run` checks the same), stays
+/// small, links only files that exist, and names only commands ngt has.
+#[test]
+fn the_agent_skill_is_valid_and_names_real_commands() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/ngt");
+    let skill = std::fs::read_to_string(root.join("SKILL.md")).unwrap();
+    let front = skill
+        .strip_prefix("---\n")
+        .and_then(|s| s.split_once("\n---\n"))
+        .expect("frontmatter")
+        .0;
+    let field = |key: &str| {
+        front
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{key}: ")))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let name = field("name");
+    assert_eq!(name, "ngt", "the name is the directory's");
+    assert!(
+        (1..=64).contains(&name.len())
+            && name.split('-').all(|p| !p.is_empty()
+                && p.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())),
+        "{name}"
+    );
+    let description = field("description");
+    assert!(
+        (1..=1024).contains(&description.len()),
+        "{}",
+        description.len()
+    );
+    assert!(skill.lines().count() < 500, "keep SKILL.md under 500 lines");
+
+    let mut texts = vec![skill.clone()];
+    for link in skill.split("](").skip(1) {
+        let target = link.split(')').next().unwrap();
+        if target.starts_with("http") {
+            continue;
+        }
+        let text =
+            std::fs::read_to_string(root.join(target)).unwrap_or_else(|e| panic!("{target}: {e}"));
+        texts.push(text);
+    }
+    // Each `ngt <command>` the texts name must be a command: its words up
+    // to the first argument (OWNER/NAME#N, TERM, a flag, `:*`).
+    let mut commands = std::collections::BTreeSet::new();
+    for text in &texts {
+        // Code only: after a backtick or a permission rule's `(`, or at the
+        // start of a line in a fenced block; prose says "ngt" too.
+        let mut fenced = false;
+        for line in text.lines() {
+            if line.trim_start().starts_with("```") {
+                fenced = !fenced;
+                continue;
+            }
+            for (i, _) in line.match_indices("ngt ") {
+                let before = line[..i].chars().last();
+                let code = matches!(before, Some('`' | '(')) || (fenced && i == 0);
+                if !code {
+                    continue;
+                }
+                let words: Vec<&str> = line[i + 4..]
+                    .split(|c: char| c.is_whitespace() || c == '`' || c == ':' || c == ')')
+                    .take_while(|w| {
+                        !w.is_empty()
+                            && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+                            && !w.starts_with('-')
+                    })
+                    .collect();
+                if !words.is_empty() {
+                    commands.insert(words.join(" "));
+                }
+            }
+        }
+    }
+    assert!(
+        commands.contains("watch pr") && commands.contains("ci failures"),
+        "{commands:?}"
+    );
+    // Each word names a subcommand, until a command that has none (the
+    // rest are its arguments, such as search terms). `--help` would not
+    // do: `ci` takes a PR, so `ci failure --help` parses.
+    let root = <ngt_cli::Cli as clap::CommandFactory>::command();
+    for command in &commands {
+        let mut cmd = &root;
+        for word in command.split(' ') {
+            if cmd.get_subcommands().next().is_none() {
+                break;
+            }
+            cmd = cmd
+                .find_subcommand(word)
+                .unwrap_or_else(|| panic!("`ngt {command}`: `{word}` is not a command"));
+        }
+    }
+}

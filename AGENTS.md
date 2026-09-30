@@ -557,6 +557,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   its own cleanup (about 18 lines of git config): the cause is above
   that line, never after it. Most check-run annotations are the runner's
   own, on `.github`.
+- The agent skill (`skills/ngt`) must name only real commands:
+  `the_agent_skill_is_valid_and_names_real_commands` walks clap's tree
+  for every `ngt …` in its code. `ngt <cmd> --help` is no such check: a
+  command with an optional argument (`ci [PR]`) parses a wrong
+  subcommand as that argument. `gh skill publish --dry-run` validates
+  the spec locally (its only warning: no `license`, NEX-8).
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

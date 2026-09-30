@@ -1,13 +1,18 @@
 ---
 name: ngt
-description: Read what happened and what landed in the user's GitHub repos with the ngt CLI - pushes, merges, CI on the default branch, the first release that holds a commit, what changed since a red workflow was green, and why a pull request cannot merge yet. Use it to answer "what landed today", "is main green", "what changed since I last looked", "what broke main" and "can this PR merge, and if not, what blocks it".
+description: Read the user's GitHub world with the ngt CLI - what waits on them, pushes, merges, CI on the default branch, releases, why a pull request cannot merge, why its CI failed, its review threads - and supervise a pull request until it is green or merged. Use it to answer "what waits on me", "what landed today", "is main green", "what broke main", "can this PR merge", "why did CI fail" and "what do the reviewers ask", and to babysit a PR without polling.
 ---
 
 # ngt for agents
 
 `ngt` keeps a local cache of the user's GitHub world: the repos of their PR
-sections and `[changes] repos`. Three commands read it for agents. They
-print records: a `meta` record, the rows, then an `end` record.
+sections and `[changes] repos`. These commands read it, or GitHub, for
+agents. They print records: a `meta` record, the rows, then an `end`
+record. `ngt schema` prints the JSON Schema of every record.
+
+To take a PR to green or to merge, follow
+[references/babysit.md](references/babysit.md): status, failures,
+threads, fix, then wait with `ngt watch pr` in a background monitor.
 
 ```sh
 ngt activity  --ndjson [--after CURSOR] [--repo OWNER/NAME] [--type push|force-push|merge|branch] [--since 12h] [--limit N] [--fields a,b]

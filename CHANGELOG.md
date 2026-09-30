@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The agent skill has a recipe to take a PR to green or to merge
+  (`skills/ngt/references/babysit.md`): status, CI failures, review
+  threads, fix, then wait with `ngt watch pr`; with permission rules
+  that let an agent read and ask before it writes (NEX-81).
 - `ngt watch pr <PR> --until checks|failure|ready|merged|review` waits
   for a PR's state and prints one record per change, for agents'
   background monitors: no heartbeat, every end printed, exit 0 when the
