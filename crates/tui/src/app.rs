@@ -1670,6 +1670,7 @@ mod tests {
                                 snippet: ngt_core::search::Snippet::default(),
                                 words: true,
                                 by: None,
+                                oid: None,
                             }],
                             total: 1,
                             commits: vec![ngt_core::search::CommitHit {

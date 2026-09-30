@@ -38,7 +38,8 @@ stored detail is `not_found` (exit 4).
 
 ## `ngt search <TERM>...` (NEX-32)
 
-The cached PRs whose title, body or review comments hold every term, best
+The cached PRs whose title, body, review comments or commit messages hold
+every term, best
 first: PRs that hold every term as a word in the title or body, then the
 rest, newest first. Then the landed commits whose headline holds every
 term, ranked the same way. Only the cache: `read_at_ms` on each row says when
@@ -48,7 +49,7 @@ and `--sync` are usage errors.
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (`"search"`), `account`, `read_at_ms`, `query`, `untrusted_fields` |
-| `pr` | `id`, `repo`, `number`, `title`, `state` (`open`, `closed`, `merged`), `draft`, `matched_in` (`title`, `body`, `comment`, or `null` when the terms matched in different ways), `comment_by` (the comment's author, for `comment`), `snippet` (the text around the match; `...` where it was cut; empty when `matched_in` is `null`), `words` (every term matched as a word in the title or body), `updated_at_ms`, `read_at_ms` |
+| `pr` | `id`, `repo`, `number`, `title`, `state` (`open`, `closed`, `merged`), `draft`, `matched_in` (`title`, `body`, `comment`, `commit`, or `null` when the terms matched in different ways), `comment_by` (the comment's author, for `comment`), `commit_oid` (the commit, for `commit`), `snippet` (the text around the match; `...` where it was cut; empty when `matched_in` is `null`), `words` (every term matched as a word in the title or body), `updated_at_ms`, `read_at_ms` |
 | `commit` | a landed commit: `repo`, `oid`, `headline`, `snippet`, `pr` (the number it landed through, or `null`), `author`, `landed_at_ms`, `words` |
 | `end` | `count` (records printed), `total` (every PR that matched), `commits_total` (every landed commit that matched), `more` (true when either list was cut), `next` (`null`: no cursor) |
 

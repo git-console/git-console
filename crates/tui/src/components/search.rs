@@ -314,9 +314,16 @@ impl SearchView {
             Some(Field::Title) => "title",
             Some(Field::Body) => "body",
             Some(Field::Comment) => "comment",
+            Some(Field::Commit) => "commit",
             None => return Line::default(),
         };
-        Self::snippet_line(label, hit.by.as_deref(), &hit.snippet, cols, ctx)
+        // A comment names its author; a commit its short oid.
+        let short = hit
+            .oid
+            .as_deref()
+            .map(|o| o.chars().take(7).collect::<String>());
+        let by = hit.by.as_deref().or(short.as_deref());
+        Self::snippet_line(label, by, &hit.snippet, cols, ctx)
     }
 
     /// `label`, the author when there is one, then the snippet, marked and

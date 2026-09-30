@@ -14,6 +14,7 @@ expression: v
   "items": [
     {
       "comment_by": null,
+      "commit_oid": null,
       "draft": true,
       "id": "pr:gh:1000:10000",
       "matched_in": "title",
@@ -29,6 +30,7 @@ expression: v
     },
     {
       "comment_by": null,
+      "commit_oid": null,
       "draft": false,
       "id": "pr:gh:1001:10001",
       "matched_in": "title",

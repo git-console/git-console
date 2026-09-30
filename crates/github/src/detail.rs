@@ -79,6 +79,18 @@ struct Extra {
     latest_reviews: Option<Page<GqlReview>>,
     review_requests: Option<Page<GqlRequest>>,
     review_threads: Option<Page<GqlThread>>,
+    all_commits: Option<Page<GqlCommitNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlCommitNode {
+    commit: GqlCommitMessage,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlCommitMessage {
+    oid: String,
+    message: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -342,6 +354,30 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
             .collect::<Result<Vec<_>, String>>()
             .map_err(|what| bad(&what))?,
         threads_total: threads.total_count,
+        // Not asked (an answer shape from before): keep what is stored.
+        commits: extra
+            .all_commits
+            .map(|page| {
+                let messages = page
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .map(|n| {
+                        crate::since::is_oid(&n.commit.oid)
+                            .then_some(ngt_core::cache::CommitMessage {
+                                oid: n.commit.oid,
+                                message: n.commit.message,
+                            })
+                            .ok_or("commit oid")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(ngt_core::cache::PrCommits {
+                    messages,
+                    total: page.total_count,
+                })
+            })
+            .transpose()
+            .map_err(|what: &str| bad(what))?,
     };
     Ok((record, read))
 }
@@ -585,6 +621,33 @@ mod merge_tests {
         let v: serde_json::Value = serde_json::from_str(text).unwrap();
         let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
         to_record(&Host::github_com(), data.into()).unwrap().0
+    }
+
+    /// NEX-32: each commit's message comes with the detail. An answer
+    /// that did not ask keeps what is stored (`None`); a commit that is
+    /// not an object ID is refused.
+    #[test]
+    fn commit_messages_come_with_the_detail() {
+        let d = record("draft");
+        let c = d.commits.as_ref().expect("asked");
+        assert_eq!((c.messages.len(), c.total), (4, 4));
+        assert!(
+            c.messages
+                .iter()
+                .all(|m| crate::since::is_oid(&m.oid) && !m.message.is_empty())
+        );
+        let text = include_str!("../tests/fixtures/merge_draft_cli_13894.json");
+        let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let pr = &mut v["data"]["repository"]["pullRequest"];
+        let all = pr.as_object_mut().unwrap().remove("allCommits").unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        let old = to_record(&Host::github_com(), data.into()).unwrap().0;
+        assert_eq!(old.commits, None, "not asked");
+        let mut bad = all;
+        bad["nodes"][0]["commit"]["oid"] = "HEAD".into();
+        v["data"]["repository"]["pullRequest"]["allCommits"] = bad;
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        assert!(to_record(&Host::github_com(), data.into()).is_err());
     }
 
     /// What ngt says for the record, with everything the detail read.

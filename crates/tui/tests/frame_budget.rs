@@ -663,6 +663,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
             },
             words: true,
             by: None,
+            oid: None,
         })
         .collect();
     let commits: Vec<CommitHit> = (0..ngt_core::search::LIMIT as u64)

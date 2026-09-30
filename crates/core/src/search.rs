@@ -2,7 +2,8 @@
 //!
 //! Two FTS5 indexes cover each text: `*_fts` holds words (unicode61,
 //! split on `-` and `_`) and `*_trigram` holds every three characters.
-//! PRs are found by their title, body and review comments; landed commits
+//! PRs are found by their title, body, review comments and commit
+//! messages; landed commits
 //! by their headline. A PR or commit matches when each typed term is found
 //! in it, as a word or word prefix, or as text inside a word. Terms under
 //! three characters use the word index only: trigrams cannot find them.
@@ -67,6 +68,8 @@ pub enum Field {
     Body,
     /// A review comment; `Hit::by` names its author.
     Comment,
+    /// One of the PR's commit messages; `Hit::oid` names the commit.
+    Commit,
 }
 
 /// A run of snippet text; `hit` marks the matched part. Host text, cleaned.
@@ -115,6 +118,8 @@ pub struct Hit {
     pub words: bool,
     /// The author of the comment the snippet is from, cleaned host text.
     pub by: Option<String>,
+    /// The commit whose message the snippet is from.
+    pub oid: Option<String>,
 }
 
 /// A landed commit whose headline holds every term.

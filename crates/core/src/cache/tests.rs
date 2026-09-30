@@ -1470,6 +1470,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
         requested_reviewers: vec!["org/team".into()],
         requested_total: 1,
         threads_total: threads.len() as u64,
+        commits: None,
         threads,
     }
 }
@@ -1773,10 +1774,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 26 to 3, as a cache from an older release would be.
+    // Undo steps 27 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE comment_fts; DROP TABLE comment_trigram;
+        "DROP TABLE pr_commit_fts; DROP TABLE pr_commit_trigram; DROP TABLE pr_commits;
+         DROP TABLE comment_fts; DROP TABLE comment_trigram;
          DROP TABLE landed_fts; DROP TABLE landed_trigram;
          DROP TRIGGER comment_ai; DROP TRIGGER comment_ad; DROP TRIGGER comment_au;
          DROP TRIGGER landed_ai; DROP TRIGGER landed_ad; DROP TRIGGER landed_au;
@@ -3844,6 +3846,88 @@ mod search_more {
             .unwrap();
         assert_eq!(cache.search("mutex".into(), 10).await.unwrap().total, 0);
         assert_eq!(cache.search("comment 6".into(), 10).await.unwrap().total, 1);
+    }
+
+    /// A PR's own commit messages find it (NEX-32 part 4). A commit keeps
+    /// its row while it stays in the PR; a force push drops the gone ones;
+    /// an answer that did not ask keeps what is stored.
+    #[tokio::test]
+    async fn commit_messages_count_for_their_pr() {
+        use crate::cache::{CommitMessage, PrCommits};
+        let dir = Dir::new("search-pr-commits");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch(
+                "s",
+                100,
+                true,
+                vec![pr(1, 1, "a", 10), pr(1, 2, "b", 20)],
+            ))
+            .await
+            .unwrap();
+        let commits = |oids: &[(char, &str)]| {
+            let mut d = detail(vec![], vec![]);
+            d.commits = Some(PrCommits {
+                messages: oids
+                    .iter()
+                    .map(|(c, m)| CommitMessage {
+                        oid: c.to_string().repeat(40),
+                        message: (*m).into(),
+                    })
+                    .collect(),
+                total: oids.len() as u64,
+            });
+            d
+        };
+        let keys = |cache: Cache| async move {
+            cache
+                .call(|conn: &mut Connection| {
+                    let mut stmt = conn
+                        .prepare("SELECT commit_pk, oid FROM pr_commits ORDER BY commit_pk")
+                        .unwrap();
+                    Ok(stmt
+                        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .collect::<Vec<_>>())
+                })
+                .await
+                .unwrap()
+        };
+        cache
+            .record_pr_detail(
+                200,
+                commits(&[('a', "Add retries"), ('b', "Fix flaky zqxwidget")]),
+            )
+            .await
+            .unwrap();
+        let found = cache.search("zqxwidget".into(), 10).await.unwrap();
+        assert_eq!(found.total, 1);
+        let hit = &found.hits[0];
+        assert_eq!(hit.field, Some(Field::Commit));
+        assert_eq!(hit.oid.as_deref(), Some("b".repeat(40).as_str()));
+        // Another PR's commit takes the next key: a row stored again would
+        // get a new key, not its old one.
+        let mut other = commits(&[('e', "Other")]);
+        other.pr = pr(1, 2, "b", 20);
+        cache.record_pr_detail(250, other).await.unwrap();
+        let before = keys(cache.clone()).await;
+        // A force push: `b` is gone, `c` is new; `a` keeps its row.
+        cache
+            .record_pr_detail(300, commits(&[('a', "Add retries"), ('c', "Tidy")]))
+            .await
+            .unwrap();
+        let after = keys(cache.clone()).await;
+        assert_eq!(after[0], before[0], "an unchanged commit keeps its row");
+        assert_eq!(after.len(), 3);
+        assert_eq!(cache.search("zqxwidget".into(), 10).await.unwrap().total, 0);
+        assert_eq!(cache.search("tidy".into(), 10).await.unwrap().total, 1);
+        // An answer that did not ask for commits keeps them.
+        cache
+            .record_pr_detail(400, detail(vec![], vec![]))
+            .await
+            .unwrap();
+        assert_eq!(cache.search("tidy".into(), 10).await.unwrap().total, 1);
     }
 
     /// Landed headlines: words first by rank, then text inside words,

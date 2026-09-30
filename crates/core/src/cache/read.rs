@@ -483,6 +483,9 @@ fn search_prs(
          JOIN review_comments c ON c.comment_db_id = {i}.rowid
          JOIN review_threads t ON t.thread_node_id = c.thread_node_id
          WHERE {i} MATCH ?{p}";
+    const COMMITS: &str = "SELECT c.pr_pk AS k FROM {i}
+         JOIN pr_commits c ON c.commit_pk = {i}.rowid
+         WHERE {i} MATCH ?{p}";
     let mut args: Vec<String> = Vec::new();
     let hits = every_term(
         terms,
@@ -492,6 +495,8 @@ fn search_prs(
             ("pr_trigram", false, OWN),
             ("comment_fts", true, COMMENTS),
             ("comment_trigram", false, COMMENTS),
+            ("pr_commit_fts", true, COMMITS),
+            ("pr_commit_trigram", false, COMMITS),
         ],
     );
     // Every term as a word or prefix in the title or body: these rank by
@@ -551,27 +556,39 @@ fn search_prs(
             snippet,
             words,
             by: None,
+            oid: None,
         });
         pks.push(pk);
     }
     drop(stmt);
     // A hit whose title and body show no term: the first comment that
-    // does. The IN list holds our own integer keys.
-    let bare: Vec<String> = hits
-        .iter()
-        .zip(&pks)
-        .filter(|(h, _)| h.field.is_none())
-        .map(|(_, pk)| pk.to_string())
-        .collect();
-    if !bare.is_empty() {
+    // does, else the first commit message. The IN lists hold our own
+    // integer keys.
+    for (sql, field) in [
+        (
+            "SELECT t.pr_pk, c.body, c.author_login FROM review_comments c
+             JOIN review_threads t ON t.thread_node_id = c.thread_node_id
+             WHERE t.pr_pk IN ({pks})
+             ORDER BY c.created_at_ms, c.comment_db_id",
+            Field::Comment,
+        ),
+        (
+            "SELECT pr_pk, message, oid FROM pr_commits
+             WHERE pr_pk IN ({pks}) ORDER BY commit_pk",
+            Field::Commit,
+        ),
+    ] {
+        let bare: Vec<String> = hits
+            .iter()
+            .zip(&pks)
+            .filter(|(h, _)| h.field.is_none())
+            .map(|(_, pk)| pk.to_string())
+            .collect();
+        if bare.is_empty() {
+            break;
+        }
         let mut stmt = tx
-            .prepare(&format!(
-                "SELECT t.pr_pk, c.body, c.author_login FROM review_comments c
-                 JOIN review_threads t ON t.thread_node_id = c.thread_node_id
-                 WHERE t.pr_pk IN ({})
-                 ORDER BY c.created_at_ms, c.comment_db_id",
-                bare.join(",")
-            ))
+            .prepare(&sql.replace("{pks}", &bare.join(",")))
             .map_err(fail)?;
         let rows = stmt
             .query_map([], |r| {
@@ -583,7 +600,7 @@ fn search_prs(
             })
             .map_err(fail)?;
         for row in rows {
-            let (pk, body, author) = row.map_err(fail)?;
+            let (pk, text, who) = row.map_err(fail)?;
             let Some(at) = pks.iter().position(|&p| p == pk) else {
                 continue;
             };
@@ -591,10 +608,13 @@ fn search_prs(
             if hit.field.is_some() {
                 continue;
             }
-            if let Some(snippet) = search::snippet_of(&body, terms) {
-                hit.field = Some(Field::Comment);
+            if let Some(snippet) = search::snippet_of(&text, terms) {
+                hit.field = Some(field);
                 hit.snippet = snippet;
-                hit.by = author.map(|a| crate::text::clean(&a));
+                match field {
+                    Field::Commit => hit.oid = who,
+                    _ => hit.by = who.map(|a| crate::text::clean(&a)),
+                }
             }
         }
     }

@@ -4902,6 +4902,7 @@ mod search_view {
                     },
                     words: true,
                     by: None,
+                    oid: None,
                 },
                 Hit {
                     pr: q[2].clone(),
@@ -4922,6 +4923,7 @@ mod search_view {
                     },
                     words: true,
                     by: None,
+                    oid: None,
                 },
                 Hit {
                     pr: q[1].clone(),
@@ -4938,6 +4940,24 @@ mod search_view {
                     },
                     words: false,
                     by: Some("lena-s".into()),
+                    oid: None,
+                },
+                Hit {
+                    pr: q[3].clone(),
+                    field: Some(Field::Commit),
+                    snippet: Snippet {
+                        parts: vec![
+                            part("Rotate the ", false),
+                            part("token", true),
+                            part(" on ", false),
+                            part("refresh", true),
+                        ],
+                        cut_start: false,
+                        cut_end: false,
+                    },
+                    words: false,
+                    by: None,
+                    oid: Some("9f8e7d6c5b4a39281706f5e4d3c2b1a098765432".into()),
                 },
             ],
             total: 42,
@@ -5152,7 +5172,8 @@ mod search_view {
         // A frame gives the view the time, as the app always draws first.
         let _ = h.screen(80, 24);
         h.press(KeyCode::Esc);
-        for _ in 0..3 {
+        // Past the 4 PR hits, to the first landed commit.
+        for _ in 0..4 {
             h.press(KeyCode::Char('j'));
         }
         let _ = commands_of(&mut h);

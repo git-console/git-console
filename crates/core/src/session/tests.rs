@@ -1604,6 +1604,7 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
         requested_total: 0,
         threads: vec![],
         threads_total: 0,
+        commits: None,
     }
 }
 

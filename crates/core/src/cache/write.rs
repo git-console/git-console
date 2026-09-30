@@ -183,6 +183,22 @@ pub struct PrDetailRecord {
     pub threads: Vec<ThreadRecord>,
     /// Threads the host reported; can exceed `threads.len()`.
     pub threads_total: u64,
+    /// The PR's commits' messages, for search (NEX-32). `None`: not asked;
+    /// the stored ones stay.
+    pub commits: Option<PrCommits>,
+}
+
+/// The messages of a PR's commits: the first 100, and how many it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrCommits {
+    pub messages: Vec<CommitMessage>,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitMessage {
+    pub oid: String,
+    pub message: String,
 }
 
 /// One successful fetch of a saved section.
@@ -713,6 +729,27 @@ pub(super) fn record_pr_detail(
                 ],
             )
             .map_err(|e| Error::cache("store comment", e))?;
+        }
+    }
+    // A commit's message never changes: keep the ones still there, drop
+    // the ones gone (a force push), add the new ones. The search indexes
+    // then change only for what changed (NEX-32).
+    if let Some(c) = &d.commits {
+        let oids = serde_json::to_string(&c.messages.iter().map(|m| &m.oid).collect::<Vec<_>>())
+            .expect("strings serialize");
+        tx.execute(
+            "DELETE FROM pr_commits
+             WHERE pr_pk = ?1 AND oid NOT IN (SELECT value FROM json_each(?2))",
+            params![pk, oids],
+        )
+        .map_err(|e| Error::cache("drop gone commits", e))?;
+        for m in &c.messages {
+            tx.execute(
+                "INSERT INTO pr_commits (pr_pk, oid, message) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (pr_pk, oid) DO NOTHING",
+                params![pk, m.oid, m.message],
+            )
+            .map_err(|e| Error::cache("store commit message", e))?;
         }
     }
     tx.commit().map_err(|e| Error::cache("commit write", e))?;

@@ -19,8 +19,8 @@ What works (see `CHANGELOG.md`):
 - `:ci <pr>` (`C`): a PR's checks, grouped by workflow, worst first; `l`
   opens a job's log at its first error; `R` re-runs failed jobs after
   you confirm.
-- `:search <terms>`: the cached PRs whose title, body or review comments
-  hold every term, and the landed commits whose headline does, as you
+- `:search <terms>`: the cached PRs whose title, body, review comments or
+  commit messages hold every term, and the landed commits whose headline does, as you
   type: words, parts of names like `refresh_token`, and text inside words.
   Local only, in milliseconds.
 - `:activity` (`a`): what happened in your repos since you last looked.

@@ -69,4 +69,9 @@ fragment Detail on PullRequest {
       }
     }
   }
+  # Each commit's message, for search (NEX-32): no extra rate-limit point.
+  allCommits: commits(first: 100) {
+    totalCount
+    nodes { commit { oid message } }
+  }
 }

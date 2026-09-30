@@ -21,6 +21,8 @@ pub const SEARCH_INDEXES: &[&str] = &[
     "comment_trigram",
     "landed_fts",
     "landed_trigram",
+    "pr_commit_fts",
+    "pr_commit_trigram",
 ];
 
 pub const STEPS: &[&str] = &[
@@ -648,6 +650,43 @@ INSERT INTO comment_fts (comment_fts) VALUES ('rebuild');
 INSERT INTO comment_trigram (comment_trigram) VALUES ('rebuild');
 INSERT INTO landed_fts (landed_fts) VALUES ('rebuild');
 INSERT INTO landed_trigram (landed_trigram) VALUES ('rebuild');
+"#,
+    // Step 27 (NEX-32): each PR's own commits' messages, for search, with
+    // the same two indexes. The detail fetch stores the first 100.
+    r#"
+CREATE TABLE pr_commits (
+  commit_pk INTEGER PRIMARY KEY,
+  pr_pk     INTEGER NOT NULL REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  oid       TEXT NOT NULL CHECK (length(oid) IN (40, 64)),
+  message   TEXT NOT NULL,
+  UNIQUE (pr_pk, oid)
+) STRICT;
+CREATE VIRTUAL TABLE pr_commit_fts USING fts5 (
+  message,
+  content = 'pr_commits', content_rowid = 'commit_pk',
+  tokenize = "unicode61 remove_diacritics 2",
+  prefix = '2 3'
+);
+CREATE VIRTUAL TABLE pr_commit_trigram USING fts5 (
+  message,
+  content = 'pr_commits', content_rowid = 'commit_pk',
+  tokenize = "trigram remove_diacritics 1"
+);
+CREATE TRIGGER pr_commit_ai AFTER INSERT ON pr_commits BEGIN
+  INSERT INTO pr_commit_fts (rowid, message) VALUES (new.commit_pk, new.message);
+  INSERT INTO pr_commit_trigram (rowid, message) VALUES (new.commit_pk, new.message);
+END;
+CREATE TRIGGER pr_commit_ad AFTER DELETE ON pr_commits BEGIN
+  INSERT INTO pr_commit_fts (pr_commit_fts, rowid, message) VALUES ('delete', old.commit_pk, old.message);
+  INSERT INTO pr_commit_trigram (pr_commit_trigram, rowid, message) VALUES ('delete', old.commit_pk, old.message);
+END;
+CREATE TRIGGER pr_commit_au AFTER UPDATE OF message ON pr_commits
+  WHEN old.message IS NOT new.message BEGIN
+  INSERT INTO pr_commit_fts (pr_commit_fts, rowid, message) VALUES ('delete', old.commit_pk, old.message);
+  INSERT INTO pr_commit_fts (rowid, message) VALUES (new.commit_pk, new.message);
+  INSERT INTO pr_commit_trigram (pr_commit_trigram, rowid, message) VALUES ('delete', old.commit_pk, old.message);
+  INSERT INTO pr_commit_trigram (rowid, message) VALUES (new.commit_pk, new.message);
+END;
 "#,
 ];
 

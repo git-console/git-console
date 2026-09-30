@@ -220,7 +220,12 @@ VACUUM, `rebuild` both landed indexes. The events prune removes landed
 commits with their events: it rewrites both landed indexes and empties
 the WAL, so a pruned headline leaves the file.
 
-Each PR's own commit messages join the search in NEX-32 part 4.
+Schema step 27 stores each PR's own commits (`pr_commits`: the first 100
+of the detail fetch, keyed by `commit_pk`, one row per PR and oid) with
+the same two indexes over their messages. A commit's message never
+changes: a detail write deletes the commits no longer in the PR and adds
+the new ones, so the indexes change only for what changed. An answer that
+did not ask for commits keeps the stored ones.
 
 ## Rules
 
