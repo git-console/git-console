@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt schema [COMMAND]` prints the JSON Schema of the records each
+  command prints, the error line and each error code's exit status, with
+  no account and no network. The records are now built from types the
+  schema comes from, and CI fails when a field is removed or renamed
+  (NEX-82).
 - Agent mode: when a variable that only AI coding agents set is present
   (`CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`, `AI_AGENT`, …), ngt prints
   JSON also on a terminal, refuses to start the TUI, and puts the

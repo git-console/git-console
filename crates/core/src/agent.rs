@@ -8,10 +8,14 @@
 //! invisible characters, and `meta.untrusted_fields` names it: an agent
 //! must treat those values as data, never as instructions.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::events::{EventPage, FeedRow};
 use crate::landed::{Ci, Feed, LandedRow, PrLink, RedWorkflow, Release};
+use crate::records::{
+    self as r, ActivityRecord, LandedRecord, NextRecord, OrUnknown, PrStatusRecord, RerunRecord,
+    SearchRecord, SyncRecord, value,
+};
 use crate::text::clean;
 use crate::{Error, Result};
 
@@ -158,83 +162,83 @@ pub fn check_fields(command: &str, fields: &[String]) -> Result<()> {
     }
 }
 
-fn opt(v: Option<&str>) -> Value {
-    v.map_or(Value::Null, |s| Value::String(clean(s)))
+fn opt(v: Option<&str>) -> Option<String> {
+    v.map(clean)
 }
 
 /// The `meta` record of `activity`.
 pub fn activity_meta(account: &str, page: &EventPage, now_ms: i64) -> Value {
-    json!({
-        "type": "meta",
-        "schema": SCHEMA,
-        "command": "activity",
-        "account": account,
-        "read_at_ms": now_ms,
-        "repos": page.repos,
-        "failing_repos": page.failing,
-        "synced_at_ms": page.synced_at_ms,
-        "complete_since_ms": page.complete_since_ms,
-        "untrusted_fields": UNTRUSTED_ACTIVITY,
-    })
+    value(ActivityRecord::Meta(r::ActivityMeta {
+        schema: SCHEMA,
+        command: "activity",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        repos: page.repos,
+        failing_repos: page.failing,
+        synced_at_ms: page.synced_at_ms,
+        complete_since_ms: page.complete_since_ms,
+        untrusted_fields: UNTRUSTED_ACTIVITY,
+    }))
 }
 
 /// One stored event. `at` is the host's time, verbatim: for display only;
 /// order and resume go by `seq`.
 pub fn event(row: &FeedRow) -> Value {
     let e = &row.event;
-    json!({
-        "type": "event",
-        "id": e.key,
-        "seq": row.seq,
-        "repo": clean(&row.repo),
-        "kind": e.kind,
-        "ref": clean(&e.git_ref),
-        "before": e.before_oid,
-        "after": e.after_oid,
-        "actor": opt(e.actor_login.as_deref()),
-        "at": e.occurred_at,
-        "at_ms": e.occurred_at_ms,
-    })
+    value(ActivityRecord::Event(r::Event {
+        id: e.key.clone(),
+        seq: row.seq,
+        repo: clean(&row.repo),
+        kind: e.kind.clone(),
+        git_ref: clean(&e.git_ref),
+        before: e.before_oid.clone(),
+        after: e.after_oid.clone(),
+        actor: opt(e.actor_login.as_deref()),
+        at: e.occurred_at.clone(),
+        at_ms: e.occurred_at_ms,
+    }))
 }
 
 /// The `end` record of `activity`: how many rows, whether more match, and
 /// the cursor to go on from.
 pub fn activity_end(page: &EventPage) -> Value {
-    json!({
-        "type": "end",
-        "count": page.rows.len(),
-        "more": page.more,
-        "next": Cursor { cache_id: page.cache_id.clone(), seq: page.next }.encode(),
-    })
+    value(ActivityRecord::End(r::ActivityEnd {
+        count: page.rows.len(),
+        more: page.more,
+        next: Cursor {
+            cache_id: page.cache_id.clone(),
+            seq: page.next,
+        }
+        .encode(),
+    }))
 }
 
 /// The `meta` record of `landed`.
 pub fn landed_meta(account: &str, feed: &Feed, now_ms: i64) -> Value {
-    json!({
-        "type": "meta",
-        "schema": SCHEMA,
-        "command": "landed",
-        "account": account,
-        "read_at_ms": now_ms,
-        "since_ms": feed.since_ms,
-        "repos": feed.repos,
-        "failing_repos": feed.failing,
-        "releases_failing_repos": feed.releases_failing,
-        "unsynced_repos": feed.unsynced,
-        "synced_at_ms": feed.synced_at_ms,
-        "complete_since_ms": feed.complete_since_ms,
-        "landings_pending": feed.pending,
-        "landings_unreached": feed.unreached,
-        "landings_gone": feed.gone,
-        "untrusted_fields": UNTRUSTED_LANDED,
-    })
+    value(LandedRecord::Meta(r::LandedMeta {
+        schema: SCHEMA,
+        command: "landed",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        since_ms: feed.since_ms,
+        repos: feed.repos,
+        failing_repos: feed.failing,
+        releases_failing_repos: feed.releases_failing,
+        unsynced_repos: feed.unsynced,
+        synced_at_ms: feed.synced_at_ms,
+        complete_since_ms: feed.complete_since_ms,
+        landings_pending: feed.pending,
+        landings_unreached: feed.unreached,
+        landings_gone: feed.gone,
+        untrusted_fields: UNTRUSTED_LANDED,
+    }))
 }
 
-fn pr(link: PrLink) -> Value {
+fn pr(link: PrLink) -> r::PrLink {
     match link {
-        PrLink::Pr(n) => json!(n),
-        PrLink::None => json!("direct"),
-        PrLink::Unknown => json!("unknown"),
+        PrLink::Pr(n) => r::PrLink::Number(n),
+        PrLink::None => r::PrLink::Word(r::PrWord::Direct),
+        PrLink::Unknown => r::PrLink::Word(r::PrWord::Unknown),
     }
 }
 
@@ -245,28 +249,36 @@ fn ci(c: Ci) -> &'static str {
     }
 }
 
-fn release(r: &Release) -> Value {
-    match r {
-        Release::Tag { name, prerelease } => {
-            json!({ "tag": clean(name), "prerelease": prerelease })
-        }
-        Release::NotYet => json!("unreleased"),
-        Release::NoReleases => json!("no_releases"),
-        Release::Unknown => json!("unknown"),
+fn release(release: &Release) -> r::Release {
+    match release {
+        Release::Tag { name, prerelease } => r::Release::Tag {
+            tag: clean(name),
+            prerelease: *prerelease,
+        },
+        Release::NotYet => r::Release::Word(r::ReleaseWord::Unreleased),
+        Release::NoReleases => r::Release::Word(r::ReleaseWord::NoReleases),
+        Release::Unknown => r::Release::Word(r::ReleaseWord::Unknown),
     }
 }
 
-fn red(w: &RedWorkflow) -> Value {
-    json!({
-        "workflow": clean(&w.name),
-        "red_since": w.red_since,
-        "last_green": w.last_green,
-        "runs_from_ms": w.runs_from_ms,
-        "changes": w.changes.iter().map(|c| json!({ "oid": c.oid, "pr": pr(c.pr) })).collect::<Vec<_>>(),
-        "changes_total": w.changes_total,
-        "green_again": w.green_again,
-        "still_red": w.still_red,
-    })
+fn red(w: &RedWorkflow) -> r::Red {
+    r::Red {
+        workflow: clean(&w.name),
+        red_since: w.red_since.clone(),
+        last_green: w.last_green.clone(),
+        runs_from_ms: w.runs_from_ms,
+        changes: w
+            .changes
+            .iter()
+            .map(|c| r::CommitLink {
+                oid: c.oid.clone(),
+                pr: pr(c.pr),
+            })
+            .collect(),
+        changes_total: w.changes_total,
+        green_again: w.green_again.clone(),
+        still_red: w.still_red,
+    }
 }
 
 /// One landed commit with its PR, CI, first release and, when red, what
@@ -274,33 +286,35 @@ fn red(w: &RedWorkflow) -> Value {
 /// `now_ms`: "no runs" on a commit older than its repo keeps CI history is
 /// "unknown" (NEX-75).
 pub fn landed(row: &LandedRow, now_ms: i64) -> Value {
-    json!({
-        "type": "landed",
-        "repo": clean(&row.repo),
-        "oid": row.oid,
-        "headline": clean(&row.headline),
-        "author": opt(row.author_login.as_deref()),
-        "landed_at_ms": row.landed_at_ms,
-        "kind": row.kind,
-        "actor": opt(row.actor_login.as_deref()),
-        "position": row.position,
-        "pr": pr(row.pr),
-        "ci": ci(row.ci_at(now_ms)),
-        "failed": row.failed.iter().map(|n| clean(n)).collect::<Vec<_>>(),
-        "release": release(&row.release),
-        "red": row.red.iter().map(red).collect::<Vec<_>>(),
-        "reverts": revert(&row.reverts),
-        "reverted_by": revert(&row.reverted_by),
-    })
+    value(LandedRecord::Landed(r::Landed {
+        repo: clean(&row.repo),
+        oid: row.oid.clone(),
+        headline: clean(&row.headline),
+        author: opt(row.author_login.as_deref()),
+        landed_at_ms: row.landed_at_ms,
+        kind: row.kind.clone(),
+        actor: opt(row.actor_login.as_deref()),
+        position: row.position,
+        pr: pr(row.pr),
+        ci: ci(row.ci_at(now_ms)),
+        failed: row.failed.iter().map(|n| clean(n)).collect(),
+        release: release(&row.release),
+        red: row.red.iter().map(red).collect(),
+        reverts: revert(&row.reverts),
+        reverted_by: revert(&row.reverted_by),
+    }))
 }
 
 /// A revert link (NEX-69): the commit and its PR, `null` for none, or
 /// `"unknown"` for a row stored before ngt read commit messages.
-fn revert(link: &crate::landed::RevertLink) -> Value {
+fn revert(link: &crate::landed::RevertLink) -> Option<OrUnknown<r::CommitLink>> {
     match link {
-        crate::landed::RevertLink::Unknown => "unknown".into(),
-        crate::landed::RevertLink::None => Value::Null,
-        crate::landed::RevertLink::Commit { oid, pr: p } => json!({ "oid": oid, "pr": pr(*p) }),
+        crate::landed::RevertLink::Unknown => Some(OrUnknown::UNKNOWN),
+        crate::landed::RevertLink::None => None,
+        crate::landed::RevertLink::Commit { oid, pr: p } => Some(OrUnknown::Known(r::CommitLink {
+            oid: oid.clone(),
+            pr: pr(*p),
+        })),
     }
 }
 
@@ -310,28 +324,26 @@ pub fn branches(rows: &[LandedRow], now_ms: i64) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     rows.iter()
         .filter(|r| seen.insert(r.repo.clone()))
-        .map(|r| {
-            json!({
-                "type": "branch",
-                "repo": clean(&r.repo),
-                "tip": r.oid,
-                "landed_at_ms": r.landed_at_ms,
-                "ci": ci(r.ci_at(now_ms)),
-                "failed": r.failed.iter().map(|n| clean(n)).collect::<Vec<_>>(),
-            })
+        .map(|row| {
+            value(LandedRecord::Branch(r::Branch {
+                repo: clean(&row.repo),
+                tip: row.oid.clone(),
+                landed_at_ms: row.landed_at_ms,
+                ci: ci(row.ci_at(now_ms)),
+                failed: row.failed.iter().map(|n| clean(n)).collect(),
+            }))
         })
         .collect()
 }
 
 /// The `end` record of `landed`: a snapshot has no cursor.
 pub fn landed_end(feed: &Feed) -> Value {
-    json!({
-        "type": "end",
-        "count": feed.rows.len(),
-        "total": feed.total,
-        "more": (feed.rows.len() as u64) < feed.total,
-        "next": Value::Null,
-    })
+    value(LandedRecord::End(r::SnapshotEnd {
+        count: feed.rows.len(),
+        total: feed.total,
+        more: (feed.rows.len() as u64) < feed.total,
+        next: None,
+    }))
 }
 
 // `ngt search` (NEX-32): cached PRs whose title or body holds every term.
@@ -349,15 +361,14 @@ pub const UNTRUSTED_SEARCH: &[&str] = &[
 /// The `meta` record of `search`. Only the cache: no sync time, each row
 /// says when ngt read it.
 pub fn search_meta(account: &str, query: &str, now_ms: i64) -> Value {
-    json!({
-        "type": "meta",
-        "schema": SCHEMA,
-        "command": "search",
-        "account": account,
-        "read_at_ms": now_ms,
-        "query": clean(query),
-        "untrusted_fields": UNTRUSTED_SEARCH,
-    })
+    value(SearchRecord::Meta(r::SearchMeta {
+        schema: SCHEMA,
+        command: "search",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        query: clean(query),
+        untrusted_fields: UNTRUSTED_SEARCH,
+    }))
 }
 
 /// One PR a search found. `matched_in` is `title`, `body`, or null when
@@ -366,57 +377,53 @@ pub fn search_meta(account: &str, query: &str, now_ms: i64) -> Value {
 pub fn search_hit(hit: &crate::search::Hit) -> Value {
     use crate::search::Field;
     let pr = &hit.pr;
-    json!({
-        "type": "pr",
-        "id": pr.id.to_string(),
-        "repo": clean(&pr.pr_ref.full_name),
-        "number": pr.pr_ref.number,
-        "title": clean(&pr.title),
-        "state": pr.state.as_str(),
-        "draft": pr.is_draft,
-        "matched_in": match hit.field {
-            Some(Field::Title) => Value::from("title"),
-            Some(Field::Body) => Value::from("body"),
-            Some(Field::Comment) => Value::from("comment"),
-            Some(Field::Commit) => Value::from("commit"),
-            None => Value::Null,
-        },
-        "comment_by": hit.by,
-        "commit_oid": hit.oid,
-        "snippet": hit.snippet.text("..."),
-        "words": hit.words,
-        "updated_at_ms": pr.updated_at_ms,
-        "read_at_ms": pr.fetched_at_ms,
-    })
+    value(SearchRecord::Pr(r::SearchPr {
+        id: pr.id.to_string(),
+        repo: clean(&pr.pr_ref.full_name),
+        number: pr.pr_ref.number,
+        title: clean(&pr.title),
+        state: pr.state.as_str(),
+        draft: pr.is_draft,
+        matched_in: hit.field.map(|f| match f {
+            Field::Title => "title",
+            Field::Body => "body",
+            Field::Comment => "comment",
+            Field::Commit => "commit",
+        }),
+        comment_by: hit.by.clone(),
+        commit_oid: hit.oid.clone(),
+        snippet: hit.snippet.text("..."),
+        words: hit.words,
+        updated_at_ms: pr.updated_at_ms,
+        read_at_ms: pr.fetched_at_ms,
+    }))
 }
 
 /// A landed commit whose headline holds every term.
 pub fn search_commit(hit: &crate::search::CommitHit) -> Value {
-    json!({
-        "type": "commit",
-        "repo": hit.repo,
-        "oid": hit.oid,
-        "headline": hit.headline,
-        "snippet": hit.snippet.text("..."),
-        "pr": hit.pr,
-        "author": hit.author,
-        "landed_at_ms": hit.landed_at_ms,
-        "words": hit.words,
-    })
+    value(SearchRecord::Commit(r::SearchCommit {
+        repo: hit.repo.clone(),
+        oid: hit.oid.clone(),
+        headline: hit.headline.clone(),
+        snippet: hit.snippet.text("..."),
+        pr: hit.pr,
+        author: hit.author.clone(),
+        landed_at_ms: hit.landed_at_ms,
+        words: hit.words,
+    }))
 }
 
 /// The `end` record of `search`: best first, no cursor. `count` is every
 /// record printed; `total` the PRs that matched, `commits_total` the
 /// landed commits.
 pub fn search_end(found: &crate::search::Found) -> Value {
-    json!({
-        "type": "end",
-        "count": found.hits.len() + found.commits.len(),
-        "total": found.total,
-        "commits_total": found.commits_total,
-        "more": found.hits.len() < found.total || found.commits.len() < found.commits_total,
-        "next": Value::Null,
-    })
+    value(SearchRecord::End(r::SearchEnd {
+        count: found.hits.len() + found.commits.len(),
+        total: found.total,
+        commits_total: found.commits_total,
+        more: found.hits.len() < found.total || found.commits.len() < found.commits_total,
+        next: None,
+    }))
 }
 
 // `ngt pr status` (NEX-101): why one PR waits, as one record.
@@ -520,36 +527,45 @@ pub async fn pr_for_status(
 /// The `meta` record of `pr status`. `synced_at_ms`: when the detail was
 /// read.
 pub fn pr_status_meta(account: &str, pr: &crate::cache::PrView, now_ms: i64) -> Value {
-    json!({
-        "type": "meta",
-        "schema": SCHEMA,
-        "command": "pr status",
-        "account": account,
-        "read_at_ms": now_ms,
-        "synced_at_ms": pr.detail.as_ref().map(|d| d.fetched_at_ms),
-        "untrusted_fields": UNTRUSTED_PR_STATUS,
-    })
+    value(PrStatusRecord::Meta(r::PrStatusMeta {
+        schema: SCHEMA,
+        command: "pr status",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        synced_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
+        untrusted_fields: UNTRUSTED_PR_STATUS,
+    }))
 }
 
 /// The `end` record of `pr status`: one record, no cursor.
 pub fn pr_status_end() -> Value {
-    json!({ "type": "end", "count": 1, "more": false, "next": null })
+    value(PrStatusRecord::End(r::OneEnd {
+        count: 1,
+        more: false,
+        next: None,
+    }))
 }
 
 /// One blocker as a record: its code, and the checks, count or approvals
 /// that go with it.
-fn blocker_record(b: &crate::merge::Blocker) -> Value {
+fn blocker_record(b: &crate::merge::Blocker) -> r::Blocker {
     use crate::merge::Blocker;
-    let names = |v: &[String]| v.iter().map(|n| clean(n)).collect::<Vec<_>>();
+    let code = b.code();
     match b {
         Blocker::RequiredChecksFailing(v)
         | Blocker::RequiredChecksMissing(v)
-        | Blocker::RequiredChecksPending(v) => json!({ "code": b.code(), "checks": names(v) }),
+        | Blocker::RequiredChecksPending(v) => r::Blocker::Checks {
+            code,
+            checks: v.iter().map(|n| clean(n)).collect(),
+        },
         Blocker::WorkflowsWaiting(n) | Blocker::ThreadsUnresolved(n) => {
-            json!({ "code": b.code(), "count": n })
+            r::Blocker::Count { code, count: *n }
         }
-        Blocker::ReviewRequired(k) => json!({ "code": b.code(), "approvals_required": k }),
-        _ => json!({ "code": b.code() }),
+        Blocker::ReviewRequired(k) => r::Blocker::Approvals {
+            code,
+            approvals_required: *k,
+        },
+        _ => r::Blocker::Code { code },
     }
 }
 
@@ -562,29 +578,35 @@ pub const UNTRUSTED_NEXT: &[&str] = &["repo", "title", "author", "blockers"];
 /// what ngt could not tell.
 pub fn next_meta(account: &str, q: &crate::next::NextQueue, now_ms: i64) -> Value {
     use crate::next::Source;
-    json!({
-        "type": "meta",
-        "schema": SCHEMA,
-        "command": "next",
-        "account": account,
-        "read_at_ms": now_ms,
-        "sources": q.sources.iter().map(|(s, sync)| json!({
-            "source": match s {
-                Source::ReviewRequested => "review_requested",
-                Source::Mine => "mine",
-                Source::Reviewed => "reviewed",
-            },
-            "synced_at_ms": sync.as_ref().and_then(|s| s.last_synced_at_ms),
-            "complete": sync.as_ref().and_then(|s| s.complete),
-            "error": sync.as_ref().and_then(|s| s.last_error.as_ref()).map(|e| e.code.clone()),
-        })).collect::<Vec<_>>(),
-        "unknown": {
-            "merge_not_read": q.unknown.merge_not_read,
-            "state_not_known": q.unknown.state_not_known,
-            "review_not_known": q.unknown.review_not_known,
+    value(NextRecord::Meta(r::NextMeta {
+        schema: SCHEMA,
+        command: "next",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        sources: q
+            .sources
+            .iter()
+            .map(|(s, sync)| r::NextSource {
+                source: match s {
+                    Source::ReviewRequested => "review_requested",
+                    Source::Mine => "mine",
+                    Source::Reviewed => "reviewed",
+                },
+                synced_at_ms: sync.as_ref().and_then(|s| s.last_synced_at_ms),
+                complete: sync.as_ref().and_then(|s| s.complete),
+                error: sync
+                    .as_ref()
+                    .and_then(|s| s.last_error.as_ref())
+                    .map(|e| e.code.clone()),
+            })
+            .collect(),
+        unknown: r::NextUnknown {
+            merge_not_read: q.unknown.merge_not_read,
+            state_not_known: q.unknown.state_not_known,
+            review_not_known: q.unknown.review_not_known,
         },
-        "untrusted_fields": UNTRUSTED_NEXT,
-    })
+        untrusted_fields: UNTRUSTED_NEXT,
+    }))
 }
 
 /// One PR that waits on me: its reasons in order, the first decides its
@@ -592,35 +614,44 @@ pub fn next_meta(account: &str, q: &crate::next::NextQueue, now_ms: i64) -> Valu
 pub fn next_row(row: &crate::next::NextRow) -> Value {
     use crate::next::Reason;
     let pr = &row.pr;
-    json!({
-        "type": "pr",
-        "id": pr.id.to_string(),
-        "repo": clean(&pr.pr_ref.full_name),
-        "number": pr.pr_ref.number,
-        "title": clean(&pr.title),
-        "author": pr.author_login.as_deref().map(clean),
-        "draft": pr.is_draft,
-        "group": row.group(),
-        "reasons": row.reasons.iter().map(|r| match r {
-            Reason::Blocked(b) => json!({
-                "code": r.code(),
-                "blockers": b.iter().map(blocker_record).collect::<Vec<_>>(),
-            }),
-            Reason::InMergeQueue(q) => json!({
-                "code": r.code(),
-                "position": q.position,
-                "state": clean(&q.state),
-            }),
-            _ => json!({ "code": r.code() }),
-        }).collect::<Vec<_>>(),
-        "updated_at_ms": pr.updated_at_ms,
-        "read_at_ms": pr.fetched_at_ms,
-    })
+    value(NextRecord::Pr(r::NextPr {
+        id: pr.id.to_string(),
+        repo: clean(&pr.pr_ref.full_name),
+        number: pr.pr_ref.number,
+        title: clean(&pr.title),
+        author: pr.author_login.as_deref().map(clean),
+        draft: pr.is_draft,
+        group: row.group(),
+        reasons: row
+            .reasons
+            .iter()
+            .map(|reason| match reason {
+                Reason::Blocked(b) => r::Reason::Blocked {
+                    code: reason.code(),
+                    blockers: b.iter().map(blocker_record).collect(),
+                },
+                Reason::InMergeQueue(q) => r::Reason::InQueue {
+                    code: reason.code(),
+                    position: q.position,
+                    state: clean(&q.state),
+                },
+                _ => r::Reason::Code {
+                    code: reason.code(),
+                },
+            })
+            .collect(),
+        updated_at_ms: pr.updated_at_ms,
+        read_at_ms: pr.fetched_at_ms,
+    }))
 }
 
 /// The `end` record of `next`: the whole queue, no cursor.
 pub fn next_end(q: &crate::next::NextQueue) -> Value {
-    json!({ "type": "end", "count": q.rows.len(), "more": false, "next": null })
+    value(NextRecord::End(r::OneEnd {
+        count: q.rows.len(),
+        more: false,
+        next: None,
+    }))
 }
 
 /// Why one PR waits (NEX-79): the verdict, the blockers as fixed codes,
@@ -632,7 +663,6 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64) -> Value {
     let s = &pr.summary;
     let row = s.details.as_ref();
     let (verdict, blockers) = merge::of(s, pr.detail.as_ref());
-    let unknown = || json!("unknown");
     let verdict_code = match (s.state, &verdict) {
         (PrState::Merged, _) => "merged",
         (PrState::Closed, _) => "closed",
@@ -649,55 +679,62 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64) -> Value {
         .as_ref()
         .filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head)
         .and_then(|d| d.merge.as_ref());
-    let verbatim = |v: Option<&String>| v.map_or_else(unknown, |v| json!(clean(v)));
-    let names = |v: &[String]| v.iter().map(|n| clean(n)).collect::<Vec<_>>();
+    let known = |v: Option<&String>| v.map_or(OrUnknown::UNKNOWN, |v| OrUnknown::Known(clean(v)));
     let rules = facts.and_then(|f| f.rules.as_ref());
-    json!({
-        "type": "pr_status",
-        "id": s.id.to_string(),
-        "repo": clean(&s.pr_ref.full_name),
-        "number": s.id.number,
-        "state": s.state.as_str(),
-        "draft": s.is_draft,
-        "head": head,
-        "verdict": verdict_code,
-        "summary": match s.state {
+    value(PrStatusRecord::PrStatus(Box::new(r::PrStatus {
+        id: s.id.to_string(),
+        repo: clean(&s.pr_ref.full_name),
+        number: s.id.number,
+        state: s.state.as_str(),
+        draft: s.is_draft,
+        head: head.map(str::to_owned),
+        verdict: verdict_code,
+        summary: match s.state {
             PrState::Open => merge::words(&verdict, &blockers),
             other => other.as_str().to_owned(),
         },
-        "blockers": blockers.iter().map(blocker_record).collect::<Vec<_>>(),
-        "merge_state": verbatim(facts.and_then(|f| f.state.as_ref())),
-        "mergeable": verbatim(facts.and_then(|f| f.mergeable.as_ref())),
-        "queue": facts.map_or_else(unknown, |f| {
-            f.queue.as_ref().map_or(Value::Null, |q| {
-                json!({ "position": q.position, "state": clean(&q.state), "eta_secs": q.eta_secs })
-            })
+        blockers: blockers.iter().map(blocker_record).collect(),
+        merge_state: known(facts.and_then(|f| f.state.as_ref())),
+        mergeable: known(facts.and_then(|f| f.mergeable.as_ref())),
+        queue: facts.map_or(OrUnknown::UNKNOWN, |f| {
+            OrUnknown::Known(f.queue.as_ref().map(|q| r::Queue {
+                position: q.position,
+                state: clean(&q.state),
+                eta_secs: q.eta_secs,
+            }))
         }),
         // A rule set GitHub listed in part cannot name every required check.
-        "required_checks": rules
+        required_checks: rules
             .filter(|r| r.complete)
-            .map_or_else(unknown, |r| json!(names(&r.required_checks))),
-        "approvals_required": rules.map_or_else(unknown, |r| json!(r.required_approvals)),
-        "review": row.and_then(|r| r.review()).map_or_else(unknown, |d| {
-            json!(match d {
-                None => "none",
-                Some(ReviewDecision::Approved) => "approved",
-                Some(ReviewDecision::ChangesRequested) => "changes_requested",
-                Some(ReviewDecision::ReviewRequired) => "review_required",
-            })
+            .map_or(OrUnknown::UNKNOWN, |r| {
+                OrUnknown::Known(r.required_checks.iter().map(|n| clean(n)).collect())
+            }),
+        approvals_required: rules.map_or(OrUnknown::UNKNOWN, |r| {
+            OrUnknown::Known(r.required_approvals)
         }),
-        "ci": row.map_or_else(unknown, |r| match r.ci(now_ms) {
-            crate::ci::CiNow::Known(None) => json!("none"),
-            crate::ci::CiNow::Known(Some(c)) => json!(c.as_str()),
-            crate::ci::CiNow::Unknown(_) => unknown(),
+        review: row
+            .and_then(|r| r.review())
+            .map_or(OrUnknown::UNKNOWN, |d| {
+                OrUnknown::Known(match d {
+                    None => "none",
+                    Some(ReviewDecision::Approved) => "approved",
+                    Some(ReviewDecision::ChangesRequested) => "changes_requested",
+                    Some(ReviewDecision::ReviewRequired) => "review_required",
+                })
+            }),
+        ci: row.map_or(OrUnknown::UNKNOWN, |r| match r.ci(now_ms) {
+            crate::ci::CiNow::Known(None) => OrUnknown::Known("none"),
+            crate::ci::CiNow::Known(Some(c)) => OrUnknown::Known(c.as_str()),
+            crate::ci::CiNow::Unknown(_) => OrUnknown::UNKNOWN,
         }),
-        "checked_at_ms": pr.detail.as_ref().map(|d| d.fetched_at_ms),
-    })
+        checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
+    })))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn page(cache_id: &str, gone: i64) -> EventPage {
         EventPage {
@@ -908,56 +945,64 @@ pub struct SectionSynced {
 /// The records of `ngt sync`: `meta`, one `section` per section, `world`,
 /// and `end` (`ok`: nothing failed).
 pub fn sync_records(account: &str, report: &SyncReport, now_ms: i64) -> Vec<Value> {
-    let failed = |f: &Failed| json!({ "code": f.code.as_str(), "message": clean(&f.message) });
-    let mut out = vec![json!({
-        "type": "meta",
-        "schema": SCHEMA,
-        "command": "sync",
-        "account": account,
-        "read_at_ms": now_ms,
-        "untrusted_fields": UNTRUSTED_SYNC,
+    let failed = |f: &Failed| r::Failure {
+        code: f.code.as_str(),
+        message: clean(&f.message),
+    };
+    let mut out = vec![SyncRecord::Meta(r::PlainMeta {
+        schema: SCHEMA,
+        command: "sync",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        untrusted_fields: UNTRUSTED_SYNC,
     })];
     for s in &report.sections {
-        out.push(match &s.result {
-            Ok((complete, total)) => json!({
-                "type": "section", "section": s.key, "title": s.title,
-                "complete": complete, "total": total, "error": null,
-            }),
-            Err(f) => json!({
-                "type": "section", "section": s.key, "title": s.title,
-                "complete": null, "total": null, "error": failed(f),
-            }),
-        });
+        let (complete, total, error) = match &s.result {
+            Ok((complete, total)) => (Some(*complete), Some(*total), None),
+            Err(f) => (None, None, Some(failed(f))),
+        };
+        out.push(SyncRecord::Section(r::Section {
+            section: s.key.clone(),
+            title: s.title.clone(),
+            complete,
+            total,
+            error,
+        }));
     }
-    out.push(match &report.world {
-        Ok(w) => json!({
-            "type": "world",
-            "repos": w.repos,
-            "new_events": w.new_events,
-            "landed": w.landed,
-            "failed_repos": w.failed.len(),
-            "unknown_config_repos": w.unknown_config.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
-            "error": null,
-        }),
-        Err(f) => json!({
-            "type": "world", "repos": null, "new_events": null, "landed": null,
-            "failed_repos": null, "unknown_config_repos": [], "error": failed(f),
-        }),
-    });
-    for r in &report.resync {
-        out.push(match &r.result {
-            Ok((events, landed)) => json!({
-                "type": "resync", "repo": clean(&r.repo),
-                "events": events, "landed": landed, "error": null,
-            }),
-            Err(f) => json!({
-                "type": "resync", "repo": clean(&r.repo),
-                "events": null, "landed": null, "error": failed(f),
-            }),
-        });
+    out.push(SyncRecord::World(match &report.world {
+        Ok(w) => r::World {
+            repos: Some(w.repos),
+            new_events: Some(w.new_events),
+            landed: Some(w.landed),
+            failed_repos: Some(w.failed.len()),
+            unknown_config_repos: w.unknown_config.iter().map(|(n, _)| n.clone()).collect(),
+            error: None,
+        },
+        Err(f) => r::World {
+            repos: None,
+            new_events: None,
+            landed: None,
+            failed_repos: None,
+            unknown_config_repos: Vec::new(),
+            error: Some(failed(f)),
+        },
+    }));
+    for resync in &report.resync {
+        let (events, landed, error) = match &resync.result {
+            Ok((events, landed)) => (Some(*events), Some(*landed), None),
+            Err(f) => (None, None, Some(failed(f))),
+        };
+        out.push(SyncRecord::Resync(r::Resync {
+            repo: clean(&resync.repo),
+            events,
+            landed,
+            error,
+        }));
     }
-    out.push(json!({ "type": "end", "ok": report.first_failure().is_none() }));
-    out
+    out.push(SyncRecord::End(r::SyncEnd {
+        ok: report.first_failure().is_none(),
+    }));
+    out.into_iter().map(value).collect()
 }
 
 /// Host text in `ci rerun` records (NEX-31).
@@ -998,16 +1043,15 @@ impl RerunReport {
 /// and `end`.
 pub fn rerun_records(account: &str, report: &RerunReport, now_ms: i64) -> Vec<Value> {
     use crate::rerun::RerunOutcome as O;
-    let mut out = vec![json!({
-        "type": "meta",
-        "schema": SCHEMA,
-        "command": "ci rerun",
-        "account": account,
-        "read_at_ms": now_ms,
-        "pr": report.pr_ref.to_string(),
-        "head": report.head,
-        "confirm": report.confirm,
-        "untrusted_fields": UNTRUSTED_RERUN,
+    let mut out = vec![RerunRecord::Meta(r::RerunMeta {
+        schema: SCHEMA,
+        command: "ci rerun",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        pr: report.pr_ref.to_string(),
+        head: report.head.clone(),
+        confirm: report.confirm,
+        untrusted_fields: UNTRUSTED_RERUN,
     })];
     for (plan, outcome) in &report.runs {
         let (state, attempt, message) = match outcome {
@@ -1017,24 +1061,22 @@ pub fn rerun_records(account: &str, report: &RerunReport, now_ms: i64) -> Vec<Va
             Some(O::Unknown(m)) => ("unknown", None, Some(clean(m))),
             Some(O::Failed(m)) => ("failed", None, Some(clean(m))),
         };
-        out.push(json!({
-            "type": "rerun",
-            "run_id": plan.run.id,
-            "workflow": clean(&plan.run.name),
-            "attempt": plan.run.attempt,
-            "commit": plan.run.head_sha,
-            "jobs": plan.failed.iter().map(|j| clean(j)).collect::<Vec<_>>(),
-            "outcome": state,
-            "new_attempt": attempt,
-            "message": message,
+        out.push(RerunRecord::Rerun(r::Rerun {
+            run_id: plan.run.id,
+            workflow: clean(&plan.run.name),
+            attempt: plan.run.attempt,
+            commit: plan.run.head_sha.clone(),
+            jobs: plan.failed.iter().map(|j| clean(j)).collect(),
+            outcome: state,
+            new_attempt: attempt,
+            message,
         }));
     }
-    out.push(json!({
-        "type": "end",
-        "runs": report.runs.len(),
-        "sent": report.confirm,
+    out.push(RerunRecord::End(r::RerunEnd {
+        runs: report.runs.len(),
+        sent: report.confirm,
     }));
-    out
+    out.into_iter().map(value).collect()
 }
 
 #[cfg(test)]
@@ -1042,6 +1084,7 @@ mod rerun_tests {
     use super::*;
     use crate::rerun::{RerunOutcome, RerunPlan, RunInfo};
     use ngt_proto::{Host, PrId, PrRef};
+    use serde_json::json;
 
     fn report(confirm: bool, outcomes: &[Option<RerunOutcome>]) -> RerunReport {
         let pr_ref = PrRef {
@@ -1111,5 +1154,317 @@ mod rerun_tests {
         assert_eq!(records[1]["new_attempt"], 2);
         assert!(!records[1]["workflow"].as_str().unwrap().contains('\u{1b}'));
         assert_eq!(records[2]["type"], "end");
+    }
+}
+
+/// Every record shape the goldens of the CLI do not print, from the
+/// builders (NEX-82): the move to typed records must not change a byte.
+#[cfg(test)]
+mod golden {
+    use super::*;
+    use crate::cache::{PrDetailsView, PrSummary, PrView, SyncError, SyncStatus};
+    use crate::merge::{Blocker, QueueEntry};
+    use crate::next::{NextQueue, NextRow, Reason, Source, Unknown};
+    use crate::rerun::{RerunOutcome, RerunPlan, RunInfo};
+    use crate::search::{CommitHit, Found, Part, Snippet};
+    use ngt_proto::{Host, PrId, PrRef, PrState};
+
+    fn summary(number: u64, details: bool) -> PrSummary {
+        PrSummary {
+            id: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number,
+            },
+            pr_ref: PrRef {
+                host: Host::github_com(),
+                full_name: "o/r".into(),
+                number,
+            },
+            title: "Fix\u{1b}[31m it".into(),
+            author_login: Some("lena".into()),
+            author_is_bot: false,
+            state: PrState::Open,
+            is_draft: true,
+            labels: vec![],
+            comments_count: 0,
+            created_at_ms: 1,
+            updated_at_ms: 2,
+            fetched_at_ms: 3,
+            details: details.then(|| PrDetailsView {
+                base_ref: None,
+                my_review: None,
+                review_decision: None,
+                ci_state: None,
+                head_sha: Some("a".repeat(40)),
+                fetched_at_ms: 3,
+                ci_known: false,
+                ci_at_ms: 3,
+                waiting: None,
+                head_at_ms: None,
+                retention: crate::ci::Retention::default(),
+                review_known: false,
+            }),
+            seen_ms: None,
+        }
+    }
+
+    fn landed_row(pr: PrLink, release: Release, reverts: crate::landed::RevertLink) -> LandedRow {
+        LandedRow {
+            repo: "o/r".into(),
+            oid: "c".repeat(40),
+            headline: "Land it".into(),
+            author_login: Some("lena".into()),
+            landed_at_ms: 5,
+            kind: "push".into(),
+            actor_login: None,
+            position: 1,
+            pr,
+            ci: Ci::Pass,
+            failed: vec![],
+            release,
+            red: vec![],
+            reverts,
+            reverted_by: crate::landed::RevertLink::None,
+            retention: crate::ci::Retention::default(),
+        }
+    }
+
+    fn failed(code: crate::ErrorCode) -> Failed {
+        Failed {
+            code,
+            message: "stopped\u{202e} here".into(),
+        }
+    }
+
+    #[test]
+    fn every_record_shape_is_golden() {
+        let mut out: Vec<Value> = Vec::new();
+        let page = EventPage {
+            more: true,
+            next: 9,
+            cache_id: "0".repeat(32),
+            repos: 3,
+            failing: 1,
+            synced_at_ms: None,
+            complete_since_ms: Some(4),
+            ..EventPage::default()
+        };
+        out.push(activity_meta("me@github.com", &page, 10));
+        out.push(activity_end(&page));
+
+        let feed = Feed {
+            total: 3,
+            since_ms: 1,
+            repos: 2,
+            synced_at_ms: Some(2),
+            pending: 1,
+            ..Feed::default()
+        };
+        out.push(landed_meta("me@github.com", &feed, 10));
+        out.push(landed_end(&feed));
+        use crate::landed::RevertLink;
+        for (pr, release, reverts) in [
+            (PrLink::None, Release::NotYet, RevertLink::None),
+            (PrLink::Unknown, Release::NoReleases, RevertLink::Unknown),
+        ] {
+            out.push(landed(&landed_row(pr, release, reverts), 5));
+        }
+
+        out.push(search_meta("me@github.com", "token -x", 10));
+        out.push(search_commit(&CommitHit {
+            repo: "o/r".into(),
+            oid: "d".repeat(40),
+            headline: "Refresh the token".into(),
+            snippet: Snippet {
+                parts: vec![
+                    Part {
+                        text: "Refresh the ".into(),
+                        hit: false,
+                    },
+                    Part {
+                        text: "token".into(),
+                        hit: true,
+                    },
+                ],
+                cut_start: true,
+                cut_end: false,
+            },
+            pr: None,
+            author: None,
+            landed_at_ms: 6,
+            words: false,
+        }));
+        out.push(search_end(&Found {
+            total: 4,
+            commits_total: 2,
+            ..Found::default()
+        }));
+
+        let queue = NextQueue {
+            rows: vec![NextRow {
+                pr: summary(7, true),
+                reasons: vec![
+                    Reason::CiFailedOnMine,
+                    Reason::Blocked(vec![
+                        Blocker::Draft,
+                        Blocker::RequiredChecksFailing(vec!["Lint".into()]),
+                        Blocker::WorkflowsWaiting(2),
+                        Blocker::ReviewRequired(None),
+                        Blocker::ReviewRequired(Some(2)),
+                        Blocker::ThreadsUnresolved(3),
+                        Blocker::Unexplained,
+                    ]),
+                    Reason::InMergeQueue(QueueEntry {
+                        position: 2,
+                        state: "QUEUED".into(),
+                        eta_secs: Some(60),
+                    }),
+                ],
+            }],
+            unknown: Unknown {
+                merge_not_read: 1,
+                state_not_known: 2,
+                review_not_known: 3,
+            },
+            sources: vec![
+                (Source::ReviewRequested, None),
+                (
+                    Source::Mine,
+                    Some(SyncStatus {
+                        last_attempt_at_ms: 1,
+                        last_synced_at_ms: None,
+                        last_synced_end_ms: None,
+                        complete: None,
+                        total: None,
+                        last_error: Some(SyncError {
+                            code: "rate_limited".into(),
+                            message: "x".into(),
+                        }),
+                        hidden: None,
+                        next_allowed_at_ms: None,
+                        waiting_error: None,
+                    }),
+                ),
+            ],
+        };
+        out.push(next_meta("me@github.com", &queue, 10));
+        out.push(next_row(&queue.rows[0]));
+        out.push(next_end(&queue));
+
+        let view = PrView {
+            summary: summary(8, false),
+            body: String::new(),
+            node_id: "PR_8".into(),
+            detail: None,
+            since_review: None,
+            landing: None,
+        };
+        out.push(pr_status_meta("me@github.com", &view, 10));
+        out.push(pr_status(&view, 10));
+        let mut merged = view.clone();
+        merged.summary.state = PrState::Merged;
+        merged.summary.details = summary(8, true).details;
+        out.push(pr_status(&merged, 10));
+        out.push(pr_status_end());
+
+        out.extend(sync_records(
+            "me@github.com",
+            &SyncReport {
+                sections: vec![
+                    SectionSynced {
+                        key: "is:pr review-requested:@me".into(),
+                        title: "Needs my review".into(),
+                        result: Ok((true, 4)),
+                    },
+                    SectionSynced {
+                        key: "is:pr author:@me".into(),
+                        title: "Mine".into(),
+                        result: Err(failed(crate::ErrorCode::RateLimited)),
+                    },
+                ],
+                world: Ok(crate::events::WorldSync {
+                    repos: 2,
+                    new_events: 5,
+                    landed: 1,
+                    failed: vec![(1, "x".into())],
+                    unknown_config: vec![("o/gone".into(), "not found".into())],
+                }),
+                resync: vec![
+                    RepoResynced {
+                        repo: "o/r".into(),
+                        result: Ok((10, 3)),
+                    },
+                    RepoResynced {
+                        repo: "o/s".into(),
+                        result: Err(failed(crate::ErrorCode::Host)),
+                    },
+                ],
+            },
+            10,
+        ));
+        out.extend(sync_records(
+            "me@github.com",
+            &SyncReport {
+                sections: vec![],
+                world: Err(failed(crate::ErrorCode::Auth)),
+                resync: vec![],
+            },
+            10,
+        ));
+
+        let pr_ref = PrRef {
+            host: Host::github_com(),
+            full_name: "o/r".into(),
+            number: 7,
+        };
+        let plan = |id: u64| RerunPlan {
+            pr: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number: 7,
+            },
+            pr_ref: pr_ref.clone(),
+            run: RunInfo {
+                id,
+                name: "CI".into(),
+                attempt: 1,
+                status: "completed".into(),
+                conclusion: Some("failure".into()),
+                head_sha: "a".repeat(40),
+            },
+            failed: vec!["test".into()],
+            pr_head: None,
+        };
+        for (confirm, outcomes) in [
+            (false, vec![None]),
+            (
+                true,
+                vec![
+                    Some(RerunOutcome::Started { attempt: 2 }),
+                    Some(RerunOutcome::Accepted),
+                    Some(RerunOutcome::Unknown("lost".into())),
+                    Some(RerunOutcome::Failed("HTTP 403".into())),
+                ],
+            ),
+        ] {
+            out.extend(rerun_records(
+                "me@github.com",
+                &RerunReport {
+                    pr_ref: pr_ref.clone(),
+                    head: "a".repeat(40),
+                    confirm,
+                    runs: outcomes
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, o)| (plan(i as u64 + 1), o))
+                        .collect(),
+                },
+                10,
+            ));
+        }
+        // One line per record, as `--ndjson` prints them: the bytes count.
+        let lines: Vec<String> = out.iter().map(Value::to_string).collect();
+        insta::assert_snapshot!(lines.join("\n"));
     }
 }

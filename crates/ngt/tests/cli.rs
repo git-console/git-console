@@ -937,3 +937,43 @@ fn an_agent_gets_the_full_help_and_no_tui() {
             .contains("Commands:")
     );
 }
+
+/// NEX-82: `ngt schema` prints the committed schema, with no token and no
+/// network; one command, or a usage error that names the choices.
+#[test]
+fn schema_prints_the_committed_contract() {
+    let sb = Sandbox::new("schema");
+    let out = sb.run(&["schema"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let printed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let committed: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/specs/schema.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(printed, committed);
+    assert_eq!(printed["exit_statuses"]["read_only"], 8);
+
+    let one = sb.run(&["schema", "pr", "status"], &[]);
+    let one: serde_json::Value = serde_json::from_slice(&one.stdout).unwrap();
+    assert_eq!(
+        one["commands"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["pr status"]
+    );
+    let unknown = sb.run(&["schema", "doctor"], &[]);
+    assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
+    assert!(
+        json_error(&unknown)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("activity, landed")
+    );
+    let ndjson = sb.run(&["schema", "--ndjson"], &[]);
+    assert_eq!(ndjson.status.code(), Some(2), "{ndjson:?}");
+}

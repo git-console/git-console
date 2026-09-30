@@ -583,6 +583,9 @@ impl App {
             grammar::Command::Doctor(_) => {
                 return Err("doctor runs in a shell: ngt doctor".into());
             }
+            grammar::Command::Schema(_) => {
+                return Err("schema runs in a shell: ngt schema".into());
+            }
             grammar::Command::Next => {
                 self.bar = None;
                 // Pushed, the view asks for the queue (`reopen`).

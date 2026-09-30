@@ -24,6 +24,7 @@ pub mod merge;
 pub mod next;
 pub mod paths;
 pub mod provider;
+pub mod records;
 pub mod rerun;
 pub mod review;
 pub mod search;

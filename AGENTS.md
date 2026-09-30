@@ -131,7 +131,7 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
 - Do not add a dependency without an ADR. Approved crates, versions and features
-  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022, 0023); add an entry to `[workspace.dependencies]`
+  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022, 0023, 0025); add an entry to `[workspace.dependencies]`
   only in the PR that first uses it. cargo-shear fails on unused entries.
 - Docs are part of the product. When behaviour, contracts, setup or scope change,
   update the canonical doc in the same change. One canonical doc per topic; merge
@@ -545,6 +545,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   or `head` prints all of it. In live checks on the founder's account,
   read counts and states with python; never print the output (NEX-64
   printed private titles once).
+- Agent records are types in `crates/core/src/records.rs` (NEX-82, ADR
+  0025); `agent.rs` fills them. A new field is a struct field, then
+  `UPDATE_SCHEMA=1 cargo test -p ngt-core --lib records` records it in
+  `docs/specs/schema.json`. The gate refuses a removed, renamed or
+  narrowed field even then. Never enable schemars' `preserve_order`: it
+  reorders every record's keys.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

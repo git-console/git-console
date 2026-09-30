@@ -296,6 +296,18 @@ where
                 .await
                 .map(Printed::from)
         }
+        Command::Schema(args) => {
+            let command = (!args.command.is_empty()).then(|| args.command.join(" "));
+            let doc = ngt_core::records::document(command.as_deref())?;
+            Ok(Printed {
+                text: match out {
+                    OutputMode::Human => serde_json::to_string_pretty(&doc),
+                    OutputMode::Json | OutputMode::Ndjson => serde_json::to_string(&doc),
+                }
+                .map_err(|e| Error::Internal(format!("the schema does not print: {e}")))?,
+                status: 0,
+            })
+        }
         // Doctor must run even when the config is broken, so the binary
         // runs it before loading the config (`crates/ngt/src/doctor.rs`).
         Command::Doctor(_) => Err(Error::Internal("doctor runs before this point".into())),

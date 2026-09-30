@@ -32,6 +32,25 @@ pub enum Command {
     /// Find cached PRs (title, body, comments, commits) and landed commits.
     #[command(long_about = SEARCH_HELP)]
     Search(SearchArgs),
+    /// The JSON Schema of the records each command prints.
+    #[command(long_about = SCHEMA_HELP)]
+    Schema(SchemaArgs),
+}
+
+const SCHEMA_HELP: &str = "The JSON Schema of the records each command prints.
+
+Prints one JSON document: per command, the JSON Schema (2020-12) of its
+records (`meta`, the rows, `end`); the error line on stderr; and the exit
+status of each error code. Every field is always present; `null` and
+`\"unknown\"` are values its type names. Field names only grow. No
+account and no network.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct SchemaArgs {
+    /// Only this command, for example `next` or `pr status`. Default:
+    /// every command that prints records.
+    #[arg(value_name = "COMMAND", num_args = 0..)]
+    pub command: Vec<String>,
 }
 
 const NEXT_HELP: &str = "The PRs that wait on me, each with its reasons.

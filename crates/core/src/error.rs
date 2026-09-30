@@ -29,6 +29,17 @@ pub enum ErrorCode {
     ReadOnly,
 }
 
+impl schemars::JsonSchema for ErrorCode {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ErrorCode".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let codes: Vec<&str> = Self::ALL.iter().map(|c| c.as_str()).collect();
+        schemars::json_schema!({ "type": "string", "enum": codes })
+    }
+}
+
 impl serde::Serialize for ErrorCode {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         s.serialize_str(self.as_str())
@@ -36,6 +47,25 @@ impl serde::Serialize for ErrorCode {
 }
 
 impl ErrorCode {
+    /// Every code, for `ngt schema` (NEX-82).
+    pub const ALL: &[Self] = &[
+        Self::Usage,
+        Self::Auth,
+        Self::NotFound,
+        Self::RateLimited,
+        Self::RefusedWrite,
+        Self::Interrupted,
+        Self::Config,
+        Self::Io,
+        Self::Cache,
+        Self::Network,
+        Self::Host,
+        Self::NotImplemented,
+        Self::Internal,
+        Self::CursorGone,
+        Self::ReadOnly,
+    ];
+
     /// The name agents match on.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -293,6 +323,7 @@ mod tests {
             assert_eq!(code.as_str(), name);
             assert_eq!(code.exit_status(), status, "{name}");
         }
+        assert_eq!(ErrorCode::ALL.len(), table.len(), "ALL lists every code");
     }
 }
 

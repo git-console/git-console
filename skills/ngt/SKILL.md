@@ -95,4 +95,7 @@ ngt next      --ndjson [--sync]
   `read_only`: writes are off, nothing was sent; do not try another way. Errors are one JSON object on stderr, with `code`,
   `message` and often `remediation`.
 
-Record fields: [references/records.md](references/records.md).
+Record fields: [references/records.md](references/records.md). The
+machine form: `ngt schema [COMMAND]` prints the JSON Schema of each
+command's records, the error line and the exit statuses, with no account
+and no network.

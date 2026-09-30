@@ -2,7 +2,8 @@
 
 Field names only grow. Times are UTC milliseconds (`*_ms`). Host text is
 cleaned of control, bidi and invisible characters and listed in
-`meta.untrusted_fields`.
+`meta.untrusted_fields`. `ngt schema` prints the same as JSON Schema,
+from the types that build the records; this page explains the values.
 
 ## `ngt activity`
 

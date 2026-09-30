@@ -12,6 +12,7 @@ publish.workspace = true
 ngt-proto.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
+schemars.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 clap.workspace = true
@@ -27,6 +28,7 @@ two-face.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros", "test-util"] }
 proptest.workspace = true
+insta.workspace = true
 
 [lints]
 workspace = true
