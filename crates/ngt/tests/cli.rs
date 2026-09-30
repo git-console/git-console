@@ -889,3 +889,51 @@ fn read_only_refuses_a_confirmed_write_before_anything_else() {
         report["checks"][0]
     );
 }
+
+/// NEX-82: an agent's usage error carries the full help of the command it
+/// misused, not a pointer to `--help`; a person's does not. Bare `ngt`
+/// from an agent says to run a command.
+#[test]
+fn an_agent_gets_the_full_help_and_no_tui() {
+    let sb = Sandbox::new("agent-mode");
+    let misused = ["ci", "rerun", "--bogus"];
+    let agent = sb.run(&misused, &[("CLAUDECODE", "1")]);
+    assert_eq!(agent.status.code(), Some(2), "{agent:?}");
+    let help = json_error(&agent)["error"]["remediation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        help.contains("Usage: ngt ci rerun [OPTIONS] <PR>"),
+        "{help}"
+    );
+    assert!(help.contains("--confirm"), "{help}");
+    let person = sb.run(&misused, &[]);
+    assert_eq!(
+        json_error(&person)["error"]["remediation"],
+        "Run `ngt --help` for usage."
+    );
+    // A variable that people's terminals also set is no agent.
+    let cursor = sb.run(&misused, &[("CURSOR_TRACE_ID", "x")]);
+    assert_eq!(
+        json_error(&cursor)["error"]["remediation"],
+        "Run `ngt --help` for usage."
+    );
+
+    let bare = sb.run(&[], &[("CODEX_SANDBOX", "seatbelt")]);
+    assert_eq!(bare.status.code(), Some(2), "{bare:?}");
+    let err = json_error(&bare);
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("an agent runs ngt with a command"),
+        "{err}"
+    );
+    assert!(
+        err["error"]["remediation"]
+            .as_str()
+            .unwrap()
+            .contains("Commands:")
+    );
+}

@@ -38,6 +38,8 @@ Environment:
   NGT_LOG          log level, for example debug
   NGT_READ_ONLY    1: refuse every write (also [safety] read_only)
   NO_COLOR         set and not empty: no colour
+  CLAUDECODE, CODEX_SANDBOX, AI_AGENT and other agent variables:
+                   JSON output, no TUI, full help on a usage error
   GH_TOKEN, GITHUB_TOKEN  a token instead of the gh CLI's
                    (GH_ENTERPRISE_TOKEN for GitHub Enterprise Server)";
 
@@ -61,8 +63,8 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// activity, landed, pr status: print one JSON record per line (meta,
-    /// rows, end).
+    /// activity, landed, search, next, pr status, ci rerun, sync: print
+    /// one JSON record per line (meta, rows, end).
     #[arg(long, global = true, conflicts_with = "json")]
     pub ndjson: bool,
 
@@ -71,16 +73,17 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "CURSOR")]
     pub after: Option<String>,
 
-    /// activity, landed: only these row fields, comma-separated.
+    /// activity, landed, search: only these row fields, comma-separated.
     #[arg(long, global = true, value_name = "FIELDS", value_delimiter = ',')]
     pub fields: Option<Vec<String>>,
 
-    /// activity: rows per page, 1 to 2000. Default: 500.
+    /// activity: rows per page, 1 to 2000 (default 500). search: at most
+    /// this many PRs (at most 200).
     #[arg(long, global = true, value_name = "N")]
     pub limit: Option<usize>,
 
-    /// activity, landed, pr status: read the host first. Default: the
-    /// cache only.
+    /// activity, landed, next, pr status: read the host first. Default:
+    /// the cache only.
     #[arg(long, global = true)]
     pub sync: bool,
 
@@ -205,8 +208,9 @@ where
     }
     if !feed && !status && !rerun && !search && !next && cli.feed_flags() {
         return Err(Error::Usage(
-            "--ndjson, --after, --fields, --limit and --sync work only with `activity`, \
-             `landed`, `search` and `pr status`"
+            "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
+             print records: `activity`, `landed`, `search`, `next`, `pr status`, `ci rerun` \
+             and `sync`"
                 .into(),
         ));
     }

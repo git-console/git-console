@@ -386,6 +386,26 @@ pub fn missing_subcommand<S: AsRef<std::ffi::OsStr>>(root: &clap::Command, words
     format!("{what} needs a subcommand: {}", names.join(", "))
 }
 
+/// The full help of the deepest subcommand the words name, for an agent
+/// that misused it (NEX-82): gh prints the same instead of a short usage
+/// line. Words that name no subcommand (flags, values) are skipped.
+pub fn help_for<S: AsRef<std::ffi::OsStr>>(root: &clap::Command, words: &[S]) -> String {
+    let mut root = root.clone();
+    // Building sets each subcommand's full name (`ngt ci rerun`) for its
+    // usage line.
+    root.build();
+    let mut cmd = &mut root;
+    for word in words {
+        let Some(word) = word.as_ref().to_str() else {
+            break;
+        };
+        if cmd.find_subcommand(word).is_some() {
+            cmd = cmd.find_subcommand_mut(word).expect("found above");
+        }
+    }
+    cmd.render_long_help().to_string()
+}
+
 fn first_line(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default();
     line.strip_prefix("error: ").unwrap_or(line).to_owned()

@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Agent mode: when a variable that only AI coding agents set is present
+  (`CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`, `AI_AGENT`, …), ngt prints
+  JSON also on a terminal, refuses to start the TUI, and puts the
+  command's full help in a usage error. Nothing is recorded or sent
+  (NEX-82).
 - Read-only mode: `NGT_READ_ONLY=1` or `[safety] read_only = true`
   refuses every write (review actions and CI re-runs) before it is sent,
   in the CLI (exit 8, `read_only`) and the TUI. The variable cannot turn

@@ -13,14 +13,50 @@ pub enum OutputMode {
     Ndjson,
 }
 
+/// Whether an AI coding agent runs ngt (NEX-82), from the variables only
+/// agents set. gh's list (`internal/agents/detect.go`), without the ones
+/// that terminals people use by hand also set (`REPL_ID`,
+/// `CURSOR_TRACE_ID`, `TERM_PROGRAM=kiro`, a `.pi/agent` PATH,
+/// `GOOSE_PROVIDER`; founder, 2026-09-30). It changes only the output:
+/// nothing is recorded or sent.
+pub fn agent(env: impl Fn(&str) -> Option<String>) -> bool {
+    let set = |k: &str| env(k).is_some_and(|v| !v.is_empty());
+    // gh accepts `AI_AGENT` only as a name: letters, digits, `-`, `_`.
+    let named = env("AI_AGENT").is_some_and(|v| {
+        !v.is_empty()
+            && v.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    });
+    named
+        || env("AGENT").as_deref() == Some("amp")
+        || env("CURSOR_EXTENSION_HOST_ROLE").as_deref() == Some("agent-exec")
+        || [
+            "CODEX_SANDBOX",
+            "CODEX_CI",
+            "CODEX_THREAD_ID",
+            "GEMINI_CLI",
+            "COPILOT_CLI",
+            "OPENCODE",
+            "ANTIGRAVITY_AGENT",
+            "AUGMENT_AGENT",
+            "CLAUDE_CODE_IS_COWORK",
+            "CLAUDECODE",
+            "CLAUDE_CODE",
+            "CURSOR_AGENT",
+        ]
+        .iter()
+        .any(|k| set(k))
+}
+
 impl OutputMode {
     /// Decide before argument parsing, so usage errors also follow the mode.
-    /// `--json` anywhere, or stdout not a terminal, means JSON.
-    pub fn detect(args: &[OsString], stdout_is_terminal: bool) -> Self {
+    /// `--json` anywhere, stdout not a terminal, or an agent (NEX-82, also
+    /// in a pty) means JSON.
+    pub fn detect(args: &[OsString], stdout_is_terminal: bool, agent: bool) -> Self {
         let json_flag = args.iter().skip(1).any(|a| a == "--json");
         if args.iter().skip(1).any(|a| a == "--ndjson") {
             Self::Ndjson
-        } else if json_flag || !stdout_is_terminal {
+        } else if json_flag || !stdout_is_terminal || agent {
             Self::Json
         } else {
             Self::Human
@@ -29,19 +65,22 @@ impl OutputMode {
 }
 
 /// The error line. JSON shape (additive-only after 1.0):
-/// `{"error":{"code":"auth","message":"…","remediation":"…"}}`.
-pub fn render_error(err: &Error, mode: OutputMode) -> String {
+/// `{"error":{"code":"auth","message":"…","remediation":"…"}}`. `help`,
+/// when given, replaces the remediation: the full help for an agent's
+/// usage error (NEX-82).
+pub fn render_error(err: &Error, mode: OutputMode, help: Option<&str>) -> String {
+    let remediation = help.map(str::to_owned).or_else(|| err.remediation());
     match mode {
         OutputMode::Json | OutputMode::Ndjson => {
             let mut body = serde_json::Map::new();
             body.insert("code".into(), err.code().as_str().into());
             body.insert("message".into(), err.to_string().into());
-            if let Some(hint) = err.remediation() {
+            if let Some(hint) = remediation {
                 body.insert("remediation".into(), hint.into());
             }
             serde_json::json!({ "error": body }).to_string()
         }
-        OutputMode::Human => match err.remediation() {
+        OutputMode::Human => match remediation {
             Some(hint) => format!("error: {err}\nhint: {hint}"),
             None => format!("error: {err}"),
         },
@@ -49,8 +88,12 @@ pub fn render_error(err: &Error, mode: OutputMode) -> String {
 }
 
 /// Print an error to stderr. A closed stderr is ignored: there is no one to tell.
-pub fn print_error(err: &Error, mode: OutputMode) {
-    let _ = writeln!(std::io::stderr().lock(), "{}", render_error(err, mode));
+pub fn print_error(err: &Error, mode: OutputMode, help: Option<&str>) {
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "{}",
+        render_error(err, mode, help)
+    );
 }
 
 #[cfg(test)]
@@ -64,29 +107,78 @@ mod tests {
     #[test]
     fn json_when_flagged_or_piped() {
         assert_eq!(
-            OutputMode::detect(&args(&["ngt", "pr", "list"]), true),
+            OutputMode::detect(&args(&["ngt", "pr", "list"]), true, false),
             OutputMode::Human
         );
         assert_eq!(
-            OutputMode::detect(&args(&["ngt", "pr", "list"]), false),
+            OutputMode::detect(&args(&["ngt", "pr", "list"]), false, false),
             OutputMode::Json
         );
         assert_eq!(
-            OutputMode::detect(&args(&["ngt", "pr", "--json", "list"]), true),
+            OutputMode::detect(&args(&["ngt", "pr", "--json", "list"]), true, false),
             OutputMode::Json
         );
         // The program name is never a flag.
         assert_eq!(
-            OutputMode::detect(&args(&["--json"]), true),
+            OutputMode::detect(&args(&["--json"]), true, false),
             OutputMode::Human
         );
+        // An agent gets JSON in a pty too; `--ndjson` still wins.
+        assert_eq!(
+            OutputMode::detect(&args(&["ngt", "pr", "list"]), true, true),
+            OutputMode::Json
+        );
+        assert_eq!(
+            OutputMode::detect(&args(&["ngt", "--ndjson", "next"]), true, true),
+            OutputMode::Ndjson
+        );
+    }
+
+    /// NEX-82: only variables that agents alone set; not the ones that
+    /// terminals people use by hand also set.
+    #[test]
+    fn agents_are_found_by_the_variables_only_agents_set() {
+        let with = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| *name == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        for found in [
+            &[("CLAUDECODE", "1")][..],
+            &[("CODEX_SANDBOX", "seatbelt")],
+            &[("CODEX_THREAD_ID", "t")],
+            &[("GEMINI_CLI", "1")],
+            &[("CURSOR_AGENT", "1")],
+            &[("CURSOR_EXTENSION_HOST_ROLE", "agent-exec")],
+            &[("AGENT", "amp")],
+            &[("AI_AGENT", "my-agent_2")],
+        ] {
+            assert!(agent(with(found)), "{found:?}");
+        }
+        for not in [
+            &[][..],
+            &[("CLAUDECODE", "")],
+            &[("AGENT", "smith")],
+            &[("AI_AGENT", "not a name")],
+            &[("REPL_ID", "x")],
+            &[("CURSOR_TRACE_ID", "x")],
+            &[("TERM_PROGRAM", "kiro")],
+            &[("PATH", "/home/me/.pi/agent/bin")],
+            &[("GOOSE_PROVIDER", "openai")],
+            &[("CURSOR_EXTENSION_HOST_ROLE", "user")],
+        ] {
+            assert!(!agent(with(not)), "{not:?}");
+        }
     }
 
     #[test]
     fn json_error_shape() {
         let err = Error::Usage("no command".into());
         let v: serde_json::Value =
-            serde_json::from_str(&render_error(&err, OutputMode::Json)).unwrap();
+            serde_json::from_str(&render_error(&err, OutputMode::Json, None)).unwrap();
         assert_eq!(v["error"]["code"], "usage");
         assert_eq!(v["error"]["message"], "no command");
         assert!(v["error"]["remediation"].is_string());
@@ -94,6 +186,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&render_error(
             &Error::Internal("x".into()),
             OutputMode::Json,
+            None,
         ))
         .unwrap();
         assert!(v["error"].get("remediation").is_none());
@@ -101,7 +194,7 @@ mod tests {
 
     #[test]
     fn human_error_has_hint_line() {
-        let text = render_error(&Error::Usage("no command".into()), OutputMode::Human);
+        let text = render_error(&Error::Usage("no command".into()), OutputMode::Human, None);
         assert!(text.starts_with("error: no command\nhint: "), "{text}");
     }
 }

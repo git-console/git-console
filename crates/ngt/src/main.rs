@@ -32,7 +32,14 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     let stdin_tty = std::io::stdin().is_terminal();
     let stdout_tty = std::io::stdout().is_terminal();
-    let out = OutputMode::detect(&args, stdout_tty);
+    let agent = output::agent(|k| std::env::var(k).ok());
+    let out = OutputMode::detect(&args, stdout_tty, agent);
+    // An agent's usage error carries the full help (NEX-82).
+    let fail = |err: &Error| {
+        let help = (agent && err.code() == ngt_core::ErrorCode::Usage)
+            .then(|| grammar::help_for(&Cli::command(), &args[1..]));
+        fail(err, out, help.as_deref())
+    };
 
     let cli = match Cli::try_parse_from(&args) {
         Ok(cli) => cli,
@@ -40,7 +47,7 @@ fn main() -> ExitCode {
             // `ngt pr`: clap's text starts with the help title, which is no
             // error message. Name the missing part instead.
             let err = Error::Usage(grammar::missing_subcommand(&Cli::command(), &args[1..]));
-            return fail(&err, out);
+            return fail(&err);
         }
         Err(e) if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) => {
             // A closed pipe (`ngt --help | head -1`) is not an error.
@@ -51,24 +58,24 @@ fn main() -> ExitCode {
             let message = e.render().to_string();
             let first = message.lines().next().unwrap_or_default();
             let err = Error::Usage(first.strip_prefix("error: ").unwrap_or(first).to_owned());
-            return fail(&err, out);
+            return fail(&err);
         }
     };
 
-    match run(&cli, stdin_tty, stdout_tty, out) {
+    match run(&cli, stdin_tty, stdout_tty, out, agent) {
         Ok(status) => {
             // The log writer is a thread: without a flush, the lines of
             // the last moments (the TUI's run times, NEX-93) can be lost.
             crate::log::flush_global(Duration::from_millis(500));
             ExitCode::from(status)
         }
-        Err(err) => fail(&err, out),
+        Err(err) => fail(&err),
     }
 }
 
 /// Returns the exit status on success: 0, or 128 + signal number when a
 /// signal stopped the TUI.
-fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<u8> {
+fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: bool) -> Result<u8> {
     let env_account = std::env::var("NGT_ACCOUNT").ok();
     let account = Selector::from_flag_or_env(cli.account.as_deref(), env_account.as_deref())?;
 
@@ -91,6 +98,14 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode) -> Result<
         );
     }
 
+    // The TUI is for a person; an agent would wait on it for ever.
+    if cli.command.is_none() && agent {
+        return Err(Error::Usage(
+            "an agent runs ngt with a command, not the TUI; start with `ngt next --json`, \
+             or see `ngt --help`"
+                .into(),
+        ));
+    }
     if cli.command.is_none() && cli.output_flags() {
         return Err(Error::Usage(
             "--json, --ndjson and the other output flags need a command; see `ngt --help`".into(),
@@ -286,9 +301,9 @@ fn debug_host_error() -> Result<()> {
 
 /// Log the error, make sure it reaches the file, then report it. The log
 /// gets `log_text`: the host's message stays out of it (ADR 0008).
-fn fail(err: &Error, out: OutputMode) -> ExitCode {
+fn fail(err: &Error, out: OutputMode, help: Option<&str>) -> ExitCode {
     tracing::error!(code = err.code().as_str(), "{}", err.log_text());
     crate::log::flush_global(Duration::from_millis(500));
-    output::print_error(err, out);
+    output::print_error(err, out, help);
     ExitCode::from(err.code().exit_status())
 }

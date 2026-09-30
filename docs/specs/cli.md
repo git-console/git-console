@@ -7,7 +7,18 @@ additive-only after 1.0.
 ## Output
 
 - Human text on a terminal. JSON when `--json` is given or stdout is not a
-  terminal. An output flag without a command is a usage error. `--ndjson` (`activity`, `landed`, `search`, `pr status`, `ci rerun`): one JSON record per line.
+  terminal. An output flag without a command is a usage error. `--ndjson` (`activity`, `landed`, `search`, `next`, `pr status`, `ci rerun`, `sync`): one JSON record per line.
+- **Agent mode** (NEX-82): when a variable that only AI coding agents set
+  is present (`AI_AGENT` with a name of letters, digits, `-` and `_`;
+  `AGENT=amp`; `CODEX_SANDBOX`, `CODEX_CI`, `CODEX_THREAD_ID`;
+  `GEMINI_CLI`; `COPILOT_CLI`; `OPENCODE`; `ANTIGRAVITY_AGENT`;
+  `AUGMENT_AGENT`; `CLAUDE_CODE_IS_COWORK`; `CLAUDECODE`; `CLAUDE_CODE`;
+  `CURSOR_AGENT`; `CURSOR_EXTENSION_HOST_ROLE=agent-exec`), output is JSON
+  also on a terminal, `ngt` without a command is a usage error instead of
+  the TUI, and a usage error's `remediation` holds the full help of the
+  command. Variables that terminals people use by hand also set
+  (`REPL_ID`, `CURSOR_TRACE_ID`, `TERM_PROGRAM=kiro`, `GOOSE_PROVIDER`)
+  do not count. Only the output changes: nothing is recorded or sent.
 - `ngt` without a command starts the TUI. It is a usage error (2) when
   stdin or stdout is not a terminal, and when `TERM` is unset or `dumb`
   (`docs/specs/terminals.md`).

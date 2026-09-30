@@ -103,6 +103,11 @@ impl Pty {
 
     /// With `env` over the sandbox's environment; an empty value unsets.
     fn spawn_with(sb: &Sandbox, env: &[(&str, &str)]) -> Self {
+        Self::spawn_args(sb, &[], env)
+    }
+
+    /// `ngt` with `args`, and `env` as in `spawn_with`.
+    fn spawn_args(sb: &Sandbox, args: &[&str], env: &[(&str, &str)]) -> Self {
         let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         // Neither end may pass to the app: with its own copy of the master
         // it never sees a hang-up, and outlives a failed test (NEX-113).
@@ -130,6 +135,7 @@ impl Pty {
         // The app finds its terminal through stdin and stdout; it does not
         // need the pty as its controlling terminal.
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ngt"));
+        cmd.args(args);
         // Its own process group, as a shell gives each job: Ctrl-Z stops
         // the group, and must never stop the test runner.
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
@@ -650,6 +656,42 @@ fn a_dumb_terminal_gets_a_clear_error() {
         assert!(text.contains("ngt pr list"), "{text}");
         assert!(find(&pty.bytes, b"\x1b[?1049h").is_none(), "{text}");
     }
+}
+
+/// NEX-82: an agent in a pty gets no TUI (it would wait for ever) and
+/// JSON by default; a person in the same pty gets the human text.
+#[test]
+fn an_agent_in_a_terminal_gets_json_and_no_tui() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("agent-pty");
+    let run = |args: &[&str], env: &[(&str, &str)]| {
+        let mut pty = Pty::spawn_args(&sb, args, env);
+        let end = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = pty.child.try_wait().unwrap() {
+                break status.code();
+            }
+            assert!(Instant::now() < end, "ngt {args:?} did not exit");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        while let Ok(chunk) = pty.output.recv_timeout(Duration::from_millis(200)) {
+            pty.bytes.extend_from_slice(&chunk);
+        }
+        (status, std::mem::take(&mut pty.bytes))
+    };
+    let (status, bytes) = run(&[], &[("CLAUDECODE", "1")]);
+    let text = String::from_utf8_lossy(&bytes);
+    assert_eq!(status, Some(2), "{text}");
+    assert!(text.trim_start().starts_with("{\"error\""), "{text}");
+    assert!(text.contains("an agent runs ngt with a command"), "{text}");
+    assert!(find(&bytes, b"\x1b[?1049h").is_none(), "no TUI: {text}");
+
+    let (_, bytes) = run(&["doctor"], &[("CLAUDECODE", "1")]);
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.trim_start().starts_with('{'), "JSON: {text}");
+    let (_, bytes) = run(&["doctor"], &[]);
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.trim_start().starts_with("ngt "), "human: {text}");
 }
 
 /// Every frame the app draws starts and ends with the DEC 2026 markers.
