@@ -27,6 +27,11 @@ pub enum ErrorCode {
     CursorGone,
     /// A write in read-only mode (NEX-82). Nothing was sent.
     ReadOnly,
+    /// `watch`: the PR closed or merged before the state came (NEX-81).
+    /// An exit status, not an error: the `end` record says it.
+    WatchEnded,
+    /// `watch`: the state had not come at the timeout (NEX-81).
+    WatchTimeout,
 }
 
 impl schemars::JsonSchema for ErrorCode {
@@ -64,6 +69,8 @@ impl ErrorCode {
         Self::Internal,
         Self::CursorGone,
         Self::ReadOnly,
+        Self::WatchEnded,
+        Self::WatchTimeout,
     ];
 
     /// The name agents match on.
@@ -84,6 +91,8 @@ impl ErrorCode {
             Self::Internal => "internal",
             Self::CursorGone => "cursor_gone",
             Self::ReadOnly => "read_only",
+            Self::WatchEnded => "watch_ended",
+            Self::WatchTimeout => "watch_timeout",
         }
     }
 
@@ -97,6 +106,8 @@ impl ErrorCode {
             Self::RefusedWrite => 6,
             Self::CursorGone => 7,
             Self::ReadOnly => 8,
+            Self::WatchEnded => 9,
+            Self::WatchTimeout => 10,
             Self::Interrupted => 130,
             Self::Config
             | Self::Io
@@ -318,6 +329,8 @@ mod tests {
             (ErrorCode::Internal, "internal", 1),
             (ErrorCode::CursorGone, "cursor_gone", 7),
             (ErrorCode::ReadOnly, "read_only", 8),
+            (ErrorCode::WatchEnded, "watch_ended", 9),
+            (ErrorCode::WatchTimeout, "watch_timeout", 10),
         ];
         for (code, name, status) in table {
             assert_eq!(code.as_str(), name);

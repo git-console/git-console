@@ -35,6 +35,67 @@ pub enum Command {
     /// The JSON Schema of the records each command prints.
     #[command(long_about = SCHEMA_HELP)]
     Schema(SchemaArgs),
+    /// Wait for a state and print each change (for agents' monitors).
+    #[command(subcommand)]
+    Watch(WatchCommand),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum WatchCommand {
+    /// Wait until a pull request reaches a state; one line per change.
+    #[command(long_about = WATCH_HELP)]
+    Pr(WatchPrArgs),
+}
+
+const WATCH_HELP: &str = "Wait until a pull request reaches a state; one line per change.
+
+Reads the PR from GitHub every --interval (1 point each) and prints a JSON
+record per line: `meta`, a `state` record each time the checks, the
+verdict or the newest review or comment change (no heartbeat), and `end`.
+It stops when the --until state comes (exit 0), when the PR closes or
+merges first (exit 9), or at --timeout (exit 10); a rate limit or a
+refused token stops it with that error. Built for monitors that turn each
+line into an event.
+
+States: checks (every check finished), failure (a check failed), ready
+(pr status says ready), merged, review (a new review or review comment).";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct WatchPrArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// The state to wait for.
+    #[arg(long, value_enum)]
+    pub until: crate::watch::Until,
+    /// Seconds between reads (at least 10).
+    #[arg(long, value_name = "SECS", default_value_t = crate::watch::DEFAULT_INTERVAL_SECS)]
+    pub interval: u64,
+    /// Seconds before it gives up (exit 10).
+    #[arg(long, value_name = "SECS", default_value_t = crate::watch::DEFAULT_TIMEOUT_SECS)]
+    pub timeout: u64,
+}
+
+impl WatchPrArgs {
+    /// The watch's settings; a too short interval or a timeout shorter
+    /// than one interval is a usage error.
+    pub fn plan(&self) -> crate::Result<crate::watch::Plan> {
+        use crate::watch::MIN_INTERVAL_SECS;
+        if self.interval < MIN_INTERVAL_SECS {
+            return Err(crate::Error::Usage(format!(
+                "--interval must be at least {MIN_INTERVAL_SECS} seconds"
+            )));
+        }
+        if self.timeout < self.interval {
+            return Err(crate::Error::Usage(
+                "--timeout must be at least one --interval".into(),
+            ));
+        }
+        Ok(crate::watch::Plan {
+            until: self.until,
+            interval_ms: self.interval * 1000,
+            timeout_ms: self.timeout * 1000,
+        })
+    }
 }
 
 const SCHEMA_HELP: &str = "The JSON Schema of the records each command prints.

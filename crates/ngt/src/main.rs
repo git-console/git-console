@@ -115,6 +115,29 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
         launch_mode(cli.command.is_some(), stdin_tty, stdout_tty),
         &cli.command,
     ) {
+        // `watch` streams: each record is printed and flushed as it comes.
+        (Mode::Cli, Some(grammar::Command::Watch(grammar::WatchCommand::Pr(args)))) => {
+            ngt_cli::watch_flags(cli)?;
+            let plan = args.plan()?;
+            let target = grammar::PrTarget::parse(&args.pr)?;
+            let emit = |record: serde_json::Value| {
+                if let Some(line) = ngt_cli::watch_line(&record, out) {
+                    let mut stdout = std::io::stdout().lock();
+                    // A closed pipe is not an error; the watch goes on.
+                    let _ = writeln!(stdout, "{line}");
+                    let _ = stdout.flush();
+                }
+            };
+            let outcome = runtime(false)?.block_on(session::watch_pr(
+                dirs.clone(),
+                account.clone(),
+                read_only,
+                target,
+                plan,
+                emit,
+            ))?;
+            Ok(outcome.exit_status())
+        }
         (Mode::Cli, Some(_)) => {
             let repos = loaded.config.changes.repos.clone();
             let sections = loaded.sections.clone();

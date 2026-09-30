@@ -586,6 +586,9 @@ impl App {
             grammar::Command::Schema(_) => {
                 return Err("schema runs in a shell: ngt schema".into());
             }
+            grammar::Command::Watch(_) => {
+                return Err("watch runs in a shell: ngt watch pr <PR> --until <state>".into());
+            }
             grammar::Command::Next => {
                 self.bar = None;
                 // Pushed, the view asks for the queue (`reopen`).

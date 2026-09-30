@@ -110,3 +110,15 @@ comment came; pass `end.next` to `--after` for only what is new since.
 | `comments[]` | `id`, `author` (`null`: a deleted account), `author_kind` (`user`, `bot`, `unknown`), `association` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, … verbatim, or `"unknown"`), `created_at_ms`, `new` (after the cursor), `body` (at most 4 KB), `body_truncated`, `hidden_markup` |
 | `end` | `count`, `matched`, `bytes`, `more` (a thread did not fit: call again with `--after next`), `next` (the cursor) |
 
+## `ngt watch pr <PR> --until <state>` (NEX-81)
+
+A stream, one record per line, flushed as they come: `meta`, a `state`
+record each time something changes (no heartbeat), `end`. Exit 0: the
+state came; 9: the PR closed or merged first; 10: `--timeout`.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"watch pr"`), `account`, `read_at_ms`, `pr`, `until`, `interval_secs`, `timeout_secs`, `untrusted_fields`, `trust` |
+| `state` | `at_ms`, `pr_state` (`open`, `closed`, `merged`), `head`, `checks` (`total`, `passed`, `failed`, `cancelled`, `running`, `unknown`, `complete`), `failed_checks` (at most 10 names), `verdict` (as `pr status`), `newest_review_ms`, `newest_comment` |
+| `end` | `until`, `outcome` (`reached`, `pr_closed`, `pr_merged`, `timeout`), `polls`, `elapsed_ms` |
+

@@ -740,16 +740,11 @@ pub fn next_end(q: &crate::next::NextQueue) -> Value {
     }))
 }
 
-/// Why one PR waits (NEX-79): the verdict, the blockers as fixed codes,
-/// and the facts they come from. What ngt does not know for the PR's
-/// head is `"unknown"`, never a guess.
-pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Value {
-    use crate::merge::{self, Verdict};
-    use ngt_proto::{PrState, ReviewDecision};
-    let s = &pr.summary;
-    let row = s.details.as_ref();
-    let (verdict, blockers) = merge::of(s, pr.detail.as_ref());
-    let verdict_code = match (s.state, &verdict) {
+/// The `pr status` verdict as its code: a closed or merged PR says so.
+pub fn verdict_code(state: ngt_proto::PrState, verdict: &crate::merge::Verdict) -> &'static str {
+    use crate::merge::Verdict;
+    use ngt_proto::PrState;
+    match (state, verdict) {
         (PrState::Merged, _) => "merged",
         (PrState::Closed, _) => "closed",
         (PrState::Open, Verdict::Ready) => "ready",
@@ -757,7 +752,19 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Va
         (PrState::Open, Verdict::InQueue(_)) => "in_merge_queue",
         (PrState::Open, Verdict::Unknown) => "unknown",
         (PrState::Open, Verdict::NotRead) => "not_read",
-    };
+    }
+}
+
+/// Why one PR waits (NEX-79): the verdict, the blockers as fixed codes,
+/// and the facts they come from. What ngt does not know for the PR's
+/// head is `"unknown"`, never a guess.
+pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Value {
+    use crate::merge;
+    use ngt_proto::{PrState, ReviewDecision};
+    let s = &pr.summary;
+    let row = s.details.as_ref();
+    let (verdict, blockers) = merge::of(s, pr.detail.as_ref());
+    let verdict_code = verdict_code(s.state, &verdict);
     // The facts of the stored detail, while it is for the row's head.
     let head = row.and_then(|r| r.head_sha.as_deref());
     let facts = pr
@@ -1215,6 +1222,71 @@ pub fn rerun_records(
         sent: report.confirm,
     }));
     out.into_iter().map(value).collect()
+}
+
+/// Host text in `watch pr` records (NEX-81).
+pub const UNTRUSTED_WATCH: &[&str] = &["failed_checks"];
+
+/// The `meta` record of `watch pr`.
+pub fn watch_meta(
+    account: &str,
+    pr: &crate::cache::PrView,
+    plan: crate::watch::Plan,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Value {
+    use crate::records::WatchRecord as W;
+    value(W::Meta(r::WatchMeta {
+        schema: SCHEMA,
+        command: "watch pr",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        pr: pr.summary.pr_ref.to_string(),
+        until: plan.until.as_str(),
+        interval_secs: plan.interval_ms / 1000,
+        timeout_secs: plan.timeout_ms / 1000,
+        untrusted_fields: UNTRUSTED_WATCH,
+        trust: Trust::host_text(vis.of_id(pr.summary.id.repo_db_id)),
+    }))
+}
+
+/// A `state` record of `watch pr`.
+pub fn watch_state(s: &crate::watch::State, now_ms: i64) -> Value {
+    use crate::records::WatchRecord as W;
+    value(W::State(r::WatchState {
+        at_ms: now_ms,
+        pr_state: s.pr_state,
+        head: s.head.clone(),
+        checks: r::WatchChecks {
+            total: s.total,
+            passed: s.passed,
+            failed: s.failed,
+            cancelled: s.cancelled,
+            running: s.running,
+            unknown: s.unknown,
+            complete: s.checks_complete,
+        },
+        failed_checks: s.failed_checks.clone(),
+        verdict: s.verdict,
+        newest_review_ms: s.newest_review_ms,
+        newest_comment: s.newest_comment,
+    }))
+}
+
+/// The `end` record of `watch pr`.
+pub fn watch_end(
+    until: crate::watch::Until,
+    outcome: crate::watch::Outcome,
+    polls: u64,
+    elapsed_ms: u64,
+) -> Value {
+    use crate::records::WatchRecord as W;
+    value(W::End(r::WatchEnd {
+        until: until.as_str(),
+        outcome: outcome.as_str(),
+        polls,
+        elapsed_ms,
+    }))
 }
 
 /// Host text in `pr threads` records (NEX-81).
@@ -2019,6 +2091,25 @@ mod golden {
                 10,
                 &vis,
             ));
+        }
+        // `watch pr` (NEX-81): meta, a state as stored, and each end.
+        {
+            use crate::watch::{Outcome, Plan, State, Until};
+            let plan = Plan {
+                until: Until::Checks,
+                interval_ms: 30_000,
+                timeout_ms: 1_500_000,
+            };
+            out.push(watch_meta("me@github.com", &view, plan, 10, &vis));
+            out.push(watch_state(&State::of(&merged), 11));
+            for outcome in [
+                Outcome::Reached,
+                Outcome::PrClosed,
+                Outcome::PrMerged,
+                Outcome::Timeout,
+            ] {
+                out.push(watch_end(Until::Review, outcome, 3, 60_000));
+            }
         }
         // One line per record, as `--ndjson` prints them: the bytes count.
         let lines: Vec<String> = out.iter().map(Value::to_string).collect();

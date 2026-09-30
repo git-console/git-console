@@ -47,3 +47,9 @@ expression: "lines.join(\"\\n\")"
 {"account":"me@github.com","after":null,"command":"pr threads","max_bytes":32768,"pr":"o/r#8","read_at_ms":10,"schema":1,"synced_at_ms":null,"threads_complete":false,"threads_total":0,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"meta","unresolved":true,"untrusted_fields":["path","author","body","hunk"]}
 {"comments":[{"association":"unknown","author":null,"author_kind":"unknown","body":"Fix this.\n<details>more</details>","body_truncated":false,"created_at_ms":4,"hidden_markup":true,"id":11,"new":true}],"comments_left_out":0,"comments_total":3,"hunk":"@@ -1 +1 @@\n+fn a() {}","hunk_truncated":false,"id":"PRRT_1","line":null,"original_line":9,"outdated":true,"path":"src/lib.rs","resolved":false,"side":"RIGHT","start_line":null,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"thread","viewer_can_resolve":"unknown"}
 {"bytes":65,"count":1,"matched":1,"more":false,"next":"t1.11","type":"end"}
+{"account":"me@github.com","command":"watch pr","interval_secs":30,"pr":"o/r#8","read_at_ms":10,"schema":1,"timeout_secs":1500,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"meta","until":"checks","untrusted_fields":["failed_checks"]}
+{"at_ms":11,"checks":{"cancelled":0,"complete":false,"failed":0,"passed":0,"running":0,"total":0,"unknown":0},"failed_checks":[],"head":null,"newest_comment":null,"newest_review_ms":null,"pr_state":"merged","type":"state","verdict":"merged"}
+{"elapsed_ms":60000,"outcome":"reached","polls":3,"type":"end","until":"review"}
+{"elapsed_ms":60000,"outcome":"pr_closed","polls":3,"type":"end","until":"review"}
+{"elapsed_ms":60000,"outcome":"pr_merged","polls":3,"type":"end","until":"review"}
+{"elapsed_ms":60000,"outcome":"timeout","polls":3,"type":"end","until":"review"}

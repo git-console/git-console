@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt watch pr <PR> --until checks|failure|ready|merged|review` waits
+  for a PR's state and prints one record per change, for agents'
+  background monitors: no heartbeat, every end printed, exit 0 when the
+  state came, 9 when the PR closed or merged first, 10 at the timeout
+  (NEX-81).
 - `ngt pr threads <PR>` lists a PR's review threads for agents: each
   with the ID to resolve it, its file, line and diff end, and its
   comments with each author's tie to the repo. Pending comments are left

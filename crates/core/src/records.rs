@@ -838,6 +838,73 @@ pub struct ThreadsEnd {
     pub next: Option<String>,
 }
 
+// `ngt watch pr`
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WatchRecord {
+    Meta(WatchMeta),
+    State(WatchState),
+    End(WatchEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WatchMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    pub pr: String,
+    /// `checks`, `failure`, `ready`, `merged` or `review`.
+    pub until: &'static str,
+    pub interval_secs: u64,
+    pub timeout_secs: u64,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// The PR's checks on its head, the newest of each kind.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WatchChecks {
+    pub total: usize,
+    /// Passed or skipped.
+    pub passed: usize,
+    pub failed: usize,
+    pub cancelled: usize,
+    pub running: usize,
+    /// A state ngt does not know.
+    pub unknown: usize,
+    /// Every check of the head was read.
+    pub complete: bool,
+}
+
+/// Printed when what the watch compares changed (and first).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WatchState {
+    pub at_ms: i64,
+    /// `open`, `closed` or `merged`.
+    pub pr_state: &'static str,
+    pub head: Option<String>,
+    pub checks: WatchChecks,
+    /// At most 10 names.
+    pub failed_checks: Vec<String>,
+    /// The `pr status` verdict.
+    pub verdict: &'static str,
+    /// The newest review's time, and the newest review comment's ID.
+    pub newest_review_ms: Option<i64>,
+    pub newest_comment: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WatchEnd {
+    pub until: &'static str,
+    /// `reached` (exit 0), `pr_closed` or `pr_merged` (exit 9), `timeout`
+    /// (exit 10).
+    pub outcome: &'static str,
+    pub polls: u64,
+    pub elapsed_ms: u64,
+}
+
 /// A record as the printers take it: keys sorted.
 pub fn value(record: impl Serialize) -> serde_json::Value {
     serde_json::to_value(record).expect("records hold only strings, numbers and lists")
@@ -856,6 +923,7 @@ pub const COMMANDS: &[&str] = &[
     "ci rerun",
     "ci failures",
     "sync",
+    "watch pr",
 ];
 
 /// The error line on stderr.
@@ -892,6 +960,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "pr threads" => generator().into_root_schema_for::<ThreadsRecord>(),
         "ci rerun" => generator().into_root_schema_for::<RerunRecord>(),
         "ci failures" => generator().into_root_schema_for::<FailuresRecord>(),
+        "watch pr" => generator().into_root_schema_for::<WatchRecord>(),
         "sync" => generator().into_root_schema_for::<SyncRecord>(),
         _ => return None,
     })

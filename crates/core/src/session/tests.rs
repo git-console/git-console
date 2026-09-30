@@ -5544,3 +5544,116 @@ async fn failures_read_each_failed_job_and_stop_at_a_rate_limit() {
         .unwrap_err();
     assert_eq!(err.code(), crate::ErrorCode::RateLimited);
 }
+
+/// NEX-81: `watch pr` prints a state only when it changes, rides out a
+/// network hiccup, and ends when the checks finish.
+#[tokio::test(start_paused = true)]
+async fn watch_prints_changes_and_ends_when_its_state_comes() {
+    use crate::watch::{Outcome, Plan, Until};
+    fresh_clock();
+    let dir = Dir::new("watch");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let mut running = detail_of(1, "SUCCESS");
+    running.checks[0].status = Some("IN_PROGRESS".into());
+    running.checks[0].conclusion = None;
+    let done = detail_of(1, "SUCCESS");
+    let hiccup = || {
+        Err(Error::Network {
+            host: "github.com".into(),
+            message: "reset".into(),
+        })
+    };
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let plan = |until| Plan {
+        until,
+        interval_ms: 30_000,
+        timeout_ms: 1_500_000,
+    };
+    let fake = Fake(state.clone());
+    let watch = |until| {
+        let (fake, cache, target) = (&fake, &cache, &target);
+        async move {
+            let mut lines = Vec::new();
+            let r = crate::watch::run(
+                fake,
+                cache,
+                target,
+                plan(until),
+                clock,
+                |v| lines.push(v),
+                "me@github.com",
+            )
+            .await;
+            (r, lines)
+        }
+    };
+
+    state.by_number.lock().unwrap().extend([
+        Ok(running.clone()),
+        hiccup(),
+        Ok(running.clone()),
+        Ok(done.clone()),
+    ]);
+    let (outcome, lines) = watch(Until::Checks).await;
+    assert_eq!(outcome.unwrap(), Outcome::Reached);
+    let types: Vec<&str> = lines.iter().map(|l| l["type"].as_str().unwrap()).collect();
+    assert_eq!(
+        types,
+        ["meta", "state", "state", "end"],
+        "no line for no change"
+    );
+    assert_eq!(lines[1]["checks"]["running"], 1);
+    assert_eq!(lines[2]["checks"]["running"], 0);
+    assert_eq!(lines[3]["outcome"], "reached");
+    assert_eq!(lines[3]["polls"], 3);
+
+    // A merged PR ends a watch for a failure: exit 9.
+    let mut merged = done.clone();
+    merged.pr.state = ngt_proto::PrState::Merged;
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Ok(running.clone()), Ok(merged)]);
+    let (outcome, lines) = watch(Until::Failure).await;
+    assert_eq!(outcome.unwrap(), Outcome::PrMerged);
+    assert_eq!(lines.last().unwrap()["outcome"], "pr_merged");
+
+    // Nothing changes: the timeout ends it. Reads at 0 s, 30 s, … and the
+    // last one at the deadline: 25 min at 30 s is 51 reads.
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend((0..60).map(|_| Ok(running.clone())));
+    let (outcome, lines) = watch(Until::Checks).await;
+    assert_eq!(outcome.unwrap(), Outcome::Timeout);
+    assert_eq!(lines.len(), 3, "meta, one state, end");
+    assert_eq!(lines[2]["polls"], 51);
+    assert_eq!(lines[2]["elapsed_ms"], 1_500_000);
+    state.by_number.lock().unwrap().clear();
+
+    // Three network failures in a row stop it; a rate limit at once.
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Ok(running.clone()), hiccup(), hiccup(), hiccup()]);
+    let (outcome, lines) = watch(Until::Checks).await;
+    assert_eq!(outcome.unwrap_err().code(), crate::ErrorCode::Network);
+    assert!(
+        lines.iter().all(|l| l["type"] != "end"),
+        "a cut stream has no end"
+    );
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        })]);
+    let (outcome, _) = watch(Until::Checks).await;
+    assert_eq!(outcome.unwrap_err().code(), crate::ErrorCode::RateLimited);
+}

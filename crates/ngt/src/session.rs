@@ -182,6 +182,35 @@ pub async fn source(
     })
 }
 
+/// `ngt watch pr` (NEX-81): connect as the token's account, then read
+/// the PR every interval until the state comes (`watch::run`).
+pub async fn watch_pr(
+    dirs: Dirs,
+    selector: Option<Selector>,
+    read_only: bool,
+    target: ngt_core::grammar::PrTarget,
+    plan: ngt_core::watch::Plan,
+    emit: impl FnMut(serde_json::Value),
+) -> Result<ngt_core::watch::Outcome> {
+    let last = {
+        let state = dirs.state.clone();
+        tokio::task::spawn_blocking(move || accounts::last(&state))
+            .await
+            .map_err(|e| Error::Internal(format!("account lookup stopped: {e}")))?
+    };
+    let c = connect(dirs, selector, last.map(|o| o.account.host), read_only).await?;
+    ngt_core::watch::run(
+        &c.provider,
+        &c.cache,
+        &target,
+        plan,
+        ngt_core::time::now_ms,
+        emit,
+        &c.label,
+    )
+    .await
+}
+
 /// `ngt next --sync` (NEX-64): the three built-in searches, then the
 /// details of my PRs, so their merge state is known. A search that stops
 /// is the command's error; a detail that fails is logged, and its PR

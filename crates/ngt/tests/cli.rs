@@ -1117,3 +1117,43 @@ fn ci_failures_checks_its_input_and_needs_a_token() {
     assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
     assert_eq!(json_error(&no_token)["error"]["code"], "auth");
 }
+
+/// NEX-81: `watch pr` checks its flags before it reads anything, then
+/// needs a token: it reads GitHub at every interval.
+#[test]
+fn watch_checks_its_input_and_needs_a_token() {
+    let sb = Sandbox::new("watch");
+    for args in [
+        &["watch", "pr", "o/r#1"][..],
+        &["watch", "pr", "o/r#1", "--until", "soon"],
+        &[
+            "watch",
+            "pr",
+            "o/r#1",
+            "--until",
+            "checks",
+            "--interval",
+            "5",
+        ],
+        &[
+            "watch",
+            "pr",
+            "o/r#1",
+            "--until",
+            "checks",
+            "--interval",
+            "60",
+            "--timeout",
+            "30",
+        ],
+        &["watch", "pr", "o/r#1", "--until", "checks", "--sync"],
+        &["watch", "pr", "not a pr", "--until", "checks"],
+    ] {
+        let out = sb.run(args, &[]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert_eq!(json_error(&out)["error"]["code"], "usage", "{args:?}");
+    }
+    let no_token = sb.run(&["watch", "pr", "o/r#1", "--until", "merged"], &[]);
+    assert_eq!(no_token.status.code(), Some(3), "{no_token:?}");
+    assert_eq!(json_error(&no_token)["error"]["code"], "auth");
+}

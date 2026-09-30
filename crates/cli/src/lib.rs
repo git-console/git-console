@@ -26,6 +26,8 @@ Exit status:
   6    refused_write: a write without --confirm
   7    cursor_gone: list again without --after
   8    read_only: a write in read-only mode; nothing was sent
+  9    watch_ended: the PR closed or merged before the watched state
+  10   watch_timeout: the watched state had not come at --timeout
   101  crash; the message names the log
   128+n  the TUI stopped by signal n
 Errors are one JSON object on stderr when stdout is not a terminal.
@@ -157,6 +159,66 @@ pub struct Printed {
 impl From<String> for Printed {
     fn from(text: String) -> Self {
         Self { text, status: 0 }
+    }
+}
+
+/// `watch` takes `--json` or `--ndjson` (it prints one record per line
+/// either way), and none of the paging flags or `--sync`: it reads
+/// GitHub at every interval.
+pub fn watch_flags(cli: &Cli) -> Result<()> {
+    if cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some() || cli.sync {
+        return Err(Error::Usage(
+            "`watch` takes none of --after, --fields, --limit or --sync: it reads GitHub at \
+             every --interval"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// One `watch` record as printed: the JSON line, or a line for people.
+pub fn watch_line(record: &serde_json::Value, out: OutputMode) -> Option<String> {
+    if out != OutputMode::Human {
+        return Some(record.to_string());
+    }
+    match record["type"].as_str()? {
+        "meta" => Some(format!(
+            "watching {} until {} (every {} s, at most {} s)",
+            record["pr"].as_str().unwrap_or_default(),
+            record["until"].as_str().unwrap_or_default(),
+            record["interval_secs"],
+            record["timeout_secs"]
+        )),
+        "state" => {
+            let c = &record["checks"];
+            let failed = record["failed_checks"]
+                .as_array()
+                .filter(|a| !a.is_empty())
+                .map_or(String::new(), |a| {
+                    let names: Vec<&str> = a.iter().filter_map(|n| n.as_str()).collect();
+                    format!(" ({})", names.join(", "))
+                });
+            Some(format!(
+                "{} · checks: {} passed, {} failed{failed}, {} running of {} · {}",
+                record["pr_state"].as_str().unwrap_or_default(),
+                c["passed"],
+                c["failed"],
+                c["running"],
+                c["total"],
+                record["verdict"].as_str().unwrap_or_default()
+            ))
+        }
+        "end" => Some(format!(
+            "{} after {} reads",
+            match record["outcome"].as_str().unwrap_or_default() {
+                "reached" => "reached",
+                "pr_closed" => "the PR closed first",
+                "pr_merged" => "the PR merged first",
+                _ => "timed out",
+            },
+            record["polls"]
+        )),
+        _ => None,
     }
 }
 
@@ -374,6 +436,8 @@ where
                 status: 0,
             })
         }
+        // `watch` streams its lines: the binary runs it (`watch_flags`).
+        Command::Watch(_) => Err(Error::Internal("watch runs before this point".into())),
         // Doctor must run even when the config is broken, so the binary
         // runs it before loading the config (`crates/ngt/src/doctor.rs`).
         Command::Doctor(_) => Err(Error::Internal("doctor runs before this point".into())),
