@@ -48,6 +48,10 @@ expression: v
       "review": "review_required",
       "state": "open",
       "summary": "blocked: 3 required checks not reported yet (build (macos-latest), build (ubuntu-latest), +1 more), 1 workflow waits for approval, review required (1 approval)",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
       "type": "pr_status",
       "verdict": "blocked"
     }
@@ -58,6 +62,10 @@ expression: v
     "read_at_ms": "[time]",
     "schema": 1,
     "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
     "type": "meta",
     "untrusted_fields": [
       "repo",

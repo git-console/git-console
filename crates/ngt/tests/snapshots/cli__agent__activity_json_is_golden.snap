@@ -15,6 +15,10 @@ expression: v
       "id": "activity:1",
       "kind": "push",
       "repo": "org/app",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
       "type": "event"
     },
     {
@@ -22,6 +26,10 @@ expression: v
       "id": "activity:2",
       "kind": "push",
       "repo": "org/app",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
       "type": "event"
     }
   ],
@@ -34,6 +42,10 @@ expression: v
     "repos": 1,
     "schema": 1,
     "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
     "type": "meta",
     "untrusted_fields": [
       "repo",

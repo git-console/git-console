@@ -20,6 +20,10 @@ expression: json
       "new_attempt": 2,
       "outcome": "started",
       "run_id": 11,
+      "trust": {
+        "confidentiality": "unknown",
+        "integrity": "untrusted"
+      },
       "type": "rerun",
       "workflow": "Lint"
     },
@@ -33,6 +37,10 @@ expression: json
       "new_attempt": null,
       "outcome": "failed",
       "run_id": 12,
+      "trust": {
+        "confidentiality": "unknown",
+        "integrity": "untrusted"
+      },
       "type": "rerun",
       "workflow": "Tests"
     }
@@ -45,6 +53,10 @@ expression: json
     "pr": "o/r#7",
     "read_at_ms": 5,
     "schema": 1,
+    "trust": {
+      "confidentiality": "unknown",
+      "integrity": "untrusted"
+    },
     "type": "meta",
     "untrusted_fields": [
       "workflow",

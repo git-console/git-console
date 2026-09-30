@@ -13,5 +13,9 @@ expression: row
   "ref": "refs/heads/main",
   "repo": "org/app",
   "seq": 1,
+  "trust": {
+    "confidentiality": "public",
+    "integrity": "untrusted"
+  },
   "type": "event"
 }

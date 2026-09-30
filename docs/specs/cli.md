@@ -148,6 +148,18 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   that hold it. No record carries a PR or comment body yet; the first one
   that does must say when the body holds HTML comments or `<details>`
   (`hidden_markup: true`), as prompt-injection payloads hide there.
+- **Trust labels** (NEX-82): every row record has `trust: {integrity,
+  confidentiality}`, in the shape of GitHub's MCP labels. `integrity` is
+  `untrusted` when the row holds host text, in private repos too
+  (founder, 2026-09-30); a `sync` section or `world` record without an
+  error holds none and is `trusted`. `confidentiality` is `private` or
+  `public` from the repo's stored visibility (an internal repo is
+  private), and `unknown` when ngt did not store the repo (or it was
+  renamed since) or the record spans repos (`sync` sections and world).
+  `meta.trust` is the strictest label of the rows (untrusted over
+  trusted; private over unknown over public; no rows: `trusted`,
+  `public`); for `pr status` and `ci rerun` it also counts the PR's own
+  repo. `--fields` always keeps `trust`, as it keeps `type`.
 
 `<PR>` is `owner/repo#123` (the account's host), a PR URL
 (`https://github.com/owner/repo/pull/123`, any tail such as `/files`), or a

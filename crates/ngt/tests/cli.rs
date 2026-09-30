@@ -621,9 +621,11 @@ mod agent {
         assert_eq!(out.last().unwrap()["total"], 0);
         let out = records(&sb.run(&["search", "--ndjson", "--fields", "number", "back"], &[]));
         assert_eq!(out.len(), 12 + 2, "meta, every PR, end");
+        // The label stays: `--fields` never drops `trust` (NEX-82).
         assert_eq!(
             out[1],
-            serde_json::json!({ "type": "pr", "number": 10_000 })
+            serde_json::json!({ "type": "pr", "number": 10_000, "trust": {
+                "integrity": "untrusted", "confidentiality": "private" } })
         );
     }
 

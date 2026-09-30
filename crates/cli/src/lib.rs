@@ -228,7 +228,13 @@ where
                     return Err(Error::Internal("the re-run did not run".into()));
                 };
                 Ok(Printed {
-                    text: feeds::rerun(report, out, &src.account, src.now_ms),
+                    text: feeds::rerun(
+                        report,
+                        out,
+                        &src.account,
+                        src.now_ms,
+                        &src.cache.visibility().await?,
+                    ),
                     status: report.exit_status(),
                 })
             }
@@ -265,7 +271,13 @@ where
                 return Err(Error::Internal("the sync did not run".into()));
             };
             Ok(Printed {
-                text: feeds::sync(report, out, &src.account, src.now_ms),
+                text: feeds::sync(
+                    report,
+                    out,
+                    &src.account,
+                    src.now_ms,
+                    &src.cache.visibility().await?,
+                ),
                 status: report.exit_status(),
             })
         }

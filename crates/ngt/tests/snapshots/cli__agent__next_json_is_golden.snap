@@ -24,6 +24,10 @@ expression: v
       ],
       "repo": "example-org/service-01",
       "title": "Refactor the session token refresh path so retries back off (1)",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
       "type": "pr",
       "updated_at_ms": "[time]"
     },
@@ -41,6 +45,10 @@ expression: v
       ],
       "repo": "example-org/service-00",
       "title": "Refactor the session token refresh path so retries back off (0)",
+      "trust": {
+        "confidentiality": "private",
+        "integrity": "untrusted"
+      },
       "type": "pr",
       "updated_at_ms": "[time]"
     }
@@ -70,6 +78,10 @@ expression: v
         "synced_at_ms": null
       }
     ],
+    "trust": {
+      "confidentiality": "private",
+      "integrity": "untrusted"
+    },
     "type": "meta",
     "unknown": {
       "merge_not_read": 0,

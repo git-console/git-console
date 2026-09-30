@@ -13,8 +13,8 @@ use serde_json::Value;
 use crate::events::{EventPage, FeedRow};
 use crate::landed::{Ci, Feed, LandedRow, PrLink, RedWorkflow, Release};
 use crate::records::{
-    self as r, ActivityRecord, LandedRecord, NextRecord, OrUnknown, PrStatusRecord, RerunRecord,
-    SearchRecord, SyncRecord, value,
+    self as r, ActivityRecord, Confidentiality, Integrity, LandedRecord, NextRecord, OrUnknown,
+    PrStatusRecord, RerunRecord, SearchRecord, SyncRecord, Trust, Visibility, value,
 };
 use crate::text::clean;
 use crate::{Error, Result};
@@ -90,14 +90,15 @@ impl Cursor {
     }
 }
 
-/// `--fields`: the row fields to keep. `type` always stays.
+/// `--fields`: the row fields to keep. `type` and `trust` always stay: a
+/// label is never projected away (NEX-82).
 pub fn project(record: Value, fields: Option<&[String]>) -> Value {
     let (Some(fields), Value::Object(map)) = (fields, &record) else {
         return record;
     };
     Value::Object(
         map.iter()
-            .filter(|(k, _)| *k == "type" || fields.iter().any(|f| f == *k))
+            .filter(|(k, _)| *k == "type" || *k == "trust" || fields.iter().any(|f| f == *k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
     )
@@ -107,7 +108,7 @@ pub fn project(record: Value, fields: Option<&[String]>) -> Value {
 pub fn row_fields(command: &str) -> &'static [&'static str] {
     match command {
         "activity" => &[
-            "id", "seq", "repo", "kind", "ref", "before", "after", "actor", "at", "at_ms",
+            "id", "seq", "repo", "kind", "ref", "before", "after", "actor", "at", "at_ms", "trust",
         ],
         "search" => &[
             "id",
@@ -128,6 +129,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "pr",
             "author",
             "landed_at_ms",
+            "trust",
         ],
         _ => &[
             "repo",
@@ -145,6 +147,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "red",
             "reverts",
             "reverted_by",
+            "trust",
         ],
     }
 }
@@ -167,7 +170,12 @@ fn opt(v: Option<&str>) -> Option<String> {
 }
 
 /// The `meta` record of `activity`.
-pub fn activity_meta(account: &str, page: &EventPage, now_ms: i64) -> Value {
+pub fn activity_meta(account: &str, page: &EventPage, now_ms: i64, vis: &Visibility) -> Value {
+    let trust = Trust::strictest(
+        page.rows
+            .iter()
+            .map(|row| Trust::host_text(vis.of_id(row.event.repo_db_id))),
+    );
     value(ActivityRecord::Meta(r::ActivityMeta {
         schema: SCHEMA,
         command: "activity",
@@ -178,12 +186,13 @@ pub fn activity_meta(account: &str, page: &EventPage, now_ms: i64) -> Value {
         synced_at_ms: page.synced_at_ms,
         complete_since_ms: page.complete_since_ms,
         untrusted_fields: UNTRUSTED_ACTIVITY,
+        trust,
     }))
 }
 
 /// One stored event. `at` is the host's time, verbatim: for display only;
 /// order and resume go by `seq`.
-pub fn event(row: &FeedRow) -> Value {
+pub fn event(row: &FeedRow, vis: &Visibility) -> Value {
     let e = &row.event;
     value(ActivityRecord::Event(r::Event {
         id: e.key.clone(),
@@ -196,6 +205,7 @@ pub fn event(row: &FeedRow) -> Value {
         actor: opt(e.actor_login.as_deref()),
         at: e.occurred_at.clone(),
         at_ms: e.occurred_at_ms,
+        trust: Trust::host_text(vis.of_id(e.repo_db_id)),
     }))
 }
 
@@ -214,7 +224,12 @@ pub fn activity_end(page: &EventPage) -> Value {
 }
 
 /// The `meta` record of `landed`.
-pub fn landed_meta(account: &str, feed: &Feed, now_ms: i64) -> Value {
+pub fn landed_meta(account: &str, feed: &Feed, now_ms: i64, vis: &Visibility) -> Value {
+    let trust = Trust::strictest(
+        feed.rows
+            .iter()
+            .map(|row| Trust::host_text(vis.of_name(&row.repo))),
+    );
     value(LandedRecord::Meta(r::LandedMeta {
         schema: SCHEMA,
         command: "landed",
@@ -231,6 +246,7 @@ pub fn landed_meta(account: &str, feed: &Feed, now_ms: i64) -> Value {
         landings_unreached: feed.unreached,
         landings_gone: feed.gone,
         untrusted_fields: UNTRUSTED_LANDED,
+        trust,
     }))
 }
 
@@ -285,7 +301,7 @@ fn red(w: &RedWorkflow) -> r::Red {
 /// changed since each red workflow was green.
 /// `now_ms`: "no runs" on a commit older than its repo keeps CI history is
 /// "unknown" (NEX-75).
-pub fn landed(row: &LandedRow, now_ms: i64) -> Value {
+pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
     value(LandedRecord::Landed(r::Landed {
         repo: clean(&row.repo),
         oid: row.oid.clone(),
@@ -302,6 +318,7 @@ pub fn landed(row: &LandedRow, now_ms: i64) -> Value {
         red: row.red.iter().map(red).collect(),
         reverts: revert(&row.reverts),
         reverted_by: revert(&row.reverted_by),
+        trust: Trust::host_text(vis.of_name(&row.repo)),
     }))
 }
 
@@ -320,7 +337,7 @@ fn revert(link: &crate::landed::RevertLink) -> Option<OrUnknown<r::CommitLink>> 
 
 /// "Is main green?": per repo, its newest landed commit and the CI on it.
 /// `rows` are newest first.
-pub fn branches(rows: &[LandedRow], now_ms: i64) -> Vec<Value> {
+pub fn branches(rows: &[LandedRow], now_ms: i64, vis: &Visibility) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     rows.iter()
         .filter(|r| seen.insert(r.repo.clone()))
@@ -331,6 +348,7 @@ pub fn branches(rows: &[LandedRow], now_ms: i64) -> Vec<Value> {
                 landed_at_ms: row.landed_at_ms,
                 ci: ci(row.ci_at(now_ms)),
                 failed: row.failed.iter().map(|n| clean(n)).collect(),
+                trust: Trust::host_text(vis.of_name(&row.repo)),
             }))
         })
         .collect()
@@ -360,7 +378,25 @@ pub const UNTRUSTED_SEARCH: &[&str] = &[
 
 /// The `meta` record of `search`. Only the cache: no sync time, each row
 /// says when ngt read it.
-pub fn search_meta(account: &str, query: &str, now_ms: i64) -> Value {
+pub fn search_meta(
+    account: &str,
+    query: &str,
+    found: &crate::search::Found,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Value {
+    let trust = Trust::strictest(
+        found
+            .hits
+            .iter()
+            .map(|h| Trust::host_text(vis.of_id(h.pr.id.repo_db_id)))
+            .chain(
+                found
+                    .commits
+                    .iter()
+                    .map(|c| Trust::host_text(vis.of_name(&c.repo))),
+            ),
+    );
     value(SearchRecord::Meta(r::SearchMeta {
         schema: SCHEMA,
         command: "search",
@@ -368,13 +404,14 @@ pub fn search_meta(account: &str, query: &str, now_ms: i64) -> Value {
         read_at_ms: now_ms,
         query: clean(query),
         untrusted_fields: UNTRUSTED_SEARCH,
+        trust,
     }))
 }
 
 /// One PR a search found. `matched_in` is `title`, `body`, or null when
 /// the terms matched in different ways; `words` is true when every term
 /// matched as a word (these rank first).
-pub fn search_hit(hit: &crate::search::Hit) -> Value {
+pub fn search_hit(hit: &crate::search::Hit, vis: &Visibility) -> Value {
     use crate::search::Field;
     let pr = &hit.pr;
     value(SearchRecord::Pr(r::SearchPr {
@@ -396,11 +433,12 @@ pub fn search_hit(hit: &crate::search::Hit) -> Value {
         words: hit.words,
         updated_at_ms: pr.updated_at_ms,
         read_at_ms: pr.fetched_at_ms,
+        trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
     }))
 }
 
 /// A landed commit whose headline holds every term.
-pub fn search_commit(hit: &crate::search::CommitHit) -> Value {
+pub fn search_commit(hit: &crate::search::CommitHit, vis: &Visibility) -> Value {
     value(SearchRecord::Commit(r::SearchCommit {
         repo: hit.repo.clone(),
         oid: hit.oid.clone(),
@@ -410,6 +448,7 @@ pub fn search_commit(hit: &crate::search::CommitHit) -> Value {
         author: hit.author.clone(),
         landed_at_ms: hit.landed_at_ms,
         words: hit.words,
+        trust: Trust::host_text(vis.of_name(&hit.repo)),
     }))
 }
 
@@ -526,7 +565,12 @@ pub async fn pr_for_status(
 
 /// The `meta` record of `pr status`. `synced_at_ms`: when the detail was
 /// read.
-pub fn pr_status_meta(account: &str, pr: &crate::cache::PrView, now_ms: i64) -> Value {
+pub fn pr_status_meta(
+    account: &str,
+    pr: &crate::cache::PrView,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Value {
     value(PrStatusRecord::Meta(r::PrStatusMeta {
         schema: SCHEMA,
         command: "pr status",
@@ -534,6 +578,7 @@ pub fn pr_status_meta(account: &str, pr: &crate::cache::PrView, now_ms: i64) -> 
         read_at_ms: now_ms,
         synced_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
         untrusted_fields: UNTRUSTED_PR_STATUS,
+        trust: Trust::host_text(vis.of_id(pr.summary.id.repo_db_id)),
     }))
 }
 
@@ -576,8 +621,18 @@ pub const UNTRUSTED_NEXT: &[&str] = &["repo", "title", "author", "blockers"];
 
 /// The `meta` record of `next`: each built-in search's freshness, and
 /// what ngt could not tell.
-pub fn next_meta(account: &str, q: &crate::next::NextQueue, now_ms: i64) -> Value {
+pub fn next_meta(
+    account: &str,
+    q: &crate::next::NextQueue,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Value {
     use crate::next::Source;
+    let trust = Trust::strictest(
+        q.rows
+            .iter()
+            .map(|row| Trust::host_text(vis.of_id(row.pr.id.repo_db_id))),
+    );
     value(NextRecord::Meta(r::NextMeta {
         schema: SCHEMA,
         command: "next",
@@ -606,12 +661,13 @@ pub fn next_meta(account: &str, q: &crate::next::NextQueue, now_ms: i64) -> Valu
             review_not_known: q.unknown.review_not_known,
         },
         untrusted_fields: UNTRUSTED_NEXT,
+        trust,
     }))
 }
 
 /// One PR that waits on me: its reasons in order, the first decides its
 /// `group` (1 review requested … 5 ready to merge).
-pub fn next_row(row: &crate::next::NextRow) -> Value {
+pub fn next_row(row: &crate::next::NextRow, vis: &Visibility) -> Value {
     use crate::next::Reason;
     let pr = &row.pr;
     value(NextRecord::Pr(r::NextPr {
@@ -642,6 +698,7 @@ pub fn next_row(row: &crate::next::NextRow) -> Value {
             .collect(),
         updated_at_ms: pr.updated_at_ms,
         read_at_ms: pr.fetched_at_ms,
+        trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
     }))
 }
 
@@ -657,7 +714,7 @@ pub fn next_end(q: &crate::next::NextQueue) -> Value {
 /// Why one PR waits (NEX-79): the verdict, the blockers as fixed codes,
 /// and the facts they come from. What ngt does not know for the PR's
 /// head is `"unknown"`, never a guess.
-pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64) -> Value {
+pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Value {
     use crate::merge::{self, Verdict};
     use ngt_proto::{PrState, ReviewDecision};
     let s = &pr.summary;
@@ -728,6 +785,7 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64) -> Value {
             crate::ci::CiNow::Unknown(_) => OrUnknown::UNKNOWN,
         }),
         checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
+        trust: Trust::host_text(vis.of_id(s.id.repo_db_id)),
     })))
 }
 
@@ -841,8 +899,12 @@ mod tests {
             reverted_by: crate::landed::RevertLink::Unknown,
             retention: crate::ci::Retention::default(),
         };
+        let vis = Visibility {
+            by_name: [("org/app".to_owned(), true)].into(),
+            ..Visibility::default()
+        };
         assert_eq!(
-            landed(&row, 5),
+            landed(&row, 5, &vis),
             json!({
                 "type": "landed", "repo": "org/app", "oid": "c".repeat(40),
                 "headline": "Fix  it", "author": null, "landed_at_ms": 5, "kind": "pr_merge",
@@ -855,13 +917,14 @@ mod tests {
                     "changes_total": 1, "green_again": null, "still_red": true,
                 }],
                 "reverts": { "oid": "b".repeat(40), "pr": 41 }, "reverted_by": "unknown",
+                "trust": { "integrity": "untrusted", "confidentiality": "private" },
             })
         );
         let mut direct = row.clone();
         direct.pr = PrLink::None;
         direct.ci = Ci::NoRuns;
         direct.release = Release::Unknown;
-        let v = landed(&direct, 5);
+        let v = landed(&direct, 5, &vis);
         assert_eq!(
             (&v["pr"], &v["ci"], &v["release"]),
             (&json!("direct"), &json!("no_runs"), &json!("unknown"))
@@ -869,11 +932,12 @@ mod tests {
         // NEX-75: past the repo's CI retention, "no runs" may be deleted
         // history: unknown.
         let later = 5 + 90 * crate::ci::DAY_MS;
-        assert_eq!(landed(&direct, later)["ci"], json!("unknown"));
+        assert_eq!(landed(&direct, later, &vis)["ci"], json!("unknown"));
         assert_eq!(
-            branches(&[row.clone(), direct], 5)[0],
+            branches(&[row.clone(), direct], 5, &vis)[0],
             json!({ "type": "branch", "repo": "org/app", "tip": "c".repeat(40),
-                    "landed_at_ms": 5, "ci": "fail", "failed": ["Lint"] })
+                    "landed_at_ms": 5, "ci": "fail", "failed": ["Lint"],
+                    "trust": { "integrity": "untrusted", "confidentiality": "private" } })
         );
     }
 }
@@ -944,18 +1008,27 @@ pub struct SectionSynced {
 
 /// The records of `ngt sync`: `meta`, one `section` per section, `world`,
 /// and `end` (`ok`: nothing failed).
-pub fn sync_records(account: &str, report: &SyncReport, now_ms: i64) -> Vec<Value> {
+pub fn sync_records(
+    account: &str,
+    report: &SyncReport,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Vec<Value> {
+    // A section or my world spans repos: its visibility is unknown. Its
+    // only host text is an error's message.
+    let spans = |error: &Option<r::Failure>| Trust {
+        integrity: if error.is_some() {
+            Integrity::Untrusted
+        } else {
+            Integrity::Trusted
+        },
+        confidentiality: Confidentiality::Unknown,
+    };
     let failed = |f: &Failed| r::Failure {
         code: f.code.as_str(),
         message: clean(&f.message),
     };
-    let mut out = vec![SyncRecord::Meta(r::PlainMeta {
-        schema: SCHEMA,
-        command: "sync",
-        account: account.to_owned(),
-        read_at_ms: now_ms,
-        untrusted_fields: UNTRUSTED_SYNC,
-    })];
+    let mut out = Vec::new();
     for s in &report.sections {
         let (complete, total, error) = match &s.result {
             Ok((complete, total)) => (Some(*complete), Some(*total), None),
@@ -966,6 +1039,7 @@ pub fn sync_records(account: &str, report: &SyncReport, now_ms: i64) -> Vec<Valu
             title: s.title.clone(),
             complete,
             total,
+            trust: spans(&error),
             error,
         }));
     }
@@ -977,6 +1051,7 @@ pub fn sync_records(account: &str, report: &SyncReport, now_ms: i64) -> Vec<Valu
             failed_repos: Some(w.failed.len()),
             unknown_config_repos: w.unknown_config.iter().map(|(n, _)| n.clone()).collect(),
             error: None,
+            trust: spans(&None),
         },
         Err(f) => r::World {
             repos: None,
@@ -985,6 +1060,7 @@ pub fn sync_records(account: &str, report: &SyncReport, now_ms: i64) -> Vec<Valu
             failed_repos: None,
             unknown_config_repos: Vec::new(),
             error: Some(failed(f)),
+            trust: spans(&Some(failed(f))),
         },
     }));
     for resync in &report.resync {
@@ -997,8 +1073,26 @@ pub fn sync_records(account: &str, report: &SyncReport, now_ms: i64) -> Vec<Valu
             events,
             landed,
             error,
+            trust: Trust::host_text(vis.of_name(&resync.repo)),
         }));
     }
+    let trust = Trust::strictest(out.iter().filter_map(|record| match record {
+        SyncRecord::Section(s) => Some(s.trust),
+        SyncRecord::World(w) => Some(w.trust),
+        SyncRecord::Resync(r) => Some(r.trust),
+        _ => None,
+    }));
+    out.insert(
+        0,
+        SyncRecord::Meta(r::PlainMeta {
+            schema: SCHEMA,
+            command: "sync",
+            account: account.to_owned(),
+            read_at_ms: now_ms,
+            untrusted_fields: UNTRUSTED_SYNC,
+            trust,
+        }),
+    );
     out.push(SyncRecord::End(r::SyncEnd {
         ok: report.first_failure().is_none(),
     }));
@@ -1041,8 +1135,14 @@ impl RerunReport {
 
 /// The records of `ngt ci rerun`: `meta`, one `rerun` per failed run,
 /// and `end`.
-pub fn rerun_records(account: &str, report: &RerunReport, now_ms: i64) -> Vec<Value> {
+pub fn rerun_records(
+    account: &str,
+    report: &RerunReport,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Vec<Value> {
     use crate::rerun::RerunOutcome as O;
+    let label = |plan: &crate::rerun::RerunPlan| Trust::host_text(vis.of_id(plan.pr.repo_db_id));
     let mut out = vec![RerunRecord::Meta(r::RerunMeta {
         schema: SCHEMA,
         command: "ci rerun",
@@ -1052,6 +1152,14 @@ pub fn rerun_records(account: &str, report: &RerunReport, now_ms: i64) -> Vec<Va
         head: report.head.clone(),
         confirm: report.confirm,
         untrusted_fields: UNTRUSTED_RERUN,
+        // The meta names the PR: its repo counts even with no run.
+        trust: Trust::strictest(
+            report
+                .runs
+                .iter()
+                .map(|(plan, _)| label(plan))
+                .chain([Trust::host_text(vis.of_name(&report.pr_ref.full_name))]),
+        ),
     })];
     for (plan, outcome) in &report.runs {
         let (state, attempt, message) = match outcome {
@@ -1070,6 +1178,7 @@ pub fn rerun_records(account: &str, report: &RerunReport, now_ms: i64) -> Vec<Va
             outcome: state,
             new_attempt: attempt,
             message,
+            trust: label(plan),
         }));
     }
     out.push(RerunRecord::End(r::RerunEnd {
@@ -1139,12 +1248,27 @@ mod rerun_tests {
         );
     }
 
+    /// NEX-82: the meta names the PR, so a private repo's dry run with no
+    /// failed run is still labelled private.
+    #[test]
+    fn the_meta_label_counts_the_pr_itself() {
+        let vis = Visibility {
+            by_name: [("o/r".to_owned(), true)].into(),
+            ..Visibility::default()
+        };
+        let records = rerun_records("me@github.com", &report(false, &[]), 5, &vis);
+        assert_eq!(
+            records[0]["trust"],
+            json!({ "integrity": "untrusted", "confidentiality": "private" })
+        );
+    }
+
     /// Records carry the run, its jobs and the outcome; host text is
     /// cleaned and named in `untrusted_fields`.
     #[test]
     fn records_name_each_run_and_clean_host_text() {
         let r = report(true, &[Some(RerunOutcome::Started { attempt: 2 })]);
-        let records = rerun_records("me@github.com", &r, 5);
+        let records = rerun_records("me@github.com", &r, 5, &Visibility::default());
         assert_eq!(records[0]["command"], "ci rerun");
         assert_eq!(
             records[0]["untrusted_fields"],
@@ -1240,6 +1364,11 @@ mod golden {
     #[test]
     fn every_record_shape_is_golden() {
         let mut out: Vec<Value> = Vec::new();
+        // o/r is private (by ID 1 and by name), o/s public; others unknown.
+        let vis = Visibility {
+            by_id: [(1, true)].into(),
+            by_name: [("o/r".to_owned(), true), ("o/s".to_owned(), false)].into(),
+        };
         let page = EventPage {
             more: true,
             next: 9,
@@ -1250,7 +1379,7 @@ mod golden {
             complete_since_ms: Some(4),
             ..EventPage::default()
         };
-        out.push(activity_meta("me@github.com", &page, 10));
+        out.push(activity_meta("me@github.com", &page, 10, &vis));
         out.push(activity_end(&page));
 
         let feed = Feed {
@@ -1261,18 +1390,17 @@ mod golden {
             pending: 1,
             ..Feed::default()
         };
-        out.push(landed_meta("me@github.com", &feed, 10));
+        out.push(landed_meta("me@github.com", &feed, 10, &vis));
         out.push(landed_end(&feed));
         use crate::landed::RevertLink;
         for (pr, release, reverts) in [
             (PrLink::None, Release::NotYet, RevertLink::None),
             (PrLink::Unknown, Release::NoReleases, RevertLink::Unknown),
         ] {
-            out.push(landed(&landed_row(pr, release, reverts), 5));
+            out.push(landed(&landed_row(pr, release, reverts), 5, &vis));
         }
 
-        out.push(search_meta("me@github.com", "token -x", 10));
-        out.push(search_commit(&CommitHit {
+        let commit = CommitHit {
             repo: "o/r".into(),
             oid: "d".repeat(40),
             headline: "Refresh the token".into(),
@@ -1294,7 +1422,13 @@ mod golden {
             author: None,
             landed_at_ms: 6,
             words: false,
-        }));
+        };
+        let found = Found {
+            commits: vec![commit.clone()],
+            ..Found::default()
+        };
+        out.push(search_meta("me@github.com", "token -x", &found, 10, &vis));
+        out.push(search_commit(&commit, &vis));
         out.push(search_end(&Found {
             total: 4,
             commits_total: 2,
@@ -1348,8 +1482,8 @@ mod golden {
                 ),
             ],
         };
-        out.push(next_meta("me@github.com", &queue, 10));
-        out.push(next_row(&queue.rows[0]));
+        out.push(next_meta("me@github.com", &queue, 10, &vis));
+        out.push(next_row(&queue.rows[0], &vis));
         out.push(next_end(&queue));
 
         let view = PrView {
@@ -1360,12 +1494,12 @@ mod golden {
             since_review: None,
             landing: None,
         };
-        out.push(pr_status_meta("me@github.com", &view, 10));
-        out.push(pr_status(&view, 10));
+        out.push(pr_status_meta("me@github.com", &view, 10, &vis));
+        out.push(pr_status(&view, 10, &vis));
         let mut merged = view.clone();
         merged.summary.state = PrState::Merged;
         merged.summary.details = summary(8, true).details;
-        out.push(pr_status(&merged, 10));
+        out.push(pr_status(&merged, 10, &vis));
         out.push(pr_status_end());
 
         out.extend(sync_records(
@@ -1402,6 +1536,7 @@ mod golden {
                 ],
             },
             10,
+            &vis,
         ));
         out.extend(sync_records(
             "me@github.com",
@@ -1411,6 +1546,7 @@ mod golden {
                 resync: vec![],
             },
             10,
+            &vis,
         ));
 
         let pr_ref = PrRef {
@@ -1461,6 +1597,7 @@ mod golden {
                         .collect(),
                 },
                 10,
+                &vis,
             ));
         }
         // One line per record, as `--ndjson` prints them: the bytes count.

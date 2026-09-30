@@ -24,6 +24,10 @@ expression: v
       "snippet": "Refactor the session token refresh path so retries back off (0)",
       "state": "open",
       "title": "Refactor the session token refresh path so retries back off (0)",
+      "trust": {
+        "confidentiality": "private",
+        "integrity": "untrusted"
+      },
       "type": "pr",
       "updated_at_ms": "[time]",
       "words": true
@@ -40,6 +44,10 @@ expression: v
       "snippet": "Refactor the session token refresh path so retries back off (1)",
       "state": "open",
       "title": "Refactor the session token refresh path so retries back off (1)",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
       "type": "pr",
       "updated_at_ms": "[time]",
       "words": true
@@ -51,6 +59,10 @@ expression: v
     "query": "token refresh",
     "read_at_ms": "[time]",
     "schema": 1,
+    "trust": {
+      "confidentiality": "private",
+      "integrity": "untrusted"
+    },
     "type": "meta",
     "untrusted_fields": [
       "repo",

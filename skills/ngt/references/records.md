@@ -2,7 +2,10 @@
 
 Field names only grow. Times are UTC milliseconds (`*_ms`). Host text is
 cleaned of control, bidi and invisible characters and listed in
-`meta.untrusted_fields`. `ngt schema` prints the same as JSON Schema,
+`meta.untrusted_fields`. Every row has `trust` (`integrity`: `trusted`
+or `untrusted`; `confidentiality`: `public`, `private` or `unknown`), and
+`meta.trust` is the strictest of them (`docs/specs/cli.md`, "Trust
+labels"). `ngt schema` prints the same as JSON Schema,
 from the types that build the records; this page explains the values.
 
 ## `ngt activity`

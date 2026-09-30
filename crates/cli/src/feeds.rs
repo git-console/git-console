@@ -8,6 +8,7 @@ use ngt_core::agent::{self, Cursor};
 use ngt_core::cache::Cache;
 use ngt_core::events::{self, Since};
 use ngt_core::grammar::{ActivityArgs, LandedArgs};
+use ngt_core::records::Visibility;
 use ngt_core::{Error, Result, landed};
 use serde_json::Value;
 
@@ -82,12 +83,13 @@ pub async fn activity(
     if let Some(c) = &after {
         c.check(&page)?;
     }
+    let vis = src.cache.visibility().await?;
     let rows: Vec<Value> = page
         .rows
         .iter()
-        .map(|r| agent::project(agent::event(r), opts.fields.as_deref()))
+        .map(|r| agent::project(agent::event(r, &vis), opts.fields.as_deref()))
         .collect();
-    let meta = agent::activity_meta(&src.account, &page, src.now_ms);
+    let meta = agent::activity_meta(&src.account, &page, src.now_ms, &vis);
     let gaps = gaps(&meta, since_ms);
     Ok(render(out, meta, rows, agent::activity_end(&page), gaps))
 }
@@ -114,13 +116,14 @@ pub async fn landed(
         .cache
         .landed_feed(filter, since, src.world.clone())
         .await?;
+    let vis = src.cache.visibility().await?;
     let mut rows: Vec<Value> = feed
         .rows
         .iter()
-        .map(|r| agent::project(agent::landed(r, src.now_ms), opts.fields.as_deref()))
+        .map(|r| agent::project(agent::landed(r, src.now_ms, &vis), opts.fields.as_deref()))
         .collect();
-    rows.extend(agent::branches(&feed.rows, src.now_ms));
-    let meta = agent::landed_meta(&src.account, &feed, src.now_ms);
+    rows.extend(agent::branches(&feed.rows, src.now_ms, &vis));
+    let meta = agent::landed_meta(&src.account, &feed, src.now_ms, &vis);
     let gaps = gaps(&meta, Some(since));
     Ok(render(out, meta, rows, agent::landed_end(&feed), gaps))
 }
@@ -181,13 +184,14 @@ pub async fn search(
         ));
         return Ok(lines.join("\n"));
     }
-    let meta = agent::search_meta(&src.account, &query, src.now_ms);
+    let vis = src.cache.visibility().await?;
+    let meta = agent::search_meta(&src.account, &query, &found, src.now_ms, &vis);
     let end = agent::search_end(&found);
     let rows = found
         .hits
         .iter()
-        .map(agent::search_hit)
-        .chain(found.commits.iter().map(agent::search_commit))
+        .map(|h| agent::search_hit(h, &vis))
+        .chain(found.commits.iter().map(|c| agent::search_commit(c, &vis)))
         .map(|r| agent::project(r, opts.fields.as_deref()))
         .collect();
     Ok(render(out, meta, rows, end, None))
@@ -240,10 +244,11 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
         ));
         return Ok(lines.join("\n"));
     }
-    let rows = q.rows.iter().map(agent::next_row).collect();
+    let vis = src.cache.visibility().await?;
+    let rows = q.rows.iter().map(|r| agent::next_row(r, &vis)).collect();
     Ok(render(
         out,
-        agent::next_meta(&src.account, &q, src.now_ms),
+        agent::next_meta(&src.account, &q, src.now_ms, &vis),
         rows,
         agent::next_end(&q),
         None,
@@ -259,8 +264,9 @@ pub async fn pr_status(
     src: &Source,
 ) -> Result<String> {
     let pr = agent::pr_for_status(&src.cache, target).await?;
-    let meta = agent::pr_status_meta(&src.account, &pr, src.now_ms);
-    let row = agent::pr_status(&pr, src.now_ms);
+    let vis = src.cache.visibility().await?;
+    let meta = agent::pr_status_meta(&src.account, &pr, src.now_ms, &vis);
+    let row = agent::pr_status(&pr, src.now_ms, &vis);
     let end = agent::pr_status_end();
     Ok(match out {
         OutputMode::Human => {
@@ -283,8 +289,14 @@ pub async fn pr_status(
 
 /// `ngt ci rerun` (NEX-31, ADR 0024): the records, or a line per run in
 /// human output. A dry run ends with how to send.
-pub fn rerun(report: &agent::RerunReport, out: OutputMode, account: &str, now_ms: i64) -> String {
-    let records = agent::rerun_records(account, report, now_ms);
+pub fn rerun(
+    report: &agent::RerunReport,
+    out: OutputMode,
+    account: &str,
+    now_ms: i64,
+    vis: &Visibility,
+) -> String {
+    let records = agent::rerun_records(account, report, now_ms, vis);
     match out {
         OutputMode::Ndjson => records
             .iter()
@@ -349,8 +361,14 @@ pub fn rerun(report: &agent::RerunReport, out: OutputMode, account: &str, now_ms
 
 /// `ngt sync` (NEX-92): the records, or a line per section and one for my
 /// world in human output.
-pub fn sync(report: &agent::SyncReport, out: OutputMode, account: &str, now_ms: i64) -> String {
-    let records = agent::sync_records(account, report, now_ms);
+pub fn sync(
+    report: &agent::SyncReport,
+    out: OutputMode,
+    account: &str,
+    now_ms: i64,
+    vis: &Visibility,
+) -> String {
+    let records = agent::sync_records(account, report, now_ms, vis);
     match out {
         OutputMode::Ndjson => records
             .iter()
@@ -665,18 +683,36 @@ mod tests {
                 },
             ],
         };
-        let json: Value =
-            serde_json::from_str(&sync(&report, OutputMode::Json, "me@github.com", NOW)).unwrap();
+        let json: Value = serde_json::from_str(&sync(
+            &report,
+            OutputMode::Json,
+            "me@github.com",
+            NOW,
+            &Visibility::default(),
+        ))
+        .unwrap();
         insta::assert_json_snapshot!(json);
         assert_eq!(
-            sync(&report, OutputMode::Ndjson, "me@github.com", NOW)
-                .lines()
-                .count(),
+            sync(
+                &report,
+                OutputMode::Ndjson,
+                "me@github.com",
+                NOW,
+                &Visibility::default()
+            )
+            .lines()
+            .count(),
             7,
             "meta, two sections, world, two resyncs, end"
         );
         assert_eq!(
-            sync(&report, OutputMode::Human, "me@github.com", NOW),
+            sync(
+                &report,
+                OutputMode::Human,
+                "me@github.com",
+                NOW,
+                &Visibility::default()
+            ),
             "Needs my review: 12 PRs\n\
              My PRs: failed (rate_limited): rate limited by github.com; retry in 60 s\n\
              my world: 3 repos, 5 new events, 2 landed · 1 repos failed to sync\n\
@@ -736,6 +772,7 @@ mod tests {
             OutputMode::Human,
             "me@github.com",
             5,
+            &Visibility::default(),
         );
         insta::assert_snapshot!("rerun_dry_human", dry);
         let sent = report(
@@ -749,10 +786,22 @@ mod tests {
         );
         insta::assert_snapshot!(
             "rerun_sent_human",
-            rerun(&sent, OutputMode::Human, "me@github.com", 5)
+            rerun(
+                &sent,
+                OutputMode::Human,
+                "me@github.com",
+                5,
+                &Visibility::default()
+            )
         );
-        let json: serde_json::Value =
-            serde_json::from_str(&rerun(&sent, OutputMode::Json, "me@github.com", 5)).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&rerun(
+            &sent,
+            OutputMode::Json,
+            "me@github.com",
+            5,
+            &Visibility::default(),
+        ))
+        .unwrap();
         insta::assert_json_snapshot!("rerun_sent_json", json);
         assert_eq!(sent.exit_status(), 1);
     }

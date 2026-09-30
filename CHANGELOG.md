@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Trust labels: every agent record row has `trust: {integrity,
+  confidentiality}`, and `meta.trust` is the strictest of the result.
+  Host text is always `untrusted`; confidentiality comes from the repo's
+  stored visibility, or `unknown` (NEX-82).
 - `ngt schema [COMMAND]` prints the JSON Schema of the records each
   command prints, the error line and each error code's exit status, with
   no account and no network. The records are now built from types the

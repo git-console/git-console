@@ -282,6 +282,34 @@ impl Cache {
         .await
     }
 
+    /// Every stored repo's visibility, for the trust labels of agent
+    /// records (NEX-82). One read; a cache holds a few hundred repos.
+    pub async fn visibility(&self) -> Result<crate::records::Visibility> {
+        self.call(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT repo_db_id, full_name, is_private FROM repos")
+                .map_err(|e| Error::cache("read repo visibility", e))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?.unsigned_abs(),
+                        r.get::<_, String>(1)?,
+                        r.get::<_, bool>(2)?,
+                    ))
+                })
+                .map_err(|e| Error::cache("read repo visibility", e))?;
+            let mut vis = crate::records::Visibility::default();
+            for row in rows {
+                let (id, name, private) =
+                    row.map_err(|e| Error::cache("read repo visibility", e))?;
+                vis.by_id.insert(id, private);
+                vis.by_name.insert(name, private);
+            }
+            Ok(vis)
+        })
+        .await
+    }
+
     /// A stored repo, as a provider would give it.
     pub async fn repo_record(&self, repo_db_id: u64) -> Result<Option<RepoRecord>> {
         self.call(move |conn| {
