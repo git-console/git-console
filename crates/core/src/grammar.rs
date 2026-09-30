@@ -26,15 +26,16 @@ pub enum Command {
     /// A pull request's checks, grouped by workflow (TUI only for now);
     /// `ci rerun` re-runs their failed jobs.
     Ci(CiArgs),
-    /// Find cached pull requests by the words in their title or body.
+    /// Find cached PRs, review comments and landed commits by their words.
     #[command(long_about = SEARCH_HELP)]
     Search(SearchArgs),
 }
 
-const SEARCH_HELP: &str = "Find cached pull requests by the words in their title or body.
+const SEARCH_HELP: &str = "Find cached PRs, review comments and landed commits by their words.
 
 Local only: it reads the cache, never the host, so it finds what a sync
-stored. A PR must hold every term. A term matches a word, the start of a
+stored. A PR must hold every term in its title, body or review comments;
+a landed commit in its headline. PRs come first, then landed commits. A term matches a word, the start of a
 word (`codespace` finds `codespaces`), a part of a name joined by - or _
 (`token` finds `refresh_token`), or, from 3 characters, text inside a
 word (`token` finds `accessToken`). Search syntax is text: `OR`, quotes

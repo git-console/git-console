@@ -4871,7 +4871,7 @@ mod ci_board_scroll {
 /// NEX-32: `:search`, the cached PRs that hold every term.
 mod search_view {
     use super::*;
-    use ngt_core::search::{Field, Found, Hit, Part, Snippet};
+    use ngt_core::search::{CommitHit, Field, Found, Hit, Part, Snippet};
 
     fn part(text: &str, hit: bool) -> Part {
         Part {
@@ -4901,6 +4901,7 @@ mod search_view {
                         cut_end: false,
                     },
                     words: true,
+                    by: None,
                 },
                 Hit {
                     pr: q[2].clone(),
@@ -4920,15 +4921,63 @@ mod search_view {
                         cut_end: true,
                     },
                     words: true,
+                    by: None,
                 },
                 Hit {
                     pr: q[1].clone(),
-                    field: None,
-                    snippet: Snippet::default(),
+                    field: Some(Field::Comment),
+                    snippet: Snippet {
+                        parts: vec![
+                            part("the ", false),
+                            part("token", true),
+                            part(" expires before the ", false),
+                            part("refresh", true),
+                        ],
+                        cut_start: false,
+                        cut_end: false,
+                    },
                     words: false,
+                    by: Some("lena-s".into()),
                 },
             ],
             total: 42,
+            commits: vec![
+                CommitHit {
+                    repo: "org/api-gateway".into(),
+                    oid: "c0ffee".repeat(7)[..40].to_owned(),
+                    headline: "Retry the token refresh once (#4790)".into(),
+                    snippet: Snippet {
+                        parts: vec![
+                            part("Retry the ", false),
+                            part("token", true),
+                            part(" ", false),
+                            part("refresh", true),
+                            part(" once (#4790)", false),
+                        ],
+                        cut_start: false,
+                        cut_end: false,
+                    },
+                    pr: Some(4790),
+                    author: Some("mkoenig".into()),
+                    landed_at_ms: NOW - 3 * DAY - HOUR,
+                    words: true,
+                },
+                CommitHit {
+                    repo: "org/billing".into(),
+                    oid: "beef01".repeat(7)[..40].to_owned(),
+                    headline: "Refresh tokens on 401".into(),
+                    snippet: Snippet {
+                        parts: vec![part("Refresh tokens on 401", false)],
+                        cut_start: false,
+                        cut_end: false,
+                    },
+                    pr: None,
+                    author: None,
+                    landed_at_ms: NOW - 5 * DAY,
+                    words: false,
+                },
+            ],
+            commits_total: 2,
         }
     }
 
@@ -4996,6 +5045,7 @@ mod search_view {
             Found {
                 hits: vec![],
                 total: 0,
+                ..Default::default()
             },
         );
         insta::assert_snapshot!(h.screen(80, 24));
@@ -5025,10 +5075,14 @@ mod search_view {
             Found {
                 hits: vec![],
                 total: 0,
+                ..Default::default()
             },
         );
         let screen = h.screen(80, 24);
-        assert!(screen.contains("No cached PR matches"), "{screen}");
+        assert!(
+            screen.contains("No cached PR or landed commit matches"),
+            "{screen}"
+        );
         // Emptied, the input asks nothing and shows nothing.
         for _ in 0.."token refresh x".len() {
             h.press(KeyCode::Backspace);
@@ -5086,6 +5140,77 @@ mod search_view {
         };
         assert!(underlined(at), "{line}");
         assert!(!underlined(fix), "{line}");
+    }
+
+    /// Enter on a landed commit opens the landed view of its repo, far
+    /// enough back to hold it, with the cursor on it; Enter there asks
+    /// for its PR. `o` opens the commit on GitHub.
+    #[test]
+    fn a_commit_hit_opens_the_landed_view_at_it() {
+        use ngt_core::landed::{Ci, Feed, LandedRow, PrLink, Release, RevertLink};
+        let mut h = shown(IconSet::Unicode);
+        // A frame gives the view the time, as the app always draws first.
+        let _ = h.screen(80, 24);
+        h.press(KeyCode::Esc);
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('o'));
+        let oid = "c0ffee".repeat(7)[..40].to_owned();
+        assert!(
+            commands_of(&mut h).contains(&Command::Browse(ngt_core::web::Page::Commit {
+                repo: "org/api-gateway".into(),
+                oid: oid.clone(),
+            }))
+        );
+        h.press(KeyCode::Enter);
+        let asked = commands_of(&mut h);
+        let Some(Command::Landed(filter)) = asked.iter().find(|c| matches!(c, Command::Landed(_)))
+        else {
+            panic!("no landed feed asked: {asked:?}");
+        };
+        assert_eq!(filter.repo.as_deref(), Some("org/api-gateway"));
+        assert_eq!(
+            filter.since,
+            std::time::Duration::from_secs(5 * 24 * 3600),
+            "3 days and an hour back: 4 whole days, and 1"
+        );
+        let row = |oid: &str, pr: PrLink, ago: i64| LandedRow {
+            repo: "org/api-gateway".into(),
+            oid: oid.into(),
+            headline: "h".into(),
+            author_login: None,
+            landed_at_ms: NOW - ago,
+            kind: "push".into(),
+            actor_login: None,
+            position: 0,
+            pr,
+            ci: Ci::Pass,
+            failed: vec![],
+            release: Release::Unknown,
+            red: vec![],
+            reverts: RevertLink::None,
+            reverted_by: RevertLink::None,
+            retention: ngt_core::ci::Retention::default(),
+        };
+        h.app.update(&Update::Landed(Box::new(Feed {
+            rows: vec![
+                row(&"d".repeat(40), PrLink::Pr(4800), DAY),
+                row(&oid, PrLink::Pr(4790), 3 * DAY + HOUR),
+            ],
+            total: 2,
+            ..Feed::default()
+        })));
+        h.press(KeyCode::Enter);
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.iter().any(|c| matches!(
+                c,
+                Command::Find(ngt_core::grammar::PrTarget::Ref { number: 4790, .. })
+            )),
+            "the cursor was on the commit: {asked:?}"
+        );
     }
 
     /// A sync changes the cache: the same query runs again.

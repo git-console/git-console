@@ -163,10 +163,20 @@ pub async fn search(
                 )
             })
             .collect();
+        lines.extend(found.commits.iter().map(|c| {
+            format!(
+                "{} {}  {}",
+                clean(&c.repo),
+                c.oid.chars().take(7).collect::<String>(),
+                clean(&c.headline)
+            )
+        }));
         lines.push(format!(
-            "{} of {} PRs · from the cache · {}",
+            "{} of {} PRs, {} of {} landed commits · from the cache · {}",
             found.hits.len(),
             found.total,
+            found.commits.len(),
+            found.commits_total,
             src.account
         ));
         return Ok(lines.join("\n"));
@@ -176,7 +186,9 @@ pub async fn search(
     let rows = found
         .hits
         .iter()
-        .map(|h| agent::project(agent::search_hit(h), opts.fields.as_deref()))
+        .map(agent::search_hit)
+        .chain(found.commits.iter().map(agent::search_commit))
+        .map(|r| agent::project(r, opts.fields.as_deref()))
         .collect();
     Ok(render(out, meta, rows, end, None))
 }

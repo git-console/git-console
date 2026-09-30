@@ -113,10 +113,16 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "state",
             "draft",
             "matched_in",
+            "comment_by",
             "snippet",
             "words",
             "updated_at_ms",
             "read_at_ms",
+            "oid",
+            "headline",
+            "pr",
+            "author",
+            "landed_at_ms",
         ],
         _ => &[
             "repo",
@@ -330,7 +336,14 @@ pub fn landed_end(feed: &Feed) -> Value {
 // `ngt search` (NEX-32): cached PRs whose title or body holds every term.
 
 /// Fields of a search record that hold host text.
-pub const UNTRUSTED_SEARCH: &[&str] = &["repo", "title", "snippet"];
+pub const UNTRUSTED_SEARCH: &[&str] = &[
+    "repo",
+    "title",
+    "snippet",
+    "comment_by",
+    "headline",
+    "author",
+];
 
 /// The `meta` record of `search`. Only the cache: no sync time, each row
 /// says when ngt read it.
@@ -363,8 +376,10 @@ pub fn search_hit(hit: &crate::search::Hit) -> Value {
         "matched_in": match hit.field {
             Some(Field::Title) => Value::from("title"),
             Some(Field::Body) => Value::from("body"),
+            Some(Field::Comment) => Value::from("comment"),
             None => Value::Null,
         },
+        "comment_by": hit.by,
         "snippet": hit.snippet.text("..."),
         "words": hit.words,
         "updated_at_ms": pr.updated_at_ms,
@@ -372,13 +387,31 @@ pub fn search_hit(hit: &crate::search::Hit) -> Value {
     })
 }
 
-/// The `end` record of `search`: best first, no cursor.
+/// A landed commit whose headline holds every term.
+pub fn search_commit(hit: &crate::search::CommitHit) -> Value {
+    json!({
+        "type": "commit",
+        "repo": hit.repo,
+        "oid": hit.oid,
+        "headline": hit.headline,
+        "snippet": hit.snippet.text("..."),
+        "pr": hit.pr,
+        "author": hit.author,
+        "landed_at_ms": hit.landed_at_ms,
+        "words": hit.words,
+    })
+}
+
+/// The `end` record of `search`: best first, no cursor. `count` is every
+/// record printed; `total` the PRs that matched, `commits_total` the
+/// landed commits.
 pub fn search_end(found: &crate::search::Found) -> Value {
     json!({
         "type": "end",
-        "count": found.hits.len(),
+        "count": found.hits.len() + found.commits.len(),
         "total": found.total,
-        "more": found.hits.len() < found.total,
+        "commits_total": found.commits_total,
+        "more": found.hits.len() < found.total || found.commits.len() < found.commits_total,
         "next": Value::Null,
     })
 }

@@ -27,7 +27,8 @@ ngt search    TERM... --ndjson [--limit N] [--fields a,b]
 ## Answer common questions
 
 - **Which PR was about X?** `ngt search token refresh --ndjson`: the cached
-  PRs whose title or body holds every term, best first. Only the cache;
+  PRs whose title, body or review comments hold every term, then the
+  landed commits whose headline does, best first. Only the cache;
   run `ngt sync` first for fresh data. Put a term that starts with `-`
   after `--`.
 - **What happened since I last looked?** Run `ngt activity --ndjson` once

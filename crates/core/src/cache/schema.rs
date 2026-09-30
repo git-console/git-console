@@ -12,6 +12,17 @@ use crate::{Error, Result};
 /// different version deletes it.
 pub const CACHE_VERSION: &str = "1";
 
+/// The full-text indexes (NEX-32). They carry no planner statistics, and
+/// a prune rewrites them (`cache::forget_index_statistics`, `write::prune`).
+pub const SEARCH_INDEXES: &[&str] = &[
+    "pr_fts",
+    "pr_trigram",
+    "comment_fts",
+    "comment_trigram",
+    "landed_fts",
+    "landed_trigram",
+];
+
 pub const STEPS: &[&str] = &[
     r#"
 CREATE TABLE meta (
@@ -574,6 +585,69 @@ CREATE TRIGGER pr_au AFTER UPDATE OF title, body ON pull_requests
 END;
 INSERT INTO pr_fts (pr_fts) VALUES ('rebuild');
 INSERT INTO pr_trigram (pr_trigram) VALUES ('rebuild');
+"#,
+    // Step 26 (NEX-32): search covers review comments and the headlines
+    // of landed commits too, with the same two kinds of index as PRs.
+    // `landed_commits` has no integer key: its indexes read it by its
+    // implicit rowid, which upserts keep. A VACUUM can renumber such rows,
+    // so it must be followed by a `rebuild` of both landed indexes.
+    r#"
+CREATE VIRTUAL TABLE comment_fts USING fts5 (
+  body,
+  content = 'review_comments', content_rowid = 'comment_db_id',
+  tokenize = "unicode61 remove_diacritics 2",
+  prefix = '2 3'
+);
+CREATE VIRTUAL TABLE comment_trigram USING fts5 (
+  body,
+  content = 'review_comments', content_rowid = 'comment_db_id',
+  tokenize = "trigram remove_diacritics 1"
+);
+CREATE TRIGGER comment_ai AFTER INSERT ON review_comments BEGIN
+  INSERT INTO comment_fts (rowid, body) VALUES (new.comment_db_id, new.body);
+  INSERT INTO comment_trigram (rowid, body) VALUES (new.comment_db_id, new.body);
+END;
+CREATE TRIGGER comment_ad AFTER DELETE ON review_comments BEGIN
+  INSERT INTO comment_fts (comment_fts, rowid, body) VALUES ('delete', old.comment_db_id, old.body);
+  INSERT INTO comment_trigram (comment_trigram, rowid, body) VALUES ('delete', old.comment_db_id, old.body);
+END;
+CREATE TRIGGER comment_au AFTER UPDATE OF body ON review_comments
+  WHEN old.body IS NOT new.body BEGIN
+  INSERT INTO comment_fts (comment_fts, rowid, body) VALUES ('delete', old.comment_db_id, old.body);
+  INSERT INTO comment_fts (rowid, body) VALUES (new.comment_db_id, new.body);
+  INSERT INTO comment_trigram (comment_trigram, rowid, body) VALUES ('delete', old.comment_db_id, old.body);
+  INSERT INTO comment_trigram (rowid, body) VALUES (new.comment_db_id, new.body);
+END;
+CREATE VIRTUAL TABLE landed_fts USING fts5 (
+  headline,
+  content = 'landed_commits',
+  tokenize = "unicode61 remove_diacritics 2",
+  prefix = '2 3'
+);
+CREATE VIRTUAL TABLE landed_trigram USING fts5 (
+  headline,
+  content = 'landed_commits',
+  tokenize = "trigram remove_diacritics 1"
+);
+CREATE TRIGGER landed_ai AFTER INSERT ON landed_commits BEGIN
+  INSERT INTO landed_fts (rowid, headline) VALUES (new.rowid, new.headline);
+  INSERT INTO landed_trigram (rowid, headline) VALUES (new.rowid, new.headline);
+END;
+CREATE TRIGGER landed_ad AFTER DELETE ON landed_commits BEGIN
+  INSERT INTO landed_fts (landed_fts, rowid, headline) VALUES ('delete', old.rowid, old.headline);
+  INSERT INTO landed_trigram (landed_trigram, rowid, headline) VALUES ('delete', old.rowid, old.headline);
+END;
+CREATE TRIGGER landed_au AFTER UPDATE OF headline ON landed_commits
+  WHEN old.headline IS NOT new.headline BEGIN
+  INSERT INTO landed_fts (landed_fts, rowid, headline) VALUES ('delete', old.rowid, old.headline);
+  INSERT INTO landed_fts (rowid, headline) VALUES (new.rowid, new.headline);
+  INSERT INTO landed_trigram (landed_trigram, rowid, headline) VALUES ('delete', old.rowid, old.headline);
+  INSERT INTO landed_trigram (rowid, headline) VALUES (new.rowid, new.headline);
+END;
+INSERT INTO comment_fts (comment_fts) VALUES ('rebuild');
+INSERT INTO comment_trigram (comment_trigram) VALUES ('rebuild');
+INSERT INTO landed_fts (landed_fts) VALUES ('rebuild');
+INSERT INTO landed_trigram (landed_trigram) VALUES ('rebuild');
 "#,
 ];
 

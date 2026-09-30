@@ -7,10 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
-- `:search <terms>` finds cached PRs by the words in their title or body,
-  as you type: words, word starts, parts of names such as `refresh_token`,
-  and text inside words. Enter opens a PR. `ngt search <terms> --json`
-  prints the same for scripts and agents (NEX-32).
+- `:search <terms>` finds cached PRs by the words in their title, body
+  or review comments, and landed commits by their headline, as you type:
+  words, word starts, parts of names such as `refresh_token`, and text
+  inside words. Enter opens a PR, or the landed view at a commit.
+  `ngt search <terms> --json` prints the same for scripts and agents
+  (NEX-32).
 - `:ci` alone opens the CI board: the PRs of the section on screen whose
   CI fails or runs, failing first, each with the checks that fail or run.
   It reads only the cache, again after each sync, and says how old it

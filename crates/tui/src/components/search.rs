@@ -8,7 +8,8 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::search::{Field, Found, Hit};
+use jiff::tz::TimeZone;
+use ngt_core::search::{CommitHit, Field, Found, Hit, Snippet};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -91,12 +92,28 @@ pub struct SearchView {
     error: Option<String>,
     sel: usize,
     top: Cell<usize>,
+    /// The time of the last frame: a landed view opens far enough back.
+    now_ms: Cell<i64>,
+    tz: TimeZone,
+}
+
+/// One row of the list: PRs first, then landed commits.
+enum Item<'a> {
+    Pr(&'a Hit),
+    Commit(&'a CommitHit),
+}
+
+/// What the cursor is on, kept across a new answer.
+#[derive(PartialEq)]
+enum Chosen {
+    Pr(ngt_proto::PrId),
+    Commit(String, String),
 }
 
 impl SearchView {
     /// The view for `query`, with the input focused. Pushed, it asks for
     /// the query through `reopen`.
-    pub fn new(query: &str) -> Self {
+    pub fn new(query: &str, tz: TimeZone) -> Self {
         Self {
             input: LineInput::with_value(query),
             editing: true,
@@ -106,6 +123,8 @@ impl SearchView {
             error: None,
             sel: 0,
             top: Cell::new(0),
+            now_ms: Cell::new(0),
+            tz,
         }
     }
 
@@ -122,17 +141,45 @@ impl SearchView {
         })
     }
 
-    fn hits(&self) -> &[Hit] {
-        self.found.as_deref().map_or(&[], |f| f.hits.as_slice())
+    fn len(&self) -> usize {
+        self.found
+            .as_deref()
+            .map_or(0, |f| f.hits.len() + f.commits.len())
     }
 
-    fn chosen(&self) -> Option<&Hit> {
-        self.hits().get(self.sel)
+    fn item(&self, i: usize) -> Option<Item<'_>> {
+        let f = self.found.as_deref()?;
+        match f.hits.get(i) {
+            Some(h) => Some(Item::Pr(h)),
+            None => f.commits.get(i - f.hits.len()).map(Item::Commit),
+        }
     }
 
+    fn chosen(&self) -> Option<Item<'_>> {
+        self.item(self.sel)
+    }
+
+    fn key_of(item: &Item<'_>) -> Chosen {
+        match item {
+            Item::Pr(h) => Chosen::Pr(h.pr.id.clone()),
+            Item::Commit(c) => Chosen::Commit(c.repo.clone(), c.oid.clone()),
+        }
+    }
+
+    /// A PR opens; a landed commit opens the landed view at it, where
+    /// Enter opens its PR.
     fn open(&self) -> Action {
-        self.chosen()
-            .map_or(Action::Consumed, |h| Action::Open(Box::new(h.pr.clone())))
+        match self.chosen() {
+            Some(Item::Pr(h)) => Action::Open(Box::new(h.pr.clone())),
+            Some(Item::Commit(c)) => Action::Push(Box::new(super::landed::LandedView::at(
+                &c.repo,
+                &c.oid,
+                c.landed_at_ms,
+                self.now_ms.get(),
+                self.tz.clone(),
+            ))),
+            None => Action::Consumed,
+        }
     }
 
     /// The input changed: an empty query shows nothing; otherwise ask.
@@ -155,7 +202,7 @@ impl SearchView {
             Outcome::Submit => return self.open(),
             Outcome::Cancel => self.editing = false,
             Outcome::Other => match key.code {
-                KeyCode::Down => self.sel = (self.sel + 1).min(self.hits().len().saturating_sub(1)),
+                KeyCode::Down => self.sel = (self.sel + 1).min(self.len().saturating_sub(1)),
                 KeyCode::Up => self.sel = self.sel.saturating_sub(1),
                 _ => {}
             },
@@ -176,19 +223,36 @@ impl SearchView {
                 if waiting {
                     format!(" Searching{}", t.icons.ellipsis)
                 } else {
-                    " Type to search the titles and bodies of cached PRs.".into()
+                    " Type to search cached PRs, their comments and landed commits.".into()
                 },
                 t.dim,
             );
         };
-        let count = match (found.total, found.hits.len()) {
-            (0, _) => "No cached PR matches.".to_owned(),
-            (1, _) => "1 PR".to_owned(),
-            (n, shown) if shown < n => format!("{n} PRs, the best {shown} shown"),
-            (n, _) => format!("{n} PRs"),
+        let counted = |n: usize, shown: usize, one: &str, many: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            n if shown < n => Some(format!("{n} {many}, the best {shown} shown")),
+            n => Some(format!("{n} {many}")),
+        };
+        let parts: Vec<String> = [
+            counted(found.total, found.hits.len(), "PR", "PRs"),
+            counted(
+                found.commits_total,
+                found.commits.len(),
+                "landed commit",
+                "landed commits",
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let count = if parts.is_empty() {
+            "No cached PR or landed commit matches.".to_owned()
+        } else {
+            parts.join(" · ")
         };
         let mut spans = vec![Span::raw(format!(" {count}"))];
-        if found.total > 0 {
+        if !parts.is_empty() {
             spans.push(Span::styled(" · from the cache".to_owned(), t.dim));
         }
         if waiting {
@@ -222,16 +286,49 @@ impl SearchView {
         ])
     }
 
-    /// Where the terms show, marked, cut to the width; empty when no
-    /// term shows as typed.
-    fn snippet_line(hit: &Hit, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+    fn commit_line(c: &CommitHit, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
+        let at = format!("{} {}", c.repo, c.oid.chars().take(7).collect::<String>());
+        let age = format!("landed {}", ago(ctx.now_ms, c.landed_at_ms));
+        let pr = c.pr.map_or("no PR".to_owned(), |n| format!("#{n}"));
+        let fixed = 1 + width(&at) + 2 + 2 + width(&pr) + 2 + width(&age) + 1;
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled(at, t.title),
+            Span::raw("  "),
+            Span::raw(fit(
+                &c.headline,
+                cols.saturating_sub(fixed),
+                t.icons.ellipsis,
+            )),
+            Span::raw("  "),
+            Span::styled(pr, t.dim),
+            Span::styled(format!("  {age}"), t.dim),
+        ])
+    }
+
+    /// Where the terms show in a PR, marked; empty when no term shows as
+    /// typed.
+    fn hit_snippet(hit: &Hit, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
         let label = match hit.field {
             Some(Field::Title) => "title",
-            Some(Field::Body) => "body ",
+            Some(Field::Body) => "body",
+            Some(Field::Comment) => "comment",
             None => return Line::default(),
         };
-        let s = &hit.snippet;
+        Self::snippet_line(label, hit.by.as_deref(), &hit.snippet, cols, ctx)
+    }
+
+    /// `label`, the author when there is one, then the snippet, marked and
+    /// cut to the width.
+    fn snippet_line(
+        label: &str,
+        by: Option<&str>,
+        s: &Snippet,
+        cols: usize,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
+        let t = ctx.theme;
         let mut runs: Vec<(String, bool)> = Vec::new();
         if s.cut_start {
             runs.push((t.icons.ellipsis.to_owned(), false));
@@ -240,14 +337,15 @@ impl SearchView {
         if s.cut_end {
             runs.push((t.icons.ellipsis.to_owned(), false));
         }
-        let lead = format!("     {label}  ");
-        let mut room = cols.saturating_sub(width(&lead));
+        let lead = format!("     {label:<7}  ");
+        let by = by.map(|b| format!("{}: ", clean(b))).unwrap_or_default();
+        let mut room = cols.saturating_sub(width(&lead) + width(&by));
         // Too long for the row: keep room for an ellipsis at the end.
         let cut = runs.iter().map(|(text, _)| width(text)).sum::<usize>() > room;
         if cut {
             room = room.saturating_sub(width(t.icons.ellipsis));
         }
-        let mut spans = vec![Span::styled(lead, t.dim)];
+        let mut spans = vec![Span::styled(lead, t.dim), Span::styled(by, t.dim)];
         for (text, hit) in runs {
             let kept: String = text
                 .chars()
@@ -268,6 +366,16 @@ impl SearchView {
             spans.push(Span::raw(t.icons.ellipsis));
         }
         Line::from(spans)
+    }
+
+    fn lines(item: &Item<'_>, cols: usize, ctx: &Ctx<'_>) -> [Line<'static>; 2] {
+        match item {
+            Item::Pr(h) => [Self::pr_line(h, cols, ctx), Self::hit_snippet(h, cols, ctx)],
+            Item::Commit(c) => [
+                Self::commit_line(c, cols, ctx),
+                Self::snippet_line("commit", None, &c.snippet, cols, ctx),
+            ],
+        }
     }
 }
 
@@ -325,19 +433,24 @@ impl Component for SearchView {
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
         match (index, key.code) {
             (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
-            (MOVE, _) => self.sel = (self.sel + 1).min(self.hits().len().saturating_sub(1)),
+            (MOVE, _) => self.sel = (self.sel + 1).min(self.len().saturating_sub(1)),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
-            (ENDS, _) => self.sel = self.hits().len().saturating_sub(1),
+            (ENDS, _) => self.sel = self.len().saturating_sub(1),
             (OPEN, _) => return self.open(),
             (EDIT, _) => self.editing = true,
             (BROWSE, _) => {
-                return self.chosen().map_or(Action::Consumed, |h| {
-                    Action::Send(Command::Browse(Page::Pr {
+                return match self.chosen() {
+                    Some(Item::Pr(h)) => Action::Send(Command::Browse(Page::Pr {
                         repo: h.pr.pr_ref.full_name.clone(),
                         number: h.pr.pr_ref.number,
                         files: false,
-                    }))
-                });
+                    })),
+                    Some(Item::Commit(c)) => Action::Send(Command::Browse(Page::Commit {
+                        repo: c.repo.clone(),
+                        oid: c.oid.clone(),
+                    })),
+                    None => Action::Consumed,
+                };
             }
             _ => return Action::None,
         }
@@ -348,12 +461,15 @@ impl Component for SearchView {
         match event {
             // Only the newest query's answer shows; an older one is late.
             Update::Searched { seq, found } if *seq == self.sent.get() => {
-                let before = self.chosen().map(|h| h.pr.id.clone());
+                let before = self.chosen().map(|i| Self::key_of(&i));
                 self.found = Some(Arc::clone(found));
                 self.shown = self.input.value().trim().to_owned();
                 self.error = None;
                 self.sel = before
-                    .and_then(|id| found.hits.iter().position(|h| h.pr.id == id))
+                    .and_then(|key| {
+                        (0..self.len())
+                            .find(|&i| self.item(i).is_some_and(|item| Self::key_of(&item) == key))
+                    })
                     .unwrap_or(0);
             }
             Update::SearchFailed { seq, message } if *seq == self.sent.get() => {
@@ -365,6 +481,7 @@ impl Component for SearchView {
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
+        self.now_ms.set(ctx.now_ms);
         let cols = usize::from(area.width.max(1));
         let [query, status, _, body] = Layout::vertical([
             Constraint::Length(1),
@@ -383,7 +500,7 @@ impl Component for SearchView {
             );
         }
         frame.render_widget(self.status(ctx), status);
-        let hits = self.hits();
+        let len = self.len();
         let height = usize::from(body.height);
         let fits = (height / HIT_LINES).max(1);
         // The chosen hit stays on screen; the list moves by as little as
@@ -394,21 +511,18 @@ impl Component for SearchView {
         } else if self.sel >= top + fits {
             top = self.sel + 1 - fits;
         }
-        top = top.min(hits.len().saturating_sub(1));
+        top = top.min(len.saturating_sub(1));
         self.top.set(top);
-        let lines: Vec<Line> = hits
-            .iter()
-            .enumerate()
-            .skip(top)
-            .take(fits)
-            .flat_map(|(i, h)| {
-                let line = Self::pr_line(h, cols, ctx);
+        let lines: Vec<Line> = (top..len.min(top + fits))
+            .filter_map(|i| self.item(i).map(|item| (i, item)))
+            .flat_map(|(i, item)| {
+                let [line, snippet] = Self::lines(&item, cols, ctx);
                 let line = if i == self.sel {
                     line.style(t.selected)
                 } else {
                     line
                 };
-                [line, Self::snippet_line(h, cols, ctx)]
+                [line, snippet]
             })
             .take(height)
             .collect();

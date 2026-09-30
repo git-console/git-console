@@ -626,12 +626,13 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
-/// NEX-32: `:search` at its limit: 200 hits, each with a long snippet.
+/// NEX-32: `:search` at its limit: 200 PR hits, each with a long snippet,
+/// and 200 landed commits.
 /// Their arrival and every key, typing included, fit the budget.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_search_repaints_within_budget() {
-    use ngt_core::search::{Field, Found, Hit, Part, Snippet};
+    use ngt_core::search::{CommitHit, Field, Found, Hit, Part, Snippet};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     for c in ":search token".chars() {
@@ -661,9 +662,44 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
                 cut_end: true,
             },
             words: true,
+            by: None,
         })
         .collect();
-    let found = Found { total: 5_000, hits };
+    let commits: Vec<CommitHit> = (0..ngt_core::search::LIMIT as u64)
+        .map(|i| CommitHit {
+            repo: format!("example-org/service-{:02}", i % 37),
+            oid: format!("{i:040x}"),
+            headline: format!("Refresh the session token before it expires ({i})"),
+            snippet: Snippet {
+                parts: vec![
+                    Part {
+                        text: "Refresh the session ".into(),
+                        hit: false,
+                    },
+                    Part {
+                        text: "token".into(),
+                        hit: true,
+                    },
+                    Part {
+                        text: " before it expires".into(),
+                        hit: false,
+                    },
+                ],
+                cut_start: false,
+                cut_end: false,
+            },
+            pr: Some(100 + i),
+            author: None,
+            landed_at_ms: queue::NOW - i as i64 * 3_600_000,
+            words: true,
+        })
+        .collect();
+    let found = Found {
+        total: 5_000,
+        hits,
+        commits,
+        commits_total: 900,
+    };
     let mut arrivals: Vec<Duration> = (1..=20u64)
         .map(|seq| {
             // Each answer is for the newest query the view sent.

@@ -687,9 +687,12 @@ fn forget_index_statistics(conn: &Connection) -> Result<()> {
             )
             .map_err(fail)?;
         if exists {
-            sql.push_str(&format!(
-                "DELETE FROM {table} WHERE tbl GLOB 'pr_fts_*' OR tbl GLOB 'pr_trigram_*';"
-            ));
+            let shadows = schema::SEARCH_INDEXES
+                .iter()
+                .map(|i| format!("tbl GLOB '{i}_*'"))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            sql.push_str(&format!("DELETE FROM {table} WHERE {shadows};"));
         }
     }
     if !sql.is_empty() {

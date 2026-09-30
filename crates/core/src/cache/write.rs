@@ -1356,9 +1356,17 @@ pub(super) fn record_repo_events(
         [oldest],
     )
     .map_err(|e| Error::cache("record removed events", e))?;
-    tx.execute("DELETE FROM events WHERE occurred_at_ms < ?1", [oldest])
+    let removed = tx
+        .execute("DELETE FROM events WHERE occurred_at_ms < ?1", [oldest])
         .map_err(|e| Error::cache("remove old events", e))?;
+    if removed > 0 {
+        // Their landed commits went with them (ON DELETE CASCADE): their
+        // headlines leave the search indexes too (NEX-83, NEX-32).
+        rewrite_indexes(&tx, &["landed_fts", "landed_trigram"])?;
+    }
     tx.commit().map_err(|e| Error::cache("commit events", e))?;
+    // The WAL still holds the removed rows' old pages (NEX-83).
+    after_prune(conn, removed);
     Ok(added)
 }
 
@@ -1475,15 +1483,24 @@ pub(super) fn prune(conn: &mut Connection, now_ms: i64, sections: &[String]) -> 
         // indexes; its terms stay in older segments. Rewriting both drops
         // them, and `secure_delete` zeroes the freed pages (NEX-83,
         // NEX-32). About 1 s at 10,000 PRs, at most once a day.
-        tx.execute_batch(
-            "INSERT INTO pr_fts (pr_fts) VALUES ('optimize');
-             INSERT INTO pr_trigram (pr_trigram) VALUES ('optimize');",
-        )
-        .map_err(|e| Error::cache("rewrite the search index", e))?;
+        rewrite_indexes(&tx, super::schema::SEARCH_INDEXES)?;
     }
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
     after_prune(conn, deleted);
     Ok(deleted)
+}
+
+/// Rewrite full-text indexes (FTS5 `optimize`): a deleted row leaves only
+/// a delete marker, and its terms stay in older segments until then.
+fn rewrite_indexes(tx: &Connection, indexes: &[&str]) -> Result<()> {
+    for index in indexes {
+        tx.execute(
+            &format!("INSERT INTO {index} ({index}) VALUES ('optimize')"),
+            [],
+        )
+        .map_err(|e| Error::cache("rewrite the search index", e))?;
+    }
+    Ok(())
 }
 
 /// After a prune that deleted rows, empty the WAL: until then it still

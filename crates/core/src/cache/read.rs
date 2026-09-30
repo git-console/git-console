@@ -409,55 +409,99 @@ fn list_section(
     Ok(out)
 }
 
-/// Local search (NEX-32): the PRs holding every term of `input`, best
-/// first, at most `limit`, with the total. One read transaction. See
-/// `crate::search` for how terms match.
+/// Local search (NEX-32): the PRs whose title, body or review comments
+/// hold every term of `input`, and the landed commits whose headline
+/// does; best first, at most `limit` of each, with the totals. One read
+/// transaction. See `crate::search` for how terms match.
 pub(super) fn search(
     conn: &Connection,
     host: &Host,
     input: &str,
     limit: usize,
 ) -> Result<crate::search::Found> {
-    use crate::search::{self, Found, Hit};
+    use crate::search::{self, Found};
     let terms = search::terms(input);
     if terms.is_empty() {
-        return Ok(Found {
-            hits: Vec::new(),
-            total: 0,
-        });
+        return Ok(Found::default());
     }
-    // Each term: its word hits and its trigram hits. A PR holds them all.
-    let mut args: Vec<String> = Vec::new();
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let (hits, total) = search_prs(&tx, host, &terms, limit)?;
+    let (commits, commits_total) = search_commits(&tx, &terms, limit)?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Found {
+        hits,
+        total,
+        commits,
+        commits_total,
+    })
+}
+
+/// For each term, the keys of the rows that hold it in one of `sources`;
+/// the keys that hold every term. A source is an index and the query
+/// that names a key for its matches, with `{i}` for the index and `{p}`
+/// for the term's parameter. The terms' parameters go into `args`.
+fn every_term(
+    terms: &[crate::search::Term],
+    args: &mut Vec<String>,
+    sources: &[(&str, bool, &str)],
+) -> String {
     let mut sets = Vec::new();
-    for t in &terms {
-        let mut either = Vec::new();
+    for t in terms {
+        let mut words = None;
+        let mut trigram = None;
         if let Some(w) = &t.words {
             args.push(w.clone());
-            either.push(format!(
-                "SELECT rowid AS pk FROM pr_fts WHERE pr_fts MATCH ?{}",
-                args.len()
-            ));
+            words = Some(args.len());
         }
         if let Some(g) = &t.trigram {
             args.push(g.clone());
-            either.push(format!(
-                "SELECT rowid AS pk FROM pr_trigram WHERE pr_trigram MATCH ?{}",
-                args.len()
-            ));
+            trigram = Some(args.len());
         }
-        sets.push(format!("SELECT pk FROM ({})", either.join(" UNION ")));
+        let either: Vec<String> = sources
+            .iter()
+            .filter_map(|(index, is_words, query)| {
+                let p = if *is_words { words } else { trigram }?;
+                Some(query.replace("{i}", index).replace("{p}", &p.to_string()))
+            })
+            .collect();
+        sets.push(format!("SELECT k FROM ({})", either.join(" UNION ")));
     }
-    let hits = sets.join(" INTERSECT ");
-    // Every term as a word or prefix: these rank by bm25, title first.
+    sets.join(" INTERSECT ")
+}
+
+fn search_prs(
+    tx: &Connection,
+    host: &Host,
+    terms: &[crate::search::Term],
+    limit: usize,
+) -> Result<(Vec<crate::search::Hit>, usize)> {
+    use crate::search::{self, Field, Hit};
+    const OWN: &str = "SELECT rowid AS k FROM {i} WHERE {i} MATCH ?{p}";
+    const COMMENTS: &str = "SELECT t.pr_pk AS k FROM {i}
+         JOIN review_comments c ON c.comment_db_id = {i}.rowid
+         JOIN review_threads t ON t.thread_node_id = c.thread_node_id
+         WHERE {i} MATCH ?{p}";
+    let mut args: Vec<String> = Vec::new();
+    let hits = every_term(
+        terms,
+        &mut args,
+        &[
+            ("pr_fts", true, OWN),
+            ("pr_trigram", false, OWN),
+            ("comment_fts", true, COMMENTS),
+            ("comment_trigram", false, COMMENTS),
+        ],
+    );
+    // Every term as a word or prefix in the title or body: these rank by
+    // bm25, title first.
     let all_words = terms
         .iter()
         .map(|t| t.words.clone())
         .collect::<Option<Vec<_>>>()
         .map(|w| w.join(" "));
     let fail = |e| Error::cache("search", e);
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| Error::cache("begin read", e))?;
     let ranked = match &all_words {
         Some(w) => {
             args.push(w.clone());
@@ -495,24 +539,145 @@ pub(super) fn search(
     // Every row carries the total: the matches are found once.
     let mut total = 0;
     let mut hits = Vec::new();
+    let mut pks = Vec::new();
     for row in rows {
-        let (raw, words, _pk, all) = row.map_err(fail)?;
+        let (raw, words, pk, all) = row.map_err(fail)?;
         total = all;
         let (pr, body) = raw?.into_summary(host)?;
-        let (field, snippet) = search::snippet(&pr.title, &body, &terms);
+        let (field, snippet) = search::snippet(&pr.title, &body, terms);
         hits.push(Hit {
             pr,
             field,
             snippet,
             words,
+            by: None,
         });
+        pks.push(pk);
     }
     drop(stmt);
-    tx.commit().map_err(|e| Error::cache("end read", e))?;
-    Ok(Found {
-        hits,
-        total: usize::try_from(total).unwrap_or_default(),
-    })
+    // A hit whose title and body show no term: the first comment that
+    // does. The IN list holds our own integer keys.
+    let bare: Vec<String> = hits
+        .iter()
+        .zip(&pks)
+        .filter(|(h, _)| h.field.is_none())
+        .map(|(_, pk)| pk.to_string())
+        .collect();
+    if !bare.is_empty() {
+        let mut stmt = tx
+            .prepare(&format!(
+                "SELECT t.pr_pk, c.body, c.author_login FROM review_comments c
+                 JOIN review_threads t ON t.thread_node_id = c.thread_node_id
+                 WHERE t.pr_pk IN ({})
+                 ORDER BY c.created_at_ms, c.comment_db_id",
+                bare.join(",")
+            ))
+            .map_err(fail)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .map_err(fail)?;
+        for row in rows {
+            let (pk, body, author) = row.map_err(fail)?;
+            let Some(at) = pks.iter().position(|&p| p == pk) else {
+                continue;
+            };
+            let hit = &mut hits[at];
+            if hit.field.is_some() {
+                continue;
+            }
+            if let Some(snippet) = search::snippet_of(&body, terms) {
+                hit.field = Some(Field::Comment);
+                hit.snippet = snippet;
+                hit.by = author.map(|a| crate::text::clean(&a));
+            }
+        }
+    }
+    Ok((hits, usize::try_from(total).unwrap_or_default()))
+}
+
+fn search_commits(
+    tx: &Connection,
+    terms: &[crate::search::Term],
+    limit: usize,
+) -> Result<(Vec<crate::search::CommitHit>, usize)> {
+    use crate::search::{self, CommitHit};
+    use crate::text::clean;
+    const OWN: &str = "SELECT rowid AS k FROM {i} WHERE {i} MATCH ?{p}";
+    let mut args: Vec<String> = Vec::new();
+    let hits = every_term(
+        terms,
+        &mut args,
+        &[("landed_fts", true, OWN), ("landed_trigram", false, OWN)],
+    );
+    let all_words = terms
+        .iter()
+        .map(|t| t.words.clone())
+        .collect::<Option<Vec<_>>>()
+        .map(|w| w.join(" "));
+    let ranked = match &all_words {
+        Some(w) => {
+            args.push(w.clone());
+            format!(
+                "SELECT rowid AS k, bm25(landed_fts) AS score
+                 FROM landed_fts WHERE landed_fts MATCH ?{}",
+                args.len()
+            )
+        }
+        None => "SELECT NULL AS k, NULL AS score WHERE 0".to_owned(),
+    };
+    args.push(limit.min(i64::MAX as usize).to_string());
+    let sql = format!(
+        "WITH hits(k) AS MATERIALIZED ({hits}),
+              ranked(k, score) AS MATERIALIZED ({ranked})
+         SELECT r.full_name, c.oid, c.headline, c.pr_number, c.author_login,
+                e.occurred_at_ms, ranked.score IS NOT NULL, (SELECT count(*) FROM hits)
+         FROM hits JOIN landed_commits c ON c.rowid = hits.k
+         JOIN events e ON e.event_key = c.event_key
+         JOIN repos r ON r.repo_db_id = c.repo_db_id
+         LEFT JOIN ranked ON ranked.k = hits.k
+         ORDER BY ranked.score IS NULL, ranked.score, e.occurred_at_ms DESC, c.position
+         LIMIT CAST(?{} AS INTEGER)",
+        args.len()
+    );
+    let fail = |e| Error::cache("search commits", e);
+    let mut stmt = tx.prepare(&sql).map_err(fail)?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(&args), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, bool>(6)?,
+                r.get::<_, i64>(7)?,
+            ))
+        })
+        .map_err(fail)?;
+    let mut total = 0;
+    let mut commits = Vec::new();
+    for row in rows {
+        let (repo, oid, headline, pr, author, at, words, all) = row.map_err(fail)?;
+        total = all;
+        commits.push(CommitHit {
+            repo: clean(&repo),
+            snippet: search::snippet_of(&headline, terms).unwrap_or_default(),
+            headline: clean(&headline),
+            oid,
+            pr: pr.map(|n| positive(n, "PR number")).transpose()?,
+            author: author.map(|a| clean(&a)),
+            landed_at_ms: at,
+            words,
+        });
+    }
+    Ok((commits, usize::try_from(total).unwrap_or_default()))
 }
 
 /// The PRs fetched most recently, with their node IDs, at most `limit`:

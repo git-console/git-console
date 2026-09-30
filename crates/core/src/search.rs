@@ -1,10 +1,11 @@
 //! Local full-text search over the cache (NEX-32, ADR 0010).
 //!
-//! Two FTS5 indexes cover each PR's title and body: `pr_fts` holds words
-//! (unicode61, split on `-` and `_`) and `pr_trigram` holds every three
-//! characters. A PR matches when each typed term is found in it, as a
-//! word or word prefix, or as text inside a word. Terms under three
-//! characters use the word index only: trigrams cannot find them.
+//! Two FTS5 indexes cover each text: `*_fts` holds words (unicode61,
+//! split on `-` and `_`) and `*_trigram` holds every three characters.
+//! PRs are found by their title, body and review comments; landed commits
+//! by their headline. A PR or commit matches when each typed term is found
+//! in it, as a word or word prefix, or as text inside a word. Terms under
+//! three characters use the word index only: trigrams cannot find them.
 //!
 //! Every term is quoted, so FTS5 syntax typed by the user (`OR`, `NEAR`,
 //! `title:`, `*`, `"`) is text, never an operator.
@@ -64,6 +65,8 @@ pub fn terms(input: &str) -> Vec<Term> {
 pub enum Field {
     Title,
     Body,
+    /// A review comment; `Hit::by` names its author.
+    Comment,
 }
 
 /// A run of snippet text; `hit` marks the matched part. Host text, cleaned.
@@ -106,17 +109,41 @@ pub struct Hit {
     pub field: Option<Field>,
     /// Around the match; empty when no term shows as typed.
     pub snippet: Snippet,
-    /// Every term matched as a word or word prefix. These hits come
-    /// first; the rest matched some term only inside a word.
+    /// Every term matched as a word or word prefix in the title or body.
+    /// These hits come first; the rest matched some term only inside a
+    /// word, or only in a comment.
+    pub words: bool,
+    /// The author of the comment the snippet is from, cleaned host text.
+    pub by: Option<String>,
+}
+
+/// A landed commit whose headline holds every term.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitHit {
+    /// `owner/name`, cleaned host text.
+    pub repo: String,
+    pub oid: String,
+    /// Cleaned host text.
+    pub headline: String,
+    pub snippet: Snippet,
+    /// The PR it landed through, if GitHub named one.
+    pub pr: Option<u64>,
+    pub author: Option<String>,
+    pub landed_at_ms: i64,
+    /// Every term matched as a word or word prefix.
     pub words: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Found {
     /// Best first, at most the limit asked for.
     pub hits: Vec<Hit>,
     /// Every PR that matched.
     pub total: usize,
+    /// Landed commits, best first, at most the limit asked for.
+    pub commits: Vec<CommitHit>,
+    /// Every landed commit that matched.
+    pub commits_total: usize,
 }
 
 /// Where the terms show in a PR: the title when one is in it, else the
@@ -125,7 +152,22 @@ pub struct Found {
 /// again and took 30 to 70 ms for 200 rows. `None` when no term shows as
 /// typed (a word that differs by accents, say): the title stands in.
 pub fn snippet(title: &str, body: &str, terms: &[Term]) -> (Option<Field>, Snippet) {
-    // A term and, for `refresh_token`, its words: the index split them.
+    let needles = needles(terms);
+    for (field, text) in [(Field::Title, title), (Field::Body, body)] {
+        if let Some(parts) = window(text, &needles) {
+            return (Some(field), parts);
+        }
+    }
+    (None, Snippet::default())
+}
+
+/// A window of one text around the first term in it, if one shows.
+pub fn snippet_of(text: &str, terms: &[Term]) -> Option<Snippet> {
+    window(text, &needles(terms))
+}
+
+/// Each term and, for `refresh_token`, its words: the index split them.
+fn needles(terms: &[Term]) -> Vec<Vec<char>> {
     let mut needles: Vec<Vec<char>> = Vec::new();
     for t in terms {
         needles.push(t.text.chars().collect());
@@ -138,12 +180,7 @@ pub fn snippet(title: &str, body: &str, terms: &[Term]) -> (Option<Field>, Snipp
             needles.extend(words.iter().map(|w| w.chars().collect()));
         }
     }
-    for (field, text) in [(Field::Title, title), (Field::Body, body)] {
-        if let Some(parts) = window(text, &needles) {
-            return (Some(field), parts);
-        }
-    }
-    (None, Snippet::default())
+    needles
 }
 
 fn window(text: &str, needles: &[Vec<char>]) -> Option<Snippet> {

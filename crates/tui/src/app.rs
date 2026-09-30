@@ -616,7 +616,7 @@ impl App {
                 self.bar = None;
                 // Pushed, the view asks for its query (`reopen`).
                 self.handle_action(Action::Push(Box::new(
-                    crate::components::search::SearchView::new(&args.query()),
+                    crate::components::search::SearchView::new(&args.query(), self.tz.clone()),
                 )));
                 return Ok(());
             }
@@ -1656,7 +1656,10 @@ mod tests {
             (
                 "search, loaded",
                 Box::new(|| {
-                    let mut view = crate::components::search::SearchView::new("token");
+                    let mut view = crate::components::search::SearchView::new(
+                        "token",
+                        jiff::tz::TimeZone::UTC,
+                    );
                     let _ = view.reopen();
                     view.update(&Update::Searched {
                         seq: 1,
@@ -1666,8 +1669,20 @@ mod tests {
                                 field: Some(ngt_core::search::Field::Title),
                                 snippet: ngt_core::search::Snippet::default(),
                                 words: true,
+                                by: None,
                             }],
                             total: 1,
+                            commits: vec![ngt_core::search::CommitHit {
+                                repo: "o/r".into(),
+                                oid: "a".repeat(40),
+                                headline: "Fix the token".into(),
+                                snippet: ngt_core::search::Snippet::default(),
+                                pr: Some(1),
+                                author: None,
+                                landed_at_ms: 1,
+                                words: true,
+                            }],
+                            commits_total: 1,
                         }),
                     });
                     view.handle_key(KeyEvent::from(KeyCode::Esc));

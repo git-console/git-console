@@ -512,6 +512,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - FTS5 `secure-delete` makes a changed body cost a page write per term:
   50 changed bodies in 10,000 PRs took 0.5 s (2 s with trigrams) against
   30 ms without. Remove deleted text with `optimize` after a prune.
+- FTS5 external content over a table without an `INTEGER PRIMARY KEY`
+  (`landed_commits`) keys on its implicit rowid. Upserts keep it; a
+  VACUUM can renumber it, so rebuild those indexes after one (NEX-32).
+  Every prune that deletes indexed text rewrites the indexes (`optimize`)
+  and empties the WAL; the events prune did not until NEX-32 part 3.
 - A pushed view sends its `reopen()` command at once: a view that asks
   for data on its own must not ask again when it is pushed (the search
   view once sent two queries and dropped the answer to the first).

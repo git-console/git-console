@@ -210,8 +210,17 @@ Search (`Cache::search`, `crate::search`, NEX-32):
   a search 3 to 30 ms; a sync that changes 50 PRs 90 ms; both indexes add
   about 110 MB to 33 MB of rows.
 
-Review comments and commit messages join the search when their parts of
-NEX-32 land.
+Schema step 26 adds the same two indexes over review comment bodies
+(`comment_fts`, `comment_trigram`, keyed by `comment_db_id`) and over
+landed commit headlines (`landed_fts`, `landed_trigram`). A PR matches a
+term in its title, body or any of its comments; a landed commit in its
+headline. `landed_commits` has no integer key: its indexes use its
+implicit rowid, which upserts keep but a VACUUM can renumber. After a
+VACUUM, `rebuild` both landed indexes. The events prune removes landed
+commits with their events: it rewrites both landed indexes and empties
+the WAL, so a pruned headline leaves the file.
+
+Each PR's own commit messages join the search in NEX-32 part 4.
 
 ## Rules
 

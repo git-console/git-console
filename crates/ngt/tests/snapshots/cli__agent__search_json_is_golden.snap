@@ -4,6 +4,7 @@ expression: v
 ---
 {
   "end": {
+    "commits_total": 0,
     "count": 2,
     "more": true,
     "next": null,
@@ -12,6 +13,7 @@ expression: v
   },
   "items": [
     {
+      "comment_by": null,
       "draft": true,
       "id": "pr:gh:1000:10000",
       "matched_in": "title",
@@ -26,6 +28,7 @@ expression: v
       "words": true
     },
     {
+      "comment_by": null,
       "draft": false,
       "id": "pr:gh:1001:10001",
       "matched_in": "title",
@@ -50,7 +53,10 @@ expression: v
     "untrusted_fields": [
       "repo",
       "title",
-      "snippet"
+      "snippet",
+      "comment_by",
+      "headline",
+      "author"
     ]
   }
 }

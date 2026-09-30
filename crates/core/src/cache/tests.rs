@@ -1773,10 +1773,14 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 25 to 3, as a cache from an older release would be.
+    // Undo steps 26 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TRIGGER pr_ai; DROP TRIGGER pr_ad; DROP TRIGGER pr_au;
+        "DROP TABLE comment_fts; DROP TABLE comment_trigram;
+         DROP TABLE landed_fts; DROP TABLE landed_trigram;
+         DROP TRIGGER comment_ai; DROP TRIGGER comment_ad; DROP TRIGGER comment_au;
+         DROP TRIGGER landed_ai; DROP TRIGGER landed_ad; DROP TRIGGER landed_au;
+         DROP TRIGGER pr_ai; DROP TRIGGER pr_ad; DROP TRIGGER pr_au;
          DROP TABLE pr_trigram; DROP TABLE pr_fts;
          CREATE VIRTUAL TABLE pr_fts USING fts5 (title, body,
            content = 'pull_requests', content_rowid = 'pk',
@@ -3687,9 +3691,11 @@ async fn the_search_indexes_have_no_planner_statistics() {
     let stats = |cache: Cache| async move {
         cache
             .call(|conn: &mut Connection| {
+                // Every FTS5 shadow table, whatever index it belongs to.
                 conn.query_row(
                     "SELECT count(*) FROM sqlite_stat1
-                     WHERE tbl GLOB 'pr_fts_*' OR tbl GLOB 'pr_trigram_*'",
+                     WHERE tbl GLOB '*_data' OR tbl GLOB '*_idx'
+                        OR tbl GLOB '*_config' OR tbl GLOB '*_docsize'",
                     [],
                     |r| r.get::<_, i64>(0),
                 )
@@ -3710,4 +3716,223 @@ async fn the_search_indexes_have_no_planner_statistics() {
     wait_until_closed(&path);
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     assert_eq!(stats(cache).await, 0, "an opened cache with rows");
+}
+
+/// NEX-32 part 3: review comments and landed headlines are searched too.
+mod search_more {
+    use super::*;
+    use crate::events::{EventRecord, RepoEvents};
+    use crate::landed::{EventState, LandedCommit, PrLink, RepoLanded};
+    use crate::search::Field;
+
+    fn ev(id: u64, at: i64) -> EventRecord {
+        EventRecord {
+            key: format!("activity:{id}"),
+            repo_db_id: 1,
+            kind: "push".into(),
+            git_ref: "refs/heads/main".into(),
+            before_oid: Some("a".repeat(40)),
+            after_oid: Some(format!("{id:040}")),
+            actor_login: Some("lena".into()),
+            actor_db_id: Some(7),
+            occurred_at: "2026-09-26T10:00:00Z".into(),
+            occurred_at_ms: at,
+        }
+    }
+
+    /// Landed commits in repo 1 (`org/repo1`): (event id, time, headline, PR).
+    async fn landed(cache: &Cache, commits: &[(u64, i64, &str, Option<u64>)], now: i64) {
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 1,
+                    node_id: "R_1".into(),
+                    full_name: "org/repo1".into(),
+                    is_private: false,
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: 1,
+                    events: commits.iter().map(|(id, at, _, _)| ev(*id, *at)).collect(),
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                },
+                now,
+                now,
+            )
+            .await
+            .unwrap();
+        let landed = RepoLanded {
+            repo_db_id: 1,
+            branch: None,
+            commits: commits
+                .iter()
+                .map(|(id, _, headline, pr)| LandedCommit {
+                    oid: format!("{id:040}"),
+                    event_key: format!("activity:{id}"),
+                    position: 0,
+                    headline: (*headline).into(),
+                    author_login: Some("lena".into()),
+                    pr: pr.map_or(PrLink::None, PrLink::Pr),
+                    reverts: None,
+                })
+                .collect(),
+            events: commits
+                .iter()
+                .map(|(id, ..)| (format!("activity:{id}"), EventState::Done))
+                .collect(),
+            runs: vec![],
+            push: None,
+            queue: None,
+            runs_full: false,
+            chain: None,
+            releases: None,
+        };
+        cache.record_landed(landed, now, now).await.unwrap();
+    }
+
+    /// A PR holds every term across its title, body and comments; the
+    /// snippet comes from the comment when the PR's own text shows none.
+    #[tokio::test]
+    async fn comments_count_for_their_pr() {
+        let dir = Dir::new("search-comments");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch(
+                "s",
+                100,
+                true,
+                vec![pr(1, 1, "a", 10), pr(1, 2, "Session cleanup", 20)],
+            ))
+            .await
+            .unwrap();
+        let mut d = detail(vec![], vec![thread("T_1", false, &[5])]);
+        d.threads[0].comments[0].body = "The mutex is held across the await".into();
+        cache.record_pr_detail(200, d).await.unwrap();
+        let found = cache.search("mutex".into(), 10).await.unwrap();
+        assert_eq!(found.total, 1);
+        let hit = &found.hits[0];
+        assert_eq!(hit.pr.id.number, 1);
+        assert_eq!(hit.field, Some(Field::Comment));
+        assert_eq!(hit.by.as_deref(), Some("reviewer"));
+        assert!(!hit.words, "a comment hit ranks after the PR's own words");
+        // One term in the title of PR 2, one in PR 1's comment: neither PR
+        // holds both.
+        assert_eq!(
+            cache
+                .search("session mutex".into(), 10)
+                .await
+                .unwrap()
+                .total,
+            0
+        );
+        // Both in PR 1: its title "a" is too short, so use its body.
+        assert_eq!(
+            cache.search("body mutex".into(), 10).await.unwrap().total,
+            1
+        );
+        // A new detail replaces the comments: the old text is not found.
+        cache
+            .record_pr_detail(300, detail(vec![], vec![thread("T_1", false, &[6])]))
+            .await
+            .unwrap();
+        assert_eq!(cache.search("mutex".into(), 10).await.unwrap().total, 0);
+        assert_eq!(cache.search("comment 6".into(), 10).await.unwrap().total, 1);
+    }
+
+    /// Landed headlines: words first by rank, then text inside words,
+    /// newest first; each hit knows its repo, PR and landing time.
+    #[tokio::test]
+    async fn landed_headlines_are_commit_hits() {
+        let dir = Dir::new("search-landed");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let now = 10 * 24 * 3_600_000;
+        landed(
+            &cache,
+            &[
+                (1, now - 3_000, "Refresh the token once (#12)", Some(12)),
+                (2, now - 2_000, "Rename accessToken", None),
+                (3, now - 1_000, "Unrelated change", None),
+            ],
+            now,
+        )
+        .await;
+        let found = cache.search("token".into(), 10).await.unwrap();
+        assert_eq!((found.total, found.commits_total), (0, 2));
+        let c: Vec<_> = found
+            .commits
+            .iter()
+            .map(|c| (c.oid.clone(), c.words))
+            .collect();
+        assert_eq!(
+            c,
+            [(format!("{:040}", 1), true), (format!("{:040}", 2), false)]
+        );
+        let first = &found.commits[0];
+        assert_eq!(first.repo, "org/repo1");
+        assert_eq!(first.pr, Some(12));
+        assert_eq!(first.landed_at_ms, now - 3_000);
+        assert_eq!(first.author.as_deref(), Some("lena"));
+        assert!(
+            first
+                .snippet
+                .parts
+                .iter()
+                .any(|p| p.hit && p.text == "token")
+        );
+    }
+
+    /// Old events leave with their landed commits, and their headlines
+    /// leave the search too.
+    #[tokio::test]
+    async fn pruned_headlines_are_not_found() {
+        let dir = Dir::new("search-landed-prune");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let day = 24 * 3_600_000;
+        let now = 100 * day;
+        landed(&cache, &[(1, now - day, "zqxheadlineword", None)], now).await;
+        assert_eq!(
+            cache
+                .search("zqxheadlineword".into(), 10)
+                .await
+                .unwrap()
+                .commits_total,
+            1
+        );
+        // A later sync, past the events' retention.
+        let later = now + crate::events::RETENTION.as_millis() as i64 + day;
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: 1,
+                    events: vec![],
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                },
+                later,
+                later,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            cache
+                .search("zqxheadlineword".into(), 10)
+                .await
+                .unwrap()
+                .commits_total,
+            0
+        );
+        let bytes = file_bytes(&cache);
+        assert!(
+            !holds(&bytes, "zqxheadlineword"),
+            "the headline left the file"
+        );
+    }
 }

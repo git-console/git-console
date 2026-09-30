@@ -111,6 +111,8 @@ pub struct LandedView {
     finding: Option<PrTarget>,
     /// Why Enter did not open a PR.
     note: Option<String>,
+    /// The commit to put the cursor on when the feed first arrives.
+    focus: Option<(String, String)>,
     /// The user's time zone: days and clock times are local.
     tz: TimeZone,
 }
@@ -177,8 +179,34 @@ impl LandedView {
             page: std::cell::Cell::new(20),
             finding: None,
             note: None,
+            focus: None,
             tz,
         }
+    }
+
+    /// The view at one commit (a search hit, NEX-32): its repo only, far
+    /// enough back to hold it, with the cursor on it once it arrives.
+    pub fn at(repo: &str, oid: &str, landed_at_ms: i64, now_ms: i64, tz: TimeZone) -> Self {
+        // Whole days, one more than it takes (the header reads "last 4
+        // days"), at most as far as ngt keeps; all of it before the first
+        // frame gave the time.
+        const DAY_MS: u64 = 24 * 3_600_000;
+        let back = u64::try_from(now_ms.saturating_sub(landed_at_ms)).unwrap_or(0);
+        let since = if now_ms == 0 {
+            ngt_core::landed::REACH
+        } else {
+            std::time::Duration::from_millis((back.div_ceil(DAY_MS) + 1) * DAY_MS)
+                .min(ngt_core::landed::REACH)
+        };
+        let mut view = Self::new(
+            Filter {
+                repo: Some(repo.to_owned()),
+                since,
+            },
+            tz,
+        );
+        view.focus = Some((repo.to_owned(), oid.to_owned()));
+        view
     }
 
     /// The commit the cursor is on.
@@ -598,7 +626,10 @@ impl Component for LandedView {
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::Landed(feed) => {
-                let keep = self.chosen().map(|r| (r.repo.clone(), r.oid.clone()));
+                let keep = self
+                    .focus
+                    .take()
+                    .or_else(|| self.chosen().map(|r| (r.repo.clone(), r.oid.clone())));
                 self.feed = Some((**feed).clone());
                 self.error = None;
                 self.build(keep);
