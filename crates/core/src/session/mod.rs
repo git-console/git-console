@@ -248,6 +248,13 @@ pub enum Update {
         seq: u64,
         message: String,
     },
+    /// `:next` (NEX-64): the queue, snoozed PRs apart. `syncing` while its
+    /// searches sync; `problem` says why the last sync stopped.
+    Next {
+        shown: std::sync::Arc<crate::next::Shown>,
+        syncing: bool,
+        problem: Option<String>,
+    },
     /// A re-run ready to confirm (NEX-31, ADR 0024).
     RerunPrepared(Box<crate::rerun::RerunPlan>),
     /// A re-run that did not reach the host: refused before asking, not
@@ -344,6 +351,7 @@ impl Update {
             Self::JobLog { .. } => "JobLog",
             Self::Searched { .. } => "Searched",
             Self::SearchFailed { .. } => "SearchFailed",
+            Self::Next { .. } => "Next",
             Self::JobLogFailed { .. } => "JobLogFailed",
             Self::RerunPrepared(_) => "RerunPrepared",
             Self::RerunRefused { .. } => "RerunRefused",
@@ -427,6 +435,16 @@ pub enum Command {
     /// a check run's database ID. Not stored. Answered with `JobLog` or
     /// `JobLogFailed`; a newer request replaces one still running.
     JobLog { repo: String, job_id: u64 },
+    /// `:next` (NEX-64): send the queue as stored; then, when `sync` or a
+    /// built-in search is older than `next::STALE_MS`, sync the searches
+    /// and my PRs' details, and send it again. Answered with `Next`.
+    Next { sync: bool },
+    /// Snooze a PR in `:next` at `fingerprint` (`next::fingerprint`), or
+    /// wake it with `None`. Answered with `Next`.
+    Snooze {
+        id: PrId,
+        fingerprint: Option<String>,
+    },
     /// Search the cached PRs (NEX-32). Only the cache, never the host.
     /// Answered with `Searched` or `SearchFailed` carrying `seq`; a newer
     /// search replaces one still running, so the newest query wins.
@@ -720,6 +738,8 @@ enum Done<P> {
     Logged(u64, Result<crate::ci_log::LogRows>),
     /// A search, and the cache of the account it read.
     Searched(u64, PathBuf, Result<crate::search::Found>),
+    /// `:next`'s sync, and the cache of the account it wrote.
+    NextSynced(PathBuf, Result<()>),
     /// A re-run prepared, and the cache of the account it read for.
     RerunPrepared(PrId, PathBuf, Result<crate::rerun::RerunPlan>),
     /// A re-run sent: what happened, and whether reading the PR again worked.
@@ -903,6 +923,11 @@ struct Session<P> {
     events_next_ms: Option<i64>,
     /// Why the last event sync stopped or left repos out (NEX-52).
     events_problem: Option<String>,
+    /// Why `:next`'s last sync stopped (NEX-64).
+    next_problem: Option<String>,
+    /// Why the last snooze or wake was not saved; cleared by the next
+    /// one that is.
+    snooze_problem: Option<String>,
 }
 
 impl<P: Provider + Send + Sync> Session<P> {
@@ -1882,6 +1907,158 @@ impl<P: Provider + Send + Sync> Session<P> {
         (true, Some(fetch))
     }
 
+    /// The snooze file of the account on screen.
+    fn snooze_file(&self) -> Option<PathBuf> {
+        let (cache, _) = self.shown.as_ref()?;
+        Some(crate::next::snooze::file(
+            self.state_dir.as_ref()?,
+            cache.account(),
+        ))
+    }
+
+    /// Send `:next` as stored now; drop the snoozes of PRs that changed.
+    /// Returns whether a built-in search is stale (never synced, or older
+    /// than `next::STALE_MS`).
+    async fn send_next(&mut self, syncing: bool) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return false;
+        };
+        let now = (self.clock)();
+        let inputs = match cache.next_inputs(LIST_LIMIT).await {
+            Ok(i) => i,
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "cannot read :next: {}",
+                    e.log_text()
+                );
+                self.next_problem = Some(e.to_string());
+                return false;
+            }
+        };
+        let stale = inputs.syncs.iter().any(|(_, s)| {
+            s.as_ref()
+                .and_then(|s| s.last_synced_at_ms)
+                .is_none_or(|at| now - at > crate::next::STALE_MS)
+        });
+        let queue = crate::next::derive(inputs, now);
+        let path = self.snooze_file();
+        let snoozes = match path.clone() {
+            Some(p) => tokio::task::spawn_blocking(move || crate::next::snooze::load(&p))
+                .await
+                .unwrap_or_default(),
+            None => Default::default(),
+        };
+        let (shown, woken) = crate::next::split(queue, &snoozes);
+        if !woken.is_empty()
+            && let Some(p) = path
+        {
+            let mut kept = snoozes;
+            for id in &woken {
+                kept.remove(id);
+            }
+            if let Ok(Err(e)) =
+                tokio::task::spawn_blocking(move || crate::next::snooze::save(&p, &kept)).await
+            {
+                tracing::warn!("cannot save the snoozes: {}", e.log_text());
+            }
+        }
+        self.send(Update::Next {
+            shown: std::sync::Arc::new(shown),
+            syncing,
+            problem: match (&self.next_problem, &self.snooze_problem) {
+                (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+                (a, b) => a.clone().or_else(|| b.clone()),
+            },
+        })
+        .await;
+        stale
+    }
+
+    /// Snooze or wake one PR. Awaited, so two changes never read the file
+    /// at the same time and lose one. A failure shows in the view.
+    async fn snooze(&mut self, id: PrId, fingerprint: Option<String>) {
+        let Some(path) = self.snooze_file() else {
+            self.snooze_problem = Some("cannot snooze: no state directory".into());
+            return;
+        };
+        let saved = tokio::task::spawn_blocking(move || {
+            let mut s = crate::next::snooze::load(&path);
+            match fingerprint {
+                Some(f) => s.insert(id.to_string(), f),
+                None => s.remove(&id.to_string()),
+            };
+            crate::next::snooze::save(&path, &s)
+        })
+        .await;
+        self.snooze_problem = match saved {
+            Ok(Err(e)) => {
+                tracing::warn!("cannot save the snoozes: {}", e.log_text());
+                Some(format!("cannot save the snooze: {e}"))
+            }
+            _ => None,
+        };
+    }
+
+    /// `:next`'s sync: the three built-in searches, then my PRs' details
+    /// (at most `next::DETAILS`), in the background.
+    fn start_next_sync<'a>(&mut self) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let Some(provider) = self.provider.clone() else {
+            self.next_problem = Some("cannot sync: not connected to the host".into());
+            return None;
+        };
+        let (cache, _) = self.shown.clone()?;
+        let clock = self.clock;
+        let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
+        Some(Box::pin(async move {
+            let result = async {
+                for source in crate::next::Source::ALL {
+                    sync_section(&*provider, &cache, &source.section(), &configured, clock, 0)
+                        .await
+                        .map_err(|f| f.error)?;
+                }
+                let inputs = cache.next_inputs(LIST_LIMIT).await?;
+                for pr in inputs.mine.iter().take(crate::next::DETAILS) {
+                    let target = PrTarget::Id(pr.id.clone());
+                    if let Err(e) = crate::agent::fetch_pr(&*provider, &cache, &target, clock).await
+                    {
+                        tracing::warn!(
+                            code = e.code().as_str(),
+                            ":next: a detail failed: {}",
+                            e.log_text()
+                        );
+                    }
+                }
+                Ok(())
+            }
+            .await;
+            Done::NextSynced(cache.path().to_owned(), result)
+        }))
+    }
+
+    /// `:next`'s sync ended: say why it stopped, and send the queue again.
+    async fn next_synced(&mut self, cache: PathBuf, result: Result<()>) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true;
+        }
+        self.next_problem = match result {
+            Ok(()) => None,
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    ":next sync failed: {}",
+                    e.log_text()
+                );
+                Some(e.to_string())
+            }
+        };
+        self.send_next(false).await;
+        true
+    }
+
     /// A search's answer, if it is for the account still on screen.
     async fn searched(
         &self,
@@ -2365,6 +2542,8 @@ pub async fn run<P, C, F>(
         world_repos: repos,
         events_next_ms: None,
         events_problem: None,
+        next_problem: None,
+        snooze_problem: None,
         visible: 0,
         updates,
         clock,
@@ -2418,6 +2597,8 @@ pub async fn run<P, C, F>(
     let mut diff_pending: Option<Pending<'_, P>> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
+    // One `:next` sync at a time (NEX-64).
+    let mut next_pending: Option<Pending<'_, P>> = None;
     // One colour job at a time; later requests wait in order (NEX-72).
     let mut colour_pending: Option<Pending<'_, P>> = None;
     let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>)> =
@@ -2560,6 +2741,20 @@ pub async fn run<P, C, F>(
                         .await
                     }
                 },
+                Some(Command::Next { sync }) => {
+                    let stale = s.send_next(next_pending.is_some()).await;
+                    if (sync || stale) && next_pending.is_none() {
+                        next_pending = s.start_next_sync();
+                        // Syncing, or why it cannot.
+                        s.send_next(next_pending.is_some()).await;
+                    }
+                    true
+                }
+                Some(Command::Snooze { id, fingerprint }) => {
+                    s.snooze(id, fingerprint).await;
+                    s.send_next(next_pending.is_some()).await;
+                    true
+                }
                 Some(Command::Search { seq, query }) => match s.shown.clone() {
                     Some((cache, _)) => {
                         // A newer search replaces one still running.
@@ -2661,6 +2856,7 @@ pub async fn run<P, C, F>(
                     | Done::Coloured(..)
                     | Done::Logged(..)
                     | Done::Searched(..)
+                    | Done::NextSynced(..)
                     | Done::RerunPrepared(..)
                     | Done::Rerun(..)
                     | Done::Prefetched(..)
@@ -2694,6 +2890,13 @@ pub async fn run<P, C, F>(
                         }
                     }
                     _ => unreachable!("only event syncs run here"),
+                }
+            },
+            done = async { next_pending.as_mut().expect("guarded").await }, if next_pending.is_some() => {
+                next_pending = None;
+                match done {
+                    Done::NextSynced(cache, result) => s.next_synced(cache, result).await,
+                    _ => unreachable!("only :next syncs run here"),
                 }
             },
             done = async { search_pending.as_mut().expect("guarded").await }, if search_pending.is_some() => {

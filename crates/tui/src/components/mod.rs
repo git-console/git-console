@@ -14,6 +14,7 @@ pub mod input;
 pub mod landed;
 pub mod list_view;
 pub mod log;
+pub mod next;
 pub mod pr_detail;
 pub mod pr_list;
 pub mod search;

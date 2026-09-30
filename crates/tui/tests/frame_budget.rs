@@ -946,3 +946,73 @@ fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
+
+/// NEX-64: `:next` at its limit, three searches of `LIST_LIMIT` PRs each
+/// with two reasons. Its arrival and every key fit the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
+    use ngt_core::merge::Blocker;
+    use ngt_core::next::{NextQueue, NextRow, Reason, Shown, Source, Unknown};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    for c in ":next".chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let limit = 3 * ngt_core::session::LIST_LIMIT as u64;
+    let rows: Vec<NextRow> = (0..limit)
+        .map(|i| NextRow {
+            pr: queue::pr(i),
+            reasons: vec![
+                Reason::ChangesRequestedOnMine,
+                Reason::Blocked(vec![Blocker::Conflicts, Blocker::BehindBase]),
+            ],
+        })
+        .collect();
+    let shown = std::sync::Arc::new(Shown {
+        queue: NextQueue {
+            rows: rows[..rows.len() - 100].to_vec(),
+            unknown: Unknown::default(),
+            sources: Source::ALL.iter().map(|s| (*s, None)).collect(),
+        },
+        snoozed: rows[rows.len() - 100..].to_vec(),
+    });
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let update = ngt_core::session::Update::Next {
+                shown: std::sync::Arc::clone(&shown),
+                syncing: false,
+                problem: None,
+            };
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('Z'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!("next: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}

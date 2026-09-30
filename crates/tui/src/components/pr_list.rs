@@ -865,6 +865,7 @@ impl Component for PrListView {
             | Update::CiBoard(_)
             | Update::CiBoardFailed(_)
             | Update::Searched { .. }
+            | Update::Next { .. }
             | Update::SearchFailed { .. }
             | Update::RerunRefused { .. }
             | Update::Rerun { .. }

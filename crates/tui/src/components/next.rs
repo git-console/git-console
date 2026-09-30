@@ -1,0 +1,384 @@
+//! `:next` (NEX-64): the PRs that wait on me, each with its reasons, in
+//! the founder's order: others first, then mine. From the cache; the
+//! session syncs the three built-in searches when they are stale, and on
+//! `r`. `z` snoozes the chosen PR until its head, CI or review changes;
+//! `Z` shows the snoozed ones, where `z` wakes one.
+
+use std::cell::Cell;
+use std::sync::Arc;
+
+use crossterm::event::{KeyCode, KeyEvent};
+use ngt_core::merge::Blocker;
+use ngt_core::next::{NextRow, Reason, Shown};
+use ngt_core::session::{Command, Update};
+use ngt_core::web::Page;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::text::{clean, fit, width, wrap_line};
+use super::{Component, Ctx};
+use crate::action::Action;
+use crate::event::AppEvent;
+use crate::format::ago;
+use crate::keys::{Entry, HELP_ONLY, Key};
+
+pub const NAME: &str = "Next";
+
+const KEYS: &[Entry] = &[
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
+        label: "move",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "open",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::char('z')],
+        hint: "z",
+        label: "snooze/wake",
+        priority: 2,
+    },
+    Entry {
+        keys: &[Key::char('Z')],
+        hint: "Z",
+        label: "snoozed",
+        priority: 3,
+    },
+    Entry {
+        keys: &[Key::char('r')],
+        hint: "r",
+        label: "sync",
+        priority: 2,
+    },
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "first/last",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 3,
+    },
+];
+
+const MOVE: usize = 0;
+const OPEN: usize = 1;
+const SNOOZE: usize = 2;
+const SNOOZED: usize = 3;
+const SYNC: usize = 4;
+const ENDS: usize = 5;
+const BROWSE: usize = 6;
+
+/// Cells for the reasons column.
+const REASONS_W: usize = 24;
+
+pub struct NextView {
+    shown: Option<Arc<Shown>>,
+    syncing: bool,
+    problem: Option<String>,
+    /// The snoozed PRs are on screen, not the queue.
+    snoozed: bool,
+    sel: usize,
+    top: Cell<usize>,
+}
+
+impl Default for NextView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NextView {
+    pub fn new() -> Self {
+        Self {
+            shown: None,
+            syncing: false,
+            problem: None,
+            snoozed: false,
+            sel: 0,
+            top: Cell::new(0),
+        }
+    }
+
+    fn rows(&self) -> &[NextRow] {
+        match &self.shown {
+            Some(s) if self.snoozed => &s.snoozed,
+            Some(s) => &s.queue.rows,
+            None => &[],
+        }
+    }
+
+    fn chosen(&self) -> Option<&NextRow> {
+        self.rows().get(self.sel)
+    }
+
+    /// The reasons in words: `review requested`, `blocked: conflicts`.
+    fn reasons(row: &NextRow) -> String {
+        let blocker = |b: &Blocker| match b {
+            Blocker::Draft => "draft",
+            Blocker::Conflicts => "conflicts",
+            Blocker::BehindBase => "behind base",
+            Blocker::RequiredChecksFailing(_) => "required checks fail",
+            Blocker::RequiredChecksMissing(_) => "required checks missing",
+            Blocker::ThreadsUnresolved(_) => "threads open",
+            Blocker::Unexplained => "reason unknown",
+            _ => "waits",
+        };
+        row.reasons
+            .iter()
+            .map(|r| match r {
+                Reason::ReviewRequested => "review requested".to_owned(),
+                Reason::ReReview => "re-review".to_owned(),
+                Reason::ChangesRequestedOnMine => "changes requested".to_owned(),
+                Reason::CiFailedOnMine => "CI failed".to_owned(),
+                Reason::Blocked(b) => format!(
+                    "blocked: {}",
+                    b.iter().map(blocker).collect::<Vec<_>>().join(", ")
+                ),
+                Reason::InMergeQueue(q) => format!("in merge queue #{}", q.position),
+                Reason::ReadyToMerge => "ready to merge".to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    fn row_line(row: &NextRow, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let style = match row.group() {
+            1 | 2 => t.title,
+            3 => t.alert,
+            4 => t.warn,
+            _ => t.good,
+        };
+        let pr_ref = row.pr.pr_ref.to_string();
+        let age = ago(ctx.now_ms, row.pr.updated_at_ms);
+        let reasons = fit(&Self::reasons(row), REASONS_W, ctx.theme.icons.ellipsis);
+        let fixed = 1 + REASONS_W + 2 + width(&pr_ref) + 2 + 2 + width(&age) + 1;
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled(format!("{reasons:<REASONS_W$}"), style),
+            Span::raw("  "),
+            Span::styled(pr_ref, t.title),
+            Span::raw("  "),
+            Span::raw(fit(
+                &row.pr.title,
+                cols.saturating_sub(fixed),
+                t.icons.ellipsis,
+            )),
+            Span::styled(format!("  {age}"), t.dim),
+        ])
+    }
+
+    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let Some(s) = &self.shown else {
+            return vec![Line::styled(format!(" Reading{}", t.icons.ellipsis), t.dim)];
+        };
+        let q = &s.queue;
+        let prs = |n: usize| format!("{n} PR{}", if n == 1 { "" } else { "s" });
+        let what = if self.snoozed {
+            format!(
+                " Snoozed · {} · each comes back when it changes",
+                prs(s.snoozed.len())
+            )
+        } else {
+            format!(" What waits on you · {}", prs(q.rows.len()))
+        };
+        let mut spans = vec![Span::styled(what, t.title)];
+        if !self.snoozed && !s.snoozed.is_empty() {
+            spans.push(Span::raw(format!(" · {} snoozed", s.snoozed.len())));
+        }
+        let u = &q.unknown;
+        let unknown = u.merge_not_read + u.state_not_known + u.review_not_known;
+        if unknown > 0 {
+            spans.push(Span::styled(format!(" · {unknown} not known"), t.warn));
+        }
+        // The stalest search says how old the queue is; one that never
+        // synced makes it "not synced yet".
+        let synced: Option<Vec<i64>> = q
+            .sources
+            .iter()
+            .map(|(_, s)| s.as_ref().and_then(|s| s.last_synced_at_ms))
+            .collect();
+        let age = if self.syncing {
+            format!("syncing{}", t.icons.ellipsis)
+        } else {
+            match synced.and_then(|v| v.into_iter().min()) {
+                Some(at) => format!("synced {}", ago(ctx.now_ms, at)),
+                None => "not synced yet".to_owned(),
+            }
+        };
+        spans.push(Span::styled(format!(" · {age}"), t.dim));
+        let mut out = vec![Line::from(spans)];
+        if let Some(p) = &self.problem {
+            out.push(Line::styled(
+                format!(" {} {}", t.icons.bad, clean(p)),
+                t.alert,
+            ));
+        }
+        out
+    }
+
+    /// Keep the cursor on the same PR when the rows change.
+    fn keep(&mut self, before: Option<ngt_proto::PrId>) {
+        self.sel = before
+            .and_then(|id| self.rows().iter().position(|r| r.pr.id == id))
+            .unwrap_or(0)
+            .min(self.rows().len().saturating_sub(1));
+    }
+}
+
+impl Component for NextView {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn crumb(&self) -> Option<String> {
+        Some("next".into())
+    }
+
+    fn reopen(&self) -> Option<Command> {
+        Some(Command::Next { sync: false })
+    }
+
+    fn on_section_changed(&self) -> Option<Command> {
+        Some(Command::Next { sync: false })
+    }
+
+    fn keymap(&self) -> &'static [Entry] {
+        KEYS
+    }
+
+    fn available(&self, index: usize) -> bool {
+        matches!(index, SYNC | SNOOZED) || self.chosen().is_some()
+    }
+
+    fn say(&mut self, text: String, _bad: bool) {
+        self.problem = Some(text);
+    }
+
+    fn run(&mut self, index: usize, key: KeyEvent) -> Action {
+        let len = self.rows().len();
+        match (index, key.code) {
+            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
+            (MOVE, _) => self.sel = (self.sel + 1).min(len.saturating_sub(1)),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
+            (ENDS, _) => self.sel = len.saturating_sub(1),
+            (OPEN, _) => {
+                return self
+                    .chosen()
+                    .map_or(Action::Consumed, |r| Action::Open(Box::new(r.pr.clone())));
+            }
+            (SNOOZE, _) => {
+                return self.chosen().map_or(Action::Consumed, |r| {
+                    Action::Send(Command::Snooze {
+                        id: r.pr.id.clone(),
+                        fingerprint: (!self.snoozed).then(|| ngt_core::next::fingerprint(&r.pr)),
+                    })
+                });
+            }
+            (SNOOZED, _) => {
+                self.snoozed = !self.snoozed;
+                self.sel = 0;
+                self.top.set(0);
+            }
+            (SYNC, _) => return Action::Send(Command::Next { sync: true }),
+            (BROWSE, _) => {
+                return self.chosen().map_or(Action::Consumed, |r| {
+                    Action::Send(Command::Browse(Page::Pr {
+                        repo: r.pr.pr_ref.full_name.clone(),
+                        number: r.pr.pr_ref.number,
+                        files: false,
+                    }))
+                });
+            }
+            _ => return Action::None,
+        }
+        Action::Consumed
+    }
+
+    fn update(&mut self, event: &AppEvent) {
+        if let Update::Next {
+            shown,
+            syncing,
+            problem,
+        } = event
+        {
+            let before = self.chosen().map(|r| r.pr.id.clone());
+            self.shown = Some(Arc::clone(shown));
+            self.syncing = *syncing;
+            self.problem = problem.clone();
+            self.keep(before);
+        }
+    }
+
+    fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        let t = ctx.theme;
+        let cols = usize::from(area.width.max(1));
+        let head: Vec<Line<'static>> = self
+            .header(ctx)
+            .iter()
+            .flat_map(|l| wrap_line(l, cols))
+            .collect();
+        let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
+        let [top, body] =
+            Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
+        frame.render_widget(Paragraph::new(head), top);
+        if self.shown.is_none() {
+            return;
+        }
+        let rows = self.rows();
+        if rows.is_empty() {
+            let text = if self.snoozed {
+                "   No PR is snoozed."
+            } else {
+                "   Nothing waits on you."
+            };
+            frame.render_widget(Line::styled(text, t.dim), body);
+            return;
+        }
+        let height = usize::from(body.height).max(1);
+        let mut top = self.top.get();
+        if self.sel < top {
+            top = self.sel;
+        } else if self.sel >= top + height {
+            top = self.sel + 1 - height;
+        }
+        self.top.set(top);
+        let lines: Vec<Line> = rows
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(height)
+            .map(|(i, r)| {
+                let line = Self::row_line(r, cols, ctx);
+                if i == self.sel {
+                    line.style(t.selected)
+                } else {
+                    line
+                }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), body);
+    }
+}

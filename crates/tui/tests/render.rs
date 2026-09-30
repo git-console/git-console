@@ -5242,3 +5242,173 @@ mod search_view {
         assert_eq!(searches(&mut h), [(2, "token refresh".to_owned())]);
     }
 }
+
+/// NEX-64: `:next`, what waits on me, others first.
+mod next_view {
+    use super::*;
+    use ngt_core::merge::{Blocker, QueueEntry};
+    use ngt_core::next::{NextQueue, NextRow, Reason, Shown, Source, Unknown};
+
+    fn row(pr: PrSummary, reasons: Vec<Reason>) -> NextRow {
+        NextRow { pr, reasons }
+    }
+
+    /// One of each group, one PR with two reasons, one snoozed, and two
+    /// PRs whose state is not known.
+    fn shown() -> Shown {
+        let q = queue();
+        Shown {
+            queue: NextQueue {
+                rows: vec![
+                    row(
+                        q[0].clone(),
+                        vec![Reason::ReviewRequested, Reason::ReReview],
+                    ),
+                    row(q[4].clone(), vec![Reason::ReReview]),
+                    row(
+                        q[1].clone(),
+                        vec![Reason::ChangesRequestedOnMine, Reason::CiFailedOnMine],
+                    ),
+                    row(
+                        q[2].clone(),
+                        vec![Reason::Blocked(vec![
+                            Blocker::Conflicts,
+                            Blocker::BehindBase,
+                        ])],
+                    ),
+                    row(
+                        q[3].clone(),
+                        vec![Reason::InMergeQueue(QueueEntry {
+                            position: 2,
+                            state: "QUEUED".into(),
+                            eta_secs: None,
+                        })],
+                    ),
+                    row(q[6].clone(), vec![Reason::ReadyToMerge]),
+                ],
+                unknown: Unknown {
+                    merge_not_read: 1,
+                    state_not_known: 1,
+                    review_not_known: 0,
+                },
+                sources: Source::ALL
+                    .iter()
+                    .map(|s| (*s, Some(synced(3 * MIN, None))))
+                    .collect(),
+            },
+            snoozed: vec![row(q[5].clone(), vec![Reason::ReviewRequested])],
+        }
+    }
+
+    fn opened(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "next");
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h).contains(&Command::Next { sync: false }),
+            "asked for the queue"
+        );
+        h
+    }
+
+    fn answered(h: &mut Harness, shown: Shown, syncing: bool, problem: Option<&str>) {
+        h.app.update(&Update::Next {
+            shown: std::sync::Arc::new(shown),
+            syncing,
+            problem: problem.map(str::to_owned),
+        });
+    }
+
+    fn with_queue(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        answered(&mut h, shown(), false, None);
+        h
+    }
+
+    #[test]
+    fn next_80x24() {
+        insta::assert_snapshot!(with_queue(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn next_200x50() {
+        insta::assert_snapshot!(with_queue(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn next_ascii_80x24() {
+        insta::assert_snapshot!(with_queue(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn next_empty_while_syncing_after_a_failure() {
+        let mut h = opened(IconSet::Unicode);
+        let mut s = shown();
+        s.queue.rows.clear();
+        s.snoozed.clear();
+        s.queue.sources[2].1 = None;
+        answered(
+            &mut h,
+            s,
+            true,
+            Some("rate limited by github.com; retry in 60 s"),
+        );
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn next_snoozed_list() {
+        let mut h = with_queue(IconSet::Unicode);
+        h.press(KeyCode::Char('Z'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// `z` snoozes the chosen PR at its current state; in the snoozed list
+    /// `z` wakes it. Enter opens; `r` syncs; a section change reads again.
+    #[test]
+    fn keys_snooze_wake_open_and_sync() {
+        let mut h = with_queue(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('z'));
+        let pr = queue()[4].clone();
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::Snooze {
+                id: pr.id.clone(),
+                fingerprint: Some(ngt_core::next::fingerprint(&pr)),
+            }]
+        );
+        h.press(KeyCode::Char('Z'));
+        h.press(KeyCode::Char('z'));
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::Snooze {
+                id: queue()[5].id.clone(),
+                fingerprint: None,
+            }]
+        );
+        h.press(KeyCode::Char('Z'));
+        h.press(KeyCode::Char('r'));
+        assert_eq!(commands_of(&mut h), [Command::Next { sync: true }]);
+        h.app.update(&Update::Section(normal()));
+        assert_eq!(commands_of(&mut h), [Command::Next { sync: false }]);
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[0].id.clone()));
+    }
+
+    /// A new answer keeps the cursor on the same PR.
+    #[test]
+    fn a_new_answer_keeps_the_chosen_pr() {
+        let mut h = with_queue(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let mut s = shown();
+        s.queue.rows.remove(0);
+        answered(&mut h, s, false, None);
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[1].id.clone()));
+    }
+}

@@ -148,9 +148,6 @@ pub async fn source(
     })
 }
 
-/// Most details `ngt next --sync` reads: my open PRs, 1 point each.
-const NEXT_DETAILS: usize = 30;
-
 /// `ngt next --sync` (NEX-64): the three built-in searches, then the
 /// details of my PRs, so their merge state is known. A search that stops
 /// is the command's error; a detail that fails is logged, and its PR
@@ -175,7 +172,7 @@ async fn next_sync<P: ngt_core::provider::Provider>(
         .map_err(|f| f.error)?;
     }
     let inputs = cache.next_inputs(ngt_core::session::LIST_LIMIT).await?;
-    for pr in inputs.mine.iter().take(NEXT_DETAILS) {
+    for pr in inputs.mine.iter().take(ngt_core::next::DETAILS) {
         let target = ngt_core::grammar::PrTarget::Id(pr.id.clone());
         if let Err(e) =
             ngt_core::agent::fetch_pr(provider, cache, &target, ngt_core::time::now_ms).await

@@ -537,6 +537,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   Back to it. Otherwise it shows "not read yet" for a PR the next view
   just read. GitHub search's `status:` filter lags the real rollup (3
   vs 5 failing on cli/cli); compare with `statusCheckRollup` instead.
+- `ngt` prints one JSON line when stdout is not a terminal, so `tail -1`
+  or `head` prints all of it. In live checks on the founder's account,
+  read counts and states with python; never print the output (NEX-64
+  printed private titles once).
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

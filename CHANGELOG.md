@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:next` shows the same queue in the TUI, with each PR's reasons in
+  words and how old the data is. It syncs in the background when the data
+  is older than 5 minutes, and on `r`. `z` snoozes a PR until its head,
+  CI or review decision changes; `Z` shows the snoozed PRs (NEX-64).
 - `ngt next --json|--ndjson [--sync]` lists the PRs that wait on you,
   each with its reasons: review requested, new commits since your
   review, your PRs with changes requested or failing CI, your PRs blocked

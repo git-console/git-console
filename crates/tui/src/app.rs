@@ -574,9 +574,13 @@ impl App {
             grammar::Command::Doctor(_) => {
                 return Err("doctor runs in a shell: ngt doctor".into());
             }
-            // The view comes with NEX-64's second part.
             grammar::Command::Next => {
-                return Err("not in the TUI yet; in a shell: ngt next --sync".into());
+                self.bar = None;
+                // Pushed, the view asks for the queue (`reopen`).
+                self.handle_action(Action::Push(Box::new(
+                    crate::components::next::NextView::new(),
+                )));
+                return Ok(());
             }
             grammar::Command::Pr(PrCommand::List(args)) => {
                 let index =
@@ -1691,6 +1695,28 @@ mod tests {
                         }),
                     });
                     view.handle_key(KeyEvent::from(KeyCode::Esc));
+                    Box::new(view) as Box<dyn Component>
+                }),
+            ),
+            (
+                "next, loaded",
+                Box::new(|| {
+                    let mut view = crate::components::next::NextView::new();
+                    view.update(&Update::Next {
+                        shown: std::sync::Arc::new(ngt_core::next::Shown {
+                            queue: ngt_core::next::NextQueue {
+                                rows: vec![ngt_core::next::NextRow {
+                                    pr: fixture_pr(),
+                                    reasons: vec![ngt_core::next::Reason::ReviewRequested],
+                                }],
+                                unknown: ngt_core::next::Unknown::default(),
+                                sources: vec![],
+                            },
+                            snoozed: vec![],
+                        }),
+                        syncing: false,
+                        problem: None,
+                    });
                     Box::new(view) as Box<dyn Component>
                 }),
             ),

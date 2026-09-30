@@ -15,6 +15,12 @@ use crate::merge::{Blocker, QueueEntry, Verdict};
 use crate::session::Section;
 use ngt_proto::{CiState, ReviewDecision};
 
+/// A built-in search older than this is synced again when `:next` opens.
+pub const STALE_MS: i64 = 5 * 60 * 1000;
+
+/// Most details a `:next` sync reads: my open PRs, 1 point each.
+pub const DETAILS: usize = 30;
+
 /// The built-in searches, by role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -272,5 +278,249 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         rows,
         unknown,
         sources: inputs.syncs,
+    }
+}
+
+/// A PR's state as snooze sees it: its head, CI and review decision. A
+/// snoozed PR comes back when this changes (founder, 2026-09-26).
+pub fn fingerprint(pr: &PrSummary) -> String {
+    let d = pr.details.as_ref();
+    format!(
+        "{}|{}|{}",
+        d.and_then(|d| d.head_sha.as_deref()).unwrap_or("-"),
+        d.filter(|d| d.ci_known)
+            .and_then(|d| d.ci_state)
+            .map_or("-", |c| c.as_str()),
+        d.and_then(|d| d.review())
+            .flatten()
+            .map_or("-", |r| r.as_str()),
+    )
+}
+
+/// Snoozed PRs, one file per account in the state directory: the cache
+/// can be rebuilt, the snoozes cannot. PR ID to the fingerprint it was
+/// snoozed at.
+pub mod snooze {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+
+    use ngt_proto::AccountId;
+
+    use crate::{Result, paths};
+
+    pub type Snoozes = BTreeMap<String, String>;
+
+    /// The snooze file of `account` under `state_dir`.
+    pub fn file(state_dir: &Path, account: &AccountId) -> PathBuf {
+        // `:` (a port) is not valid in Windows file names.
+        let host = account.host.domain().replace(':', "_");
+        state_dir
+            .join("snoozes")
+            .join(format!("{host}-{}.json", account.user_db_id))
+    }
+
+    /// The snoozes. A missing file is none; a file that cannot be read
+    /// is logged and read as none: every PR shows, none is hidden.
+    pub fn load(path: &Path) -> Snoozes {
+        match std::fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+                tracing::warn!("cannot read the snoozes {}: {e}", path.display());
+                Snoozes::new()
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Snoozes::new(),
+            Err(e) => {
+                tracing::warn!("cannot read the snoozes {}: {e}", path.display());
+                Snoozes::new()
+            }
+        }
+    }
+
+    /// Save the snoozes. Blocks on disk I/O: call it from a worker.
+    pub fn save(path: &Path, snoozes: &Snoozes) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            paths::ensure_private_dir(dir)?;
+        }
+        let text = serde_json::to_string_pretty(snoozes).expect("strings serialize");
+        paths::write_private(path, &text)
+    }
+}
+
+/// The queue as the view shows it: the rows that wait, and the snoozed
+/// ones apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub queue: NextQueue,
+    pub snoozed: Vec<NextRow>,
+}
+
+/// Split the queue by the snoozes. A snoozed PR whose fingerprint
+/// changed wakes: it shows again, and its ID is returned so the snooze
+/// can be dropped. Snoozes of PRs no longer in the queue are returned too,
+/// but only when every search completed: a queue read before a sync is
+/// empty, and must not wake everything.
+pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<String>) {
+    let mut snoozed = Vec::new();
+    let mut woken = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    queue.rows.retain(|row| {
+        let id = row.pr.id.to_string();
+        seen.insert(id.clone());
+        match snoozes.get(&id) {
+            Some(at) if *at == fingerprint(&row.pr) => {
+                snoozed.push(row.clone());
+                false
+            }
+            Some(_) => {
+                woken.push(id);
+                true
+            }
+            None => true,
+        }
+    });
+    let complete = queue
+        .sources
+        .iter()
+        .all(|(_, sync)| sync.as_ref().and_then(|s| s.complete) == Some(true));
+    if complete {
+        woken.extend(snoozes.keys().filter(|id| !seen.contains(*id)).cloned());
+    }
+    (Shown { queue, snoozed }, woken)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache::{PrDetailsView, SyncStatus};
+    use ngt_proto::{Host, PrId, PrRef, PrState};
+
+    fn pr(number: u64, head: &str, ci: Option<CiState>) -> PrSummary {
+        PrSummary {
+            id: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number,
+            },
+            pr_ref: PrRef {
+                host: Host::github_com(),
+                full_name: "o/r".into(),
+                number,
+            },
+            title: "t".into(),
+            author_login: None,
+            author_is_bot: false,
+            state: PrState::Open,
+            is_draft: false,
+            labels: vec![],
+            comments_count: 0,
+            created_at_ms: 1,
+            updated_at_ms: number as i64,
+            fetched_at_ms: 1,
+            details: Some(PrDetailsView {
+                base_ref: None,
+                my_review: None,
+                review_decision: None,
+                ci_state: ci,
+                head_sha: Some(head.into()),
+                fetched_at_ms: 1,
+                ci_known: true,
+                ci_at_ms: 1,
+                waiting: None,
+                head_at_ms: None,
+                retention: crate::ci::Retention::default(),
+                review_known: true,
+            }),
+            seen_ms: None,
+        }
+    }
+
+    fn sync(complete: bool) -> Option<SyncStatus> {
+        Some(SyncStatus {
+            last_attempt_at_ms: 1,
+            last_synced_at_ms: Some(1),
+            last_synced_end_ms: None,
+            complete: Some(complete),
+            total: None,
+            last_error: None,
+            next_allowed_at_ms: None,
+            hidden: None,
+            waiting_error: None,
+        })
+    }
+
+    fn queue(prs: Vec<PrSummary>, complete: bool) -> NextQueue {
+        NextQueue {
+            rows: prs
+                .into_iter()
+                .map(|pr| NextRow {
+                    pr,
+                    reasons: vec![Reason::ReviewRequested],
+                })
+                .collect(),
+            unknown: Unknown::default(),
+            sources: Source::ALL.iter().map(|s| (*s, sync(complete))).collect(),
+        }
+    }
+
+    /// A snoozed PR leaves the queue until its head, CI or review
+    /// changes; then it wakes and its snooze goes. A PR gone from the
+    /// queue loses its snooze only when every search completed.
+    #[test]
+    fn a_snooze_lasts_until_the_pr_changes() {
+        let a = pr(1, "aaa", Some(CiState::Pending));
+        let b = pr(2, "bbb", Some(CiState::Pending));
+        let mut snoozes = snooze::Snoozes::new();
+        snoozes.insert(a.id.to_string(), fingerprint(&a));
+        snoozes.insert(b.id.to_string(), fingerprint(&b));
+        snoozes.insert("pr:gh:1:9".into(), "gone".into());
+        // #1 unchanged stays snoozed; #2's CI changed: it wakes.
+        let b_now = pr(2, "bbb", Some(CiState::Failure));
+        let (shown, woken) = split(queue(vec![a.clone(), b_now], true), &snoozes);
+        assert_eq!(
+            shown
+                .snoozed
+                .iter()
+                .map(|r| r.pr.id.number)
+                .collect::<Vec<_>>(),
+            [1]
+        );
+        assert_eq!(
+            shown
+                .queue
+                .rows
+                .iter()
+                .map(|r| r.pr.id.number)
+                .collect::<Vec<_>>(),
+            [2]
+        );
+        assert_eq!(woken, [b.id.to_string(), "pr:gh:1:9".to_owned()]);
+        // Before a complete sync, a missing PR keeps its snooze.
+        let (_, woken) = split(queue(vec![a], false), &snoozes);
+        assert_eq!(woken, Vec::<String>::new());
+        // A new head wakes it too.
+        assert_ne!(
+            fingerprint(&pr(1, "ccc", Some(CiState::Pending))),
+            fingerprint(&b)
+        );
+    }
+
+    /// The store is one private file per account; a broken file reads as
+    /// no snoozes, so every PR shows.
+    #[test]
+    fn the_store_round_trips_and_a_broken_file_hides_nothing() {
+        let dir = std::env::temp_dir().join(format!("ngt-snooze-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let account = ngt_proto::AccountId {
+            host: Host::github_com(),
+            user_db_id: 7,
+        };
+        let path = snooze::file(&dir, &account);
+        assert!(snooze::load(&path).is_empty(), "no file: none");
+        let mut s = snooze::Snoozes::new();
+        s.insert("pr:gh:1:1".into(), "a|b|c".into());
+        snooze::save(&path, &s).unwrap();
+        assert_eq!(snooze::load(&path), s);
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(snooze::load(&path).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

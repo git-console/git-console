@@ -5330,3 +5330,124 @@ async fn a_search_answers_with_its_query_number() {
     };
     assert_eq!((seq, found.total), (6, 0));
 }
+
+/// NEX-64: `:next` with stale searches sends the queue as stored, then
+/// syncs the three built-in searches in the background and sends it again.
+#[tokio::test(start_paused = true)]
+async fn next_syncs_its_searches_when_stale() {
+    fresh_clock();
+    let (mut run, _state, _dir) = open_session("next-sync").await;
+    run.send(Command::Next { sync: false }).await;
+    let mut seen = Vec::new();
+    loop {
+        let Update::Next { shown, syncing, .. } =
+            run.until(|u| matches!(u, Update::Next { .. })).await
+        else {
+            unreachable!()
+        };
+        let synced = shown.queue.sources.iter().all(|(_, s)| s.is_some());
+        seen.push((syncing, synced));
+        if !syncing && synced {
+            break;
+        }
+    }
+    assert_eq!(seen, [(false, false), (true, false), (false, true)]);
+}
+
+/// NEX-64: `z` puts a PR apart until it changes, and `z` in the snoozed
+/// list brings it back. A snooze taken at an older state wakes at once and
+/// leaves the file. A snooze that cannot be saved says so.
+#[tokio::test(start_paused = true)]
+async fn a_snooze_moves_a_pr_apart_until_it_changes() {
+    fresh_clock();
+    let state_dir = Dir::new("next-snooze-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, state, _dir) = open_session("next-snooze").await;
+    // Review requested holds PR 1; my PRs and my reviews are empty.
+    *state.fallback.lock().unwrap() = Some(Vec::new());
+    state.answers.lock().unwrap().push_back(found(vec![pr(1)]));
+    // The answer once no sync runs and every search has synced.
+    let next = async |run: &mut Run, command: Command| {
+        run.send(command).await;
+        loop {
+            let Update::Next {
+                shown,
+                syncing,
+                problem,
+            } = run.until(|u| matches!(u, Update::Next { .. })).await
+            else {
+                unreachable!()
+            };
+            if !syncing && shown.queue.sources.iter().all(|(_, s)| s.is_some()) {
+                return (shown, problem);
+            }
+        }
+    };
+    let (shown, problem) = next(&mut run, Command::Next { sync: false }).await;
+    assert_eq!(problem, None);
+    let row = shown.queue.rows[0].pr.clone();
+    let id = row.id.to_string();
+    let snooze = |f: Option<String>| Command::Snooze {
+        id: row.id.clone(),
+        fingerprint: f,
+    };
+    let file = crate::next::snooze::file(&state_dir.0, &owner().account);
+
+    let (shown, _) = next(&mut run, snooze(Some(crate::next::fingerprint(&row)))).await;
+    assert!(shown.queue.rows.iter().all(|r| r.pr.id != row.id));
+    assert_eq!(shown.snoozed[0].pr.id, row.id);
+    assert!(crate::next::snooze::load(&file).contains_key(&id));
+
+    let (shown, _) = next(&mut run, snooze(None)).await;
+    assert!(shown.snoozed.is_empty());
+    assert_eq!(shown.queue.rows[0].pr.id, row.id);
+    assert!(crate::next::snooze::load(&file).is_empty());
+
+    let (shown, _) = next(&mut run, snooze(Some("an older head|ci|review".into()))).await;
+    assert!(shown.snoozed.is_empty(), "changed since: awake");
+    assert!(crate::next::snooze::load(&file).is_empty(), "and forgotten");
+
+    // A file where the snoozes' directory should be.
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file.parent().unwrap(), "").unwrap();
+    let (shown, problem) = next(&mut run, snooze(Some(crate::next::fingerprint(&row)))).await;
+    assert!(shown.snoozed.is_empty());
+    assert!(
+        problem.is_some_and(|p| p.starts_with("cannot save the snooze")),
+        "the failure shows"
+    );
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// NEX-64: with no connection, `:next` shows the stored queue and says
+/// why it cannot sync; it does not claim to sync.
+#[tokio::test(start_paused = true)]
+async fn next_without_a_connection_says_why_it_cannot_sync() {
+    fresh_clock();
+    let dir = Dir::new("next-offline");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let (connect, _) = connects(vec![err(Error::Auth {
+        message: "gh is not logged in to github.com".into(),
+        remediation: "Run `gh auth login`.".into(),
+    })]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Blocked { .. })).await;
+    run.send(Command::Next { sync: false }).await;
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let Update::Next {
+            syncing, problem, ..
+        } = run.until(|u| matches!(u, Update::Next { .. })).await
+        else {
+            unreachable!()
+        };
+        seen.push((syncing, problem));
+    }
+    assert_eq!(
+        seen,
+        [
+            (false, None),
+            (false, Some("cannot sync: not connected to the host".into()))
+        ]
+    );
+}
