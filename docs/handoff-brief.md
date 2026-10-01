@@ -188,7 +188,7 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 
 **P1.** The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; MCP server and skill file; `:next`, what waits on me: a derived action queue with a reason per PR and snooze until the PR changes, not a notifications inbox (NEX-64, doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
 
-**P2.** `:fleet` bulk operations with dry-run, per-repo results and undo where the API allows; deployments in the change flow (many teams do not use GitHub Deployments); worktree-per-PR and "send thread to local agent"; Azure DevOps, GitHub Enterprise, Gitea and Forgejo providers; native stacked PR awareness.
+**P2.** `:fleet` bulk operations with dry-run, per-repo results and undo where the API allows; deployments in the change flow (many teams do not use GitHub Deployments); worktree-per-PR and "send thread to local agent"; Azure DevOps, GitHub Enterprise, Gitea and Forgejo providers; a stack map with review and CI per layer (read-only stack position moved to P1 and shipped: NEX-39).
 
 ## Quality gates and definition of done
 

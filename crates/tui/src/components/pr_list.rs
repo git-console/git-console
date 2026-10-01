@@ -1120,6 +1120,10 @@ fn row(
         (PrState::Open, true) => "[draft] ",
         (PrState::Open, false) => "",
     });
+    // NEX-39: its layer in a native stack.
+    if let Some(Some(place)) = pr.details.as_ref().and_then(|d| d.stack.as_ref()) {
+        title.push_str(&format!("[stack {}/{}] ", place.position, place.size));
+    }
     // NEX-38: new commits or a force push since your latest review.
     let mine = me.is_some() && pr.author_login.as_deref() == me;
     if !mine

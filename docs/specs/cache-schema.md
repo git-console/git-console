@@ -607,6 +607,24 @@ and the records say `"unknown"`. The next detail fetch fills them.
       WAL database when two connections write or checkpoint at once
       (`the_bundled_sqlite_is_safe`).
 
+30. Native stacked PRs (schema step 29, NEX-39; GitHub's stacks are a
+    public preview). The list and the detail read `stack { number size
+    baseRefName }` and `stackEntry { position }`; the detail also reads
+    the layers (`entries(first: 50)`: position, number, state, draft).
+    - `pull_requests.stack_*` are written with the details, by fetch
+      start: adding a PR to a stack does not move its `updatedAt`
+      (cli/cli#14451). An answer without the fields keeps them.
+    - `stack_known = 0`: not read yet (rows from before the step), which
+      is not "in no stack". `stack_known = 1` with no number: in no
+      stack. The schema refuses a partial place and a position outside
+      `1..=stack_size`.
+    - `pr_detail_state.stack_json` (`stack::Layers`): the layers as the
+      last detail read got them, with the stack's number and size. They
+      count the layers below a PR only while they match the stored place,
+      and only when each position below was read; else "unknown".
+    - An answer whose stack and entry disagree leaves the place unknown
+      and does not fail the fetch.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

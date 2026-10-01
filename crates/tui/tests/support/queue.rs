@@ -41,6 +41,7 @@ pub fn pr(i: u64) -> PrSummary {
         updated_at_ms: NOW - i as i64 * 60_000,
         fetched_at_ms: NOW,
         details: (!i.is_multiple_of(10)).then(|| PrDetailsView {
+            stack: Some(None),
             base_ref: None,
             my_review: None,
             review_decision: [
@@ -177,6 +178,7 @@ pub fn app_with_every_thread_arrived() -> (App, Sink) {
         body: "A body.".into(),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
+            stack_layers: None,
             pr_updated_at_ms: None,
             fetched_at_ms: NOW,
             head_sha: None,

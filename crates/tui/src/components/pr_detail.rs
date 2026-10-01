@@ -706,6 +706,7 @@ impl PrDetailView {
                     Span::styled(glyph.0, glyph.1),
                     Span::raw(words),
                 ]));
+                lines.extend(self.stack_line(d, ctx));
             }
         }
         if !p.labels.is_empty() {
@@ -760,6 +761,51 @@ impl PrDetailView {
             std::rc::Rc::new(wrap_all(&lines, cols)),
             std::rc::Rc::new(wrap_all(&tail, cols)),
         )
+    }
+
+    /// Its layer in a native stack (NEX-39); nothing when it is in none.
+    /// The layers below are counted by state: merged and closed layers
+    /// stay in a stack and count in its size.
+    fn stack_line(
+        &self,
+        d: &ngt_core::cache::PrDetailsView,
+        ctx: &Ctx<'_>,
+    ) -> Option<Line<'static>> {
+        let t = ctx.theme;
+        let words = match &d.stack {
+            None => "unknown (not read yet)".to_owned(),
+            Some(None) => return None,
+            Some(Some(place)) => {
+                // The layers come from the last detail read: say how old.
+                let below = self
+                    .detail
+                    .as_ref()
+                    .and_then(|x| {
+                        let b = x
+                            .stack_layers
+                            .as_ref()?
+                            .below(place, self.pr.pr_ref.number)?;
+                        Some(format!(
+                            "{} (as of {})",
+                            b.words(),
+                            ago(ctx.now_ms, x.fetched_at_ms)
+                        ))
+                    })
+                    .unwrap_or_else(|| "layers below unknown".to_owned());
+                format!(
+                    "layer {} of {} in stack #{} onto {} · {below}",
+                    place.position,
+                    place.size,
+                    place.number,
+                    clean(&place.base_ref)
+                )
+            }
+        };
+        let words = match d.stack {
+            None => Span::styled(words, t.dim),
+            Some(_) => Span::raw(words),
+        };
+        Some(Line::from(vec![Span::raw(" Stack  "), words]))
     }
 
     /// The Merge line (NEX-79): GitHub's merge state, and for a blocked

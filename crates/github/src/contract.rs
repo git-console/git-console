@@ -74,6 +74,11 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_cli_14474.json"],
             replay: by_number("cli", "cli", 14474),
         },
+        // NEX-39: a layer of a native stack, with the stack's layers.
+        Case {
+            fixtures: &["pr_detail_cli_13953_stack.json"],
+            replay: by_number("cli", "cli", 13953),
+        },
         // NEX-95: a head whose CI history GitHub deleted.
         Case {
             fixtures: &["pr_detail_cli_11149_expired.json"],

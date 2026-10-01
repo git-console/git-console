@@ -66,6 +66,7 @@ fn pr(repo: u64, number: u64, title: &str, updated: i64) -> PrRecord {
 
 fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>) -> PrRecord {
     p.details = Some(PrDetails {
+        stack: None,
         base_ref: None,
         my_review: None,
         review_decision: review,
@@ -1498,6 +1499,7 @@ fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
 
 fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecord {
     PrDetailRecord {
+        stack_layers: None,
         pr: pr(1, 1, "a", 10),
         merge_oid: None,
         checks_total: checks.len() as u64,
@@ -1602,6 +1604,7 @@ fn no_checks_on_an_old_head_is_unknown() {
     use crate::ci::{CiNow, DAY_MS, Retention, Why};
     const NOW: i64 = 1_800_000_000_000;
     let view = |head_ago: Option<i64>, retention| PrDetailsView {
+        stack: None,
         review_decision: None,
         ci_state: None,
         head_sha: Some("a".repeat(40)),
@@ -1817,10 +1820,16 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 28 to 3, as a cache from an older release would be.
+    // Undo steps 29 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE review_comments DROP COLUMN author_association;
+        "ALTER TABLE pr_detail_state DROP COLUMN stack_json;
+         ALTER TABLE pull_requests DROP COLUMN stack_base;
+         ALTER TABLE pull_requests DROP COLUMN stack_position;
+         ALTER TABLE pull_requests DROP COLUMN stack_size;
+         ALTER TABLE pull_requests DROP COLUMN stack_number;
+         ALTER TABLE pull_requests DROP COLUMN stack_known;
+         ALTER TABLE review_comments DROP COLUMN author_association;
          ALTER TABLE review_comments DROP COLUMN state;
          ALTER TABLE review_threads DROP COLUMN viewer_can_resolve;
          DROP TABLE pr_commit_fts; DROP TABLE pr_commit_trigram; DROP TABLE pr_commits;
@@ -1908,6 +1917,8 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     let d = summary(&c, 1, 1).await.details.expect("details kept");
     assert_eq!(d.ci_state, Some(CiState::Success));
     assert_eq!(d.my_review, None);
+    // NEX-39: nor its stack: unknown, not "not in a stack".
+    assert_eq!(d.stack, None);
     // NEX-32: both search indexes hold the old row after the upgrade.
     let hits = |q: &'static str| {
         let c = c.clone();
@@ -1990,6 +2001,7 @@ mod since_review {
     fn reviewed_on(head: &str, mine: Option<Option<&str>>) -> PrRecord {
         let mut p = pr(1, 1, "a", 10);
         p.details = Some(PrDetails {
+            stack: None,
             base_ref: None,
             my_review: mine.map(|m| {
                 m.map(|oid| ReviewedAt {
@@ -4360,5 +4372,147 @@ mod next {
         cache.prune(100, keep).await.unwrap();
         let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
         assert_eq!(q.unknown.review_not_known, 1, "the row is still there");
+    }
+}
+
+/// NEX-39: a PR's place in its native stack.
+mod stack {
+    use super::*;
+    use crate::stack::{Layer, Layers, Place};
+
+    fn place(position: u64) -> Place {
+        Place {
+            number: 14457,
+            size: 7,
+            position,
+            base_ref: "trunk".into(),
+        }
+    }
+
+    fn in_stack(updated: i64, stack: Option<Option<Place>>) -> PrRecord {
+        let mut p = with_ci(pr(1, 1, "a", updated), None, None);
+        p.details.as_mut().unwrap().stack = stack;
+        p
+    }
+
+    async fn stack_of(cache: &Cache) -> Option<Option<Place>> {
+        summary(cache, 1, 1).await.details.unwrap().stack
+    }
+
+    /// Adding a PR to a stack does not move its `updatedAt` (cli/cli#14451,
+    /// 2026-10-01): the place goes with the details, by fetch start. Not
+    /// asked keeps it; an older fetch never replaces it.
+    #[tokio::test]
+    async fn the_place_moves_with_the_fetch_not_the_update_time() {
+        let dir = Dir::new("stack-place");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let at = |t: i64, p: PrRecord| fetch("s", t, true, vec![p]);
+        cache
+            .record_section_fetch(at(100, in_stack(10, Some(None))))
+            .await
+            .unwrap();
+        assert_eq!(stack_of(&cache).await, Some(None), "read: in no stack");
+
+        // Same `updatedAt`, a later fetch: now in a stack.
+        cache
+            .record_section_fetch(at(200, in_stack(10, Some(Some(place(4))))))
+            .await
+            .unwrap();
+        assert_eq!(stack_of(&cache).await, Some(Some(place(4))));
+
+        cache
+            .record_section_fetch(at(300, in_stack(10, None)))
+            .await
+            .unwrap();
+        assert_eq!(
+            stack_of(&cache).await,
+            Some(Some(place(4))),
+            "not asked keeps it"
+        );
+
+        cache
+            .record_section_fetch(at(150, in_stack(10, Some(None))))
+            .await
+            .unwrap();
+        assert_eq!(
+            stack_of(&cache).await,
+            Some(Some(place(4))),
+            "an older fetch"
+        );
+    }
+
+    /// The first fetch inserts the row: its place is stored too.
+    #[tokio::test]
+    async fn the_first_fetch_stores_the_place() {
+        let dir = Dir::new("stack-insert");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch(
+                "s",
+                100,
+                true,
+                vec![in_stack(10, Some(Some(place(2))))],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(stack_of(&cache).await, Some(Some(place(2))));
+    }
+
+    /// A detail read stores the stack's layers; the next one replaces them.
+    #[tokio::test]
+    async fn a_detail_stores_the_layers() {
+        let dir = Dir::new("stack-layers");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let layers = Layers {
+            number: 14457,
+            size: 7,
+            layers: vec![Layer {
+                position: 1,
+                number: 14450,
+                state: PrState::Merged,
+                draft: false,
+            }],
+        };
+        let mut d = detail(vec![], vec![]);
+        d.pr = in_stack(10, Some(Some(place(2))));
+        d.stack_layers = Some(layers.clone());
+        cache.record_pr_detail(100, d.clone()).await.unwrap();
+        assert_eq!(stored(&cache).await.stack_layers, Some(layers));
+        assert_eq!(stack_of(&cache).await, Some(Some(place(2))));
+
+        // Out of the stack: no layers.
+        d.pr = in_stack(10, Some(None));
+        d.stack_layers = None;
+        cache.record_pr_detail(200, d).await.unwrap();
+        assert_eq!(stored(&cache).await.stack_layers, None);
+        assert_eq!(stack_of(&cache).await, Some(None));
+    }
+
+    /// The schema refuses a place the code should never write.
+    #[tokio::test]
+    async fn the_schema_refuses_a_broken_place() {
+        let dir = Dir::new("stack-schema");
+        let path = {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            cache
+                .record_section_fetch(fetch("s", 100, true, vec![in_stack(10, Some(None))]))
+                .await
+                .unwrap();
+            cache.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        let set = |sql: &str| conn.execute(&format!("UPDATE pull_requests SET {sql}"), []);
+        assert!(
+            set("stack_number = 5, stack_size = 3, stack_position = 4, stack_base = 'm'").is_err()
+        );
+        assert!(
+            set("stack_number = 5, stack_size = 3, stack_position = 0, stack_base = 'm'").is_err()
+        );
+        assert!(set("stack_number = 5").is_err(), "all parts or none");
+        assert!(set("stack_known = 0, stack_number = 5, stack_size = 3, stack_position = 1, stack_base = 'm'").is_err());
+        assert!(
+            set("stack_number = 5, stack_size = 3, stack_position = 3, stack_base = 'm'").is_ok()
+        );
     }
 }

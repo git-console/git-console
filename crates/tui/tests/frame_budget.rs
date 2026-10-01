@@ -577,6 +577,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            stack_layers: None,
             fetched_at_ms: 1,
             pr_updated_at_ms: None,
             checks_at_ms: 1,
@@ -774,6 +775,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         })
         .collect();
     let detail = PrDetailView {
+        stack_layers: None,
         fetched_at_ms: 1,
         pr_updated_at_ms: None,
         checks_at_ms: 1,
@@ -867,6 +869,7 @@ fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
             since_review: None,
             landing: None,
             detail: Some(ngt_core::cache::PrDetailView {
+                stack_layers: None,
                 fetched_at_ms: 1,
                 pr_updated_at_ms: None,
                 checks_at_ms: 1,

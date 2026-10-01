@@ -10,6 +10,13 @@ fragment Detail on PullRequest {
   viewerLatestReview { submittedAt commit { oid } }
   baseRefName
   headRefOid
+  # Its place in a native stack, and the layers (NEX-39; a public
+  # preview). `position` 1 is next to the stack's base.
+  stack {
+    number size baseRefName
+    entries(first: 50) { totalCount nodes { position pullRequest { number state isDraft } } }
+  }
+  stackEntry { position }
   mergeCommit { oid }
   # Why it waits (NEX-79). `mergeStateStatus` is slow in batches: only
   # here, never in the list.

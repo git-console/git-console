@@ -150,6 +150,10 @@ fn pr_fields_that_differ(s: &PrSummary, l: &PrRecord) -> Vec<&'static str> {
         if let (Some(a), Some(b)) = (&sd.base_ref, &ld.base_ref) {
             check("base", a == b);
         }
+        // NEX-39: only when both know it.
+        if let (Some(a), Some(b)) = (&sd.stack, &ld.stack) {
+            check("stack", a == b);
+        }
     }
     out
 }
@@ -355,6 +359,7 @@ mod tests {
     fn unknown_details_are_not_drift() {
         let (id, mut s) = stored(1, 10);
         s.details = Some(PrDetailsView {
+            stack: None,
             review_decision: None,
             review_known: false,
             ci_state: None,
@@ -370,6 +375,7 @@ mod tests {
         });
         let mut l = live(1, 10);
         l.details = Some(crate::cache::PrDetails {
+            stack: Some(None),
             review_decision: Some(ngt_proto::ReviewDecision::Approved),
             review_known: true,
             ci_state: None,
@@ -380,7 +386,20 @@ mod tests {
             my_review: None,
         });
         let r = compare_prs(&[(id.clone(), s.clone())], std::slice::from_ref(&l));
-        assert_eq!(r.drifted, 0, "review and base unknown on one side: {r:?}");
+        assert_eq!(
+            r.drifted, 0,
+            "review, base, stack unknown on one side: {r:?}"
+        );
+        // NEX-39: a stack both sides know, and that differs, is drift.
+        s.details.as_mut().unwrap().stack = Some(Some(crate::stack::Place {
+            number: 9,
+            size: 2,
+            position: 1,
+            base_ref: "main".into(),
+        }));
+        let r = compare_prs(&[(id.clone(), s.clone())], std::slice::from_ref(&l));
+        assert_eq!(r.fields, [("stack".to_owned(), 1)].into());
+        s.details.as_mut().unwrap().stack = None;
         l.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
         let r = compare_prs(&[(id, s)], &[l]);
         assert_eq!(r.fields, [("head".to_owned(), 1)].into());

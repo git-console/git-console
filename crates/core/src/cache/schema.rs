@@ -698,6 +698,26 @@ ALTER TABLE review_comments ADD COLUMN state TEXT;
 ALTER TABLE review_threads ADD COLUMN viewer_can_resolve INTEGER
   CHECK (viewer_can_resolve IN (0, 1));
 "#,
+    // Step 29 (NEX-39): a PR's place in its native stack, written with
+    // the details (adding a PR to a stack does not move `updatedAt`).
+    // `stack_known` 0: not read yet; 1 with no number: not in a stack.
+    // `stack_json`: the stack's layers as the last detail read got them
+    // (`stack::Layers`); NULL when not read or not in a stack.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN stack_known INTEGER NOT NULL DEFAULT 0
+  CHECK (stack_known IN (0, 1));
+ALTER TABLE pull_requests ADD COLUMN stack_number INTEGER
+  CHECK (stack_number IS NULL OR (stack_known = 1 AND stack_number > 0));
+ALTER TABLE pull_requests ADD COLUMN stack_size INTEGER
+  CHECK ((stack_size IS NULL) = (stack_number IS NULL) AND (stack_size IS NULL OR stack_size > 0));
+ALTER TABLE pull_requests ADD COLUMN stack_position INTEGER
+  CHECK ((stack_position IS NULL) = (stack_number IS NULL)
+         AND (stack_position IS NULL OR stack_position BETWEEN 1 AND stack_size));
+ALTER TABLE pull_requests ADD COLUMN stack_base TEXT
+  CHECK ((stack_base IS NULL) = (stack_number IS NULL) AND (stack_base IS NULL OR stack_base <> ''));
+ALTER TABLE pr_detail_state ADD COLUMN stack_json TEXT
+  CHECK (stack_json IS NULL OR (json_valid(stack_json) AND json_type(stack_json) = 'object'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -1274,6 +1274,49 @@ async fn the_viewers_review_is_null_missing_or_complete() {
     );
 }
 
+/// NEX-39: a PR's place in its native stack, in the list's shape
+/// (cli/cli#14453, 2026-10-01). Both `null`: not in a stack. Missing:
+/// not asked, unknown. An answer whose parts disagree stays unknown and
+/// does not fail the page: stacks are a public preview.
+#[tokio::test]
+async fn a_stack_place_is_read_null_missing_or_unknown() {
+    use ngt_core::stack::Place;
+    let (server, gh) = setup().await;
+    let stack = json!({ "number": 14457, "size": 7, "baseRefName": "trunk" });
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(
+            5,
+            vec![
+                pr_node(
+                    1,
+                    json!({ "stack": stack, "stackEntry": { "position": 4 } }),
+                ),
+                pr_node(2, json!({ "stack": null, "stackEntry": null })),
+                pr_node(3, json!({})),
+                pr_node(4, json!({ "stack": stack, "stackEntry": null })),
+                pr_node(
+                    5,
+                    json!({ "stack": stack, "stackEntry": { "position": 8 } }),
+                ),
+            ],
+            None,
+        )))
+        .mount(&server)
+        .await;
+    let prs = gh.search_prs("q").await.unwrap().prs;
+    let got: Vec<_> = prs
+        .iter()
+        .map(|p| p.details.as_ref().unwrap().stack.clone())
+        .collect();
+    let place = Place {
+        number: 14457,
+        size: 7,
+        position: 4,
+        base_ref: "trunk".into(),
+    };
+    assert_eq!(got, [Some(Some(place)), Some(None), None, None, None]);
+}
+
 mod files {
     use super::*;
     use ngt_core::diff::FileStatus;

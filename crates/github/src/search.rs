@@ -6,6 +6,7 @@
 //! instead of guessing.
 
 use ngt_core::cache::{Label, PrDetails, PrRecord, RepoRecord};
+use ngt_core::stack::Place;
 use ngt_core::{Error, Result};
 use ngt_proto::{CiState, Host, PrState, ReviewDecision};
 use serde::Deserialize;
@@ -37,6 +38,7 @@ macro_rules! pr_fields {
         commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
         viewerLatestReview { submittedAt commit { oid } }
         baseRefName
+        stack { number size baseRefName } stackEntry { position }
         "
     };
 }
@@ -116,6 +118,25 @@ pub struct Node {
     /// Missing: not asked for (unknown). `null`: never reviewed.
     #[serde(default, deserialize_with = "present")]
     viewer_latest_review: Option<Option<GqlReview>>,
+    /// Native stacks (NEX-39). Missing: not asked for; `null`: not in a
+    /// stack.
+    #[serde(default, deserialize_with = "present")]
+    stack: Option<Option<GqlStack>>,
+    #[serde(default, deserialize_with = "present")]
+    stack_entry: Option<Option<GqlStackEntry>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlStack {
+    number: u64,
+    size: u64,
+    base_ref_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlStackEntry {
+    position: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -331,9 +352,38 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
         details: Some(PrDetails {
             my_review,
             base_ref: n.base_ref_name.filter(|b| !b.is_empty()),
+            stack: stack(n.stack, n.stack_entry),
             ..details(n.review_decision.as_deref(), n.commits, n.head_ref_oid)
         }),
     })
+}
+
+/// The PR's place in its stack. An answer ngt cannot read leaves it
+/// unknown, so the stored place stays; a stack is a public preview, and
+/// must not fail the list.
+fn stack(
+    stack: Option<Option<GqlStack>>,
+    entry: Option<Option<GqlStackEntry>>,
+) -> Option<Option<Place>> {
+    match (stack?, entry?) {
+        (None, None) => Some(None),
+        (Some(s), Some(e))
+            if s.number > 0
+                && (1..=s.size).contains(&e.position)
+                && !s.base_ref_name.is_empty() =>
+        {
+            Some(Some(Place {
+                number: s.number,
+                size: s.size,
+                position: e.position,
+                base_ref: s.base_ref_name,
+            }))
+        }
+        _ => {
+            tracing::warn!("stack and stack entry do not agree; the stack stays unknown");
+            None
+        }
+    }
 }
 
 /// Review and CI from the same answer. A value new to us leaves only that
@@ -383,6 +433,7 @@ fn details(
         head_sha,
         base_ref: None,
         my_review: None,
+        stack: None,
         ci_known,
         head_at_ms,
     }

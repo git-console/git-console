@@ -38,6 +38,9 @@ pub struct PrDetailsView {
     /// The viewer's latest submitted review. Outer `None`: not known (data
     /// from before ngt fetched it); inner `None`: never reviewed.
     pub my_review: Option<Option<crate::review::ReviewedAt>>,
+    /// The PR's place in its stack (NEX-39). Outer `None`: not read yet;
+    /// inner `None`: not in a stack.
+    pub stack: Option<Option<crate::stack::Place>>,
 }
 
 impl PrDetailsView {
@@ -200,6 +203,9 @@ pub struct PrDetailView {
     /// The merge commit the host gave (NEX-51). `None`: not asked (a
     /// snapshot from before NEX-51); `Some(None)`: the host gave none.
     pub merge_oid: Option<Option<String>>,
+    /// The layers of the PR's stack, as this fetch got them (NEX-39).
+    /// `None`: not asked, or not in a stack.
+    pub stack_layers: Option<crate::stack::Layers>,
 }
 
 const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
@@ -208,9 +214,10 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.head_sha, p.detail_fetched_at_ms, p.body, p.my_review_known, p.my_review_oid,
     p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
     p.head_at_ms, r.ci_retention_days, p.review_known,
-    CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END";
+    CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END,
+    p.stack_known, p.stack_number, p.stack_size, p.stack_position, p.stack_base";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 28;
+const COLUMN_COUNT: usize = 33;
 
 pub(super) fn section(
     conn: &Connection,
@@ -1536,13 +1543,13 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let Some((
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
-        (events_known, merge_json, pr_updated_at_ms),
+        (events_known, merge_json, pr_updated_at_ms, stack_json),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
                     coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
-                    pr_updated_at_ms
+                    pr_updated_at_ms, stack_json
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -1565,6 +1572,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, bool>(10)?,
                         r.get::<_, Option<String>>(11)?,
                         r.get::<_, Option<i64>>(12)?,
+                        r.get::<_, Option<String>>(13)?,
                     ),
                 ))
             },
@@ -1708,7 +1716,44 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         threads,
         threads_total: count(threads_total)?,
         merge_oid: merge_known.then_some(merge_oid),
+        stack_layers: stack_json.map(|j| layers(&j)).transpose()?,
     }))
+}
+
+/// `stack_json` as the detail write stored it (NEX-39).
+fn layers(json: &str) -> Result<crate::stack::Layers> {
+    #[derive(serde::Deserialize)]
+    struct Stored {
+        number: u64,
+        size: u64,
+        layers: Vec<StoredLayer>,
+    }
+    #[derive(serde::Deserialize)]
+    struct StoredLayer {
+        position: u64,
+        number: u64,
+        state: String,
+        draft: bool,
+    }
+    let bad = || corrupt("stack", json);
+    let s: Stored = serde_json::from_str(json).map_err(|_| bad())?;
+    let layers = s
+        .layers
+        .into_iter()
+        .map(|l| {
+            Ok(crate::stack::Layer {
+                position: l.position,
+                number: l.number,
+                state: PrState::parse(&l.state).ok_or_else(bad)?,
+                draft: l.draft,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(crate::stack::Layers {
+        number: s.number,
+        size: s.size,
+        layers,
+    })
 }
 
 struct Raw {
@@ -1740,6 +1785,11 @@ struct Raw {
     ci_retention_days: Option<i64>,
     review_known: bool,
     waiting: Option<i64>,
+    stack_known: bool,
+    stack_number: Option<i64>,
+    stack_size: Option<i64>,
+    stack_position: Option<i64>,
+    stack_base: Option<String>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -1773,6 +1823,11 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         ci_retention_days: row.get(25).map_err(e)?,
         review_known: row.get(26).map_err(e)?,
         waiting: row.get(27).map_err(e)?,
+        stack_known: row.get(28).map_err(e)?,
+        stack_number: row.get(29).map_err(e)?,
+        stack_size: row.get(30).map_err(e)?,
+        stack_position: row.get(31).map_err(e)?,
+        stack_base: row.get(32).map_err(e)?,
     })
 }
 
@@ -1788,10 +1843,28 @@ fn positive(v: i64, what: &str) -> Result<u64> {
 }
 
 impl Raw {
+    /// The PR's place in its stack; `None` when it is in none.
+    fn stack(&self) -> Result<Option<crate::stack::Place>> {
+        let Some(number) = self.stack_number else {
+            return Ok(None);
+        };
+        let n = |v: Option<i64>, what| positive(v.unwrap_or(0), what);
+        Ok(Some(crate::stack::Place {
+            number: positive(number, "stack number")?,
+            size: n(self.stack_size, "stack size")?,
+            position: n(self.stack_position, "stack position")?,
+            base_ref: self
+                .stack_base
+                .clone()
+                .ok_or_else(|| corrupt("stack base", ""))?,
+        }))
+    }
+
     fn into_summary(self, host: &Host) -> Result<(PrSummary, String)> {
         let repo_db_id = positive(self.repo_db_id, "repo ID")?;
         let number = positive(self.number, "PR number")?;
         let state = PrState::parse(&self.state).ok_or_else(|| corrupt("state", &self.state))?;
+        let stack = self.stack_known.then(|| self.stack()).transpose()?;
         let details = match self.detail_fetched_at_ms {
             None => None,
             Some(fetched_at_ms) => Some(PrDetailsView {
@@ -1822,6 +1895,7 @@ impl Raw {
                         .map(|d| u32::try_from(d).map_err(|_| corrupt("retention", &d.to_string())))
                         .transpose()?,
                 },
+                stack,
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(
                         |(commit_oid, submitted_at_ms)| crate::review::ReviewedAt {

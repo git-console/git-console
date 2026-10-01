@@ -1907,6 +1907,7 @@ mod golden {
             updated_at_ms: 2,
             fetched_at_ms: 3,
             details: details.then(|| PrDetailsView {
+                stack: None,
                 base_ref: None,
                 my_review: None,
                 review_decision: None,

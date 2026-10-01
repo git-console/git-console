@@ -519,6 +519,7 @@ mod tests {
             updated_at_ms: number as i64,
             fetched_at_ms: 1,
             details: Some(PrDetailsView {
+                stack: None,
                 base_ref: None,
                 my_review: None,
                 review_decision: None,

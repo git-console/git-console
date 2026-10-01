@@ -59,6 +59,7 @@ fn pr(
         updated_at_ms: NOW - updated_ago,
         fetched_at_ms: NOW - 2 * MIN,
         details: details.map(|(ci, review)| PrDetailsView {
+            stack: Some(None),
             base_ref: None,
             my_review: None,
             review_decision: review,
@@ -808,6 +809,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            stack_layers: None,
             pr_updated_at_ms: None,
             merge_oid: Some(None),
             head_sha: None,
@@ -2607,6 +2609,7 @@ mod since_review {
         let mut view = normal();
         for (i, pr) in view.prs.iter_mut().enumerate().take(2) {
             let d = pr.details.get_or_insert(PrDetailsView {
+                stack: Some(None),
                 base_ref: None,
                 my_review: None,
                 review_decision: None,
@@ -5622,5 +5625,132 @@ mod next_view {
         answered(&mut h, s, false, None);
         h.press(KeyCode::Enter);
         assert_eq!(h.opened_id(), Some(queue()[1].id.clone()));
+    }
+}
+
+/// NEX-39: a PR's layer in a native stack: a tag in the list, a line in
+/// the PR view that counts the layers below by state.
+mod stacked {
+    use super::*;
+    use ngt_core::stack::{Layer, Layers, Place};
+
+    fn place() -> Place {
+        Place {
+            number: 14457,
+            size: 7,
+            position: 3,
+            base_ref: "trunk".into(),
+        }
+    }
+
+    fn stacked(mut prs: Vec<PrSummary>) -> Vec<PrSummary> {
+        prs[0].details.as_mut().unwrap().stack = Some(Some(place()));
+        prs
+    }
+
+    fn harness(icons: IconSet) -> Harness {
+        Harness::new(icons).with(SectionView {
+            prs: stacked(queue()),
+            ..normal()
+        })
+    }
+
+    fn layer(position: u64, state: PrState, draft: bool) -> Layer {
+        Layer {
+            position,
+            number: 14449 + position,
+            state,
+            draft,
+        }
+    }
+
+    fn view(layers: Option<Vec<Layer>>) -> PrView {
+        let mut view = with_detail(MIN);
+        view.summary = stacked(queue()).remove(0);
+        view.detail.as_mut().unwrap().stack_layers = layers.map(|layers| Layers {
+            number: 14457,
+            size: 7,
+            layers,
+        });
+        view
+    }
+
+    fn opened(icons: IconSet, layers: Option<Vec<Layer>>) -> Harness {
+        let mut h = harness(icons);
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(view(layers))));
+        h
+    }
+
+    /// The PR's own layer holds its number: layers read for another
+    /// order say nothing.
+    fn below() -> Vec<Layer> {
+        let mut here = layer(3, PrState::Open, false);
+        here.number = 4812;
+        vec![
+            layer(2, PrState::Open, true),
+            layer(1, PrState::Merged, false),
+            here,
+            layer(4, PrState::Open, false),
+        ]
+    }
+
+    #[test]
+    fn list_80x24() {
+        insta::assert_snapshot!(harness(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn list_200x50() {
+        insta::assert_snapshot!(harness(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn pr_view_80x24() {
+        insta::assert_snapshot!(opened(IconSet::Unicode, Some(below())).screen(80, 24));
+    }
+
+    #[test]
+    fn pr_view_200x50() {
+        insta::assert_snapshot!(opened(IconSet::Unicode, Some(below())).screen(200, 50));
+    }
+
+    #[test]
+    fn pr_view_ascii() {
+        insta::assert_snapshot!(opened(IconSet::Ascii, Some(below())).screen(80, 24));
+    }
+
+    /// What was not read says so: layers below that a detail did not
+    /// get, and a place no fetch read yet. Never "nothing below".
+    #[test]
+    fn what_is_not_read_is_unknown() {
+        let screen = opened(IconSet::Unicode, None).screen(120, 30);
+        assert!(
+            screen
+                .contains("Stack  layer 3 of 7 in stack #14457 onto trunk · layers below unknown"),
+            "{screen}"
+        );
+        let screen = opened(
+            IconSet::Unicode,
+            Some(vec![layer(1, PrState::Merged, false)]),
+        )
+        .screen(120, 30);
+        assert!(
+            screen.contains("layers below unknown"),
+            "a layer is missing: {screen}"
+        );
+
+        let mut h = harness(IconSet::Unicode);
+        h.press(KeyCode::Enter);
+        let mut v = view(None);
+        v.summary.details.as_mut().unwrap().stack = None;
+        h.app.update(&Update::Pr(Box::new(v)));
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("Stack  unknown (not read yet)"), "{screen}");
+        assert!(
+            !harness(IconSet::Unicode)
+                .screen(120, 30)
+                .contains("[stack ?")
+        );
     }
 }

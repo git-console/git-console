@@ -587,6 +587,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   check of the TUI from an agent session starts ngt with
   `env -u CLAUDECODE -u CLAUDE_CODE -u AI_AGENT …`; the log says "an agent
   runs ngt with a command" when this was missed.
+- Native stacks (NEX-39): `PullRequest.stack` and `stackEntry` need no
+  preview header; position 1 is next to the base; merged and closed
+  layers stay and count in `size`. Adding a PR to a stack does not move
+  its `updatedAt`, so stack data goes with the details (fetch-start
+  order). Search has no stack qualifier. A layer's own base is the layer
+  below; the stack base's rules apply to every layer (NEX-131).
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

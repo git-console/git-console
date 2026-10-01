@@ -16,6 +16,10 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- Native stacked PRs (a GitHub public preview), read-only. The list tags
+  a stacked PR `[stack 3/7]`. The PR view says its layer, the stack and
+  its base, and counts the layers below by state ("1 merged, 1 draft
+  below"), or says what it does not know (NEX-39).
 - Review writes in the grammar: `ngt pr approve`, `request-changes`,
   `comment`, `reply <PR> <THREAD>`, `resolve`, `unresolve`, `ready`,
   `draft` and `request-review <PR> <LOGIN>`. In a shell, each prints a

@@ -10,7 +10,7 @@
 
 use ngt_core::cache::{CommentRecord, PrDetailRecord, ReviewRecord, ThreadRecord};
 use ngt_core::{Error, Result};
-use ngt_proto::Host;
+use ngt_proto::{Host, PrState};
 use serde::Deserialize;
 
 use crate::checks::{self, HeadCi};
@@ -80,6 +80,30 @@ struct Extra {
     review_requests: Option<Page<GqlRequest>>,
     review_threads: Option<Page<GqlThread>>,
     all_commits: Option<Page<GqlCommitNode>>,
+    stack: Option<GqlStack>,
+}
+
+/// A stack's layers (NEX-39).
+#[derive(Debug, Deserialize)]
+struct GqlStack {
+    number: u64,
+    size: u64,
+    entries: Option<Page<GqlLayer>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlLayer {
+    position: u64,
+    pull_request: Option<GqlLayerPr>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlLayerPr {
+    number: u64,
+    state: String,
+    is_draft: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -324,8 +348,43 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
     {
         return Err(bad("merge commit"));
     }
+    // Layers only for a stack the PR is in; a layer ngt cannot read is
+    // left out, so the layers below it count as unknown.
+    let in_stack = pr.details.as_ref().and_then(|d| d.stack.clone()).flatten();
+    let stack_layers = extra
+        .stack
+        .filter(|s| in_stack.is_some_and(|p| p.number == s.number))
+        .and_then(|s| {
+            let layers = s
+                .entries?
+                .nodes
+                .into_iter()
+                .flatten()
+                .filter_map(|l| {
+                    let pr = l.pull_request?;
+                    let state = match pr.state.as_str() {
+                        "OPEN" => PrState::Open,
+                        "CLOSED" => PrState::Closed,
+                        "MERGED" => PrState::Merged,
+                        _ => return None,
+                    };
+                    Some(ngt_core::stack::Layer {
+                        position: l.position,
+                        number: pr.number,
+                        state,
+                        draft: pr.is_draft,
+                    })
+                })
+                .collect();
+            Some(ngt_core::stack::Layers {
+                number: s.number,
+                size: s.size,
+                layers,
+            })
+        });
     let record = PrDetailRecord {
         pr,
+        stack_layers,
         merge_oid,
         checks: std::mem::take(&mut read.checks),
         checks_total: read.total,
@@ -533,6 +592,41 @@ mod tests {
         assert_eq!(
             (open[0].line, open[0].diff_side.as_deref()),
             (Some(84), Some("RIGHT"))
+        );
+    }
+
+    /// NEX-39: a closed layer of a native stack (cli/cli#13953, read
+    /// 2026-10-01): layer 2 of 3 onto `trunk`; layer 1 merged, layer 3
+    /// closed.
+    #[test]
+    fn a_stacked_pr_with_its_layers() {
+        use ngt_core::stack::{Layer, Place};
+        let text = include_str!("../tests/fixtures/pr_detail_cli_13953_stack.json");
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        let d = to_record(&Host::github_com(), data.into()).unwrap().0;
+        let place = Place {
+            number: 13956,
+            size: 3,
+            position: 2,
+            base_ref: "trunk".into(),
+        };
+        let x = d.pr.details.as_ref().unwrap();
+        assert_eq!(x.stack, Some(Some(place.clone())));
+        let layers = d.stack_layers.as_ref().unwrap();
+        assert_eq!((layers.number, layers.size), (13956, 3));
+        assert_eq!(
+            layers.layers[0],
+            Layer {
+                position: 1,
+                number: 13946,
+                state: PrState::Merged,
+                draft: false
+            }
+        );
+        assert_eq!(
+            layers.below(&place, 13953).unwrap().words(),
+            "1 merged below"
         );
     }
 

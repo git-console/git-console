@@ -86,6 +86,9 @@ pub struct PrDetails {
     /// The viewer's latest submitted review. Outer `None`: not asked for
     /// (unknown); inner `None`: never reviewed.
     pub my_review: Option<Option<crate::review::ReviewedAt>>,
+    /// The PR's place in its stack (NEX-39). Outer `None`: not asked for;
+    /// inner `None`: not in a stack.
+    pub stack: Option<Option<crate::stack::Place>>,
 }
 
 /// One check on a PR's head commit, as the host reported it. Status and
@@ -195,6 +198,9 @@ pub struct PrDetailRecord {
     /// The PR's commits' messages, for search (NEX-32). `None`: not asked;
     /// the stored ones stay.
     pub commits: Option<PrCommits>,
+    /// The layers of the PR's stack (NEX-39). `None`: not asked, or not in
+    /// a stack.
+    pub stack_layers: Option<crate::stack::Layers>,
 }
 
 /// The messages of a PR's commits: the first 100, and how many it has.
@@ -624,11 +630,12 @@ pub(super) fn record_pr_detail(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
                                       requested_total, requested_json, reviews_json, head_oid,
                                       merge_known, merge_oid, checks_at_ms, events_known,
-                                      merge_json, pr_updated_at_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12)
+                                      merge_json, pr_updated_at_ms, stack_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            pr_updated_at_ms = excluded.pr_updated_at_ms,
+           stack_json = excluded.stack_json,
            checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
                                ELSE excluded.checks_at_ms END,
@@ -654,6 +661,7 @@ pub(super) fn record_pr_detail(
                 .map(|m| serde_json::to_string(m).expect("merge facts serialize")),
             // The version of the PR this detail is of (NEX-94).
             d.pr.updated_at_ms,
+            d.stack_layers.as_ref().map(layers_json),
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;
@@ -938,8 +946,10 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
+        let pk = tx.last_insert_rowid();
+        record_stack(tx, pk, pr.details.as_ref())?;
         return Ok(Outcome {
-            pk: tx.last_insert_rowid(),
+            pk,
             change: Change::Inserted,
         });
     };
@@ -1019,6 +1029,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
             ],
         )
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
+        record_stack(tx, pk, pr.details.as_ref())?;
     }
 
     Ok(Outcome {
@@ -1029,6 +1040,49 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
             Change::SkippedOlder
         },
     })
+}
+
+/// A stack's layers as `pr_detail_state.stack_json` stores them.
+fn layers_json(l: &crate::stack::Layers) -> String {
+    let layers: Vec<serde_json::Value> = l
+        .layers
+        .iter()
+        .map(|x| {
+            serde_json::json!({
+                "position": x.position, "number": x.number,
+                "state": x.state.as_str(), "draft": x.draft,
+            })
+        })
+        .collect();
+    serde_json::json!({ "number": l.number, "size": l.size, "layers": layers }).to_string()
+}
+
+/// A PR's place in its stack (NEX-39), with the other details: adding a
+/// PR to a stack does not move its `updatedAt`. Not asked keeps what is
+/// stored.
+fn record_stack(tx: &Connection, pk: i64, details: Option<&PrDetails>) -> Result<()> {
+    let Some(stack) = details.and_then(|d| d.stack.as_ref()) else {
+        return Ok(());
+    };
+    let place = stack.as_ref();
+    tx.execute(
+        "UPDATE pull_requests SET stack_known = 1, stack_number = ?2, stack_size = ?3,
+                                  stack_position = ?4, stack_base = ?5
+         WHERE pk = ?1",
+        params![
+            pk,
+            place
+                .map(|p| to_i64(p.number, "stack number"))
+                .transpose()?,
+            place.map(|p| to_i64(p.size, "stack size")).transpose()?,
+            place
+                .map(|p| to_i64(p.position, "stack position"))
+                .transpose()?,
+            place.map(|p| p.base_ref.as_str()),
+        ],
+    )
+    .map_err(|e| Error::cache("store the stack", e))?;
+    Ok(())
 }
 
 /// GitHub's rollup as `waiting_rollup` stores it: the state, `none` or
