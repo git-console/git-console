@@ -999,9 +999,11 @@ impl App {
                 let rows = self.help_rows(&query);
                 self.help = None;
                 let action = match rows.get(cursor.min(rows.len().saturating_sub(1))) {
+                    // Through the registry, as a key: the shared copy
+                    // entry runs the view's `o` (NEX-133).
                     Some(Row::View(i)) => {
                         let key = keys::event_of(&self.top().keymap()[*i]);
-                        self.top_mut().run(*i, key)
+                        keys::dispatch(self.top_mut(), key)
                     }
                     Some(Row::Global(i)) => self.run_global(*i),
                     Some(Row::Symbol(_)) | None => Action::None,
@@ -2280,6 +2282,29 @@ mod tests {
         assert_eq!(app.take_clipboard(), None, "once");
         app.update(&copied(Copied::Tool("pbcopy".into())));
         assert_eq!(app.take_clipboard(), None, "a tool copied it");
+    }
+
+    /// NEX-133: choosing the copy row in the `?` help copies, as `y` does.
+    #[test]
+    fn copy_from_the_help_copies() {
+        use ngt_core::session::CopyWhat;
+        let (mut app, mut rx) = app_with_rx();
+        press(&mut app, KeyCode::Char('?'));
+        for c in "copy".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        let sent: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(|c| matches!(
+                c,
+                Command::Copy {
+                    what: CopyWhat::Url,
+                    ..
+                }
+            )),
+            "{sent:?}"
+        );
     }
 
     #[test]

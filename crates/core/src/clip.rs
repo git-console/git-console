@@ -110,7 +110,7 @@ pub fn copy(text: &str) -> Result<Copied, String> {
                 .map(String::from)
                 .to_vec(),
         };
-        match run(&words, text) {
+        match run(&words, text, Duration::from_secs(2)) {
             Ok(()) => {
                 return Ok(match way {
                     Way::Tmux => Copied::Tmux,
@@ -129,7 +129,7 @@ pub fn copy(text: &str) -> Result<Copied, String> {
 /// Run `words` with `text` on its standard input; no terminal. Waits up
 /// to 2 s: xclip and wl-copy stay in the background to serve the text,
 /// but their first process exits at once.
-fn run(words: &[String], text: &str) -> Result<(), String> {
+fn run(words: &[String], text: &str, limit: Duration) -> Result<(), String> {
     let (program, args) = words.split_first().ok_or("no command")?;
     let mut child = Command::new(program)
         .args(args)
@@ -138,22 +138,30 @@ fn run(words: &[String], text: &str) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    child
-        .stdin
-        .take()
-        .ok_or("no input")?
-        .write_all(text.as_bytes())
-        .map_err(|e| e.to_string())?;
-    for _ in 0..40 {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(status.to_string()),
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(e) => return Err(e.to_string()),
-        }
-    }
+    // The input closes at the end of this statement: the tool sees EOF.
+    let written = match child.stdin.take() {
+        Some(mut input) => input.write_all(text.as_bytes()).map_err(|e| e.to_string()),
+        None => Err("no input".into()),
+    };
+    let start = std::time::Instant::now();
+    let outcome = match written {
+        Err(e) => Err(e),
+        Ok(()) => loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(status)) => return Err(status.to_string()),
+                Ok(None) if start.elapsed() < limit => {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+                Ok(None) => break Err(format!("did not finish within {} s", limit.as_secs())),
+                Err(e) => break Err(e.to_string()),
+            }
+        },
+    };
+    // Never leave a child behind (NEX-133): stop it, and reap it.
     let _ = child.kill();
-    Err("did not finish within 2 s".into())
+    let _ = child.wait();
+    outcome
 }
 
 /// The OSC 52 sequence that sets the terminal's clipboard to `text`. The
@@ -256,6 +264,34 @@ mod tests {
         let wsl = Env { wsl: true, ..env };
         assert_eq!(names(ways(wsl, Os::Linux, &all)), ["clip.exe", "osc52"]);
         assert_eq!(names(ways(env, Os::Linux, &all)), ["osc52"], "no display");
+    }
+
+    /// NEX-133: a tool that does not finish is stopped and reaped: no
+    /// child of ngt is left behind.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_that_hangs_is_stopped_and_reaped() {
+        let words = ["sleep", "30"].map(String::from);
+        let started = std::time::Instant::now();
+        let got = run(&words, "x", Duration::from_millis(100));
+        assert!(got.is_err(), "{got:?}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let ps = Command::new("ps")
+            .args(["-A", "-o", "ppid=,stat=,comm="])
+            .output()
+            .unwrap();
+        let me = std::process::id().to_string();
+        let left: Vec<String> = String::from_utf8_lossy(&ps.stdout)
+            .lines()
+            .filter(|l| {
+                let mut f = l.split_whitespace();
+                f.next() == Some(me.as_str())
+                    // A zombie reads `Z <defunct>` on macOS.
+                    && (f.next().is_some_and(|s| s.starts_with('Z')) || l.contains("sleep"))
+            })
+            .map(str::to_owned)
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]

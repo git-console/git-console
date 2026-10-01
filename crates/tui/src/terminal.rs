@@ -294,14 +294,23 @@ pub fn link(buf: &mut ratatui::buffer::Buffer, links: &[(Rect, String, String)])
             continue;
         }
         let area = area.intersection(buf.area);
+        // A label inside a longer ref is not that ref (NEX-133): no cell
+        // that could continue a ref may touch it.
+        let joins = |x: u16, y: u16, set: &[u8]| {
+            let s = buf[(x, y)].symbol().as_bytes();
+            s.len() == 1 && (s[0].is_ascii_alphanumeric() || set.contains(&s[0]))
+        };
         let found = (area.top()..area.bottom()).find_map(|y| {
             (area.left()..area.right().saturating_sub(w - 1))
                 .find(|&x| {
                     let style = buf[(x, y)].style();
-                    label.bytes().enumerate().all(|(i, b)| {
-                        let cell = &buf[(x + i as u16, y)];
-                        cell.symbol().as_bytes() == [b] && cell.style() == style
-                    })
+                    let alone = (x == area.left() || !joins(x - 1, y, b"-_./#@"))
+                        && (x + w == area.right() || !joins(x + w, y, b"_"));
+                    alone
+                        && label.bytes().enumerate().all(|(i, b)| {
+                            let cell = &buf[(x + i as u16, y)];
+                            cell.symbol().as_bytes() == [b] && cell.style() == style
+                        })
                 })
                 .map(|x| (x, y))
         });
@@ -473,6 +482,27 @@ mod link_tests {
         let plain = Buffer::with_lines([" x #7 title #7 "]);
         let redrawn: Vec<u16> = b.diff(&plain).iter().map(|(x, _, _)| *x).collect();
         assert_eq!(redrawn, [3, 4]);
+    }
+
+    /// NEX-133: a label inside a longer ref stays plain; one that ends
+    /// at punctuation or a space links.
+    #[test]
+    fn a_label_inside_a_longer_ref_is_not_linked() {
+        for text in [
+            " dup of cli/cli#12345 ",
+            " xcli/cli#1234 ",
+            " cli/cli#1234_a ",
+        ] {
+            let plain = Buffer::with_lines([text]);
+            assert_eq!(linked(text, "cli/cli#1234", URL), plain, "{text}");
+        }
+        for text in [" see cli/cli#1234, ", "cli/cli#1234", " (cli/cli#1234). "] {
+            let b = linked(text, "cli/cli#1234", URL);
+            assert!(
+                b.content.iter().any(|c| c.symbol().starts_with("\x1b]8;;")),
+                "{text}"
+            );
+        }
     }
 
     /// Only URLs of ngt's shape, and labels of plain cells that look

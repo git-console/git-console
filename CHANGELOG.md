@@ -313,6 +313,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Choosing "copy URL / ref" in the `?` help copies, as `y` does; it did
+  nothing. A ref inside a longer one (`cli/cli#1234` in
+  `cli/cli#12345`) is no longer made a link to the shorter one. A
+  clipboard tool that hangs is stopped and reaped (NEX-133).
 - The confirmation of a write shows the text it sends, wrapped inside its
   box, and says how many lines it leaves out. A long one-line text no
   longer runs out of the box unsaid or hides the `y send` key; a small
