@@ -6343,3 +6343,76 @@ async fn a_newly_failing_pr_of_mine_alerts_when_away() {
         "alerts read only the searches"
     );
 }
+
+/// NEX-134: `r` in `:next` while the alert sync runs is not lost: a sync
+/// with details follows it.
+#[tokio::test(start_paused = true)]
+async fn a_next_sync_asked_during_the_alert_sync_follows_it() {
+    fresh_clock();
+    ALERTS.with(|a| *a.borrow_mut() = vec![crate::alert::Kind::CiFailedOnMine]);
+    let (run, state, _dir) = open_session("alert-then-next").await;
+    ALERTS.with(|a| a.borrow_mut().clear());
+    let (release, held) = oneshot::channel();
+    *state.gate.lock().unwrap() = Some(held);
+    // The alert round's first search waits at the gate.
+    let end = tokio::time::Instant::now() + Duration::from_secs(60);
+    while state.queries.lock().unwrap().len() < 2 {
+        assert!(tokio::time::Instant::now() < end, "no alert round");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    run.send(Command::Next { sync: true }).await;
+    let _ = release.send(());
+    let end = tokio::time::Instant::now() + Duration::from_secs(60);
+    while state.by_number_calls.lock().unwrap().is_empty() {
+        assert!(tokio::time::Instant::now() < end, "no details were read");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// NEX-134: a rate limit holds the alert rounds as it holds the sections.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limit_holds_the_alert_rounds() {
+    fresh_clock();
+    ALERTS.with(|a| *a.borrow_mut() = vec![crate::alert::Kind::CiFailedOnMine]);
+    let (run, state, _dir) = open_session("alert-held").await;
+    ALERTS.with(|a| a.borrow_mut().clear());
+    run.send(Command::Focus(false)).await;
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 3600,
+        }));
+    let before = state.queries.lock().unwrap().len();
+    for _ in 0..35 {
+        tokio::time::sleep(MIN).await;
+    }
+    let after = state.queries.lock().unwrap().len();
+    assert_eq!(after - before, 1, "one search, then the hold");
+}
+
+/// NEX-134: alert rounds keep `:next`'s searches young but read no
+/// details: opening `:next` then still syncs with details.
+#[tokio::test(start_paused = true)]
+async fn next_reads_details_after_alert_rounds() {
+    fresh_clock();
+    ALERTS.with(|a| *a.borrow_mut() = vec![crate::alert::Kind::CiFailedOnMine]);
+    let (mut run, state, _dir) = open_session("alert-then-open").await;
+    ALERTS.with(|a| a.borrow_mut().clear());
+    run.until(|u| matches!(u, Update::Next { .. })).await;
+    assert!(
+        state.by_number_calls.lock().unwrap().is_empty(),
+        "the round read no details"
+    );
+    run.send(Command::Next { sync: false }).await;
+    let end = tokio::time::Instant::now() + Duration::from_secs(60);
+    while state.by_number_calls.lock().unwrap().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < end,
+            "opening :next read no details"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}

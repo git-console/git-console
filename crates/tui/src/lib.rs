@@ -238,7 +238,7 @@ async fn main_loop(
                 if let Some(text) = app.take_clipboard() {
                     terminal::send_to_clipboard(tui, &text)?;
                 }
-                if let Some(text) = app.take_alert() {
+                while let Some(text) = app.take_alert() {
                     terminal::alert(tui, alert_method, &text)?;
                 }
                 terminal::take_written();

@@ -320,6 +320,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Alerts: a search that is never whole (an SSO org hides some PRs) no
+  longer silences review and CI alerts; `r` in `:next` during an alert
+  round is no longer lost, and `:next` still reads PR details; a quiet
+  repo's first red alerts; a rate-limit hold waits the alert rounds;
+  two alerts before one frame both go out (NEX-134).
 - Choosing "copy URL / ref" in the `?` help copies, as `y` does; it did
   nothing. A ref inside a longer one (`cli/cli#1234` in
   `cli/cli#12345`) is no longer made a link to the shorter one. A

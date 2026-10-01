@@ -258,9 +258,9 @@ pub struct App {
     clipboard: Option<String>,
     /// The refs the last frame drew as links (NEX-84).
     links: crate::components::Links,
-    /// An alert the main loop sends to the terminal before the next
-    /// frame (NEX-132).
-    alert: Option<String>,
+    /// Alerts the main loop sends to the terminal before the next frame
+    /// (NEX-132), in order: two can come before one frame (NEX-134).
+    alerts: std::collections::VecDeque<String>,
     drafts: HashMap<DraftKey, String>,
     /// Local times in views (ADR 0020); UTC until `set_time_zone`.
     tz: jiff::tz::TimeZone,
@@ -302,7 +302,7 @@ impl App {
             edit: None,
             clipboard: None,
             links: crate::components::Links::default(),
-            alert: None,
+            alerts: std::collections::VecDeque::new(),
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
             read_only: false,
@@ -431,9 +431,9 @@ impl App {
             .collect()
     }
 
-    /// An alert for the terminal, once (NEX-132).
+    /// The next alert for the terminal, once each (NEX-132).
     pub fn take_alert(&mut self) -> Option<String> {
-        self.alert.take()
+        self.alerts.pop_front()
     }
 
     /// Text for the terminal's clipboard, once (NEX-84).
@@ -1351,7 +1351,7 @@ impl App {
             }
             Update::CopyFailed { message } => self.top_mut().say(message.clone(), true),
             // The session sends it only while the user is away (NEX-132).
-            Update::Alert { text } => self.alert = Some(text.clone()),
+            Update::Alert { text } => self.alerts.push_back(text.clone()),
             Update::Found { target, pr } => {
                 if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
                     self.bar = None;
@@ -2318,14 +2318,22 @@ mod tests {
         );
     }
 
-    /// NEX-132: an alert waits for the main loop, once.
+    /// NEX-132: an alert waits for the main loop, once. NEX-134: two
+    /// before one frame both go out, in order.
     #[test]
-    fn an_alert_is_taken_once() {
+    fn alerts_are_taken_once_each_in_order() {
         let mut app = app();
-        app.update(&Update::Alert {
-            text: "ngt: CI failed on o/r#7".into(),
-        });
+        for text in [
+            "ngt: CI failed on o/r#7",
+            "ngt: default branch turned red in o/r",
+        ] {
+            app.update(&Update::Alert { text: text.into() });
+        }
         assert_eq!(app.take_alert().as_deref(), Some("ngt: CI failed on o/r#7"));
+        assert_eq!(
+            app.take_alert().as_deref(),
+            Some("ngt: default branch turned red in o/r")
+        );
         assert_eq!(app.take_alert(), None);
     }
 

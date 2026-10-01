@@ -978,6 +978,10 @@ struct Session<P> {
     alerts: Vec<crate::alert::Kind>,
     next_auto_ms: Option<i64>,
     alert_seen: crate::alert::Seen,
+    /// When `:next`'s last sync with details started, and whether one is
+    /// wanted after the alert sync that runs (NEX-134).
+    next_full_ms: Option<i64>,
+    next_full_wanted: bool,
     /// When my world's events are due; `None` until connected.
     events_next_ms: Option<i64>,
     /// Why the last event sync stopped or left repos out (NEX-52).
@@ -2085,11 +2089,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         // failed, is in the cache, also when another ngt synced: its
         // rows may be old, or "passing" may hide a waiting workflow.
         let stored = stored_next_problems(&inputs.syncs);
+        // The alert sync keeps the searches young but reads no details:
+        // `:next` is stale too when its last full sync is old (NEX-134).
         let stale = inputs.syncs.iter().any(|(_, s)| {
             s.as_ref()
                 .and_then(|s| s.last_synced_at_ms)
                 .is_none_or(|at| now - at > crate::next::STALE_MS)
-        });
+        }) || self
+            .next_full_ms
+            .is_none_or(|at| now - at > crate::next::STALE_MS);
         let queue = crate::next::derive(inputs, now);
         let path = self.snooze_file();
         let snoozes = match path.clone() {
@@ -2112,16 +2120,29 @@ impl<P: Provider + Send + Sync> Session<P> {
                 tracing::warn!("cannot save the snoozes: {}", e.log_text());
             }
         }
-        // After this process's own complete sync: what is new alerts
-        // (NEX-132). Snoozed PRs are not in the queue.
-        let complete = shown
-            .queue
-            .sources
-            .iter()
-            .all(|(_, s)| s.as_ref().and_then(|s| s.complete) == Some(true));
-        if alert && complete && self.alerts.iter().any(|k| k.reads_next()) {
+        // After this process's own sync: what is new alerts (NEX-132).
+        // Snoozed PRs are not in the queue. Each kind is judged by its
+        // own search, whole or not (NEX-134).
+        if alert && self.alerts.iter().any(|k| k.reads_next()) {
+            use crate::alert::Kind;
+            use crate::next::Source;
+            let whole = |src: Source| {
+                shown.queue.sources.iter().any(|(s, st)| {
+                    *s == src && st.as_ref().and_then(|st| st.complete) == Some(true)
+                })
+            };
+            let complete: Vec<Kind> = self
+                .alerts
+                .iter()
+                .copied()
+                .filter(|k| match k {
+                    Kind::ReviewRequested => whole(Source::ReviewRequested),
+                    Kind::CiFailedOnMine => whole(Source::Mine),
+                    Kind::MainRed => false,
+                })
+                .collect();
             let now_set = crate::alert::of_queue(&shown.queue, &self.alerts);
-            let new = self.alert_seen.new_prs(now_set);
+            let new = self.alert_seen.new_prs(now_set, &complete);
             self.alert(new).await;
         }
         let shown = std::sync::Arc::new(shown);
@@ -2174,6 +2195,9 @@ impl<P: Provider + Send + Sync> Session<P> {
     where
         P: 'a,
     {
+        if details {
+            self.next_full_ms = Some((self.clock)());
+        }
         let Some(provider) = self.provider.clone() else {
             self.next_problem = Some("cannot sync: not connected to the host".into());
             return None;
@@ -2243,7 +2267,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             return;
         };
         let now = (self.clock)();
-        let since = crate::landed::DEFAULT_SINCE;
+        // As far back as `:landed` reaches: a quiet repo's last landing
+        // still says whether its branch was green (NEX-134).
+        let since = crate::landed::REACH;
         let feed = async {
             let world = cache.world_repos(now - ms(crate::events::STAY)).await?;
             let filter = crate::landed::Filter { repo: None, since };
@@ -2786,6 +2812,8 @@ pub async fn run<P, C, F>(
         alerts,
         next_auto_ms: None,
         alert_seen: crate::alert::Seen::default(),
+        next_full_ms: None,
+        next_full_wanted: false,
         events_next_ms: None,
         events_problem: None,
         next_problem: None,
@@ -3010,6 +3038,10 @@ pub async fn run<P, C, F>(
                         next_pending = s.start_next_sync(true);
                         // Syncing, or why it cannot.
                         s.send_next(next_pending.is_some(), false).await;
+                    } else if sync || stale {
+                        // The alert sync reads no details: one with them
+                        // follows it (NEX-134).
+                        s.next_full_wanted = true;
                     }
                     true
                 }
@@ -3163,7 +3195,14 @@ pub async fn run<P, C, F>(
             done = async { next_pending.as_mut().expect("guarded").await }, if next_pending.is_some() => {
                 next_pending = None;
                 match done {
-                    Done::NextSynced(cache, result) => s.next_synced(cache, result).await,
+                    Done::NextSynced(cache, result) => {
+                        let alive = s.next_synced(cache, result).await;
+                        if std::mem::take(&mut s.next_full_wanted) {
+                            next_pending = s.start_next_sync(true);
+                            s.send_next(next_pending.is_some(), false).await;
+                        }
+                        alive
+                    }
                     _ => unreachable!("only :next syncs run here"),
                 }
             },
@@ -3271,10 +3310,20 @@ pub async fn run<P, C, F>(
                     events_pending = s.start_events().await;
                 }
                 if next_wake.is_some_and(|w| w <= now) {
-                    // Only the searches: 3 points per round (NEX-132).
-                    let every = schedule::jitter(crate::alert::EVERY, s.jitter_unit);
-                    s.next_auto_ms = Some(now + ms(every));
-                    next_pending = s.start_next_sync(false);
+                    // A rate-limit hold or this process's backoff waits
+                    // the round, as it waits the sections (NEX-134).
+                    let held = match s.shared().await {
+                        Some(shared) => s.allowed_ms(&shared),
+                        None => s.backoff_until_ms,
+                    };
+                    if let Some(until) = held.filter(|u| *u > now) {
+                        s.next_auto_ms = Some(until);
+                    } else {
+                        // Only the searches (NEX-132).
+                        let every = schedule::jitter(crate::alert::EVERY, s.jitter_unit);
+                        s.next_auto_ms = Some(now + ms(every));
+                        next_pending = s.start_next_sync(false);
+                    }
                 }
                 let manual = manual_ms.is_some_and(|m| m <= now);
                 if section_wake.is_none_or(|w| w > now) {

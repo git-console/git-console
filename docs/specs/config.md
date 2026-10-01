@@ -198,8 +198,16 @@ the text).
 
 To see a new review request while away, ngt reads `:next`'s three
 searches on its own every 10 minutes when `review_requested` or
-`ci_failed_on_mine` is on: three GraphQL search points per round, no PR
-details. With `main_red` on, my world keeps syncing at the away pace
+`ci_failed_on_mine` is on: three searches per round (about 3 GraphQL
+points, a little more when the list reads workflows that wait for
+approval), no PR details. A rate-limit hold or a backoff waits the round
+as it waits the sections. Each kind is judged by its own search: a
+search that is never complete (an SSO org hides some PRs) still alerts
+on new PRs, and a PR one read left out does not alert again when it is
+back. `r` in `:next` while such a round runs syncs with details right
+after it, and `:next` reads details when its last full sync is older
+than 5 minutes. `main_red` compares the newest landed commit of each
+repo over the last 30 days, so a quiet repo's first red alerts too. With `main_red` on, my world keeps syncing at the away pace
 (every 15 minutes). Both go on until no key came for 8 hours; then ngt
 waits for you, as it does without alerts after 30 minutes.
 

@@ -111,13 +111,23 @@ pub struct Seen {
 }
 
 impl Seen {
-    /// The PRs new since the last read; this read becomes the last.
-    pub fn new_prs(&mut self, now: BTreeSet<(Kind, String)>) -> Vec<(Kind, String)> {
-        let new = match &self.prs {
-            None => Vec::new(),
-            Some(before) => now.difference(before).cloned().collect(),
+    /// The PRs new since the last read. `complete`: the kinds whose
+    /// search this read got whole. For those, this read becomes the last;
+    /// for the others it only adds to it, so a PR an incomplete read left
+    /// out does not alert again when it is back (NEX-134). A search that
+    /// is never complete (SSO hides some PRs) still alerts on new ones.
+    pub fn new_prs(
+        &mut self,
+        now: BTreeSet<(Kind, String)>,
+        complete: &[Kind],
+    ) -> Vec<(Kind, String)> {
+        let Some(before) = &mut self.prs else {
+            self.prs = Some(now);
+            return Vec::new();
         };
-        self.prs = Some(now);
+        let new = now.difference(before).cloned().collect();
+        before.retain(|(k, _)| !complete.contains(k));
+        before.extend(now);
         new
     }
 
@@ -210,14 +220,32 @@ mod tests {
     #[test]
     fn only_new_prs_alert_after_the_first_read() {
         let mut seen = Seen::default();
+        let all = Kind::ALL;
         let a = (Kind::ReviewRequested, "o/r#1");
         let b = (Kind::CiFailedOnMine, "o/r#2");
-        assert!(seen.new_prs(set(&[a])).is_empty(), "the baseline");
-        assert!(seen.new_prs(set(&[a])).is_empty(), "no change");
-        assert_eq!(seen.new_prs(set(&[a, b])), [(b.0, b.1.to_owned())]);
-        assert!(seen.new_prs(set(&[b])).is_empty(), "one gone");
-        // Back again after it went: a new request.
-        assert_eq!(seen.new_prs(set(&[a, b])), [(a.0, a.1.to_owned())]);
+        assert!(seen.new_prs(set(&[a]), &all).is_empty(), "the baseline");
+        assert!(seen.new_prs(set(&[a]), &all).is_empty(), "no change");
+        assert_eq!(seen.new_prs(set(&[a, b]), &all), [(b.0, b.1.to_owned())]);
+        assert!(seen.new_prs(set(&[b]), &all).is_empty(), "one gone");
+        // Back again after a complete read without it: a new request.
+        assert_eq!(seen.new_prs(set(&[a, b]), &all), [(a.0, a.1.to_owned())]);
+    }
+
+    /// NEX-134: an incomplete read alerts on what is new, and forgets
+    /// nothing: a PR it left out does not alert when it is back.
+    #[test]
+    fn an_incomplete_read_adds_and_never_forgets() {
+        let mut seen = Seen::default();
+        let a = (Kind::ReviewRequested, "o/r#1");
+        let b = (Kind::ReviewRequested, "o/r#2");
+        let none: [Kind; 0] = [];
+        assert!(seen.new_prs(set(&[a]), &none).is_empty(), "the baseline");
+        assert!(seen.new_prs(set(&[]), &none).is_empty(), "a left out");
+        assert_eq!(seen.new_prs(set(&[b]), &none), [(b.0, b.1.to_owned())]);
+        assert!(
+            seen.new_prs(set(&[a, b]), &none).is_empty(),
+            "a is back: not new"
+        );
     }
 
     /// Green to red alerts; red to red, unknown to red, or a repo the read
