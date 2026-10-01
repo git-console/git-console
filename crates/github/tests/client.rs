@@ -19,6 +19,7 @@ fn fast() -> Pacing {
         min_gap: Duration::ZERO,
         retries: 2,
         backoff_base: Duration::from_millis(1),
+        mutation_gap: Duration::ZERO,
         ..Pacing::default()
     }
 }
@@ -2681,6 +2682,169 @@ mod actions {
             .await
             .unwrap();
         assert_eq!(failed, ["lint", "build"]);
+    }
+
+    /// A page of jobs, with a `Link` to the next page when `next`.
+    fn jobs_page(server: &MockServer, jobs: Value, next: bool) -> ResponseTemplate {
+        let r = ResponseTemplate::new(200).set_body_json(json!({ "total_count": 0, "jobs": jobs }));
+        if next {
+            r.insert_header(
+                "link",
+                format!("<{}/repos/o/r/next>; rel=\"next\"", server.uri()).as_str(),
+            )
+        } else {
+            r
+        }
+    }
+
+    /// NEX-127: a failed job on page two still names the run's failure;
+    /// page one alone said "no job of this run failed".
+    #[tokio::test]
+    async fn failed_jobs_reads_every_page() {
+        use wiremock::matchers::query_param;
+        let (server, client) = client().await;
+        let green: Vec<Value> = (0..100)
+            .map(|i| json!({ "name": format!("test {i}"), "conclusion": "success" }))
+            .collect();
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .and(query_param("page", "1"))
+            .respond_with(jobs_page(&server, Value::Array(green), true))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .and(query_param("page", "2"))
+            .respond_with(jobs_page(
+                &server,
+                json!([{ "name": "lint", "conclusion": "failure" }]),
+                false,
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let failed = ngt_github::actions::failed_jobs(&client, "o/r", 42)
+            .await
+            .unwrap();
+        assert_eq!(failed, ["lint"]);
+    }
+
+    /// NEX-127: a later page that fails fails the read: part of a list
+    /// must never look like all of it.
+    #[tokio::test]
+    async fn a_failed_later_page_fails_the_jobs_read() {
+        use wiremock::matchers::query_param;
+        let (server, client) = client().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .and(query_param("page", "1"))
+            .respond_with(jobs_page(
+                &server,
+                json!([{ "name": "lint", "conclusion": "failure" }]),
+                true,
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "60"))
+            .mount(&server)
+            .await;
+        let err = ngt_github::actions::failed_jobs(&client, "o/r", 42)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::RateLimited, "{err}");
+    }
+
+    /// NEX-127: a list longer than the cap fails, after the cap's pages.
+    #[tokio::test]
+    async fn a_list_past_the_cap_fails_after_ten_pages() {
+        let (server, client) = client().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .respond_with(jobs_page(&server, json!([]), true))
+            .expect(10)
+            .mount(&server)
+            .await;
+        let err = ngt_github::actions::failed_jobs(&client, "o/r", 42)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("more than 1000 jobs"), "{err}");
+    }
+
+    /// NEX-127: the runs of a commit come from every page too.
+    #[tokio::test]
+    async fn runs_for_head_reads_every_page() {
+        use wiremock::matchers::query_param;
+        let (server, client) = client().await;
+        let head = "a".repeat(40);
+        let run = |id: u64| {
+            json!({ "id": id, "name": "CI", "run_attempt": 1, "status": "completed",
+                    "conclusion": "failure", "head_sha": head })
+        };
+        let first: Vec<Value> = (1..=100).map(run).collect();
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .and(query_param("page", "1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "total_count": 101, "workflow_runs": first }))
+                    .insert_header(
+                        "link",
+                        format!("<{}/repos/o/r/next>; rel=\"next\"", server.uri()).as_str(),
+                    ),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs"))
+            .and(query_param("page", "2"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "total_count": 101, "workflow_runs": [run(101)] })),
+            )
+            .mount(&server)
+            .await;
+        let runs = ngt_github::actions::runs_for_head(&client, "o/r", &head)
+            .await
+            .unwrap();
+        assert_eq!(runs.len(), 101);
+        assert_eq!(runs[100].id, 101);
+    }
+
+    /// NEX-127: GitHub asks for a second between writes; two re-runs are
+    /// at least `mutation_gap` apart.
+    #[tokio::test]
+    async fn writes_wait_the_mutation_gap() {
+        let server = MockServer::start().await;
+        let client = Client::for_local_test(
+            &format!("{}/graphql", server.uri()),
+            SecretString::from(TOKEN.to_owned()),
+            Pacing {
+                mutation_gap: Duration::from_millis(300),
+                ..fast()
+            },
+        )
+        .unwrap();
+        Mock::given(method("POST"))
+            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+            .expect(2)
+            .mount(&server)
+            .await;
+        let start = std::time::Instant::now();
+        for _ in 0..2 {
+            ngt_github::actions::rerun_failed(&client, "o/r", 42)
+                .await
+                .unwrap();
+        }
+        assert!(
+            start.elapsed() >= Duration::from_millis(300),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[tokio::test]

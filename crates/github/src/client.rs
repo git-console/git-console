@@ -53,6 +53,9 @@ pub struct Pacing {
     pub body_cap: usize,
     /// The largest part of a job log read.
     pub log_window: usize,
+    /// The least time between two writes: GitHub asks for at least one
+    /// second between mutating requests (NEX-127).
+    pub mutation_gap: Duration,
 }
 
 impl Default for Pacing {
@@ -67,6 +70,7 @@ impl Default for Pacing {
             query_limit: Duration::from_secs(8),
             body_cap: BODY_CAP,
             log_window: LOG_WINDOW,
+            mutation_gap: Duration::from_secs(1),
         }
     }
 }
@@ -80,6 +84,8 @@ pub struct Client {
     token: SecretString,
     pacing: Pacing,
     last_request: Mutex<Option<Instant>>,
+    /// When the last write was sent, for `Pacing::mutation_gap`.
+    last_mutation: Mutex<Option<Instant>>,
     /// Only a client for a local test server allows http.
     https_only: bool,
     /// For job logs on their storage host: no token, no GitHub headers.
@@ -237,6 +243,7 @@ impl Client {
             token,
             pacing,
             last_request: Mutex::new(None),
+            last_mutation: Mutex::new(None),
             https_only,
             blob: std::sync::OnceLock::new(),
         })
@@ -319,8 +326,22 @@ impl Client {
         variables: serde_json::Value,
     ) -> Result<Answer<T>> {
         let body = serde_json::json!({ "query": query, "variables": variables });
+        self.space_mutation().await;
         let (headers, bytes) = self.send_once(&body).await?;
         decode(&self.host, &headers, &bytes, false)
+    }
+
+    /// Wait until `mutation_gap` has passed since the last write.
+    async fn space_mutation(&self) {
+        let mut last = self.last_mutation.lock().await;
+        if let Some(prev) = *last {
+            let next = prev + self.pacing.mutation_gap;
+            let now = Instant::now();
+            if next > now {
+                tokio::time::sleep(next - now).await;
+            }
+        }
+        *last = Some(Instant::now());
     }
 
     /// GET one REST page, `path` below the REST root (it must start with
@@ -365,6 +386,7 @@ impl Client {
     pub async fn rest_post_once(&self, path: &str, body: &serde_json::Value) -> Result<()> {
         checked_path(path)?;
         let url = format!("{}{path}", self.rest_base);
+        self.space_mutation().await;
         match self
             .send(
                 |http| {

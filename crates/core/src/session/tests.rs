@@ -5328,6 +5328,53 @@ mod rerun {
         assert!(state.reruns.lock().unwrap().is_empty());
     }
 
+    /// NEX-127: a rate limit on the first of three re-runs stops the rest:
+    /// they are not sent and say so. A refusal that is not a rate limit
+    /// (a 403 for one repo) lets the next one go.
+    #[tokio::test(start_paused = true)]
+    async fn a_rate_limit_stops_the_rest_of_the_reruns() {
+        fresh_clock();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        let pr_ref = ngt_proto::PrRef {
+            host: Host::github_com(),
+            full_name: pr(1).repo.full_name.clone(),
+            number: 1,
+        };
+        let plan = |id: u64| {
+            let mut r = run("completed", 1);
+            r.id = id;
+            crate::rerun::RerunPlan {
+                pr: pr_id(1),
+                pr_ref: pr_ref.clone(),
+                run: r,
+                failed: vec!["lint".into()],
+                pr_head: None,
+            }
+        };
+        let refused = Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 403: Resource not accessible by integration".into(),
+        };
+        let limited = Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        };
+        state
+            .rerun_answers
+            .lock()
+            .unwrap()
+            .extend([Err(refused), Err(limited)]);
+        let out = crate::rerun::send_all(&fake, vec![plan(1), plan(2), plan(3)]).await;
+        assert_eq!(*state.reruns.lock().unwrap(), [1, 2], "run 3 was not sent");
+        let kinds: Vec<&str> = out.iter().map(|(_, o)| o.kind()).collect();
+        assert_eq!(kinds, ["failed", "failed", "not_sent"]);
+        let RerunOutcome::NotSent(why) = &out[2].1 else {
+            unreachable!()
+        };
+        assert!(why.contains("rate limited"), "{why}");
+    }
+
     /// `ngt ci rerun`: only ended runs with a job that did not pass become
     /// plans, each with its failed jobs; nothing is sent.
     #[tokio::test(start_paused = true)]

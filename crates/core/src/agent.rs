@@ -1191,7 +1191,7 @@ impl RerunReport {
         let bad = self
             .runs
             .iter()
-            .any(|(_, o)| matches!(o, Some(O::Unknown(_) | O::Failed(_)) | None));
+            .any(|(_, o)| matches!(o, Some(O::Unknown(_) | O::Failed(_) | O::NotSent(_)) | None));
         u8::from(bad)
     }
 }
@@ -1232,6 +1232,7 @@ pub fn rerun_records(
             Some(O::Accepted) => ("accepted", None, None),
             Some(O::Unknown(m)) => ("unknown", None, Some(clean(m))),
             Some(O::Failed(m)) => ("failed", None, Some(clean(m))),
+            Some(O::NotSent(m)) => ("not_sent", None, Some(clean(m))),
         };
         out.push(RerunRecord::Rerun(r::Rerun {
             run_id: plan.run.id,

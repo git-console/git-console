@@ -284,22 +284,15 @@ async fn rerun_pr<P: ngt_core::provider::Provider>(
     if let Some(given) = confirm {
         ngt_core::plan::check(given, &plan_id)?;
     }
-    let mut runs = Vec::with_capacity(plans.len());
-    for plan in plans {
-        let outcome = if confirm.is_some() {
-            let o = ngt_core::rerun::send(provider, &plan).await;
-            // The kind only: a failure's text is the host's (ADR 0008).
-            tracing::info!(
-                run = plan.run.id,
-                outcome = o.kind(),
-                "re-run sent for a command"
-            );
-            Some(o)
-        } else {
-            None
-        };
-        runs.push((plan, outcome));
-    }
+    let runs = if confirm.is_some() {
+        ngt_core::rerun::send_all(provider, plans)
+            .await
+            .into_iter()
+            .map(|(plan, o)| (plan, Some(o)))
+            .collect()
+    } else {
+        plans.into_iter().map(|plan| (plan, None)).collect()
+    };
     Ok(ngt_core::agent::RerunReport {
         pr_ref: pr.summary.pr_ref,
         head,

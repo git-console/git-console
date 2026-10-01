@@ -73,23 +73,49 @@ pub async fn run(client: &Client, full_name: &str, run_id: u64) -> Result<RunInf
     run_info(r)
 }
 
+/// Pages of 100 a rerun's lists read, at most: 1,000 jobs of a run, 1,000
+/// runs of a commit. GitHub allows 256 jobs per matrix (NEX-127).
+const MAX_PAGES: u32 = 10;
+
+/// The list is longer than `MAX_PAGES`: a plan from part of it would look
+/// complete, so the read fails (NEX-127).
+fn too_many(client: &Client, what: &str) -> Error {
+    Error::Host {
+        host: client.host().to_string(),
+        message: format!(
+            "more than {} {what}; ngt does not read them all",
+            MAX_PAGES * 100
+        ),
+    }
+}
+
+/// The names of the latest attempt's jobs that did not pass, from every
+/// page: a failure can be on page two (NEX-127). A page that fails fails
+/// the read.
 pub async fn failed_jobs(client: &Client, full_name: &str, run_id: u64) -> Result<Vec<String>> {
     let name = checked_name(full_name)?;
-    let (jobs, _) = client
-        .rest_get::<Jobs>(&format!(
-            "/repos/{name}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"
-        ))
-        .await?;
-    Ok(jobs
-        .jobs
-        .into_iter()
-        .filter(|j| did_not_pass(j.conclusion.as_deref()))
-        .map(|j| j.name)
-        .collect())
+    let mut failed = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let (jobs, next) = client
+            .rest_get::<Jobs>(&format!(
+                "/repos/{name}/actions/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}"
+            ))
+            .await?;
+        failed.extend(
+            jobs.jobs
+                .into_iter()
+                .filter(|j| did_not_pass(j.conclusion.as_deref()))
+                .map(|j| j.name),
+        );
+        if !next {
+            return Ok(failed);
+        }
+    }
+    Err(too_many(client, "jobs in this run"))
 }
 
 /// The runs of one commit: by `head_sha`, never by branch (a fork PR's
-/// branch name belongs to the fork). At most 100: a commit has fewer.
+/// branch name belongs to the fork). Every page, as `failed_jobs`.
 pub async fn runs_for_head(
     client: &Client,
     full_name: &str,
@@ -99,12 +125,21 @@ pub async fn runs_for_head(
     if !crate::since::is_oid(head_sha) {
         return Err(Error::Internal(format!("`{head_sha}` is not a commit")));
     }
-    let (runs, _) = client
-        .rest_get::<Runs>(&format!(
-            "/repos/{name}/actions/runs?head_sha={head_sha}&per_page=100"
-        ))
-        .await?;
-    runs.workflow_runs.into_iter().map(run_info).collect()
+    let mut out = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let (runs, next) = client
+            .rest_get::<Runs>(&format!(
+                "/repos/{name}/actions/runs?head_sha={head_sha}&per_page=100&page={page}"
+            ))
+            .await?;
+        for r in runs.workflow_runs {
+            out.push(run_info(r)?);
+        }
+        if !next {
+            return Ok(out);
+        }
+    }
+    Err(too_many(client, "workflow runs for this commit"))
 }
 
 /// Sent once: GitHub has no idempotency key (ADR 0019).

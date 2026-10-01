@@ -37,12 +37,16 @@ pub struct RerunPlan {
 }
 
 /// The plan ID of re-running these runs of a PR's head (NEX-45): each
-/// run and its attempt, so a new attempt or another failed run is
-/// another plan.
+/// run, its attempt and its failed jobs, so a new attempt, another failed
+/// run or another set of failed jobs is another plan (NEX-127).
 pub fn plan_id(pr: &PrId, head: &str, plans: &[RerunPlan]) -> String {
     let mut runs: Vec<String> = plans
         .iter()
-        .map(|p| format!("{}:{}", p.run.id, p.run.attempt))
+        .map(|p| {
+            let mut jobs = p.failed.clone();
+            jobs.sort();
+            format!("{}:{}:{}", p.run.id, p.run.attempt, jobs.join("\u{1f}"))
+        })
         .collect();
     runs.sort();
     let pr = pr.to_string();
@@ -64,6 +68,9 @@ pub enum RerunOutcome {
     Unknown(String),
     /// The host refused it; nothing changed.
     Failed(String),
+    /// Not sent: an earlier re-run got an answer that every next request
+    /// gets too (a rate limit, a refused token). Nothing changed (NEX-127).
+    NotSent(String),
 }
 
 impl RerunOutcome {
@@ -74,6 +81,7 @@ impl RerunOutcome {
             Self::Accepted => "accepted",
             Self::Unknown(_) => "unknown",
             Self::Failed(_) => "failed",
+            Self::NotSent(_) => "not_sent",
         }
     }
 }
@@ -123,6 +131,8 @@ pub fn describe(plan: &RerunPlan) -> Vec<String> {
         jobs.push(format!("and {} more", plan.failed.len() - SHOWN));
     }
     lines.push(format!("jobs: {}", jobs.join(", ")));
+    // What GitHub's endpoint does; ngt does not read the workflow graph.
+    lines.push("GitHub also re-runs the jobs that depend on them.".into());
     if let Some(head) = &plan.pr_head
         && *head != plan.run.head_sha
     {
@@ -150,6 +160,41 @@ pub fn outcome(before: u32, after: &crate::Result<RunInfo>) -> RerunOutcome {
 /// new attempt shows: GitHub shows it a moment after its 201 (seen live),
 /// so up to three reads, a second apart.
 pub async fn send<P: Provider>(provider: &P, plan: &RerunPlan) -> RerunOutcome {
+    send_one(provider, plan).await.0
+}
+
+/// Send every plan, one after another (`ngt ci rerun --confirm`). After a
+/// rate limit or a refused token the rest is not sent: every next request
+/// would fail too, and GitHub asks clients to stop (NEX-127).
+pub async fn send_all<P: Provider>(
+    provider: &P,
+    plans: Vec<RerunPlan>,
+) -> Vec<(RerunPlan, RerunOutcome)> {
+    let mut out = Vec::with_capacity(plans.len());
+    let mut stopped: Option<String> = None;
+    for plan in plans {
+        let outcome = match &stopped {
+            Some(why) => RerunOutcome::NotSent(why.clone()),
+            None => {
+                let (o, stop) = send_one(provider, &plan).await;
+                if let Some(e) = stop {
+                    stopped = Some(format!("not sent after an earlier re-run: {e}"));
+                }
+                o
+            }
+        };
+        // The kind only: a failure's text is the host's (ADR 0008).
+        tracing::info!(run = plan.run.id, outcome = outcome.kind(), "re-run");
+        out.push((plan, outcome));
+    }
+    out
+}
+
+/// `send`, and the error when every next request would fail too.
+async fn send_one<P: Provider>(
+    provider: &P,
+    plan: &RerunPlan,
+) -> (RerunOutcome, Option<crate::Error>) {
     let repo = &plan.pr_ref.full_name;
     match provider.rerun_failed(repo, plan.run.id).await {
         Ok(()) => {
@@ -166,18 +211,22 @@ pub async fn send<P: Provider>(provider: &P, plan: &RerunPlan) -> RerunOutcome {
                     break;
                 }
             }
-            seen
+            (seen, None)
         }
-        Err(e) if e.may_have_applied() => RerunOutcome::Unknown(format!(
-            "the answer was lost ({e}); the re-run may have started"
-        )),
+        Err(e) if e.may_have_applied() => (
+            RerunOutcome::Unknown(format!(
+                "the answer was lost ({e}); the re-run may have started"
+            )),
+            None,
+        ),
         Err(e) => {
             let scope = if e.to_string().contains("HTTP 403") {
                 "; re-running needs the repo scope, or Actions write for a fine-grained token"
             } else {
                 ""
             };
-            RerunOutcome::Failed(format!("{e}{scope}"))
+            let failed = RerunOutcome::Failed(format!("{e}{scope}"));
+            (failed, e.stops_all().then_some(e))
         }
     }
 }
@@ -254,13 +303,18 @@ mod tests {
         assert_eq!(lines[0], "Re-run the failed jobs of Lint on o/r#7");
         assert_eq!(lines[1], "run 42, attempt 1 → 2, commit aaaaaaaaaaaa");
         assert_eq!(lines[2], "jobs: lint, vet");
+        // NEX-127: the endpoint also re-runs the dependent jobs.
         assert_eq!(
             lines[3],
+            "GitHub also re-runs the jobs that depend on them."
+        );
+        assert_eq!(
+            lines[4],
             "This run is for commit aaaaaaaaaaaa; the PR's head is bbbbbbbbbbbb now."
         );
         assert_eq!(
             describe(&plan("completed", &["a"], &"a".repeat(40))).len(),
-            3
+            4
         );
     }
 
@@ -299,7 +353,19 @@ mod tests {
             number: 8,
             ..one.pr.clone()
         };
-        assert_ne!(both, plan_id(&other_pr, &head, &[one, two]));
+        assert_ne!(both, plan_id(&other_pr, &head, &[one.clone(), two.clone()]));
+        // NEX-127: another set of failed jobs at the same attempt is
+        // another plan; their order is not.
+        let more = RerunPlan {
+            failed: vec!["a".into(), "b".into()],
+            ..two.clone()
+        };
+        assert_ne!(both, id(&[one.clone(), more.clone()]));
+        let reordered = RerunPlan {
+            failed: vec!["b".into(), "a".into()],
+            ..two
+        };
+        assert_eq!(id(&[one.clone(), more]), id(&[one.clone(), reordered]));
     }
 
     #[test]

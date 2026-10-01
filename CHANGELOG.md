@@ -299,6 +299,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `ngt ci rerun` and `R` read every page of a run's jobs and a commit's
+  runs: a failure on page two no longer reads as "no job of this run
+  failed". After a rate limit or a refused token, `--confirm` sends no
+  more re-runs (`not_sent`). The plan id covers the failed jobs, the dry
+  run names dependent jobs, and writes go at least 1 s apart (NEX-127).
 - `:next` and `ngt next` say when a merge reason (blocked, in the merge
   queue, ready to merge) rests on facts more than 5 minutes old: a failed
   refresh, or a PR past the 30 details a sync reads. They also show a

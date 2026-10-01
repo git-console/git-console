@@ -594,6 +594,7 @@ pub fn rerun(
                             clean(m)
                         ),
                         Some(O::Failed(m)) => format!("failed: {}", clean(m)),
+                        Some(O::NotSent(m)) => format!("not sent: {}", clean(m)),
                     };
                     format!("{what}\n  {said}")
                 })

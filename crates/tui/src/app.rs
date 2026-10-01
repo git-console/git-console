@@ -1277,6 +1277,7 @@ impl App {
                         true,
                     ),
                     RerunOutcome::Failed(why) => (format!("re-run failed: {why}"), true),
+                    RerunOutcome::NotSent(why) => (format!("re-run not sent: {why}"), true),
                 };
                 self.notify(pr, text, bad);
             }
