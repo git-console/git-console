@@ -68,6 +68,11 @@ impl Links {
     }
 }
 
+/// Draw-time state (NEX-58): a view's viewport, scroll and largest
+/// scroll are measured in `render(&self)`, kept in `Cell`s, and read by the
+/// next key. Before the first frame they hold their defaults (for example
+/// a largest scroll of `u16::MAX`), so a test that presses keys must draw
+/// first, as the app does.
 pub trait Component {
     /// The view's name in the `?` help, for example "PR list".
     fn name(&self) -> &'static str;

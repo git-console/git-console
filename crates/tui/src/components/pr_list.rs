@@ -855,40 +855,8 @@ impl Component for PrListView {
                 ..
             } => self.blocked = Some((message.clone(), remediation.clone())),
             Update::Account { label, .. } => self.set_account(label),
-            Update::Pr(_)
-            | Update::PrMissing(_)
-            | Update::DetailFailed { .. }
-            | Update::History(_)
-            | Update::Found { .. }
-            | Update::FindFailed { .. }
-            | Update::Prepared { .. }
-            | Update::Written { .. }
-            | Update::WriteFailed { .. }
-            | Update::Diff { .. }
-            | Update::DiffFailed { .. }
-            | Update::JobLog { .. }
-            | Update::JobLogFailed { .. }
-            | Update::RerunPrepared(_)
-            | Update::CiBoard(_)
-            | Update::CiBoardFailed(_)
-            | Update::Searched { .. }
-            | Update::Next { .. }
-            | Update::NextFailed { .. }
-            | Update::SearchFailed { .. }
-            | Update::RerunRefused { .. }
-            | Update::Rerun { .. }
-            | Update::Colours { .. }
-            | Update::ColoursFailed { .. }
-            | Update::Browsing { .. }
-            | Update::BrowseFailed { .. }
-            | Update::Copied { .. }
-            | Update::CopyFailed { .. }
-            | Update::Alert { .. }
-            | Update::Activity(_)
-            | Update::ActivityFailed(_)
-            | Update::Landed(_)
-            | Update::LandedFailed(_)
-            | Update::EventsChanged => {}
+            // Other views' events: a new session event needs no edit here.
+            _ => {}
         }
     }
 

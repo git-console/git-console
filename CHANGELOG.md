@@ -7,6 +7,8 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- A day's log file stops at 64 MB and says so in a last line, so
+  `NGT_LOG=trace` in a long session cannot fill the disk (NEX-58).
 - The PR view moves to the next thread (`n`, `N`) in under 1 ms at its
   limit of 100 threads; it took up to 9 ms. Each thread's rows are now
   built again only when that thread changes (NEX-88).

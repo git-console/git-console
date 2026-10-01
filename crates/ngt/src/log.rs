@@ -4,6 +4,8 @@
 //! for the disk, so logging from the render thread stays off the I/O path.
 //! When the queue is full, lines are dropped and counted. Files are named
 //! `ngt.YYYY-MM-DD.log` (UTC day), created 0600, and the newest 7 are kept.
+//! A day's file stops at `MAX_FILE_BYTES` (NEX-58): `NGT_LOG=trace` in a
+//! long session must not fill the disk.
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -17,6 +19,8 @@ use tracing_subscriber::fmt::MakeWriter;
 
 const QUEUE: usize = 4096;
 const KEEP_FILES: usize = 7;
+/// At most this much log a day; then one line says so.
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 enum Msg {
     Line(Vec<u8>),
@@ -134,10 +138,23 @@ fn writer_loop(dir: &Path, rx: &Receiver<Msg>, dropped: &AtomicU64) {
     out.flush();
 }
 
-#[derive(Default)]
 struct DayFile {
     day: String,
     file: Option<BufWriter<File>>,
+    /// Bytes in today's file, those before this run included.
+    size: u64,
+    cap: u64,
+}
+
+impl Default for DayFile {
+    fn default() -> Self {
+        Self {
+            day: String::new(),
+            file: None,
+            size: 0,
+            cap: MAX_FILE_BYTES,
+        }
+    }
 }
 
 impl DayFile {
@@ -145,14 +162,31 @@ impl DayFile {
         let day = utc_day(SystemTime::now());
         if self.file.is_none() || self.day != day {
             self.flush();
-            self.file = open_day(dir, &day).map(BufWriter::new);
+            let file = open_day(dir, &day);
+            self.size = file
+                .as_ref()
+                .and_then(|f| f.metadata().ok())
+                .map_or(0, |m| m.len());
+            self.file = file.map(BufWriter::new);
             self.day = day;
             prune(dir);
+        }
+        if self.size >= self.cap {
+            return;
         }
         if let Some(out) = self.file.as_mut() {
             let lost = dropped.swap(0, Ordering::Relaxed);
             if lost > 0 {
                 let _ = writeln!(out, "[ngt-log] {lost} log lines dropped: queue full");
+            }
+            self.size += line.len() as u64;
+            if self.size >= self.cap {
+                let _ = writeln!(
+                    out,
+                    "[ngt-log] today's log reached {} MB; later lines are dropped until tomorrow",
+                    self.cap / (1024 * 1024)
+                );
+                return;
             }
             let _ = out.write_all(line);
         }
@@ -215,6 +249,40 @@ fn utc_day(t: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-58: a day's file stops at its cap, says so once, and takes
+    /// the size of what an earlier run wrote today into account.
+    #[test]
+    fn a_days_file_stops_at_its_cap() {
+        let dir = std::env::temp_dir().join(format!("ngt-log-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dropped = AtomicU64::new(0);
+        let read = || {
+            let day = utc_day(SystemTime::now());
+            std::fs::read_to_string(dir.join(format!("ngt.{day}.log"))).unwrap()
+        };
+        let mut out = DayFile {
+            cap: 100,
+            ..DayFile::default()
+        };
+        for _ in 0..30 {
+            out.write(&dir, b"0123456789\n", &dropped);
+        }
+        out.flush();
+        let text = read();
+        assert_eq!(text.matches("0123456789").count(), 9, "{text}");
+        assert_eq!(text.matches("reached").count(), 1, "{text}");
+        // A new run on the same day: the file is full already.
+        let mut again = DayFile {
+            cap: 100,
+            ..DayFile::default()
+        };
+        again.write(&dir, b"more\n", &dropped);
+        again.flush();
+        assert!(!read().contains("more"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn utc_day_known_dates() {
