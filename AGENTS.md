@@ -656,6 +656,11 @@ refactor, test, perf, build, ci, chore. Reference the Linear issue.
    pipe (`| tail` hides the status), and read the exit line of a
    background watch, not the task's status. A red test job once merged
    that way (NEX-79).
+   `gh pr checks` can exit 0 while the CI run of a new push is still
+   queued: it lists only the jobs that exist, such as the finished
+   audit. Watch the CI run of the head commit itself (`gh run list
+   --branch <b> --workflow CI`, then `gh run watch <id> --exit-status`)
+   (NEX-129).
    A failure your change did not cause: prove it (for example, the same
    timing on `main`), rerun, and note it on its issue.
 9. **After merge.** A short Linear comment: what changed, how it was proved,
