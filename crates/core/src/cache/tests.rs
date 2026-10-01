@@ -4518,3 +4518,195 @@ mod stack {
         );
     }
 }
+
+/// NEX-114, wall clock: a cache after months of use. 30 repos in my
+/// world, 90 days of events (40 a day each, about 108,000), 30 days of
+/// landed commits (10 a day each) with 3 runs each, 10,000 PRs of which
+/// 8,000 left their section. Prints the file size and each read's median
+/// and p95; fails only when a read takes over 100 ms (the cold start
+/// budget). Run it alone:
+/// `cargo test --release -p ngt-core --lib -- --ignored --exact cache::tests::an_old_busy_cache_reads_fast --nocapture`
+#[tokio::test]
+#[ignore = "wall clock and about a minute of setup: run by hand"]
+async fn an_old_busy_cache_reads_fast() {
+    use crate::events::{EventRecord, RepoEvents};
+    use crate::landed::{EventState, LandedCommit, PrLink, RepoLanded, WorkflowRun};
+    const NOW: i64 = 1_800_000_000_000;
+    const DAY: i64 = 86_400_000;
+    const REPOS: u64 = 30;
+    let dir = Dir::new("old-busy");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut prs: Vec<PrRecord> = (1..=10_000u64)
+        .map(|n| {
+            pr(
+                1 + n % REPOS,
+                n,
+                "Fix the session token refresh",
+                NOW - n as i64 * 60_000,
+            )
+        })
+        .collect();
+    let gone = prs.split_off(2_000);
+    cache
+        .record_section_fetch(fetch("s", NOW - DAY, true, prs))
+        .await
+        .unwrap();
+    cache
+        .record_section_fetch(fetch("old", NOW - 2 * DAY, true, gone))
+        .await
+        .unwrap();
+    cache
+        .record_section_fetch(fetch("old", NOW - DAY, true, vec![]))
+        .await
+        .unwrap();
+    for repo in 1..=REPOS {
+        let id = |i: i64| format!("activity:{}", repo as i64 * 1_000_000 + i);
+        let events: Vec<EventRecord> = (0..90 * 40)
+            .map(|i: i64| EventRecord {
+                key: id(i),
+                repo_db_id: repo,
+                kind: if i % 4 == 0 {
+                    "push".into()
+                } else {
+                    "branch_creation".into()
+                },
+                git_ref: if i % 4 == 0 {
+                    "refs/heads/main".into()
+                } else {
+                    format!("refs/heads/f{i}")
+                },
+                before_oid: Some(format!("{:040}", i + 1)),
+                after_oid: Some(format!("{i:040}")),
+                actor_login: Some(format!("dev{}", i % 25)),
+                actor_db_id: Some((i % 25) as u64 + 1),
+                occurred_at: "2026-09-26T10:00:00Z".into(),
+                occurred_at_ms: NOW - i * (DAY / 40),
+            })
+            .collect();
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: repo,
+                    events,
+                    etag: None,
+                    complete_since_ms: Some(NOW - 90 * DAY),
+                    not_modified: false,
+                },
+                NOW,
+                NOW,
+            )
+            .await
+            .unwrap();
+        // The pushes of the last 30 days landed, one commit each.
+        let landed: Vec<i64> = (0..30 * 40).filter(|i| i % 4 == 0).collect();
+        let sha = |i: i64| format!("{:040x}", repo as i64 * 1_000_000 + i);
+        cache
+            .record_landed(
+                RepoLanded {
+                    repo_db_id: repo,
+                    branch: Some("main".into()),
+                    commits: landed
+                        .iter()
+                        .map(|&i| LandedCommit {
+                            oid: sha(i),
+                            event_key: id(i),
+                            position: 0,
+                            headline: format!("Land change {i}"),
+                            author_login: Some(format!("dev{}", i % 25)),
+                            pr: PrLink::Pr(i as u64 + 1),
+                            reverts: None,
+                        })
+                        .collect(),
+                    events: landed.iter().map(|&i| (id(i), EventState::Done)).collect(),
+                    runs: landed
+                        .iter()
+                        .flat_map(|&i| {
+                            (1..=3u64).map(move |w| WorkflowRun {
+                                run_id: (repo * 10_000_000 + i as u64) * 10 + w,
+                                workflow_id: w,
+                                name: format!("ci{w}"),
+                                event: "push".into(),
+                                head_sha: format!("{:040x}", repo as i64 * 1_000_000 + i),
+                                status: "completed".into(),
+                                conclusion: Some(
+                                    if i % 40 == 0 { "failure" } else { "success" }.into(),
+                                ),
+                                attempt: 1,
+                                created_at_ms: NOW - i * (DAY / 40) + 60_000,
+                            })
+                        })
+                        .collect(),
+                    push: None,
+                    queue: None,
+                    runs_full: true,
+                    chain: None,
+                    releases: None,
+                },
+                NOW,
+                NOW,
+            )
+            .await
+            .unwrap();
+    }
+    let size = |p: &std::path::Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    let db = cache.path().to_owned();
+    let wal = db.with_extension("db-wal");
+    eprintln!(
+        "file: {:.1} MB (+ {:.1} MB WAL)",
+        size(&db) as f64 / 1e6,
+        size(&wal) as f64 / 1e6
+    );
+    let world: Vec<u64> = (1..=REPOS).collect();
+    let mut slow = Vec::new();
+    macro_rules! time {
+        ($name:expr, $read:expr) => {{
+            let mut t = Vec::new();
+            for _ in 0..20 {
+                let start = Instant::now();
+                let _ = $read.await.unwrap();
+                t.push(start.elapsed());
+            }
+            t.sort();
+            let (median, p95) = (t[10], t[18]);
+            eprintln!("{:<28} median {:>8.2?}  p95 {:>8.2?}", $name, median, p95);
+            if p95.as_millis() >= 100 {
+                slow.push($name);
+            }
+        }};
+    }
+    time!("list, first 50", cache.section("s".into(), 50));
+    time!("next inputs", cache.next_inputs(crate::session::LIST_LIMIT));
+    let feed = |since: i64| crate::events::Filter {
+        repo: None,
+        actor: None,
+        kinds: vec![],
+        since: crate::events::Since::Ago(std::time::Duration::from_millis(since as u64)),
+    };
+    let window = |since: i64| read::Window {
+        since_ms: Some(NOW - since),
+        after: None,
+        mark_after: None,
+    };
+    time!(
+        "activity, 7 days",
+        cache.event_feed(feed(7 * DAY), window(7 * DAY), world.clone())
+    );
+    time!(
+        "activity, 90 days",
+        cache.event_feed(feed(90 * DAY), window(90 * DAY), world.clone())
+    );
+    let landed = |days: u64| crate::landed::Filter {
+        repo: None,
+        since: std::time::Duration::from_secs(days * 86_400),
+    };
+    time!(
+        "landed, 1 day",
+        cache.landed_feed(landed(1), NOW - DAY, world.clone())
+    );
+    time!(
+        "landed, 30 days",
+        cache.landed_feed(landed(30), NOW - 30 * DAY, world.clone())
+    );
+    time!("search \"token\"", cache.search("token".into(), 50));
+    assert!(slow.is_empty(), "over 100 ms at p95: {slow:?}");
+}

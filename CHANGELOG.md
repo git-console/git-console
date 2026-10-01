@@ -320,6 +320,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A key typed right after ngt starts, before the terminal answers its
+  keyboard question, is no longer lost. Over SSH it was lost every time
+  (NEX-114).
 - Alerts: a search that is never whole (an SSO org hides some PRs) no
   longer silences review and CI alerts; `r` in `:next` during an alert
   round is no longer lost, and `:next` still reads PR details; a quiet

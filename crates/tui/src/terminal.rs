@@ -120,51 +120,111 @@ const PROBE: &[u8] = b"\x1b[?u\x1b[c";
 ///
 /// A late answer is harmless: crossterm reads `CSI ? … u` and `CSI ? … c`
 /// as internal events, never as keys. Keys typed before the answer arrives
-/// are lost; the answer comes within a round trip of the start.
+/// come back as `Probe::typed` (NEX-114): over SSH the answer takes a
+/// round trip, and a key typed at the first frame was lost every time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Probe {
+    pub kitty: bool,
+    /// Keys read with the answer, in order.
+    pub typed: Vec<crossterm::event::KeyEvent>,
+}
+
 #[cfg(unix)]
-pub fn read_probe(deadline: Instant) -> bool {
+pub fn read_probe(deadline: Instant) -> Probe {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::io::Errno;
 
     let stdin = io::stdin();
     let mut got = Vec::new();
     let mut buf = [0u8; 256];
+    let done = |got: &[u8], kitty| Probe {
+        kitty,
+        typed: typed_keys(got),
+    };
     loop {
         let answer = probe_answer(&got);
         if answer.done {
-            return answer.kitty;
+            return done(&got, answer.kitty);
         }
         let left = deadline.saturating_duration_since(Instant::now());
         // A paste can arrive here; stop reading it after a little.
         if left.is_zero() || got.len() > 1024 {
             tracing::info!(bytes = got.len(), "no answer to the keyboard probe in time");
-            return answer.kitty;
+            return done(&got, answer.kitty);
         }
         let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
         let wait = Timespec::try_from(left).ok();
         match poll(&mut fds, wait.as_ref()) {
             Ok(0) => {}
             Ok(_) => match rustix::io::read(&stdin, &mut buf) {
-                Ok(0) => return false,
+                Ok(0) => return done(&got, false),
                 Ok(n) => got.extend_from_slice(&buf[..n]),
                 Err(Errno::INTR | Errno::AGAIN) => {}
                 Err(e) => {
                     tracing::warn!("cannot read the keyboard probe's answer: {e}");
-                    return false;
+                    return done(&got, false);
                 }
             },
             Err(Errno::INTR) => {}
             Err(e) => {
                 tracing::warn!("cannot wait for the keyboard probe's answer: {e}");
-                return false;
+                return done(&got, false);
             }
         }
     }
 }
 
 #[cfg(not(unix))]
-pub fn read_probe(_deadline: Instant) -> bool {
-    false
+pub fn read_probe(_deadline: Instant) -> Probe {
+    Probe::default()
+}
+
+/// The keys among bytes read with the probe's answer: printable ASCII,
+/// Enter, Tab, Backspace, Esc, the arrows, Home, End and Ctrl+letter.
+/// The answers and any other sequence are dropped (NEX-114).
+fn typed_keys(bytes: &[u8]) -> Vec<crossterm::event::KeyEvent> {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut out = Vec::new();
+    let mut i = 0;
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    while let Some(&b) = bytes.get(i) {
+        i += 1;
+        match b {
+            0x1b if bytes.get(i) == Some(&b'[') => {
+                // A CSI sequence: its parameters, then one final byte.
+                let start = i + 1;
+                let end = bytes[start..]
+                    .iter()
+                    .position(|c| (0x40..=0x7e).contains(c))
+                    .map(|p| start + p);
+                let Some(end) = end else { break };
+                i = end + 1;
+                if end == start {
+                    out.extend(match bytes[end] {
+                        b'A' => Some(key(KeyCode::Up)),
+                        b'B' => Some(key(KeyCode::Down)),
+                        b'C' => Some(key(KeyCode::Right)),
+                        b'D' => Some(key(KeyCode::Left)),
+                        b'H' => Some(key(KeyCode::Home)),
+                        b'F' => Some(key(KeyCode::End)),
+                        _ => None,
+                    });
+                }
+            }
+            0x1b => out.push(key(KeyCode::Esc)),
+            b'\r' | b'\n' => out.push(key(KeyCode::Enter)),
+            b'\t' => out.push(key(KeyCode::Tab)),
+            0x7f | 0x08 => out.push(key(KeyCode::Backspace)),
+            0x01..=0x1a => out.push(KeyEvent::new(
+                KeyCode::Char(char::from(b - 1 + b'a')),
+                KeyModifiers::CONTROL,
+            )),
+            0x20..=0x7e => out.push(key(KeyCode::Char(char::from(b)))),
+            // UTF-8 and other bytes: not replayed.
+            _ => {}
+        }
+    }
+    out
 }
 
 /// What the terminal has answered so far.
@@ -536,5 +596,35 @@ mod link_tests {
         let area = two.area;
         link(&mut two, &[(area, "#7".into(), URL.into())]);
         assert_eq!(two, before, "a label in two styles");
+    }
+}
+
+/// NEX-114: keys typed before the probe's answer.
+#[cfg(test)]
+mod typed_tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn keys_around_the_answer_are_kept_in_order() {
+        let none = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        let got = typed_keys(b"j\x1b[?0u\x1b[Bk\x1b[?1;2c/\r\x1b\x03\x1b[1;5A");
+        assert_eq!(
+            got,
+            [
+                none(KeyCode::Char('j')),
+                none(KeyCode::Down),
+                none(KeyCode::Char('k')),
+                none(KeyCode::Char('/')),
+                none(KeyCode::Enter),
+                none(KeyCode::Esc),
+                KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            ]
+        );
+        assert!(typed_keys(b"\x1b[?1;2c").is_empty(), "the answer alone");
+        assert!(
+            typed_keys("é\x1b[".as_bytes()).is_empty(),
+            "UTF-8 and a cut sequence"
+        );
     }
 }

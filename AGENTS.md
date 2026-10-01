@@ -491,6 +491,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   that time on at every early return of its start function. Otherwise
   the loop wakes at once again and again: the paused test clock then
   never advances, and the test hangs (NEX-94).
+- An old, busy cache reads fast (NEX-114, release, Apple silicon,
+  2026-10-02): 30 repos, 90 days of events (108,000), 30 days of landed
+  commits with runs, 10,000 PRs: 44 MB. p95: list 0.4 ms, `:next` inputs
+  0.2 ms, activity 7 days 24 ms (90 days 34 ms), landed 1 day 12 ms (30
+  days 25 ms), search 11 ms (`an_old_busy_cache_reads_fast`, ignored; run
+  by hand). A PR opened during zephyr's 2,028-PR sync showed its detail
+  after 4.8 s: one search page, not the whole sync.
 - Speed where users are (NEX-93, release build, Apple silicon,
   2026-09-29). `ngt doctor` and `<state>/last-run.json` show your own.
   - Warm cache: cached rows in 3 ms, first frame at 5 ms.

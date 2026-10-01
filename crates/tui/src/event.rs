@@ -83,6 +83,8 @@ pub struct Events<S> {
     frames: FrameScheduler,
     signals: Signals,
     ticks: tokio::time::Interval,
+    /// Keys read with the keyboard probe's answer, to replay (NEX-114).
+    typed: std::collections::VecDeque<crossterm::event::KeyEvent>,
 }
 
 impl<S> Events<S>
@@ -101,7 +103,13 @@ where
                 t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 t
             },
+            typed: std::collections::VecDeque::new(),
         })
+    }
+
+    /// Keys typed while the probe read the terminal: they come next.
+    pub fn replay(&mut self, keys: Vec<crossterm::event::KeyEvent>) {
+        self.typed.extend(keys);
     }
 
     /// Stop reading the terminal, so an editor that runs there gets every
@@ -135,12 +143,16 @@ where
 
     /// Wait for the next event.
     pub async fn next(&mut self) -> io::Result<Event> {
+        if let Some(key) = self.typed.pop_front() {
+            return Ok(Event::Key(key));
+        }
         let Self {
             terminal,
             workers,
             frames,
             signals,
             ticks,
+            ..
         } = self;
         loop {
             let due = frames.due();

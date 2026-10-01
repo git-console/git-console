@@ -135,7 +135,7 @@ async fn main_loop(
     tui: &mut Tui,
     mut app: App,
     updates: mpsc::Receiver<AppEvent>,
-    mut probe: Option<tokio::task::JoinHandle<bool>>,
+    mut probe: Option<tokio::task::JoinHandle<terminal::Probe>>,
     mouse: bool,
 ) -> io::Result<Exit> {
     // While the probe reads the terminal, nothing else may: keys are read
@@ -164,12 +164,14 @@ async fn main_loop(
         let event = tokio::select! {
             answer = async { probe.as_mut().expect("checked").await }, if probe.is_some() => {
                 probe = None;
-                kitty = answer.unwrap_or(false);
-                tracing::info!(kitty, "keyboard probe answered");
+                let answer = answer.unwrap_or_default();
+                kitty = answer.kitty;
+                tracing::info!(kitty, typed = answer.typed.len(), "keyboard probe answered");
                 if kitty {
                     terminal::use_kitty(tui)?;
                 }
                 events.start_terminal(EventStream::new());
+                events.replay(answer.typed);
                 continue;
             }
             event = events.next() => event?,

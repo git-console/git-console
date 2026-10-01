@@ -35,9 +35,13 @@ crossterm's own probe waits up to 2 s when nothing answers; Codex found the
 same and reads the answer itself with a 250 ms limit. ngt probes once per
 run. After the editor and after `fg` it uses the same answer.
 
-Keys typed before the terminal answers are lost. The answer comes within one
-round trip of the start. A late answer is harmless: crossterm reads it as a
-reply, not as keys.
+Keys typed before the terminal answers are kept (NEX-114): the probe
+reader returns the keys among the bytes it read, and the app handles them
+first, in order. Over SSH the answer takes a round trip, and a key typed
+at the first frame was lost every time before. Kept: printable ASCII,
+Enter, Tab, Backspace, Esc, the arrows, Home, End and Ctrl+letter; other
+sequences and non-ASCII text read in that time are dropped. A late answer
+is harmless: crossterm reads it as a reply, not as keys.
 
 ngt never asks for `REPORT_EVENT_TYPES`: in Codex, key releases reached the
 shell after exit (codex #24026).

@@ -423,6 +423,35 @@ fn a_terminal_that_never_answers_still_starts_at_once() {
     );
 }
 
+/// NEX-114: a key typed at the first frame, before the keyboard probe's
+/// answer, is not lost: over SSH the answer takes a round trip, and such
+/// a key was lost every time. Also when the terminal never answers.
+#[test]
+fn a_key_typed_before_the_probe_answer_is_kept() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("probe-keys");
+    let mut warm = Pty::spawn(&sb);
+    assert!(warm.until(Duration::from_secs(5), shows_the_list));
+    assert_eq!(warm.quit().0, Some(0));
+    // The answer 50 ms after the key, as over SSH; then none at all.
+    for late in [Some(LEGACY), None] {
+        let mut pty = Pty::spawn(&sb);
+        pty.answer = None;
+        assert!(pty.until(Duration::from_secs(5), shows_the_list));
+        pty.master.write_all(b"j").unwrap();
+        if let Some(answer) = late {
+            std::thread::sleep(Duration::from_millis(50));
+            pty.master.write_all(answer).unwrap();
+        }
+        assert!(
+            pty.until(Duration::from_secs(2), |s| selected(s)
+                == Some(FIRST_ROW + 1)),
+            "answer {late:?}: the key was lost"
+        );
+        assert_eq!(pty.quit().0, Some(0));
+    }
+}
+
 /// NEX-78: from a key written to the pty to the end of the frame that
 /// shows it, in the real binary. In-process benches miss what only the
 /// whole program does: the input thread, the event loop, a frame asked for
