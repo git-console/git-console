@@ -1280,6 +1280,23 @@ fn the_chosen_thread_shows_whole_comments() {
     );
 }
 
+/// NEX-88: a thread's rows are kept from frame to frame, yet its ages
+/// move on: "just now" reads "1m ago" at the minute, with no other change.
+#[test]
+fn a_kept_thread_still_ages() {
+    let mut view = with_detail(MIN);
+    let d = view.detail.as_mut().unwrap();
+    d.threads[0].comments = vec![comment(9, "jdoe", "Rename this.", 30_000)];
+    d.threads[0].comments_total = 1;
+    let mut h = opened_with(view);
+    assert!(h.screen(100, 50).contains("jdoe · just now: Rename this."));
+    h.app.set_now(NOW + 29_999);
+    assert!(h.screen(100, 50).contains("jdoe · just now: Rename this."));
+    h.app.set_now(NOW + 30_000);
+    let screen = h.screen(100, 50);
+    assert!(screen.contains("jdoe · 1m ago: Rename this."), "{screen}");
+}
+
 /// NEX-55: a body of long words wraps into more rows than a cell count
 /// says. The last line must still be reachable.
 #[test]

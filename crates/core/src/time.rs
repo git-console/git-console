@@ -36,6 +36,25 @@ pub fn age(now_ms: i64, then_ms: i64) -> String {
     }
 }
 
+/// The first time after `now_ms` at which `age(_, then_ms)` reads
+/// otherwise: until then, text built from it stays true (NEX-88).
+pub fn age_changes_at(now_ms: i64, then_ms: i64) -> i64 {
+    let secs = (now_ms - then_ms).max(0) / 1_000;
+    let (min, hour, day) = (60, 3_600, 86_400);
+    // The next whole unit, or where the next unit starts.
+    let next = |unit: i64, end: i64| ((secs / unit + 1) * unit).min(end);
+    let at = match secs {
+        s if s < min => min,
+        s if s < hour => next(min, hour),
+        s if s < day => next(hour, day),
+        s if s < 14 * day => next(day, 14 * day),
+        s if s < 60 * day => next(7 * day, 60 * day),
+        s if s < 365 * day => next(30 * day, 365 * day),
+        _ => next(365 * day, i64::MAX / 1_000),
+    };
+    then_ms.saturating_add(at.saturating_mul(1_000))
+}
+
 /// "just now", or the age followed by "ago": "12m ago".
 pub fn ago(now_ms: i64, then_ms: i64) -> String {
     match age(now_ms, then_ms).as_str() {
@@ -46,7 +65,26 @@ pub fn ago(now_ms: i64, then_ms: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{age, ago};
+    use super::{age, age_changes_at, ago};
+
+    /// The age reads the same until the time given, and otherwise at it.
+    #[test]
+    fn age_changes_exactly_when_said() {
+        let then = 1_000_000_000_123;
+        let s = 1_000;
+        let mut now = then - 5 * s; // a time in the future reads "now"
+        let mut steps = 0;
+        while now < then + 3 * 365 * 86_400 * s {
+            let at = age_changes_at(now, then);
+            assert!(at > now, "{now}");
+            assert_eq!(age(at - 1, then), age(now, then), "{now}");
+            assert_ne!(age(at, then), age(now, then), "{now}");
+            now = at;
+            steps += 1;
+        }
+        // Out of: now, 1–59m, 1–23h, 1–13d, 2–8w, 2–12mo, 1–2y.
+        assert_eq!(steps, 1 + 59 + 23 + 13 + 7 + 11 + 2);
+    }
 
     #[test]
     fn ago_reads_naturally() {

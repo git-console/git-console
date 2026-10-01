@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- The PR view moves to the next thread (`n`, `N`) in under 1 ms at its
+  limit of 100 threads; it took up to 9 ms. Each thread's rows are now
+  built again only when that thread changes (NEX-88).
 - `ngt ci rerun --confirm` takes the `plan_id` its dry run printed, and
   sends only what that dry run showed. When the PR's head or its failed
   runs changed since, it sends nothing and exits 11 (`plan_stale`). A

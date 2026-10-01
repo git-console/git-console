@@ -142,6 +142,11 @@ pub struct PrDetailView {
     /// thread and the time: the key of `head_cache`.
     generation: std::cell::Cell<u64>,
     head_cache: std::cell::RefCell<Option<HeadCache>>,
+    /// Bumped when the threads change: the key of `thread_rows`.
+    threads_generation: u64,
+    /// Each thread's rows, in the order the view lists them: `n` builds
+    /// only the old and the new chosen thread again (NEX-88).
+    thread_rows: std::cell::RefCell<Vec<Option<ThreadRows>>>,
     /// The last detail fetch failed; the stored detail stays with its age.
     detail_error: Option<String>,
     /// The session found no such PR in the account's cache.
@@ -176,17 +181,52 @@ impl PrDetailView {
     }
 }
 
-/// What the cached rows above the description were built for.
+type Rows = std::rc::Rc<Vec<Line<'static>>>;
+
+/// What the cached rows above and below the threads were built for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HeadKey {
     cols: usize,
-    thread: usize,
     generation: u64,
     second: i64,
 }
 
-/// The rows, and the chosen thread's first row.
-type HeadCache = (HeadKey, std::rc::Rc<Vec<Line<'static>>>, Option<usize>);
+/// The rows above the threads, and those below them.
+type HeadCache = (HeadKey, Rows, Rows);
+
+/// One thread's wrapped rows, and what they were built for.
+struct ThreadRows {
+    cols: usize,
+    chosen: bool,
+    generation: u64,
+    /// The rows say how old each comment is: true from `built_ms` until
+    /// `until_ms`.
+    built_ms: i64,
+    until_ms: i64,
+    rows: Rows,
+}
+
+/// The rows above the description, in parts: cached parts are shared,
+/// never copied.
+struct Head {
+    parts: Vec<Rows>,
+    /// The chosen thread's first row.
+    thread_row: Option<usize>,
+}
+
+impl Head {
+    fn len(&self) -> usize {
+        self.parts.iter().map(|p| p.len()).sum()
+    }
+
+    fn rows(&self) -> impl Iterator<Item = &Line<'static>> {
+        self.parts.iter().flat_map(|p| p.iter())
+    }
+}
+
+fn wrap_all(lines: &[Line<'_>], cols: usize) -> Vec<Line<'static>> {
+    lines.iter().flat_map(|l| wrap_line(l, cols)).collect()
+}
 
 /// Open threads first, then resolved ones; the host's order otherwise.
 fn thread_order(detail: Option<&Detail>) -> Vec<usize> {
@@ -207,6 +247,8 @@ impl PrDetailView {
             thread_order: Vec::new(),
             generation: std::cell::Cell::new(0),
             head_cache: std::cell::RefCell::new(None),
+            threads_generation: 0,
+            thread_rows: std::cell::RefCell::new(Vec::new()),
             detail_error: None,
             missing: false,
             scroll: std::cell::Cell::new(0),
@@ -489,26 +531,74 @@ impl PrDetailView {
     }
 
     /// The rows above the description, wrapped, and the chosen thread's
-    /// first row. Built again only when what they show changes: the
-    /// width, the chosen thread, an update, or the second (for "2m ago").
-    /// At the limit (100 threads of 50 comments) building them each frame
-    /// cost most of the frame (NEX-73).
-    fn head_rows(
-        &self,
-        ctx: &Ctx<'_>,
-        cols: usize,
-    ) -> (std::rc::Rc<Vec<Line<'static>>>, Option<usize>) {
+    /// first row. At the limit (100 threads of 50 comments) building them
+    /// each frame cost most of the frame (NEX-73), so each part is built
+    /// again only when what it shows changes. Above and below the
+    /// threads: the width, an update, or the second (for "2m ago"). Each
+    /// thread: the width, new threads, whether it is the chosen one, or
+    /// one of its ages (NEX-88).
+    fn head_rows(&self, ctx: &Ctx<'_>, cols: usize) -> Head {
         let key = HeadKey {
             cols,
-            thread: self.thread,
             generation: self.generation.get(),
             second: ctx.now_ms.div_euclid(1000),
         };
-        if let Some((k, rows, at)) = self.head_cache.borrow().as_ref()
-            && *k == key
-        {
-            return (rows.clone(), *at);
+        let cached = self
+            .head_cache
+            .borrow()
+            .as_ref()
+            .filter(|(k, _, _)| *k == key)
+            .map(|(_, top, tail)| (top.clone(), tail.clone()));
+        let (top, tail) = cached.unwrap_or_else(|| {
+            let (top, tail) = self.build_head(ctx, cols);
+            self.head_cache
+                .replace(Some((key, top.clone(), tail.clone())));
+            (top, tail)
+        });
+        let threads = self.threads();
+        let mut cache = self.thread_rows.borrow_mut();
+        cache.resize_with(threads.len(), || None);
+        let mut at = top.len();
+        let mut parts = vec![top];
+        let mut thread_row = None;
+        let now = ctx.now_ms;
+        for (n, (th, slot)) in threads.iter().zip(cache.iter_mut()).enumerate() {
+            let chosen = n == self.thread;
+            let rows = match slot {
+                Some(r)
+                    if r.cols == cols
+                        && r.chosen == chosen
+                        && r.generation == self.threads_generation
+                        && (r.built_ms..r.until_ms).contains(&now) =>
+                {
+                    r.rows.clone()
+                }
+                _ => {
+                    let (lines, until_ms) = self.thread_lines(th, chosen, ctx);
+                    let rows = std::rc::Rc::new(wrap_all(&lines, cols));
+                    *slot = Some(ThreadRows {
+                        cols,
+                        chosen,
+                        generation: self.threads_generation,
+                        built_ms: now,
+                        until_ms,
+                        rows: rows.clone(),
+                    });
+                    rows
+                }
+            };
+            if chosen {
+                thread_row = Some(at);
+            }
+            at += rows.len();
+            parts.push(rows);
         }
+        parts.push(tail);
+        Head { parts, thread_row }
+    }
+
+    /// The rows above the threads, and those below them, wrapped.
+    fn build_head(&self, ctx: &Ctx<'_>, cols: usize) -> (Rows, Rows) {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let p = &self.pr;
@@ -642,37 +732,34 @@ impl PrDetailView {
             lines.extend(since);
             lines.push(Line::raw(""));
         }
-        let (detail, chosen) = self.detail_lines(ctx);
-        let chosen = chosen.map(|at| lines.len() + at);
-        lines.extend(detail);
-        lines.push(rule);
+        lines.extend(self.detail_lines(ctx));
+        // The threads go between `lines` and `tail`.
+        let mut tail: Vec<Line<'static>> = self
+            .detail
+            .as_ref()
+            .and_then(|d| cut(d.threads.len(), d.threads_total, "threads", t))
+            .into_iter()
+            .collect();
+        tail.push(rule);
         match &self.body {
-            None if self.missing => lines.push(Line::styled(
+            None if self.missing => tail.push(Line::styled(
                 " This PR is not in this account's cache. Go back and press r to sync.",
                 t.alert,
             )),
-            None => lines.push(Line::styled(
+            None => tail.push(Line::styled(
                 format!(" Loading the description{}", t.icons.ellipsis),
                 t.dim,
             )),
-            Some(b) if b.trim().is_empty() => lines.push(Line::styled(" No description.", t.dim)),
+            Some(b) if b.trim().is_empty() => tail.push(Line::styled(" No description.", t.dim)),
             // Wrapped once per width: `body_rows`.
             Some(_) => {}
         }
         // Wrap once, here: the rows drawn are the rows counted, so `j`
         // stops where the content ends (NEX-55).
-        let mut head: Vec<Line<'static>> = Vec::new();
-        let mut thread_row = None;
-        for (i, l) in lines.iter().enumerate() {
-            if chosen == Some(i) {
-                thread_row = Some(head.len());
-            }
-            head.extend(wrap_line(l, cols));
-        }
-        let head = std::rc::Rc::new(head);
-        self.head_cache
-            .replace(Some((key, head.clone(), thread_row)));
-        (head, thread_row)
+        (
+            std::rc::Rc::new(wrap_all(&lines, cols)),
+            std::rc::Rc::new(wrap_all(&tail, cols)),
+        )
     }
 
     /// The Merge line (NEX-79): GitHub's merge state, and for a blocked
@@ -713,7 +800,8 @@ impl PrDetailView {
     /// Checks, reviews and threads. Every part says how old it is; a list
     /// the host cut says so; unknown states stay unknown.
     /// Also returns the line of the chosen thread, if one is listed.
-    fn detail_lines(&self, ctx: &Ctx<'_>) -> (Vec<Line<'static>>, Option<usize>) {
+    /// Checks, the landing, reviews, and the threads' heading.
+    fn detail_lines(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let mut out = Vec::new();
@@ -733,12 +821,9 @@ impl PrDetailView {
                     t.dim,
                 ));
             }
-            return (out, None);
+            return out;
         };
-        let cut = |shown: usize, total: u64, what: &str| {
-            (total > shown as u64)
-                .then(|| Line::styled(format!("   showing {shown} of {total} {what}"), t.warn))
-        };
+        let cut = |shown: usize, total: u64, what: &str| cut(shown, total, what, t);
 
         // Checks: the ones that need attention one per line, the rest
         // counted. Only the newest run of each check counts (NEX-89).
@@ -815,80 +900,94 @@ impl PrDetailView {
             Span::styled(" Threads ", t.title),
             Span::raw(format!("{open} open of {}", d.threads.len())),
         ]));
-        let mut chosen_at = None;
-        for (n, th) in self.threads().into_iter().enumerate() {
-            let chosen = n == self.thread;
-            let mark = if chosen { t.icons.cursor } else { " " };
-            let line = th
-                .line
-                .or(th.original_line)
-                .map_or(String::new(), |l| format!(":{l}"));
-            let outdated = if th.is_outdated { " (outdated)" } else { "" };
-            if chosen {
-                chosen_at = Some(out.len());
+        out
+    }
+
+    /// One thread: open ones in full with their code, resolved ones in a
+    /// line. Also the time until which the ages in it hold.
+    fn thread_lines(
+        &self,
+        th: &ThreadRecord,
+        chosen: bool,
+        ctx: &Ctx<'_>,
+    ) -> (Vec<Line<'static>>, i64) {
+        let t = ctx.theme;
+        let now = ctx.now_ms;
+        let mut out = Vec::new();
+        let mut until = i64::MAX;
+        let mark = if chosen { t.icons.cursor } else { " " };
+        let line = th
+            .line
+            .or(th.original_line)
+            .map_or(String::new(), |l| format!(":{l}"));
+        let outdated = if th.is_outdated { " (outdated)" } else { "" };
+        if th.is_resolved {
+            let row = Line::styled(
+                format!(
+                    " {mark} {} {}{line}{outdated} resolved",
+                    t.icons.ok,
+                    clean(&th.path)
+                ),
+                t.dim,
+            );
+            out.push(if chosen { row.style(t.selected) } else { row });
+            return (out, until);
+        }
+        let row = Line::from(vec![
+            Span::raw(format!(" {mark} ")),
+            Span::styled(t.icons.pending, t.warn),
+            Span::raw(format!(" {}{line}{outdated}", clean(&th.path))),
+        ]);
+        out.push(if chosen { row.style(t.selected) } else { row });
+        // The last lines of the hunk: the code the thread is about.
+        if let Some(first) = th.comments.first() {
+            let hunk: Vec<&str> = first.diff_hunk.lines().collect();
+            for code in &hunk[hunk.len().saturating_sub(CODE_LINES)..] {
+                out.push(Line::styled(format!("     {}", clean_code(code)), t.dim));
             }
-            if th.is_resolved {
-                let row = Line::styled(
+        }
+        // The chosen thread shows its comments whole; others show the
+        // first line and say how much more there is (NEX-55).
+        for c in &th.comments {
+            let who = c
+                .author_login
+                .as_deref()
+                .map_or("a deleted user".into(), clean);
+            let body: Vec<&str> = c.body.trim_end().lines().collect();
+            let first = body.first().copied().unwrap_or_default();
+            until = until.min(ngt_core::time::age_changes_at(now, c.created_at_ms));
+            let mut head = vec![Span::raw(format!(
+                "     {who} · {}: {}",
+                ago(now, c.created_at_ms),
+                clean(first)
+            ))];
+            let rest = body.len().saturating_sub(1);
+            if rest > 0 && !chosen {
+                head.push(Span::styled(
                     format!(
-                        " {mark} {} {}{line}{outdated} resolved",
-                        t.icons.ok,
-                        clean(&th.path)
+                        "  {} +{rest} {}",
+                        t.icons.ellipsis,
+                        if rest == 1 { "line" } else { "lines" }
                     ),
                     t.dim,
-                );
-                out.push(if chosen { row.style(t.selected) } else { row });
-                continue;
+                ));
             }
-            let row = Line::from(vec![
-                Span::raw(format!(" {mark} ")),
-                Span::styled(t.icons.pending, t.warn),
-                Span::raw(format!(" {}{line}{outdated}", clean(&th.path))),
-            ]);
-            out.push(if chosen { row.style(t.selected) } else { row });
-            // The last lines of the hunk: the code the thread is about.
-            if let Some(first) = th.comments.first() {
-                let hunk: Vec<&str> = first.diff_hunk.lines().collect();
-                for code in &hunk[hunk.len().saturating_sub(CODE_LINES)..] {
-                    out.push(Line::styled(format!("     {}", clean_code(code)), t.dim));
+            out.push(Line::from(head));
+            if chosen {
+                for l in body.iter().skip(1) {
+                    out.push(Line::raw(format!("       {}", clean(l))));
                 }
             }
-            // The chosen thread shows its comments whole; others show the
-            // first line and say how much more there is (NEX-55).
-            for c in &th.comments {
-                let who = c
-                    .author_login
-                    .as_deref()
-                    .map_or("a deleted user".into(), clean);
-                let body: Vec<&str> = c.body.trim_end().lines().collect();
-                let first = body.first().copied().unwrap_or_default();
-                let mut head = vec![Span::raw(format!(
-                    "     {who} · {}: {}",
-                    ago(now, c.created_at_ms),
-                    clean(first)
-                ))];
-                let rest = body.len().saturating_sub(1);
-                if rest > 0 && !chosen {
-                    head.push(Span::styled(
-                        format!(
-                            "  {} +{rest} {}",
-                            t.icons.ellipsis,
-                            if rest == 1 { "line" } else { "lines" }
-                        ),
-                        t.dim,
-                    ));
-                }
-                out.push(Line::from(head));
-                if chosen {
-                    for l in body.iter().skip(1) {
-                        out.push(Line::raw(format!("       {}", clean(l))));
-                    }
-                }
-            }
-            out.extend(cut(th.comments.len(), th.comments_total, "comments"));
         }
-        out.extend(cut(d.threads.len(), d.threads_total, "threads"));
-        (out, chosen_at)
+        out.extend(cut(th.comments.len(), th.comments_total, "comments", t));
+        (out, until)
     }
+}
+
+/// "showing 50 of 80 comments", when not all are shown.
+fn cut(shown: usize, total: u64, what: &str, t: &crate::theme::Theme) -> Option<Line<'static>> {
+    (total > shown as u64)
+        .then(|| Line::styled(format!("   showing {shown} of {total} {what}"), t.warn))
 }
 
 /// `1 file`, `2 files`; `1 new reply`, `2 new replies`.
@@ -1029,6 +1128,7 @@ impl Component for PrDetailView {
                 }
                 self.detail = view.detail.clone();
                 self.thread_order = thread_order(self.detail.as_ref());
+                self.threads_generation = self.threads_generation.wrapping_add(1);
                 self.missing = false;
                 // Threads can come and go: keep the choice on one that exists.
                 self.thread = self.thread.min(self.threads().len().saturating_sub(1));
@@ -1049,13 +1149,13 @@ impl Component for PrDetailView {
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let cols = usize::from(area.width.max(1));
-        let (head, thread_row) = self.head_rows(ctx, cols);
+        let head = self.head_rows(ctx, cols);
         let body = self.body_rows(cols);
         let total = head.len() + body.len();
         let max = u16::try_from(total.saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX);
         self.max_scroll.set(max);
         if self.follow.take()
-            && let Some(row) = thread_row
+            && let Some(row) = head.thread_row
         {
             // The chosen thread near the top, one row of context above.
             self.scroll
@@ -1063,7 +1163,7 @@ impl Component for PrDetailView {
         }
         // Only the rows on screen are built into the frame.
         let visible: Vec<Line<'static>> = head
-            .iter()
+            .rows()
             .chain(body.iter())
             .skip(usize::from(self.scroll.get().min(max)))
             .take(usize::from(area.height))

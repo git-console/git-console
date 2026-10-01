@@ -108,10 +108,20 @@ pub fn app_with_full_list() -> (App, Sink) {
     (app, term)
 }
 
-/// The PR view of the first PR at its limit (ADR 0017): 100 threads of 50
-/// comments, and 100 checks (NEX-73).
+/// The PR view of the first PR at its limit, with its first frame drawn:
+/// what a key in it costs (NEX-88).
 #[allow(dead_code)]
 pub fn app_with_every_thread() -> (App, Sink) {
+    let (app, mut term) = app_with_every_thread_arrived();
+    draw_synced(&mut term, |f| app.render(f)).unwrap();
+    (app, term)
+}
+
+/// The PR view of the first PR at its limit (ADR 0017): 100 threads of 50
+/// comments, and 100 checks (NEX-73). Its detail arrived; no frame shows
+/// it yet.
+#[allow(dead_code)]
+pub fn app_with_every_thread_arrived() -> (App, Sink) {
     use crossterm::event::{KeyCode, KeyEvent};
     use ngt_core::cache::{
         CheckKind, CheckRecord, CommentRecord, PrDetailView, PrView, ThreadRecord,
