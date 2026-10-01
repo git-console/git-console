@@ -560,6 +560,7 @@ fn the_wheel_moves_the_list_and_the_switch_turns_it_off() {
 /// Debug builds take the budget from `NGT_DEBUG_FRAME_BUDGET_MS`: 0 makes
 /// every frame slow.
 #[test]
+#[cfg_attr(not(debug_assertions), ignore = "slow-frame probe needs a debug build")]
 fn a_run_logs_its_phases_and_slow_frames() {
     let _one_at_a_time = serial();
     let sb = Sandbox::new("timing");

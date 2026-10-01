@@ -299,6 +299,16 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A snoozed PR wakes when a waiting workflow changes its CI state, even
+  when GitHub's rollup stays successful (NEX-124).
+- `next` requires known successful CI and an approved review before it
+  lists a PR as ready to merge (NEX-124).
+- Invalid Unicode time filters return a usage error instead of a panic
+  (NEX-124).
+- Partial commit lists keep cached messages. Only a complete list can
+  remove commits after a force push (NEX-124).
+- Daily cache pruning clears deleted text from the search indexes, as
+  manual pruning already did (NEX-124).
 - A new cache wrote its first session's syncs up to 5 times slower, and
   slower as it grew: planner statistics taken while the search index was
   nearly empty. A sync that changes 50 PRs in a 10,000-PR cache now

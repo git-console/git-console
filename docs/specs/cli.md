@@ -80,6 +80,14 @@ show the same text.
 | `activity [--repo R] [--actor LOGIN] [--type T]… [--since WHEN]` | Opens the feed of my world's events (also `a`). `T`: push, force-push, merge, branch (branch events show only when asked). `WHEN`: `30m`, `12h`, `7d` (default) or `last` (since I last looked), at most 90 days | Records in insertion order; see "Agents" below. `last` is refused: pass `--after` |
 | `landed [--repo R] [--since WHEN]` | Opens what landed on my world's default branches (also `L`): each commit with its PR (`#n`, `direct`, or unknown), its CI (pass, fail, running, cancelled, no runs, unknown) and the first release that holds it (a tag, `unreleased`, `no releases`, or unknown). Enter opens the commit's PR. A revert says what it reverts, and a reverted commit what reverted it. On a red commit, a footer says per red workflow what changed since it was last green. `WHEN`: `30m`, `12h`, `1d` (default) up to `30d` | A snapshot of the window as records; see "Agents" below |
 
+`next` includes `ready_to_merge` only when the stored review is approved,
+CI is known and successful, and the merge verdict is ready. A ready verdict
+alone is not sufficient. Invalid `--since` text, including a Unicode suffix,
+returns a usage error (2).
+Snooze compares CI at its stored read time, including waiting workflows.
+A new waiting-workflow result can wake a PR even if the host rollup stays
+successful. Time passing alone does not wake it.
+
 ## Agents (NEX-62)
 
 `ngt activity`, `ngt landed` and `ngt pr status` print a `meta` record,

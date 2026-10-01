@@ -149,6 +149,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   sides.
 
 ## Learned so far
+- Test both manual and daily pruning when you check that private text
+  leaves the file. Both paths must rewrite the FTS indexes in the prune
+  transaction. A partial commit list cannot prove that a cached commit
+  is gone; compare its length with the host's total before deleting.
+- The terminal slow-frame test uses a debug-only budget override. It is
+  ignored in release; the release startup and key timing tests still run.
+- Snooze fingerprints use CI at its stored read time, including waiting
+  workflows. The host rollup alone can stay green while shown CI changes.
 - SQLite gives its `-wal` and `-shm` files the main file's mode. Create the
   DB file 0600 before opening it and the side files follow.
 - `libsqlite3-sys` is built with `opt-level = 3` in dev and test

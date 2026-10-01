@@ -626,7 +626,8 @@ impl Since {
             return Ok(Self::LastLooked);
         }
         let bad = || format!("`{text}` is not a time; use 30m, 12h, 7d or last");
-        let (n, unit) = text.split_at(text.len().saturating_sub(1));
+        let unit_at = text.char_indices().next_back().map_or(0, |(at, _)| at);
+        let (n, unit) = text.split_at(unit_at);
         let n: u64 = n.parse().map_err(|_| bad())?;
         let secs = match unit {
             "m" => n.checked_mul(60),
@@ -822,7 +823,7 @@ mod feed_tests {
         );
         assert_eq!(Since::parse("7d").unwrap(), Since::Ago(DEFAULT_SINCE));
         assert_eq!(Since::parse("last").unwrap(), Since::LastLooked);
-        for bad in ["", "0d", "7", "7w", "-1d", "d", "91d"] {
+        for bad in ["", "0d", "7", "7w", "-1d", "d", "91d", "7é", "日", "7🕒"] {
             assert!(Since::parse(bad).is_err(), "{bad}");
         }
     }

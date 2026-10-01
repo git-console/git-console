@@ -3349,33 +3349,49 @@ fn holds(bytes: &[u8], word: &str) -> bool {
 /// leave the file, the WAL and the full-text index, not only the rows.
 #[tokio::test]
 async fn pruned_text_leaves_the_file() {
-    let dir = Dir::new("secure-delete");
-    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-    let day = 24 * 60 * 60 * 1000;
-    let mut secret = pr(1, 3, "zqxjkvtitleword", 3);
-    secret.body = "wvbnmqbodyword".into();
-    cache
-        .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "a", 1), secret]))
-        .await
-        .unwrap();
-    cache
-        .record_section_fetch(fetch("s", 1, true, vec![pr(1, 1, "a", 1)]))
-        .await
-        .unwrap();
-    let before = file_bytes(&cache);
-    assert!(
-        holds(&before, "zqxjkvtitleword"),
-        "the test sees stored text"
-    );
-    assert_eq!(cache.prune(31 * day, vec!["s".into()]).await.unwrap(), 1);
-    let after = file_bytes(&cache);
-    for word in ["zqxjkvtitleword", "wvbnmqbodyword"] {
-        assert!(!holds(&after, word), "`{word}` is still in the file");
-    }
-    // NEX-32: the trigram index holds three characters at a time.
-    assert!(holds(&before, "zqx"), "the test sees a trigram");
-    for trigram in ["zqx", "wvb"] {
-        assert!(!holds(&after, trigram), "`{trigram}` is still in the file");
+    for daily in [false, true] {
+        let dir = Dir::new(if daily {
+            "secure-delete-daily"
+        } else {
+            "secure-delete"
+        });
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let day = 24 * 60 * 60 * 1000;
+        let mut secret = pr(1, 3, "zqxjkvtitleword", 3);
+        secret.body = "wvbnmqbodyword".into();
+        cache
+            .record_section_fetch(fetch("s", 0, true, vec![pr(1, 1, "a", 1), secret]))
+            .await
+            .unwrap();
+        cache
+            .record_section_fetch(fetch("s", 1, true, vec![pr(1, 1, "a", 1)]))
+            .await
+            .unwrap();
+        let before = file_bytes(&cache);
+        assert!(
+            holds(&before, "zqxjkvtitleword"),
+            "the test sees stored text"
+        );
+        if daily {
+            assert_eq!(
+                cache
+                    .prune_if_due(31 * day, vec!["s".into()])
+                    .await
+                    .unwrap(),
+                Some(1)
+            );
+        } else {
+            assert_eq!(cache.prune(31 * day, vec!["s".into()]).await.unwrap(), 1);
+        }
+        let after = file_bytes(&cache);
+        for word in ["zqxjkvtitleword", "wvbnmqbodyword"] {
+            assert!(!holds(&after, word), "`{word}` is still in the file");
+        }
+        // NEX-32: the trigram index holds three characters at a time.
+        assert!(holds(&before, "zqx"), "the test sees a trigram");
+        for trigram in ["zqx", "wvb"] {
+            assert!(!holds(&after, trigram), "`{trigram}` is still in the file");
+        }
     }
 }
 
@@ -3918,6 +3934,11 @@ mod search_more {
         other.pr = pr(1, 2, "b", 20);
         cache.record_pr_detail(250, other).await.unwrap();
         let before = keys(cache.clone()).await;
+        // A partial page cannot say which stored commits are gone.
+        let mut partial = commits(&[('a', "Add retries")]);
+        partial.commits.as_mut().unwrap().total = 101;
+        cache.record_pr_detail(260, partial).await.unwrap();
+        assert_eq!(cache.search("zqxwidget".into(), 10).await.unwrap().total, 1);
         // A force push: `b` is gone, `c` is new; `a` keeps its row.
         cache
             .record_pr_detail(300, commits(&[('a', "Add retries"), ('c', "Tidy")]))
@@ -4089,6 +4110,46 @@ mod next {
             .iter()
             .map(|r| (r.pr.id.number, r.reasons.iter().map(Reason::code).collect()))
             .collect()
+    }
+
+    /// A host merge state alone does not meet the queue's requirement
+    /// for known green CI and an approved review decision.
+    #[tokio::test]
+    async fn ready_requires_green_ci_and_an_approved_review() {
+        let dir = Dir::new("next-ready-facts");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let states = [
+            (Some(CiState::Success), Some(ReviewDecision::Approved)),
+            (Some(CiState::Pending), Some(ReviewDecision::Approved)),
+            (Some(CiState::Expected), Some(ReviewDecision::Approved)),
+            (None, Some(ReviewDecision::Approved)),
+            (Some(CiState::Success), Some(ReviewDecision::ReviewRequired)),
+            (Some(CiState::Success), None),
+        ];
+        let mut prs: Vec<_> = states
+            .iter()
+            .enumerate()
+            .map(|(i, (ci, review))| row(i as u64 + 1, 10, *ci, *review))
+            .collect();
+        let mut unknown_ci = prs[0].clone();
+        unknown_ci.number = 7;
+        unknown_ci.node_id = "PR_1_7".into();
+        unknown_ci.details.as_mut().unwrap().ci_known = false;
+        unknown_ci.details.as_mut().unwrap().ci_state = None;
+        prs.push(unknown_ci);
+        let mut unknown_review = prs[0].clone();
+        unknown_review.number = 8;
+        unknown_review.node_id = "PR_1_8".into();
+        unknown_review.details.as_mut().unwrap().review_known = false;
+        unknown_review.details.as_mut().unwrap().review_decision = None;
+        prs.push(unknown_review);
+        store(&cache, Source::Mine, prs.clone()).await;
+        for p in prs {
+            stored_detail(&cache, p, facts("CLEAN", None)).await;
+        }
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(codes(&q), [(1, vec!["ready_to_merge"])]);
+        assert_eq!(q.unknown.state_not_known, 3);
     }
 
     /// Every reason from stored facts, others first, the oldest update

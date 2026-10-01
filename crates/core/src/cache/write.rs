@@ -744,18 +744,21 @@ pub(super) fn record_pr_detail(
             .map_err(|e| Error::cache("store comment", e))?;
         }
     }
-    // A commit's message never changes: keep the ones still there, drop
-    // the ones gone (a force push), add the new ones. The search indexes
-    // then change only for what changed (NEX-32).
+    // A commit's message never changes. Only a complete list proves that
+    // a commit is gone (a force push); a partial list keeps cached messages.
+    // The search indexes change only for what changed (NEX-32).
     if let Some(c) = &d.commits {
-        let oids = serde_json::to_string(&c.messages.iter().map(|m| &m.oid).collect::<Vec<_>>())
-            .expect("strings serialize");
-        tx.execute(
-            "DELETE FROM pr_commits
-             WHERE pr_pk = ?1 AND oid NOT IN (SELECT value FROM json_each(?2))",
-            params![pk, oids],
-        )
-        .map_err(|e| Error::cache("drop gone commits", e))?;
+        if c.messages.len() as u64 == c.total {
+            let oids =
+                serde_json::to_string(&c.messages.iter().map(|m| &m.oid).collect::<Vec<_>>())
+                    .expect("strings serialize");
+            tx.execute(
+                "DELETE FROM pr_commits
+                 WHERE pr_pk = ?1 AND oid NOT IN (SELECT value FROM json_each(?2))",
+                params![pk, oids],
+            )
+            .map_err(|e| Error::cache("drop gone commits", e))?;
+        }
         for m in &c.messages {
             tx.execute(
                 "INSERT INTO pr_commits (pr_pk, oid, message) VALUES (?1, ?2, ?3)
@@ -1528,13 +1531,6 @@ pub(super) fn prune(conn: &mut Connection, now_ms: i64, sections: &[String]) -> 
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin prune", e))?;
     let deleted = prune_in(&tx, now_ms, sections)?;
-    if deleted > 0 {
-        // A deleted row leaves only a delete marker in the full-text
-        // indexes; its terms stay in older segments. Rewriting both drops
-        // them, and `secure_delete` zeroes the freed pages (NEX-83,
-        // NEX-32). About 1 s at 10,000 PRs, at most once a day.
-        rewrite_indexes(&tx, super::schema::SEARCH_INDEXES)?;
-    }
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
     after_prune(conn, deleted);
     Ok(deleted)
@@ -1667,6 +1663,12 @@ fn prune_in(tx: &rusqlite::Transaction<'_>, now_ms: i64, sections: &[String]) ->
         [],
     )
     .map_err(|e| Error::cache("prune repos", e))?;
+    if deleted > 0 {
+        // Both manual and daily pruning must remove old FTS segments.
+        // `secure_delete` then zeroes the freed pages (NEX-83, NEX-32).
+        // About 1 s at 10,000 PRs, at most once a day in the session.
+        rewrite_indexes(tx, super::schema::SEARCH_INDEXES)?;
+    }
     Ok(deleted)
 }
 

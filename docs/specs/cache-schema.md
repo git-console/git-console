@@ -223,9 +223,10 @@ the WAL, so a pruned headline leaves the file.
 Schema step 27 stores each PR's own commits (`pr_commits`: the first 100
 of the detail fetch, keyed by `commit_pk`, one row per PR and oid) with
 the same two indexes over their messages. A commit's message never
-changes: a detail write deletes the commits no longer in the PR and adds
-the new ones, so the indexes change only for what changed. An answer that
-did not ask for commits keeps the stored ones.
+changes: a complete detail list deletes the commits no longer in the PR
+and adds the new ones, so the indexes change only for what changed. A
+partial list adds messages but keeps cached commits that it did not return.
+An answer that did not ask for commits keeps the stored ones.
 
 Schema step 28 (NEX-81) adds, for `pr threads`, each comment's
 `author_association` and `state` (`SUBMITTED`, or `PENDING` for the
@@ -571,8 +572,9 @@ and the records say `"unknown"`. The next detail fetch fills them.
       (`wal_checkpoint(TRUNCATE)`), without waiting: when another process
       reads, a later checkpoint does it.
     - Retention means the text is gone: `secure_delete` overwrites
-      deleted rows and freed pages. A prune that deleted rows rewrites
-      both search indexes (FTS5 `optimize`), which drops the deleted
+      deleted rows and freed pages. Manual and daily pruning use the same
+      transaction. A prune that deleted PR rows rewrites all search indexes
+      (FTS5 `optimize`), which drops the deleted
       rows' terms, then empties the WAL. About 1 s at 10,000 PRs, at most
       once a day. Schema step 22 used FTS5 `secure-delete` instead; step
       25 turned it off: it made a sync that changes 50 bodies in a

@@ -240,7 +240,12 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         match verdict {
             // Ready means approved and green (the scope): GitHub also
             // allows a merge while checks that are not required fail.
-            Verdict::Ready if own.is_empty() => own.push(Reason::ReadyToMerge),
+            Verdict::Ready
+                if d.review() == Some(Some(ReviewDecision::Approved))
+                    && d.ci(now_ms) == crate::ci::CiNow::Known(Some(CiState::Success)) =>
+            {
+                own.push(Reason::ReadyToMerge)
+            }
             Verdict::Ready => {}
             Verdict::InQueue(q) => own.push(Reason::InMergeQueue(q)),
             Verdict::Blocked => {
@@ -288,9 +293,13 @@ pub fn fingerprint(pr: &PrSummary) -> String {
     format!(
         "{}|{}|{}",
         d.and_then(|d| d.head_sha.as_deref()).unwrap_or("-"),
-        d.filter(|d| d.ci_known)
-            .and_then(|d| d.ci_state)
-            .map_or("-", |c| c.as_str()),
+        // Compare CI at its stored read time: waiting workflows affect
+        // its state, but time passing alone must not wake a snooze.
+        d.and_then(|d| match d.ci(d.ci_at_ms) {
+            crate::ci::CiNow::Known(ci) => ci,
+            crate::ci::CiNow::Unknown(_) => None,
+        })
+        .map_or("-", |c| c.as_str()),
         d.and_then(|d| d.review())
             .flatten()
             .map_or("-", |r| r.as_str()),
@@ -517,6 +526,27 @@ mod tests {
             fingerprint(&pr(1, "ccc", Some(CiState::Pending))),
             fingerprint(&b)
         );
+    }
+
+    /// A workflow that stops waiting changes the displayed CI even when
+    /// GitHub's rollup stays successful. That change must wake a snooze.
+    #[test]
+    fn a_waiting_workflow_changes_the_snooze_fingerprint() {
+        let mut waiting = pr(1, "aaa", Some(CiState::Success));
+        waiting.details.as_mut().unwrap().waiting = Some(1);
+        let mut finished = waiting.clone();
+        finished.details.as_mut().unwrap().waiting = Some(0);
+        assert_ne!(
+            waiting.details.as_ref().unwrap().ci(1),
+            finished.details.as_ref().unwrap().ci(1),
+        );
+        assert_ne!(fingerprint(&waiting), fingerprint(&finished));
+        let snoozes = [(waiting.id.to_string(), fingerprint(&waiting))]
+            .into_iter()
+            .collect();
+        let (shown, woken) = split(queue(vec![finished], true), &snoozes);
+        assert_eq!(shown.queue.rows.len(), 1);
+        assert_eq!(woken, [waiting.id.to_string()]);
     }
 
     /// The store is one private file per account; a broken file reads as
