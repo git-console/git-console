@@ -13,9 +13,11 @@ expression: v
     {
       "author": "author-1",
       "draft": false,
+      "facts_read_at_ms": null,
       "group": 1,
       "id": "pr:gh:1001:10001",
       "number": 10001,
+      "old_facts": false,
       "read_at_ms": "[time]",
       "reasons": [
         {
@@ -35,9 +37,11 @@ expression: v
     {
       "author": "author-0",
       "draft": true,
+      "facts_read_at_ms": null,
       "group": 1,
       "id": "pr:gh:1000:10000",
       "number": 10000,
+      "old_facts": false,
       "read_at_ms": "[time]",
       "reasons": [
         {
@@ -58,6 +62,7 @@ expression: v
   "meta": {
     "account": "speed@github.com",
     "command": "next",
+    "old_facts": 0,
     "read_at_ms": "[time]",
     "schema": 1,
     "snoozed": 0,
@@ -65,20 +70,29 @@ expression: v
       {
         "complete": true,
         "error": null,
+        "hidden": null,
         "source": "review_requested",
-        "synced_at_ms": "[time]"
+        "synced_at_ms": "[time]",
+        "total": 2,
+        "waiting_error": null
       },
       {
         "complete": null,
         "error": null,
+        "hidden": null,
         "source": "mine",
-        "synced_at_ms": null
+        "synced_at_ms": null,
+        "total": null,
+        "waiting_error": null
       },
       {
         "complete": null,
         "error": null,
+        "hidden": null,
         "source": "reviewed",
-        "synced_at_ms": null
+        "synced_at_ms": null,
+        "total": null,
+        "waiting_error": null
       }
     ],
     "trust": {
@@ -95,7 +109,8 @@ expression: v
       "repo",
       "title",
       "author",
-      "blockers"
+      "blockers",
+      "waiting_error"
     ]
   }
 }

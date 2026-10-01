@@ -5365,7 +5365,11 @@ mod next_view {
     use ngt_core::next::{NextQueue, NextRow, Reason, Shown, Source, Unknown};
 
     fn row(pr: PrSummary, reasons: Vec<Reason>) -> NextRow {
-        NextRow { pr, reasons }
+        NextRow {
+            pr,
+            reasons,
+            facts_at_ms: None,
+        }
     }
 
     /// One of each group, one PR with two reasons, one snoozed, and two
@@ -5455,6 +5459,54 @@ mod next_view {
     #[test]
     fn next_ascii_80x24() {
         insta::assert_snapshot!(with_queue(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-126 (founder, 2026-10-01): a merge reason on facts older than
+    /// 5 minutes says their age, in the warn colour, where the PR's update
+    /// age stands; the header counts such rows. Fresh facts change nothing.
+    fn with_old_facts() -> Harness {
+        let mut s = shown();
+        s.queue.rows[3].facts_at_ms = Some(NOW - 2 * HOUR); // blocked
+        s.queue.rows[4].facts_at_ms = Some(NOW - MIN); // in the queue, fresh
+        s.queue.rows[5].facts_at_ms = Some(NOW - 3 * DAY); // ready
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, s, false, None);
+        h
+    }
+
+    #[test]
+    fn next_old_facts_80x24() {
+        insta::assert_snapshot!(with_old_facts().screen(80, 24));
+    }
+
+    #[test]
+    fn next_old_facts_200x50() {
+        insta::assert_snapshot!(with_old_facts().screen(200, 50));
+    }
+
+    #[test]
+    fn old_facts_take_the_warn_style() {
+        let h = with_old_facts();
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let find = |text: &str| -> ratatui::style::Style {
+            for y in 0..30u16 {
+                let line: String = (0..120u16)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect();
+                if let Some(at) = line.find(text) {
+                    let x = line[..at].chars().count() as u16;
+                    return buf[(x, y)].style();
+                }
+            }
+            panic!("`{text}` is not on the screen");
+        };
+        let warn = find("2 not known");
+        assert_eq!(find("2 with old facts"), warn);
+        assert_eq!(find("facts 2h ago"), warn);
+        assert_eq!(find("facts 3d ago"), warn);
+        assert_ne!(find("5h ago"), warn, "a fresh row keeps its update age");
     }
 
     #[test]

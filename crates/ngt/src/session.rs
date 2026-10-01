@@ -249,44 +249,14 @@ pub async fn watch_pr(
     .await
 }
 
-/// `ngt next --sync` (NEX-64): the three built-in searches, then the
-/// details of my PRs, so their merge state is known. A search that stops
-/// is the command's error; a detail that fails is logged, and its PR
-/// counts as not read.
+/// `ngt next --sync` (NEX-64): see [`ngt_core::next::sync`].
 async fn next_sync<P: ngt_core::provider::Provider>(
     provider: &P,
     cache: &Cache,
     sections: &[Section],
 ) -> Result<()> {
     let configured: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
-    for source in ngt_core::next::Source::ALL {
-        let section = source.section();
-        ngt_core::session::sync_section(
-            provider,
-            cache,
-            &section,
-            &configured,
-            ngt_core::time::now_ms,
-            0,
-        )
-        .await
-        .map_err(|f| f.error)?;
-    }
-    let inputs = cache.next_inputs(ngt_core::session::LIST_LIMIT).await?;
-    for pr in inputs.mine.iter().take(ngt_core::next::DETAILS) {
-        let target = ngt_core::grammar::PrTarget::Id(pr.id.clone());
-        if let Err(e) =
-            ngt_core::agent::fetch_pr(provider, cache, &target, ngt_core::time::now_ms).await
-        {
-            tracing::warn!(
-                code = e.code().as_str(),
-                "next: a detail failed: {}",
-                e.log_text()
-            );
-        }
-    }
-    tracing::info!(mine = inputs.mine.len(), "next synced for a command");
-    Ok(())
+    ngt_core::next::sync(provider, cache, &configured, ngt_core::time::now_ms).await
 }
 
 /// `ngt ci rerun` (NEX-31, ADR 0024): read the PR fresh, list the failed

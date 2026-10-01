@@ -1013,7 +1013,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
                     out.chain = Some(chain);
                     out.releases = Some(read);
                 }
-                Err(e) if crate::events::stops_all(&e) => return Err(e),
+                Err(e) if e.stops_all() => return Err(e),
                 Err(e) => {
                     tracing::warn!(
                         code = e.code().as_str(),

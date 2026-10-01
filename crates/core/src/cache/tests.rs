@@ -4157,6 +4157,46 @@ mod next {
             .collect()
     }
 
+    /// NEX-126: a merge reason carries the read time of the stored detail
+    /// it rests on. Older than `STALE_MS` (a refresh failed, or the PR is
+    /// past the `DETAILS` cap), the row says its facts are old; a reason
+    /// from the list query has no such time.
+    #[tokio::test]
+    async fn a_merge_reason_carries_the_age_of_its_facts() {
+        let dir = Dir::new("next-facts-age");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let green = |n| {
+            row(
+                n,
+                10,
+                Some(CiState::Success),
+                Some(ReviewDecision::Approved),
+            )
+        };
+        let mut failing = row(
+            3,
+            10,
+            Some(CiState::Failure),
+            Some(ReviewDecision::Approved),
+        );
+        failing.details.as_mut().unwrap().head_sha = Some("c".repeat(40));
+        store(&cache, Source::Mine, vec![green(1), green(2), failing]).await;
+        // 1: ready, facts read long ago. 2: in the queue, read just now.
+        stored_detail(&cache, green(1), facts("CLEAN", None)).await;
+        let mut fresh = detail(vec![], vec![]);
+        fresh.pr = green(2);
+        fresh.merge = Some(facts("CLEAN", Some(1)));
+        cache.record_pr_detail(NOW - 1_000, fresh).await.unwrap();
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        let at = |n: u64| q.rows.iter().find(|r| r.pr.id.number == n).unwrap();
+        assert_eq!(at(1).facts_at_ms, Some(200));
+        assert_eq!(at(1).old_facts(NOW), Some(200));
+        assert_eq!(at(2).facts_at_ms, Some(NOW - 1_000));
+        assert_eq!(at(2).old_facts(NOW), None, "fresh facts");
+        assert_eq!(at(3).facts_at_ms, None, "CI comes from the list query");
+        assert_eq!(q.old_facts(NOW), 1);
+    }
+
     /// A host merge state alone does not meet the queue's requirement
     /// for known green CI and an approved review decision.
     #[tokio::test]

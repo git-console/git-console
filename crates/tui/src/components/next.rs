@@ -171,7 +171,12 @@ impl NextView {
             _ => t.good,
         };
         let pr_ref = row.pr.pr_ref.to_string();
-        let age = ago(ctx.now_ms, row.pr.updated_at_ms);
+        // A merge reason on old facts says how old they are, instead of
+        // when the PR changed (founder, 2026-10-01; NEX-126).
+        let (age, age_style) = match row.old_facts(ctx.now_ms) {
+            Some(at) => (format!("facts {}", ago(ctx.now_ms, at)), t.warn),
+            None => (ago(ctx.now_ms, row.pr.updated_at_ms), t.dim),
+        };
         let reasons = fit(&Self::reasons(row), REASONS_W, ctx.theme.icons.ellipsis);
         let fixed = 1 + REASONS_W + 2 + width(&pr_ref) + 2 + 2 + width(&age) + 1;
         Line::from(vec![
@@ -185,7 +190,7 @@ impl NextView {
                 cols.saturating_sub(fixed),
                 t.icons.ellipsis,
             )),
-            Span::styled(format!("  {age}"), t.dim),
+            Span::styled(format!("  {age}"), age_style),
         ])
     }
 
@@ -212,6 +217,10 @@ impl NextView {
         let unknown = u.merge_not_read + u.state_not_known + u.review_not_known;
         if unknown > 0 {
             spans.push(Span::styled(format!(" · {unknown} not known"), t.warn));
+        }
+        let old = q.old_facts(ctx.now_ms);
+        if !self.snoozed && old > 0 {
+            spans.push(Span::styled(format!(" · {old} with old facts"), t.warn));
         }
         // The stalest search says how old the queue is; one that never
         // synced makes it "not synced yet".

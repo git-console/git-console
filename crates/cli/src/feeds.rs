@@ -220,11 +220,15 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
             .map(|r| {
                 let reasons: Vec<&str> = r.reasons.iter().map(|x| x.code()).collect();
                 format!(
-                    "{}#{}  {}  [{}]{}",
+                    "{}#{}  {}  [{}]{}{}",
                     clean(&r.pr.pr_ref.full_name),
                     r.pr.pr_ref.number,
                     clean(&r.pr.title),
                     reasons.join(", "),
+                    match r.old_facts(src.now_ms) {
+                        Some(at) => format!("  (facts {})", ngt_core::time::ago(src.now_ms, at)),
+                        None => String::new(),
+                    },
                     if snooze::holds(&snoozes, &r.pr) {
                         "  (snoozed)"
                     } else {
@@ -243,9 +247,28 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
         if unknown > 0 {
             notes.push(format!("{unknown} PRs not known yet"));
         }
+        let old = q.old_facts(src.now_ms);
+        if old > 0 {
+            notes.push(format!("{old} with old facts"));
+        }
+        let failed = q
+            .sources
+            .iter()
+            .filter_map(|(_, s)| s.as_ref())
+            .filter(|s| s.last_error.is_some())
+            .count();
+        if failed > 0 {
+            notes.push(format!("{failed} of 3 searches failed last time"));
+        }
+        if q.sources
+            .iter()
+            .any(|(_, s)| s.as_ref().is_some_and(|s| s.waiting_error.is_some()))
+        {
+            notes.push("waiting workflows not read: CI may be wrong".into());
+        }
         // A sync helps only a search that never ran or a merge state not
-        // read; CI or reviews GitHub did not give stay unknown.
-        if never > 0 || u.merge_not_read > 0 {
+        // read or old; CI or reviews GitHub did not give stay unknown.
+        if never > 0 || u.merge_not_read > 0 || old > 0 || failed > 0 {
             notes.push("run with --sync".into());
         }
         lines.push(format!(
@@ -264,7 +287,7 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
     let rows = q
         .rows
         .iter()
-        .map(|r| agent::next_row(r, &vis, &snoozes))
+        .map(|r| agent::next_row(r, src.now_ms, &vis, &snoozes))
         .collect();
     Ok(render(
         out,

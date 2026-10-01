@@ -231,7 +231,7 @@ pub async fn sync_world<P: crate::provider::Provider>(
                         cache.record_repo(repo, started).await?;
                         id
                     }
-                    Err(e) if stops_all(&e) => return Err(e),
+                    Err(e) if e.stops_all() => return Err(e),
                     Err(e) => {
                         tracing::warn!(code = e.code().as_str(), "a config repo cannot be read");
                         unknown_config.push((name.clone(), e.to_string()));
@@ -278,7 +278,7 @@ pub async fn sync_world<P: crate::provider::Provider>(
                         cache
                             .record_landed_failure(repo, started, e.to_string())
                             .await?;
-                        if stops_all(&e) {
+                        if e.stops_all() {
                             return Err(e);
                         }
                         out.failed.push((repo, e.to_string()));
@@ -294,7 +294,7 @@ pub async fn sync_world<P: crate::provider::Provider>(
                 cache
                     .record_events_failure(repo, started, e.to_string())
                     .await?;
-                if stops_all(&e) {
+                if e.stops_all() {
                     return Err(e);
                 }
                 out.failed.push((repo, e.to_string()));
@@ -309,7 +309,7 @@ pub async fn sync_world<P: crate::provider::Provider>(
     for (repo, name) in due {
         match provider.ci_retention(&name).await {
             Ok(days) => cache.record_retention(repo, days, clock()).await?,
-            Err(e) if stops_all(&e) => return Err(e),
+            Err(e) if e.stops_all() => return Err(e),
             Err(e) => tracing::warn!(
                 code = e.code().as_str(),
                 "CI retention of repo {repo}: {}",
@@ -413,7 +413,7 @@ pub async fn resync<P: crate::provider::Provider>(
             .await?
             .map_or_else(|| id.to_string(), |r| r.full_name);
         let result = resync_repo(provider, cache, id, clock).await;
-        let stop = result.as_ref().is_err_and(stops_all);
+        let stop = result.as_ref().is_err_and(crate::Error::stops_all);
         if let Err(e) = &result {
             tracing::warn!(
                 code = e.code().as_str(),
@@ -441,14 +441,6 @@ async fn remove_scratch(dir: std::path::PathBuf) {
 
 /// Repos whose CI retention one world sync reads at most.
 pub const RETENTION_PER_RUN: usize = 20;
-
-/// A rate limit or a refused token: every next request fails too.
-pub(crate) fn stops_all(e: &crate::Error) -> bool {
-    matches!(
-        e.code(),
-        crate::ErrorCode::RateLimited | crate::ErrorCode::Auth
-    )
-}
 
 #[cfg(test)]
 mod tests {

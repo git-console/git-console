@@ -925,6 +925,8 @@ struct Session<P> {
     events_problem: Option<String>,
     /// Why `:next`'s last sync stopped (NEX-64).
     next_problem: Option<String>,
+    /// What `:next` showed last: a failed read sends it again (NEX-126).
+    next_shown: Option<std::sync::Arc<crate::next::Shown>>,
     /// Why the last snooze or wake was not saved; cleared by the next
     /// one that is.
     snooze_problem: Option<String>,
@@ -1953,9 +1955,22 @@ impl<P: Provider + Send + Sync> Session<P> {
                     e.log_text()
                 );
                 self.next_problem = Some(e.to_string());
+                // The view keeps what it showed, and says why it did not
+                // change (NEX-126).
+                let shown = self.next_shown.clone().unwrap_or_default();
+                self.send(Update::Next {
+                    shown,
+                    syncing,
+                    problem: self.next_problem.clone(),
+                })
+                .await;
                 return false;
             }
         };
+        // A search that failed, or a read of waiting workflows that
+        // failed, is in the cache, also when another ngt synced: its
+        // rows may be old, or "passing" may hide a waiting workflow.
+        let stored = stored_next_problems(&inputs.syncs);
         let stale = inputs.syncs.iter().any(|(_, s)| {
             s.as_ref()
                 .and_then(|s| s.last_synced_at_ms)
@@ -1983,13 +1998,19 @@ impl<P: Provider + Send + Sync> Session<P> {
                 tracing::warn!("cannot save the snoozes: {}", e.log_text());
             }
         }
+        let shown = std::sync::Arc::new(shown);
+        self.next_shown = Some(shown.clone());
+        // This session's own sync error first; it is also the stored one.
+        let mut problems: Vec<String> = match &self.next_problem {
+            Some(p) => vec![p.clone()],
+            None => stored.searches,
+        };
+        problems.extend(stored.waiting);
+        problems.extend(self.snooze_problem.clone());
         self.send(Update::Next {
-            shown: std::sync::Arc::new(shown),
+            shown,
             syncing,
-            problem: match (&self.next_problem, &self.snooze_problem) {
-                (Some(a), Some(b)) => Some(format!("{a}; {b}")),
-                (a, b) => a.clone().or_else(|| b.clone()),
-            },
+            problem: (!problems.is_empty()).then(|| problems.join("; ")),
         })
         .await;
         stale
@@ -2034,27 +2055,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let clock = self.clock;
         let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
         Some(Box::pin(async move {
-            let result = async {
-                for source in crate::next::Source::ALL {
-                    sync_section(&*provider, &cache, &source.section(), &configured, clock, 0)
-                        .await
-                        .map_err(|f| f.error)?;
-                }
-                let inputs = cache.next_inputs(LIST_LIMIT).await?;
-                for pr in inputs.mine.iter().take(crate::next::DETAILS) {
-                    let target = PrTarget::Id(pr.id.clone());
-                    if let Err(e) = crate::agent::fetch_pr(&*provider, &cache, &target, clock).await
-                    {
-                        tracing::warn!(
-                            code = e.code().as_str(),
-                            ":next: a detail failed: {}",
-                            e.log_text()
-                        );
-                    }
-                }
-                Ok(())
-            }
-            .await;
+            let result = crate::next::sync(&*provider, &cache, &configured, clock).await;
             Done::NextSynced(cache.path().to_owned(), result)
         }))
     }
@@ -2568,6 +2569,7 @@ pub async fn run<P, C, F>(
         events_next_ms: None,
         events_problem: None,
         next_problem: None,
+        next_shown: None,
         snooze_problem: None,
         visible: 0,
         updates,
@@ -3109,6 +3111,35 @@ async fn refresh_since_review<P: Provider>(
     cache
         .record_since_review(id.clone(), started, changes)
         .await
+}
+
+/// The failures the cache holds for `:next`'s searches.
+struct StoredProblems {
+    searches: Vec<String>,
+    waiting: Vec<String>,
+}
+
+fn stored_next_problems(
+    syncs: &[(crate::next::Source, Option<crate::cache::SyncStatus>)],
+) -> StoredProblems {
+    let mut out = StoredProblems {
+        searches: Vec::new(),
+        waiting: Vec::new(),
+    };
+    for status in syncs.iter().filter_map(|(_, s)| s.as_ref()) {
+        if let Some(e) = &status.last_error
+            && !out.searches.contains(&e.message)
+        {
+            out.searches.push(e.message.clone());
+        }
+        if let Some(w) = &status.waiting_error {
+            let text = format!("waiting workflows not read: {w}");
+            if !out.waiting.contains(&text) {
+                out.waiting.push(text);
+            }
+        }
+    }
+    out
 }
 
 fn connecting<'a, P, C, F>(connect: &mut C) -> Pending<'a, P>

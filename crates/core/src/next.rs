@@ -53,6 +53,40 @@ impl Source {
     }
 }
 
+/// `:next`'s sync, for the TUI and `ngt next --sync`: the three built-in
+/// searches, then the details of my PRs (at most `DETAILS`), so their
+/// merge facts are fresh. A failed search stops the sync with its error,
+/// and so does a rate limit or a refused token during the details: every
+/// next request would fail too (NEX-126). Another failed detail is logged;
+/// its PR keeps its stored facts, which then show their age.
+pub async fn sync<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    configured: &[String],
+    clock: crate::session::Clock,
+) -> crate::Result<()> {
+    for source in Source::ALL {
+        crate::session::sync_section(provider, cache, &source.section(), configured, clock, 0)
+            .await
+            .map_err(|f| f.error)?;
+    }
+    let inputs = cache.next_inputs(crate::session::LIST_LIMIT).await?;
+    for pr in inputs.mine.iter().take(DETAILS) {
+        let target = crate::grammar::PrTarget::Id(pr.id.clone());
+        match crate::agent::fetch_pr(provider, cache, &target, clock).await {
+            Ok(_) => {}
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "next: a detail failed: {}",
+                e.log_text()
+            ),
+        }
+    }
+    tracing::info!(mine = inputs.mine.len(), "next synced");
+    Ok(())
+}
+
 /// The keys of the built-in searches: the prune must keep their rows, as
 /// it keeps the configured sections' (NEX-36).
 pub fn keys() -> Vec<String> {
@@ -104,6 +138,9 @@ pub struct NextRow {
     pub pr: PrSummary,
     /// At least one; the first decides the row's group.
     pub reasons: Vec<Reason>,
+    /// When the stored detail behind its merge reason (blocked, in the
+    /// merge queue, ready to merge) was read. `None`: no such reason.
+    pub facts_at_ms: Option<i64>,
 }
 
 impl NextRow {
@@ -113,6 +150,14 @@ impl NextRow {
             .map(Reason::group)
             .min()
             .unwrap_or(u8::MAX)
+    }
+
+    /// The read time of its merge facts, when they are older than
+    /// `STALE_MS` (NEX-126): a refresh failed, or the PR is past the
+    /// `DETAILS` cap. Merge state, queue, checks and threads can have
+    /// changed since, on the same head.
+    pub fn old_facts(&self, now_ms: i64) -> Option<i64> {
+        self.facts_at_ms.filter(|at| now_ms - at > STALE_MS)
     }
 }
 
@@ -128,12 +173,22 @@ pub struct Unknown {
     pub review_not_known: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NextQueue {
     pub rows: Vec<NextRow>,
     pub unknown: Unknown,
     /// Each built-in search's freshness: `None` when never synced.
     pub sources: Vec<(Source, Option<SyncStatus>)>,
+}
+
+impl NextQueue {
+    /// Rows whose merge reason rests on facts older than `STALE_MS`.
+    pub fn old_facts(&self, now_ms: i64) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| r.old_facts(now_ms).is_some())
+            .count()
+    }
 }
 
 /// What the cache holds for the queue: each source's rows and freshness,
@@ -179,13 +234,16 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             if !rows[i].reasons.contains(&reason) {
                 rows[i].reasons.push(reason);
             }
+            i
         }
         None => {
             at.insert(pr.id.clone(), rows.len());
             rows.push(NextRow {
                 pr: pr.clone(),
                 reasons: vec![reason],
+                facts_at_ms: None,
             });
+            rows.len() - 1
         }
     };
     let mine: std::collections::HashSet<_> = inputs.mine.iter().map(|p| p.id.clone()).collect();
@@ -236,7 +294,8 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             crate::ci::CiNow::Unknown(_) => not_known = true,
         }
         unknown.state_not_known += usize::from(not_known);
-        let (verdict, blockers) = crate::merge::of(pr, inputs.details.get(&pr.id));
+        let detail = inputs.details.get(&pr.id);
+        let (verdict, blockers) = crate::merge::of(pr, detail);
         match verdict {
             // Ready means approved and green (the scope): GitHub also
             // allows a merge while checks that are not required fail.
@@ -265,8 +324,27 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             }
             Verdict::Unknown | Verdict::NotRead => unknown.merge_not_read += 1,
         }
+        // A merge reason rests on the stored detail of this head: say
+        // how old it is (NEX-126).
+        let facts_at_ms = own
+            .iter()
+            .any(|r| {
+                matches!(
+                    r,
+                    Reason::Blocked(_) | Reason::InMergeQueue(_) | Reason::ReadyToMerge
+                )
+            })
+            .then(|| {
+                detail
+                    .filter(|x| x.head_sha.is_some() && x.head_sha == d.head_sha)
+                    .map(|x| x.fetched_at_ms)
+            })
+            .flatten();
         for reason in own {
-            add(pr, reason, &mut rows);
+            let i = add(pr, reason, &mut rows);
+            if facts_at_ms.is_some() {
+                rows[i].facts_at_ms = facts_at_ms;
+            }
         }
     }
     for row in &mut rows {
@@ -372,7 +450,7 @@ pub mod snooze {
 
 /// The queue as the view shows it: the rows that wait, and the snoozed
 /// ones apart.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shown {
     pub queue: NextQueue,
     pub snoozed: Vec<NextRow>,
@@ -479,6 +557,7 @@ mod tests {
                 .map(|pr| NextRow {
                     pr,
                     reasons: vec![Reason::ReviewRequested],
+                    facts_at_ms: None,
                 })
                 .collect(),
             unknown: Unknown::default(),

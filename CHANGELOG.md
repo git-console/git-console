@@ -299,6 +299,14 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `:next` and `ngt next` say when a merge reason (blocked, in the merge
+  queue, ready to merge) rests on facts more than 5 minutes old: a failed
+  refresh, or a PR past the 30 details a sync reads. They also show a
+  failed read of waiting workflows and a failed search from the cache,
+  and `meta.sources` gains `total`, `hidden` and `waiting_error`. A rate
+  limit or a refused token stops the detail reads at once; `ngt next
+  --sync` then fails with it. A cache read error reaches the view
+  (NEX-126).
 - An ngt that opened the cache before another ngt rebuilt it for other
   token scopes no longer reads or writes the rebuilt cache. Rows read with
   the old token cannot come back under the new one. The TUI opens the new

@@ -485,6 +485,9 @@ pub struct NextMeta {
     pub sources: Vec<NextSource>,
     /// What ngt could not tell.
     pub unknown: NextUnknown,
+    /// Rows whose merge reason rests on facts read more than 5 minutes
+    /// ago (`old_facts` on the row, NEX-126).
+    pub old_facts: usize,
     /// Rows the user snoozed in the TUI (NEX-120).
     pub snoozed: usize,
     pub untrusted_fields: Untrusted,
@@ -499,6 +502,15 @@ pub struct NextSource {
     pub complete: Option<bool>,
     /// The error code of the last failed sync.
     pub error: Option<String>,
+    /// Matches the host reported in the last good sync (NEX-126). More
+    /// than the rows read when `complete` is false.
+    pub total: Option<u64>,
+    /// PRs the last good sync could not see (SAML SSO, OAuth app
+    /// restrictions).
+    pub hidden: Option<u64>,
+    /// Why the last read of waiting workflows failed: CI shown as passing
+    /// may hide a workflow that waits for approval (NEX-126).
+    pub waiting_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -539,6 +551,14 @@ pub struct NextPr {
     pub reasons: Vec<Reason>,
     pub updated_at_ms: i64,
     pub read_at_ms: i64,
+    /// When the PR's detail behind a merge reason (`blocked`,
+    /// `in_merge_queue`, `ready_to_merge`) was read; `null` without such a
+    /// reason (NEX-126).
+    pub facts_read_at_ms: Option<i64>,
+    /// Those facts are more than 5 minutes old: a refresh failed, or the
+    /// PR is past the 30 details a sync reads. Merge state, queue, checks
+    /// and threads may have changed since.
+    pub old_facts: bool,
     /// The user snoozed it in the TUI (`z`), and it has not changed since
     /// (NEX-120). It still waits; the user chose to see it later.
     pub snoozed: bool,

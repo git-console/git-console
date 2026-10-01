@@ -646,7 +646,7 @@ fn blocker_record(b: &crate::merge::Blocker) -> r::Blocker {
 // `ngt next` (NEX-64): the PRs that wait on me, with a reason each.
 
 /// Fields of a `next` record that hold host text.
-pub const UNTRUSTED_NEXT: &[&str] = &["repo", "title", "author", "blockers"];
+pub const UNTRUSTED_NEXT: &[&str] = &["repo", "title", "author", "blockers", "waiting_error"];
 
 /// The `meta` record of `next`: each built-in search's freshness, and
 /// what ngt could not tell.
@@ -683,6 +683,15 @@ pub fn next_meta(
                     .as_ref()
                     .and_then(|s| s.last_error.as_ref())
                     .map(|e| e.code.clone()),
+                total: sync.as_ref().and_then(|s| s.total),
+                hidden: sync
+                    .as_ref()
+                    .and_then(|s| s.hidden.as_ref())
+                    .map(|h| h.count),
+                waiting_error: sync
+                    .as_ref()
+                    .and_then(|s| s.waiting_error.as_deref())
+                    .map(clean),
             })
             .collect(),
         unknown: r::NextUnknown {
@@ -690,6 +699,7 @@ pub fn next_meta(
             state_not_known: q.unknown.state_not_known,
             review_not_known: q.unknown.review_not_known,
         },
+        old_facts: q.old_facts(now_ms),
         snoozed: q
             .rows
             .iter()
@@ -704,6 +714,7 @@ pub fn next_meta(
 /// `group` (1 review requested … 5 ready to merge).
 pub fn next_row(
     row: &crate::next::NextRow,
+    now_ms: i64,
     vis: &Visibility,
     snoozes: &crate::next::snooze::Snoozes,
 ) -> Value {
@@ -737,6 +748,8 @@ pub fn next_row(
             .collect(),
         updated_at_ms: pr.updated_at_ms,
         read_at_ms: pr.fetched_at_ms,
+        facts_read_at_ms: row.facts_at_ms,
+        old_facts: row.old_facts(now_ms).is_some(),
         snoozed: crate::next::snooze::holds(snoozes, pr),
         trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
     }))
@@ -1893,6 +1906,7 @@ mod golden {
                         eta_secs: Some(60),
                     }),
                 ],
+                facts_at_ms: Some(5),
             }],
             unknown: Unknown {
                 merge_not_read: 1,
@@ -1908,14 +1922,14 @@ mod golden {
                         last_synced_at_ms: None,
                         last_synced_end_ms: None,
                         complete: None,
-                        total: None,
+                        total: Some(40),
                         last_error: Some(SyncError {
                             code: "rate_limited".into(),
                             message: "x".into(),
                         }),
                         hidden: None,
                         next_allowed_at_ms: None,
-                        waiting_error: None,
+                        waiting_error: Some("rate limited by github.com; retry in 60 s".into()),
                     }),
                 ),
             ],
@@ -1927,7 +1941,7 @@ mod golden {
         )]
         .into();
         out.push(next_meta("me@github.com", &queue, 10, &vis, &snoozes));
-        out.push(next_row(&queue.rows[0], &vis, &snoozes));
+        out.push(next_row(&queue.rows[0], 10, &vis, &snoozes));
         out.push(next_end(&queue));
 
         let view = PrView {

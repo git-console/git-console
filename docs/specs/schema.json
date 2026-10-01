@@ -1480,6 +1480,12 @@
             "command": {
               "type": "string"
             },
+            "old_facts": {
+              "description": "Rows whose merge reason rests on facts read more than 5 minutes\nago (`old_facts` on the row, NEX-126).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -1523,6 +1529,7 @@
             "read_at_ms",
             "sources",
             "unknown",
+            "old_facts",
             "snoozed",
             "untrusted_fields",
             "trust"
@@ -1540,6 +1547,14 @@
             "draft": {
               "type": "boolean"
             },
+            "facts_read_at_ms": {
+              "description": "When the PR's detail behind a merge reason (`blocked`,\n`in_merge_queue`, `ready_to_merge`) was read; `null` without such a\nreason (NEX-126).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "group": {
               "description": "1 review requested … 5 ready to merge; the first reason decides.",
               "format": "uint8",
@@ -1554,6 +1569,10 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "old_facts": {
+              "description": "Those facts are more than 5 minutes old: a refresh failed, or the\nPR is past the 30 details a sync reads. Merge state, queue, checks\nand threads may have changed since.",
+              "type": "boolean"
             },
             "read_at_ms": {
               "format": "int64",
@@ -1594,6 +1613,8 @@
             "reasons",
             "updated_at_ms",
             "read_at_ms",
+            "facts_read_at_ms",
+            "old_facts",
             "snoozed",
             "trust"
           ],
@@ -1614,6 +1635,15 @@
                 "null"
               ]
             },
+            "hidden": {
+              "description": "PRs the last good sync could not see (SAML SSO, OAuth app\nrestrictions).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "source": {
               "description": "`review_requested`, `mine` or `reviewed`.",
               "type": "string"
@@ -1624,13 +1654,32 @@
                 "integer",
                 "null"
               ]
+            },
+            "total": {
+              "description": "Matches the host reported in the last good sync (NEX-126). More\nthan the rows read when `complete` is false.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "waiting_error": {
+              "description": "Why the last read of waiting workflows failed: CI shown as passing\nmay hide a workflow that waits for approval (NEX-126).",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "source",
             "synced_at_ms",
             "complete",
-            "error"
+            "error",
+            "total",
+            "hidden",
+            "waiting_error"
           ],
           "type": "object"
         },

@@ -305,6 +305,12 @@ impl Error {
         }
     }
 
+    /// Every next request to the host fails too (a rate limit, a refused
+    /// token): a loop over many requests stops here.
+    pub fn stops_all(&self) -> bool {
+        matches!(self.code(), ErrorCode::RateLimited | ErrorCode::Auth)
+    }
+
     /// SQLite says the cache file is damaged (corrupt, or not a database):
     /// rebuild it. Any other cache error (I/O, busy, full disk) is not
     /// damage, and a rebuild would lose good data (NEX-92).

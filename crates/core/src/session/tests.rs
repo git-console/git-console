@@ -5482,6 +5482,105 @@ async fn next_syncs_its_searches_when_stale() {
     assert_eq!(seen, [(false, false), (true, false), (false, true)]);
 }
 
+/// The `:next` update after a sync: the first one that is not syncing
+/// once `r` started a sync.
+async fn next_after_sync(run: &mut Run) -> (Arc<crate::next::Shown>, Option<String>) {
+    run.send(Command::Next { sync: true }).await;
+    let mut synced = false;
+    loop {
+        let Update::Next {
+            shown,
+            syncing,
+            problem,
+        } = run.until(|u| matches!(u, Update::Next { .. })).await
+        else {
+            unreachable!()
+        };
+        synced |= syncing;
+        if synced && !syncing {
+            return (shown, problem);
+        }
+    }
+}
+
+/// NEX-126: a rate limit on the first detail stops `:next`'s sync: no
+/// more detail requests, and the view says why.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limit_stops_the_next_details_at_once() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("next-limit").await;
+    *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2), pr(3)]);
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        }));
+    let (_, problem) = next_after_sync(&mut run).await;
+    assert_eq!(
+        state.by_number_calls.lock().unwrap().len(),
+        1,
+        "stopped at once"
+    );
+    assert!(
+        problem
+            .as_deref()
+            .is_some_and(|p| p.contains("rate limited")),
+        "{problem:?}"
+    );
+}
+
+/// NEX-126: a failed read of waiting workflows is in the cache, also
+/// when another ngt synced. `:next` says so: its "passing" may hide a
+/// workflow that waits for approval.
+#[tokio::test(start_paused = true)]
+async fn next_shows_a_stored_waiting_read_failure() {
+    fresh_clock();
+    let (mut run, _state, dir) = open_session("next-waiting").await;
+    let (_, problem) = next_after_sync(&mut run).await;
+    assert_eq!(problem, None);
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    other
+        .record_waiting_error(
+            crate::next::Source::Mine.section().key,
+            Some("rate limited by github.com; retry in 60 s".into()),
+        )
+        .await
+        .unwrap();
+    run.send(Command::Next { sync: false }).await;
+    let Update::Next { problem, .. } = run.until(|u| matches!(u, Update::Next { .. })).await else {
+        unreachable!()
+    };
+    assert_eq!(
+        problem.as_deref(),
+        Some("waiting workflows not read: rate limited by github.com; retry in 60 s")
+    );
+}
+
+/// NEX-126: when the cache cannot be read, `:next` still gets an update:
+/// what it showed, and why it did not change.
+#[tokio::test(start_paused = true)]
+async fn next_says_when_the_cache_cannot_be_read() {
+    fresh_clock();
+    let (mut run, _state, dir) = open_session("next-unreadable").await;
+    let (before, _) = next_after_sync(&mut run).await;
+    assert!(!before.queue.sources.is_empty());
+    let path = Cache::file_path(&dir.0, &owner().account);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("ALTER TABLE sync_state RENAME TO sync_state_gone")
+        .unwrap();
+    run.send(Command::Next { sync: false }).await;
+    let Update::Next { shown, problem, .. } = run.until(|u| matches!(u, Update::Next { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(shown, before, "the view keeps what it showed");
+    assert!(problem.is_some_and(|p| p.contains("cache")));
+}
+
 /// NEX-64: `z` puts a PR apart until it changes, and `z` in the snoozed
 /// list brings it back. A snooze taken at an older state wakes at once and
 /// leaves the file. A snooze that cannot be saved says so.
