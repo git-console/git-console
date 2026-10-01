@@ -13,7 +13,7 @@ fragment Detail on PullRequest {
   # Its place in a native stack, and the layers (NEX-39; a public
   # preview). `position` 1 is next to the stack's base.
   stack {
-    number size baseRefName
+    id number size baseRefName
     entries(first: 50) { totalCount nodes { position pullRequest { number state isDraft } } }
   }
   stackEntry { position }
@@ -22,25 +22,7 @@ fragment Detail on PullRequest {
   # here, never in the list.
   mergeable mergeStateStatus isInMergeQueue
   mergeQueueEntry { position state estimatedTimeToMerge }
-  baseRef {
-    refUpdateRule {
-      requiredApprovingReviewCount requiredStatusCheckContexts
-      requiresConversationResolution
-    }
-    rules(first: 50) {
-      totalCount
-      nodes {
-        type
-        parameters {
-          __typename
-          ... on PullRequestParameters {
-            requiredApprovingReviewCount requiredReviewThreadResolution
-          }
-          ... on RequiredStatusChecksParameters { requiredStatusChecks { context } }
-        }
-      }
-    }
-  }
+  baseRef { ...BaseRules }
   commits(last: 1) {
     nodes {
       commit {

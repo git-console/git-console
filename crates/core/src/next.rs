@@ -219,6 +219,13 @@ fn mine_to_act_on(b: &Blocker) -> bool {
         | Blocker::RequiredChecksPending(_)
         | Blocker::ChangesRequested
         | Blocker::ReviewRequired(_) => false,
+        // A stack's layers are most often one author's (NEX-131).
+        Blocker::LayerBelow { why, .. } => matches!(
+            why,
+            crate::merge::LayerWhy::Draft
+                | crate::merge::LayerWhy::Conflicts
+                | crate::merge::LayerWhy::ChecksFailing
+        ),
     }
 }
 

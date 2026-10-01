@@ -118,8 +118,10 @@ impl Provider for GitHub {
             .client
             .graphql::<detail::DetailData>(detail::QUERY, serde_json::json!({ "id": node_id }))
             .await?;
+        let stack = detail::stack_id(&answer.data);
         let (d, read) = detail::to_record(self.client.host(), answer.data)?;
-        detail::more_checks(&self.client, d, read).await
+        let d = detail::more_checks(&self.client, d, read).await?;
+        detail::stack_base(&self.client, d, stack).await
     }
 
     async fn pr_by_number(
@@ -137,8 +139,11 @@ impl Provider for GitHub {
                 serde_json::json!({ "owner": owner, "name": name, "number": number }),
             )
             .await?;
-        let (d, read) = detail::to_record(self.client.host(), answer.data.into())?;
-        detail::more_checks(&self.client, d, read).await
+        let data: detail::DetailData = answer.data.into();
+        let stack = detail::stack_id(&data);
+        let (d, read) = detail::to_record(self.client.host(), data)?;
+        let d = detail::more_checks(&self.client, d, read).await?;
+        detail::stack_base(&self.client, d, stack).await
     }
 
     async fn waiting_workflows(

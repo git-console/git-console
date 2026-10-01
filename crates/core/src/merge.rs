@@ -30,7 +30,84 @@ pub struct MergeFacts {
     /// The PR's entry in the merge queue, if it is in one.
     pub queue: Option<QueueEntry>,
     /// The base branch's rules; `None` when GitHub gave no base branch.
+    /// For a layer of a native stack above its base, the stack base's
+    /// rules: GitHub applies them to every layer (NEX-131).
     pub rules: Option<BaseRules>,
+    /// For such a layer: the open layers below it, as read. `None`: not
+    /// a layer above the stack's base, or not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below: Option<Vec<LowerLayer>>,
+}
+
+/// An open layer below a stacked PR. A layer merges only when every layer
+/// below it is approved and passes its checks (GitHub). Values verbatim;
+/// `None`: GitHub did not say.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LowerLayer {
+    pub position: u64,
+    pub number: u64,
+    pub draft: bool,
+    /// `reviewDecision`.
+    pub review: Option<String>,
+    /// The head's `statusCheckRollup.state`.
+    pub ci: Option<String>,
+    /// `mergeable`.
+    pub mergeable: Option<String>,
+}
+
+/// Why a layer below holds a stacked PR back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerWhy {
+    Draft,
+    Conflicts,
+    ChecksFailing,
+    ChangesRequested,
+    ReviewRequired,
+    ChecksPending,
+}
+
+impl LayerWhy {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Draft => "draft",
+            Self::Conflicts => "conflicts",
+            Self::ChecksFailing => "checks_failing",
+            Self::ChangesRequested => "changes_requested",
+            Self::ReviewRequired => "review_required",
+            Self::ChecksPending => "checks_pending",
+        }
+    }
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::Draft => "draft",
+            Self::Conflicts => "conflicts",
+            Self::ChecksFailing => "checks failing",
+            Self::ChangesRequested => "changes requested",
+            Self::ReviewRequired => "review required",
+            Self::ChecksPending => "checks running",
+        }
+    }
+
+    /// The first thing that holds `l` back, in the order to act on it;
+    /// `None` when nothing that was read does.
+    fn of(l: &LowerLayer) -> Option<Self> {
+        if l.draft {
+            return Some(Self::Draft);
+        }
+        if l.mergeable.as_deref() == Some("CONFLICTING") {
+            return Some(Self::Conflicts);
+        }
+        if matches!(l.ci.as_deref(), Some("FAILURE" | "ERROR")) {
+            return Some(Self::ChecksFailing);
+        }
+        match l.review.as_deref() {
+            Some("CHANGES_REQUESTED") => return Some(Self::ChangesRequested),
+            Some("REVIEW_REQUIRED") => return Some(Self::ReviewRequired),
+            _ => {}
+        }
+        matches!(l.ci.as_deref(), Some("PENDING" | "EXPECTED")).then_some(Self::ChecksPending)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +170,12 @@ pub enum Blocker {
     ReviewRequired(Option<u32>),
     /// Unresolved threads, where the rules require resolving them.
     ThreadsUnresolved(u64),
+    /// A layer below in its native stack is not ready (NEX-131).
+    LayerBelow {
+        position: u64,
+        number: u64,
+        why: LayerWhy,
+    },
     /// GitHub says blocked, and nothing ngt reads says why.
     Unexplained,
 }
@@ -111,6 +194,7 @@ impl Blocker {
             Self::ChangesRequested => "changes_requested",
             Self::ReviewRequired(_) => "review_required",
             Self::ThreadsUnresolved(_) => "threads_unresolved",
+            Self::LayerBelow { .. } => "layer_below",
             Self::Unexplained => "unexplained",
         }
     }
@@ -166,6 +250,11 @@ impl Blocker {
             }
             Self::ReviewRequired(None) => "review required".into(),
             Self::ThreadsUnresolved(n) => count(*n, "unresolved thread", "unresolved threads"),
+            Self::LayerBelow {
+                position,
+                number,
+                why,
+            } => format!("layer {position} below (#{number}): {}", why.words()),
             Self::Unexplained => "reason unknown".into(),
         }
     }
@@ -177,7 +266,37 @@ pub fn words(verdict: &Verdict, blockers: &[Blocker]) -> String {
     match verdict {
         Verdict::Ready => "ready to merge".into(),
         Verdict::Blocked => {
-            let why: Vec<String> = blockers.iter().map(Blocker::words).collect();
+            let mut why: Vec<String> = Vec::new();
+            let mut i = 0;
+            while i < blockers.len() {
+                // A run of layers below held back for one reason is one
+                // phrase: a stack can have a dozen layers.
+                if let Blocker::LayerBelow {
+                    position: first,
+                    why: reason,
+                    ..
+                } = &blockers[i]
+                {
+                    let mut last = *first;
+                    let mut j = i + 1;
+                    while let Some(Blocker::LayerBelow {
+                        position, why: w, ..
+                    }) = blockers.get(j)
+                        && w == reason
+                        && *position == last + 1
+                    {
+                        last = *position;
+                        j += 1;
+                    }
+                    if j > i + 1 {
+                        why.push(format!("layers {first}–{last} below: {}", reason.words()));
+                        i = j;
+                        continue;
+                    }
+                }
+                why.push(blockers[i].words());
+                i += 1;
+            }
             format!("blocked: {}", why.join(", "))
         }
         Verdict::InQueue(q) => {
@@ -255,6 +374,16 @@ pub fn waits(facts: Option<&MergeFacts>, cx: &Context<'_>) -> (Verdict, Vec<Bloc
 
 fn blockers(f: &MergeFacts, cx: &Context<'_>) -> Vec<Blocker> {
     let mut out = Vec::new();
+    // Layers below first: a stack merges from its base up.
+    let mut below: Vec<&LowerLayer> = f.below.iter().flatten().collect();
+    below.sort_by_key(|l| l.position);
+    out.extend(below.into_iter().filter_map(|l| {
+        Some(Blocker::LayerBelow {
+            position: l.position,
+            number: l.number,
+            why: LayerWhy::of(l)?,
+        })
+    }));
     if cx.is_draft {
         out.push(Blocker::Draft);
     }
@@ -388,11 +517,79 @@ mod tests {
                 threads_must_resolve: true,
                 complete: true,
             }),
+            below: None,
         }
     }
 
     fn codes(b: &[Blocker]) -> Vec<&'static str> {
         b.iter().map(Blocker::code).collect()
+    }
+
+    /// NEX-131: each open layer below names the first thing that holds it
+    /// back, base first; a layer with nothing known against it (or an
+    /// unknown value) holds nothing back.
+    #[test]
+    fn layers_below_say_what_holds_them_back() {
+        let layer = |position, f: &dyn Fn(&mut LowerLayer)| {
+            let mut l = LowerLayer {
+                position,
+                number: 100 + position,
+                draft: false,
+                review: Some("APPROVED".into()),
+                ci: Some("SUCCESS".into()),
+                mergeable: Some("MERGEABLE".into()),
+            };
+            f(&mut l);
+            l
+        };
+        let mut f = facts("BLOCKED", &[]);
+        f.below = Some(vec![
+            layer(3, &|l| l.ci = Some("PENDING".into())),
+            layer(1, &|l| {
+                l.mergeable = Some("CONFLICTING".into());
+                l.review = Some("REVIEW_REQUIRED".into());
+            }),
+            layer(2, &|l| l.draft = true),
+            layer(4, &|l| l.review = Some("SOMETHING_NEW".into())),
+            layer(5, &|_| {}),
+        ]);
+        let (v, b) = waits(Some(&f), &Context::default());
+        assert_eq!(v, Verdict::Blocked);
+        let whys: Vec<_> = b
+            .iter()
+            .map(|b| match b {
+                Blocker::LayerBelow { position, why, .. } => (*position, why.code()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            whys,
+            [(1, "conflicts"), (2, "draft"), (3, "checks_pending")]
+        );
+        assert_eq!(b[0].words(), "layer 1 below (#101): conflicts");
+        // A run with one reason is one phrase; numbers are in the records.
+        let review = |position| Blocker::LayerBelow {
+            position,
+            number: 100 + position,
+            why: LayerWhy::ReviewRequired,
+        };
+        let run = [
+            b[0].clone(),
+            review(2),
+            review(3),
+            review(4),
+            Blocker::Draft,
+        ];
+        assert_eq!(
+            words(&Verdict::Blocked, &run),
+            "blocked: layer 1 below (#101): conflicts, layers 2–4 below: review required, draft"
+        );
+        // Stored facts from before NEX-131 have no `below`.
+        let old: MergeFacts = serde_json::from_str(
+            r#"{"state":"BLOCKED","mergeable":null,"queue":null,"rules":null}"#,
+        )
+        .unwrap();
+        assert_eq!(old.below, None);
     }
 
     #[test]

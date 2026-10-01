@@ -122,7 +122,13 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 - **`pr status`** (NEX-101) prints one `pr_status` record for one PR: the
   verdict (`ready`, `blocked`, `in_merge_queue`, `unknown`, `not_read`,
   `merged`, `closed`), the blockers as fixed codes, and the facts they
-  come from, each verbatim or `"unknown"`. `--sync` reads that PR's
+  come from, each verbatim or `"unknown"`. For a layer of a native stack
+  above its base, the rules are the stack base's (GitHub applies them to
+  every layer), and each open layer below that is a draft, conflicts,
+  fails or runs its checks, or lacks approval is a `layer_below` blocker,
+  base first; one more query (1 point) reads them, only for such a PR,
+  and if it fails the detail read fails and the stored detail stays
+  (NEX-131). `--sync` reads that PR's
   detail (about 1 GraphQL point); GitHub computes the merge state
   lazily, so while it says UNKNOWN the command reads again after 5 s, at
   most 3 more times. Without a stored detail it is

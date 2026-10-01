@@ -3104,6 +3104,7 @@ async fn merge_facts_round_trip() {
         .unwrap();
     assert_eq!(stored(&cache).await.merge, None);
     let facts = MergeFacts {
+        below: None,
         state: Some("BLOCKED".into()),
         mergeable: Some("MERGEABLE".into()),
         queue: Some(QueueEntry {
@@ -4137,6 +4138,7 @@ mod next {
 
     fn facts(state: &str, queue: Option<u32>) -> MergeFacts {
         MergeFacts {
+            below: None,
             state: Some(state.into()),
             mergeable: Some("MERGEABLE".into()),
             queue: queue.map(|position| QueueEntry {

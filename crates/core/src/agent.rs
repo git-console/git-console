@@ -639,6 +639,16 @@ fn blocker_record(b: &crate::merge::Blocker) -> r::Blocker {
             code,
             approvals_required: *k,
         },
+        Blocker::LayerBelow {
+            position,
+            number,
+            why,
+        } => r::Blocker::Layer {
+            code,
+            position: *position,
+            number: *number,
+            why: why.code(),
+        },
         _ => r::Blocker::Code { code },
     }
 }

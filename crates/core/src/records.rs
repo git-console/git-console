@@ -418,6 +418,15 @@ pub enum Blocker {
     Code {
         code: &'static str,
     },
+    /// `layer_below` (NEX-131): a layer below in the PR's native stack
+    /// that is not ready. `why`: `draft`, `conflicts`, `checks_failing`,
+    /// `changes_requested`, `review_required` or `checks_pending`.
+    Layer {
+        code: &'static str,
+        position: u64,
+        number: u64,
+        why: &'static str,
+    },
 }
 
 /// A PR's place in the merge queue.

@@ -4195,6 +4195,7 @@ mod merge_line {
 
     fn state(s: &str) -> MergeFacts {
         MergeFacts {
+            below: None,
             state: Some(s.into()),
             mergeable: Some("MERGEABLE".into()),
             queue: None,

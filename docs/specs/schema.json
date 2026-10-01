@@ -1452,6 +1452,34 @@
                 "code"
               ],
               "type": "object"
+            },
+            {
+              "description": "`layer_below` (NEX-131): a layer below in the PR's native stack\nthat is not ready. `why`: `draft`, `conflicts`, `checks_failing`,\n`changes_requested`, `review_required` or `checks_pending`.",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "number": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "position": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "position",
+                "number",
+                "why"
+              ],
+              "type": "object"
             }
           ],
           "description": "One blocker: its code, and the checks, count or approvals that go\nwith it."
@@ -1918,6 +1946,34 @@
               },
               "required": [
                 "code"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "`layer_below` (NEX-131): a layer below in the PR's native stack\nthat is not ready. `why`: `draft`, `conflicts`, `checks_failing`,\n`changes_requested`, `review_required` or `checks_pending`.",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "number": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "position": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "position",
+                "number",
+                "why"
               ],
               "type": "object"
             }

@@ -79,6 +79,21 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_cli_13953_stack.json"],
             replay: by_number("cli", "cli", 13953),
         },
+        // NEX-131: a stacked layer, and its stack base and layers.
+        Case {
+            fixtures: &["pr_detail_cli_14453_stack.json"],
+            replay: by_number("cli", "cli", 14453),
+        },
+        Case {
+            fixtures: &["stack_base_cli_14457.json"],
+            replay: Replay::Graphql(
+                crate::detail::STACK_BASE.into(),
+                json!({
+                    "owner": "cli", "name": "cli", "base": "refs/heads/trunk",
+                    "stack": "PRS_kwDODKw3uc4AESU_",
+                }),
+            ),
+        },
         // NEX-95: a head whose CI history GitHub deleted.
         Case {
             fixtures: &["pr_detail_cli_11149_expired.json"],

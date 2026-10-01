@@ -21,6 +21,7 @@ use crate::time::parse_ms;
 pub const QUERY: &str = concat!(
     "query ($id: ID!) { node(id: $id) { __typename ...Detail } }\n",
     include_str!("detail.graphql"),
+    include_str!("base_rules.graphql"),
     include_str!("ci.graphql"),
     include_str!("context.graphql"),
     include_str!("waiting.graphql")
@@ -35,9 +36,26 @@ pub const BY_NUMBER: &str = concat!(
     "  }\n",
     "}\n",
     include_str!("detail.graphql"),
+    include_str!("base_rules.graphql"),
     include_str!("ci.graphql"),
     include_str!("context.graphql"),
     include_str!("waiting.graphql")
+);
+
+/// For a layer of a native stack above its base (NEX-131): the stack
+/// base's rules, which GitHub applies to every layer, and each layer's
+/// state. One query, only for such a PR.
+pub const STACK_BASE: &str = concat!(
+    "query ($owner: String!, $name: String!, $base: String!, $stack: ID!) {\n",
+    "  repository(owner: $owner, name: $name) { ref(qualifiedName: $base) { ...BaseRules } }\n",
+    "  node(id: $stack) { __typename ... on PullRequestStack {\n",
+    "    entries(first: 50) { nodes { position pullRequest {\n",
+    "      number state isDraft reviewDecision mergeable\n",
+    "      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }\n",
+    "    } } }\n",
+    "  } }\n",
+    "}\n",
+    include_str!("base_rules.graphql")
 );
 
 #[derive(Debug, Deserialize)]
@@ -172,42 +190,13 @@ struct GqlRequiredCheck {
 /// ask (an answer shape from before). The base branch's protection and
 /// its rulesets together make its rules.
 fn merge_facts(x: &mut Extra) -> Option<ngt_core::merge::MergeFacts> {
-    use ngt_core::merge::{BaseRules, MergeFacts, QueueEntry};
+    use ngt_core::merge::{MergeFacts, QueueEntry};
     let state = x.merge_state_status.take()?;
     let rules = x.base_ref.take().map(|base| {
-        let base = base.unwrap_or(GqlBaseRef {
+        base_rules(base.unwrap_or(GqlBaseRef {
             ref_update_rule: None,
             rules: None,
-        });
-        let mut r = BaseRules {
-            complete: true,
-            ..BaseRules::default()
-        };
-        let mut approvals = 0;
-        if let Some(u) = base.ref_update_rule {
-            r.required_checks
-                .extend(u.required_status_check_contexts.into_iter().flatten());
-            approvals = approvals.max(u.required_approving_review_count.unwrap_or(0));
-            r.threads_must_resolve |= u.requires_conversation_resolution;
-        }
-        if let Some(page) = base.rules {
-            r.complete = page.total_count <= page.nodes.len() as u64;
-            for p in page
-                .nodes
-                .into_iter()
-                .flatten()
-                .filter_map(|n| n.parameters)
-            {
-                approvals = approvals.max(p.required_approving_review_count.unwrap_or(0));
-                r.threads_must_resolve |= p.required_review_thread_resolution;
-                r.required_checks
-                    .extend(p.required_status_checks.into_iter().map(|c| c.context));
-            }
-        }
-        let mut seen = std::collections::HashSet::new();
-        r.required_checks.retain(|c| seen.insert(c.clone()));
-        r.required_approvals = (approvals > 0).then_some(approvals);
-        r
+        }))
     });
     Some(MergeFacts {
         state: Some(state),
@@ -218,7 +207,184 @@ fn merge_facts(x: &mut Extra) -> Option<ngt_core::merge::MergeFacts> {
             eta_secs: q.estimated_time_to_merge,
         }),
         rules,
+        below: None,
     })
+}
+
+/// A branch's protection and rulesets together.
+fn base_rules(base: GqlBaseRef) -> ngt_core::merge::BaseRules {
+    use ngt_core::merge::BaseRules;
+    let mut r = BaseRules {
+        complete: true,
+        ..BaseRules::default()
+    };
+    let mut approvals = 0;
+    if let Some(u) = base.ref_update_rule {
+        r.required_checks
+            .extend(u.required_status_check_contexts.into_iter().flatten());
+        approvals = approvals.max(u.required_approving_review_count.unwrap_or(0));
+        r.threads_must_resolve |= u.requires_conversation_resolution;
+    }
+    if let Some(page) = base.rules {
+        r.complete = page.total_count <= page.nodes.len() as u64;
+        for p in page
+            .nodes
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n.parameters)
+        {
+            approvals = approvals.max(p.required_approving_review_count.unwrap_or(0));
+            r.threads_must_resolve |= p.required_review_thread_resolution;
+            r.required_checks
+                .extend(p.required_status_checks.into_iter().map(|c| c.context));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    r.required_checks.retain(|c| seen.insert(c.clone()));
+    r.required_approvals = (approvals > 0).then_some(approvals);
+    r
+}
+
+/// The stack's node ID in a detail answer, for `stack_base`.
+pub fn stack_id(data: &DetailData) -> Option<String> {
+    data.node.as_ref()?["stack"]["id"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StackBaseData {
+    repository: Option<StackBaseRepo>,
+    node: Option<StackNode>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StackBaseRepo {
+    #[serde(rename = "ref")]
+    base: Option<GqlBaseRef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StackNode {
+    entries: Option<Nodes<StackEntry>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StackEntry {
+    position: u64,
+    pull_request: Option<StackLayerPr>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StackLayerPr {
+    number: u64,
+    state: String,
+    is_draft: bool,
+    review_decision: Option<String>,
+    mergeable: Option<String>,
+    commits: Option<Nodes<StackCommit>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StackCommit {
+    commit: StackRollup,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StackRollup {
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Rollup {
+    state: String,
+}
+
+/// Whether `d` is a layer above its stack's base: its own base is the
+/// layer below, whose branch has no rules of its own (NEX-131).
+pub fn above_stack_base(d: &PrDetailRecord) -> Option<&ngt_core::stack::Place> {
+    let x = d.pr.details.as_ref()?;
+    let place = x.stack.as_ref()?.as_ref()?;
+    (place.position > 1 && x.base_ref.as_deref() != Some(place.base_ref.as_str())).then_some(place)
+}
+
+/// Put the stack base's rules and the open layers below into `d`'s merge
+/// facts. Without the stack's ID the rules are unknown: the direct base's
+/// would say "none".
+pub fn apply_stack_base(d: &mut PrDetailRecord, answer: Option<StackBaseData>) {
+    let Some(place) = above_stack_base(d).cloned() else {
+        return;
+    };
+    let Some(merge) = d.merge.as_mut() else {
+        return;
+    };
+    let Some(answer) = answer else {
+        merge.rules = None;
+        return;
+    };
+    merge.rules = answer.repository.and_then(|r| r.base).map(base_rules);
+    merge.below = answer.node.and_then(|n| n.entries).map(|e| {
+        e.nodes
+            .into_iter()
+            .flatten()
+            .filter(|l| l.position < place.position)
+            .filter_map(|l| {
+                let pr = l.pull_request?;
+                (pr.state == "OPEN").then(|| ngt_core::merge::LowerLayer {
+                    position: l.position,
+                    number: pr.number,
+                    draft: pr.is_draft,
+                    review: pr.review_decision,
+                    ci: pr
+                        .commits
+                        .and_then(|c| c.nodes.into_iter().flatten().next())
+                        .and_then(|c| c.commit.status_check_rollup)
+                        .map(|r| r.state),
+                    mergeable: pr.mergeable,
+                })
+            })
+            .collect()
+    });
+}
+
+/// Read the stack base for a layer above it (NEX-131); nothing for any
+/// other PR. A failure fails the detail read: the stored detail stays.
+pub async fn stack_base(
+    client: &crate::Client,
+    mut d: PrDetailRecord,
+    stack_id: Option<String>,
+) -> Result<PrDetailRecord> {
+    let Some(place) = above_stack_base(&d).cloned() else {
+        return Ok(d);
+    };
+    let answer = match stack_id {
+        None => None,
+        Some(id) => {
+            let (owner, name) =
+                d.pr.repo
+                    .full_name
+                    .split_once('/')
+                    .ok_or_else(|| Error::Host {
+                        host: client.host().to_string(),
+                        message: "the PR's repository has no owner".into(),
+                    })?;
+            let vars = serde_json::json!({
+                "owner": owner, "name": name,
+                "base": format!("refs/heads/{}", place.base_ref), "stack": id,
+            });
+            Some(
+                client
+                    .graphql::<StackBaseData>(STACK_BASE, vars)
+                    .await?
+                    .data,
+            )
+        }
+    };
+    apply_stack_base(&mut d, answer);
+    Ok(d)
 }
 
 #[derive(Debug, Deserialize)]
@@ -749,11 +915,69 @@ mod merge_tests {
             "behind" => include_str!("../tests/fixtures/merge_behind_servo_48468.json"),
             "clean" => include_str!("../tests/fixtures/merge_clean_servo_48224.json"),
             "queued" => include_str!("../tests/fixtures/merge_queued_servo_48441.json"),
+            "stacked" => include_str!("../tests/fixtures/pr_detail_cli_14453_stack.json"),
             _ => unreachable!(),
         };
         let v: serde_json::Value = serde_json::from_str(text).unwrap();
         let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
         to_record(&Host::github_com(), data.into()).unwrap().0
+    }
+
+    /// NEX-131: cli/cli#14453 is layer 4 of 7; its own base is layer 3's
+    /// branch, which has no rules, so the detail alone says "no required
+    /// checks". The stack base (`trunk`) requires 3 checks and 1 approval,
+    /// and below it layer 1 has conflicts and layers 2 and 3 need review
+    /// (both answers real, 2026-10-01).
+    #[test]
+    fn a_stacked_layer_waits_for_its_stack_base_and_the_layers_below() {
+        use ngt_core::merge::LayerWhy;
+        let mut d = record("stacked");
+        let own = d.merge.as_ref().unwrap().rules.clone().unwrap();
+        assert!(own.required_checks.is_empty(), "the direct base has none");
+        assert_eq!(above_stack_base(&d).map(|p| p.position), Some(4));
+        let text = include_str!("../tests/fixtures/stack_base_cli_14457.json");
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let answer: StackBaseData = serde_json::from_value(v["data"].clone()).unwrap();
+        apply_stack_base(&mut d, Some(answer));
+        let rules = d.merge.as_ref().unwrap().rules.clone().unwrap();
+        assert_eq!(rules.required_checks.len(), 3);
+        assert_eq!(rules.required_approvals, Some(1));
+        let (v, b) = verdict(&d);
+        assert_eq!(v, Verdict::Blocked);
+        let layer = |position, number, why| Blocker::LayerBelow {
+            position,
+            number,
+            why,
+        };
+        assert_eq!(
+            b[..3],
+            [
+                layer(1, 14450, LayerWhy::Conflicts),
+                layer(2, 14451, LayerWhy::ReviewRequired),
+                layer(3, 14452, LayerWhy::ReviewRequired),
+            ]
+        );
+        assert_eq!(b[3..], [Blocker::ReviewRequired(Some(1))]);
+        assert_eq!(
+            ngt_core::merge::words(&v, &b[..1]),
+            "blocked: layer 1 below (#14450): conflicts"
+        );
+    }
+
+    /// Without the stack's ID the stack base's rules are unknown, never
+    /// the direct base's "none"; a PR on its stack's base is left alone.
+    #[test]
+    fn a_stack_base_not_read_is_unknown() {
+        let mut d = record("stacked");
+        apply_stack_base(&mut d, None);
+        assert_eq!(d.merge.as_ref().unwrap().rules, None);
+        let mut bottom = record("stacked");
+        let x = bottom.pr.details.as_mut().unwrap();
+        x.base_ref = Some("trunk".into());
+        assert_eq!(above_stack_base(&bottom), None);
+        let before = bottom.merge.clone();
+        apply_stack_base(&mut bottom, None);
+        assert_eq!(bottom.merge, before);
     }
 
     /// NEX-32: each commit's message comes with the detail. An answer

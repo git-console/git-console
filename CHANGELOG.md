@@ -310,6 +310,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A PR above the base of its native stack no longer says "no required
+  checks": its Merge line and `ngt pr status` take the stack base's
+  rules, and name each open layer below that holds it back ("layer 1
+  below (#14450): conflicts") (NEX-131).
 - An older ngt left open while a newer one migrates the cache no longer
   rebuilds it back, which deleted every row each time: it stops and says
   why, and `r` rebuilds the cache for it. A PR opened just after another

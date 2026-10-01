@@ -568,6 +568,7 @@ mod tests {
             WAITING,
             crate::detail::QUERY,
             crate::detail::BY_NUMBER,
+            crate::detail::STACK_BASE,
         ] {
             for def in q.lines().filter_map(|l| l.strip_prefix("fragment ")) {
                 let name = def.split_whitespace().next().unwrap();
