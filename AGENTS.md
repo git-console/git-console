@@ -239,6 +239,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   clap tree (`ngt_core::complete`), so a new subcommand or flag appears in
   completion and help by itself. Run it in `App::run_command`; the CLI gets
   it through `ngt_cli::run` (NEX-42).
+- Popups that filter a list (help, file picker) use `popup::Filter`;
+  a list with a chosen row uses `popup::Choice` (NEX-135). A new popup
+  uses them too, so keys, paste, clamp and scroll stay the same.
 - Text inputs use `components/input.rs` (ADR 0018), never tui-input's own
   crossterm key map. A view that captures keys returns `Action::Consumed`, so
   global keys (`q`) never fire while the user types.

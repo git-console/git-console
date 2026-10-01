@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 use crate::action::Action;
 use crate::components::command_bar::{BarEvent, CommandBar};
-use crate::components::input::{LineInput, Outcome};
+use crate::components::popup::{Choice, Filter, Look, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
 use crate::components::text::{clean, fit_middle, wrap};
@@ -131,7 +131,7 @@ enum Flow {
     /// The editor is open for the text.
     Editing(Box<Write>),
     /// Choosing whom to ask again for a review.
-    Picking(Box<Write>, usize),
+    Picking(Box<Write>, Choice),
     /// Asking; the default is No.
     Confirming(Box<Write>),
     /// Sent; waiting for the host.
@@ -165,12 +165,6 @@ type DraftKey = (PrId, WriteKind, Option<String>);
 
 fn draft_key(w: &Write) -> DraftKey {
     (w.target.pr.clone(), w.kind, w.target.thread.clone())
-}
-
-/// The `?` overlay: a filter over every key that works now.
-struct Help {
-    input: LineInput,
-    cursor: usize,
 }
 
 /// One row of the help: an entry of the top view's table or the global one.
@@ -231,7 +225,8 @@ pub struct App {
     now_ms: i64,
     /// When a key last told the session that the user is here.
     active_sent_ms: Option<i64>,
-    help: Option<Help>,
+    /// The `?` overlay: a filter over every key that works now.
+    help: Option<Filter>,
     bar: Option<CommandBar>,
     /// Every section, in the session's order.
     sections: Vec<Section>,
@@ -568,7 +563,7 @@ impl App {
             self.edit = Some(self.drafts.get(&draft_key(&w)).cloned().unwrap_or_default());
             self.flow = Some(Flow::Editing(w));
         } else if w.kind == WriteKind::RequestReview {
-            self.flow = Some(Flow::Picking(w, 0));
+            self.flow = Some(Flow::Picking(w, Choice::default()));
         } else {
             self.flow = Some(Flow::Confirming(w));
         }
@@ -581,21 +576,23 @@ impl App {
             crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT,
         );
         match self.flow.take() {
-            Some(Flow::Picking(mut w, cursor)) => {
+            Some(Flow::Picking(mut w, mut choice)) => {
                 let n = w.context.reviewers.len();
                 match key.code {
                     KeyCode::Down | KeyCode::Char('j') => {
-                        self.flow = Some(Flow::Picking(w, (cursor + 1).min(n.saturating_sub(1))));
+                        choice.down(n);
+                        self.flow = Some(Flow::Picking(w, choice));
                     }
                     KeyCode::Up | KeyCode::Char('k') => {
-                        self.flow = Some(Flow::Picking(w, cursor.saturating_sub(1)));
+                        choice.up();
+                        self.flow = Some(Flow::Picking(w, choice));
                     }
                     KeyCode::Enter => {
-                        w.reviewer = w.context.reviewers.get(cursor).cloned();
+                        w.reviewer = choice.of(n).map(|i| w.context.reviewers[i].clone());
                         self.flow = Some(Flow::Confirming(w));
                     }
                     KeyCode::Esc | KeyCode::Char('q') => self.cancelled(&w),
-                    _ => self.flow = Some(Flow::Picking(w, cursor)),
+                    _ => self.flow = Some(Flow::Picking(w, choice)),
                 }
             }
             Some(Flow::ConfirmingRerun(plan)) => match key.code {
@@ -941,10 +938,7 @@ impl App {
                 since: ngt_core::landed::DEFAULT_SINCE,
             }),
             HELP => {
-                self.help = Some(Help {
-                    input: LineInput::default(),
-                    cursor: 0,
-                });
+                self.help = Some(Filter::default());
                 Action::Consumed
             }
             COMMAND => {
@@ -991,23 +985,15 @@ impl App {
     /// Keys while the help is open: typing filters, Up/Down choose, Enter
     /// runs the chosen action, Esc closes.
     fn help_key(&mut self, key: KeyEvent) {
-        let Some(help) = self.help.as_mut() else {
+        let Some(mut help) = self.help.take() else {
             return;
         };
-        match help.input.handle_key(key) {
-            Outcome::Changed => help.cursor = 0,
-            Outcome::Cancel => self.help = None,
-            Outcome::Other => match key.code {
-                KeyCode::Down => help.cursor += 1,
-                KeyCode::Up => help.cursor = help.cursor.saturating_sub(1),
-                _ => {}
-            },
-            Outcome::Submit => {
-                let query = help.input.value().to_owned();
-                let cursor = help.cursor;
-                let rows = self.help_rows(&query);
-                self.help = None;
-                let action = match rows.get(cursor.min(rows.len().saturating_sub(1))) {
+        match help.key(key, |q| self.help_rows(q).len()) {
+            Step::Open => self.help = Some(help),
+            Step::Closed => {}
+            Step::Chosen(row) => {
+                let rows = self.help_rows(help.query());
+                let action = match row.and_then(|r| rows.get(r)) {
                     // Through the registry, as a key: the shared copy
                     // entry runs the view's `o` (NEX-133).
                     Some(Row::View(i)) => {
@@ -1019,22 +1005,18 @@ impl App {
                 };
                 self.handle_action(action);
             }
-            Outcome::Moved => {}
-        }
-        // Keep the choice on a row that exists.
-        if let Some(query) = self.help.as_ref().map(|h| h.input.value().to_owned()) {
-            let n = self.help_rows(&query).len();
-            if let Some(help) = self.help.as_mut() {
-                help.cursor = help.cursor.min(n.saturating_sub(1));
-            }
         }
     }
 
-    /// Pasted text goes to the bar if it is open, else to the top view
-    /// (an input, if it has one).
+    /// Pasted text goes to the bar or the help if one is open, else to
+    /// the top view (an input, if it has one).
     pub fn handle_paste(&mut self, text: &str) {
         if let Some(bar) = self.bar.as_mut() {
             bar.paste(text);
+            return;
+        }
+        if let Some(help) = self.help.as_mut() {
+            help.paste(text);
             return;
         }
         let action = self.top_mut().handle_paste(text);
@@ -1440,15 +1422,20 @@ impl App {
     fn render_dialog(&self, frame: &mut Frame, area: Rect) {
         let t = &self.theme;
         let (title, lines): (&str, Vec<Line<'static>>) = match &self.flow {
-            Some(Flow::Picking(w, cursor)) => (
+            // The chosen reviewer stays in view (NEX-135).
+            Some(Flow::Picking(w, choice)) => (
                 "re-request review from · j/k move · enter picks · esc/q cancel",
                 w.context
                     .reviewers
                     .iter()
                     .enumerate()
+                    .skip(skip_to(
+                        choice.get(),
+                        usize::from(area.height.saturating_sub(2)),
+                    ))
                     .map(|(i, r)| {
                         let row = Line::raw(format!(" {}", clean(&r.login)));
-                        if i == *cursor {
+                        if i == choice.get() {
                             row.style(t.selected)
                         } else {
                             row
@@ -1574,12 +1561,7 @@ impl App {
         let height = u16::try_from(lines.len() + 2)
             .unwrap_or(u16::MAX)
             .min(area.height);
-        let rect = Rect {
-            x: area.x + (area.width.saturating_sub(width)) / 2,
-            y: area.y + (area.height.saturating_sub(height)) / 2,
-            width,
-            height,
-        };
+        let rect = centred(area, width, height);
         frame.render_widget(Clear, rect);
         frame.render_widget(
             Paragraph::new(lines)
@@ -1591,9 +1573,9 @@ impl App {
 
     /// The `?` overlay over the view: a filter line, then the view's keys
     /// and the global ones, grouped.
-    fn render_help(&self, frame: &mut Frame, area: Rect, help: &Help) {
+    fn render_help(&self, frame: &mut Frame, area: Rect, help: &Filter) {
         let t = &self.theme;
-        let rows = self.help_rows(help.input.value());
+        let rows = self.help_rows(help.query());
         let mut lines: Vec<(Line<'static>, Option<usize>)> = Vec::new();
         let mut group = None;
         let legend = symbols(t);
@@ -1624,57 +1606,14 @@ impl App {
             ]);
             lines.push((line, Some(n)));
         }
-        if rows.is_empty() {
-            lines.push((Line::styled(" Nothing matches.", t.dim), None));
-        }
-
-        let width = area.width.saturating_sub(4).min(60);
-        let height = u16::try_from(lines.len() + 4)
-            .unwrap_or(u16::MAX)
-            .min(area.height.saturating_sub(2));
-        let rect = Rect {
-            x: area.x + (area.width.saturating_sub(width)) / 2,
-            y: area.y + (area.height.saturating_sub(height)) / 2,
-            width,
-            height,
+        let look = Look {
+            title: "keys · type to filter · enter runs · esc closes",
+            prefix: " ? ",
+            max_width: 60,
+            max_rows: usize::MAX,
+            empty: " Nothing matches.",
         };
-        frame.render_widget(Clear, rect);
-        let block = t.block("keys · type to filter · enter runs · esc closes");
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
-        if inner.height < 2 {
-            return;
-        }
-        let [field, _, list] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-        ])
-        .areas(inner);
-        help.input.render(
-            frame,
-            field,
-            Span::styled(" ? ", t.key),
-            ratatui::style::Style::new(),
-        );
-        // Keep the chosen row in view.
-        let chosen = lines
-            .iter()
-            .position(|(_, n)| *n == Some(help.cursor))
-            .unwrap_or(0);
-        let skip = chosen.saturating_sub(usize::from(list.height).saturating_sub(1));
-        let shown: Vec<Line> = lines
-            .into_iter()
-            .skip(skip)
-            .map(|(line, n)| {
-                if n == Some(help.cursor) {
-                    line.style(t.selected)
-                } else {
-                    line
-                }
-            })
-            .collect();
-        frame.render_widget(Paragraph::new(shown), list);
+        help.render(frame, area, t, &look, lines);
     }
 
     /// The title and the keys that work now (k9s pattern), from the key

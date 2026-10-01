@@ -1702,6 +1702,19 @@ fn help_ascii_80x24() {
     insta::assert_snapshot!(h.screen(80, 24));
 }
 
+/// NEX-135: a paste while the help is open filters the help; it never
+/// reaches the view below.
+#[test]
+fn a_paste_goes_to_the_open_help() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('?'));
+    h.app.handle_paste("zzzz");
+    assert!(h.screen(80, 24).contains("Nothing matches."));
+    h.press(KeyCode::Esc);
+    assert!(!h.app.help_open());
+    assert!(!h.screen(80, 24).contains("zzzz"));
+}
+
 /// NEX-75: from 2026-10-01 GitHub deletes CI history older than a repo's
 /// retention. No checks on an old head reads unknown in the list and the
 /// PR view; a state kept from before says how old it is.
@@ -2379,6 +2392,27 @@ mod writes {
         assert!(!h.app.dialog_open());
         assert!(writes(&mut h).is_empty());
         assert!(h.screen(80, 24).contains("empty"));
+    }
+
+    /// NEX-135: the chosen reviewer stays in view when the list is
+    /// longer than the box.
+    #[test]
+    fn a_chosen_reviewer_stays_in_view() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('R'));
+        let reviewers = (0..30)
+            .map(|i| Reviewer {
+                login: format!("dev{i:02}"),
+                id: format!("U_{i}"),
+            })
+            .collect();
+        prepared(&mut h, context(reviewers));
+        for _ in 0..29 {
+            h.press(KeyCode::Down);
+        }
+        let screen = h.screen(80, 16);
+        assert!(screen.contains("dev29"), "{screen}");
+        assert!(!screen.contains("dev00"), "{screen}");
     }
 
     /// `R` asks whom to ask again, then confirms.
@@ -3073,6 +3107,15 @@ mod diff_view {
         h.press(KeyCode::Char('f'));
         type_text(&mut h, "lo");
         insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-135: a filter that matches no file says so.
+    #[test]
+    fn a_file_filter_without_a_match_says_so() {
+        let mut h = diff_open(IconSet::Unicode);
+        h.press(KeyCode::Char('f'));
+        type_text(&mut h, "zzzz");
+        assert!(h.screen(80, 24).contains("No file matches."));
     }
 
     /// Leaving the diff goes back to the PR, which stays open (no Close);

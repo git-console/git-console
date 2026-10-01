@@ -324,6 +324,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The help, the file picker and the reviewer picker share one popup
+  (NEX-135). With it, a paste while the help is open filters the help
+  instead of the view below it; a file filter that matches nothing says
+  "No file matches."; and the chosen reviewer stays in view when the list
+  is longer than the box.
 - A key typed right after ngt starts, before the terminal answers its
   keyboard question, is no longer lost. Over SSH it was lost every time
   (NEX-114).

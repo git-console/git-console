@@ -21,9 +21,9 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 
-use super::input::{LineInput, Outcome};
+use super::popup::{Filter, Look, Step};
 use super::text::{clean, clean_code_from, width};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -116,12 +116,6 @@ const SIDE_STEP: usize = 8;
 /// Where review threads sit: path, side (`LEFT`/`RIGHT`) and line.
 type ThreadMarks = Vec<(String, bool, u64)>;
 
-/// The `f` file picker: a filter over the files.
-struct Picker {
-    input: LineInput,
-    cursor: usize,
-}
-
 pub struct DiffView {
     pr: PrSummary,
     /// The diff and its rows, built by core (NEX-109).
@@ -142,7 +136,8 @@ pub struct DiffView {
     left: usize,
     /// Rows the last frame showed, for paging.
     page: Cell<usize>,
-    picker: Option<Picker>,
+    /// The `f` file picker: a filter over the files.
+    picker: Option<Filter>,
     /// Files asked for syntax colour, for this diff (NEX-72).
     asked: HashSet<String>,
     /// Reading the files for syntax colour failed: why.
@@ -283,32 +278,16 @@ impl DiffView {
     }
 
     fn picker_key(&mut self, key: KeyEvent) -> Action {
-        let Some(p) = self.picker.as_mut() else {
+        let Some(mut p) = self.picker.take() else {
             return Action::None;
         };
-        match p.input.handle_key(key) {
-            Outcome::Changed => p.cursor = 0,
-            Outcome::Cancel => self.picker = None,
-            Outcome::Other => match key.code {
-                KeyCode::Down => p.cursor += 1,
-                KeyCode::Up => p.cursor = p.cursor.saturating_sub(1),
-                _ => {}
-            },
-            Outcome::Submit => {
-                let query = p.input.value().to_owned();
-                let cursor = p.cursor;
-                let picked = self.picked(&query);
-                if let Some(&i) = picked.get(cursor.min(picked.len().saturating_sub(1))) {
+        match p.key(key, |q| self.picked(q).len()) {
+            Step::Open => self.picker = Some(p),
+            Step::Closed => {}
+            Step::Chosen(row) => {
+                if let Some(i) = row.and_then(|r| self.picked(p.query()).get(r).copied()) {
                     self.top = self.file_rows()[i];
                 }
-                self.picker = None;
-            }
-            Outcome::Moved => {}
-        }
-        if let Some(query) = self.picker.as_ref().map(|p| p.input.value().to_owned()) {
-            let n = self.picked(&query).len();
-            if let Some(p) = self.picker.as_mut() {
-                p.cursor = p.cursor.min(n.saturating_sub(1));
             }
         }
         Action::Consumed
@@ -524,42 +503,12 @@ impl DiffView {
         }
     }
 
-    fn render_picker(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, p: &Picker) {
-        let t = ctx.theme;
-        let picked = self.picked(p.input.value());
-        let width = area.width.saturating_sub(4).min(80);
-        let height = u16::try_from(picked.len().min(15) + 4)
-            .unwrap_or(u16::MAX)
-            .min(area.height.saturating_sub(2));
-        let rect = Rect {
-            x: area.x + (area.width.saturating_sub(width)) / 2,
-            y: area.y + (area.height.saturating_sub(height)) / 2,
-            width,
-            height,
-        };
-        frame.render_widget(Clear, rect);
-        let block = t.block("files · type to filter · enter jumps · esc closes");
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
-        if inner.height < 2 {
-            return;
-        }
-        let [field, _, list] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-        ])
-        .areas(inner);
-        p.input
-            .render(frame, field, Span::styled(" f ", t.key), Style::new());
-        let skip = p
-            .cursor
-            .saturating_sub(usize::from(list.height).saturating_sub(1));
-        let lines: Vec<Line> = picked
-            .iter()
+    fn render_picker(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, p: &Filter) {
+        let lines = self
+            .picked(p.query())
+            .into_iter()
             .enumerate()
-            .skip(skip)
-            .map(|(n, &i)| {
+            .map(|(n, i)| {
                 let f = &self.files()[i];
                 let line = Line::raw(format!(
                     " {} {}  +{} -{}",
@@ -568,18 +517,17 @@ impl DiffView {
                     f.additions,
                     f.deletions
                 ));
-                if n == p.cursor {
-                    line.style(t.selected)
-                } else {
-                    line
-                }
+                (line, Some(n))
             })
             .collect();
-        if lines.is_empty() {
-            frame.render_widget(Line::styled(" No file matches.", t.dim), list);
-        } else {
-            frame.render_widget(Paragraph::new(lines), list);
-        }
+        let look = Look {
+            title: "files · type to filter · enter jumps · esc closes",
+            prefix: " f ",
+            max_width: 80,
+            max_rows: 15,
+            empty: " No file matches.",
+        };
+        p.render(frame, area, ctx.theme, &look, lines);
     }
 }
 
@@ -660,9 +608,7 @@ impl Component for DiffView {
     fn handle_paste(&mut self, text: &str) -> Action {
         match self.picker.as_mut() {
             Some(p) => {
-                if p.input.paste(text) == Outcome::Changed {
-                    p.cursor = 0;
-                }
+                p.paste(text);
                 Action::Consumed
             }
             None => Action::None,
@@ -679,10 +625,7 @@ impl Component for DiffView {
             (FILE, KeyCode::Char('{')) => self.jump_file(false),
             (FILE, _) => self.jump_file(true),
             (PICK, _) => {
-                self.picker = Some(Picker {
-                    input: LineInput::default(),
-                    cursor: 0,
-                });
+                self.picker = Some(Filter::default());
             }
             (PAGE, KeyCode::PageUp) => self.top = self.top.saturating_sub(page),
             (PAGE, KeyCode::Char('u')) if ctrl => self.top = self.top.saturating_sub(half),
