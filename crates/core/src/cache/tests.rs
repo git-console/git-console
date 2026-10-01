@@ -1159,18 +1159,33 @@ async fn searching_ten_thousand_prs_is_fast() {
         .await
         .unwrap();
     // Both indexes make writes dearer: a sync that changes 50 PRs in a
-    // full cache must stay short, as it holds the cache thread.
-    let changed: Vec<PrRecord> = (1..=50).map(|n| make(n * 7, 20_000 + n as i64)).collect();
-    let start = Instant::now();
-    cache
-        .record_section_fetch(fetch("s", 200, false, changed))
-        .await
-        .unwrap();
-    let write = start.elapsed();
-    eprintln!("a sync that changes 50 PRs: {write:?}");
-    // About 100 ms in this debug build, 90 ms in release. Statistics
-    // taken while the index was nearly empty made it 2.3 s (NEX-32).
-    assert!(write.as_millis() < 500, "a sync of 50 PRs took {write:?}");
+    // full cache must stay short, as it holds the cache thread. FTS5
+    // merges index segments in some writes and not in others, so one
+    // write can take twice as long as the next, and a runner can stall
+    // for most of a second: the gate takes the median of five (NEX-137).
+    let mut writes = Vec::new();
+    for round in 0..5 {
+        let changed: Vec<PrRecord> = (1..=50)
+            .map(|n| make(n * 7 + round, 20_000 + (round * 100 + n) as i64))
+            .collect();
+        let start = Instant::now();
+        cache
+            .record_section_fetch(fetch("s", 200 + round as i64, false, changed))
+            .await
+            .unwrap();
+        writes.push(start.elapsed());
+    }
+    eprintln!("syncs that change 50 PRs: {writes:?}");
+    writes.sort();
+    let write = writes[2];
+    // A median of about 100 ms in this debug build, 180 ms on the CI
+    // runner; single writes 90 to 320 ms there (NEX-137). Statistics
+    // taken while the index was nearly empty made each write 2.3 s
+    // (NEX-32).
+    assert!(
+        write.as_millis() < 500,
+        "a sync of 50 PRs took {write:?} (median of five)"
+    );
     let mut worst = Vec::new();
     for q in [
         "the",

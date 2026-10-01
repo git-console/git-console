@@ -548,6 +548,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   not enough: FTS5 keeps its statements prepared, so open the connection
   again (`forget_index_statistics`, NEX-32). Profile with `sample <pid>`;
   a cache thread busy in `pread` is reading pages it should not need.
+- One timed FTS write is not a stable sample: FTS5 merges index segments
+  in some writes, so the next write of the same size can take half the
+  time, and a CI runner can stall for most of a second (NEX-137: 180 ms
+  usual, 900 ms twice). Gate wall-clock writes on the median of several.
 - FTS5 `secure-delete` makes a changed body cost a page write per term:
   50 changed bodies in 10,000 PRs took 0.5 s (2 s with trigrams) against
   30 ms without. Remove deleted text with `optimize` after a prune.
