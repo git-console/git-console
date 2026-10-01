@@ -665,7 +665,8 @@ pub struct Rerun {
     pub attempt: u32,
     pub commit: String,
     pub jobs: Vec<String>,
-    /// `would_rerun`, `started`, `accepted`, `unknown` or `failed`.
+    /// `would_rerun`, `started`, `accepted`, `unknown`, `failed` or
+    /// `not_sent` (after a rate limit or a refused token, NEX-127).
     pub outcome: &'static str,
     pub new_attempt: Option<u32>,
     pub message: Option<String>,

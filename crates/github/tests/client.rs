@@ -2847,6 +2847,44 @@ mod actions {
         );
     }
 
+    /// NEX-129: the gap counts from the end of the last write: a slow
+    /// write is followed by the full gap, not by what is left of it.
+    #[tokio::test]
+    async fn the_mutation_gap_counts_from_the_end_of_a_write() {
+        let server = MockServer::start().await;
+        let client = Client::for_local_test(
+            &format!("{}/graphql", server.uri()),
+            SecretString::from(TOKEN.to_owned()),
+            Pacing {
+                mutation_gap: Duration::from_millis(300),
+                ..fast()
+            },
+        )
+        .unwrap();
+        Mock::given(method("POST"))
+            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({}))
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let start = std::time::Instant::now();
+        for _ in 0..2 {
+            ngt_github::actions::rerun_failed(&client, "o/r", 42)
+                .await
+                .unwrap();
+        }
+        // 300 ms answer, 300 ms gap, 300 ms answer.
+        assert!(
+            start.elapsed() >= Duration::from_millis(900),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
     #[tokio::test]
     async fn the_rerun_is_sent_once_even_on_a_502() {
         let (server, client) = client().await;

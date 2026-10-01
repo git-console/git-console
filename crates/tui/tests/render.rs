@@ -688,6 +688,34 @@ fn a_host_count_above_a_short_complete_list_claims_no_hidden_rows() {
     assert!(!screen.contains("of 8"), "{screen}");
 }
 
+/// NEX-129: a rate limit on another section holds this one too, with no
+/// failure of its own. The status line says why `r` waits.
+#[test]
+fn a_hold_without_a_failure_says_it_is_rate_limited() {
+    let mut sync = synced(10 * MIN, None);
+    sync.next_allowed_at_ms = Some(NOW + 150_000);
+    let screen = Harness::new(IconSet::Unicode)
+        .with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(sync.clone()),
+            prs: queue(),
+        })
+        .screen(200, 12);
+    assert!(screen.contains("rate limited: next sync in 3m"), "{screen}");
+    sync.next_allowed_at_ms = Some(NOW - 1_000);
+    let screen = Harness::new(IconSet::Unicode)
+        .with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(sync),
+            prs: queue(),
+        })
+        .screen(200, 12);
+    assert!(
+        !screen.contains("rate limited"),
+        "a past hold is gone: {screen}"
+    );
+}
+
 /// NEX-15: after a failure the status line says when the next try is, so
 /// a quiet list during a rate limit does not look stuck.
 #[test]

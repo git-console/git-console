@@ -1073,7 +1073,10 @@ pub async fn sync_all<P: crate::provider::Provider>(
     clock: crate::session::Clock,
 ) -> SyncReport {
     let keys: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
-    let mut stop: Option<Failed> = None;
+    // A rate limit holds the whole account: one held section, also another
+    // process's, stops the run before its first request (NEX-129). A
+    // section's own last error can be something else, or it has no row yet.
+    let mut stop: Option<Failed> = held(cache, sections, clock()).await;
     let not_tried = |f: &Failed| Failed {
         code: f.code,
         message: format!("not synced: {}", f.message),
@@ -1145,8 +1148,32 @@ pub async fn sync_all<P: crate::provider::Provider>(
     }
 }
 
-/// One section of `ngt sync`: nothing is sent while a stored rate limit
-/// holds it (NEX-128).
+/// The stored rate limit that holds any of `sections` now, as the failure
+/// that stops `ngt sync` (NEX-128, NEX-129).
+async fn held(
+    cache: &crate::cache::Cache,
+    sections: &[crate::session::Section],
+    now: i64,
+) -> Option<Failed> {
+    for s in sections {
+        let Ok(view) = cache.section(s.key.clone(), 0).await else {
+            continue;
+        };
+        if let Some(until) = view
+            .sync
+            .as_ref()
+            .and_then(|st| crate::session::rate_hold(st, now))
+        {
+            return Some(Failed::from(&Error::RateLimited {
+                host: cache.account().host.to_string(),
+                retry_after_secs: ((until - now) as u64).div_ceil(1000),
+            }));
+        }
+    }
+    None
+}
+
+/// One section of `ngt sync`.
 async fn sync_one<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -1154,21 +1181,6 @@ async fn sync_one<P: crate::provider::Provider>(
     keys: &[String],
     clock: crate::session::Clock,
 ) -> std::result::Result<(bool, u64), Failed> {
-    let status = cache
-        .section(s.key.clone(), 0)
-        .await
-        .map_err(|e| Failed::from(&e))?
-        .sync;
-    let now = clock();
-    if let Some(until) = status
-        .as_ref()
-        .and_then(|st| crate::session::rate_hold(st, now))
-    {
-        return Err(Failed::from(&Error::RateLimited {
-            host: cache.account().host.to_string(),
-            retry_after_secs: ((until - now) as u64).div_ceil(1000),
-        }));
-    }
     crate::session::sync_section(provider, cache, s, keys, clock, 0)
         .await
         .map_err(|f| Failed::from(&f.error))?;

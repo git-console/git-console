@@ -192,9 +192,10 @@ pub enum Error {
     /// `--confirm <plan_id>` no longer matches the write (NEX-45).
     #[error("{0}")]
     PlanStale(String),
-    /// Another ngt rebuilt the cache for another owner or token scopes
-    /// after this handle opened it; the handle refuses every job (NEX-125).
-    #[error("another ngt rebuilt the cache for other token scopes; nothing was read or written")]
+    /// Another ngt rebuilt the cache for other token scopes or another
+    /// version after this handle opened it; the handle refuses every job
+    /// (NEX-125). Earlier steps of a long command may have written.
+    #[error("another ngt rebuilt the cache; this command stopped")]
     CacheReplaced,
 }
 

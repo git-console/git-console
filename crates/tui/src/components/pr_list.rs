@@ -544,6 +544,12 @@ impl PrListView {
             ));
             style = t.warn;
         }
+        // A wait with no failure of its own: a rate limit on another
+        // section holds every section (NEX-128). Say why `r` waits.
+        if let Some(at) = s.next_allowed_at_ms.filter(|at| *at > now) {
+            text.push_str(&format!(" · rate limited: next sync in {}", wait(now, at)));
+            style = t.warn;
+        }
         // Rows the last sync did not see (NEX-91).
         let synced = s.last_synced_at_ms;
         let unseen = self.prs().iter().filter(|p| unseen(p, synced)).count();
@@ -866,6 +872,7 @@ impl Component for PrListView {
             | Update::CiBoardFailed(_)
             | Update::Searched { .. }
             | Update::Next { .. }
+            | Update::NextFailed { .. }
             | Update::SearchFailed { .. }
             | Update::RerunRefused { .. }
             | Update::Rerun { .. }

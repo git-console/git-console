@@ -299,6 +299,16 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- An older ngt left open while a newer one migrates the cache no longer
+  rebuilds it back, which deleted every row each time: it stops and says
+  why, and `r` rebuilds the cache for it. A PR opened just after another
+  ngt rebuilt the cache now shows (NEX-129).
+- `ngt sync` sends nothing while any section holds a rate limit, and the
+  TUI list says "rate limited: next sync in …" when another section's
+  rate limit holds it (NEX-129).
+- `:next` drops a cache read error at the next good read, never shows the
+  last account's problems, and its header wraps between parts only
+  (NEX-129).
 - `ngt sync` stops at a rate limit or a refused token instead of calling
   GitHub for every other section and my world, and sends nothing while
   a stored rate limit holds. A rate-limited search now holds every

@@ -255,6 +255,11 @@ pub enum Update {
         syncing: bool,
         problem: Option<String>,
     },
+    /// `:next` could not be read from the cache: the view keeps what it
+    /// shows and says why it did not change.
+    NextFailed {
+        problem: String,
+    },
     /// A re-run ready to confirm (NEX-31, ADR 0024).
     RerunPrepared(Box<crate::rerun::RerunPlan>),
     /// A re-run that did not reach the host: refused before asking, not
@@ -352,6 +357,7 @@ impl Update {
             Self::Searched { .. } => "Searched",
             Self::SearchFailed { .. } => "SearchFailed",
             Self::Next { .. } => "Next",
+            Self::NextFailed { .. } => "NextFailed",
             Self::JobLogFailed { .. } => "JobLogFailed",
             Self::RerunPrepared(_) => "RerunPrepared",
             Self::RerunRefused { .. } => "RerunRefused",
@@ -938,8 +944,12 @@ struct Session<P> {
     events_problem: Option<String>,
     /// Why `:next`'s last sync stopped (NEX-64).
     next_problem: Option<String>,
-    /// What `:next` showed last: a failed read sends it again (NEX-126).
-    next_shown: Option<std::sync::Arc<crate::next::Shown>>,
+    /// How the next connect opens the cache: `Refused` after another ngt
+    /// rebuilt it, until the user presses `r` (NEX-129).
+    rebuild: crate::cache::Rebuild,
+    /// A PR whose open met a cache another ngt rebuilt: opened again
+    /// after the connect (NEX-129).
+    reopen: Option<PrId>,
     /// Why the last snooze or wake was not saved; cleared by the next
     /// one that is.
     snooze_problem: Option<String>,
@@ -1149,11 +1159,17 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.open_pr = None;
             self.detail_next_ms = None;
             self.prepared = None;
+            self.rerun_prepared = None;
+            self.reopen = None;
+            // `:next`'s problems were the old account's.
+            self.next_problem = None;
+            self.snooze_problem = None;
         } else if !same {
             // A write prepared from the old cache's rows is not sent. The
             // open PR is fetched again now, with the current token, into
             // the new cache.
             self.prepared = None;
+            self.rerun_prepared = None;
             if self.open_pr.is_some() {
                 self.detail_next_ms = Some((self.clock)());
             }
@@ -1163,6 +1179,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         self.shown = Some((c.cache, c.label.clone()));
         self.provider = Some(Arc::new(c.provider));
+        self.rebuild = crate::cache::Rebuild::Allowed;
         self.blocked = false;
         self.failures = 0;
         self.backoff_until_ms = None;
@@ -1170,6 +1187,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             return true;
         }
         let previous = previous.filter(|p| *p != c.label);
+        let reopen = self.reopen.take();
         self.send(Update::Account {
             label: c.label,
             previous,
@@ -1177,9 +1195,35 @@ impl<P: Provider + Send + Sync> Session<P> {
         .await
             && self.send_history().await
             && self.show_section().await
+            && match reopen {
+                Some(id) => self.open(id).await,
+                None => true,
+            }
     }
 
     async fn connect_failed(&mut self, err: &Error) -> bool {
+        // Another ngt rebuilt the cache, and it does not fit this one
+        // (other token scopes, another version). Stop here, never rebuild
+        // it back: the two would delete each other's rows in turn. `r`
+        // rebuilds it for this ngt (NEX-129).
+        if self.rebuild == crate::cache::Rebuild::Refused && err.code() == ErrorCode::NotFound {
+            self.rebuild = crate::cache::Rebuild::Allowed;
+            self.fail(None);
+            self.refresh_wanted = false;
+            return self
+                .send(Update::Blocked {
+                    code: ErrorCode::Cache.as_str(),
+                    message: "another ngt uses this cache now, with other token scopes or \
+                              another version"
+                        .into(),
+                    remediation: Some(
+                        "Quit the other ngt, or press r to rebuild the cache for this one \
+                         (it then fetches its rows again)."
+                            .into(),
+                    ),
+                })
+                .await;
+        }
         let retry_in = match err.code() {
             // Waiting does not bring a token; `r` retries after a login.
             ErrorCode::Auth | ErrorCode::Usage => None,
@@ -1214,6 +1258,12 @@ impl<P: Provider + Send + Sync> Session<P> {
                 self.send(Update::Pr(Box::new(pr))).await
             }
             Ok(None) => self.send(Update::PrMissing(id)).await,
+            // Another ngt rebuilt the cache: open it again after the
+            // session connects to the new one (NEX-129).
+            Err(Error::CacheReplaced) => {
+                self.reopen = Some(id);
+                true
+            }
             Err(e) => self.send(Update::blocked(&e)).await,
         }
     }
@@ -1967,14 +2017,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                     "cannot read :next: {}",
                     e.log_text()
                 );
-                self.next_problem = Some(e.to_string());
                 // The view keeps what it showed, and says why it did not
-                // change (NEX-126).
-                let shown = self.next_shown.clone().unwrap_or_default();
-                self.send(Update::Next {
-                    shown,
-                    syncing,
-                    problem: self.next_problem.clone(),
+                // change (NEX-126). A read error is not a sync's problem:
+                // the next good read shows the stored ones again.
+                self.send(Update::NextFailed {
+                    problem: e.to_string(),
                 })
                 .await;
                 return false;
@@ -2012,13 +2059,14 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         }
         let shown = std::sync::Arc::new(shown);
-        self.next_shown = Some(shown.clone());
-        // This session's own sync error first; it is also the stored one.
-        let mut problems: Vec<String> = match &self.next_problem {
-            Some(p) => vec![p.clone()],
-            None => stored.searches,
-        };
-        problems.extend(stored.waiting);
+        // This session's own sync problem first; a stored search failure
+        // with the same text is the same one.
+        let mut problems: Vec<String> = self.next_problem.iter().cloned().collect();
+        for p in stored.searches.into_iter().chain(stored.waiting) {
+            if !problems.contains(&p) {
+                problems.push(p);
+            }
+        }
         problems.extend(self.snooze_problem.clone());
         self.send(Update::Next {
             shown,
@@ -2564,7 +2612,7 @@ pub async fn run<P, C, F>(
     clock: Clock,
 ) where
     P: Provider + Send + Sync,
-    C: FnMut() -> F,
+    C: FnMut(crate::cache::Rebuild) -> F,
     F: Future<Output = Result<Connected<P>>> + Send,
 {
     let Setup {
@@ -2582,8 +2630,9 @@ pub async fn run<P, C, F>(
         events_next_ms: None,
         events_problem: None,
         next_problem: None,
-        next_shown: None,
         snooze_problem: None,
+        rebuild: crate::cache::Rebuild::Allowed,
+        reopen: None,
         visible: 0,
         updates,
         clock,
@@ -2624,7 +2673,8 @@ pub async fn run<P, C, F>(
         return;
     }
 
-    let mut pending: Option<Pending<'_, P>> = Some(connecting(&mut connect));
+    let mut pending: Option<Pending<'_, P>> =
+        Some(connecting(&mut connect, crate::cache::Rebuild::Allowed));
     let mut detail_pending: Option<Pending<'_, P>> = None;
     // The PR the detail fetch reads: an open of another PR drops it.
     let mut detail_for: Option<PrId> = None;
@@ -2652,6 +2702,8 @@ pub async fn run<P, C, F>(
             tracing::info!("another ngt rebuilt the cache; connecting again");
             s.provider = None;
             s.refresh_wanted = true;
+            // Use the new cache as it is; never rebuild it back (NEX-129).
+            s.rebuild = crate::cache::Rebuild::Refused;
         }
         let now = clock();
         let manual_ms = s.refresh_wanted.then(|| {
@@ -3061,7 +3113,7 @@ pub async fn run<P, C, F>(
                         s.last_manual_ms = Some(now);
                     }
                     s.blocked = false;
-                    pending = Some(connecting(&mut connect));
+                    pending = Some(connecting(&mut connect, s.rebuild));
                     true
                 } else if manual || s.due_ms().await.is_some_and(|d| d <= clock()) {
                     // Checked again: presence or another process may have
@@ -3155,13 +3207,13 @@ fn stored_next_problems(
     out
 }
 
-fn connecting<'a, P, C, F>(connect: &mut C) -> Pending<'a, P>
+fn connecting<'a, P, C, F>(connect: &mut C, rebuild: crate::cache::Rebuild) -> Pending<'a, P>
 where
     P: Send,
-    C: FnMut() -> F,
+    C: FnMut(crate::cache::Rebuild) -> F,
     F: Future<Output = Result<Connected<P>>> + Send + 'a,
 {
-    let fut = connect();
+    let fut = connect(rebuild);
     Box::pin(async move { Done::Connected(fut.await) })
 }
 

@@ -100,7 +100,11 @@ Design rules that keep the later step open:
   later one with the error `cache` ("another ngt rebuilt the cache…"),
   and changes nothing. Rows read with the old token never reach the new
   owner's cache. The TUI session then connects again and shows the new
-  cache; a CLI command fails and is run again. A resync renews
+  cache, opened as it is (`Rebuild::Refused`, NEX-129): when it does not
+  fit this ngt (other token scopes, another version), the session stops
+  with a `cache` error and does not rebuild it back, or two ngts would
+  delete each other's rows in turn; `r` rebuilds it for this ngt. A CLI
+  command fails and is run again. A resync renews
   `cache_id` but is not a rebuild: other handles go on working. The
   check and the job's own transaction are two steps; a rebuild between
   them is not handled.

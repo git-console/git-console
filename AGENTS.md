@@ -593,6 +593,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   file (`Error::CacheReplaced`, NEX-125). It compares owner, scopes and
   schema version, not `cache_id`: a resync renews `cache_id` on purpose
   (cursors answer `cursor_gone`), and other handles must go on working.
+- A session never rebuilds a cache another ngt just rebuilt: two ngts
+  of other versions or token scopes would delete each other's rows in
+  turn (NEX-129). The connect closure gets a `cache::Rebuild` policy.
 - `Error::stops_all()` (a rate limit or a refused token) is the rule for
   any loop over host requests: stop there, every next request fails too.
 - Back up probe files under unique names: two files named `next.rs` in

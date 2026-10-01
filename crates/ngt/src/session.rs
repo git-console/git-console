@@ -2,7 +2,7 @@
 //! (NEX-11, ADR 0010). Runs in workers, never on the render path.
 
 use ngt_core::account::Selector;
-use ngt_core::cache::{Cache, Owner};
+use ngt_core::cache::{Cache, Owner, Rebuild};
 use ngt_core::paths::Dirs;
 use ngt_core::provider::Guarded;
 use ngt_core::session::{self, Command, Connected, Section, Update};
@@ -41,8 +41,15 @@ pub fn start(
             // Without --account, stay on the last session's host; gh's active
             // account there decides the login.
             let state_dir = dirs.state.clone();
-            let connect =
-                move || connect(dirs.clone(), selector.clone(), last_host.clone(), read_only);
+            let connect = move |rebuild| {
+                connect(
+                    dirs.clone(),
+                    selector.clone(),
+                    last_host.clone(),
+                    read_only,
+                    rebuild,
+                )
+            };
             let setup = session::Setup {
                 sections,
                 state_dir: Some(state_dir),
@@ -107,7 +114,7 @@ pub async fn source(
     let mut failures = None;
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = last.map(|o| o.account.host);
-        let c = connect(dirs, selector, host, read_only).await?;
+        let c = connect(dirs, selector, host, read_only, Rebuild::Allowed).await?;
         match &fetch {
             ngt_cli::Fetch::All(args) => {
                 sync = Some(
@@ -246,7 +253,14 @@ pub async fn watch_pr(
             .await
             .map_err(|e| Error::Internal(format!("account lookup stopped: {e}")))?
     };
-    let c = connect(dirs, selector, last.map(|o| o.account.host), read_only).await?;
+    let c = connect(
+        dirs,
+        selector,
+        last.map(|o| o.account.host),
+        read_only,
+        Rebuild::Allowed,
+    )
+    .await?;
     ngt_core::watch::run(
         &c.provider,
         &c.cache,
@@ -339,6 +353,7 @@ async fn connect(
     selector: Option<Selector>,
     last_host: Option<Host>,
     read_only: bool,
+    rebuild: ngt_core::cache::Rebuild,
 ) -> Result<Connected<Guarded<GitHub>>> {
     let host = match &selector {
         Some(s) => Host::parse(&s.host).map_err(|e| Error::Usage(e.to_string()))?,
@@ -379,7 +394,7 @@ async fn connect(
     };
     let cache = {
         let (root, owner) = (dirs.cache.clone(), owner.clone());
-        tokio::task::spawn_blocking(move || Cache::open(&root, &owner))
+        tokio::task::spawn_blocking(move || Cache::open_with(&root, &owner, rebuild))
             .await
             .map_err(|e| Error::Internal(format!("cache open stopped: {e}")))??
     };

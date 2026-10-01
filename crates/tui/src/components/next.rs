@@ -197,7 +197,15 @@ impl NextView {
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(s) = &self.shown else {
-            return vec![Line::styled(format!(" Reading{}", t.icons.ellipsis), t.dim)];
+            // Nothing read yet: no count, which would claim 0 PRs.
+            let mut out = vec![Line::styled(format!(" Reading{}", t.icons.ellipsis), t.dim)];
+            if let Some(p) = &self.problem {
+                out.push(Line::styled(
+                    format!(" {} {}", t.icons.bad, clean(p)),
+                    t.alert,
+                ));
+            }
+            return out;
         };
         let q = &s.queue;
         let prs = |n: usize| format!("{n} PR{}", if n == 1 { "" } else { "s" });
@@ -255,6 +263,32 @@ impl NextView {
             .unwrap_or(0)
             .min(self.rows().len().saturating_sub(1));
     }
+}
+
+/// The header's parts in rows of `cols` cells: a narrow screen breaks
+/// between parts, never inside one ("synced 3m ago" stays whole). A part
+/// that starts a row drops its ` · `; one wider than a row still wraps.
+fn pack(parts: Vec<Span<'static>>, cols: usize) -> Vec<Line<'static>> {
+    let mut rows = Vec::new();
+    let mut row: Vec<Span<'static>> = Vec::new();
+    let mut used = 0;
+    for part in parts {
+        let w = width(&part.content);
+        if used > 0 && used + w > cols {
+            rows.push(Line::from(std::mem::take(&mut row)));
+            let rest = match part.content.strip_prefix(" · ") {
+                Some(rest) => format!(" {rest}"),
+                None => part.content.to_string(),
+            };
+            used = width(&rest);
+            row.push(Span::styled(rest, part.style));
+        } else {
+            used += w;
+            row.push(part);
+        }
+    }
+    rows.push(Line::from(row));
+    rows
 }
 
 impl Component for NextView {
@@ -339,14 +373,20 @@ impl Component for NextView {
             self.problem = problem.clone();
             self.keep(before);
         }
+        if let Update::NextFailed { problem } = event {
+            self.syncing = false;
+            self.problem = Some(problem.clone());
+        }
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
         let cols = usize::from(area.width.max(1));
-        let head: Vec<Line<'static>> = self
-            .header(ctx)
+        let mut lines = self.header(ctx);
+        let first = lines.remove(0);
+        let head: Vec<Line<'static>> = pack(first.spans, cols)
             .iter()
+            .chain(lines.iter())
             .flat_map(|l| wrap_line(l, cols))
             .collect();
         let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);

@@ -87,7 +87,11 @@ impl Cache {
         Self::open_with(cache_root, owner, Rebuild::Refused)
     }
 
-    fn open_with(cache_root: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Self> {
+    /// `open` (`Rebuild::Allowed`) or `open_existing` (`Rebuild::Refused`).
+    /// The session opens with `Refused` after another ngt rebuilt the cache
+    /// (NEX-129): rebuilding it back would delete the other ngt's rows, and
+    /// two ngts would delete each other's in turn.
+    pub fn open_with(cache_root: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Self> {
         let path = Self::file_path(cache_root, &owner.account);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (tx, rx) = mpsc::channel::<Job>();
@@ -681,7 +685,7 @@ impl Cache {
 
 /// Whether opening may rebuild a cache this build cannot use as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Rebuild {
+pub enum Rebuild {
     Allowed,
     Refused,
 }

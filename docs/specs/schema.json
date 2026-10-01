@@ -707,7 +707,7 @@
               ]
             },
             "outcome": {
-              "description": "`would_rerun`, `started`, `accepted`, `unknown` or `failed`.",
+              "description": "`would_rerun`, `started`, `accepted`, `unknown`, `failed` or\n`not_sent` (after a rate limit or a refused token, NEX-127).",
               "type": "string"
             },
             "run_id": {

@@ -326,14 +326,18 @@ impl Client {
         variables: serde_json::Value,
     ) -> Result<Answer<T>> {
         let body = serde_json::json!({ "query": query, "variables": variables });
-        self.space_mutation().await;
-        let (headers, bytes) = self.send_once(&body).await?;
+        let mut last = self.space_mutation().await;
+        let sent = self.send_once(&body).await;
+        *last = Some(Instant::now());
+        let (headers, bytes) = sent?;
         decode(&self.host, &headers, &bytes, false)
     }
 
-    /// Wait until `mutation_gap` has passed since the last write.
-    async fn space_mutation(&self) {
-        let mut last = self.last_mutation.lock().await;
+    /// Wait until `mutation_gap` has passed since the last write ended.
+    /// Hold the guard while the write is sent, then stamp its end: a
+    /// write that waited behind a slow read still keeps the gap.
+    async fn space_mutation(&self) -> tokio::sync::MutexGuard<'_, Option<Instant>> {
+        let last = self.last_mutation.lock().await;
         if let Some(prev) = *last {
             let next = prev + self.pacing.mutation_gap;
             let now = Instant::now();
@@ -341,7 +345,7 @@ impl Client {
                 tokio::time::sleep(next - now).await;
             }
         }
-        *last = Some(Instant::now());
+        last
     }
 
     /// GET one REST page, `path` below the REST root (it must start with
@@ -386,8 +390,8 @@ impl Client {
     pub async fn rest_post_once(&self, path: &str, body: &serde_json::Value) -> Result<()> {
         checked_path(path)?;
         let url = format!("{}{path}", self.rest_base);
-        self.space_mutation().await;
-        match self
+        let mut last = self.space_mutation().await;
+        let sent = self
             .send(
                 |http| {
                     http.post(&url)
@@ -396,8 +400,9 @@ impl Client {
                 },
                 "POST",
             )
-            .await
-        {
+            .await;
+        *last = Some(Instant::now());
+        match sent {
             Err(Error::Host { message, .. }) if message.starts_with("HTTP 404") => {
                 Err(Error::NotFound {
                     what: format!("{path} on {}", self.host),

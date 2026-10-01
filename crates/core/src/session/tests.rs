@@ -587,6 +587,17 @@ impl Run {
         C: FnMut() -> F + Send + 'static,
         F: Future<Output = Result<Connected<Fake>>> + Send + 'static,
     {
+        let mut connect = connect;
+        Self::start_rebuild(preload, move |_| connect())
+    }
+
+    /// A connect factory that sees how the session wants the cache
+    /// opened (NEX-129).
+    fn start_rebuild<C, F>(preload: Option<(Cache, String)>, connect: C) -> Self
+    where
+        C: FnMut(crate::cache::Rebuild) -> F + Send + 'static,
+        F: Future<Output = Result<Connected<Fake>>> + Send + 'static,
+    {
         let (tx, updates) = mpsc::channel(4096);
         let (commands, cmd_rx) = mpsc::channel(64);
         let state_dir = STATE_DIR.with(|s| s.borrow().clone());
@@ -1586,6 +1597,117 @@ async fn a_cache_rebuilt_by_another_ngt_is_opened_again() {
             .unwrap(),
     );
     assert_eq!(rows, vec![2]);
+}
+
+/// NEX-129: another ngt rebuilt the cache, and it does not fit this one
+/// (other token scopes here; another version acts the same). The session
+/// must not rebuild it back, which would delete the other ngt's rows, and
+/// the two would delete each other's in turn. It stops and says why; `r`
+/// rebuilds the cache for this ngt.
+#[tokio::test(start_paused = true)]
+async fn a_cache_that_no_longer_fits_is_not_rebuilt_back() {
+    fresh_clock();
+    let dir = Dir::new("rebuilt-misfit");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let connect = {
+        let (dir, state, asked) = (dir.0.clone(), state.clone(), asked.clone());
+        move |rebuild| {
+            asked.lock().unwrap().push(rebuild);
+            std::future::ready(
+                Cache::open_with(&dir, &owner(), rebuild).map(|cache| Connected {
+                    provider: Fake(state.clone()),
+                    cache,
+                    label: "me@github.com".into(),
+                }),
+            )
+        }
+    };
+    let mut run = Run::start_rebuild(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await;
+
+    let narrower = Owner {
+        scopes: "public_repo".into(),
+        ..owner()
+    };
+    let other = Cache::open(&dir.0, &narrower).unwrap();
+    seed(&other, vec![pr(7)], Duration::ZERO).await;
+    let Update::Blocked { code, message, .. } =
+        run.until(|u| matches!(u, Update::Blocked { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(code, "cache");
+    assert!(message.contains("another ngt uses this cache"), "{message}");
+    use crate::cache::Rebuild;
+    assert_eq!(*asked.lock().unwrap().last().unwrap(), Rebuild::Refused);
+    assert!(!other.replaced(), "the other ngt's cache was not rebuilt");
+    assert_eq!(
+        numbers(
+            &other
+                .section(Section::review_queue().key, 10)
+                .await
+                .unwrap()
+        ),
+        vec![7]
+    );
+
+    // `r`: the user chose this ngt; now it may rebuild.
+    run.send(Command::Refresh).await;
+    run.sync_done().await;
+    assert_eq!(*asked.lock().unwrap().last().unwrap(), Rebuild::Allowed);
+    assert!(
+        other
+            .section(Section::review_queue().key, 10)
+            .await
+            .is_err()
+    );
+    assert!(other.replaced());
+}
+
+/// NEX-129: when the first job after another ngt's rebuild is opening a
+/// PR, the PR view still gets an answer after the session connects again.
+#[tokio::test(start_paused = true)]
+async fn opening_a_pr_on_a_replaced_cache_answers_after_the_connect() {
+    fresh_clock();
+    let dir = Dir::new("rebuilt-open");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let narrower = Owner {
+        scopes: "public_repo".into(),
+        ..owner()
+    };
+    let rebuilt = {
+        let (dir, narrower) = (dir.0.clone(), narrower.clone());
+        move || Cache::open(&dir, &narrower).unwrap()
+    };
+    let (connect, _) = connects(vec![
+        ok(&state, &cache, "me@github.com"),
+        Box::new({
+            let state = state.clone();
+            move || {
+                Ok(Connected {
+                    provider: Fake(state),
+                    cache: rebuilt(),
+                    label: "me@github.com".into(),
+                })
+            }
+        }),
+    ]);
+    let mut run = Run::start(None, connect);
+    run.sync_done().await;
+    let _other = Cache::open(&dir.0, &narrower).unwrap();
+    run.send(Command::Open(pr_id(1))).await;
+    let u = run
+        .until(|u| matches!(u, Update::Pr(_) | Update::PrMissing(_)))
+        .await;
+    assert!(
+        matches!(&u, Update::PrMissing(id) if *id == pr_id(1)),
+        "the new cache does not hold PR 1 yet: {u:?}"
+    );
 }
 
 /// ADR 0015: when another process synced while this one waited, this one
@@ -5529,6 +5651,31 @@ mod sync_all {
         assert_eq!(held.exit_status(), 5);
     }
 
+    /// NEX-129: a rate limit on B holds A too, though A's own last error
+    /// was a 502: the next run sends nothing at all.
+    #[tokio::test(start_paused = true)]
+    async fn any_held_section_holds_the_whole_run() {
+        fresh_clock();
+        let dir = Dir::new("sync-all-held");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        state.answers.lock().unwrap().extend([
+            Err(Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 502".into(),
+            }),
+            rate_limited(60),
+        ]);
+        let first = run(&fake, &cache).await;
+        assert_eq!(searches(&state), 2);
+        assert_eq!(first.exit_status(), 1, "the first failure sets the status");
+        let held = run(&fake, &cache).await;
+        assert_eq!(searches(&state), 2, "A was not searched either");
+        assert_eq!(held.exit_status(), 5);
+    }
+
     /// A refused token stops the run too; an ordinary failure does not,
     /// and its backoff does not block the next explicit run.
     #[tokio::test(start_paused = true)]
@@ -5692,8 +5839,9 @@ async fn next_shows_a_stored_waiting_read_failure() {
     );
 }
 
-/// NEX-126: when the cache cannot be read, `:next` still gets an update:
-/// what it showed, and why it did not change.
+/// NEX-126, NEX-129: when the cache cannot be read, `:next` still gets an
+/// update that says why; the view keeps what it shows. The next good read
+/// clears the problem: a read error is not a sync's problem.
 #[tokio::test(start_paused = true)]
 async fn next_says_when_the_cache_cannot_be_read() {
     fresh_clock();
@@ -5706,12 +5854,22 @@ async fn next_says_when_the_cache_cannot_be_read() {
         .execute_batch("ALTER TABLE sync_state RENAME TO sync_state_gone")
         .unwrap();
     run.send(Command::Next { sync: false }).await;
-    let Update::Next { shown, problem, .. } = run.until(|u| matches!(u, Update::Next { .. })).await
+    let Update::NextFailed { problem } = run
+        .until(|u| matches!(u, Update::Next { .. } | Update::NextFailed { .. }))
+        .await
     else {
+        panic!("no NextFailed");
+    };
+    assert!(problem.contains("cache"), "{problem}");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("ALTER TABLE sync_state_gone RENAME TO sync_state")
+        .unwrap();
+    run.send(Command::Next { sync: false }).await;
+    let Update::Next { problem, .. } = run.until(|u| matches!(u, Update::Next { .. })).await else {
         unreachable!()
     };
-    assert_eq!(shown, before, "the view keeps what it showed");
-    assert!(problem.is_some_and(|p| p.contains("cache")));
+    assert_eq!(problem, None, "the read error is gone after a good read");
 }
 
 /// NEX-64: `z` puts a PR apart until it changes, and `z` in the snoozed
