@@ -602,6 +602,8 @@ pub async fn sync_section<P: Provider>(
                 section.title,
                 err.log_text()
             );
+            // A rate limit binds the account, not this search (NEX-128).
+            hold_on_rate_limit(cache, &section.key, &err, clock).await;
             let failure = fail(err);
             let next_allowed_ms = failure.retry_in.map(|d| clock() + ms(d));
             cache
@@ -615,6 +617,17 @@ pub async fn sync_section<P: Provider>(
                 .map_err(fail)?;
             Err(failure)
         }
+    }
+}
+
+/// When the host's rate limit holds a section: its stored wait, while
+/// it lasts, unless that wait is a backoff after another failure (NEX-128).
+/// A rate limit on any section holds them all (`hold_on_rate_limit`).
+pub fn rate_hold(status: &crate::cache::SyncStatus, now_ms: i64) -> Option<i64> {
+    let until = status.next_allowed_at_ms.filter(|t| *t > now_ms)?;
+    match &status.last_error {
+        Some(e) if e.code != ErrorCode::RateLimited.as_str() => None,
+        _ => Some(until),
     }
 }
 

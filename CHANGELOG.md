@@ -299,6 +299,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `ngt sync` stops at a rate limit or a refused token instead of calling
+  GitHub for every other section and my world, and sends nothing while
+  a stored rate limit holds. A rate-limited search now holds every
+  section, as the other reads already did (NEX-128).
 - `ngt ci rerun` and `R` read every page of a run's jobs and a commit's
   runs: a failure on page two no longer reads as "no job of this run
   failed". After a rate limit or a refused token, `--confirm` sends no

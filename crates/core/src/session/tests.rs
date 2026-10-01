@@ -5476,6 +5476,92 @@ mod rerun {
     }
 }
 
+/// `ngt sync` (NEX-128): a rate limit or a refused token stops the run.
+mod sync_all {
+    use super::*;
+    use crate::agent::sync_all;
+    use crate::grammar::SyncArgs;
+
+    fn sections() -> Vec<Section> {
+        vec![
+            Section::new("A", "is:pr is:open author:a").unwrap(),
+            Section::new("B", "is:pr is:open author:b").unwrap(),
+        ]
+    }
+
+    async fn run(fake: &Fake, cache: &Cache) -> crate::agent::SyncReport {
+        sync_all(fake, cache, &sections(), &[], &SyncArgs::default(), clock).await
+    }
+
+    fn searches(state: &State) -> usize {
+        state.calls.lock().unwrap().len()
+    }
+
+    /// A 429 on the first section: no later request, the rest says why,
+    /// and every section holds, so the next run sends nothing either.
+    #[tokio::test(start_paused = true)]
+    async fn a_rate_limit_stops_the_run_and_holds_the_next() {
+        fresh_clock();
+        let dir = Dir::new("sync-all-limit");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let first = run(&fake, &cache).await;
+        assert_eq!(first.exit_status(), 0);
+        assert_eq!(searches(&state), 2);
+
+        state.answers.lock().unwrap().push_back(rate_limited(60));
+        let limited = run(&fake, &cache).await;
+        assert_eq!(searches(&state), 3, "B was not searched");
+        assert_eq!(limited.exit_status(), 5);
+        let b = limited.sections[1].result.as_ref().unwrap_err();
+        assert_eq!(b.code, ErrorCode::RateLimited);
+        assert!(b.message.starts_with("not synced"), "{}", b.message);
+        assert!(limited.world.is_err(), "my world was not tried");
+        for key in sections().iter().map(|s| s.key.clone()) {
+            let sync = cache.section(key, 0).await.unwrap().sync.unwrap();
+            assert!(crate::session::rate_hold(&sync, clock()).is_some(), "held");
+        }
+
+        let held = run(&fake, &cache).await;
+        assert_eq!(searches(&state), 3, "nothing sent during the hold");
+        assert_eq!(held.exit_status(), 5);
+    }
+
+    /// A refused token stops the run too; an ordinary failure does not,
+    /// and its backoff does not block the next explicit run.
+    #[tokio::test(start_paused = true)]
+    async fn only_a_refused_token_or_a_rate_limit_stops_the_run() {
+        fresh_clock();
+        let dir = Dir::new("sync-all-auth");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        state.answers.lock().unwrap().push_back(Err(Error::Auth {
+            message: "bad credentials".into(),
+            remediation: "log in".into(),
+        }));
+        let refused = run(&fake, &cache).await;
+        assert_eq!(searches(&state), 1);
+        assert_eq!(refused.exit_status(), 3);
+
+        state.answers.lock().unwrap().push_back(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        let failed = run(&fake, &cache).await;
+        assert_eq!(searches(&state), 3, "B synced after A failed");
+        assert!(failed.sections[1].result.is_ok());
+        assert!(failed.world.is_ok());
+
+        let again = run(&fake, &cache).await;
+        assert_eq!(searches(&state), 5, "a backoff does not hold a command");
+        assert_eq!(again.exit_status(), 0);
+    }
+}
+
 /// NEX-32: a search reads the cache of the account on screen and echoes
 /// the query's number, so the view can drop an older answer.
 #[tokio::test(start_paused = true)]

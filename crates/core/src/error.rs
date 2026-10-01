@@ -100,6 +100,12 @@ impl ErrorCode {
         }
     }
 
+    /// Every next request to the host fails too (a rate limit, a refused
+    /// token): a loop over many requests stops here.
+    pub fn stops_all(self) -> bool {
+        matches!(self, Self::RateLimited | Self::Auth)
+    }
+
     /// Process exit status. 0 is success and is never an error.
     pub fn exit_status(self) -> u8 {
         match self {
@@ -308,7 +314,7 @@ impl Error {
     /// Every next request to the host fails too (a rate limit, a refused
     /// token): a loop over many requests stops here.
     pub fn stops_all(&self) -> bool {
-        matches!(self.code(), ErrorCode::RateLimited | ErrorCode::Auth)
+        self.code().stops_all()
     }
 
     /// SQLite says the cache file is damaged (corrupt, or not a database):

@@ -307,7 +307,10 @@ and the records say `"unknown"`. The next detail fetch fills them.
     only if the old value is in the past, in one statement (`claim_sync`).
     `next_allowed_at_ms`: no try before then (backoff or the host's rate
     limit); set with a failure, cleared by the next success. A rate limit
-    on any fetch holds every section (`hold_sections`, NEX-52). A row holding
+    on any fetch holds every section (`hold_sections`, NEX-52), the
+    section's own search too (NEX-128). `ngt sync` sends nothing for a
+    section a rate limit holds (`session::rate_hold`); a backoff after
+    another failure does not hold that command. A row holding
     only a claim reads as "never attempted". A schedule that cannot be
     read is not taken as "no claim, no wait": the session logs it and
     tries again after a pause (NEX-107). `lease_owner` and

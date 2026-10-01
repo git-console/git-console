@@ -110,7 +110,17 @@ pub async fn source(
         let c = connect(dirs, selector, host, read_only).await?;
         match &fetch {
             ngt_cli::Fetch::All(args) => {
-                sync = Some(sync_all(&c.provider, &c.cache, &sections, &repos, args).await);
+                sync = Some(
+                    ngt_core::agent::sync_all(
+                        &c.provider,
+                        &c.cache,
+                        &sections,
+                        &repos,
+                        args,
+                        ngt_core::time::now_ms,
+                    )
+                    .await,
+                );
             }
             ngt_cli::Fetch::Rerun { target, confirm } => {
                 rerun = Some(rerun_pr(&c.provider, &c.cache, target, confirm.as_deref()).await?);
@@ -300,84 +310,6 @@ async fn rerun_pr<P: ngt_core::provider::Provider>(
         plan_id,
         runs,
     })
-}
-
-/// `ngt sync` (NEX-92): each section, then my world, as the TUI syncs
-/// them. A failure is kept in the report and the rest goes on; the cache
-/// keeps each failure as a failed sync does in the TUI.
-async fn sync_all<P: ngt_core::provider::Provider>(
-    provider: &P,
-    cache: &Cache,
-    sections: &[Section],
-    repos: &[String],
-    args: &ngt_core::grammar::SyncArgs,
-) -> ngt_core::agent::SyncReport {
-    use ngt_core::agent::{Failed, RepoResynced, SectionSynced, SyncReport};
-    let keys: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
-    let mut out = Vec::new();
-    for s in sections {
-        let synced =
-            ngt_core::session::sync_section(provider, cache, s, &keys, ngt_core::time::now_ms, 0)
-                .await;
-        let result = match synced {
-            Err(f) => Err(Failed::from(&f.error)),
-            Ok(()) => match cache.section(s.key.clone(), 0).await {
-                Ok(view) => {
-                    let sync = view.sync.as_ref();
-                    Ok((
-                        sync.and_then(|s| s.complete).unwrap_or(false),
-                        sync.and_then(|s| s.total).unwrap_or(0),
-                    ))
-                }
-                Err(e) => Err(Failed::from(&e)),
-            },
-        };
-        tracing::info!(
-            section = s.title,
-            ok = result.is_ok(),
-            "section synced for a command"
-        );
-        out.push(SectionSynced {
-            key: s.key.clone(),
-            title: s.title.clone(),
-            result,
-        });
-    }
-    let world = ngt_core::events::sync_world(provider, cache, repos, ngt_core::time::now_ms)
-        .await
-        .map_err(|e| Failed::from(&e));
-    // `--full`: read my world's history again and swap it in (NEX-92).
-    let resync = if !args.full {
-        Vec::new()
-    } else {
-        match ngt_core::events::resync(
-            provider,
-            cache,
-            args.repo.as_deref(),
-            ngt_core::time::now_ms,
-        )
-        .await
-        {
-            Ok(done) => done
-                .into_iter()
-                .map(|(repo, r)| RepoResynced {
-                    repo,
-                    result: r
-                        .map(|x| (x.events, x.landed))
-                        .map_err(|e| Failed::from(&e)),
-                })
-                .collect(),
-            Err(e) => vec![RepoResynced {
-                repo: args.repo.clone().unwrap_or_else(|| "my world".into()),
-                result: Err(Failed::from(&e)),
-            }],
-        }
-    };
-    SyncReport {
-        sections: out,
-        world,
-        resync,
-    }
 }
 
 /// The last session's account and cache, so the first frame shows data

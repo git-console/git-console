@@ -1056,6 +1056,133 @@ impl SyncReport {
     }
 }
 
+/// `ngt sync` (NEX-92): each section, then my world, as the TUI syncs
+/// them. An ordinary failure is kept in the report and the rest goes on;
+/// the cache keeps each failure as a failed sync does in the TUI.
+///
+/// A rate limit or a refused token stops the run: every next request
+/// fails too, and GitHub asks clients to wait (NEX-128). The same holds
+/// for a rate limit another process stored. What was not tried reports
+/// that failure, so the exit status says it.
+pub async fn sync_all<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    sections: &[crate::session::Section],
+    repos: &[String],
+    args: &crate::grammar::SyncArgs,
+    clock: crate::session::Clock,
+) -> SyncReport {
+    let keys: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
+    let mut stop: Option<Failed> = None;
+    let not_tried = |f: &Failed| Failed {
+        code: f.code,
+        message: format!("not synced: {}", f.message),
+    };
+    let mut out = Vec::new();
+    for s in sections {
+        let result = match &stop {
+            Some(f) => Err(not_tried(f)),
+            None => sync_one(provider, cache, s, &keys, clock).await,
+        };
+        if stop.is_none()
+            && let Err(f) = &result
+            && f.code.stops_all()
+        {
+            stop = Some(f.clone());
+        }
+        tracing::info!(
+            section = s.title,
+            ok = result.is_ok(),
+            "section synced for a command"
+        );
+        out.push(SectionSynced {
+            key: s.key.clone(),
+            title: s.title.clone(),
+            result,
+        });
+    }
+    let world = match &stop {
+        Some(f) => Err(not_tried(f)),
+        None => crate::events::sync_world(provider, cache, repos, clock)
+            .await
+            .map_err(|e| Failed::from(&e)),
+    };
+    if stop.is_none()
+        && let Err(f) = &world
+        && f.code.stops_all()
+    {
+        stop = Some(f.clone());
+    }
+    // `--full`: read my world's history again and swap it in (NEX-92).
+    let resync = if !args.full {
+        Vec::new()
+    } else if let Some(f) = &stop {
+        vec![RepoResynced {
+            repo: args.repo.clone().unwrap_or_else(|| "my world".into()),
+            result: Err(not_tried(f)),
+        }]
+    } else {
+        match crate::events::resync(provider, cache, args.repo.as_deref(), clock).await {
+            Ok(done) => done
+                .into_iter()
+                .map(|(repo, r)| RepoResynced {
+                    repo,
+                    result: r
+                        .map(|x| (x.events, x.landed))
+                        .map_err(|e| Failed::from(&e)),
+                })
+                .collect(),
+            Err(e) => vec![RepoResynced {
+                repo: args.repo.clone().unwrap_or_else(|| "my world".into()),
+                result: Err(Failed::from(&e)),
+            }],
+        }
+    };
+    SyncReport {
+        sections: out,
+        world,
+        resync,
+    }
+}
+
+/// One section of `ngt sync`: nothing is sent while a stored rate limit
+/// holds it (NEX-128).
+async fn sync_one<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    s: &crate::session::Section,
+    keys: &[String],
+    clock: crate::session::Clock,
+) -> std::result::Result<(bool, u64), Failed> {
+    let status = cache
+        .section(s.key.clone(), 0)
+        .await
+        .map_err(|e| Failed::from(&e))?
+        .sync;
+    let now = clock();
+    if let Some(until) = status
+        .as_ref()
+        .and_then(|st| crate::session::rate_hold(st, now))
+    {
+        return Err(Failed::from(&Error::RateLimited {
+            host: cache.account().host.to_string(),
+            retry_after_secs: ((until - now) as u64).div_ceil(1000),
+        }));
+    }
+    crate::session::sync_section(provider, cache, s, keys, clock, 0)
+        .await
+        .map_err(|f| Failed::from(&f.error))?;
+    let view = cache
+        .section(s.key.clone(), 0)
+        .await
+        .map_err(|e| Failed::from(&e))?;
+    let sync = view.sync.as_ref();
+    Ok((
+        sync.and_then(|s| s.complete).unwrap_or(false),
+        sync.and_then(|s| s.total).unwrap_or(0),
+    ))
+}
+
 /// One section's sync, as the cache stored it after the sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionSynced {
