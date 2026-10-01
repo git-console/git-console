@@ -74,6 +74,11 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_cli_14474.json"],
             replay: by_number("cli", "cli", 14474),
         },
+        // NEX-95: a head whose CI history GitHub deleted.
+        Case {
+            fixtures: &["pr_detail_cli_11149_expired.json"],
+            replay: by_number("cli", "cli", 11149),
+        },
         Case {
             fixtures: &["pr_detail_pytorch_196435.json"],
             replay: by_number("pytorch", "pytorch", 196_435),

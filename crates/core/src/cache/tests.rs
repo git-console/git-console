@@ -1596,7 +1596,7 @@ async fn checks_stay_when_a_later_answer_for_the_head_has_none() {
 }
 
 /// NEX-75: "no checks" holds only while the head is younger than its
-/// repo keeps CI history; unread retention is 90 days public, 1 private.
+/// repo keeps CI history; an unread retention counts as 1 day (NEX-104).
 #[test]
 fn no_checks_on_an_old_head_is_unknown() {
     use crate::ci::{CiNow, DAY_MS, Retention, Why};

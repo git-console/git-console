@@ -396,7 +396,16 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   query with `OR` or parentheses; `ISSUE_ADVANCED` returns them (NEX-76).
 - From 2026-10-01 GitHub deletes checks, runs and statuses older than the
   repo's retention (default 90 days). No CI data for an old commit is
-  "unknown", never "none" (NEX-75).
+  "unknown", never "none" (NEX-75). Deleted history looks like no CI,
+  never an error (NEX-95): `statusCheckRollup` and `status` are `null`,
+  `checkSuites.totalCount` is 0, REST check-runs, check-suites and
+  `actions/runs?head_sha=` give `total_count: 0`, and the combined
+  `/status` says `pending` with 0 statuses (ngt does not read it).
+  Before the change, GitHub kept CI for about 400 days; older commits
+  already answer like this (cli/cli, kubernetes). On 2026-10-01 at
+  11:00 UTC no public repo had lost CI younger than that yet. The
+  weekly contract stops checking a fixture's CI shapes once its head's
+  history is gone: a `null` hides what is below it.
 - A repo's CI retention (`/repos/{o}/{r}/actions/permissions/artifact-and-log-retention`)
   answers only for repos you belong to; a public repo you do not belong
   to answers 403 (NEX-75). Any repo, public too, can set 1 to 90 days,

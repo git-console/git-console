@@ -536,6 +536,25 @@ mod tests {
         );
     }
 
+    /// NEX-95: GitHub's answer for a head whose CI history it deleted
+    /// (cli/cli#11149, head from 2025-06-19, read 2026-10-01): no error,
+    /// a `null` rollup, no check suites. ngt reads it as "no checks" with
+    /// the head's date, which the view turns into "may have expired".
+    #[test]
+    fn a_head_whose_ci_history_expired() {
+        let text = include_str!("../tests/fixtures/pr_detail_cli_11149_expired.json");
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        let d = to_record(&Host::github_com(), data.into()).unwrap().0;
+        let x = d.pr.details.as_ref().unwrap();
+        assert_eq!((x.ci_known, x.ci_state), (true, None));
+        assert_eq!((d.checks.len(), d.checks_total, d.waiting), (0, 0, Some(0)));
+        let head_at = parse_ms("2025-06-19T04:36:52Z").unwrap();
+        assert_eq!(x.head_at_ms, Some(head_at));
+        let read_at = parse_ms("2026-10-01T11:00:00Z").unwrap();
+        assert!(ngt_core::ci::Retention::default().may_have_expired(x.head_at_ms, read_at));
+    }
+
     #[test]
     fn commit_statuses_keep_their_state() {
         let d = map(fixture("k8s_142412")).unwrap();
