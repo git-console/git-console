@@ -16,6 +16,13 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- Alerts: while you are away, ngt tells the terminal when a PR newly
+  asks for your review, CI newly fails on one of your PRs, or a default
+  branch in your world turns red. OSC 9 desktop notifications in
+  Ghostty, iTerm2, kitty and WezTerm; a bell elsewhere and in tmux. On
+  by default; `[alerts] on = []` turns them off. To see new review
+  requests, ngt reads `:next`'s searches every 10 minutes (three search
+  points) and keeps syncing for up to 8 idle hours (NEX-132).
 - Refs are links in terminals that show them (OSC 8): a PR's number in
   the list, its ref in the PR view and in `:next`, a commit's short ID in
   `:landed`. The URL is the one `o` opens (NEX-84).

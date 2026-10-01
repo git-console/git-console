@@ -326,6 +326,18 @@ pub fn link(buf: &mut ratatui::buffer::Buffer, links: &[(Rect, String, String)])
     }
 }
 
+/// Tell the terminal that something needs the user (NEX-132): OSC 9 or
+/// BEL, as `method` says. `text` is ngt's own, plain ASCII.
+pub fn alert<W: Write>(
+    terminal: &mut Terminal<CrosstermBackend<W>>,
+    method: ngt_core::alert::Method,
+    text: &str,
+) -> io::Result<()> {
+    let out = terminal.backend_mut();
+    out.write_all(method.bytes(text).as_bytes())?;
+    out.flush()
+}
+
 /// What the terminal had to take since the last `take_written`: bytes,
 /// and the time spent in `write` and `flush` (NEX-116).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

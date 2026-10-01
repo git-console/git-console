@@ -74,6 +74,15 @@ line says "copied" after a tool or tmux, and "sent … to the terminal's
 clipboard" after OSC 52: no terminal answers it, and some ignore it
 (Terminal.app; xterm and iTerm2 by default).
 
+An alert (NEX-132; `[alerts]` in `docs/specs/config.md`): `OSC 9 ; <text>
+BEL` in Ghostty, iTerm2, kitty and WezTerm (`TERM_PROGRAM`,
+`KITTY_WINDOW_ID`, `TERM=xterm-kitty`), which show it as a desktop
+notification; `BEL` elsewhere, which rings or marks the tab. Inside tmux
+always `BEL`: tmux drops OSC 9 unless `allow-passthrough on`, and passes
+`BEL` on. The text is ngt's own, plain ASCII, at most 200 characters,
+written just before the next frame. iTerm2 shows OSC 9 only with
+"Send escape sequence-generated alerts" on.
+
 ngt does not send:
 
 - An OSC 52 query (`?`): ngt never reads the clipboard.

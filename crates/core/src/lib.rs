@@ -6,6 +6,7 @@
 pub mod account;
 pub mod accounts;
 pub mod agent;
+pub mod alert;
 pub mod cache;
 pub mod checks;
 pub mod ci;

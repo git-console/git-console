@@ -141,6 +141,8 @@ async fn main_loop(
     // While the probe reads the terminal, nothing else may: keys are read
     // from when it ends.
     let mut events = Events::new(probe.is_none().then(EventStream::new), updates)?;
+    // How alerts reach this terminal (NEX-132).
+    let alert_method = ngt_core::alert::Method::from_env(|k| std::env::var(k).ok());
     // The terminal speaks the kitty keyboard protocol, and ngt uses it.
     let mut kitty = false;
     // When the process started, as a wall time: a section synced since is
@@ -235,6 +237,9 @@ async fn main_loop(
                 app.set_now(ngt_core::time::now_ms());
                 if let Some(text) = app.take_clipboard() {
                     terminal::send_to_clipboard(tui, &text)?;
+                }
+                if let Some(text) = app.take_alert() {
+                    terminal::alert(tui, alert_method, &text)?;
                 }
                 terminal::take_written();
                 let start = std::time::Instant::now();

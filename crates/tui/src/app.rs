@@ -258,6 +258,9 @@ pub struct App {
     clipboard: Option<String>,
     /// The refs the last frame drew as links (NEX-84).
     links: crate::components::Links,
+    /// An alert the main loop sends to the terminal before the next
+    /// frame (NEX-132).
+    alert: Option<String>,
     drafts: HashMap<DraftKey, String>,
     /// Local times in views (ADR 0020); UTC until `set_time_zone`.
     tz: jiff::tz::TimeZone,
@@ -299,6 +302,7 @@ impl App {
             edit: None,
             clipboard: None,
             links: crate::components::Links::default(),
+            alert: None,
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
             read_only: false,
@@ -425,6 +429,11 @@ impl App {
             .into_iter()
             .filter_map(|l| Some((l.area, l.label, ngt_core::web::url(&l.page, &host)?)))
             .collect()
+    }
+
+    /// An alert for the terminal, once (NEX-132).
+    pub fn take_alert(&mut self) -> Option<String> {
+        self.alert.take()
     }
 
     /// Text for the terminal's clipboard, once (NEX-84).
@@ -1341,6 +1350,8 @@ impl App {
                 self.top_mut().say(words, false);
             }
             Update::CopyFailed { message } => self.top_mut().say(message.clone(), true),
+            // The session sends it only while the user is away (NEX-132).
+            Update::Alert { text } => self.alert = Some(text.clone()),
             Update::Found { target, pr } => {
                 if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
                     self.bar = None;
@@ -2305,6 +2316,17 @@ mod tests {
             )),
             "{sent:?}"
         );
+    }
+
+    /// NEX-132: an alert waits for the main loop, once.
+    #[test]
+    fn an_alert_is_taken_once() {
+        let mut app = app();
+        app.update(&Update::Alert {
+            text: "ngt: CI failed on o/r#7".into(),
+        });
+        assert_eq!(app.take_alert().as_deref(), Some("ngt: CI failed on o/r#7"));
+        assert_eq!(app.take_alert(), None);
     }
 
     #[test]

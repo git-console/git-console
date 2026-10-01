@@ -144,6 +144,8 @@ thread_local! {
         std::cell::RefCell::new(vec![Section::review_queue()]);
     /// The state directory the next `Run` gets; none by default.
     static STATE_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// What alerts in the next `Run`; nothing by default (NEX-132).
+    static ALERTS: std::cell::RefCell<Vec<crate::alert::Kind>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn sections() -> Vec<Section> {
@@ -605,6 +607,7 @@ impl Run {
             sections: sections(),
             state_dir,
             repos: Vec::new(),
+            alerts: ALERTS.with(|a| a.borrow().clone()),
         };
         let task = tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
@@ -6284,4 +6287,59 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
         .unwrap_err();
     assert_eq!(err.code(), crate::ErrorCode::NotFound);
     assert_eq!(state.writes.lock().unwrap().len(), 2);
+}
+
+/// NEX-132: with alerts on, `:next`'s searches sync on their own every
+/// 10 minutes, and only the searches. The first read is the baseline; CI
+/// that fails on my PR on a later read alerts while the user is away.
+#[tokio::test(start_paused = true)]
+async fn a_newly_failing_pr_of_mine_alerts_when_away() {
+    fresh_clock();
+    ALERTS.with(|a| *a.borrow_mut() = vec![crate::alert::Kind::CiFailedOnMine]);
+    let (mut run, state, _dir) = open_session("alert-ci").await;
+    ALERTS.with(|a| a.borrow_mut().clear());
+    run.send(Command::Focus(false)).await;
+    let asked = |state: &State| {
+        state
+            .queries
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|q| q.contains("author:@me"))
+            .count()
+    };
+    // The baseline read, after the section: nothing new yet.
+    let end = tokio::time::Instant::now() + Duration::from_secs(60);
+    while asked(&state) == 0 {
+        assert!(tokio::time::Instant::now() < end, "no read for alerts");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    run.until(|u| matches!(u, Update::Next { .. })).await;
+    assert!(
+        !run.seen.iter().any(|u| matches!(u, Update::Alert { .. })),
+        "the first read only sets the baseline"
+    );
+    let mut failing = pr(2);
+    failing.details = Some(PrDetails {
+        stack: None,
+        base_ref: None,
+        my_review: None,
+        review_decision: None,
+        ci_state: Some(CiState::Failure),
+        head_sha: Some("a".repeat(40)),
+        ci_known: true,
+        head_at_ms: None,
+        review_known: true,
+    });
+    *state.fallback.lock().unwrap() = Some(vec![pr(1), failing]);
+    let Update::Alert { text } = run.until(|u| matches!(u, Update::Alert { .. })).await else {
+        unreachable!()
+    };
+    assert!(text.starts_with("ngt: CI failed on "), "{text}");
+    assert!(text.ends_with("#2"), "{text}");
+    assert_eq!(
+        state.by_number_calls.lock().unwrap().len(),
+        0,
+        "alerts read only the searches"
+    );
 }

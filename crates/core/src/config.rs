@@ -25,6 +25,36 @@ pub struct Config {
     pub changes: ChangesConfig,
     /// `[safety]` (NEX-82).
     pub safety: SafetyConfig,
+    /// `[alerts]` (NEX-132).
+    pub alerts: AlertsConfig,
+}
+
+/// `[alerts]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct AlertsConfig {
+    /// What alerts, by name; unset: all (founder, 2026-10-01). `[]` turns
+    /// alerts off. A name this ngt does not know is a warning.
+    pub on: Option<Vec<String>>,
+}
+
+impl AlertsConfig {
+    /// The kinds that alert, and the names this ngt does not know.
+    pub fn kinds(&self) -> (Vec<crate::alert::Kind>, Vec<String>) {
+        let Some(names) = &self.on else {
+            return (crate::alert::Kind::ALL.to_vec(), Vec::new());
+        };
+        let mut kinds = Vec::new();
+        let mut unknown = Vec::new();
+        for name in names {
+            match crate::alert::Kind::parse(name) {
+                Some(k) if !kinds.contains(&k) => kinds.push(k),
+                Some(_) => {}
+                None => unknown.push(name.clone()),
+            }
+        }
+        (kinds, unknown)
+    }
 }
 
 /// `[safety]`.
@@ -214,8 +244,11 @@ pub fn load(path: &Path) -> Result<Loaded> {
 fn parse(text: &str) -> std::result::Result<Loaded, String> {
     let mut unknown_keys = Vec::new();
     let de = toml::Deserializer::parse(text).map_err(|e| e.to_string())?;
-    let config = serde_ignored::deserialize(de, |path| unknown_keys.push(path.to_string()))
+    let config: Config = serde_ignored::deserialize(de, |path| unknown_keys.push(path.to_string()))
         .map_err(|e: toml::de::Error| e.to_string())?;
+    // An alert this ngt does not know: a warning, as an unknown key is.
+    let (_, unknown_alerts) = config.alerts.kinds();
+    unknown_keys.extend(unknown_alerts.iter().map(|n| format!("alerts.on.{n}")));
     // The parser does not keep file order; sort so warnings are stable.
     unknown_keys.sort();
     let sections = sections(&config)?;
@@ -245,6 +278,20 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-132: alerts are on unless the config says which; `[]` turns
+    /// them off; a name this ngt does not know is a warning.
+    #[test]
+    fn alerts_default_on_and_warn_on_unknown_names() {
+        use crate::alert::Kind;
+        let kinds = |text: &str| parse(text).unwrap().config.alerts.kinds().0;
+        assert_eq!(kinds(""), Kind::ALL);
+        assert_eq!(kinds("[alerts]\non = []\n"), []);
+        assert_eq!(kinds("[alerts]\non = [\"main_red\"]\n"), [Kind::MainRed]);
+        let loaded = parse("[alerts]\non = [\"review_requested\", \"pager\"]\n").unwrap();
+        assert_eq!(loaded.config.alerts.kinds().0, [Kind::ReviewRequested]);
+        assert_eq!(loaded.unknown_keys, ["alerts.on.pager"]);
+    }
 
     #[test]
     fn the_kitty_switch_env_wins_then_config_then_the_terminal() {

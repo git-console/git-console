@@ -49,6 +49,8 @@ pub struct Setup {
     pub state_dir: Option<PathBuf>,
     /// Repos of my world beyond my sections' (`owner/name`, config).
     pub repos: Vec<String>,
+    /// What alerts (NEX-132); none in tests unless asked.
+    pub alerts: Vec<crate::alert::Kind>,
 }
 
 /// The first event sync waits this long after connecting, so the section
@@ -306,6 +308,11 @@ pub enum Update {
     CopyFailed {
         message: String,
     },
+    /// Something needs the user, who is away (NEX-132): the TUI rings the
+    /// terminal. ngt's own words and refs only.
+    Alert {
+        text: String,
+    },
     /// A write is ready to confirm: what it depends on, read just now.
     Prepared {
         target: WriteTarget,
@@ -378,6 +385,7 @@ impl Update {
             Self::BrowseFailed { .. } => "BrowseFailed",
             Self::Copied { .. } => "Copied",
             Self::CopyFailed { .. } => "CopyFailed",
+            Self::Alert { .. } => "Alert",
             Self::Prepared { .. } => "Prepared",
             Self::Written { .. } => "Written",
             Self::WriteFailed { .. } => "WriteFailed",
@@ -965,6 +973,11 @@ struct Session<P> {
     rerun_prepared: Option<(crate::rerun::RerunPlan, PathBuf)>,
     /// Repos of my world beyond my sections' (NEX-48).
     world_repos: Vec<String>,
+    /// What alerts, when `:next`'s searches sync on their own for it, and
+    /// what the last complete reads showed (NEX-132).
+    alerts: Vec<crate::alert::Kind>,
+    next_auto_ms: Option<i64>,
+    alert_seen: crate::alert::Seen,
     /// When my world's events are due; `None` until connected.
     events_next_ms: Option<i64>,
     /// Why the last event sync stopped or left repos out (NEX-52).
@@ -1188,9 +1201,11 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.prepared = None;
             self.rerun_prepared = None;
             self.reopen = None;
-            // `:next`'s problems were the old account's.
+            // `:next`'s problems were the old account's, and so were the
+            // reads alerts compare with.
             self.next_problem = None;
             self.snooze_problem = None;
+            self.alert_seen = crate::alert::Seen::default();
         } else if !same {
             // A write prepared from the old cache's rows is not sent. The
             // open PR is fetched again now, with the current token, into
@@ -1203,6 +1218,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         if self.events_next_ms.is_none() || !same {
             self.events_next_ms = Some((self.clock)() + ms(EVENTS_AFTER_CONNECT));
+        }
+        // Alerts read `:next`'s searches on their own: the first read is
+        // the baseline, after the section the user looks at.
+        if self.alerts.iter().any(|k| k.reads_next()) && (self.next_auto_ms.is_none() || !same) {
+            self.next_auto_ms = Some((self.clock)() + ms(EVENTS_AFTER_CONNECT));
         }
         self.shown = Some((c.cache, c.label.clone()));
         self.provider = Some(Arc::new(c.provider));
@@ -1871,7 +1891,14 @@ impl<P: Provider + Send + Sync> Session<P> {
         P: 'a,
     {
         let now = (self.clock)();
-        let Some(every) = crate::events::interval(self.presence()) else {
+        // Alerts keep the world syncing while the user is gone, up to
+        // `alert::STOP` (NEX-132).
+        let every = crate::events::interval(self.presence()).or_else(|| {
+            (self.alerts.contains(&crate::alert::Kind::MainRed) && self.alerting())
+                .then(|| crate::events::interval(Presence::Away))
+                .flatten()
+        });
+        let Some(every) = every else {
             self.events_next_ms = Some(now + ms(schedule::FOCUSED));
             return None;
         };
@@ -2031,7 +2058,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// Send `:next` as stored now; drop the snoozes of PRs that changed.
     /// Returns whether a built-in search is stale (never synced, or older
     /// than `next::STALE_MS`).
-    async fn send_next(&mut self, syncing: bool) -> bool {
+    async fn send_next(&mut self, syncing: bool, alert: bool) -> bool {
         let Some((cache, _)) = self.shown.clone() else {
             return false;
         };
@@ -2085,6 +2112,18 @@ impl<P: Provider + Send + Sync> Session<P> {
                 tracing::warn!("cannot save the snoozes: {}", e.log_text());
             }
         }
+        // After this process's own complete sync: what is new alerts
+        // (NEX-132). Snoozed PRs are not in the queue.
+        let complete = shown
+            .queue
+            .sources
+            .iter()
+            .all(|(_, s)| s.as_ref().and_then(|s| s.complete) == Some(true));
+        if alert && complete && self.alerts.iter().any(|k| k.reads_next()) {
+            let now_set = crate::alert::of_queue(&shown.queue, &self.alerts);
+            let new = self.alert_seen.new_prs(now_set);
+            self.alert(new).await;
+        }
         let shown = std::sync::Arc::new(shown);
         // This session's own sync problem first; a stored search failure
         // with the same text is the same one.
@@ -2131,7 +2170,7 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// `:next`'s sync: the three built-in searches, then my PRs' details
     /// (at most `next::DETAILS`), in the background.
-    fn start_next_sync<'a>(&mut self) -> Option<Pending<'a, P>>
+    fn start_next_sync<'a>(&mut self, details: bool) -> Option<Pending<'a, P>>
     where
         P: 'a,
     {
@@ -2143,7 +2182,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let clock = self.clock;
         let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
         Some(Box::pin(async move {
-            let result = crate::next::sync(&*provider, &cache, &configured, clock).await;
+            let result = crate::next::sync(&*provider, &cache, &configured, clock, details).await;
             Done::NextSynced(cache.path().to_owned(), result)
         }))
     }
@@ -2164,8 +2203,61 @@ impl<P: Provider + Send + Sync> Session<P> {
                 Some(e.to_string())
             }
         };
-        self.send_next(false).await;
+        self.send_next(false, self.next_problem.is_none()).await;
         true
+    }
+
+    /// Ring the terminal for what is new, when the user is away
+    /// (NEX-132). The reads alerts compare with move on either way.
+    async fn alert(&mut self, items: Vec<(crate::alert::Kind, String)>) {
+        if self.presence() == Presence::Here {
+            return;
+        }
+        if let Some(text) = crate::alert::text(&items) {
+            tracing::info!(count = items.len(), "alert");
+            self.send(Update::Alert { text }).await;
+        }
+    }
+
+    /// Whether alerts keep their syncs going: until the user has been
+    /// idle for `alert::STOP`.
+    fn alerting(&self) -> bool {
+        (self.clock)() - self.last_active_ms < ms(crate::alert::STOP)
+    }
+
+    /// When `:next`'s searches sync on their own for alerts (NEX-132).
+    fn next_wake_ms(&self) -> Option<i64> {
+        if self.provider.is_none() || self.blocked || !self.alerting() {
+            return None;
+        }
+        self.next_auto_ms
+    }
+
+    /// After this process's own world sync: a default branch that went
+    /// from green to red alerts (NEX-132).
+    async fn check_red(&mut self) {
+        if !self.alerts.contains(&crate::alert::Kind::MainRed) {
+            return;
+        }
+        let Some((cache, _)) = self.shown.clone() else {
+            return;
+        };
+        let now = (self.clock)();
+        let since = crate::landed::DEFAULT_SINCE;
+        let feed = async {
+            let world = cache.world_repos(now - ms(crate::events::STAY)).await?;
+            let filter = crate::landed::Filter { repo: None, since };
+            cache.landed_feed(filter, now - ms(since), world).await
+        }
+        .await;
+        match feed {
+            Ok(feed) => {
+                let red = crate::alert::of_landed(&feed.rows, now);
+                let new = self.alert_seen.new_red(red);
+                self.alert(new).await;
+            }
+            Err(e) => tracing::warn!("cannot read what landed for alerts: {}", e.log_text()),
+        }
     }
 
     /// A search's answer, if it is for the account still on screen.
@@ -2682,6 +2774,7 @@ pub async fn run<P, C, F>(
         sections,
         state_dir,
         repos,
+        alerts,
     } = setup;
     assert!(
         !sections.is_empty(),
@@ -2690,6 +2783,9 @@ pub async fn run<P, C, F>(
     let mut s = Session {
         sections,
         world_repos: repos,
+        alerts,
+        next_auto_ms: None,
+        alert_seen: crate::alert::Seen::default(),
         events_next_ms: None,
         events_problem: None,
         next_problem: None,
@@ -2798,9 +2894,14 @@ pub async fn run<P, C, F>(
         } else {
             None
         };
+        let next_wake = if next_pending.is_none() {
+            s.next_wake_ms()
+        } else {
+            None
+        };
         let wake_ms = earliest(
             earliest(earliest(section_wake, detail_wake), events_wake),
-            prefetch_wake,
+            earliest(prefetch_wake, next_wake),
         );
         let sleep = Duration::from_millis(wake_ms.map_or(0, |w| (w - now).max(0)) as u64);
         let alive = tokio::select! {
@@ -2904,17 +3005,17 @@ pub async fn run<P, C, F>(
                     }
                 },
                 Some(Command::Next { sync }) => {
-                    let stale = s.send_next(next_pending.is_some()).await;
+                    let stale = s.send_next(next_pending.is_some(), false).await;
                     if (sync || stale) && next_pending.is_none() {
-                        next_pending = s.start_next_sync();
+                        next_pending = s.start_next_sync(true);
                         // Syncing, or why it cannot.
-                        s.send_next(next_pending.is_some()).await;
+                        s.send_next(next_pending.is_some(), false).await;
                     }
                     true
                 }
                 Some(Command::Snooze { id, fingerprint }) => {
                     s.snooze(id, fingerprint).await;
-                    s.send_next(next_pending.is_some()).await;
+                    s.send_next(next_pending.is_some(), false).await;
                     true
                 }
                 Some(Command::Search { seq, query }) => match s.shown.clone() {
@@ -3044,13 +3145,17 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::Events(cache, result) => {
                         // A result for an account no longer on screen changes nothing.
-                        if s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache)
-                            && s.events_done(result)
-                        {
+                        let ours = s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
+                        let ok = result.is_ok();
+                        let alive = if ours && s.events_done(result) {
                             s.send(Update::EventsChanged).await
                         } else {
                             true
+                        };
+                        if ours && ok {
+                            s.check_red().await;
                         }
+                        alive
                     }
                     _ => unreachable!("only event syncs run here"),
                 }
@@ -3164,6 +3269,12 @@ pub async fn run<P, C, F>(
                 }
                 if events_wake.is_some_and(|w| w <= now) {
                     events_pending = s.start_events().await;
+                }
+                if next_wake.is_some_and(|w| w <= now) {
+                    // Only the searches: 3 points per round (NEX-132).
+                    let every = schedule::jitter(crate::alert::EVERY, s.jitter_unit);
+                    s.next_auto_ms = Some(now + ms(every));
+                    next_pending = s.start_next_sync(false);
                 }
                 let manual = manual_ms.is_some_and(|m| m <= now);
                 if section_wake.is_none_or(|w| w > now) {

@@ -166,3 +166,41 @@ whether writes are off.
 Use it for agents that run without a person watching. It stops ngt's own
 writes; it does not stop an agent that has other tools (`gh`, the API)
 and a token.
+
+## `[alerts]`
+
+```toml
+[alerts]
+on = ["review_requested", "ci_failed_on_mine", "main_red"]
+```
+
+| Key | Values | Default |
+|---|---|---|
+| `on` | a list of `review_requested`, `ci_failed_on_mine`, `main_red` | all three |
+
+Alerts (NEX-132) tell you that something needs you while you are away:
+the terminal is unfocused, or no key came for 5 minutes. `on = []`
+turns them off. A name this ngt does not know is a warning, not an
+error.
+
+- `review_requested`: a PR asks for your review that did not before.
+- `ci_failed_on_mine`: CI fails on one of your PRs that did not fail
+  before.
+- `main_red`: the newest landed commit of a repo in your world turned
+  from green to red (settled CI only; running or unknown CI says
+  nothing).
+
+The first read after ngt starts, or after an account switch, is the
+baseline: nothing alerts until a later read shows something new. A
+snoozed PR never alerts. One alert per read: the first item and how
+many more, in ngt's words, with refs only (no titles: lock screens show
+the text).
+
+To see a new review request while away, ngt reads `:next`'s three
+searches on its own every 10 minutes when `review_requested` or
+`ci_failed_on_mine` is on: three GraphQL search points per round, no PR
+details. With `main_red` on, my world keeps syncing at the away pace
+(every 15 minutes). Both go on until no key came for 8 hours; then ngt
+waits for you, as it does without alerts after 30 minutes.
+
+How the terminal is told is in `docs/specs/terminals.md`.

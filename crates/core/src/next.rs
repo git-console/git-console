@@ -64,11 +64,16 @@ pub async fn sync<P: crate::provider::Provider>(
     cache: &crate::cache::Cache,
     configured: &[String],
     clock: crate::session::Clock,
+    details: bool,
 ) -> crate::Result<()> {
     for source in Source::ALL {
         crate::session::sync_section(provider, cache, &source.section(), configured, clock, 0)
             .await
             .map_err(|f| f.error)?;
+    }
+    // Alerts read only the searches (NEX-132): 3 points a round.
+    if !details {
+        return Ok(());
     }
     let inputs = cache.next_inputs(crate::session::LIST_LIMIT).await?;
     for pr in inputs.mine.iter().take(DETAILS) {

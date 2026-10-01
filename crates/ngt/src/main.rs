@@ -185,6 +185,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                     account,
                     loaded.sections.clone(),
                     loaded.config.changes.repos.clone(),
+                    loaded.config.alerts.kinds().0,
                     read_only,
                 ),
             ));

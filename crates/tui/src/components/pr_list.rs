@@ -883,6 +883,7 @@ impl Component for PrListView {
             | Update::BrowseFailed { .. }
             | Update::Copied { .. }
             | Update::CopyFailed { .. }
+            | Update::Alert { .. }
             | Update::Activity(_)
             | Update::ActivityFailed(_)
             | Update::Landed(_)

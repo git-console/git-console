@@ -21,6 +21,7 @@ pub fn start(
     selector: Option<Selector>,
     sections: Vec<Section>,
     repos: Vec<String>,
+    alerts: Vec<ngt_core::alert::Kind>,
     read_only: bool,
 ) -> impl FnOnce(mpsc::Sender<Update>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()> {
     move |updates, commands| {
@@ -54,6 +55,7 @@ pub fn start(
                 sections,
                 state_dir: Some(state_dir),
                 repos,
+                alerts,
             };
             session::run(
                 preload,
@@ -280,7 +282,7 @@ async fn next_sync<P: ngt_core::provider::Provider>(
     sections: &[Section],
 ) -> Result<()> {
     let configured: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
-    ngt_core::next::sync(provider, cache, &configured, ngt_core::time::now_ms).await
+    ngt_core::next::sync(provider, cache, &configured, ngt_core::time::now_ms, true).await
 }
 
 /// `ngt ci rerun` (NEX-31, ADR 0024): read the PR fresh, list the failed
