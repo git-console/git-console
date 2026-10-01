@@ -239,6 +239,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   clap tree (`ngt_core::complete`), so a new subcommand or flag appears in
   completion and help by itself. Run it in `App::run_command`; the CLI gets
   it through `ngt_cli::run` (NEX-42).
+- Overlays take keys and pastes in the order they are drawn, top
+  first: a write dialog, the help, the bar, then the view (NEX-138).
 - Popups that filter a list (help, file picker) use `popup::Filter`;
   a list with a chosen row uses `popup::Choice` (NEX-135). A new popup
   uses them too, so keys, paste, clamp and scroll stay the same.

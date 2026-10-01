@@ -21,7 +21,7 @@ use crate::components::command_bar::{BarEvent, CommandBar};
 use crate::components::popup::{Choice, Filter, Look, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
-use crate::components::text::{clean, fit_middle, wrap};
+use crate::components::text::{clean, fit, fit_middle, wrap};
 use crate::components::{Component, Ctx};
 use crate::event::AppEvent;
 use crate::keys::{self, Entry, HELP_ONLY, Key};
@@ -357,14 +357,16 @@ impl App {
             self.active_sent_ms = Some(self.now_ms);
             self.send(Command::Active);
         }
+        // A write dialog is drawn on top, so it takes keys first, also
+        // when it opened over the help or the bar (NEX-138).
+        if self.dialog_open() {
+            return self.dialog_key(key);
+        }
         if self.help.is_some() {
             return self.help_key(key);
         }
         if self.bar.is_some() {
             return self.bar_key(key);
-        }
-        if self.dialog_open() {
-            return self.dialog_key(key);
         }
         let action = match self.top_mut().handle_key(key) {
             Action::None => match keys::find(GLOBAL, &key) {
@@ -1009,8 +1011,12 @@ impl App {
     }
 
     /// Pasted text goes to the bar or the help if one is open, else to
-    /// the top view (an input, if it has one).
+    /// the top view (an input, if it has one). A write dialog takes no
+    /// text, and nothing under it gets the paste (NEX-138).
     pub fn handle_paste(&mut self, text: &str) {
+        if self.dialog_open() {
+            return;
+        }
         if let Some(bar) = self.bar.as_mut() {
             bar.paste(text);
             return;
@@ -1421,8 +1427,11 @@ impl App {
     /// The reviewer choice or the confirmation of a write, over the view.
     fn render_dialog(&self, frame: &mut Frame, area: Rect) {
         let t = &self.theme;
+        // A login's room in the box: its border and a leading space.
+        let login_room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(3);
         let (title, lines): (&str, Vec<Line<'static>>) = match &self.flow {
-            // The chosen reviewer stays in view (NEX-135).
+            // The chosen reviewer stays in view (NEX-135): one row per
+            // login, cut to the box (NEX-138).
             Some(Flow::Picking(w, choice)) => (
                 "re-request review from · j/k move · enter picks · esc/q cancel",
                 w.context
@@ -1434,7 +1443,8 @@ impl App {
                         usize::from(area.height.saturating_sub(2)),
                     ))
                     .map(|(i, r)| {
-                        let row = Line::raw(format!(" {}", clean(&r.login)));
+                        let row =
+                            Line::raw(format!(" {}", fit(&r.login, login_room, t.icons.ellipsis)));
                         if i == choice.get() {
                             row.style(t.selected)
                         } else {

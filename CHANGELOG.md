@@ -324,6 +324,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A write dialog that opens while the help or the `:` bar is open takes
+  the keys and pastes; before, they went to the help or the bar below
+  it. A long login in the reviewer picker is cut to one row (NEX-138).
 - The help, the file picker and the reviewer picker share one popup
   (NEX-135). With it, a paste while the help is open filters the help
   instead of the view below it; a file filter that matches nothing says

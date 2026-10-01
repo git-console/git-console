@@ -2415,6 +2415,54 @@ mod writes {
         assert!(!screen.contains("dev00"), "{screen}");
     }
 
+    /// NEX-138: a dialog that opens over the help or the bar takes every
+    /// key and paste; the help stays open under it.
+    #[test]
+    fn a_dialog_over_the_help_or_the_bar_takes_the_keys() {
+        for opener in ['?', ':'] {
+            let mut h = loaded();
+            h.press(KeyCode::Char('R'));
+            h.press(KeyCode::Char(opener));
+            let r = |login: &str| Reviewer {
+                login: login.into(),
+                id: format!("U_{login}"),
+            };
+            prepared(&mut h, context(vec![r("lena"), r("jdoe")]));
+            h.app.handle_paste("zz");
+            h.press(KeyCode::Down);
+            h.press(KeyCode::Enter);
+            h.press(KeyCode::Char('y'));
+            let w = writes(&mut h).pop().expect("sent");
+            assert_eq!(
+                w.reviewer.map(|r| r.login).as_deref(),
+                Some("jdoe"),
+                "{opener}"
+            );
+            assert_eq!(h.app.help_open(), opener == '?');
+            assert!(!h.screen(80, 24).contains("zz"), "{opener}");
+        }
+    }
+
+    /// NEX-138: a login wider than the box takes one row, cut, so the
+    /// chosen one stays in view.
+    #[test]
+    fn a_long_login_takes_one_row() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('R'));
+        let reviewers = (0..8)
+            .map(|i| Reviewer {
+                login: format!("user{i}-{}", "x".repeat(32)),
+                id: format!("U_{i}"),
+            })
+            .collect();
+        prepared(&mut h, context(reviewers));
+        for _ in 0..5 {
+            h.press(KeyCode::Down);
+        }
+        let screen = h.screen(40, 14);
+        assert!(screen.contains("user5-"), "{screen}");
+    }
+
     /// `R` asks whom to ask again, then confirms.
     #[test]
     fn a_review_is_requested_from_a_chosen_reviewer() {
