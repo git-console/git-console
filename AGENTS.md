@@ -517,7 +517,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - A new fixture in `crates/github/tests/fixtures` joins the weekly
   contract (`crates/github/src/contract.rs`): add its query and
   variables to `cases()`, or put it in `SKIPPED` with the reason
-  (`every_fixture_is_replayed_or_skipped`, NEX-92).
+  (`every_fixture_is_replayed_or_skipped`, NEX-92). GitHub deletes CI
+  history after at most 90 days on public repos, and a `null` hides the
+  shape below it: the weekly report asks for a fresh fixture when no
+  replay compared check runs, statuses or check suites (`MUST_COVER`,
+  NEX-130).
 - A job's log (NEX-31): `GET /actions/jobs/{id}/logs` needs the token
   even on a public repo and answers 302 to a signed Azure blob link
   (10 minutes). Read it only through `Client::job_log`: no token, allowed

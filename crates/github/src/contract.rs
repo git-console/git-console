@@ -353,6 +353,49 @@ fn differences(fixture: &Value, live: &Value) -> Differences {
     d
 }
 
+/// Parts of the answers our code reads that only fixtures with live CI
+/// hold (NEX-130). GitHub deletes CI history after a repo's retention (at
+/// most 90 days on public repos); deleted history reads `null`, and a
+/// `null` hides what was below it. Each week some replay must compare
+/// each part, in the fixture and in GitHub's answer; else the report asks
+/// for a fresh fixture.
+const MUST_COVER: &[(&str, &str)] = &[
+    ("<CheckRun>", "check runs"),
+    ("<StatusContext>", "commit statuses"),
+    ("checkSuites.nodes[]", "check suites"),
+];
+
+/// The parts of `MUST_COVER` this fixture and answer both hold.
+fn covered(fixture: &Value, live: &Value) -> BTreeSet<&'static str> {
+    let data = |v: &Value| v.get("data").cloned().unwrap_or_else(|| v.clone());
+    let (f, l) = (shape(&data(fixture)), shape(&data(live)));
+    let holds = |s: &Shape, part: &str| s.keys().any(|p| p.contains(part));
+    MUST_COVER
+        .iter()
+        .filter(|(part, _)| holds(&f, part) && holds(&l, part))
+        .map(|(part, _)| *part)
+        .collect()
+}
+
+/// What no replay compared this week: this goes into the issue.
+fn write_uncovered(out: &mut String, covered: &BTreeSet<&'static str>) {
+    let missing: Vec<&str> = MUST_COVER
+        .iter()
+        .filter(|(part, _)| !covered.contains(part))
+        .map(|(_, what)| *what)
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "### CI shapes not checked\n\n- No replay compared the shape of {} this week: \
+         the fixtures' CI history is gone (GitHub keeps it at most 90 days on public \
+         repos). Record a fixture of a PR with CI younger than that, and add its case.\n",
+        missing.join(", ")
+    );
+}
+
 /// What GitHub changed: this goes into the issue.
 fn write_changes(out: &mut String, fixture: &str, d: &Differences) {
     let _ = writeln!(out, "### `{fixture}`\n");
@@ -404,6 +447,35 @@ mod tests {
         let set: BTreeSet<String> = listed.iter().map(|s| (*s).to_owned()).collect();
         assert_eq!(set.len(), listed.len(), "a fixture is listed twice");
         assert_eq!(set, fixture_names());
+    }
+
+    /// NEX-130: today's fixtures hold every CI part, so a week without
+    /// one is GitHub's deletion, not a wrong name here.
+    #[test]
+    fn the_fixtures_hold_every_ci_part() {
+        let mut seen = BTreeSet::new();
+        for name in fixture_names() {
+            let f = read_fixture(&name);
+            seen.extend(covered(&f, &f));
+        }
+        let mut report = String::new();
+        write_uncovered(&mut report, &seen);
+        assert_eq!(report, "", "{seen:?}");
+    }
+
+    /// NEX-130: when GitHub deleted a head's CI history, the replay says
+    /// `null`; a week where every replay did is reported.
+    #[test]
+    fn deleted_ci_history_everywhere_is_reported() {
+        let f = read_fixture("pr_detail_k8s_142412.json");
+        let mut live = f.clone();
+        let node = &mut live["data"]["node"]["commits"]["nodes"][0]["commit"];
+        assert!(node.get("ci").is_some(), "the fixture's shape");
+        node["ci"] = Value::Null;
+        assert!(differences(&f, &live).is_empty(), "a null is no change");
+        let mut report = String::new();
+        write_uncovered(&mut report, &covered(&f, &live));
+        assert!(report.contains("commit statuses"), "{report}");
     }
 
     #[test]
@@ -502,6 +574,7 @@ mod tests {
         .expect("a token: GH_TOKEN, GITHUB_TOKEN or gh");
         let client = crate::Client::new(Host::github_com(), token.secret).unwrap();
         let (mut report, mut notes) = (String::new(), String::new());
+        let mut seen = BTreeSet::new();
         for case in cases() {
             let live = match &case.replay {
                 Replay::Graphql(query, vars) => client.envelope(query, vars.clone()).await,
@@ -518,6 +591,7 @@ mod tests {
                         );
                     }
                     Ok(live) => {
+                        seen.extend(covered(&read_fixture(name), live));
                         let d = differences(&read_fixture(name), live);
                         if d.github_changed() {
                             write_changes(&mut report, name, &d);
@@ -527,6 +601,7 @@ mod tests {
                 }
             }
         }
+        write_uncovered(&mut report, &seen);
         if !notes.is_empty() {
             println!("Notes: the query asks for more than these fixtures hold.\n{notes}");
         }
