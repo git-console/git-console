@@ -42,7 +42,7 @@ fn a_keystroke_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -68,7 +68,7 @@ fn a_filter_keystroke_repaints_within_budget() {
         for c in text.chars() {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(KeyCode::Char(c)));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             times.push(start.elapsed());
         }
         for _ in text.chars() {
@@ -101,7 +101,7 @@ fn a_bar_keystroke_repaints_within_budget() {
         for c in text.chars() {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(KeyCode::Char(c)));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             times.push(start.elapsed());
         }
         for _ in text.chars() {
@@ -213,7 +213,7 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -284,7 +284,7 @@ fn a_big_diff_arrives_and_a_key_repaints_within_budget() {
             current: true,
         });
         app.handle_key(KeyEvent::from(KeyCode::Char('j')));
-        draw_synced(&mut term, |f| app.render(f)).unwrap();
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         times.push(start.elapsed());
     }
     // The diff is on screen, not "Loading".
@@ -352,7 +352,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -455,7 +455,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -501,7 +501,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -534,7 +534,7 @@ fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -598,7 +598,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         .map(|_| {
             let start = Instant::now();
             app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -613,7 +613,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -716,7 +716,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
             };
             let start = Instant::now();
             app.update(&update);
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -732,7 +732,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -811,7 +811,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             let update = ngt_core::session::Update::CiBoard(std::sync::Arc::new(board.clone()));
             let start = Instant::now();
             app.update(&update);
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -826,7 +826,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -919,7 +919,7 @@ fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
                 job_id: 9,
                 log: rows.clone(),
             });
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -936,7 +936,7 @@ fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -992,7 +992,7 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
             };
             let start = Instant::now();
             app.update(&update);
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();
@@ -1008,7 +1008,7 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render(f)).unwrap();
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
         .collect();

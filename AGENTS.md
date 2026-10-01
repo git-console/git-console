@@ -593,6 +593,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   its `updatedAt`, so stack data goes with the details (fetch-start
   order). Search has no stack qualifier. A layer's own base is the layer
   below; the stack base's rules apply to every layer (NEX-131).
+- Terminal links (NEX-84): views report `ctx.link(area, label, page)`;
+  `App::render_linked` turns the first place each label shows into one
+  OSC 8 cell (`ForcedWidth`, covered cells `Skip`). Snapshots use
+  `App::render`, so they never hold escapes; the terminal and the speed
+  gates use `render_linked`. Bytes are tested in `ngt/tests/terminal.rs`.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

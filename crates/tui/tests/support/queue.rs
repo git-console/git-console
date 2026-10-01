@@ -83,6 +83,11 @@ pub fn app_with_full_list() -> (App, Sink) {
         tx,
     );
     app.set_now(NOW);
+    // An account, as a real run has: its host makes the refs links.
+    app.update(&Update::Account {
+        label: "speed@github.com".into(),
+        previous: None,
+    });
     app.update(&Update::Section(SectionView {
         key: ngt_core::session::Section::review_queue().key,
         sync: Some(SyncStatus {
@@ -105,7 +110,7 @@ pub fn app_with_full_list() -> (App, Sink) {
         },
     )
     .unwrap();
-    draw_synced(&mut term, |f| app.render(f)).unwrap();
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     (app, term)
 }
 
@@ -114,7 +119,7 @@ pub fn app_with_full_list() -> (App, Sink) {
 #[allow(dead_code)]
 pub fn app_with_every_thread() -> (App, Sink) {
     let (app, mut term) = app_with_every_thread_arrived();
-    draw_synced(&mut term, |f| app.render(f)).unwrap();
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     (app, term)
 }
 

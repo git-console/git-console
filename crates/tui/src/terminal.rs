@@ -19,6 +19,7 @@ use crossterm::terminal::{
 };
 use crossterm::{execute, queue};
 use ratatui::backend::CrosstermBackend;
+use ratatui::layout::Rect;
 use ratatui::{Frame, Terminal};
 
 /// True while the terminal has changes that restore must undo.
@@ -274,6 +275,48 @@ pub fn send_to_clipboard<W: Write>(
     out.flush()
 }
 
+/// Make each drawn ref a link (OSC 8, NEX-84): the first cell of its label
+/// holds the whole link and counts as its width; the cells it covers are
+/// skipped, and differ from plain cells, so a link that goes away is drawn
+/// again in full. Only the first place each label shows in its area, and
+/// only when every cell of it looks alike. Call it after the views drew,
+/// only for a real terminal: snapshots stay free of escapes.
+pub fn link(buf: &mut ratatui::buffer::Buffer, links: &[(Rect, String, String)]) {
+    use ratatui::buffer::CellDiffOption;
+    for (area, label, url) in links {
+        let Ok(w) = u16::try_from(label.len()) else {
+            continue;
+        };
+        let Some(width) = std::num::NonZeroU16::new(w) else {
+            continue;
+        };
+        if !ngt_core::web::is_built(url) || !label.bytes().all(|b| b.is_ascii_graphic()) {
+            continue;
+        }
+        let area = area.intersection(buf.area);
+        let found = (area.top()..area.bottom()).find_map(|y| {
+            (area.left()..area.right().saturating_sub(w - 1))
+                .find(|&x| {
+                    let style = buf[(x, y)].style();
+                    label.bytes().enumerate().all(|(i, b)| {
+                        let cell = &buf[(x + i as u16, y)];
+                        cell.symbol().as_bytes() == [b] && cell.style() == style
+                    })
+                })
+                .map(|x| (x, y))
+        });
+        let Some((x, y)) = found else {
+            continue;
+        };
+        buf[(x, y)]
+            .set_symbol(&format!("\x1b]8;;{url}\x1b\\{label}\x1b]8;;\x1b\\"))
+            .set_diff_option(CellDiffOption::ForcedWidth(width));
+        for i in 1..w {
+            buf[(x + i, y)].set_diff_option(CellDiffOption::Skip);
+        }
+    }
+}
+
 /// What the terminal had to take since the last `take_written`: bytes,
 /// and the time spent in `write` and `flush` (NEX-116).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -393,5 +436,63 @@ mod tests {
         assert_eq!(read(b""), Answer::default());
         // `CSI ? u` without flags is the query, never an answer.
         assert_eq!(read(b"\x1b[?u\x1b[?1;2c"), legacy);
+    }
+}
+
+/// NEX-84: the link pass.
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use ratatui::buffer::{Buffer, CellDiffOption};
+    use ratatui::style::{Color, Style};
+
+    const URL: &str = "https://github.com/cli/cli/pull/7";
+
+    fn linked(text: &str, label: &str, url: &str) -> Buffer {
+        let mut b = Buffer::with_lines([text]);
+        let area = b.area;
+        link(&mut b, &[(area, label.into(), url.into())]);
+        b
+    }
+
+    /// The first place the label shows becomes one cell holding the whole
+    /// link; the next frame without it draws every cell again.
+    #[test]
+    fn a_label_becomes_one_link_cell() {
+        let b = linked(" x #7 title #7 ", "#7", URL);
+        assert_eq!(
+            b[(3, 0)].symbol(),
+            "\x1b]8;;https://github.com/cli/cli/pull/7\x1b\\#7\x1b]8;;\x1b\\"
+        );
+        assert_eq!(
+            b[(3, 0)].diff_option,
+            CellDiffOption::ForcedWidth(std::num::NonZeroU16::new(2).unwrap())
+        );
+        assert_eq!(b[(4, 0)].diff_option, CellDiffOption::Skip);
+        assert_eq!(b[(12, 0)].symbol(), "#", "only the first place");
+        let plain = Buffer::with_lines([" x #7 title #7 "]);
+        let redrawn: Vec<u16> = b.diff(&plain).iter().map(|(x, _, _)| *x).collect();
+        assert_eq!(redrawn, [3, 4]);
+    }
+
+    /// Only URLs of ngt's shape, and labels of plain cells that look
+    /// alike: no escape can ride in, and no style is lost.
+    #[test]
+    fn only_built_urls_and_plain_labels_link() {
+        let plain = Buffer::with_lines([" x #7 y "]);
+        for url in [
+            "http://github.com/cli/cli/pull/7",
+            "https://github.com/cli/cli/pull/7\x1b]8;;https://evil.example",
+            "https://github.com/a b",
+        ] {
+            assert_eq!(linked(" x #7 y ", "#7", url), plain, "{url:?}");
+        }
+        assert_eq!(linked(" x #7 y ", "#8", URL), plain, "not drawn");
+        let mut two = Buffer::with_lines([" x #7 y "]);
+        two[(4, 0)].set_style(Style::new().fg(Color::Red));
+        let before = two.clone();
+        let area = two.area;
+        link(&mut two, &[(area, "#7".into(), URL.into())]);
+        assert_eq!(two, before, "a label in two styles");
     }
 }

@@ -254,6 +254,8 @@ pub struct App {
     /// Text the main loop sends to the terminal's clipboard (OSC 52)
     /// before the next frame (NEX-84).
     clipboard: Option<String>,
+    /// The refs the last frame drew as links (NEX-84).
+    links: crate::components::Links,
     drafts: HashMap<DraftKey, String>,
     /// Local times in views (ADR 0020); UTC until `set_time_zone`.
     tz: jiff::tz::TimeZone,
@@ -294,6 +296,7 @@ impl App {
             bar_write: None,
             edit: None,
             clipboard: None,
+            links: crate::components::Links::default(),
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
             read_only: false,
@@ -394,6 +397,32 @@ impl App {
     /// Whether the help is open.
     pub fn help_open(&self) -> bool {
         self.help.is_some()
+    }
+
+    /// Draw the frame as the terminal gets it: refs are links (NEX-84).
+    /// Snapshots use `render`, which has no escapes in its cells.
+    pub fn render_linked(&self, frame: &mut Frame) {
+        self.render(frame);
+        crate::terminal::link(frame.buffer_mut(), &self.links());
+    }
+
+    /// The refs the last frame drew, each with its URL (NEX-84). The host
+    /// is the account's; without an account, none.
+    pub fn links(&self) -> Vec<(Rect, String, String)> {
+        let host = self
+            .account
+            .as_deref()
+            .and_then(|a| a.rsplit_once('@'))
+            .and_then(|(_, h)| ngt_proto::Host::parse(h).ok());
+        let Some(host) = host else {
+            self.links.take();
+            return Vec::new();
+        };
+        self.links
+            .take()
+            .into_iter()
+            .filter_map(|l| Some((l.area, l.label, ngt_core::web::url(&l.page, &host)?)))
+            .collect()
     }
 
     /// Text for the terminal's clipboard, once (NEX-84).
@@ -1363,6 +1392,7 @@ impl App {
         let [header, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(frame.area());
         self.render_header(frame, header);
+        self.links.take();
         let ctx = Ctx {
             theme: &self.theme,
             now_ms: self.now_ms,
@@ -1370,8 +1400,13 @@ impl App {
                 .account
                 .as_deref()
                 .filter(|_| frame.area().width < WIDE_HEADER),
+            links: &self.links,
         };
         self.top().render(frame, body, &ctx);
+        // An overlay covers the view's refs: no links under it.
+        if self.bar.is_some() || self.help.is_some() || self.flow.is_some() {
+            self.links.take();
+        }
         if let Some(bar) = &self.bar {
             let ctx = Context {
                 aliases: &self.aliases,

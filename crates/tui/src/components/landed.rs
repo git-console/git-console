@@ -729,5 +729,29 @@ impl Component for LandedView {
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
+        // Each commit's short ID links to it (NEX-84).
+        for (row, y) in self
+            .rows
+            .iter()
+            .skip(top)
+            .take(height)
+            .zip(body.y..body.bottom())
+        {
+            if let Row::Commit(i) = row {
+                let c = &feed.rows[*i];
+                ctx.link(
+                    Rect {
+                        y,
+                        height: 1,
+                        ..body
+                    },
+                    c.oid.chars().take(7).collect(),
+                    Page::Commit {
+                        repo: c.repo.clone(),
+                        oid: c.oid.clone(),
+                    },
+                );
+            }
+        }
     }
 }

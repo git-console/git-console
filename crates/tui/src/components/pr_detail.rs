@@ -1216,5 +1216,15 @@ impl Component for PrDetailView {
             .cloned()
             .collect();
         frame.render_widget(Paragraph::new(visible), area);
+        // The PR's ref links to it (NEX-84).
+        ctx.link(
+            area,
+            self.pr.pr_ref.to_string(),
+            Page::Pr {
+                repo: self.pr.pr_ref.full_name.clone(),
+                number: self.pr.pr_ref.number,
+                files: false,
+            },
+        );
     }
 }

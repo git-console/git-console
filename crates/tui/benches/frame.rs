@@ -27,7 +27,7 @@ const JUMP_CAP: u64 = 13_200_000;
 fn key_and_frame(state: (App, queue::Sink), key: KeyCode) -> (App, queue::Sink) {
     let (mut app, mut term) = state;
     app.handle_key(KeyEvent::from(key));
-    draw_synced(&mut term, |f| app.render(f)).unwrap();
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     (app, term)
 }
 
@@ -92,7 +92,7 @@ fn next_thread(state: (App, queue::Sink)) -> (App, queue::Sink) {
 )]
 fn thread_arrival(state: (App, queue::Sink)) -> (App, queue::Sink) {
     let (app, mut term) = black_box(state);
-    draw_synced(&mut term, |f| app.render(f)).unwrap();
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     black_box((app, term))
 }
 

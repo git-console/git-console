@@ -1010,6 +1010,26 @@ impl Component for PrListView {
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), rows);
+        // Each row's number links to its PR (NEX-84).
+        let shown = view
+            .range()
+            .filter_map(|pos| self.shown_pr(pos))
+            .zip(rows.y..rows.bottom());
+        for (pr, y) in shown {
+            ctx.link(
+                Rect {
+                    y,
+                    height: 1,
+                    ..rows
+                },
+                format!("#{}", pr.pr_ref.number),
+                Page::Pr {
+                    repo: pr.pr_ref.full_name.clone(),
+                    number: pr.pr_ref.number,
+                    files: false,
+                },
+            );
+        }
     }
 }
 

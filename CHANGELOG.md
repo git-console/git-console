@@ -16,6 +16,9 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- Refs are links in terminals that show them (OSC 8): a PR's number in
+  the list, its ref in the PR view and in `:next`, a commit's short ID in
+  `:landed`. The URL is the one `o` opens (NEX-84).
 - `y` copies the URL of what `o` opens, `Y` its ref (`owner/name#123`,
   or `owner/name@` and a short commit ID), in every view with `o`. On this
   machine a clipboard tool takes it; in tmux, tmux's buffer; over SSH the

@@ -238,7 +238,7 @@ async fn main_loop(
                 }
                 terminal::take_written();
                 let start = std::time::Instant::now();
-                terminal::draw_synced(tui, |frame| app.render(frame))?;
+                terminal::draw_synced(tui, |frame| app.render_linked(frame))?;
                 let took = start.elapsed();
                 let written = terminal::take_written();
                 drawn = true;

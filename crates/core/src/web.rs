@@ -172,6 +172,16 @@ impl Os {
     }
 }
 
+/// Whether `url` has the shape `url` builds: https, and only letters,
+/// digits and `-_./:`. Checked again where it leaves ngt (a command line,
+/// a terminal link), so no escape, quote or space can reach it.
+pub fn is_built(url: &str) -> bool {
+    url.starts_with("https://")
+        && url
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
+}
+
 /// The command that opens `url`, as its words. `Ok(None)`: no display.
 /// `on_path` says whether a program is on `PATH`.
 pub fn command(
@@ -182,11 +192,7 @@ pub fn command(
 ) -> Result<Option<Vec<String>>, String> {
     // Built by `url`: https and checked parts, never an option or a shell
     // word. Checked again, as this is what reaches a command line.
-    let safe = url.starts_with("https://")
-        && url
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b));
-    if !safe {
+    if !is_built(url) {
         return Err("not a page ngt builds".into());
     }
     if let Some(launcher) = env.gh_browser.as_ref().or(env.browser.as_ref()) {

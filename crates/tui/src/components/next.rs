@@ -430,5 +430,26 @@ impl Component for NextView {
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
+        // Each row's ref links to its PR (NEX-84).
+        for (r, y) in rows
+            .iter()
+            .skip(top)
+            .take(height)
+            .zip(body.y..body.bottom())
+        {
+            ctx.link(
+                Rect {
+                    y,
+                    height: 1,
+                    ..body
+                },
+                r.pr.pr_ref.to_string(),
+                Page::Pr {
+                    repo: r.pr.pr_ref.full_name.clone(),
+                    number: r.pr.pr_ref.number,
+                    files: false,
+                },
+            );
+        }
     }
 }

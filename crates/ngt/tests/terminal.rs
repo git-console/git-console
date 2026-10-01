@@ -601,6 +601,34 @@ fn y_and_y_send_the_url_and_ref_to_the_terminal_clipboard() {
     assert!(find(&bytes, b"\x1b]52;c;?").is_none());
 }
 
+/// NEX-84: each row's number is a link to its PR (OSC 8), with the URL
+/// ngt builds. Snapshots cannot show these bytes.
+#[test]
+fn refs_are_links_in_the_terminal() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("links");
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    let line = row(pty.screen.screen(), FIRST_ROW);
+    let repo = line
+        .split_whitespace()
+        .find(|w| w.starts_with("example-org/"))
+        .expect("a repo on the first row")
+        .to_owned();
+    let number: u64 = line
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix('#')?.parse().ok())
+        .expect("a number on the first row");
+    let (status, bytes) = pty.quit();
+    assert_eq!(status, Some(0));
+    let link =
+        format!("\x1b]8;;https://github.com/{repo}/pull/{number}\x1b\\#{number}\x1b]8;;\x1b\\");
+    assert!(
+        find(&bytes, link.as_bytes()).is_some(),
+        "no link for #{number}"
+    );
+}
+
 /// NEX-93: a run logs its startup phases, each slow frame with its view
 /// and size, and its frame and key times at exit; `ngt doctor` shows them.
 /// Debug builds take the budget from `NGT_DEBUG_FRAME_BUDGET_MS`: 0 makes

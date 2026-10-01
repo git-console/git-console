@@ -50,6 +50,19 @@ At exit, after a panic, and before the editor or a Ctrl-Z stop: pop the
 keyboard flags, turn off the mouse (`CSI ? 1006 l`, `CSI ? 1000 l`), focus
 events and bracketed paste, leave the alternate screen, show the cursor.
 
+Refs ngt draws are links (OSC 8, NEX-84): a PR's `#number` in the list,
+its `owner/name#n` in the PR view and in `:next`, a commit's short ID in
+`:landed`. The link is `OSC 8 ;; <url> ST <label> OSC 8 ;; ST`, put in the
+label's first cell, which counts as the label's width; ratatui skips the
+cells it covers. The URL comes only from `web::url` and is checked again
+(https, letters, digits, `-_./:`); the label is the ref it points to. A
+label in two styles, under an overlay, or in a view without an account
+is not linked. Terminals without OSC 8 show the label. tmux 3.4+ keeps
+links for iTerm2, WezTerm, Ghostty, foot, mintty and Rio by itself; for
+others it needs `set -as terminal-features '*:hyperlinks'`. Snapshots
+are drawn without links (`App::render`); the terminal gets
+`App::render_linked`, and so do the speed gates.
+
 On `y` or `Y` (copy, NEX-84), only when no clipboard tool took the text:
 OSC 52 (`OSC 52 ; c ; <base64> BEL`) just before the next frame. That is
 over SSH outside tmux, or where no tool is installed. On this machine
@@ -139,7 +152,8 @@ by name.
 - `crates/ngt/tests/terminal.rs` runs the real binary on a pseudo-terminal:
   cold start, a terminal that never answers the probe, the kitty push and
   its switch, `TERM=dumb`, key to frame, Ctrl-Z, the wheel and its
-  switch, the OSC 52 bytes of `y` and `Y` over SSH, and the same app in
+  switch, the OSC 52 bytes of `y` and `Y` over SSH, the OSC 8 link of
+  the first row, and the same app in
   tmux (tmux sees that ngt wants the wheel).
 - `crates/tui/tests/render.rs`
   (`no_view_panics_at_any_size_or_under_random_keys`) draws every view at

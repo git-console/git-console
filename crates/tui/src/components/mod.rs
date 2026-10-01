@@ -38,6 +38,34 @@ pub struct Ctx<'a> {
     /// The account, when a narrow header left it out: a view with a status
     /// line shows it there (NEX-55).
     pub account: Option<&'a str>,
+    /// Where the view drew refs that are links (NEX-84).
+    pub links: &'a Links,
+}
+
+impl Ctx<'_> {
+    /// `label`, drawn somewhere in `area`, names `page`: the terminal
+    /// shows it as a link (OSC 8). Only refs ngt builds, never host text.
+    pub fn link(&self, area: Rect, label: String, page: ngt_core::web::Page) {
+        self.links.0.borrow_mut().push(Link { area, label, page });
+    }
+}
+
+/// A ref a view drew, and the page it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub area: Rect,
+    pub label: String,
+    pub page: ngt_core::web::Page,
+}
+
+/// The links of one frame.
+#[derive(Debug, Default)]
+pub struct Links(std::cell::RefCell<Vec<Link>>);
+
+impl Links {
+    pub fn take(&self) -> Vec<Link> {
+        self.0.take()
+    }
 }
 
 pub trait Component {
