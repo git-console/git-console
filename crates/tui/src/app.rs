@@ -251,6 +251,9 @@ pub struct App {
     /// The text the editor should start with, when the main loop should
     /// open it.
     edit: Option<String>,
+    /// Text the main loop sends to the terminal's clipboard (OSC 52)
+    /// before the next frame (NEX-84).
+    clipboard: Option<String>,
     drafts: HashMap<DraftKey, String>,
     /// Local times in views (ADR 0020); UTC until `set_time_zone`.
     tz: jiff::tz::TimeZone,
@@ -290,6 +293,7 @@ impl App {
             ci_rerun_hint: false,
             bar_write: None,
             edit: None,
+            clipboard: None,
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
             read_only: false,
@@ -390,6 +394,11 @@ impl App {
     /// Whether the help is open.
     pub fn help_open(&self) -> bool {
         self.help.is_some()
+    }
+
+    /// Text for the terminal's clipboard, once (NEX-84).
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
     }
 
     /// The editor text the main loop should open, once.
@@ -922,7 +931,7 @@ impl App {
             .keymap()
             .iter()
             .enumerate()
-            .filter(|(i, e)| top.available(*i) && hit(e))
+            .filter(|(i, e)| keys::available(top, *i) && hit(e))
             .map(|(i, _)| Row::View(i));
         let global = GLOBAL
             .iter()
@@ -1285,6 +1294,20 @@ impl App {
             // What `o` did (NEX-70): the view on top asked.
             Update::Browsing { url } => self.top_mut().say(format!("opening {url}"), false),
             Update::BrowseFailed { message } => self.top_mut().say(message.clone(), true),
+            // What `y` and `Y` did (NEX-84). OSC 52 has no answer: say
+            // only that the text went to the terminal.
+            Update::Copied { text, how } => {
+                let words = match how {
+                    ngt_core::clip::Copied::Tool(_) => format!("copied {text}"),
+                    ngt_core::clip::Copied::Tmux => format!("copied {text} to the tmux buffer"),
+                    ngt_core::clip::Copied::Terminal => {
+                        self.clipboard = Some(text.clone());
+                        format!("sent {text} to the terminal's clipboard")
+                    }
+                };
+                self.top_mut().say(words, false);
+            }
+            Update::CopyFailed { message } => self.top_mut().say(message.clone(), true),
             Update::Found { target, pr } => {
                 if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
                     self.bar = None;
@@ -1633,7 +1656,7 @@ impl App {
             .enumerate()
             .filter(|(i, e)| {
                 e.priority != HELP_ONLY
-                    && top.available(*i)
+                    && keys::available(top, *i)
                     && !(typing && has_letter(e))
                     && !overlay
             })
@@ -2139,7 +2162,8 @@ mod tests {
             for key in candidates() {
                 let mut view = make();
                 // What the table says before the key changes the view.
-                let listed = keys::find(view.keymap(), &key).filter(|i| view.available(*i));
+                let listed =
+                    keys::find(view.keymap(), &key).filter(|i| keys::available(&*view, *i));
                 let did = !matches!(view.handle_key(key), Action::None);
                 assert_eq!(did, listed.is_some(), "{name}: {key:?}");
             }
@@ -2160,6 +2184,39 @@ mod tests {
             panic!("no open command")
         };
         assert_eq!(id.number, 7);
+    }
+
+    /// NEX-84: `y` copies the URL of what `o` opens, `Y` its ref; both
+    /// name the same page. Over OSC 52 the text waits for the main loop,
+    /// once; a clipboard tool needs nothing more.
+    #[test]
+    fn y_and_y_copy_what_o_opens() {
+        use ngt_core::clip::Copied;
+        use ngt_core::session::CopyWhat;
+        let (mut app, mut rx) = app_with_rx();
+        let page = ngt_core::web::Page::Pr {
+            repo: "o/r".into(),
+            number: 7,
+            files: false,
+        };
+        for (key, what) in [('y', CopyWhat::Url), ('Y', CopyWhat::Label)] {
+            press(&mut app, KeyCode::Char(key));
+            let sent: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+            let copy = Command::Copy {
+                page: page.clone(),
+                what,
+            };
+            assert!(sent.contains(&copy), "{key}: {sent:?}");
+        }
+        let copied = |how| Update::Copied {
+            text: "o/r#7".into(),
+            how,
+        };
+        app.update(&copied(Copied::Terminal));
+        assert_eq!(app.take_clipboard().as_deref(), Some("o/r#7"));
+        assert_eq!(app.take_clipboard(), None, "once");
+        app.update(&copied(Copied::Tool("pbcopy".into())));
+        assert_eq!(app.take_clipboard(), None, "a tool copied it");
     }
 
     #[test]

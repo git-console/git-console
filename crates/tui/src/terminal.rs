@@ -263,6 +263,17 @@ pub fn draw_synced<W: Write>(
     drawn.and(ended)
 }
 
+/// Set the terminal's clipboard to `text` (OSC 52, NEX-84): write only;
+/// ngt never asks the terminal what its clipboard holds.
+pub fn send_to_clipboard<W: Write>(
+    terminal: &mut Terminal<CrosstermBackend<W>>,
+    text: &str,
+) -> io::Result<()> {
+    let out = terminal.backend_mut();
+    out.write_all(ngt_core::clip::osc52(text).as_bytes())?;
+    out.flush()
+}
+
 /// What the terminal had to take since the last `take_written`: bytes,
 /// and the time spent in `write` and `flush` (NEX-116).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

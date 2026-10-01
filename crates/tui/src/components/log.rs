@@ -93,6 +93,7 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 4,
     },
+    crate::keys::COPY,
 ];
 
 const SCROLL: usize = 0;

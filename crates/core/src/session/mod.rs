@@ -296,6 +296,16 @@ pub enum Update {
     BrowseFailed {
         message: String,
     },
+    /// `text` was copied (NEX-84). `Copied::Terminal`: not yet; the TUI
+    /// sends it to the terminal (OSC 52).
+    Copied {
+        text: String,
+        how: crate::clip::Copied,
+    },
+    /// Nothing was copied: why.
+    CopyFailed {
+        message: String,
+    },
     /// A write is ready to confirm: what it depends on, read just now.
     Prepared {
         target: WriteTarget,
@@ -366,6 +376,8 @@ impl Update {
             Self::ColoursFailed { .. } => "ColoursFailed",
             Self::Browsing { .. } => "Browsing",
             Self::BrowseFailed { .. } => "BrowseFailed",
+            Self::Copied { .. } => "Copied",
+            Self::CopyFailed { .. } => "CopyFailed",
             Self::Prepared { .. } => "Prepared",
             Self::Written { .. } => "Written",
             Self::WriteFailed { .. } => "WriteFailed",
@@ -380,6 +392,15 @@ impl Update {
             remediation: err.remediation(),
         }
     }
+}
+
+/// What `y` and `Y` copy (NEX-84, founder 2026-10-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyWhat {
+    /// `y`: the page's URL.
+    Url,
+    /// `Y`: its ref, `owner/name#123` or `owner/name@<oid>`.
+    Label,
 }
 
 /// What the front-end asks for.
@@ -462,6 +483,12 @@ pub enum Command {
     /// Open a page of the account's host in the browser (NEX-70).
     /// Answered with `Browsing`, then `BrowseFailed` if it did not open.
     Browse(crate::web::Page),
+    /// Copy a page's URL or label (NEX-84). Answered with `Copied` or
+    /// `CopyFailed`.
+    Copy {
+        page: crate::web::Page,
+        what: CopyWhat,
+    },
     /// Read what a write depends on; answered with `Prepared` or
     /// `WriteFailed`. Nothing is written.
     Prepare {
@@ -2290,6 +2317,42 @@ impl<P: Provider + Send + Sync> Session<P> {
         true
     }
 
+    /// Copy `page`'s URL or label, in a worker: a clipboard tool can take
+    /// a while, and must never hold the loop.
+    async fn copy(&self, page: crate::web::Page, what: CopyWhat) -> bool {
+        let text = match what {
+            CopyWhat::Url => self
+                .shown
+                .as_ref()
+                .and_then(|(cache, _)| crate::web::url(&page, &cache.account().host)),
+            CopyWhat::Label => crate::web::label(&page),
+        };
+        let Some(text) = text else {
+            return self
+                .send(Update::CopyFailed {
+                    message: "nothing to copy: the item has no page".into(),
+                })
+                .await;
+        };
+        let updates = self.updates.clone();
+        tokio::spawn(async move {
+            let copied = tokio::task::spawn_blocking({
+                let text = text.clone();
+                move || crate::clip::copy(&text)
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("the copy worker stopped: {e}")));
+            let u = match copied {
+                Ok(how) => Update::Copied { text, how },
+                Err(e) => Update::CopyFailed {
+                    message: format!("cannot copy {text}: {e}"),
+                },
+            };
+            let _ = updates.send(u).await;
+        });
+        true
+    }
+
     /// When the open PR's detail is due, while the user is here.
     fn detail_wake_ms(&self) -> Option<i64> {
         if self.open_pr.is_none() || self.provider.is_none() || self.blocked {
@@ -2880,6 +2943,7 @@ pub async fn run<P, C, F>(
                     alive && s.activity(None).await
                 }
                 Some(Command::Browse(page)) => s.browse(page).await,
+                Some(Command::Copy { page, what }) => s.copy(page, what).await,
                 Some(Command::Colour { id, paths }) => {
                     if colour_pending.is_none() {
                         colour_pending = Some(s.colour(id, paths));

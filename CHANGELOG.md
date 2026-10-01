@@ -16,6 +16,10 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- `y` copies the URL of what `o` opens, `Y` its ref (`owner/name#123`,
+  or `owner/name@` and a short commit ID), in every view with `o`. On this
+  machine a clipboard tool takes it; in tmux, tmux's buffer; over SSH the
+  terminal, by OSC 52. The status line says which (NEX-84).
 - Native stacked PRs (a GitHub public preview), read-only. The list tags
   a stacked PR `[stack 3/7]`. The PR view says its layer, the stack and
   its base, and counts the layers below by state ("1 merged, 1 draft

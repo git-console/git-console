@@ -97,6 +97,30 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
     }
 }
 
+/// The page as GitHub links it in text (NEX-84): `owner/name#123` for a
+/// PR and its checks, `owner/name@` and 12 hex digits for a commit, and
+/// both ends for a push. `None` if a part does not pass its check.
+pub fn label(page: &Page) -> Option<String> {
+    let short = |oid: &str| is_oid(oid).then(|| oid[..12].to_owned());
+    match page {
+        Page::Pr { repo, number, .. } | Page::Checks { repo, number, .. } => {
+            (*number > 0).then_some(())?;
+            Some(format!("{}#{number}", checked_repo(repo)?))
+        }
+        Page::Commit { repo, oid } => Some(format!("{}@{}", checked_repo(repo)?, short(oid)?)),
+        Page::Compare {
+            repo,
+            before,
+            after,
+        } => Some(format!(
+            "{}@{}...{}",
+            checked_repo(repo)?,
+            short(before)?,
+            short(after)?
+        )),
+    }
+}
+
 /// What starting the browser did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opened {
@@ -197,7 +221,7 @@ pub fn command(
     }
 }
 
-fn on_path(program: &str) -> bool {
+pub(crate) fn on_path(program: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
@@ -275,6 +299,33 @@ mod tests {
             let u = url(page, &gh).unwrap();
             assert!(command(&u, &env, Os::Mac, &|_| true).is_ok(), "{u}");
         }
+    }
+
+    /// NEX-84: labels come from the same checked parts as URLs.
+    #[test]
+    fn labels_come_only_from_checked_parts() {
+        let pr = |repo: &str| Page::Pr {
+            repo: repo.into(),
+            number: 14437,
+            files: true,
+        };
+        assert_eq!(label(&pr("cli/cli")).as_deref(), Some("cli/cli#14437"));
+        assert_eq!(label(&pr("../evil")), None);
+        let commit = |oid: &str| Page::Commit {
+            repo: "cli/cli".into(),
+            oid: oid.into(),
+        };
+        assert_eq!(label(&commit(OID)).as_deref(), Some("cli/cli@38316c1c4f27"));
+        assert_eq!(label(&commit("main; rm -rf ~")), None);
+        let push = Page::Compare {
+            repo: "cli/cli".into(),
+            before: OID.into(),
+            after: OID.into(),
+        };
+        assert_eq!(
+            label(&push).as_deref(),
+            Some("cli/cli@38316c1c4f27...38316c1c4f27")
+        );
     }
 
     #[test]

@@ -233,6 +233,9 @@ async fn main_loop(
             Event::Tick => events.request_frame(),
             Event::Draw => {
                 app.set_now(ngt_core::time::now_ms());
+                if let Some(text) = app.take_clipboard() {
+                    terminal::send_to_clipboard(tui, &text)?;
+                }
                 terminal::take_written();
                 let start = std::time::Instant::now();
                 terminal::draw_synced(tui, |frame| app.render(frame))?;

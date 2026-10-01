@@ -112,6 +112,7 @@ const KEYS: &[Entry] = &[
         label: "checks",
         priority: 7,
     },
+    crate::keys::COPY,
 ];
 
 const SCROLL: usize = 0;
@@ -843,10 +844,9 @@ impl PrDetailView {
             .collect()
     }
 
-    /// Checks, reviews and threads. Every part says how old it is; a list
-    /// the host cut says so; unknown states stay unknown.
-    /// Also returns the line of the chosen thread, if one is listed.
-    /// Checks, the landing, reviews, and the threads' heading.
+    /// Checks, the landing, reviews, and the threads' heading. Every part
+    /// says how old it is; a list the host cut says so; unknown states
+    /// stay unknown.
     fn detail_lines(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;

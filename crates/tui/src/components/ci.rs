@@ -83,6 +83,7 @@ const KEYS: &[Entry] = &[
         label: "re-run failed jobs",
         priority: 2,
     },
+    crate::keys::COPY,
 ];
 
 const MOVE: usize = 0;

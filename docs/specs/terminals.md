@@ -50,7 +50,20 @@ At exit, after a panic, and before the editor or a Ctrl-Z stop: pop the
 keyboard flags, turn off the mouse (`CSI ? 1006 l`, `CSI ? 1000 l`), focus
 events and bracketed paste, leave the alternate screen, show the cursor.
 
+On `y` or `Y` (copy, NEX-84), only when no clipboard tool took the text:
+OSC 52 (`OSC 52 ; c ; <base64> BEL`) just before the next frame. That is
+over SSH outside tmux, or where no tool is installed. On this machine
+ngt runs the tool (pbcopy, wl-copy, xclip, xsel, clip.exe); in tmux it
+runs `tmux load-buffer -w -`, which sends the text on to the terminal:
+tmux drops an app's own OSC 52 unless `set-clipboard on`. Only text ngt
+builds is copied (a URL or `owner/name#123`), at most 100 KB. The status
+line says "copied" after a tool or tmux, and "sent … to the terminal's
+clipboard" after OSC 52: no terminal answers it, and some ignore it
+(Terminal.app; xterm and iTerm2 by default).
+
 ngt does not send:
+
+- An OSC 52 query (`?`): ngt never reads the clipboard.
 
 - Mouse motion (`CSI ? 1002 h`, `CSI ? 1003 h`). crossterm's
   `EnableMouseCapture` asks for every move; ngt does not use it.
@@ -126,7 +139,8 @@ by name.
 - `crates/ngt/tests/terminal.rs` runs the real binary on a pseudo-terminal:
   cold start, a terminal that never answers the probe, the kitty push and
   its switch, `TERM=dumb`, key to frame, Ctrl-Z, the wheel and its
-  switch, and the same app in tmux (tmux sees that ngt wants the wheel).
+  switch, the OSC 52 bytes of `y` and `Y` over SSH, and the same app in
+  tmux (tmux sees that ngt wants the wheel).
 - `crates/tui/tests/render.rs`
   (`no_view_panics_at_any_size_or_under_random_keys`) draws every view at
   every size from 0x0 to 120x40, then under 300 seeded keys with the size

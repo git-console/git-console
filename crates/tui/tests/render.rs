@@ -5628,6 +5628,33 @@ mod next_view {
     }
 }
 
+/// NEX-84: what `y` and `Y` did, in words: copied by a tool or tmux, or
+/// only sent to the terminal, which never answers.
+#[test]
+fn a_copy_says_how_it_went() {
+    use ngt_core::clip::Copied;
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let mut said = |how| {
+        h.app.update(&Update::Copied {
+            text: "org/api-gateway#4812".into(),
+            how,
+        });
+        h.screen(120, 30)
+    };
+    assert!(said(Copied::Tool("pbcopy".into())).contains("copied org/api-gateway#4812"));
+    assert!(said(Copied::Tmux).contains("copied org/api-gateway#4812 to the tmux buffer"));
+    assert!(
+        said(Copied::Terminal).contains("sent org/api-gateway#4812 to the terminal's clipboard")
+    );
+    h.app.update(&Update::CopyFailed {
+        message: "cannot copy org/api-gateway#4812: pbcopy failed".into(),
+    });
+    assert!(
+        h.screen(120, 30)
+            .contains("cannot copy org/api-gateway#4812: pbcopy failed")
+    );
+}
+
 /// NEX-39: a PR's layer in a native stack: a tag in the list, a line in
 /// the PR view that counts the layers below by state.
 mod stacked {

@@ -109,6 +109,7 @@ const KEYS: &[Entry] = &[
         label: "checks",
         priority: 4,
     },
+    crate::keys::COPY,
 ];
 
 const OPEN: usize = 0;
@@ -880,6 +881,8 @@ impl Component for PrListView {
             | Update::ColoursFailed { .. }
             | Update::Browsing { .. }
             | Update::BrowseFailed { .. }
+            | Update::Copied { .. }
+            | Update::CopyFailed { .. }
             | Update::Activity(_)
             | Update::ActivityFailed(_)
             | Update::Landed(_)

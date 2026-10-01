@@ -3292,6 +3292,29 @@ mod diffs {
         }
     }
 
+    /// NEX-84: a page whose parts fail their checks is never copied. (A
+    /// good page would fill this machine's clipboard here; the bytes are
+    /// tested in `ngt/tests/terminal.rs` over SSH.)
+    #[tokio::test(start_paused = true)]
+    async fn a_page_from_bad_parts_is_not_copied() {
+        fresh_clock();
+        let (mut run, _state, _dir) = open_session("copy-bad").await;
+        for what in [CopyWhat::Url, CopyWhat::Label] {
+            let page = crate::web::Page::Commit {
+                repo: "cli/cli".into(),
+                oid: "main; rm -rf ~".into(),
+            };
+            run.send(Command::Copy { page, what }).await;
+            let u = run
+                .until(|u| matches!(u, Update::Copied { .. } | Update::CopyFailed { .. }))
+                .await;
+            assert!(
+                matches!(&u, Update::CopyFailed { message } if message.starts_with("nothing to copy")),
+                "{u:?}"
+            );
+        }
+    }
+
     /// NEX-60 (P7): a stacked PR retargeted to another base keeps its
     /// head, but its files change: the stored diff is not current.
     #[tokio::test(start_paused = true)]

@@ -5,6 +5,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use ngt_core::session::{Command, CopyWhat};
+
 use crate::action::Action;
 use crate::components::Component;
 
@@ -61,11 +63,48 @@ pub fn find(entries: &[Entry], event: &KeyEvent) -> Option<usize> {
         .position(|e| e.keys.iter().any(|k| k.matches(event)))
 }
 
+/// `y` copies the URL of what `o` opens, `Y` its ref (NEX-84, founder
+/// 2026-10-01). A view with `o` adds this entry last; `dispatch` runs the
+/// view's own `o` and copies its page in place of opening it, so both
+/// keys always name the same item.
+pub const COPY: Entry = Entry {
+    keys: &[Key::char('y'), Key::char('Y')],
+    hint: "y/Y",
+    label: "copy URL / ref",
+    // Help only: in the header it would take the breadcrumb's room.
+    priority: HELP_ONLY,
+};
+
+/// The `o` entry that `COPY` at `i` stands for; `None` for other entries.
+fn copies(entries: &[Entry], i: usize) -> Option<Option<usize>> {
+    (entries[i].hint == COPY.hint).then(|| find(entries, &KeyEvent::from(KeyCode::Char('o'))))
+}
+
+/// Whether entry `i` does something now. `COPY` follows the view's `o`.
+pub fn available<C: Component + ?Sized>(view: &C, i: usize) -> bool {
+    match copies(view.keymap(), i) {
+        Some(open) => open.is_some_and(|o| view.available(o)),
+        None => view.available(i),
+    }
+}
+
 /// Run a key through a view's table: the only way a view key does anything.
 pub fn dispatch<C: Component + ?Sized>(view: &mut C, key: KeyEvent) -> Action {
-    match find(view.keymap(), &key) {
-        Some(i) if view.available(i) => view.run(i, key),
-        _ => Action::None,
+    let entries = view.keymap();
+    let Some(i) = find(entries, &key).filter(|i| available(view, *i)) else {
+        return Action::None;
+    };
+    let Some(Some(o)) = copies(entries, i) else {
+        return view.run(i, key);
+    };
+    let what = if key.code == KeyCode::Char('Y') {
+        CopyWhat::Label
+    } else {
+        CopyWhat::Url
+    };
+    match view.run(o, KeyEvent::from(KeyCode::Char('o'))) {
+        Action::Send(Command::Browse(page)) => Action::Send(Command::Copy { page, what }),
+        other => other,
     }
 }
 

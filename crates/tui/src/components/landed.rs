@@ -77,6 +77,7 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 3,
     },
+    crate::keys::COPY,
 ];
 
 /// Cells of the release column.

@@ -555,6 +555,52 @@ fn the_wheel_moves_the_list_and_the_switch_turns_it_off() {
     assert!(find(&bytes, MOUSE_STOP).is_none());
 }
 
+/// NEX-84: over SSH, `y` and `Y` send the selected PR's URL and ref to
+/// the terminal's clipboard (OSC 52). Snapshots cannot show these bytes.
+/// The empty PATH and `SSH_TTY` keep every clipboard tool out, so the test
+/// never touches this machine's clipboard.
+#[test]
+fn y_and_y_send_the_url_and_ref_to_the_terminal_clipboard() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("copy");
+    let mut pty = Pty::spawn_with(&sb, &[("SSH_TTY", "/dev/pts/9")]);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    pty.until(Duration::from_millis(500), |_| false);
+    // The selected row names its repo and number.
+    let line = row(pty.screen.screen(), FIRST_ROW);
+    let repo = line
+        .split_whitespace()
+        .find(|w| w.starts_with("example-org/"))
+        .expect("a repo on the first row")
+        .to_owned();
+    let number: u64 = line
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix('#')?.parse().ok())
+        .expect("a number on the first row");
+    for (key, text) in [
+        (b"y", format!("https://github.com/{repo}/pull/{number}")),
+        (b"Y", format!("{repo}#{number}")),
+    ] {
+        let start = pty.bytes.len();
+        pty.master.write_all(key).unwrap();
+        // The status line shows the sandbox's missing token over other
+        // notices; the bytes are what this test is for.
+        let osc = ngt_core::clip::osc52(&text);
+        let end = Instant::now() + Duration::from_secs(5);
+        while find(&pty.bytes[start..], osc.as_bytes()).is_none() && Instant::now() < end {
+            pty.until(Duration::from_millis(100), |_| false);
+        }
+        assert!(
+            find(&pty.bytes[start..], osc.as_bytes()).is_some(),
+            "{text}: no OSC 52 sequence"
+        );
+    }
+    let (status, bytes) = pty.quit();
+    assert_eq!(status, Some(0));
+    // Write only: ngt never asks the terminal for its clipboard.
+    assert!(find(&bytes, b"\x1b]52;c;?").is_none());
+}
+
 /// NEX-93: a run logs its startup phases, each slow frame with its view
 /// and size, and its frame and key times at exit; `ngt doctor` shows them.
 /// Debug builds take the budget from `NGT_DEBUG_FRAME_BUDGET_MS`: 0 makes
