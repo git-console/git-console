@@ -110,6 +110,8 @@ fn has_letter(e: &Entry) -> bool {
 /// From this width the header has room for the account and the whole
 /// breadcrumb (NEX-55).
 const WIDE_HEADER: u16 = 120;
+/// At most this many rows of a write's text in its confirmation (NEX-123).
+const BODY_ROWS: usize = 8;
 
 const BACK: usize = 0;
 const HELP: usize = 1;
@@ -1508,14 +1510,40 @@ impl App {
                         Line::styled(format!(" as {}", clean(account)), t.dim),
                     );
                 }
+                // The text it sends, wrapped here: the box counts these
+                // rows, so the text never runs out of it unsaid and the keys
+                // below always show. A small screen gives up text rows
+                // first (NEX-123).
                 if let Some(body) = &w.body {
                     let bar = t.icons.border.vertical_left;
+                    let rows: Vec<String> = body
+                        .lines()
+                        .flat_map(|l| wrap(&clean(l), room.saturating_sub(2)))
+                        .collect();
+                    // Around the text: a blank row, the "more" row, a blank
+                    // row and the keys; and the border.
+                    let fits = usize::from(area.height)
+                        .saturating_sub(lines.len() + 4 + 2)
+                        .min(BODY_ROWS);
+                    let shown = if rows.len() <= fits + 1 {
+                        rows.len()
+                    } else {
+                        fits
+                    };
                     lines.push(Line::raw(""));
-                    for l in body.lines().take(6) {
-                        lines.push(Line::styled(format!(" {bar} {}", clean(l)), t.dim));
+                    for r in &rows[..shown] {
+                        lines.push(Line::styled(format!(" {bar} {r}"), t.dim));
                     }
-                    if body.lines().count() > 6 {
-                        lines.push(Line::styled(format!(" {bar} {}", t.icons.ellipsis), t.dim));
+                    if rows.len() > shown {
+                        let left = rows.len() - shown;
+                        lines.push(Line::styled(
+                            format!(
+                                " {bar} {} {left} more {} of text",
+                                t.icons.ellipsis,
+                                if left == 1 { "line" } else { "lines" }
+                            ),
+                            t.dim,
+                        ));
                     }
                 }
                 lines.push(Line::raw(""));

@@ -313,6 +313,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The confirmation of a write shows the text it sends, wrapped inside its
+  box, and says how many lines it leaves out. A long one-line text no
+  longer runs out of the box unsaid or hides the `y send` key; a small
+  screen gives up text rows first (NEX-123).
 - A PR above the base of its native stack no longer says "no required
   checks": its Merge line and `ngt pr status` take the stack base's
   rules, and name each open layer below that holds it back ("layer 1

@@ -2203,6 +2203,51 @@ mod writes {
         );
     }
 
+    /// The bar's write with `text`, at its confirmation.
+    fn confirming(text: &str) -> Harness {
+        let pr_ref = queue()[0].pr_ref.to_string();
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        bar(&mut h, &format!("pr comment {pr_ref} --body \"{text}\""));
+        found(&mut h);
+        prepared(&mut h, context(vec![]));
+        assert!(h.app.dialog_open());
+        h
+    }
+
+    /// NEX-123: the confirmation shows the text it sends, wrapped inside
+    /// the box with its gutter; what does not fit is counted, and the keys
+    /// always show, also on a small screen.
+    #[test]
+    fn the_confirmation_shows_the_text_it_sends() {
+        let text = "Thanks for the change. ".repeat(12);
+        let screen = confirming(&text).screen(80, 24);
+        assert!(screen.contains("│ │ Thanks for the change."), "{screen}");
+        assert!(
+            screen.contains("│ │ for the change."),
+            "wrapped, with the gutter: {screen}"
+        );
+        assert!(screen.contains("y send"), "{screen}");
+        assert!(!screen.contains("more lines"), "it all fits: {screen}");
+
+        let long = "Thanks for the change. ".repeat(40);
+        let screen = confirming(&long).screen(80, 24);
+        assert!(screen.contains("more lines of text"), "{screen}");
+        assert!(screen.contains("y send"), "{screen}");
+        let small = confirming(&long).screen(80, 14);
+        assert!(small.contains("y send"), "the keys first: {small}");
+        assert!(small.contains("more lines of text"), "{small}");
+    }
+
+    #[test]
+    fn confirm_with_text_80x24() {
+        insta::assert_snapshot!(confirming(&"Thanks for the change. ".repeat(40)).screen(80, 24));
+    }
+
+    #[test]
+    fn confirm_with_text_200x50() {
+        insta::assert_snapshot!(confirming(&"Thanks for the change. ".repeat(40)).screen(200, 50));
+    }
+
     /// NEX-82: in read-only mode a write key says so and sends nothing:
     /// no prepare, so no dialog. A re-run in the CI view neither.
     #[test]
