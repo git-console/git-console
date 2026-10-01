@@ -1493,6 +1493,101 @@ async fn two_sessions_share_one_schedule() {
     }
 }
 
+/// NEX-125: another ngt rebuilds the cache for other token scopes while
+/// this session shows it. The session's old handle refuses every job; the
+/// session connects again and shows the new cache, never the old rows, and
+/// shows no error for it.
+#[tokio::test(start_paused = true)]
+async fn a_cache_rebuilt_by_another_ngt_is_opened_again() {
+    fresh_clock();
+    let dir = Dir::new("rebuilt-elsewhere");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let (before, after) = (Arc::new(State::default()), Arc::new(State::default()));
+    *before.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    *after.fallback.lock().unwrap() = Some(vec![pr(2)]);
+    before.auto_details.store(true, Ordering::SeqCst);
+    after.auto_details.store(true, Ordering::SeqCst);
+    let narrower = Owner {
+        scopes: "public_repo".into(),
+        ..owner()
+    };
+    let rebuilt = {
+        let (dir, narrower) = (dir.0.clone(), narrower.clone());
+        move || Cache::open(&dir, &narrower).unwrap()
+    };
+    let (connect, count) = connects(vec![
+        ok(&before, &cache, "me@github.com"),
+        Box::new({
+            let after = after.clone();
+            move || {
+                Ok(Connected {
+                    provider: Fake(after),
+                    cache: rebuilt(),
+                    label: "me@github.com".into(),
+                })
+            }
+        }),
+    ]);
+    let mut run = Run::start(None, connect);
+    run.sync_done().await;
+    assert!(
+        run.seen
+            .iter()
+            .any(|u| matches!(u, Update::Section(v) if numbers(v) == vec![1]))
+    );
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Pr(_))).await;
+
+    // The other ngt: its token has narrower scopes, so it rebuilds.
+    let other = Cache::open(&dir.0, &narrower).unwrap();
+    assert!(
+        numbers(
+            &other
+                .section(Section::review_queue().key, 10)
+                .await
+                .unwrap()
+        )
+        .is_empty()
+    );
+    let seen_before = run.seen.len();
+    run.until(|u| matches!(u, Update::Section(v) if numbers(v) == vec![2]))
+        .await;
+    assert_eq!(count.load(Ordering::SeqCst), 2, "connected again");
+    assert!(cache.replaced(), "the old handle stopped");
+    // The open PR is fetched again with the new connection, into the new
+    // cache, and shown from there.
+    let Update::Pr(p) = run.until(|u| matches!(u, Update::Pr(_))).await else {
+        unreachable!()
+    };
+    assert_eq!(p.summary.id, pr_id(1));
+    // At once, not at the next scheduled refresh.
+    let searched = after.calls.lock().unwrap()[0];
+    let fetched = after.detail_calls.lock().unwrap()[0];
+    assert!(fetched - searched <= 1_000, "{fetched} vs {searched}");
+    assert!(other.get_pr(pr_id(1)).await.unwrap().is_some());
+    let later = &run.seen[seen_before..];
+    assert!(
+        !later
+            .iter()
+            .any(|u| matches!(u, Update::Section(v) if numbers(v).contains(&1))),
+        "an old row came back: {:?}",
+        kinds(later)
+    );
+    assert!(
+        !later.iter().any(|u| matches!(u, Update::Blocked { .. })),
+        "{:?}",
+        kinds(later)
+    );
+    // The new owner's cache holds only what its own token read.
+    let rows = numbers(
+        &other
+            .section(Section::review_queue().key, 10)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(rows, vec![2]);
+}
+
 /// ADR 0015: when another process synced while this one waited, this one
 /// shows that data and does not fetch again.
 #[tokio::test(start_paused = true)]

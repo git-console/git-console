@@ -186,6 +186,10 @@ pub enum Error {
     /// `--confirm <plan_id>` no longer matches the write (NEX-45).
     #[error("{0}")]
     PlanStale(String),
+    /// Another ngt rebuilt the cache for another owner or token scopes
+    /// after this handle opened it; the handle refuses every job (NEX-125).
+    #[error("another ngt rebuilt the cache for other token scopes; nothing was read or written")]
+    CacheReplaced,
 }
 
 /// SQLite's words for a damaged file: corrupt, or not a database.
@@ -239,7 +243,7 @@ impl Error {
             Self::Usage(_) => ErrorCode::Usage,
             Self::Config { .. } => ErrorCode::Config,
             Self::Io { .. } => ErrorCode::Io,
-            Self::Cache { .. } => ErrorCode::Cache,
+            Self::Cache { .. } | Self::CacheReplaced => ErrorCode::Cache,
             Self::Auth { .. } => ErrorCode::Auth,
             Self::RateLimited { .. } => ErrorCode::RateLimited,
             Self::Network { .. } => ErrorCode::Network,
@@ -284,6 +288,9 @@ impl Error {
             Self::NotImplemented(_) => {
                 Some("Run `ngt` on a terminal: the TUI has this command.".into())
             }
+            Self::CacheReplaced => Some(
+                "Run the command again: ngt opens the rebuilt cache with the current token.".into(),
+            ),
             Self::PlanStale(_) => Some(
                 "Run the command again without --confirm, check what it would send, then \
                  confirm with the plan_id it prints."

@@ -589,6 +589,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   sends must go into `writes::plan_id`.
 - A `:` bar command that needs a PR's node ID waits for `Update::Pr`:
   `Found` carries only the summary (`BarWrite` in `app.rs`).
+- A cache handle refuses every job after another process rebuilt the
+  file (`Error::CacheReplaced`, NEX-125). It compares owner, scopes and
+  schema version, not `cache_id`: a resync renews `cache_id` on purpose
+  (cursors answer `cursor_gone`), and other handles must go on working.
 - zsh (the shell here) does not split `$var` into words. A probe script
   that keeps cargo's test filter in a variable needs `${=var}`; else
   cargo reads one bad argument and the probe proves nothing.

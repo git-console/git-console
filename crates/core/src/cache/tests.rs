@@ -907,27 +907,67 @@ async fn an_incompatible_cache_is_rebuilt() {
     assert!(Cache::open(&dir.0, &owner(1, "repo")).is_ok());
 }
 
-/// NEX-108: a rebuild empties the file in place. A handle opened before
-/// (another process, or the TUI's preload before it connects) then sees
-/// the same, new cache, never a deleted old file of its own.
+/// NEX-108: a rebuild empties the file in place; it never deletes a file
+/// another process has open. NEX-125: a handle opened before the rebuild
+/// (another process, or the TUI's preload before it connects) then refuses
+/// every job. Rows read with the old token's scopes must never reach the
+/// new owner's cache, and the old handle must not read the new one.
 #[tokio::test]
-async fn a_rebuild_leaves_one_cache_for_every_open_handle() {
+async fn a_rebuild_shuts_out_every_handle_opened_before_it() {
     let dir = Dir::new("rebuild-in-place");
     let old = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     old.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
         .await
         .unwrap();
-    let new = Cache::open(&dir.0, &owner(1, "read:org,repo")).unwrap();
+    let new = Cache::open(&dir.0, &owner(1, "public_repo")).unwrap();
+    assert_ne!(old.built_for(), new.built_for());
     assert!(keys(&new, "s").await.is_empty());
+    assert_eq!(new.owner().await.unwrap().scopes, "public_repo");
+
+    // Every kind of job from the old handle: writes, reads, and jobs
+    // queued at once. None reaches the new cache.
+    let mut private = pr(1, 2, "private", 20);
+    private.repo.is_private = true;
+    let refused = |r: Result<_>| matches!(r, Err(Error::CacheReplaced));
+    assert!(refused(
+        old.record_section_fetch(fetch("s", 200, true, vec![private.clone()]))
+            .await
+            .map(|_| ())
+    ));
+    let mut private_detail = detail(Vec::new(), Vec::new());
+    private_detail.pr = private.clone();
+    assert!(refused(old.record_pr_detail(200, private_detail).await));
+    assert!(refused(old.section("s".into(), 10).await.map(|_| ())));
+    assert!(refused(old.cache_id().await.map(|_| ())));
+    assert!(refused(old.owner().await.map(|_| ())));
+    let queued: Vec<_> = (0..5)
+        .map(|i| {
+            let old = old.clone();
+            let p = pr(1, 10 + i, "queued", 30);
+            tokio::spawn(async move {
+                old.record_section_fetch(fetch("q", 300, true, vec![p]))
+                    .await
+            })
+        })
+        .collect();
+    for job in queued {
+        assert!(refused(job.await.unwrap().map(|_| ())));
+    }
+    assert!(old.replaced());
+    assert!(!new.replaced());
     assert!(
-        keys(&old, "s").await.is_empty(),
-        "the old handle sees the rebuilt cache"
+        keys(&new, "s").await.is_empty(),
+        "the new cache is unchanged"
     );
-    assert_eq!(old.cache_id().await.unwrap(), new.cache_id().await.unwrap());
-    new.record_section_fetch(fetch("s", 200, true, vec![pr(1, 2, "b", 20)]))
+    assert!(keys(&new, "q").await.is_empty());
+
+    // The new owner's handles work and share one cache.
+    let same = Cache::open(&dir.0, &owner(1, "public_repo")).unwrap();
+    assert_eq!(same.built_for(), new.built_for());
+    new.record_section_fetch(fetch("s", 400, true, vec![pr(1, 3, "b", 40)]))
         .await
         .unwrap();
-    assert_eq!(keys(&old, "s").await, vec![(1, 2)], "one file for both");
+    assert_eq!(keys(&same, "s").await, vec![(1, 3)], "one file for both");
 }
 
 /// NEX-108: commands that fetch nothing never create or rebuild a cache:
@@ -2351,6 +2391,7 @@ mod events {
     async fn a_resync_swaps_the_history_in_one_transaction() {
         let dir = Dir::new("events-swap");
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let other = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         cache
             .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
             .await
@@ -2418,6 +2459,10 @@ mod events {
         );
         let new_id = cache.cache_id().await.unwrap();
         assert_ne!(new_id, old_id, "cursors must answer cursor_gone");
+        // A resync is not a rebuild: another ngt of the same owner, opened
+        // before it, goes on working (NEX-125).
+        assert_eq!(other.cache_id().await.unwrap(), new_id);
+        assert!(!other.replaced());
 
         // A file that is not a cache: the swap fails and changes nothing.
         let broken = fresh_dir.0.join("not-a-cache.db");

@@ -299,6 +299,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- An ngt that opened the cache before another ngt rebuilt it for other
+  token scopes no longer reads or writes the rebuilt cache. Rows read with
+  the old token cannot come back under the new one. The TUI opens the new
+  cache by itself; a CLI command fails with a `cache` error (NEX-125).
 - A snoozed PR wakes when a waiting workflow changes its CI state, even
   when GitHub's rollup stays successful (NEX-124).
 - `next` requires known successful CI and an approved review before it

@@ -90,8 +90,22 @@ Design rules that keep the later step open:
   write the newer tables and rules (for example the `events.seq` trigger).
   Going back to an older ngt therefore empties the cache once; the next
   syncs fill it again, but events older than the host's activity history
-  do not come back. The log says why a cache was rebuilt. `state.db` only migrates forward and
-  keys on the stable text ID, never on the cache's integer `pk`.
+  do not come back. The log says why a cache was rebuilt. The owner keys
+  are written in the rebuild's transaction, so no process sees a rebuilt
+  cache without an owner.
+- A handle belongs to what it opened the cache for: host, user, token
+  scopes, `cache_version` and `user_version` (NEX-125). Before each job
+  the cache thread reads these again (one short read). When another
+  process rebuilt the file since, the handle refuses that job and every
+  later one with the error `cache` ("another ngt rebuilt the cache…"),
+  and changes nothing. Rows read with the old token never reach the new
+  owner's cache. The TUI session then connects again and shows the new
+  cache; a CLI command fails and is run again. A resync renews
+  `cache_id` but is not a rebuild: other handles go on working. The
+  check and the job's own transaction are two steps; a rebuild between
+  them is not handled.
+- `state.db` only migrates forward and keys on the stable text ID, never
+  on the cache's integer `pk`.
 
 ## Tables
 

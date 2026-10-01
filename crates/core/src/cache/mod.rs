@@ -23,14 +23,16 @@ pub use write::{
 };
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use ngt_proto::{AccountId, PrId};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::{Error, Result, paths};
 
-type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+/// A job gets the connection, or why the cache refused it.
+type Job = Box<dyn FnOnce(Result<&mut Connection>) + Send>;
 
 /// Who the cache belongs to and what the token can see. A change of scopes
 /// clears the cache: the same account can see different data with another
@@ -44,11 +46,19 @@ pub struct Owner {
 }
 
 /// Handle to an open cache. Cheap to clone; the thread ends with the last clone.
+///
+/// A handle belongs to the owner and schema it opened the cache for. When
+/// another process rebuilds the file for another owner, token scopes or
+/// version, the handle refuses every later job with
+/// [`Error::CacheReplaced`] (NEX-125): rows read with the old token must
+/// never reach the new owner's cache.
 #[derive(Clone)]
 pub struct Cache {
     tx: mpsc::Sender<Job>,
     path: PathBuf,
     account: AccountId,
+    built_for: Arc<str>,
+    replaced: Arc<AtomicBool>,
 }
 
 impl Cache {
@@ -83,29 +93,38 @@ impl Cache {
         let (tx, rx) = mpsc::channel::<Job>();
         let thread_path = path.clone();
         let thread_owner = owner.clone();
+        let replaced = Arc::new(AtomicBool::new(false));
+        let thread_replaced = replaced.clone();
         std::thread::Builder::new()
             .name("ngt-cache".into())
-            .spawn(
-                move || match open_connection(&thread_path, &thread_owner, rebuild) {
-                    Ok(mut conn) => {
-                        let _ = ready_tx.send(Ok(()));
+            .spawn(move || {
+                let opened = open_connection(&thread_path, &thread_owner, rebuild)
+                    .and_then(|conn| built_for(&conn).map(|built| (conn, built)));
+                match opened {
+                    Ok((mut conn, built)) => {
+                        let _ = ready_tx.send(Ok(built.clone()));
                         while let Ok(job) = rx.recv() {
-                            job(&mut conn);
+                            match still_ours(&conn, &built, &thread_replaced) {
+                                Ok(()) => job(Ok(&mut conn)),
+                                Err(e) => job(Err(e)),
+                            }
                         }
                     }
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
                     }
-                },
-            )
+                }
+            })
             .map_err(|e| Error::io("cannot start the cache thread", e))?;
-        ready_rx
+        let built = ready_rx
             .recv()
             .map_err(|_| Error::Internal("cache thread stopped while opening".into()))??;
         Ok(Self {
             tx,
             path,
             account: owner.account.clone(),
+            built_for: built.into(),
+            replaced,
         })
     }
 
@@ -117,6 +136,19 @@ impl Cache {
         &self.account
     }
 
+    /// The owner, scopes and schema version this handle opened the cache
+    /// for. A rebuild changes it; a resync, which renews `cache_id`, does
+    /// not. Two handles with the same path and value share one cache.
+    pub fn built_for(&self) -> &str {
+        &self.built_for
+    }
+
+    /// Another process rebuilt the file since this handle opened it: every
+    /// job fails now. Open the cache again (NEX-125).
+    pub fn replaced(&self) -> bool {
+        self.replaced.load(Ordering::Relaxed)
+    }
+
     /// Run `f` on the cache thread and wait for its result.
     pub async fn call<T, F>(&self, f: F) -> Result<T>
     where
@@ -125,8 +157,8 @@ impl Cache {
     {
         let (reply, answer) = tokio::sync::oneshot::channel();
         self.tx
-            .send(Box::new(move |conn| {
-                let _ = reply.send(f(conn));
+            .send(Box::new(move |conn: Result<&mut Connection>| {
+                let _ = reply.send(conn.and_then(f));
             }))
             .map_err(|_| Error::Internal("cache thread stopped".into()))?;
         let dropped = || Error::Internal("cache thread dropped a request".into());
@@ -686,7 +718,9 @@ fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Conne
             });
         }
         tracing::warn!(path = %path.display(), "rebuilding the cache: {why}");
-        schema::rebuild(&mut conn)?;
+        // The owner goes in with the new tables: another process must
+        // never see a rebuilt cache without one (NEX-125).
+        schema::rebuild(&mut conn, |tx| write_owner(tx, owner))?;
     } else {
         schema::migrate(&mut conn)?;
     }
@@ -796,6 +830,35 @@ fn make_private(path: &Path) -> Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+/// What a cache was built for: its owner, token scopes and schema
+/// version, the things that make `open` rebuild it. One short read.
+const BUILT_FOR: &str = "SELECT coalesce((SELECT group_concat(key || '=' || value, ' ')
+         FROM (SELECT key, value FROM meta
+               WHERE key IN ('host', 'user_db_id', 'scopes', 'cache_version')
+               ORDER BY key)), '')
+     || ' steps=' || (SELECT user_version FROM pragma_user_version)";
+
+fn built_for(conn: &Connection) -> Result<String> {
+    conn.prepare_cached(BUILT_FOR)
+        .and_then(|mut q| q.query_row([], |r| r.get(0)))
+        .map_err(|e| Error::cache("read what the cache was built for", e))
+}
+
+/// Whether the file still holds the cache this connection opened. Another
+/// process rebuilds a cache in place, for another owner, token scopes or
+/// version; this connection would then read and write the new owner's
+/// tables (NEX-125). Once replaced, always replaced.
+fn still_ours(conn: &Connection, built: &str, replaced: &AtomicBool) -> Result<()> {
+    if !replaced.load(Ordering::Relaxed) {
+        if built_for(conn)? == built {
+            return Ok(());
+        }
+        tracing::warn!("another process rebuilt the cache; this handle stops");
+        replaced.store(true, Ordering::Relaxed);
+    }
+    Err(Error::CacheReplaced)
 }
 
 fn owner_matches(conn: &Connection, owner: &Owner) -> Result<bool> {

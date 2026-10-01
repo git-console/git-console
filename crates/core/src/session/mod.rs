@@ -957,6 +957,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         match cache.section(self.section().key.clone(), LIST_LIMIT).await {
             Ok(view) => self.send(Update::Section(view)).await,
+            // Another ngt rebuilt the cache: the loop connects again and
+            // shows the new one (NEX-125).
+            Err(Error::CacheReplaced) => true,
             Err(e) => self.send(Update::blocked(&e)).await,
         }
     }
@@ -1098,6 +1101,8 @@ impl<P: Provider + Send + Sync> Session<P> {
                 self.provider = None;
                 self.refresh_wanted = true;
             }
+            // Another ngt rebuilt the cache: the loop connects again.
+            Err(f) if matches!(f.error, Error::CacheReplaced) => {}
             Err(f) => {
                 self.fail(f.retry_in);
                 if f.retry_in.is_none() && !self.send(Update::blocked(&f.error)).await {
@@ -1112,16 +1117,31 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// sync, so no row of an old account stays under the new name.
     async fn connected(&mut self, c: Connected<P>) -> bool {
         let previous = self.shown.as_ref().map(|(_, l)| l.clone());
-        let same = self
+        let same_account = self
             .shown
             .as_ref()
             .is_some_and(|(cache, _)| cache.path() == c.cache.path());
-        if !same {
+        // The same file, rebuilt for other token scopes since it was shown
+        // (here or by another ngt): show the new cache (NEX-125).
+        let same = same_account
+            && self
+                .shown
+                .as_ref()
+                .is_some_and(|(cache, _)| cache.built_for() == c.cache.built_for());
+        if !same_account {
             // The open PR belongs to the old account: never fetch it with the
             // new token, never write it into the new cache.
             self.open_pr = None;
             self.detail_next_ms = None;
             self.prepared = None;
+        } else if !same {
+            // A write prepared from the old cache's rows is not sent. The
+            // open PR is fetched again now, with the current token, into
+            // the new cache.
+            self.prepared = None;
+            if self.open_pr.is_some() {
+                self.detail_next_ms = Some((self.clock)());
+            }
         }
         if self.events_next_ms.is_none() || !same {
             self.events_next_ms = Some((self.clock)() + ms(EVENTS_AFTER_CONNECT));
@@ -2432,6 +2452,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true;
         }
+        // Another ngt rebuilt the cache while it ran: the session connects
+        // again and fetches the PR anew (NEX-125).
+        if matches!(result, Err(Error::CacheReplaced)) {
+            return true;
+        }
         let now = (self.clock)();
         let still_open = self.open_pr.as_ref().is_some_and(|(open, _)| *open == id);
         match result {
@@ -2606,6 +2631,13 @@ pub async fn run<P, C, F>(
     let mut events_pending: Option<Pending<'_, P>> = None;
     let mut due_ms: Option<i64> = None;
     loop {
+        // Another ngt rebuilt the cache for other token scopes: this
+        // handle refuses every job. Connect again (NEX-125).
+        if s.provider.is_some() && s.shown.as_ref().is_some_and(|(c, _)| c.replaced()) {
+            tracing::info!("another ngt rebuilt the cache; connecting again");
+            s.provider = None;
+            s.refresh_wanted = true;
+        }
         let now = clock();
         let manual_ms = s.refresh_wanted.then(|| {
             s.last_manual_ms

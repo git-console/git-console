@@ -754,20 +754,21 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
 /// it open and would keep reading and writing the unlinked old one. Other
 /// connections see the old cache or the new, empty one, never a gap.
 /// `secure_delete` (set on every connection) zeroes the freed pages.
-pub fn rebuild(conn: &mut Connection) -> Result<()> {
+/// `seal` writes into the same transaction (the owner).
+pub fn rebuild(conn: &mut Connection, seal: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
     // Tables go in any order, with no cascade: references are off for this
     // connection (they cannot change inside a transaction) and checked
     // after the commit, when every table is new and empty.
     conn.pragma_update(None, "foreign_keys", false)
         .map_err(|e| Error::cache("pause foreign keys", e))?;
-    let result = rebuild_in(conn);
+    let result = rebuild_in(conn, seal);
     conn.pragma_update(None, "foreign_keys", true)
         .map_err(|e| Error::cache("resume foreign keys", e))?;
     result?;
     check_foreign_keys(conn)
 }
 
-fn rebuild_in(conn: &mut Connection) -> Result<()> {
+fn rebuild_in(conn: &mut Connection, seal: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin rebuild", e))?;
@@ -796,6 +797,7 @@ fn rebuild_in(conn: &mut Connection) -> Result<()> {
             .map_err(|e| Error::cache(format!("drop {name}"), e))?;
     }
     apply(&tx, 0)?;
+    seal(&tx)?;
     tx.commit().map_err(|e| Error::cache("commit rebuild", e))
 }
 
