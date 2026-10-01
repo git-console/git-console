@@ -55,8 +55,8 @@ keyboard flags, turn off the mouse (`CSI ? 1006 l`, `CSI ? 1000 l`), focus
 events and bracketed paste, leave the alternate screen, show the cursor.
 
 Refs ngt draws are links (OSC 8, NEX-84): a PR's `#number` in the list,
-its `owner/name#n` in the PR view and in `:next`, a commit's short ID in
-`:landed`. The link is `OSC 8 ;; <url> ST <label> OSC 8 ;; ST`, put in the
+its `owner/name#n` in the PR view, in `:next` and in `:search`, a
+commit's short ID in `:landed` and in `:search` (NEX-136). The link is `OSC 8 ;; <url> ST <label> OSC 8 ;; ST`, put in the
 label's first cell, which counts as the label's width; ratatui skips the
 cells it covers. The URL comes only from `web::url` and is checked again
 (https, letters, digits, `-_./:`); the label is the ref it points to. A

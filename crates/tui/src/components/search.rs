@@ -535,5 +535,35 @@ impl Component for SearchView {
             .take(height)
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
+        // Each hit's ref links to its page (NEX-136).
+        let rows = (top..len.min(top + fits)).filter_map(|i| self.item(i));
+        for (item, y) in rows.zip((body.y..body.bottom()).step_by(HIT_LINES)) {
+            let (label, page) = match item {
+                Item::Pr(h) => (
+                    h.pr.pr_ref.to_string(),
+                    Page::Pr {
+                        repo: h.pr.pr_ref.full_name.clone(),
+                        number: h.pr.pr_ref.number,
+                        files: false,
+                    },
+                ),
+                Item::Commit(c) => (
+                    c.oid.chars().take(7).collect(),
+                    Page::Commit {
+                        repo: c.repo.clone(),
+                        oid: c.oid.clone(),
+                    },
+                ),
+            };
+            ctx.link(
+                Rect {
+                    y,
+                    height: 1,
+                    ..body
+                },
+                label,
+                page,
+            );
+        }
     }
 }

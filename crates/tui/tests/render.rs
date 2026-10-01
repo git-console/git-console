@@ -5264,6 +5264,43 @@ mod search_view {
         insta::assert_snapshot!(h.screen(80, 24));
     }
 
+    /// Each hit's ref is a link in the terminal (NEX-136): PRs to the
+    /// PR, landed commits to the commit, on the row that shows them.
+    #[test]
+    fn search_refs_are_links() {
+        let h = shown(IconSet::Unicode);
+        let screen = h.drawn(200, 50);
+        let links = h.app.links();
+        let found = found();
+        let mut want: Vec<(String, String)> = found
+            .hits
+            .iter()
+            .map(|hit| {
+                let r = &hit.pr.pr_ref;
+                (
+                    r.to_string(),
+                    format!("https://github.com/{}/pull/{}", r.full_name, r.number),
+                )
+            })
+            .collect();
+        want.extend(found.commits.iter().map(|c| {
+            (
+                c.oid[..7].to_owned(),
+                format!("https://github.com/{}/commit/{}", c.repo, c.oid),
+            )
+        }));
+        let got: Vec<(String, String)> = links
+            .iter()
+            .map(|(_, label, url)| (label.clone(), url.clone()))
+            .collect();
+        assert_eq!(got, want);
+        let rows: Vec<String> = screen.to_string().lines().map(str::to_owned).collect();
+        for (area, label, _) in &links {
+            let row = &rows[usize::from(area.y)];
+            assert!(row.contains(label.as_str()), "{label} not on {row}");
+        }
+    }
+
     #[test]
     fn search_with_no_match() {
         let mut h = Harness::new(IconSet::Unicode).with(normal());

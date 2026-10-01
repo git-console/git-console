@@ -7,6 +7,8 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- `:search` results are links too: a PR's ref and a commit's short ID
+  (NEX-136).
 - A day's log file stops at 64 MB and says so in a last line, so
   `NGT_LOG=trace` in a long session cannot fill the disk (NEX-58).
 - The PR view moves to the next thread (`n`, `N`) in under 1 ms at its
