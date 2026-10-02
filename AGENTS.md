@@ -623,6 +623,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   it for screen readers (NEX-85). Add a new view to
   `the_cursor_sits_on_the_selection`. `t.selected` is not the only
   reverse video: the diff's changed words use it too.
+- `PullRequest.isReadByViewer` (NEX-119) follows the notification
+  thread: `true` also means "no notification" (every open cli/cli PR,
+  never opened). Only `false` says something. Reading a PR does not
+  move `updatedAt`, and the detail query does not ask for it: it has
+  its own fetch-start time (`read_by_viewer_at_ms`). A field that only
+  some fetches ask for needs its own time, not the details' one.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

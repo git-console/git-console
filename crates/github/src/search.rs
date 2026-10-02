@@ -39,6 +39,7 @@ macro_rules! pr_fields {
         viewerLatestReview { submittedAt commit { oid } }
         baseRefName
         stack { number size baseRefName } stackEntry { position }
+        isReadByViewer
         "
     };
 }
@@ -124,6 +125,9 @@ pub struct Node {
     stack: Option<Option<GqlStack>>,
     #[serde(default, deserialize_with = "present")]
     stack_entry: Option<Option<GqlStackEntry>>,
+    /// NEX-119. Missing: not asked for; `null`: GitHub did not say.
+    #[serde(default, deserialize_with = "present")]
+    is_read_by_viewer: Option<Option<bool>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -353,6 +357,7 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
             my_review,
             base_ref: n.base_ref_name.filter(|b| !b.is_empty()),
             stack: stack(n.stack, n.stack_entry),
+            read_by_viewer: n.is_read_by_viewer,
             ..details(n.review_decision.as_deref(), n.commits, n.head_ref_oid)
         }),
     })
@@ -434,6 +439,7 @@ fn details(
         base_ref: None,
         my_review: None,
         stack: None,
+        read_by_viewer: None,
         ci_known,
         head_at_ms,
     }

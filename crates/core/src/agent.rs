@@ -761,6 +761,7 @@ pub fn next_row(
         facts_read_at_ms: row.facts_at_ms,
         old_facts: row.old_facts(now_ms).is_some(),
         snoozed: crate::next::snooze::holds(snoozes, pr),
+        read_by_viewer: pr.details.as_ref().and_then(|d| d.read_by_viewer),
         trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
     }))
 }
@@ -1918,6 +1919,7 @@ mod golden {
             fetched_at_ms: 3,
             details: details.then(|| PrDetailsView {
                 stack: None,
+                read_by_viewer: None,
                 base_ref: None,
                 my_review: None,
                 review_decision: None,
@@ -2037,7 +2039,7 @@ mod golden {
             ..Found::default()
         }));
 
-        let queue = NextQueue {
+        let mut queue = NextQueue {
             rows: vec![NextRow {
                 pr: summary(7, true),
                 reasons: vec![
@@ -2085,6 +2087,10 @@ mod golden {
                 ),
             ],
         };
+        // NEX-119: GitHub says the user has not read its activity.
+        if let Some(d) = queue.rows[0].pr.details.as_mut() {
+            d.read_by_viewer = Some(false);
+        }
         // NEX-120: the row is snoozed at its present state.
         let snoozes: crate::next::snooze::Snoozes = [(
             queue.rows[0].pr.id.to_string(),

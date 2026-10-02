@@ -89,6 +89,9 @@ pub struct PrDetails {
     /// The PR's place in its stack (NEX-39). Outer `None`: not asked for;
     /// inner `None`: not in a stack.
     pub stack: Option<Option<crate::stack::Place>>,
+    /// GitHub's `isReadByViewer` (NEX-119). Outer `None`: not asked for;
+    /// inner `None`: GitHub did not say.
+    pub read_by_viewer: Option<Option<bool>>,
 }
 
 /// One check on a PR's head commit, as the host reported it. Status and
@@ -948,6 +951,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
         let pk = tx.last_insert_rowid();
         record_stack(tx, pk, pr.details.as_ref())?;
+        record_read(tx, pk, pr.details.as_ref(), started)?;
         return Ok(Outcome {
             pk,
             change: Change::Inserted,
@@ -1031,6 +1035,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
         record_stack(tx, pk, pr.details.as_ref())?;
     }
+    // Not with the other details: a detail fetch that does not ask for it
+    // must not make a list fetch that started a moment before older news.
+    record_read(tx, pk, pr.details.as_ref(), started)?;
 
     Ok(Outcome {
         pk,
@@ -1082,6 +1089,26 @@ fn record_stack(tx: &Connection, pk: i64, details: Option<&PrDetails>) -> Result
         ],
     )
     .map_err(|e| Error::cache("store the stack", e))?;
+    Ok(())
+}
+
+/// Whether the viewer has read the PR (NEX-119), by the start of the
+/// fetches that asked for it: reading a PR does not move its `updatedAt`,
+/// and the PR view's detail fetch does not ask. Not asked keeps what is
+/// stored.
+fn record_read(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i64) -> Result<()> {
+    let Some(read) = details.and_then(|d| d.read_by_viewer) else {
+        return Ok(());
+    };
+    // `older` in SQL: a stored time far ahead is from before a clock step.
+    tx.execute(
+        "UPDATE pull_requests SET read_by_viewer = ?2, read_by_viewer_at_ms = ?3
+         WHERE pk = ?1
+           AND (read_by_viewer_at_ms IS NULL OR ?3 >= read_by_viewer_at_ms
+                OR read_by_viewer_at_ms - ?3 > ?4)",
+        params![pk, read, started, CLOCK_STEP_MS],
+    )
+    .map_err(|e| Error::cache("store whether the PR was read", e))?;
     Ok(())
 }
 

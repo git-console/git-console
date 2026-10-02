@@ -60,6 +60,7 @@ fn pr(
         fetched_at_ms: NOW - 2 * MIN,
         details: details.map(|(ci, review)| PrDetailsView {
             stack: Some(None),
+            read_by_viewer: None,
             base_ref: None,
             my_review: None,
             review_decision: review,
@@ -2737,6 +2738,7 @@ mod since_review {
         for (i, pr) in view.prs.iter_mut().enumerate().take(2) {
             let d = pr.details.get_or_insert(PrDetailsView {
                 stack: Some(None),
+                read_by_viewer: None,
                 base_ref: None,
                 my_review: None,
                 review_decision: None,
@@ -5698,9 +5700,12 @@ mod next_view {
     }
 
     /// One of each group, one PR with two reasons, one snoozed, and two
-    /// PRs whose state is not known.
+    /// PRs whose state is not known. The first has activity the user has
+    /// not read (NEX-119); GitHub says the second was read.
     fn shown() -> Shown {
-        let q = queue();
+        let mut q = queue();
+        q[0].details.as_mut().expect("details").read_by_viewer = Some(false);
+        q[1].details.as_mut().expect("details").read_by_viewer = Some(true);
         Shown {
             queue: NextQueue {
                 rows: vec![

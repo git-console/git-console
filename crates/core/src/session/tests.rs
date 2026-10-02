@@ -1764,6 +1764,7 @@ async fn ci_state_refreshes_when_updated_at_does_not_change() {
             let mut p = pr(1);
             p.details = Some(PrDetails {
                 stack: None,
+                read_by_viewer: None,
                 base_ref: None,
                 my_review: None,
                 review_decision: None,
@@ -2857,6 +2858,7 @@ mod since_review {
         let mut d = detail_of(1, "SUCCESS");
         d.pr.details = Some(PrDetails {
             stack: None,
+            read_by_viewer: None,
             base_ref: None,
             my_review: Some(Some(reviewed())),
             review_decision: None,
@@ -2996,6 +2998,7 @@ mod diffs {
         let mut d = detail_of(1, "SUCCESS");
         d.pr.details = Some(PrDetails {
             stack: None,
+            read_by_viewer: None,
             base_ref: None,
             my_review: Some(None),
             review_decision: None,
@@ -4896,6 +4899,7 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
             let mut p = pr(n);
             p.details = Some(PrDetails {
                 stack: None,
+                read_by_viewer: None,
                 base_ref: None,
                 my_review: None,
                 review_decision: None,
@@ -4979,6 +4983,7 @@ async fn a_rate_limited_waiting_read_holds_the_sections() {
         let mut p = pr(1);
         p.details = Some(PrDetails {
             stack: None,
+            read_by_viewer: None,
             base_ref: None,
             my_review: None,
             review_decision: None,
@@ -5028,6 +5033,7 @@ async fn an_unknown_merge_state_is_read_again_soon() {
         let mut d = detail_of(1, "SUCCESS");
         d.pr.details = Some(PrDetails {
             stack: None,
+            read_by_viewer: None,
             base_ref: None,
             my_review: None,
             review_decision: None,
@@ -5068,6 +5074,7 @@ async fn pr_status_sync_reads_again_while_the_state_is_unknown() {
         let mut d = detail_of(1, "SUCCESS");
         d.pr.details = Some(PrDetails {
             stack: None,
+            read_by_viewer: None,
             base_ref: None,
             my_review: None,
             review_decision: None,
@@ -6322,6 +6329,7 @@ async fn a_newly_failing_pr_of_mine_alerts_when_away() {
     let mut failing = pr(2);
     failing.details = Some(PrDetails {
         stack: None,
+        read_by_viewer: None,
         base_ref: None,
         my_review: None,
         review_decision: None,

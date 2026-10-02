@@ -624,6 +624,17 @@ and the records say `"unknown"`. The next detail fetch fills them.
       and only when each position below was read; else "unknown".
     - An answer whose stack and entry disagree leaves the place unknown
       and does not fail the fetch.
+31. Read by the viewer (schema step 30, NEX-119). The list reads
+    `isReadByViewer` (1 point, as before; measured 2026-10-02).
+    - `pull_requests.read_by_viewer` is ordered by its own fetch start,
+      `read_by_viewer_at_ms`: reading a PR does not move its `updatedAt`,
+      and the PR view's detail fetch does not ask for it, so the details'
+      time would hold back a list fetch that started just before. An
+      answer without the field keeps it; `null` makes it NULL. The schema
+      refuses a flag without its time.
+    - It follows the notification thread: 1 can also mean "no
+      notification". Only 0 says something: activity the user has not
+      read. NULL: not read yet, or GitHub did not say.
 
 ## Tests the implementation must have
 

@@ -360,6 +360,7 @@ mod tests {
         let (id, mut s) = stored(1, 10);
         s.details = Some(PrDetailsView {
             stack: None,
+            read_by_viewer: None,
             review_decision: None,
             review_known: false,
             ci_state: None,
@@ -376,6 +377,7 @@ mod tests {
         let mut l = live(1, 10);
         l.details = Some(crate::cache::PrDetails {
             stack: Some(None),
+            read_by_viewer: None,
             review_decision: Some(ngt_proto::ReviewDecision::Approved),
             review_known: true,
             ci_state: None,

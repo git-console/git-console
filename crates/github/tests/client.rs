@@ -1317,6 +1317,35 @@ async fn a_stack_place_is_read_null_missing_or_unknown() {
     assert_eq!(got, [Some(Some(place)), Some(None), None, None, None]);
 }
 
+/// NEX-119: `isReadByViewer` as GitHub sends it (a nullable Boolean,
+/// checked on cli/cli 2026-10-02). `null`: GitHub did not say. Missing:
+/// not asked, so the stored value stays.
+#[tokio::test]
+async fn read_by_viewer_is_read_null_or_missing() {
+    use wiremock::matchers::body_string_contains;
+    let (server, gh) = setup().await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("isReadByViewer"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(
+            4,
+            vec![
+                pr_node(1, json!({ "isReadByViewer": false })),
+                pr_node(2, json!({ "isReadByViewer": true })),
+                pr_node(3, json!({ "isReadByViewer": null })),
+                pr_node(4, json!({})),
+            ],
+            None,
+        )))
+        .mount(&server)
+        .await;
+    let prs = gh.search_prs("q").await.unwrap().prs;
+    let got: Vec<_> = prs
+        .iter()
+        .map(|p| p.details.as_ref().unwrap().read_by_viewer)
+        .collect();
+    assert_eq!(got, [Some(Some(false)), Some(Some(true)), Some(None), None]);
+}
+
 mod files {
     use super::*;
     use ngt_core::diff::FileStatus;

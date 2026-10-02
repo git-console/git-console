@@ -20,6 +20,11 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- `:next` marks a PR with activity you have not read, as GitHub says
+  at the last sync: `[new activity]` before its title, `(new activity)`
+  in `ngt next`, and `read_by_viewer` in its record. GitHub's flag
+  follows the notification thread, so ngt claims nothing when it says
+  read (NEX-119).
 - Accessibility: `[ui] palette = "colorblind"` draws passing CI and added
   diff lines in blue, not green. `[ui] cursor = "selection"` puts the
   terminal's cursor on the selected row, so screen readers and magnifiers

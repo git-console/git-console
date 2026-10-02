@@ -571,6 +571,10 @@ pub struct NextPr {
     /// The user snoozed it in the TUI (`z`), and it has not changed since
     /// (NEX-120). It still waits; the user chose to see it later.
     pub snoozed: bool,
+    /// GitHub's `isReadByViewer` at the last sync (NEX-119). `false`:
+    /// activity the user has not read. It follows the notification
+    /// thread, so `true` can also mean no notification. `null`: not known.
+    pub read_by_viewer: Option<bool>,
     pub trust: Trust,
 }
 

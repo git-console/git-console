@@ -41,6 +41,11 @@ pub struct PrDetailsView {
     /// The PR's place in its stack (NEX-39). Outer `None`: not read yet;
     /// inner `None`: not in a stack.
     pub stack: Option<Option<crate::stack::Place>>,
+    /// GitHub's `isReadByViewer` at the last list read (NEX-119). It
+    /// follows the notification thread: only `Some(false)` says something
+    /// (new activity); `Some(true)` can mean "no notification". `None`:
+    /// not known.
+    pub read_by_viewer: Option<bool>,
 }
 
 impl PrDetailsView {
@@ -215,9 +220,10 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
     p.head_at_ms, r.ci_retention_days, p.review_known,
     CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END,
-    p.stack_known, p.stack_number, p.stack_size, p.stack_position, p.stack_base";
+    p.stack_known, p.stack_number, p.stack_size, p.stack_position, p.stack_base,
+    p.read_by_viewer";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 33;
+const COLUMN_COUNT: usize = 34;
 
 pub(super) fn section(
     conn: &Connection,
@@ -1790,6 +1796,7 @@ struct Raw {
     stack_size: Option<i64>,
     stack_position: Option<i64>,
     stack_base: Option<String>,
+    read_by_viewer: Option<bool>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -1828,6 +1835,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         stack_size: row.get(30).map_err(e)?,
         stack_position: row.get(31).map_err(e)?,
         stack_base: row.get(32).map_err(e)?,
+        read_by_viewer: row.get(33).map_err(e)?,
     })
 }
 
@@ -1896,6 +1904,7 @@ impl Raw {
                         .transpose()?,
                 },
                 stack,
+                read_by_viewer: self.read_by_viewer,
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(
                         |(commit_oid, submitted_at_ms)| crate::review::ReviewedAt {

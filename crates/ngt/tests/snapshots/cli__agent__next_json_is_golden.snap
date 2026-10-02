@@ -19,6 +19,7 @@ expression: v
       "number": 10001,
       "old_facts": false,
       "read_at_ms": "[time]",
+      "read_by_viewer": null,
       "reasons": [
         {
           "code": "review_requested"
@@ -43,6 +44,7 @@ expression: v
       "number": 10000,
       "old_facts": false,
       "read_at_ms": "[time]",
+      "read_by_viewer": null,
       "reasons": [
         {
           "code": "review_requested"

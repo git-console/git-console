@@ -68,6 +68,7 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
         // Every 10th PR has no details: the list shows "?" for it.
         details: (!i.is_multiple_of(10)).then(|| PrDetails {
             stack: None,
+            read_by_viewer: None,
             base_ref: None,
             my_review: None,
             review_decision: review,

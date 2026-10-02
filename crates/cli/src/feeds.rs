@@ -220,11 +220,16 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
             .map(|r| {
                 let reasons: Vec<&str> = r.reasons.iter().map(|x| x.code()).collect();
                 format!(
-                    "{}#{}  {}  [{}]{}{}",
+                    "{}#{}  {}  [{}]{}{}{}",
                     clean(&r.pr.pr_ref.full_name),
                     r.pr.pr_ref.number,
                     clean(&r.pr.title),
                     reasons.join(", "),
+                    if r.new_activity() {
+                        "  (new activity)"
+                    } else {
+                        ""
+                    },
                     match r.old_facts(src.now_ms) {
                         Some(at) => format!("  (facts {})", ngt_core::time::ago(src.now_ms, at)),
                         None => String::new(),

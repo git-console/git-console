@@ -1606,6 +1606,13 @@
               "format": "int64",
               "type": "integer"
             },
+            "read_by_viewer": {
+              "description": "GitHub's `isReadByViewer` at the last sync (NEX-119). `false`:\nactivity the user has not read. It follows the notification\nthread, so `true` can also mean no notification. `null`: not known.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "reasons": {
               "items": {
                 "$ref": "#/$defs/Reason"
@@ -1644,6 +1651,7 @@
             "facts_read_at_ms",
             "old_facts",
             "snoozed",
+            "read_by_viewer",
             "trust"
           ],
           "type": "object"

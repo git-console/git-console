@@ -164,6 +164,16 @@ impl NextRow {
     pub fn old_facts(&self, now_ms: i64) -> Option<i64> {
         self.facts_at_ms.filter(|at| now_ms - at > STALE_MS)
     }
+
+    /// GitHub said at the last sync that the viewer has not read the PR's
+    /// latest activity (NEX-119). It follows the notification thread, so
+    /// "read" can also mean "no notification": only unread says anything.
+    pub fn new_activity(&self) -> bool {
+        self.pr
+            .details
+            .as_ref()
+            .is_some_and(|d| d.read_by_viewer == Some(false))
+    }
 }
 
 /// What ngt could not tell, counted, so the queue never looks complete
@@ -532,6 +542,7 @@ mod tests {
             fetched_at_ms: 1,
             details: Some(PrDetailsView {
                 stack: None,
+                read_by_viewer: None,
                 base_ref: None,
                 my_review: None,
                 review_decision: None,

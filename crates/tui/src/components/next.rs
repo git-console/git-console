@@ -179,13 +179,21 @@ impl NextView {
             None => (ago(ctx.now_ms, row.pr.updated_at_ms), t.dim),
         };
         let reasons = fit(&Self::reasons(row), REASONS_W, ctx.theme.icons.ellipsis);
-        let fixed = 1 + REASONS_W + 2 + width(&pr_ref) + 2 + 2 + width(&age) + 1;
+        // GitHub says the user has not read its latest activity (NEX-119):
+        // a tag before the title, as `[draft]` in the list.
+        let tag = if row.new_activity() {
+            "[new activity] "
+        } else {
+            ""
+        };
+        let fixed = 1 + REASONS_W + 2 + width(&pr_ref) + 2 + tag.len() + 2 + width(&age) + 1;
         Line::from(vec![
             Span::raw(" "),
             Span::styled(format!("{reasons:<REASONS_W$}"), style),
             Span::raw("  "),
             Span::styled(pr_ref, t.title),
             Span::raw("  "),
+            Span::styled(tag, t.title),
             Span::raw(fit(
                 &row.pr.title,
                 cols.saturating_sub(fixed),

@@ -718,6 +718,18 @@ ALTER TABLE pull_requests ADD COLUMN stack_base TEXT
 ALTER TABLE pr_detail_state ADD COLUMN stack_json TEXT
   CHECK (stack_json IS NULL OR (json_valid(stack_json) AND json_type(stack_json) = 'object'));
 "#,
+    // Step 30 (NEX-119): whether the viewer has read the PR, as GitHub's
+    // `isReadByViewer` said at the last list read. It follows the
+    // notification thread, so 1 can also mean "no notification". Ordered
+    // by its own fetch start (`read_by_viewer_at_ms`): reading a PR does
+    // not move its `updatedAt`, and a detail fetch does not ask for it.
+    // NULL: not read yet, or GitHub did not say.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN read_by_viewer INTEGER
+  CHECK (read_by_viewer IN (0, 1));
+ALTER TABLE pull_requests ADD COLUMN read_by_viewer_at_ms INTEGER
+  CHECK (read_by_viewer IS NULL OR read_by_viewer_at_ms IS NOT NULL);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

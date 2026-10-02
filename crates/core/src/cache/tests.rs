@@ -67,6 +67,7 @@ fn pr(repo: u64, number: u64, title: &str, updated: i64) -> PrRecord {
 fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>) -> PrRecord {
     p.details = Some(PrDetails {
         stack: None,
+        read_by_viewer: None,
         base_ref: None,
         my_review: None,
         review_decision: review,
@@ -1620,6 +1621,7 @@ fn no_checks_on_an_old_head_is_unknown() {
     const NOW: i64 = 1_800_000_000_000;
     let view = |head_ago: Option<i64>, retention| PrDetailsView {
         stack: None,
+        read_by_viewer: None,
         review_decision: None,
         ci_state: None,
         head_sha: Some("a".repeat(40)),
@@ -1835,10 +1837,12 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 29 to 3, as a cache from an older release would be.
+    // Undo steps 30 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pr_detail_state DROP COLUMN stack_json;
+        "ALTER TABLE pull_requests DROP COLUMN read_by_viewer_at_ms;
+         ALTER TABLE pull_requests DROP COLUMN read_by_viewer;
+         ALTER TABLE pr_detail_state DROP COLUMN stack_json;
          ALTER TABLE pull_requests DROP COLUMN stack_base;
          ALTER TABLE pull_requests DROP COLUMN stack_position;
          ALTER TABLE pull_requests DROP COLUMN stack_size;
@@ -1934,6 +1938,8 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     assert_eq!(d.my_review, None);
     // NEX-39: nor its stack: unknown, not "not in a stack".
     assert_eq!(d.stack, None);
+    // NEX-119: nor whether it was read.
+    assert_eq!(d.read_by_viewer, None);
     // NEX-32: both search indexes hold the old row after the upgrade.
     let hits = |q: &'static str| {
         let c = c.clone();
@@ -2017,6 +2023,7 @@ mod since_review {
         let mut p = pr(1, 1, "a", 10);
         p.details = Some(PrDetails {
             stack: None,
+            read_by_viewer: None,
             base_ref: None,
             my_review: mine.map(|m| {
                 m.map(|oid| ReviewedAt {
@@ -4531,6 +4538,110 @@ mod stack {
         assert!(
             set("stack_number = 5, stack_size = 3, stack_position = 3, stack_base = 'm'").is_ok()
         );
+    }
+}
+
+/// NEX-119: whether the viewer has read a PR, as GitHub says.
+mod read_by_viewer {
+    use super::*;
+
+    fn read(updated: i64, read: Option<Option<bool>>) -> PrRecord {
+        let mut p = with_ci(pr(1, 1, "a", updated), None, None);
+        p.details.as_mut().unwrap().read_by_viewer = read;
+        p
+    }
+
+    async fn read_of(cache: &Cache) -> Option<bool> {
+        summary(cache, 1, 1).await.details.unwrap().read_by_viewer
+    }
+
+    /// Reading a PR does not move its `updatedAt`: the flag goes with
+    /// the details, by fetch start. The first fetch stores it; not asked
+    /// keeps it; `null` makes it unknown; an older fetch never replaces it.
+    #[tokio::test]
+    async fn the_flag_moves_with_the_fetch_not_the_update_time() {
+        let dir = Dir::new("read-by-viewer");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let at = |t: i64, p: PrRecord| fetch("s", t, true, vec![p]);
+        cache
+            .record_section_fetch(at(100, read(10, Some(Some(false)))))
+            .await
+            .unwrap();
+        assert_eq!(read_of(&cache).await, Some(false), "the first fetch");
+
+        // Same `updatedAt`, a later fetch: the user read it.
+        cache
+            .record_section_fetch(at(200, read(10, Some(Some(true)))))
+            .await
+            .unwrap();
+        assert_eq!(read_of(&cache).await, Some(true));
+
+        cache
+            .record_section_fetch(at(300, read(10, None)))
+            .await
+            .unwrap();
+        assert_eq!(read_of(&cache).await, Some(true), "not asked keeps it");
+
+        // Older than the last fetch that asked (200), not only than the
+        // last fetch (300).
+        cache
+            .record_section_fetch(at(150, read(10, Some(Some(false)))))
+            .await
+            .unwrap();
+        assert_eq!(read_of(&cache).await, Some(true), "an older fetch");
+
+        cache
+            .record_section_fetch(at(400, read(10, Some(None))))
+            .await
+            .unwrap();
+        assert_eq!(read_of(&cache).await, None, "GitHub did not say");
+    }
+
+    /// A detail fetch (the PR view, a prefetch) does not ask for the
+    /// flag. A list fetch that started just before it, and is written
+    /// after it, still says what is newest (the NEX-119 review).
+    #[tokio::test]
+    async fn a_detail_fetch_does_not_hold_back_the_flag() {
+        let dir = Dir::new("read-by-viewer-detail");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let at = |t: i64, p: PrRecord| fetch("s", t, true, vec![p]);
+        cache
+            .record_section_fetch(at(100, read(10, Some(Some(false)))))
+            .await
+            .unwrap();
+        let mut d = detail(vec![], vec![]);
+        d.pr = read(10, None);
+        cache.record_pr_detail(150, d).await.unwrap();
+        assert_eq!(read_of(&cache).await, Some(false), "the detail keeps it");
+        cache
+            .record_section_fetch(at(140, read(10, Some(Some(true)))))
+            .await
+            .unwrap();
+        assert_eq!(read_of(&cache).await, Some(true), "newer than 100");
+    }
+
+    /// The schema refuses a value the code should never write.
+    #[tokio::test]
+    async fn the_schema_refuses_another_value() {
+        let dir = Dir::new("read-by-viewer-schema");
+        let path = {
+            let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            cache
+                .record_section_fetch(fetch("s", 100, true, vec![read(10, None)]))
+                .await
+                .unwrap();
+            cache.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        let set = |v: &str| conn.execute(&format!("UPDATE pull_requests SET {v}"), []);
+        assert!(set("read_by_viewer = 2, read_by_viewer_at_ms = 1").is_err());
+        assert!(
+            set("read_by_viewer = 0, read_by_viewer_at_ms = NULL").is_err(),
+            "a flag without its time"
+        );
+        assert!(set("read_by_viewer = 0, read_by_viewer_at_ms = 1").is_ok());
+        assert!(set("read_by_viewer = NULL").is_ok());
     }
 }
 

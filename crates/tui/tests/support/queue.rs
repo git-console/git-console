@@ -42,6 +42,7 @@ pub fn pr(i: u64) -> PrSummary {
         fetched_at_ms: NOW,
         details: (!i.is_multiple_of(10)).then(|| PrDetailsView {
             stack: Some(None),
+            read_by_viewer: None,
             base_ref: None,
             my_review: None,
             review_decision: [
