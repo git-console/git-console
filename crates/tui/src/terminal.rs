@@ -181,7 +181,8 @@ pub fn read_probe(_deadline: Instant) -> Probe {
 
 /// The keys among bytes read with the probe's answer: printable ASCII,
 /// Enter, Tab, Backspace, Esc, the arrows, Home, End and Ctrl+letter.
-/// The answers and any other sequence are dropped (NEX-114).
+/// The answers and any other sequence are dropped (NEX-114), and so is
+/// a bracketed paste: its text is not keys (NEX-139).
 fn typed_keys(bytes: &[u8]) -> Vec<crossterm::event::KeyEvent> {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let mut out = Vec::new();
@@ -199,7 +200,14 @@ fn typed_keys(bytes: &[u8]) -> Vec<crossterm::event::KeyEvent> {
                     .map(|p| start + p);
                 let Some(end) = end else { break };
                 i = end + 1;
-                if end == start {
+                if &bytes[start..=end] == b"200~" {
+                    // Skip to the paste's end marker, or to the end.
+                    let rest = &bytes[i..];
+                    i += rest
+                        .windows(6)
+                        .position(|w| w == b"\x1b[201~")
+                        .map_or(rest.len(), |p| p + 6);
+                } else if end == start {
                     out.extend(match bytes[end] {
                         b'A' => Some(key(KeyCode::Up)),
                         b'B' => Some(key(KeyCode::Down)),
@@ -622,6 +630,11 @@ mod typed_tests {
             ]
         );
         assert!(typed_keys(b"\x1b[?1;2c").is_empty(), "the answer alone");
+        assert_eq!(
+            typed_keys(b"j\x1b[200~foo\r\x1b[201~k\x1b[200~bar"),
+            [none(KeyCode::Char('j')), none(KeyCode::Char('k'))],
+            "a paste, whole or cut, is not keys"
+        );
         assert!(
             typed_keys("é\x1b[".as_bytes()).is_empty(),
             "UTF-8 and a cut sequence"

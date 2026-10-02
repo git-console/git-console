@@ -192,7 +192,8 @@ error.
 
 The first read after ngt starts, or after an account switch, is the
 baseline: nothing alerts until a later read shows something new. A
-snoozed PR never alerts. One alert per read: the first item and how
+snoozed PR never alerts, and one that wakes is not new. A PR is known by
+its stable ID, so a renamed repo alerts nothing. One alert per read: the first item and how
 many more, in ngt's words, with refs only (no titles: lock screens show
 the text).
 

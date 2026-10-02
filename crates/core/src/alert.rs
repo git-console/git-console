@@ -57,13 +57,20 @@ pub const STOP: Duration = Duration::from_secs(8 * 60 * 60);
 /// `:next`'s searches sync this often for alerts: the away cadence.
 pub const EVERY: Duration = crate::session::schedule::AWAY;
 
-/// The PRs that wait on me for an alert's reason, by ref, from one read
-/// of `:next` (snoozed PRs already left out).
-pub fn of_queue(queue: &crate::next::NextQueue, on: &[Kind]) -> BTreeSet<(Kind, String)> {
+/// What one read of `:next` holds for alerts: per reason and stable PR
+/// ID (never the ref: a renamed repo is no news), the ref to name.
+pub type Prs = BTreeMap<(Kind, String), String>;
+
+/// The PRs that wait on me for an alert's reason, from one read of
+/// `:next`. Snoozed PRs count too: they never alert while snoozed, and
+/// one that wakes is not new (NEX-139).
+pub fn of_queue(shown: &crate::next::Shown, on: &[Kind]) -> Prs {
     use crate::next::Reason;
-    queue
+    shown
+        .queue
         .rows
         .iter()
+        .chain(&shown.snoozed)
         .flat_map(|row| {
             row.reasons.iter().filter_map(move |r| {
                 let kind = match r {
@@ -72,7 +79,7 @@ pub fn of_queue(queue: &crate::next::NextQueue, on: &[Kind]) -> BTreeSet<(Kind, 
                     _ => return None,
                 };
                 on.contains(&kind)
-                    .then(|| (kind, row.pr.pr_ref.to_string()))
+                    .then(|| ((kind, row.pr.id.to_string()), row.pr.pr_ref.to_string()))
             })
         })
         .collect()
@@ -102,8 +109,8 @@ pub fn of_landed(rows: &[crate::landed::LandedRow], now_ms: i64) -> BTreeMap<Str
     out
 }
 
-/// What the last complete reads showed, per account. `None`: no read yet,
-/// so the next one is the baseline.
+/// What the last complete reads showed, per account: PRs by reason and
+/// stable ID. `None`: no read yet, so the next one is the baseline.
 #[derive(Debug, Default)]
 pub struct Seen {
     prs: Option<BTreeSet<(Kind, String)>>,
@@ -116,18 +123,18 @@ impl Seen {
     /// for the others it only adds to it, so a PR an incomplete read left
     /// out does not alert again when it is back (NEX-134). A search that
     /// is never complete (SSO hides some PRs) still alerts on new ones.
-    pub fn new_prs(
-        &mut self,
-        now: BTreeSet<(Kind, String)>,
-        complete: &[Kind],
-    ) -> Vec<(Kind, String)> {
+    pub fn new_prs(&mut self, now: Prs, complete: &[Kind]) -> Vec<(Kind, String)> {
         let Some(before) = &mut self.prs else {
-            self.prs = Some(now);
+            self.prs = Some(now.into_keys().collect());
             return Vec::new();
         };
-        let new = now.difference(before).cloned().collect();
+        let new = now
+            .iter()
+            .filter(|(key, _)| !before.contains(*key))
+            .map(|((kind, _), pr_ref)| (*kind, pr_ref.clone()))
+            .collect();
         before.retain(|(k, _)| !complete.contains(k));
-        before.extend(now);
+        before.extend(now.into_keys());
         new
     }
 
@@ -212,8 +219,12 @@ pub fn text(items: &[(Kind, String)]) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn set(items: &[(Kind, &str)]) -> BTreeSet<(Kind, String)> {
-        items.iter().map(|(k, s)| (*k, (*s).to_owned())).collect()
+    /// A read whose stable IDs are the refs.
+    fn set(items: &[(Kind, &str)]) -> Prs {
+        items
+            .iter()
+            .map(|(k, s)| ((*k, (*s).to_owned()), (*s).to_owned()))
+            .collect()
     }
 
     /// The first read is the baseline; later reads alert on what is new.

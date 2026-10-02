@@ -620,6 +620,41 @@ mod tests {
         );
     }
 
+    /// NEX-139: a review request that was snoozed, then woke, is not new.
+    /// Nor is one whose repo was renamed: alerts key on the stable ID.
+    #[test]
+    fn a_woken_or_renamed_pr_does_not_alert() {
+        use crate::alert::{Kind, Seen, of_queue};
+        let on = [Kind::ReviewRequested];
+        let a = pr(1, "aaa", Some(CiState::Pending));
+        let b = pr(2, "bbb", Some(CiState::Pending));
+        let mut seen = Seen::default();
+        let mut read = |prs: Vec<PrSummary>, snoozes: &snooze::Snoozes| {
+            let (shown, _) = split(queue(prs, true), snoozes);
+            seen.new_prs(of_queue(&shown, &on), &on)
+        };
+        let none = snooze::Snoozes::new();
+        assert!(
+            read(vec![a.clone(), b.clone()], &none).is_empty(),
+            "baseline"
+        );
+        // #1 is snoozed for two complete reads, then wakes.
+        let held: snooze::Snoozes = [(a.id.to_string(), fingerprint(&a))].into();
+        assert!(read(vec![a.clone(), b.clone()], &held).is_empty());
+        assert!(read(vec![a.clone(), b.clone()], &held).is_empty());
+        assert!(read(vec![a.clone(), b.clone()], &none).is_empty(), "woke");
+        // The repo of #2 is renamed: same PR, new ref.
+        let mut moved = b.clone();
+        moved.pr_ref.full_name = "o/new".into();
+        assert!(read(vec![a.clone(), moved], &none).is_empty(), "renamed");
+        // A new request still alerts, and names the PR by its ref.
+        let c = pr(3, "ccc", Some(CiState::Pending));
+        assert_eq!(
+            read(vec![a, b, c], &none),
+            [(Kind::ReviewRequested, "o/r#3".to_owned())]
+        );
+    }
+
     /// A workflow that stops waiting changes the displayed CI even when
     /// GitHub's rollup stays successful. That change must wake a snooze.
     #[test]

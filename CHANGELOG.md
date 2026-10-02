@@ -324,6 +324,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Alerts: a PR that wakes from a snooze no longer alerts as a new
+  review request, and a renamed repo no longer makes its PRs alert
+  again. Alerts now know a PR by its stable ID (NEX-139).
+- A paste in the first 250 ms after start no longer runs as keys
+  (NEX-139).
+- A crash is logged also after the day's log reached its 64 MB cap
+  (NEX-139).
 - A write dialog that opens while the help or the `:` bar is open takes
   the keys and pastes; before, they went to the help or the bar below
   it. A long login in the reviewer picker is cut to one row (NEX-138).

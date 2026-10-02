@@ -40,7 +40,8 @@ reader returns the keys among the bytes it read, and the app handles them
 first, in order. Over SSH the answer takes a round trip, and a key typed
 at the first frame was lost every time before. Kept: printable ASCII,
 Enter, Tab, Backspace, Esc, the arrows, Home, End and Ctrl+letter; other
-sequences and non-ASCII text read in that time are dropped. A late answer
+sequences and non-ASCII text read in that time are dropped, and so is
+the text of a paste (NEX-139). A late answer
 is harmless: crossterm reads it as a reply, not as keys.
 
 ngt never asks for `REPORT_EVENT_TYPES`: in Codex, key releases reached the

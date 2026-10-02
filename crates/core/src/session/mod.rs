@@ -2121,8 +2121,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         }
         // After this process's own sync: what is new alerts (NEX-132).
-        // Snoozed PRs are not in the queue. Each kind is judged by its
-        // own search, whole or not (NEX-134).
+        // Each kind is judged by its own search, whole or not (NEX-134).
         if alert && self.alerts.iter().any(|k| k.reads_next()) {
             use crate::alert::Kind;
             use crate::next::Source;
@@ -2141,7 +2140,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     Kind::MainRed => false,
                 })
                 .collect();
-            let now_set = crate::alert::of_queue(&shown.queue, &self.alerts);
+            let now_set = crate::alert::of_queue(&shown, &self.alerts);
             let new = self.alert_seen.new_prs(now_set, &complete);
             self.alert(new).await;
         }

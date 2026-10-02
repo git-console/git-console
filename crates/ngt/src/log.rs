@@ -5,7 +5,8 @@
 //! When the queue is full, lines are dropped and counted. Files are named
 //! `ngt.YYYY-MM-DD.log` (UTC day), created 0600, and the newest 7 are kept.
 //! A day's file stops at `MAX_FILE_BYTES` (NEX-58): `NGT_LOG=trace` in a
-//! long session must not fill the disk.
+//! long session must not fill the disk. A crash is still logged after
+//! that: the panic hook says the details are in the log (NEX-139).
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -23,7 +24,8 @@ const KEEP_FILES: usize = 7;
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 enum Msg {
-    Line(Vec<u8>),
+    /// A line, and whether it passes the day's cap (a crash).
+    Line(Vec<u8>, bool),
     Flush(mpsc::Sender<()>),
 }
 
@@ -86,11 +88,12 @@ pub fn flush_global(timeout: Duration) -> Option<&'static Path> {
 pub struct QueueWriter {
     tx: SyncSender<Msg>,
     dropped: Arc<AtomicU64>,
+    crash: bool,
 }
 
 impl Write for QueueWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self.tx.try_send(Msg::Line(buf.to_vec())) {
+        match self.tx.try_send(Msg::Line(buf.to_vec(), self.crash)) {
             Ok(()) => {}
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
                 self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -111,6 +114,14 @@ impl<'a> MakeWriter<'a> for LogHandle {
         QueueWriter {
             tx: self.tx.clone(),
             dropped: Arc::clone(&self.dropped),
+            crash: false,
+        }
+    }
+
+    fn make_writer_for(&'a self, meta: &tracing::Metadata<'_>) -> Self::Writer {
+        QueueWriter {
+            crash: meta.target() == "panic",
+            ..self.make_writer()
         }
     }
 }
@@ -125,7 +136,7 @@ fn writer_loop(dir: &Path, rx: &Receiver<Msg>, dropped: &AtomicU64) {
         let mut next = Some(first);
         while let Some(msg) = next {
             match msg {
-                Msg::Line(line) => out.write(dir, &line, dropped),
+                Msg::Line(line, crash) => out.write(dir, &line, crash, dropped),
                 Msg::Flush(ack) => {
                     out.flush();
                     let _ = ack.send(());
@@ -158,7 +169,7 @@ impl Default for DayFile {
 }
 
 impl DayFile {
-    fn write(&mut self, dir: &Path, line: &[u8], dropped: &AtomicU64) {
+    fn write(&mut self, dir: &Path, line: &[u8], crash: bool, dropped: &AtomicU64) {
         let day = utc_day(SystemTime::now());
         if self.file.is_none() || self.day != day {
             self.flush();
@@ -171,7 +182,8 @@ impl DayFile {
             self.day = day;
             prune(dir);
         }
-        if self.size >= self.cap {
+        let full = self.size >= self.cap;
+        if full && !crash {
             return;
         }
         if let Some(out) = self.file.as_mut() {
@@ -180,7 +192,7 @@ impl DayFile {
                 let _ = writeln!(out, "[ngt-log] {lost} log lines dropped: queue full");
             }
             self.size += line.len() as u64;
-            if self.size >= self.cap {
+            if !full && !crash && self.size >= self.cap {
                 let _ = writeln!(
                     out,
                     "[ngt-log] today's log reached {} MB; later lines are dropped until tomorrow",
@@ -267,7 +279,7 @@ mod tests {
             ..DayFile::default()
         };
         for _ in 0..30 {
-            out.write(&dir, b"0123456789\n", &dropped);
+            out.write(&dir, b"0123456789\n", false, &dropped);
         }
         out.flush();
         let text = read();
@@ -278,9 +290,12 @@ mod tests {
             cap: 100,
             ..DayFile::default()
         };
-        again.write(&dir, b"more\n", &dropped);
+        again.write(&dir, b"more\n", false, &dropped);
+        // NEX-139: a crash is logged all the same.
+        again.write(&dir, b"panicked\n", true, &dropped);
         again.flush();
         assert!(!read().contains("more"));
+        assert!(read().ends_with("panicked\n"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -355,7 +370,7 @@ mod tests {
         use std::sync::atomic::AtomicBool;
         // A queue of one slot, already full, and a slow writer.
         let (tx, rx) = mpsc::sync_channel(1);
-        tx.send(Msg::Line(b"x\n".to_vec())).unwrap();
+        tx.send(Msg::Line(b"x\n".to_vec(), false)).unwrap();
         let handle = LogHandle {
             tx,
             dropped: Arc::new(AtomicU64::new(0)),
