@@ -528,6 +528,7 @@ impl Component for ActivityView {
                     Line::styled(format!(" {}", Self::day_label(*d, ctx, &self.tz)), t.title)
                 }
                 Row::Event(i) if at == self.sel => {
+                    ctx.select_row(body, at - top);
                     Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w).style(t.selected)
                 }
                 Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w),

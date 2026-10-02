@@ -1,0 +1,16 @@
+---
+source: crates/tui/tests/render.rs
+expression: shot
+---
+ ngt   <j/k> scroll  <:> command  <esc> back  <?> help +7  <q> quit
+ org/api-gateway#4812 · 1 file · +1 -1 · on 3f7d57f · fetched 2m ago
+.................................bb.rr
+─ M src/config.rs  +1 -1 ───────────────────────────────────────────────────────
+ @@ -10,3 +10,3 @@ fn load() {
+cccccccccccccccccccccccccccccc
+ 10 10       let path = dir.join("config.toml");
+ 11    -     let text = read(&path, 4096)?;
+.......rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+    11 +     let text = read_to_string(&path)?;
+.......bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ 12 12       parse(&text)

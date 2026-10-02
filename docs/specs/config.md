@@ -21,6 +21,8 @@ prints the path.
 | `icons` | `"unicode"`, `"nerd"`, `"ascii"` (ADR 0005) | `"unicode"` |
 | `kitty_keyboard` | `true`, `false` | unset: on where the terminal speaks it, except VS Code on WSL |
 | `mouse` | `true`, `false` | unset: on (not on Windows) |
+| `palette` | `"default"`, `"colorblind"` | `"default"` |
+| `cursor` | `"hidden"`, `"selection"` | `"hidden"` |
 
 The `unicode` set avoids glyphs that CJK terminals draw two cells wide
 (NEX-55); only the box-drawing borders are left. If your terminal draws
@@ -36,6 +38,22 @@ With `mouse` on, ngt asks the terminal for the mouse wheel, so the wheel
 scrolls inside tmux with `mouse on` (NEX-97). Clicks do nothing. To select
 text, hold Shift (Option in iTerm2). `mouse = false` leaves the mouse to
 the terminal (`docs/specs/terminals.md`).
+
+`palette = "colorblind"` draws passing CI and added diff lines in blue,
+not green; failing CI and removed lines stay red, and pending stays
+yellow. Red and blue stay apart for red-green colour blindness, as in
+GitHub's colour-blind themes. ngt uses the 16 ANSI colours, so your
+terminal's theme still applies. Each state also has its own glyph, and
+diff lines have `+` and `-`, so no state depends on colour alone.
+`NO_COLOR` turns colour off (NEX-85).
+
+`cursor = "selection"` puts the terminal's cursor at the start of the
+selected row, so a screen reader or a magnifier follows the selection.
+A text input (the `:` bar, a filter) keeps the cursor while you type.
+ngt draws no spinner and nothing blinks. For a screen reader, the CLI
+is often the better way: `ngt next`, `ngt pr list` and the other
+commands print plain text in a terminal and JSON when piped
+(`docs/specs/cli.md`) (NEX-85).
 
 ## `[[sections]]`
 

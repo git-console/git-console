@@ -41,6 +41,8 @@ pub struct Ctx<'a> {
     pub account: Option<&'a str>,
     /// Where the view drew refs that are links (NEX-84).
     pub links: &'a Links,
+    /// Where the view drew its selected row (NEX-85).
+    pub selection: &'a std::cell::Cell<Option<Rect>>,
 }
 
 impl Ctx<'_> {
@@ -48,6 +50,21 @@ impl Ctx<'_> {
     /// shows it as a link (OSC 8). Only refs ngt builds, never host text.
     pub fn link(&self, area: Rect, label: String, page: ngt_core::web::Page) {
         self.links.0.borrow_mut().push(Link { area, label, page });
+    }
+
+    /// The selected row is row `index` of `area`, one line per row: with
+    /// `[ui] cursor = "selection"` the terminal's cursor goes to its start
+    /// (NEX-85). A row outside `area` is not drawn.
+    pub fn select_row(&self, area: Rect, index: usize) {
+        if let Ok(i) = u16::try_from(index)
+            && i < area.height
+        {
+            self.selection.set(Some(Rect {
+                y: area.y + i,
+                height: 1,
+                ..area
+            }));
+        }
     }
 }
 

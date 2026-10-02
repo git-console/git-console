@@ -92,6 +92,10 @@ pub struct UiConfig {
     /// Ask the terminal for the mouse wheel, so it scrolls inside tmux
     /// with `mouse on`. Unset: yes (NEX-97).
     pub mouse: Option<bool>,
+    /// Colours for states and the diff (NEX-85).
+    pub palette: Palette,
+    /// Where the terminal's cursor is when no input has it (NEX-85).
+    pub cursor: Cursor,
 }
 
 /// Whether the TUI may use the kitty keyboard protocol (NEX-78). The
@@ -145,6 +149,26 @@ pub enum IconSet {
     Unicode,
     Nerd,
     Ascii,
+}
+
+/// `[ui] palette` (NEX-85). `colorblind` draws pass and added in blue,
+/// not green: red and blue stay apart for red-green colour blindness.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Palette {
+    #[default]
+    Default,
+    Colorblind,
+}
+
+/// `[ui] cursor` (NEX-85). `selection` puts the cursor on the selected
+/// row, so screen readers and magnifiers follow it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Cursor {
+    #[default]
+    Hidden,
+    Selection,
 }
 
 /// A loaded config plus the unknown keys we skipped.
@@ -360,6 +384,22 @@ mod tests {
         let loaded = parse("[ui]\nicons = \"ascii\"\ncolour = \"red\"\n[future]\nx = 1\n").unwrap();
         assert_eq!(loaded.config.ui.icons, IconSet::Ascii);
         assert_eq!(loaded.unknown_keys, vec!["future", "ui.colour"]);
+    }
+
+    /// NEX-85: the palette and the cursor; both off by default.
+    #[test]
+    fn palette_and_cursor_parse() {
+        let ui = parse("[ui]\npalette = \"colorblind\"\ncursor = \"selection\"\n")
+            .unwrap()
+            .config
+            .ui;
+        assert_eq!(
+            (ui.palette, ui.cursor),
+            (Palette::Colorblind, Cursor::Selection)
+        );
+        let ui = parse("").unwrap().config.ui;
+        assert_eq!((ui.palette, ui.cursor), (Palette::Default, Cursor::Hidden));
+        assert!(parse("[ui]\npalette = \"pink\"\n").is_err());
     }
 
     #[test]

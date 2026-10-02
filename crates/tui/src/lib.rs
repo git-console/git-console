@@ -17,7 +17,7 @@ pub mod theme;
 use std::io;
 
 use crossterm::event::EventStream;
-use ngt_core::config::IconSet;
+use ngt_core::config::{Cursor, IconSet, Palette};
 use ngt_core::timing;
 use ngt_core::{Error, Result};
 use tokio::sync::mpsc;
@@ -59,6 +59,10 @@ const SESSION_EXIT: std::time::Duration = std::time::Duration::from_millis(500);
 pub struct Options {
     pub icons: IconSet,
     pub color: bool,
+    /// Colours for states and the diff (NEX-85).
+    pub palette: Palette,
+    /// Where the cursor is when no input has it (NEX-85).
+    pub cursor: Cursor,
     /// ngt may use the kitty keyboard protocol if the terminal speaks it.
     pub kitty_keyboard: bool,
     /// ngt asks for the mouse wheel (NEX-97).
@@ -83,14 +87,21 @@ pub async fn run(
     let Options {
         icons,
         color,
+        palette,
+        cursor,
         kitty_keyboard,
         mouse,
         read_only,
     } = options;
     let (updates_tx, updates_rx) = mpsc::channel(WORKER_QUEUE);
     let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
-    let mut app = App::new(Theme::new(icons, color), sections, commands_tx);
+    let mut app = App::new(
+        Theme::new(icons, color).palette(palette),
+        sections,
+        commands_tx,
+    );
     app.set_aliases(aliases);
+    app.set_cursor(cursor);
     app.set_read_only(read_only);
     // Reads the system time-zone database: before the first frame, on the
     // blocking pool (ADR 0020). UTC if it cannot be read.

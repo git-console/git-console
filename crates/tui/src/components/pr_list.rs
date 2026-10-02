@@ -972,6 +972,7 @@ impl Component for PrListView {
                 let me = self.account.as_deref().and_then(|a| a.split('@').next());
                 let line = row(pr, &c, ctx, &marks, me, synced);
                 if Some(pos) == self.cursor.selected() {
+                    ctx.select_row(rows, pos - view.range().start);
                     line.style(t.selected)
                 } else {
                     line

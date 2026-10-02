@@ -20,6 +20,10 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- Accessibility: `[ui] palette = "colorblind"` draws passing CI and added
+  diff lines in blue, not green. `[ui] cursor = "selection"` puts the
+  terminal's cursor on the selected row, so screen readers and magnifiers
+  follow it (NEX-85).
 - Alerts: while you are away, ngt tells the terminal when a PR newly
   asks for your review, CI newly fails on one of your PRs, or a default
   branch in your world turns red. OSC 9 desktop notifications in

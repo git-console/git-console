@@ -1216,6 +1216,13 @@ impl Component for PrDetailView {
             .cloned()
             .collect();
         frame.render_widget(Paragraph::new(visible), area);
+        // The chosen thread's first row, when it is on screen (NEX-85).
+        if let Some(row) = head
+            .thread_row
+            .and_then(|r| r.checked_sub(usize::from(self.scroll.get().min(max))))
+        {
+            ctx.select_row(area, row);
+        }
         // The PR's ref links to it (NEX-84).
         ctx.link(
             area,

@@ -12,7 +12,7 @@ use ngt_core::cache::{
     CheckKind, CheckRecord, CommentRecord, Label, PrDetailView, PrDetailsView, PrSummary, PrView,
     ReviewRecord, SectionView, SyncError, SyncStatus, ThreadRecord,
 };
-use ngt_core::config::IconSet;
+use ngt_core::config::{IconSet, Palette};
 use ngt_core::session::{Command, LIST_LIMIT, Update};
 use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
 use ngt_tui::app::App;
@@ -172,12 +172,12 @@ struct Harness {
 
 impl Harness {
     fn new(icons: IconSet) -> Self {
+        Self::themed(Theme::new(icons, false))
+    }
+
+    fn themed(theme: Theme) -> Self {
         let (tx, commands) = mpsc::channel(8);
-        let mut app = App::new(
-            Theme::new(icons, false),
-            ngt_core::session::Section::defaults(),
-            tx,
-        );
+        let mut app = App::new(theme, ngt_core::session::Section::defaults(), tx);
         app.set_now(NOW);
         app.update(&Update::Account {
             label: "torben@github.com".into(),
@@ -2894,21 +2894,12 @@ mod diff_view {
     }
 
     fn open_with(icons: IconSet, color: bool, diff: PrDiff) -> Harness {
-        let mut h = Harness::new(icons).with(normal());
-        if color {
-            let (tx, commands) = mpsc::channel(8);
-            let mut app = App::new(
-                Theme::new(icons, true),
-                ngt_core::session::Section::defaults(),
-                tx,
-            );
-            app.set_now(NOW);
-            app.update(&Update::Account {
-                label: "torben@github.com".into(),
-                previous: None,
-            });
-            h = Harness { app, commands }.with(normal());
-        }
+        open_themed(Theme::new(icons, color), diff)
+    }
+
+    /// The diff, drawn with `theme`.
+    fn open_themed(theme: Theme, diff: PrDiff) -> Harness {
+        let mut h = Harness::themed(theme).with(normal());
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
         let _ = commands_of(&mut h);
@@ -2957,7 +2948,7 @@ mod diff_view {
 
     /// The screen with a row of colour letters under each row: one per
     /// cell (`.` the terminal's own colour, `r` red, `R` light red, …).
-    fn painted(h: &Harness, w: u16, rows: u16) -> String {
+    pub(super) fn painted(h: &Harness, w: u16, rows: u16) -> String {
         use ratatui::style::Color;
         let mut terminal = Terminal::new(TestBackend::new(w, rows)).unwrap();
         terminal.draw(|f| h.app.render(f)).unwrap();
@@ -3050,6 +3041,21 @@ mod diff_view {
         // Scrolling asks for nothing new: the only file was asked.
         h.press(KeyCode::Char('j'));
         assert!(colour_requests(&mut h).is_empty());
+    }
+
+    /// NEX-85: the colour-blind palette draws added lines blue; removed
+    /// lines stay red.
+    #[test]
+    fn the_colorblind_palette_draws_added_lines_blue() {
+        let theme = Theme::new(IconSet::Unicode, true).palette(Palette::Colorblind);
+        let shot = painted(&open_themed(theme, changed_in_place()), 80, 12);
+        let default = painted(
+            &open_with(IconSet::Unicode, true, changed_in_place()),
+            80,
+            12,
+        );
+        assert_ne!(shot, default);
+        insta::assert_snapshot!("colorblind_diff_80x12", shot);
     }
 
     /// Without colour (NO_COLOR) and in ascii, nothing is asked and
@@ -4083,6 +4089,103 @@ fn every_view() -> Vec<(&'static str, Harness)> {
     ]
 }
 
+/// NEX-85: the colour-blind palette draws passing CI blue; failing CI
+/// stays red, pending yellow.
+#[test]
+fn the_colorblind_palette_draws_passing_ci_blue() {
+    let theme = Theme::new(IconSet::Unicode, true).palette(Palette::Colorblind);
+    let h = Harness::themed(theme).with(normal());
+    insta::assert_snapshot!(diff_view::painted(&h, 80, 12));
+}
+
+/// NEX-85: with `[ui] cursor = "selection"` the cursor sits at the start
+/// of the selected row, in every view and in the reviewer picker. An
+/// input keeps the cursor it set; a view or dialog with no selection
+/// hides it. The diff's changed words are reversed too, but no selection.
+#[test]
+fn the_cursor_sits_on_the_selection() {
+    use ngt_core::config::Cursor;
+    use ratatui::style::Modifier;
+    let draw = |h: &Harness| {
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        let b = terminal.backend();
+        let at = b.cursor_position();
+        (b.cursor_visible().then_some(at), b.buffer().clone())
+    };
+    let mut views = every_view();
+    views.extend([
+        ("next", next_view::with_queue(IconSet::Unicode)),
+        ("ci", ci_view::shown(IconSet::Unicode)),
+        ("ci board", ci_board::shown(IconSet::Unicode)),
+        ("search", search_view::shown(IconSet::Unicode)),
+        ("scrolled list", {
+            let row = &queue()[0];
+            let prs = (0..100)
+                .map(|n| {
+                    let mut p = row.clone();
+                    p.id.number = n;
+                    p.pr_ref.number = n;
+                    p
+                })
+                .collect();
+            let mut h = Harness::new(IconSet::Unicode).with(SectionView {
+                key: ngt_core::session::Section::review_queue().key,
+                sync: Some(synced(MIN, None)),
+                prs,
+            });
+            // Past the first page: the row is not the index.
+            for _ in 0..40 {
+                h.press(KeyCode::Char('j'));
+            }
+            h
+        }),
+        ("search results", {
+            let mut h = search_view::shown(IconSet::Unicode);
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Char('j'));
+            h
+        }),
+        ("reviewers", {
+            let mut h = writes::loaded();
+            h.press(KeyCode::Char('R'));
+            let r = |login: &str| ngt_core::review::Reviewer {
+                login: login.into(),
+                id: format!("U_{login}"),
+            };
+            writes::prepared(&mut h, writes::context(vec![r("lena"), r("jdoe")]));
+            h.press(KeyCode::Down);
+            h
+        }),
+    ]);
+    let inputs = ["filter", "help", "bar", "file picker", "search"];
+    // The reviewer picker of `every_view` has no reviewers to choose.
+    let none = ["diff", "confirm", "reviewer picker"];
+    for (name, mut h) in views {
+        let (before, _) = draw(&h);
+        h.app.set_cursor(Cursor::Selection);
+        let (cursor, buf) = draw(&h);
+        if inputs.contains(&name) {
+            assert!(before.is_some(), "{name}: the input shows the cursor");
+            assert_eq!(cursor, before, "{name}: the input keeps the cursor");
+        } else if none.contains(&name) {
+            assert_eq!((before, cursor), (None, None), "{name}: no selection");
+        } else {
+            assert_eq!(before, None, "{name}: hidden by default");
+            let at = cursor.unwrap_or_else(|| panic!("{name}: no cursor"));
+            let reversed = |x: u16| buf[(x, at.y)].modifier.contains(Modifier::REVERSED);
+            assert!(
+                reversed(at.x),
+                "{name}: cursor at {at:?}, not on the selection"
+            );
+            assert!(
+                at.x == 0 || !reversed(at.x - 1),
+                "{name}: cursor at {at:?}, not at the row's start"
+            );
+        }
+    }
+}
+
 /// NEX-73: every view and overlay draws on a tiny terminal without a panic;
 /// at 40 columns the header still shows `q`.
 #[test]
@@ -5030,7 +5133,7 @@ mod ci_board {
         h
     }
 
-    fn shown(icons: IconSet) -> Harness {
+    pub(super) fn shown(icons: IconSet) -> Harness {
         let mut h = asked(icons);
         h.app.update(&Update::CiBoard(std::sync::Arc::new(board())));
         h
@@ -5325,7 +5428,7 @@ mod search_view {
         });
     }
 
-    fn shown(icons: IconSet) -> Harness {
+    pub(super) fn shown(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         search_for(&mut h, "token refresh");
         assert_eq!(searches(&mut h), [(1, "token refresh".to_owned())]);
@@ -5662,7 +5765,7 @@ mod next_view {
         });
     }
 
-    fn with_queue(icons: IconSet) -> Harness {
+    pub(super) fn with_queue(icons: IconSet) -> Harness {
         let mut h = opened(icons);
         answered(&mut h, shown(), false, None);
         h

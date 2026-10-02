@@ -618,6 +618,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   OSC 8 cell (`ForcedWidth`, covered cells `Skip`). Snapshots use
   `App::render`, so they never hold escapes; the terminal and the speed
   gates use `render_linked`. Bytes are tested in `ngt/tests/terminal.rs`.
+- A view that draws a selected row (`t.selected`) also calls
+  `ctx.select_row` there: `[ui] cursor = "selection"` puts the cursor on
+  it for screen readers (NEX-85). Add a new view to
+  `the_cursor_sits_on_the_selection`. `t.selected` is not the only
+  reverse video: the diff's changed words use it too.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.

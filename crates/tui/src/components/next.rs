@@ -423,6 +423,7 @@ impl Component for NextView {
             .map(|(i, r)| {
                 let line = Self::row_line(r, cols, ctx);
                 if i == self.sel {
+                    ctx.select_row(body, i - top);
                     line.style(t.selected)
                 } else {
                     line

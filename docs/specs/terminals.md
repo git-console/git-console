@@ -47,6 +47,11 @@ is harmless: crossterm reads it as a reply, not as keys.
 ngt never asks for `REPORT_EVENT_TYPES`: in Codex, key releases reached the
 shell after exit (codex #24026).
 
+The cursor is hidden while ngt runs, except in a text input. With
+`[ui] cursor = "selection"` (NEX-85) each frame shows it (`CSI ? 25 h`)
+at the start of the selected row, so screen readers and magnifiers
+follow the selection. ngt draws no spinner and nothing blinks.
+
 Every frame sits between the synchronized-output markers (`CSI ? 2026 h` and
 `CSI ? 2026 l`). A terminal without mode 2026 ignores them and draws each
 frame as it arrives.

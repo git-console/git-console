@@ -503,6 +503,7 @@ impl Component for CiView {
                     let (o, c) = &self.checks[*i];
                     let line = Self::check_line(*o, c, cols, names, ctx);
                     if at == self.sel {
+                        ctx.select_row(body, at - top_row);
                         line.style(t.selected)
                     } else {
                         line

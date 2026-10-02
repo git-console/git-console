@@ -2,7 +2,7 @@
 //! (ADR 0005). Borders count as glyphs. Colour is only an extra cue: every
 //! state also has its own glyph (WCAG 1.4.1). `NO_COLOR` turns colour off.
 
-use ngt_core::config::IconSet;
+use ngt_core::config::{IconSet, Palette};
 use ngt_proto::{CiState, ReviewDecision};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
@@ -148,6 +148,21 @@ impl Theme {
         }
     }
 
+    /// The colour-blind palette (NEX-85): pass and added in blue, not
+    /// green, as GitHub's colour-blind themes do. Red stays red: red and
+    /// blue stay apart for red-green colour blindness. No colour stays
+    /// no colour.
+    pub fn palette(mut self, palette: Palette) -> Self {
+        if palette == Palette::Colorblind {
+            for style in [&mut self.good, &mut self.added] {
+                if style.fg.is_some() {
+                    *style = style.fg(Color::Blue);
+                }
+            }
+        }
+        self
+    }
+
     /// Syntax colour `index` of the terminal's palette (NEX-72): 0–15 as
     /// the 16 named colours, so the terminal's theme applies.
     pub fn syntax_colour(index: u8) -> Style {
@@ -213,6 +228,24 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-85: the colour-blind palette turns green into blue, and only
+    /// that. Without colour it adds none.
+    #[test]
+    fn the_colorblind_palette_swaps_green_for_blue() {
+        let blind = Theme::new(IconSet::Unicode, true).palette(Palette::Colorblind);
+        assert_eq!(
+            (blind.good.fg, blind.added.fg),
+            (Some(Color::Blue), Some(Color::Blue))
+        );
+        assert_eq!(blind.removed.fg, Some(Color::Red));
+        assert_eq!(blind.alert.fg, Some(Color::Red));
+        assert_eq!(blind.warn.fg, Some(Color::Yellow));
+        let plain = Theme::new(IconSet::Unicode, false).palette(Palette::Colorblind);
+        assert_eq!((plain.good.fg, plain.added.fg), (None, None));
+        let default = Theme::new(IconSet::Unicode, true).palette(Palette::Default);
+        assert_eq!(default.good.fg, Some(Color::Green));
+    }
     use ratatui::text::Span;
 
     #[test]

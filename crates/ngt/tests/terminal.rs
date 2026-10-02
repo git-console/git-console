@@ -584,6 +584,51 @@ fn the_wheel_moves_the_list_and_the_switch_turns_it_off() {
     assert!(find(&bytes, MOUSE_STOP).is_none());
 }
 
+/// NEX-85: with `[ui] cursor = "selection"` the terminal's cursor sits on
+/// the selected row and follows it, for screen readers and magnifiers. By
+/// default it stays hidden.
+#[test]
+fn the_cursor_follows_the_selection_when_asked() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("cursor");
+    // The row the cursor is on, when it shows on a selected cell.
+    let on_selection = |s: &vt100::Screen| {
+        let (r, c) = s.cursor_position();
+        let selected = s.cell(r, c).is_some_and(|cell| cell.inverse());
+        (!s.hide_cursor() && selected).then_some(r)
+    };
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    pty.until(Duration::from_millis(500), |_| false);
+    assert!(pty.screen.screen().hide_cursor(), "hidden by default");
+    assert_eq!(pty.quit().0, Some(0));
+
+    std::fs::write(
+        sb.root.join("config/config.toml"),
+        "[ui]\ncursor = \"selection\"\n",
+    )
+    .unwrap();
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    pty.until(Duration::from_millis(500), |_| false);
+    let at = pty.screen.screen().cursor_position();
+    assert_eq!(
+        on_selection(pty.screen.screen()),
+        Some(FIRST_ROW),
+        "cursor at {at:?}"
+    );
+    pty.master.write_all(b"j").unwrap();
+    let moved = pty.until(Duration::from_secs(2), |s| {
+        on_selection(s) == Some(FIRST_ROW + 1) && selected(s) == Some(FIRST_ROW + 1)
+    });
+    assert!(
+        moved,
+        "cursor at {:?}",
+        pty.screen.screen().cursor_position()
+    );
+    assert_eq!(pty.quit().0, Some(0));
+}
+
 /// NEX-84: over SSH, `y` and `Y` send the selected PR's URL and ref to
 /// the terminal's clipboard (OSC 52). Snapshots cannot show these bytes.
 /// The empty PATH and `SSH_TTY` keep every clipboard tool out, so the test

@@ -526,6 +526,7 @@ impl Component for SearchView {
             .flat_map(|(i, item)| {
                 let [line, snippet] = Self::lines(&item, cols, ctx);
                 let line = if i == self.sel {
+                    ctx.select_row(body, (i - top) * HIT_LINES);
                     line.style(t.selected)
                 } else {
                     line

@@ -354,15 +354,18 @@ impl Component for CiBoardView {
         }
         // Each PR with its lines, from the first PR drawn; the chosen PR
         // and its lines stay on screen. Only rows on screen are built.
-        let lines_from = |top: usize| -> (Vec<Line<'static>>, bool) {
+        // The lines, whether the chosen PR fits, and its line (NEX-85).
+        let lines_from = |top: usize| -> (Vec<Line<'static>>, bool, Option<usize>) {
             let mut lines: Vec<Line<'static>> = Vec::new();
             let mut shown = false;
+            let mut chosen = None;
             for (i, r) in b.rows.iter().enumerate().skip(top) {
                 if lines.len() >= height {
                     break;
                 }
                 let line = Self::pr_line(r, cols, ctx);
                 if i == self.sel {
+                    chosen = Some(lines.len());
                     lines.push(line.style(t.selected));
                 } else {
                     lines.push(line);
@@ -371,10 +374,10 @@ impl Component for CiBoardView {
                 shown |= i == self.sel && lines.len() <= height;
             }
             lines.truncate(height);
-            (lines, shown)
+            (lines, shown, chosen)
         };
         let mut top = self.top.get().min(self.sel);
-        let (mut lines, shown) = lines_from(top);
+        let (mut lines, shown, mut chosen) = lines_from(top);
         if !shown {
             // Scroll by as little as it takes: the chosen PR and its lines
             // end at the bottom, or start at the top if they do not fit.
@@ -388,9 +391,12 @@ impl Component for CiBoardView {
                 used += above;
                 top -= 1;
             }
-            lines = lines_from(top).0;
+            (lines, _, chosen) = lines_from(top);
         }
         self.top.set(top);
         frame.render_widget(Paragraph::new(lines), body);
+        if let Some(at) = chosen {
+            ctx.select_row(body, at);
+        }
     }
 }

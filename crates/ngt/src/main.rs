@@ -174,6 +174,8 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                     icons: loaded.config.ui.icons,
                     // https://no-color.org: set and not empty means no colour.
                     color: std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+                    palette: loaded.config.ui.palette,
+                    cursor: loaded.config.ui.cursor,
                     kitty_keyboard: kitty,
                     mouse: loaded.config.ui.mouse.unwrap_or(true),
                     read_only,

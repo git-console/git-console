@@ -253,6 +253,10 @@ pub struct App {
     clipboard: Option<String>,
     /// The refs the last frame drew as links (NEX-84).
     links: crate::components::Links,
+    /// Where the last frame drew the selected row, and whether the
+    /// cursor goes there (NEX-85).
+    selection: std::cell::Cell<Option<Rect>>,
+    cursor: ngt_core::config::Cursor,
     /// Alerts the main loop sends to the terminal before the next frame
     /// (NEX-132), in order: two can come before one frame (NEX-134).
     alerts: std::collections::VecDeque<String>,
@@ -297,6 +301,8 @@ impl App {
             edit: None,
             clipboard: None,
             links: crate::components::Links::default(),
+            selection: std::cell::Cell::new(None),
+            cursor: ngt_core::config::Cursor::default(),
             alerts: std::collections::VecDeque::new(),
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
@@ -307,6 +313,11 @@ impl App {
     /// Read-only mode (NEX-82): a write key says so and sends nothing.
     pub fn set_read_only(&mut self, on: bool) {
         self.read_only = on;
+    }
+
+    /// `[ui] cursor` (NEX-85).
+    pub fn set_cursor(&mut self, cursor: ngt_core::config::Cursor) {
+        self.cursor = cursor;
     }
 
     /// The user's time zone, loaded by the main loop off the render path.
@@ -1396,6 +1407,7 @@ impl App {
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(frame.area());
         self.render_header(frame, header);
         self.links.take();
+        self.selection.set(None);
         let ctx = Ctx {
             theme: &self.theme,
             now_ms: self.now_ms,
@@ -1404,6 +1416,7 @@ impl App {
                 .as_deref()
                 .filter(|_| frame.area().width < WIDE_HEADER),
             links: &self.links,
+            selection: &self.selection,
         };
         self.top().render(frame, body, &ctx);
         // An overlay covers the view's refs: no links under it.
@@ -1421,7 +1434,27 @@ impl App {
         if let Some(help) = &self.help {
             self.render_help(frame, body, help);
         }
+        // A dialog covers the view's selection; the reviewer picker has
+        // its own.
+        if self.dialog_open() {
+            self.selection.set(None);
+        }
         self.render_dialog(frame, body);
+        self.place_cursor(frame);
+    }
+
+    /// With `[ui] cursor = "selection"`, the cursor goes to the start of
+    /// the selected row, so screen readers and magnifiers follow it
+    /// (NEX-85). An input (the bar, the help's filter, a view's filter)
+    /// keeps the cursor it set.
+    fn place_cursor(&self, frame: &mut Frame) {
+        let inputs = self.bar.is_some() || self.help.is_some() || self.top().typing();
+        if self.cursor != ngt_core::config::Cursor::Selection || inputs {
+            return;
+        }
+        if let Some(at) = self.selection.get() {
+            frame.set_cursor_position(at.as_position());
+        }
     }
 
     /// The reviewer choice or the confirmation of a write, over the view.
@@ -1429,30 +1462,35 @@ impl App {
         let t = &self.theme;
         // A login's room in the box: its border and a leading space.
         let login_room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(3);
+        // The chosen reviewer's row in the box (NEX-85).
+        let mut chosen_row = None;
         let (title, lines): (&str, Vec<Line<'static>>) = match &self.flow {
             // The chosen reviewer stays in view (NEX-135): one row per
             // login, cut to the box (NEX-138).
-            Some(Flow::Picking(w, choice)) => (
-                "re-request review from · j/k move · enter picks · esc/q cancel",
-                w.context
-                    .reviewers
-                    .iter()
-                    .enumerate()
-                    .skip(skip_to(
-                        choice.get(),
-                        usize::from(area.height.saturating_sub(2)),
-                    ))
-                    .map(|(i, r)| {
-                        let row =
-                            Line::raw(format!(" {}", fit(&r.login, login_room, t.icons.ellipsis)));
-                        if i == choice.get() {
-                            row.style(t.selected)
-                        } else {
-                            row
-                        }
-                    })
-                    .collect(),
-            ),
+            Some(Flow::Picking(w, choice)) => {
+                let skip = skip_to(choice.get(), usize::from(area.height.saturating_sub(2)));
+                chosen_row = choice.get().checked_sub(skip);
+                (
+                    "re-request review from · j/k move · enter picks · esc/q cancel",
+                    w.context
+                        .reviewers
+                        .iter()
+                        .enumerate()
+                        .skip(skip)
+                        .map(|(i, r)| {
+                            let row = Line::raw(format!(
+                                " {}",
+                                fit(&r.login, login_room, t.icons.ellipsis)
+                            ));
+                            if i == choice.get() {
+                                row.style(t.selected)
+                            } else {
+                                row
+                            }
+                        })
+                        .collect(),
+                )
+            }
             Some(Flow::ConfirmingRerun(plan)) => {
                 let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
                 let described = ngt_core::rerun::describe(plan);
@@ -1579,6 +1617,16 @@ impl App {
                 .block(t.block(title)),
             rect,
         );
+        let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
+        if let Some(row) = chosen_row.and_then(|r| u16::try_from(r).ok())
+            && row < inner.height
+        {
+            self.selection.set(Some(Rect {
+                y: inner.y + row,
+                height: 1,
+                ..inner
+            }));
+        }
     }
 
     /// The `?` overlay over the view: a filter line, then the view's keys
