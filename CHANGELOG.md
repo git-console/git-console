@@ -20,6 +20,9 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- `scripts/run-ngt` builds and runs a checkout with normal files (`cached`),
+  an empty cache and state (`cold`), or no saved ngt setup (`fresh`). Test
+  folders stay separate from normal files and remain available after exit.
 - `:next` marks a PR with activity you have not read, as GitHub says
   at the last sync: `[new activity]` before its title, `(new activity)`
   in `ngt next`, and `read_by_viewer` in its record. GitHub's flag
