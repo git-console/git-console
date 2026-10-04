@@ -57,8 +57,40 @@ additive-only after 1.0.
 ## Command grammar
 
 One grammar for the CLI and the TUI's `:` bar (brief, "Command grammar";
-`crates/core/src/grammar.rs`). `ngt <command> --help` and `:<command> --help`
-show the same text.
+`crates/core/src/grammar.rs`).
+
+Help and usage errors (NEX-153):
+
+- `ngt <command> --help` prints the long help, wrapped at 100 columns. A
+  wrapped option row continues under its help text. `-h` prints the short
+  help.
+- `:<command> --help` (or `-h`) in the TUI shows the short help, wrapped
+  to the window with the same indent. PgUp and PgDn scroll it. It leaves
+  out what applies only in a shell: exit statuses, the dry run and
+  `--confirm` of writes, `--body-file`, and notes such as `ngt search --
+  --json`.
+- A missing argument names the argument and gives a one-line usage:
+  `missing argument: <PR>; usage: ngt pr show <PR>` (in the TUI without
+  `ngt`).
+- The `:` bar does not offer `doctor`, `schema` and `watch`: they run in
+  a shell. Typed, they say so. It does not offer `--confirm` and
+  `--body-file` either.
+- Each subcommand's help still lists all seven global flags; each flag's
+  text names the commands that use it.
+
+The `:` bar's keys: ↑ and ↓ (or Ctrl-P and Ctrl-N) choose a row of the
+popup, Tab (or → at the end) accepts it, and Enter runs the line as
+typed, or the chosen row after ↑ or ↓. On an empty line the popup lists
+the 5 newest history lines first (marked `recent`), then the commands.
+On a typed word it lists the word's completions first, so the ghost text
+and Tab complete the word (`pr s` gives `pr show `); then, marked
+`recent`, the 5 newest history lines that start with the typed text
+(each once, not the typed text itself). A recent row replaces the whole
+line. The chosen row has the cursor
+glyph; `n of m` shows when not all rows fit. With no popup (under an
+error or help), ↑ and ↓ walk the history by prefix. Text inputs
+take the readline keys and, with the kitty keyboard protocol, Cmd keys
+(`docs/specs/terminals.md`).
 
 | Command | TUI `:` bar | CLI |
 |---|---|---|

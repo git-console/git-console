@@ -49,16 +49,9 @@ pub enum WatchCommand {
 
 const WATCH_HELP: &str = "Wait until a pull request reaches a state; one line per change.
 
-Reads the PR from GitHub every --interval (1 point each) and prints a JSON
-record per line: `meta`, a `state` record each time the checks, the
-verdict or the newest review or comment change (no heartbeat), and `end`.
-It stops when the --until state comes (exit 0), when the PR closes or
-merges first (exit 9), or at --timeout (exit 10); a rate limit or a
-refused token stops it with that error. Built for monitors that turn each
-line into an event.
+Reads the PR from GitHub every --interval (1 point each) and prints a JSON record per line: `meta`, a `state` record each time the checks, the verdict or the newest review or comment change (no heartbeat), and `end`. It stops when the --until state comes (exit 0), when the PR closes or merges first (exit 9), or at --timeout (exit 10); a rate limit or a refused token stops it with that error. Built for monitors that turn each line into an event.
 
-States: checks (every check finished), failure (a check failed), ready
-(pr status says ready), merged, review (a new review or review comment).";
+States: checks (every check finished), failure (a check failed), ready (pr status says ready), merged, review (a new review or review comment).";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct WatchPrArgs {
@@ -100,11 +93,7 @@ impl WatchPrArgs {
 
 const SCHEMA_HELP: &str = "The JSON Schema of the records each command prints.
 
-Prints one JSON document: per command, the JSON Schema (2020-12) of its
-records (`meta`, the rows, `end`); the error line on stderr; and the exit
-status of each error code. Every field is always present; `null` and
-`\"unknown\"` are values its type names. Field names only grow. No
-account and no network.";
+Prints one JSON document: per command, the JSON Schema (2020-12) of its records (`meta`, the rows, `end`); the error line on stderr; and the exit status of each error code. Every field is always present; `null` and `\"unknown\"` are values its type names. Field names only grow. No account and no network.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SchemaArgs {
@@ -116,23 +105,11 @@ pub struct SchemaArgs {
 
 const NEXT_HELP: &str = "The PRs that wait on me, each with its reasons.
 
-Derived from what ngt stored, never guessed: review requested of me, new
-commits since my review, my PRs with changes requested or failing CI, my
-PRs blocked (and why), and my PRs ready to merge or in the merge queue.
-Others' PRs come first. Three built-in searches feed it; --sync reads
-them, and the details of my PRs, first. What ngt could not tell is
-counted in the meta record, never shown as a reason.";
+Derived from what ngt stored, never guessed: review requested of me, new commits since my review, my PRs with changes requested or failing CI, my PRs blocked (and why), and my PRs ready to merge or in the merge queue. Others' PRs come first. Three built-in searches feed it; --sync reads them, and the details of my PRs, first. What ngt could not tell is counted in the meta record, never shown as a reason.";
 
 const SEARCH_HELP: &str = "Find cached PRs (title, body, comments, commits) and landed commits.
 
-Local only: it reads the cache, never the host, so it finds what a sync
-stored. A PR must hold every term in its title, body, review comments or
-commit messages (read with its detail); a landed commit in its headline. PRs come first, then landed commits. A term matches a word, the start of a
-word (`codespace` finds `codespaces`), a part of a name joined by - or _
-(`token` finds `refresh_token`), or, from 3 characters, text inside a
-word (`token` finds `accessToken`). Search syntax is text: `OR`, quotes
-and `*` are searched as typed. To search for a term that starts with -,
-put -- first: `ngt search -- --json`.";
+Local only: it reads the cache, never the host, so it finds what a sync stored. A PR must hold every term in its title, body, review comments or commit messages (read with its detail); a landed commit in its headline. PRs come first, then landed commits. A term matches a word, the start of a word (`codespace` finds `codespaces`), a part of a name joined by - or _ (`token` finds `refresh_token`), or, from 3 characters, text inside a word (`token` finds `accessToken`). Search syntax is text: `OR`, quotes and `*` are searched as typed. To search for a term that starts with -, put -- first: `ngt search -- --json`.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SearchArgs {
@@ -172,12 +149,7 @@ pub enum CiAction {
 
 const FAILURES_HELP: &str = "Why the PR's CI failed: file annotations and the log lines around each error, inside a byte budget.
 
-Reads the PR's checks from GitHub now, then for each failed check its
-annotations on a file and line, and, for a GitHub Actions job, its log:
-the lines around each error first, then the log's last lines. Everything
-fits in --max-bytes (32 KB by default); what did not fit is marked
-`truncated`. At most 10 failed jobs are read. A job that is still running
-has no log yet; a failed job's log is there as soon as the job ends.";
+Reads the PR's checks from GitHub now, then for each failed check its annotations on a file and line, and, for a GitHub Actions job, its log: the lines around each error first, then the log's last lines. Everything fits in --max-bytes (32 KB by default); what did not fit is marked `truncated`. At most 10 failed jobs are read. A job that is still running has no log yet; a failed job's log is there as soon as the job ends.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct CiFailuresArgs {
@@ -190,13 +162,7 @@ pub struct CiFailuresArgs {
 
 const RERUN_HELP: &str = "Re-run the failed jobs of every failed workflow run on the PR's head.
 
-Without --confirm nothing is sent: it prints each run it would re-run, with
-its jobs and a plan_id, and exits with status 6 (refused_write). With
---confirm <plan_id> it checks that the runs to re-run are still the ones
-that plan named (else exit 11, plan_stale, and nothing is sent), then sends
-one run at a time, each once (GitHub has no idempotency key), and reports
-whether each re-run started. Needs the repo scope, or Actions write for a
-fine-grained token.";
+Without --confirm nothing is sent: it prints each run it would re-run, with its jobs and a plan_id, and exits with status 6 (refused_write). With --confirm <plan_id> it checks that the runs to re-run are still the ones that plan named (else exit 11, plan_stale, and nothing is sent), then sends one run at a time, each once (GitHub has no idempotency key), and reports whether each re-run started. Needs the repo scope, or Actions write for a fine-grained token.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct CiRerunArgs {
@@ -268,15 +234,11 @@ impl EventType {
 
 const DOCTOR_HELP: &str = "Check the setup and print what a bug report needs.
 
-Checks the config file, where the token comes from (never the token), the gh
-CLI, and every cached account with its sync age. Nothing is changed and, by
-default, nothing is sent over the network.
+Checks the config file, where the token comes from (never the token), the gh CLI, and every cached account with its sync age. Nothing is changed and, by default, nothing is sent over the network.
 
 The output holds your login and local paths. Read it before you share it.
 
-Exit status: 0 when no check failed. Otherwise the exit status of the first
-failed check's error code, as for any command: 1 config, io, cache,
-network, host or internal; 2 usage; 3 auth; 5 rate limited.";
+Exit status: 0 when no check failed. Otherwise the exit status of the first failed check's error code, as for any command: 1 config, io, cache, network, host or internal; 2 usage; 3 auth; 5 rate limited.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct DoctorArgs {
@@ -308,41 +270,35 @@ pub enum PrCommand {
     #[command(long_about = THREADS_HELP)]
     Threads(PrThreadsArgs),
     /// Approve the pull request, for its head commit. A write.
-    #[command(after_help = WRITE_HELP)]
+    #[command(after_long_help = WRITE_HELP)]
     Approve(PrTextWriteArgs),
     /// Request changes on the pull request, with a text. A write.
-    #[command(after_help = WRITE_HELP)]
+    #[command(after_long_help = WRITE_HELP)]
     RequestChanges(PrTextWriteArgs),
     /// Comment on the pull request (not on a line). A write.
-    #[command(after_help = WRITE_HELP)]
+    #[command(after_long_help = WRITE_HELP)]
     Comment(PrTextWriteArgs),
     /// Reply to a review thread (its ID from `pr threads`). A write.
-    #[command(after_help = WRITE_HELP)]
+    #[command(after_long_help = WRITE_HELP)]
     Reply(PrThreadTextArgs),
     /// Resolve a review thread (its ID from `pr threads`). A write.
-    #[command(after_help = WRITE_HELP)]
+    #[command(after_long_help = WRITE_HELP)]
     Resolve(PrThreadWriteArgs),
     /// Unresolve a review thread (its ID from `pr threads`). A write.
-    #[command(after_help = WRITE_HELP)]
+    #[command(after_long_help = WRITE_HELP)]
     Unresolve(PrThreadWriteArgs),
     /// Mark a draft pull request ready for review. A write.
-    #[command(after_help = WRITE_HELP)]
+    #[command(after_long_help = WRITE_HELP)]
     Ready(PrWriteArgs),
     /// Convert the pull request to a draft. A write.
-    #[command(after_help = WRITE_HELP)]
+    #[command(after_long_help = WRITE_HELP)]
     Draft(PrWriteArgs),
     /// Ask a user who reviewed the pull request to review it again. A write.
-    #[command(after_help = WRITE_HELP)]
+    #[command(after_long_help = WRITE_HELP)]
     RequestReview(PrReviewerArgs),
 }
 
-const WRITE_HELP: &str =
-    "Without --confirm nothing is sent: it reads the PR from GitHub, prints what
-it would send and a plan_id, and exits with status 6 (refused_write). With
---confirm <plan_id> it sends the write once, if it is still the one that
-plan named: same head commit, same text, same thread or reviewer (else exit
-11, plan_stale, and nothing is sent). In the TUI's : bar the command opens
-the confirmation dialog instead.";
+const WRITE_HELP: &str = "Without --confirm nothing is sent: it reads the PR from GitHub, prints what it would send and a plan_id, and exits with status 6 (refused_write). With --confirm <plan_id> it sends the write once, if it is still the one that plan named: same head commit, same text, same thread or reviewer (else exit 11, plan_stale, and nothing is sent). In the TUI's : bar the command opens the confirmation dialog instead.";
 
 /// A write's text: `--body` or `--body-file`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
@@ -463,14 +419,7 @@ impl PrCommand {
 
 const THREADS_HELP: &str = "A pull request's review threads, with the ID to resolve each.
 
-From the cache; --sync reads the PR from GitHub first. Each thread has its
-ID (PRRT_…), file and line, whether it is resolved or outdated, whether you
-may resolve it, the end of its diff, and its comments with each author's
-tie to the repo. Pending comments (your unsent review) are left out. Bodies
-are host text: cleaned, cut at 4 KB, and marked `hidden_markup` when they
-hold HTML comments or <details>. Everything fits in --max-bytes (32 KB by
-default). `--after` takes the `next` of the last `end` record: only threads
-with a comment since then.";
+From the cache; --sync reads the PR from GitHub first. Each thread has its ID (PRRT_…), file and line, whether it is resolved or outdated, whether you may resolve it, the end of its diff, and its comments with each author's tie to the repo. Pending comments (your unsent review) are left out. Bodies are host text: cleaned, cut at 4 KB, and marked `hidden_markup` when they hold HTML comments or <details>. Everything fits in --max-bytes (32 KB by default). `--after` takes the `next` of the last `end` record: only threads with a comment since then.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrThreadsArgs {
@@ -582,11 +531,48 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
     }
 }
 
-/// The parser behind the command bar, for completion and help.
+/// Commands that run only in a shell. The bar says so when one is run, and
+/// does not offer them (NEX-153).
+pub const SHELL_ONLY: &[&str] = &["doctor", "schema", "watch"];
+
+/// Flags the bar refuses (NEX-45): a write there opens its dialog.
+const SHELL_ONLY_FLAGS: &[&str] = &["confirm", "body_file"];
+
+/// The parser behind the command bar, for completion and help. Shell-only
+/// commands and flags are hidden: they still parse, and the bar says
+/// where they run.
 pub fn bar_command() -> clap::Command {
-    let mut cmd = Bar::command();
+    fn hide_flags(cmd: clap::Command) -> clap::Command {
+        cmd.mut_args(|a| {
+            let hidden = SHELL_ONLY_FLAGS.contains(&a.get_id().as_str());
+            a.hide(hidden)
+        })
+        .mut_subcommands(hide_flags)
+    }
+    let mut cmd = hide_flags(Bar::command()).mut_subcommands(|c| {
+        let hidden = SHELL_ONLY.contains(&c.get_name());
+        c.hide(hidden)
+    });
     cmd.build();
     cmd
+}
+
+/// The bar's help for the deepest subcommand the words name: the short
+/// help, without the shell-only commands, flags and notes (NEX-153).
+fn bar_help(words: &[String]) -> String {
+    let mut cmd = &bar_command();
+    for word in words {
+        if let Some(sub) = cmd.find_subcommand(word) {
+            cmd = sub;
+        }
+    }
+    // The bar has no program name: clap leaves its place empty. Its
+    // `--help` is this short help too, so clap's pointer to it goes.
+    cmd.clone()
+        .render_help()
+        .to_string()
+        .replacen("Usage:  ", "Usage: ", 1)
+        .replace(" (see more with '--help')", "")
 }
 
 /// Parser for the TUI command bar. `multicall` makes the first word the
@@ -616,19 +602,43 @@ pub fn parse_bar(line: &str) -> Result<BarOutcome> {
     match Bar::try_parse_from(&words) {
         Ok(bar) => Ok(BarOutcome::Run(bar.command)),
         Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => {
-            Ok(BarOutcome::Help(e.render().to_string()))
+            Ok(BarOutcome::Help(bar_help(&words)))
         }
         Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
             Err(Error::Usage(missing_subcommand(&Bar::command(), &words)))
         }
-        Err(e) => Err(Error::Usage(with_tip(&e.render().to_string()))),
+        Err(e) => Err(Error::Usage(usage_error(&e))),
     }
 }
 
-/// The first line of a clap error, plus its tip when it has one:
-/// "unrecognized subcommand 'lst'; tip: a similar subcommand exists: 'list'".
-fn with_tip(text: &str) -> String {
-    let first = first_line(text);
+/// A clap error in one line: its first line, plus its tip when it has
+/// one ("unrecognized subcommand 'lst'; a similar subcommand exists:
+/// 'list'"). A missing argument names the argument and the usage, which
+/// clap puts on later lines (NEX-153): "missing argument: <PR>; usage: pr
+/// show <PR>".
+pub fn usage_error(e: &clap::Error) -> String {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    if e.kind() == ErrorKind::MissingRequiredArgument
+        && let Some(ContextValue::Strings(missing)) = e.get(ContextKind::InvalidArg)
+    {
+        let what = if missing.len() == 1 {
+            "argument"
+        } else {
+            "arguments"
+        };
+        let mut text = format!("missing {what}: {}", missing.join(" "));
+        if let Some(ContextValue::StyledStr(usage)) = e.get(ContextKind::Usage) {
+            let usage = usage.to_string();
+            let first = usage.lines().next().unwrap_or_default().trim();
+            let first = first.strip_prefix("Usage:").unwrap_or(first).trim();
+            if !first.is_empty() {
+                text.push_str(&format!("; usage: {first}"));
+            }
+        }
+        return text;
+    }
+    let text = e.render().to_string();
+    let first = first_line(&text);
     match text
         .lines()
         .find_map(|l| l.trim_start().strip_prefix("tip: "))
@@ -636,6 +646,66 @@ fn with_tip(text: &str) -> String {
         Some(tip) => format!("{first}; {tip}"),
         None => first,
     }
+}
+
+/// Where the rows after the first go when a help line wraps: under the
+/// help text of an option or command row ("  --x <V>  help"), else under
+/// the line's own start.
+pub fn help_indent(line: &str) -> usize {
+    let lead = line.len() - line.trim_start_matches(' ').len();
+    if lead == 0 {
+        return 0;
+    }
+    let end = match line[lead..].find("  ") {
+        Some(gap) => line.len() - line[lead + gap..].trim_start_matches(' ').len(),
+        None => lead,
+    };
+    line[..end].chars().count()
+}
+
+/// One help line in rows of at most `room` cells (`width` counts them),
+/// broken at spaces, with the rows after the first indented as
+/// [`help_indent`] says. A word longer than a row is not cut.
+pub fn wrap_help_line(line: &str, room: usize, width: impl Fn(&str) -> usize) -> Vec<String> {
+    let line = line.trim_end();
+    if width(line) <= room {
+        return vec![line.to_owned()];
+    }
+    let mut indent = help_indent(line);
+    if indent * 2 > room {
+        // Too deep for the room: indent as the line starts.
+        indent = (line.len() - line.trim_start_matches(' ').len()).min(room / 2);
+    }
+    let pad = " ".repeat(indent);
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    for word in line.split_inclusive(' ') {
+        let fits = width(&row) + width(word.trim_end()) <= room;
+        if !fits && !row.trim().is_empty() {
+            rows.push(row.trim_end().to_owned());
+            row = pad.clone();
+        }
+        // A continuation row starts at the indent, not with the gap.
+        if row == pad && !rows.is_empty() && word.trim().is_empty() {
+            continue;
+        }
+        row.push_str(word);
+    }
+    rows.push(row.trim_end().to_owned());
+    rows
+}
+
+/// Help text for the shell, wrapped at `room` columns (NEX-153). clap
+/// wraps only with its `wrap_help` feature, which adds a dependency.
+pub fn wrap_help(text: &str, room: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        for row in wrap_help_line(line, room, |s| s.chars().count()) {
+            out.push_str(&row);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// A clear message for input such as `pr` that stops before a required
@@ -781,6 +851,98 @@ mod tests {
         assert!(err.contains("similar subcommand exists: 'list'"), "{err}");
         assert!(parse_bar("pr show \"open").is_err());
         assert!(parse_bar("   ").is_err());
+    }
+
+    /// NEX-153: a missing argument is named, with a one-line usage.
+    #[test]
+    fn a_missing_argument_is_named_with_its_usage() {
+        let err = |line: &str| parse_bar(line).unwrap_err().to_string();
+        assert_eq!(
+            err("pr show"),
+            "missing argument: <PR>; usage: pr show <PR>"
+        );
+        assert_eq!(
+            err("search"),
+            "missing argument: <TERM>...; usage: search <TERM>..."
+        );
+        assert_eq!(
+            err("ci rerun"),
+            "missing argument: <PR>; usage: ci rerun <PR>"
+        );
+        assert_eq!(
+            err("pr reply"),
+            "missing arguments: <PR> <THREAD>; usage: pr reply <PR> <THREAD>"
+        );
+    }
+
+    /// NEX-153: the bar's help is the short help: no shell-only notes
+    /// (exit statuses, the dry run and `--confirm`, `-- --json`), and no
+    /// paragraph broken by hand.
+    #[test]
+    fn bar_help_is_short_and_leaves_out_the_shell() {
+        let help = |line: &str| match parse_bar(line).unwrap() {
+            BarOutcome::Help(text) => text,
+            BarOutcome::Run(_) => panic!("{line}: no help"),
+        };
+        for (line, shell_only) in [
+            ("doctor --help", "Exit status"),
+            ("pr approve --help", "--confirm"),
+            ("pr approve -h", "plan_id"),
+            ("ci rerun --help", "--confirm"),
+            ("search --help", "-- --json"),
+            ("pr reply --help", "--body-file"),
+        ] {
+            let text = help(line);
+            assert!(!text.contains(shell_only), "{line}:\n{text}");
+            assert!(!text.contains("see more"), "{line}:\n{text}");
+            assert!(text.contains("Usage:"), "{line}:\n{text}");
+        }
+        assert!(help("search --help").contains("Find cached PRs"));
+        let root = help("pr --help");
+        assert!(root.contains("approve"), "{root}");
+        // The shell's long help keeps them, each paragraph on one line.
+        let long = help_for(&Bar::command(), &["pr", "approve"]);
+        assert!(
+            long.contains("--confirm") && long.contains("plan_id"),
+            "{long}"
+        );
+        let search = help_for(&Bar::command(), &["search"]);
+        assert!(
+            search
+                .lines()
+                .any(|l| l.starts_with("Local only:") && l.ends_with("`ngt search -- --json`.")),
+            "{search}"
+        );
+    }
+
+    /// NEX-153: help wraps at spaces; an option's rows after the first
+    /// start under its help text.
+    #[test]
+    fn help_wraps_under_the_text_of_its_option() {
+        let width = |s: &str| s.chars().count();
+        assert_eq!(help_indent("      --account <A>  Account to use"), 21);
+        assert_eq!(help_indent("  0    success"), 7);
+        assert_eq!(help_indent("Plain text"), 0);
+        assert_eq!(help_indent("    indented text"), 4);
+        assert_eq!(
+            wrap_help_line("  --x <V>  one two three four five", 24, width),
+            ["  --x <V>  one two three", "           four five"]
+        );
+        // Too deep for the room: the rows start as the line does.
+        assert_eq!(
+            wrap_help_line("  --x <V>  one two three four", 20, width),
+            ["  --x <V>  one two", "  three four"]
+        );
+        assert_eq!(
+            wrap_help_line("one two three four", 9, width),
+            ["one two", "three", "four"]
+        );
+        let text = wrap_help(&help_for(&Bar::command(), &["search"]), 100);
+        assert!(text.lines().all(|l| l.chars().count() <= 100), "{text}");
+        assert!(
+            text.contains("Local only: it reads the cache"),
+            "the paragraph stays: {text}"
+        );
     }
 
     #[test]

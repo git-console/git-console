@@ -25,6 +25,10 @@ use tracing_subscriber::util::SubscriberInitExt;
 use crate::log::LogHandle;
 use crate::mode::{Mode, can_draw, launch_mode};
 
+/// `--help` wraps here: clap's own width without `wrap_help`, so its
+/// layout and ours agree.
+const HELP_WIDTH: usize = 100;
+
 fn main() -> ExitCode {
     ngt_core::timing::start();
     panic::install();
@@ -50,16 +54,14 @@ fn main() -> ExitCode {
             return fail(&err);
         }
         Err(e) if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) => {
-            // A closed pipe (`ngt --help | head -1`) is not an error.
-            let _ = e.print();
+            // clap wraps only with a feature that adds a dependency: wrap
+            // here (NEX-153). A closed pipe (`ngt --help | head -1`) is
+            // not an error.
+            let text = grammar::wrap_help(&e.render().to_string(), HELP_WIDTH);
+            let _ = std::io::stdout().lock().write_all(text.as_bytes());
             return ExitCode::SUCCESS;
         }
-        Err(e) => {
-            let message = e.render().to_string();
-            let first = message.lines().next().unwrap_or_default();
-            let err = Error::Usage(first.strip_prefix("error: ").unwrap_or(first).to_owned());
-            return fail(&err);
-        }
+        Err(e) => return fail(&Error::Usage(grammar::usage_error(&e))),
     };
 
     match run(&cli, stdin_tty, stdout_tty, out, agent) {

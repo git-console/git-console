@@ -7,6 +7,22 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- The `:` bar (NEX-153): ↑ and ↓ choose a row of the popup, and Enter
+  then runs it. On an empty line the popup lists recent lines first;
+  on a typed word, the recent lines that start with it follow the word's
+  completions, so Tab still completes the word.
+  The popup scrolls, marks the chosen row with the cursor glyph and says
+  "n of m". It no longer offers `doctor`, `schema`, `watch`,
+  `--confirm` and `--body-file`, which run only in a shell.
+- `:<command> --help` shows the short help without shell-only notes;
+  wrapped rows start under their option's text, and PgUp and PgDn
+  scroll it. `ngt <command> --help` wraps at 100 columns (NEX-153).
+- Cmd+Backspace, Cmd+Delete, Cmd+Left and Cmd+Right work in text inputs
+  in terminals with the kitty keyboard protocol;
+  `docs/specs/terminals.md` says what to use in the others (NEX-153).
+- A missing argument names the argument and the usage: `missing
+  argument: <PR>; usage: pr show <PR>`. It said only "the following
+  required arguments were not provided:" (NEX-153).
 - `:search` results are links too: a PR's ref and a commit's short ID
   (NEX-136).
 - A day's log file stops at 64 MB and says so in a last line, so

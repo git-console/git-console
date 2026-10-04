@@ -1,18 +1,25 @@
 //! The `:` command bar (NEX-42). What a person types here is the CLI's
 //! grammar (brief, "Command grammar"); `App` runs it.
 //!
-//! Keys (research note 17, section 3; fish and Codex patterns):
-//! - Tab, or → and Ctrl-F at the end, accept the chosen completion. The
-//!   ghost text after the cursor shows it.
-//! - Ctrl-N and Ctrl-P choose another completion from the popup.
-//! - ↑ and ↓ walk the history, only through lines that start with the text
-//!   typed before the first ↑.
-//! - Enter runs the line as typed. An error shows under the line; the text
-//!   stays. Esc or Ctrl-C closes the bar.
+//! Keys (research note 17, section 3; fish and Codex patterns; NEX-153):
+//! - ↑ and ↓, or Ctrl-P and Ctrl-N, choose a row of the popup. An empty
+//!   line lists the recent lines first, then the commands. A typed word
+//!   lists its completions, then the recent lines that start with the
+//!   typed text.
+//! - Tab, or → and Ctrl-F at the end, accept the chosen row. The ghost
+//!   text after the cursor shows it.
+//! - Enter runs the line as typed; after ↑ or ↓ it runs the chosen row.
+//!   An error shows under the line; the text stays. Esc or Ctrl-C closes
+//!   the bar.
+//! - With no popup, ↑ and ↓ walk the history, only through lines that
+//!   start with the text typed before the first ↑.
+//! - PgUp and PgDn scroll `--help` text.
+
+use std::cell::Cell;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::complete::{self, Completion, Context};
-use ngt_core::grammar::PrTarget;
+use ngt_core::grammar::{self, PrTarget};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -49,10 +56,19 @@ pub struct CommandBar {
     input: LineInput,
     /// The chosen completion; 0 is the best.
     chosen: usize,
+    /// ↑ or ↓ chose the row since the last edit: Enter runs it.
+    moved: bool,
+    /// The first popup row on screen. The frame moves it so that the
+    /// chosen row shows.
+    top: Cell<usize>,
     note: Note,
     /// History walk: the text typed before the first ↑, and how many
     /// matching lines back the walk is (1 is the newest).
     walk: Option<(String, usize)>,
+    /// Help rows scrolled off the top.
+    scroll: usize,
+    /// Help rows the last frame showed, and how far they could scroll.
+    help_rows: Cell<(usize, usize)>,
 }
 
 impl CommandBar {
@@ -60,8 +76,12 @@ impl CommandBar {
         Self {
             input: LineInput::default(),
             chosen: 0,
+            moved: false,
+            top: Cell::new(0),
             note: Note::None,
             walk: None,
+            scroll: 0,
+            help_rows: Cell::new((0, 0)),
         }
     }
 
@@ -81,8 +101,9 @@ impl CommandBar {
     /// shown as ghost text. A quoted value matches with or without its
     /// opening quote typed; accepting adds the quote.
     fn ghost(&self, c: &Completion) -> Option<String> {
-        let cand = &c.candidates.get(self.chosen)?.text;
-        let raw = &self.input.value()[c.start..];
+        let cand = c.candidates.get(self.chosen)?;
+        let raw = &self.input.value()[start(c, cand)..];
+        let cand = &cand.text;
         let rest = |text: &str| {
             let n = raw.chars().count();
             let head: String = text.chars().take(n).collect();
@@ -101,7 +122,7 @@ impl CommandBar {
         let Some(cand) = c.candidates.get(self.chosen) else {
             return false;
         };
-        let line = format!("{}{} ", &self.input.value()[..c.start], cand.text);
+        let line = format!("{}{} ", &self.input.value()[..start(c, cand)], cand.text);
         self.input.set(&line);
         self.edited();
         true
@@ -109,6 +130,8 @@ impl CommandBar {
 
     fn edited(&mut self) {
         self.chosen = 0;
+        self.moved = false;
+        self.top.set(0);
         self.note = Note::None;
         self.walk = None;
     }
@@ -119,6 +142,7 @@ impl CommandBar {
 
     pub fn show_help(&mut self, text: String) {
         self.note = Note::Help(text);
+        self.scroll = 0;
     }
 
     pub fn finding(&mut self, target: PrTarget) {
@@ -163,6 +187,16 @@ impl CommandBar {
         let plain = key.modifiers - KeyModifiers::SHIFT == KeyModifiers::NONE;
         let c = self.completion(ctx);
         let n = c.candidates.len();
+        let down = (plain && key.code == KeyCode::Down) || (ctrl && key.code == KeyCode::Char('n'));
+        let up = (plain && key.code == KeyCode::Up) || (ctrl && key.code == KeyCode::Char('p'));
+        // The popup takes ↑ and ↓ while it shows. A walk through the
+        // history goes on until the next edit.
+        if (up || down) && n > 0 && self.walk.is_none() {
+            let at = self.chosen.min(n - 1);
+            self.chosen = if down { (at + 1) % n } else { (at + n - 1) % n };
+            self.moved = true;
+            return BarEvent::None;
+        }
         match key.code {
             KeyCode::Tab if plain => {
                 self.accept(&c);
@@ -176,25 +210,23 @@ impl CommandBar {
                 self.accept(&c);
                 return BarEvent::None;
             }
-            KeyCode::Char('n') if ctrl => {
-                if n > 0 {
-                    self.chosen = (self.chosen + 1) % n;
-                }
+            KeyCode::Char('n' | 'p') if ctrl => return BarEvent::None,
+            KeyCode::Up | KeyCode::Down if plain => {
+                self.walk(up, ctx.history);
                 return BarEvent::None;
             }
-            KeyCode::Char('p') if ctrl => {
-                if n > 0 {
-                    self.chosen = (self.chosen + n - 1) % n;
-                }
+            KeyCode::PageUp | KeyCode::PageDown if matches!(self.note, Note::Help(_)) => {
+                let (page, most) = self.help_rows.get();
+                self.scroll = if key.code == KeyCode::PageDown {
+                    (self.scroll + page.max(1)).min(most)
+                } else {
+                    self.scroll.saturating_sub(page.max(1))
+                };
                 return BarEvent::None;
             }
-            KeyCode::Up => {
-                self.walk(true, ctx.history);
-                return BarEvent::None;
-            }
-            KeyCode::Down => {
-                self.walk(false, ctx.history);
-                return BarEvent::None;
+            // Enter on a row chosen with ↑ or ↓ runs that row.
+            KeyCode::Enter if self.moved && self.accept(&c) => {
+                return BarEvent::Run(self.input.value().to_owned());
             }
             _ => {}
         }
@@ -238,71 +270,130 @@ impl CommandBar {
         );
 
         let room = usize::from(area.width).saturating_sub(2);
-        let rows: Vec<Line<'static>> = match &self.note {
-            Note::Error(e) => wrap(&clean(e), room)
-                .into_iter()
-                .map(|l| Line::styled(format!(" {l}"), theme.alert))
-                .collect(),
-            Note::Help(text) => text
-                .lines()
-                .flat_map(|l| wrap(&clean(l), room))
-                .map(|l| Line::raw(format!(" {l}")))
-                .collect(),
-            Note::Finding(t) => vec![Line::styled(
-                format!(" Looking up {} {}", target_text(t), theme.icons.ellipsis),
-                theme.dim,
-            )],
-            Note::None => {
-                let name_w = c
-                    .candidates
-                    .iter()
-                    .take(POPUP_ROWS)
-                    .map(|k| width(&k.text))
-                    .max()
-                    .unwrap_or(0);
-                c.candidates
-                    .iter()
-                    .enumerate()
-                    .skip(self.chosen.saturating_sub(POPUP_ROWS - 1))
-                    .take(POPUP_ROWS)
-                    .map(|(i, k)| {
-                        let row = Line::from(vec![
-                            Span::styled(format!(" {}", fit(&k.text, name_w, "")), theme.key),
-                            Span::styled(format!("  {}", clean(&k.help)), theme.dim),
-                        ]);
-                        if i == self.chosen {
-                            row.style(theme.selected)
-                        } else {
-                            row
-                        }
-                    })
-                    .collect()
-            }
+        // Rows the panel has for text: one more row is its top border.
+        let space = usize::from(area.height).saturating_sub(2);
+        let (title, mut rows): (String, Vec<Line<'static>>) = match &self.note {
+            Note::Error(e) => (
+                "error · esc closes".into(),
+                wrap(&clean(e), room)
+                    .into_iter()
+                    .map(|l| Line::styled(format!(" {l}"), theme.alert))
+                    .collect(),
+            ),
+            Note::Help(text) => self.help(text, room, space),
+            Note::Finding(t) => (
+                "esc cancels".into(),
+                vec![Line::styled(
+                    format!(" Looking up {} {}", target_text(t), theme.icons.ellipsis),
+                    theme.dim,
+                )],
+            ),
+            Note::None => self.popup(&c, room, space, theme),
         };
+        rows.truncate(space);
         if rows.is_empty() {
             return;
         }
-        // One row more for the top border.
-        let height = u16::try_from(rows.len() + 1)
-            .unwrap_or(u16::MAX)
-            .min(area.height - 1);
+        let height = u16::try_from(rows.len() + 1).unwrap_or(u16::MAX);
         let panel = Rect {
             y: line.y - height,
             height,
             ..area
         };
         frame.render_widget(Clear, panel);
-        let title = match self.note {
-            Note::None => "tab accepts · ctrl-n/p choose",
-            Note::Error(_) => "error · esc closes",
-            Note::Help(_) => "help · esc closes",
-            Note::Finding(_) => "esc cancels",
-        };
         let block = Block::new()
             .borders(Borders::TOP)
             .border_set(theme.icons.border)
             .title(Line::styled(format!(" {title} "), theme.title));
         frame.render_widget(Paragraph::new(rows).block(block), panel);
+    }
+
+    /// The help's title and the rows that fit in `space`, from its scroll.
+    /// A wrapped row starts under the text of its option (NEX-153).
+    fn help(&self, text: &str, room: usize, space: usize) -> (String, Vec<Line<'static>>) {
+        let all: Vec<String> = text
+            .lines()
+            .flat_map(|l| grammar::wrap_help_line(&clean(l), room, width))
+            .collect();
+        // No empty last row: clap ends its help with a newline.
+        let total = all.iter().rposition(|l| !l.is_empty()).map_or(0, |i| i + 1);
+        let shown = total.min(space);
+        let most = total - shown;
+        self.help_rows.set((shown, most));
+        let from = self.scroll.min(most);
+        let title = if shown < total {
+            format!(
+                "help {}-{} of {total} · pgup/pgdn scroll · esc closes",
+                from + 1,
+                from + shown
+            )
+        } else {
+            "help · esc closes".into()
+        };
+        let rows = all[from..from + shown]
+            .iter()
+            .map(|l| Line::raw(format!(" {l}")))
+            .collect();
+        (title, rows)
+    }
+
+    /// The popup's title and rows. The chosen row has the cursor glyph,
+    /// not only a colour; "n of m" says where it is when rows are hidden.
+    fn popup(
+        &self,
+        c: &Completion,
+        room: usize,
+        space: usize,
+        theme: &Theme,
+    ) -> (String, Vec<Line<'static>>) {
+        let n = c.candidates.len();
+        let shown = n.min(POPUP_ROWS).min(space);
+        if shown == 0 {
+            return (String::new(), Vec::new());
+        }
+        let chosen = self.chosen.min(n - 1);
+        let mut top = self.top.get().min(n - shown);
+        if chosen < top {
+            top = chosen;
+        } else if chosen >= top + shown {
+            top = chosen + 1 - shown;
+        }
+        self.top.set(top);
+        // A long recent line leaves room for the help column.
+        let name_w = c
+            .candidates
+            .iter()
+            .map(|k| width(&k.text))
+            .max()
+            .unwrap_or(0)
+            .min(room / 2);
+        let rows = c
+            .candidates
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(shown)
+            .map(|(i, k)| {
+                let mark = if i == chosen { theme.icons.cursor } else { " " };
+                let row = Line::from(vec![
+                    Span::styled(format!(" {mark} "), theme.key),
+                    Span::styled(fit(&k.text, name_w, theme.icons.ellipsis), theme.key),
+                    Span::styled(format!("  {}", clean(&k.help)), theme.dim),
+                ]);
+                if i == chosen {
+                    row.style(theme.selected)
+                } else {
+                    row
+                }
+            })
+            .collect();
+        let keys = "up/down choose · tab accepts · enter runs · esc closes";
+        let title = if shown < n {
+            format!("{} of {n} · {keys}", chosen + 1)
+        } else {
+            keys.to_owned()
+        };
+        (title, rows)
     }
 }
 
@@ -310,6 +401,11 @@ impl Default for CommandBar {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Where a candidate goes in the line: a recent line replaces all of it.
+fn start(c: &Completion, cand: &complete::Candidate) -> usize {
+    if cand.whole_line { 0 } else { c.start }
 }
 
 /// How a lookup is shown while it runs.
@@ -410,12 +506,35 @@ mod tests {
         assert!(bar.input.at_end());
     }
 
-    /// ↑ walks only lines that start with what was typed; ↓ comes back to it.
+    /// NEX-153: the history by prefix is in the popup, below the word's
+    /// completions: the ghost text and Tab still complete the word, ↑
+    /// reaches the oldest matching line, and Enter runs it.
+    #[test]
+    fn the_popup_offers_the_history_by_prefix() {
+        let w = World::new(&["pr show o/r#2", "sync", "pr list", "pr show o/r#1"]);
+        let mut bar = CommandBar::new();
+        typed(&mut bar, &w, "pr s");
+        assert_eq!(bar.ghost(&bar.completion(w.ctx())).as_deref(), Some("how"));
+        bar.handle_key(key(KeyCode::Up), w.ctx());
+        assert_eq!(
+            bar.handle_key(key(KeyCode::Enter), w.ctx()),
+            BarEvent::Run("pr show o/r#1 ".into())
+        );
+        let mut bar = CommandBar::new();
+        typed(&mut bar, &w, "pr s");
+        bar.handle_key(key(KeyCode::Tab), w.ctx());
+        assert_eq!(bar.value(), "pr show ", "Tab completes the word");
+    }
+
+    /// With no popup (here under an error), ↑ walks only lines that start
+    /// with what was typed; ↓ comes back to it.
     #[test]
     fn history_walks_by_prefix() {
         let w = World::new(&["pr show o/r#2", "sync", "pr list", "pr show o/r#1"]);
         let mut bar = CommandBar::new();
         typed(&mut bar, &w, "pr s");
+        bar.show_error("an error".into());
+        assert!(bar.completion(w.ctx()).candidates.is_empty());
         bar.handle_key(key(KeyCode::Up), w.ctx());
         assert_eq!(bar.value(), "pr show o/r#2");
         bar.handle_key(key(KeyCode::Up), w.ctx());
@@ -425,6 +544,76 @@ mod tests {
         bar.handle_key(key(KeyCode::Down), w.ctx());
         bar.handle_key(key(KeyCode::Down), w.ctx());
         assert_eq!(bar.value(), "pr s", "back to the typed text");
+    }
+
+    /// NEX-153: ↑ and ↓ (and Ctrl-P and Ctrl-N) choose in the popup and
+    /// wrap around; on an empty line the recent lines come first. Enter
+    /// runs the chosen row, but only after ↑ or ↓: else the typed line.
+    #[test]
+    fn up_and_down_choose_and_enter_runs_the_row() {
+        let w = World::new(&["pr show o/r#1", "next"]);
+        let mut bar = CommandBar::new();
+        let rows = bar.completion(w.ctx()).candidates;
+        assert_eq!(rows[0].text, "pr show o/r#1");
+        assert_eq!(rows[0].help, "recent");
+        bar.handle_key(key(KeyCode::Down), w.ctx());
+        assert_eq!(bar.chosen, 1);
+        bar.handle_key(key(KeyCode::Up), w.ctx());
+        bar.handle_key(key(KeyCode::Up), w.ctx());
+        assert_eq!(bar.chosen, rows.len() - 1, "wraps to the last row");
+        bar.handle_key(ctrl('n'), w.ctx());
+        bar.handle_key(ctrl('n'), w.ctx());
+        bar.handle_key(ctrl('p'), w.ctx());
+        assert_eq!(bar.chosen, 0);
+        bar.handle_key(key(KeyCode::Down), w.ctx());
+        assert_eq!(bar.value(), "", "choosing changes no text");
+        assert_eq!(
+            bar.handle_key(key(KeyCode::Enter), w.ctx()),
+            BarEvent::Run("next ".into())
+        );
+
+        let mut bar = CommandBar::new();
+        typed(&mut bar, &w, "s");
+        assert_eq!(
+            bar.handle_key(key(KeyCode::Enter), w.ctx()),
+            BarEvent::Run("s".into()),
+            "no row chosen: the line as typed"
+        );
+    }
+
+    /// NEX-153: PgDn and PgUp scroll the help by what shows; they stop at
+    /// its ends.
+    #[test]
+    fn page_keys_scroll_the_help() {
+        let w = World::new(&[]);
+        let mut bar = CommandBar::new();
+        let text: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+        bar.show_help(text);
+        let draw = |bar: &CommandBar| {
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 12)).unwrap();
+            t.draw(|f| {
+                bar.render(
+                    f,
+                    f.area(),
+                    &Theme::new(ngt_core::config::IconSet::Unicode, false),
+                    w.ctx(),
+                )
+            })
+            .unwrap();
+            t.backend().to_string()
+        };
+        let first = draw(&bar);
+        assert!(first.contains("help 1-10 of 30"), "{first}");
+        bar.handle_key(key(KeyCode::PageDown), w.ctx());
+        bar.handle_key(key(KeyCode::PageDown), w.ctx());
+        bar.handle_key(key(KeyCode::PageDown), w.ctx());
+        let last = draw(&bar);
+        assert!(
+            last.contains("help 21-30 of 30") && last.contains("line 30"),
+            "{last}"
+        );
+        bar.handle_key(key(KeyCode::PageUp), w.ctx());
+        assert!(draw(&bar).contains("help 11-20 of 30"));
     }
 
     /// Acceptance 9 (bar part): an error keeps the text; typing clears it.

@@ -118,6 +118,31 @@ except in VS Code's terminal on WSL (`WSL_DISTRO_NAME` set and
 `TERM_PROGRAM=vscode`). There the protocol breaks dead keys (é, ü), as Codex
 found. Set `kitty_keyboard = true` to use it there anyway.
 
+## Editing keys in text inputs
+
+Every text input (the `:` bar, `/`, the `?` filter, the search input)
+takes the readline keys: Ctrl-U deletes to the start of the line, Ctrl-K
+to the end, Ctrl-W and Alt+Backspace the word before the cursor, Ctrl-A
+and Ctrl-E go to the start and the end. With the kitty keyboard protocol
+it also takes Cmd (SUPER) keys (NEX-153): Cmd+Backspace deletes to the
+start of the line, Cmd+Delete to the end, Cmd+Left and Cmd+Right go to
+the start and the end.
+
+What Cmd+Backspace sends depends on the terminal
+(`docs/research/engineering/26-review-feedback-research.md`, section 3):
+
+| Terminal | Cmd+Backspace (Ctrl+Backspace on Windows) | To delete the line |
+|---|---|---|
+| Ghostty | Ctrl-U | Works as is |
+| kitty, WezTerm | SUPER+Backspace, with the kitty protocol | Works as is; WezTerm needs `enable_kitty_keyboard = true` |
+| iTerm2 | Nothing by default | Map Cmd+Backspace to "Send Hex Codes" `0x15` (Ctrl-U), or turn on its kitty keyboard reporting |
+| Terminal.app | Nothing | Use Ctrl-U |
+| Windows Terminal | Ctrl+Backspace sends `0x08`; over SSH and WSL ngt reads it as Ctrl-H, which deletes one character | Use Ctrl-U |
+
+Option+Backspace arrives as Alt+Backspace and deletes a word in every
+terminal above. Inside tmux, which does not speak the kitty protocol, Cmd
+keys reach ngt only as what the terminal maps them to (Ghostty: Ctrl-U).
+
 ## The mouse
 
 ngt asks for mouse buttons and the wheel in SGR form (modes 1000 and 1006),

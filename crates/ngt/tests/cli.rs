@@ -143,6 +143,25 @@ fn help_and_version_succeed() {
     assert_eq!(sb.run(&["--version"], &[]).status.code(), Some(0));
 }
 
+/// NEX-153: help wraps at 100 columns (clap does not without a feature
+/// that adds a dependency), and a missing argument is named with a usage.
+#[test]
+fn help_wraps_and_a_missing_argument_is_named() {
+    let sb = Sandbox::new("help-wrap");
+    let text = String::from_utf8(sb.run(&["search", "--help"], &[]).stdout).unwrap();
+    assert!(
+        text.lines().all(|l| l.chars().count() <= 100),
+        "a line over 100 columns:\n{text}"
+    );
+    assert!(text.contains("\nLocal only: it reads the cache"), "{text}");
+    let out = sb.run(&["pr", "show"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        json_error(&out)["error"]["message"],
+        "missing argument: <PR>; usage: ngt pr show <PR>"
+    );
+}
+
 #[test]
 fn unknown_config_keys_warn_in_the_log_only() {
     let sb = Sandbox::new("cfgwarn");

@@ -1907,6 +1907,16 @@ mod tests {
             ]
             .map(KeyEvent::from),
         );
+        // Cmd with the kitty protocol: text inputs take them (NEX-153).
+        keys.extend(
+            [
+                KeyCode::Backspace,
+                KeyCode::Delete,
+                KeyCode::Left,
+                KeyCode::Right,
+            ]
+            .map(|code| KeyEvent::new(code, KeyModifiers::SUPER)),
+        );
         keys
     }
 

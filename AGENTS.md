@@ -666,6 +666,19 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Frame fixtures must vary line length as well as total bytes. One 4 MiB
   ASCII log line missed 16 ms while a log of short lines passed. Clip
   visible prefixes before full-line scans; preserve Unicode width rules.
+- clap is built without `wrap_help`, so it never wraps: the shell's
+  `--help` goes through `grammar::wrap_help` (100 columns), the bar's
+  help through `wrap_help_line`. Write each help paragraph as one line.
+  The bar's help is the short help of `bar_command()`, which hides
+  shell-only commands and flags (`SHELL_ONLY`); they still parse
+  (NEX-153). Usage errors go through `grammar::usage_error`.
+- An overlay whose keys depend on what the last frame showed (the bar's
+  PgDn) must be drawn once in its opener in
+  `every_key_an_overlay_takes_is_in_its_hints`, or the key changes
+  nothing and the test passes without proving the hint.
+- To check Cmd (SUPER) keys live, run ngt in a python pty that answers
+  the probe (`CSI ? 0 u` then `CSI ? 62 ; 22 c`), then send kitty
+  sequences: `CSI 127 ; 9 u` is Cmd+Backspace. tmux cannot pass them.
 - Review state (NEX-151): `reviewDecision: null` does not mean "no
   review required". It was `null` with an approval on a PR whose ruleset
   asks for one (hol-guard#3537). `latestReviews` keeps each person's last

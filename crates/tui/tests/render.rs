@@ -1991,6 +1991,91 @@ fn bar_error_80x24() {
     insta::assert_snapshot!(h.screen(80, 24));
 }
 
+/// NEX-153: on an empty line the popup lists the recent lines first, then
+/// the commands; it scrolls to the chosen row, marks it with the cursor
+/// glyph and says "n of m".
+fn bar_popup(icons: IconSet) -> Harness {
+    let mut h = Harness::new(icons).with(normal());
+    h.app.update(&Update::History(vec![
+        "pr list --section 'My PRs'".into(),
+        "next".into(),
+    ]));
+    h.press(KeyCode::Char(':'));
+    for _ in 0..8 {
+        h.press(KeyCode::Down);
+    }
+    h
+}
+
+#[test]
+fn bar_popup_80x24() {
+    let h = bar_popup(IconSet::Unicode);
+    let screen = h.screen(80, 24);
+    assert!(screen.contains(" 9 of 10 · up/down choose"), "{screen}");
+    assert!(screen.contains("› search"), "{screen}");
+    insta::assert_snapshot!(screen);
+}
+
+#[test]
+fn bar_popup_200x50() {
+    insta::assert_snapshot!(bar_popup(IconSet::Unicode).screen(200, 50));
+}
+
+#[test]
+fn bar_popup_ascii_80x24() {
+    let mut h = Harness::new(IconSet::Ascii).with(normal());
+    h.app.update(&Update::History(vec!["next".into()]));
+    h.press(KeyCode::Char(':'));
+    let screen = h.screen(80, 24);
+    assert!(screen.contains(" > next      recent"), "{screen}");
+    insta::assert_snapshot!(screen);
+}
+
+/// NEX-153: Enter on a row chosen with the arrow keys runs it.
+#[test]
+fn enter_runs_the_row_the_arrows_chose() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app
+        .update(&Update::History(vec!["next".into(), "sync".into()]));
+    h.press(KeyCode::Char(':'));
+    h.press(KeyCode::Down);
+    while h.commands.try_recv().is_ok() {}
+    h.press(KeyCode::Enter);
+    assert!(!h.app.bar_open());
+    let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+    assert!(sent.contains(&Command::Refresh), "{sent:?}");
+}
+
+/// NEX-153: `--help` in the bar is the short help, its option rows wrap
+/// under their text, and PgUp and PgDn scroll it.
+fn bar_help(icons: IconSet) -> Harness {
+    let mut h = Harness::new(icons).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "pr --help");
+    h.press(KeyCode::Enter);
+    h
+}
+
+#[test]
+fn bar_help_80x24() {
+    let mut h = bar_help(IconSet::Unicode);
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("pgup/pgdn scroll"), "{screen}");
+    insta::assert_snapshot!(screen);
+    h.press(KeyCode::PageDown);
+    insta::assert_snapshot!("bar_help_80x24_scrolled", h.screen(80, 24));
+}
+
+#[test]
+fn bar_help_200x50() {
+    insta::assert_snapshot!(bar_help(IconSet::Unicode).screen(200, 50));
+}
+
+#[test]
+fn bar_help_ascii_80x24() {
+    insta::assert_snapshot!(bar_help(IconSet::Ascii).screen(80, 24));
+}
+
 /// Acceptance 8: the terminal's cursor sits on the input cursor, also after
 /// wide characters (IME text appears there).
 #[test]
@@ -4543,6 +4628,39 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
             }),
         ),
         ("re-run confirm", false, Box::new(ci_view::asked)),
+        // NEX-153: the `:` bar's popup, its help and its error.
+        (
+            "bar popup",
+            true,
+            Box::new(|| {
+                let mut h = Harness::new(IconSet::Unicode).with(normal());
+                h.app.update(&Update::History(vec!["next".into()]));
+                h.press(KeyCode::Char(':'));
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
+        (
+            "bar help",
+            true,
+            Box::new(|| {
+                // A frame sets how far the help can scroll, as in a run.
+                let h = bar_help(IconSet::Unicode);
+                h.drawn(80, 24);
+                h
+            }),
+        ),
+        (
+            "bar error",
+            true,
+            Box::new(|| {
+                let mut h = Harness::new(IconSet::Unicode).with(normal());
+                h.press(KeyCode::Char(':'));
+                type_text(&mut h, "pr show");
+                h.press(KeyCode::Enter);
+                h
+            }),
+        ),
         (
             "reviewer picker",
             false,
@@ -4587,9 +4705,19 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
         let before = open().drawn(80, 24);
         let screen = before.to_string();
         let rows: Vec<&str> = screen.lines().collect();
-        let top = rows.iter().position(|l| l.contains('┌')).expect(name);
-        let bottom = rows.iter().position(|l| l.contains('└')).expect(name);
-        let hints = format!("{} {}", rows[top], rows[bottom - 1]).to_lowercase();
+        // A box: its title and its last row. The bar: the title on its
+        // panel's top rule, and the line.
+        let (title, last) = match rows.iter().position(|l| l.contains('┌')) {
+            Some(top) => (
+                top,
+                rows.iter().position(|l| l.contains('└')).expect(name) - 1,
+            ),
+            None => (
+                rows.iter().rposition(|l| l.contains('─')).expect(name),
+                rows.len() - 1,
+            ),
+        };
+        let hints = format!("{} {}", rows[title], rows[last]).to_lowercase();
         let words: Vec<&str> = hints
             .split(|c: char| !(c.is_alphanumeric() || c == '-'))
             .collect();

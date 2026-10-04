@@ -62,6 +62,9 @@ impl LineInput {
         let ctrl = m.contains(KeyModifiers::CONTROL);
         // Alt arrives as ALT (ESC prefix, kitty) or, rarely, as META.
         let alt = m.intersects(KeyModifiers::ALT | KeyModifiers::META);
+        // Cmd on macOS, with the kitty keyboard protocol only
+        // (`docs/specs/terminals.md`, NEX-153).
+        let sup = m.contains(KeyModifiers::SUPER);
         let req = match key.code {
             KeyCode::Enter => return Outcome::Submit,
             KeyCode::Esc => return Outcome::Cancel,
@@ -70,6 +73,10 @@ impl LineInput {
                 return Outcome::Other;
             }
             KeyCode::Char('w') if ctrl => return self.delete_to_space(),
+            KeyCode::Left if sup => InputRequest::GoToStart,
+            KeyCode::Right if sup => InputRequest::GoToEnd,
+            KeyCode::Backspace if sup => InputRequest::DeleteFromStart,
+            KeyCode::Delete if sup => InputRequest::DeleteTillEnd,
             KeyCode::Home => InputRequest::GoToStart,
             KeyCode::Char('a') if ctrl => InputRequest::GoToStart,
             KeyCode::End => InputRequest::GoToEnd,
@@ -255,6 +262,25 @@ mod tests {
         assert_eq!(i.value(), "hello wor");
         i.handle_key(key(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert_eq!(i.value(), "");
+    }
+
+    /// NEX-153: Cmd+Backspace and Cmd+Delete delete to the start and the
+    /// end of the line, Cmd+Left and Cmd+Right go there (kitty protocol).
+    #[test]
+    fn super_keys_work_on_the_whole_line() {
+        let sup = KeyModifiers::SUPER;
+        let mut i = typed("one two three");
+        for _ in 0..6 {
+            i.handle_key(key(KeyCode::Left, KeyModifiers::NONE));
+        }
+        assert_eq!(i.handle_key(key(KeyCode::Backspace, sup)), Outcome::Changed);
+        assert_eq!(i.value(), " three");
+        i.handle_key(key(KeyCode::Right, sup));
+        assert!(i.at_end());
+        i.handle_key(key(KeyCode::Left, sup));
+        i.handle_key(key(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(i.handle_key(key(KeyCode::Delete, sup)), Outcome::Changed);
+        assert_eq!(i.value(), " ");
     }
 
     #[test]

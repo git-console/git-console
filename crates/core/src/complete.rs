@@ -4,6 +4,9 @@
 //! own clap metadata, so completion cannot offer a command that does not
 //! parse. Ranking (`docs/research/engineering/17-command-bar-filter-ux.md`):
 //! exact, prefix, alias, substring; ties by recent use, then grammar order.
+//! The recent lines that start with the typed text follow, newest first
+//! (NEX-153); on an empty line the newest lines come first. Commands that
+//! run only in a shell are not offered (`grammar::SHELL_ONLY`).
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -15,12 +18,20 @@ static BAR: LazyLock<clap::Command> = LazyLock::new(bar_command);
 /// Commands the TUI bar knows that the shared grammar does not.
 pub const TUI_ONLY: &[(&str, &str)] = &[("quit", "Leave the TUI")];
 
+/// Recent lines the popup offers at most, newest first.
+pub const RECENT: usize = 5;
+
+/// The help of a recent line in the popup.
+pub const RECENT_HELP: &str = "recent";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     /// What replaces the word, quoted if it has spaces.
     pub text: String,
     /// One line of help.
     pub help: String,
+    /// A recent line: it replaces the whole line, not the word.
+    pub whole_line: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -178,14 +189,49 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
             } else {
                 return None;
             };
-            Some((tier, recency(&text), order, Candidate { text, help }))
+            Some((
+                tier,
+                recency(&text),
+                order,
+                Candidate {
+                    text,
+                    help,
+                    whole_line: false,
+                },
+            ))
         })
         .collect();
     ranked.sort_by_key(|(tier, recent, order, _)| (*tier, *recent, *order));
+    // The history walk by prefix, as rows (NEX-153): ↑ and ↓ move in the
+    // popup, so older lines are reached here.
+    let empty = line.trim().is_empty();
+    let typed = if empty { "" } else { line };
+    let mut recent: Vec<Candidate> = Vec::new();
+    for l in ctx.history {
+        if recent.len() == RECENT {
+            break;
+        }
+        if l.starts_with(typed) && l != line && !recent.iter().any(|c| c.text == *l) {
+            recent.push(Candidate {
+                text: l.clone(),
+                help: RECENT_HELP.to_owned(),
+                whole_line: true,
+            });
+        }
+    }
+    let words = ranked.into_iter().map(|(.., c)| c);
+    // An empty line lists the recent lines first (founder, NEX-153). A
+    // typed word keeps its completion first, so the ghost text and Tab
+    // complete the word; the history rows follow.
+    let candidates = if empty {
+        recent.into_iter().chain(words).collect()
+    } else {
+        words.chain(recent).collect()
+    };
     Completion {
         start,
         word,
-        candidates: ranked.into_iter().map(|(.., c)| c).collect(),
+        candidates,
     }
 }
 
@@ -220,12 +266,11 @@ mod tests {
         assert_eq!(
             texts("", &[]),
             [
-                "pr", "doctor", "sync", "activity", "landed", "next", "ci", "search", "schema",
-                "watch", "quit", "mine", "sh"
+                "pr", "sync", "activity", "landed", "next", "ci", "search", "quit", "mine", "sh"
             ]
         );
         // Prefix, then alias prefix; substring last.
-        assert_eq!(texts("s", &[]), ["sync", "search", "schema", "sh"]);
+        assert_eq!(texts("s", &[]), ["sync", "search", "sh"]);
         assert_eq!(texts("sh", &[]), ["sh"], "exact");
         assert_eq!(
             texts("i", &[]),
@@ -255,7 +300,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            texts("pr ", &["pr show o/r#1", "pr list"]),
+            texts("pr ", &["pr show o/r#1", "pr list"])[..13],
             [
                 "show",
                 "list",
@@ -272,20 +317,98 @@ mod tests {
                 "request-review"
             ]
         );
+        assert_eq!(texts("c", &[]), ["ci", "sync", "activity", "search"]);
         assert_eq!(
-            texts("c", &[]),
-            [
-                "ci", "doctor", "sync", "activity", "search", "schema", "watch"
-            ]
-        );
-        assert_eq!(
-            texts("c", &["sync"]),
-            [
-                "ci", "sync", "doctor", "activity", "search", "schema", "watch"
-            ]
+            texts("c", &["activity"]),
+            ["ci", "activity", "sync", "search"]
         );
         // Recency never lifts a match over a better tier.
-        assert_eq!(texts("s", &["sh"]), ["sync", "search", "schema", "sh"]);
+        // (The recent line itself follows, as a whole line.)
+        assert_eq!(texts("s", &["sh"]), ["sync", "search", "sh", "sh"]);
+    }
+
+    /// NEX-153: an empty line offers the newest lines first. A typed
+    /// word keeps its completions first (the ghost text and Tab complete
+    /// the word); then come the recent lines that start with the typed
+    /// text, newest first, at most `RECENT`, each once, never the typed
+    /// text itself.
+    #[test]
+    fn recent_lines_that_start_with_the_text_follow_the_word() {
+        let history = [
+            "pr show o/r#1",
+            "next",
+            "sync",
+            "ci",
+            "search x",
+            "activity",
+        ];
+        let all = texts("", &history);
+        assert_eq!(
+            all[..RECENT + 1],
+            ["pr show o/r#1", "next", "sync", "ci", "search x", "pr"]
+        );
+        let history = [
+            "pr show o/r#2",
+            "sync",
+            "pr list",
+            "pr show o/r#2",
+            "pr s",
+            "pr show o/r#1",
+        ];
+        assert_eq!(
+            texts("pr s", &history),
+            [
+                "show",
+                "status",
+                "list",
+                "threads",
+                "request-changes",
+                "resolve",
+                "unresolve",
+                "request-review",
+                "pr show o/r#2",
+                "pr show o/r#1"
+            ],
+            "the word first; history each once, not the typed text"
+        );
+        assert_eq!(
+            texts("pr ", &history)[13..],
+            ["pr show o/r#2", "pr list", "pr s", "pr show o/r#1"]
+        );
+        assert_eq!(
+            texts("pr show o/", &history),
+            ["pr show o/r#2", "pr show o/r#1"],
+            "no word completion: only the history"
+        );
+        let many: Vec<String> = (1..=9).map(|n| format!("pr show o/r#{n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(
+            texts("pr show ", &many),
+            [&["--help"], &many[..RECENT]].concat(),
+            "at most RECENT, newest first"
+        );
+        let c = complete(
+            "pr s",
+            Context {
+                aliases: &BTreeMap::new(),
+                sections: &[],
+                history: &["pr show o/r#2".to_owned()],
+            },
+        );
+        assert!(!c.candidates[0].whole_line);
+        assert!(c.candidates.last().is_some_and(|c| c.whole_line));
+    }
+
+    /// NEX-153: commands that run only in a shell, and the flags the bar
+    /// refuses, are not offered; they still parse.
+    #[test]
+    fn shell_only_commands_and_flags_are_not_offered() {
+        for name in crate::grammar::SHELL_ONLY {
+            assert!(!texts("", &[]).iter().any(|t| t == name), "{name}");
+            assert!(texts(name, &[]).is_empty(), "{name}");
+        }
+        assert_eq!(texts("pr approve o/r#1 --", &[]), ["--body", "--help"]);
+        assert_eq!(texts("ci rerun o/r#1 --", &[]), ["--help"]);
     }
 
     #[test]
