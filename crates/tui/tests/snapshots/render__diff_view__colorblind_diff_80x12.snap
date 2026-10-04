@@ -10,7 +10,7 @@ expression: shot
 cccccccccccccccccccccccccccccc
  10 10       let path = dir.join("config.toml");
  11    -     let text = read(&path, 4096)?;
-.......rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
     11 +     let text = read_to_string(&path)?;
-.......bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  12 12       parse(&text)

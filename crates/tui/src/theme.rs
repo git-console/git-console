@@ -164,8 +164,11 @@ impl Theme {
     }
 
     /// Syntax colour `index` of the terminal's palette (NEX-72): 0–15 as
-    /// the 16 named colours, so the terminal's theme applies.
-    pub fn syntax_colour(index: u8) -> Style {
+    /// the 16 named colours, so the terminal's theme applies. Code never
+    /// takes the colour of added or removed lines (NEX-155): core's theme
+    /// avoids red and green, and the colour-blind palette's blue becomes
+    /// the terminal's own colour.
+    pub fn syntax_colour(&self, index: u8) -> Style {
         const NAMED: [Color; 16] = [
             Color::Black,
             Color::Red,
@@ -184,10 +187,14 @@ impl Theme {
             Color::LightCyan,
             Color::White,
         ];
-        Style::new().fg(NAMED
+        let c = NAMED
             .get(usize::from(index))
             .copied()
-            .unwrap_or(Color::Indexed(index)))
+            .unwrap_or(Color::Indexed(index));
+        if [self.added.fg, self.removed.fg].contains(&Some(c)) {
+            return Style::new();
+        }
+        Style::new().fg(c)
     }
 
     /// A bordered block with a title, drawn with this theme's border glyphs.
@@ -245,6 +252,12 @@ mod tests {
         assert_eq!((plain.good.fg, plain.added.fg), (None, None));
         let default = Theme::new(IconSet::Unicode, true).palette(Palette::Default);
         assert_eq!(default.good.fg, Some(Color::Green));
+        // NEX-155: code never takes the colour of added lines; blue code
+        // keeps blue only where blue does not mark them.
+        assert_eq!(blind.syntax_colour(4).fg, None);
+        assert_eq!(default.syntax_colour(4).fg, Some(Color::Blue));
+        assert_eq!(default.syntax_colour(2).fg, None);
+        assert_eq!(blind.syntax_colour(3).fg, Some(Color::Yellow));
     }
     use ratatui::text::Span;
 

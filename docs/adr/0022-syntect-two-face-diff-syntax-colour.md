@@ -31,6 +31,7 @@ its theme apply.
 - A line over 400 characters, and the rest of its side, stays plain. No
   colour with `NO_COLOR` or the ascii icon set. The `+` and `-` signs keep
   green and red (doc 18); word-level changes (ADR 0021) stay on top.
+  (Changed in NEX-155; see the note at the end.)
 
 ## Why
 - Pure Rust (fancy-regex): no C compiler, unlike giallo (Oniguruma),
@@ -52,3 +53,29 @@ its theme apply.
   lacks TypeScript and TOML.
 - A file whose text GitHub cuts (about 512 KB) stays plain, as does a
   file in a language syntect does not know.
+
+## Note, 2026-10-04 (NEX-155)
+
+The founder's review found the diff hard to read; live captures of three
+PRs showed why. The decision stands; these parts of it changed:
+
+- The `ansi` theme drew strings and comments green and JSX tags red: the
+  diff's own colours, also on removed and context lines. Core now changes
+  the theme once, when it loads (`syntax::code_colour`): code uses
+  yellow, blue, magenta and bright black only. Comments are bright black,
+  strings yellow, tags blue, built-in functions blue, escapes magenta;
+  parameters and labels take the terminal's own colour, so cyan is left
+  to the hunk header. A test checks every theme rule and real Go, Rust
+  and TSX code. In the colour-blind palette, where blue marks added
+  lines, the TUI draws blue code in the terminal's own colour.
+- Syntax colour still replaces the line's colour in the code, but a
+  changed line is now marked outside it: its line numbers and sign take
+  the line's red or green. Changed words are reversed in that colour, not
+  in the token's.
+- One look per file: a line too long to colour (over 400 characters,
+  before or in the hunks) leaves the whole file plain, not only the rest
+  of its side. Until a file's colour arrives, all its lines keep the
+  plain diff colours.
+
+Bright black is the background on some themes (Solarized dark), so
+comments can be faint there. Truecolor backgrounds stay in NEX-61.

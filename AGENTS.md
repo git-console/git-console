@@ -669,6 +669,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - A secondary read must return a typed `stops_all()` error after storing
   its outcome, so callers stop later sections too. A stored cooldown alone
   does not stop requests already in the current operation.
+- Diff colours (NEX-155): code never takes `syntax::DIFF_COLOURS` (red
+  and green mark lines, cyan the hunk header). Core changes the `ansi`
+  theme when it loads; a new theme rule passes through `code_colour`.
+  Changed lines are marked in their line numbers, not in the code. Word
+  likeness ignores spaces: shared indent paired a comment with code.
+- Two checkouts that share one `CARGO_TARGET_DIR` (an exported `main`
+  and a worktree) gave the same `ngt` binary: cargo found the other
+  checkout's build fresh. Build a before/after pair in separate target
+  dirs and compare their checksums.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

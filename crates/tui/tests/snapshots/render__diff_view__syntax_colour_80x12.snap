@@ -9,10 +9,10 @@ expression: after
  @@ -10,3 +10,3 @@ fn load() {
 cccccccccccccccccccccccccccccc
  10 10       let path = dir.join("config.toml");
-.............mmm......m.....cccc.ggggggggggggg
+.............mmm......m.....bbbb.yyyyyyyyyyyyy
  11    -     let text = read(&path, 4096)?;
-.......rr....mmm......m.cccc.m......yyyy.m
+.rrrrrrrr....mmm......m.rrrr.m....rrrrrr.m
     11 +     let text = read_to_string(&path)?;
-.......gg....mmm......m.cccccccccccccc.m.....m
+.gggggggg....mmm......m.gggggggggggggg.m.....m
  12 12       parse(&text)
-.............ccccc.m
+.............bbbbb.m

@@ -3,7 +3,7 @@
 //! a blocking thread when the session reads the diff, so the UI loop only
 //! swaps the rows in and a frame reads only the rows it shows.
 
-use super::{Changed, FileDiff, LineKind, PrDiff, pairs, parse_patch, word_changes};
+use super::{Changed, FileDiff, LineKind, PrDiff, pairs, parse_patch};
 use crate::text::shown_code;
 
 /// One row of the scroll.
@@ -91,14 +91,12 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
             for h in hunks {
                 rows.push(Row::Hunk(h.header));
                 // Word-level changes of paired lines, on the text as shown
-                // (NEX-47).
+                // (NEX-47, NEX-155).
                 let shown: Vec<String> = h.lines.iter().map(|l| shown_code(&l.text)).collect();
                 let mut changed: Vec<Changed> = vec![Vec::new(); h.lines.len()];
-                for (r, a) in pairs(&h.lines) {
-                    if let Some((old, new)) = word_changes(&shown[r], &shown[a]) {
-                        changed[r] = old;
-                        changed[a] = new;
-                    }
+                for p in pairs(&h.lines, &shown) {
+                    changed[p.removed] = p.old;
+                    changed[p.added] = p.new;
                 }
                 for ((l, text), changed) in h.lines.into_iter().zip(shown).zip(changed) {
                     rows.push(Row::Line(LineRow {

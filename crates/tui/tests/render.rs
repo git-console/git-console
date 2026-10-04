@@ -2945,9 +2945,13 @@ mod diff_view {
             );
             assert!(!screen.contains("[let"), "unchanged words stay plain");
         }
-        // The sample's 1-to-2 change does not pair: nothing is reversed.
+        // The sample's 1-to-2 change pairs by likeness (NEX-155): only the
+        // renamed binding is reversed, and the added `drop` line is not.
         let screen = marked(&open_with(IconSet::Unicode, false, sample()), 120, 40);
-        assert!(!screen.contains('['), "{screen}");
+        assert!(screen.contains("let [_guard] = lock.lock();"), "{screen}");
+        assert!(screen.contains("let [guard] = lock.lock();"), "{screen}");
+        assert!(screen.contains("        drop(guard);"), "{screen}");
+        assert_eq!(screen.matches('[').count(), 2, "{screen}");
     }
 
     /// The screen with a row of colour letters under each row: one per
@@ -3097,6 +3101,184 @@ mod diff_view {
                 .collect::<Vec<_>>()
         };
         assert_eq!(rows(&painted(&h, 80, 12)), rows(&before));
+    }
+
+    /// A Go file at the head (NEX-155): comments, strings, and a block of
+    /// two removed lines against three added ones.
+    const BROWSE_GO: &str = "package extension\n\nimport (\n\t\"fmt\"\n\t\"strings\"\n)\n\n// NewCmdBrowse shows the extension browser.\nfunc NewCmdBrowse(width int) string {\n\t// Narrow terminals use one column.\n\tif width < 100 {\n\t\treturn fmt.Sprintf(\"narrow: %d columns\", width)\n\t}\n\treturn strings.Repeat(\"-\", width)\n}\n";
+    const BROWSE_GO_PATCH: &str = "@@ -7,8 +7,9 @@ import (\n \n // NewCmdBrowse shows the extension browser.\n func NewCmdBrowse(width int) string {\n-\tif width < 80 {\n-\t\treturn fmt.Sprintf(\"narrow: %d\", width)\n+\t// Narrow terminals use one column.\n+\tif width < 100 {\n+\t\treturn fmt.Sprintf(\"narrow: %d columns\", width)\n \t}\n \treturn strings.Repeat(\"-\", width)\n }";
+
+    /// A Rust file at the head (NEX-155): the hunk starts inside a block
+    /// comment; one removed line against two added ones, and one changed
+    /// in place.
+    const BLOCK_RS: &str = "use ratatui::buffer::Buffer;\nuse ratatui::layout::{Margin, Rect};\n\n/* Blocks draw a border\n   and a title. */\nimpl Widget for Block<'_> {\n    fn render(self, area: Rect, buf: &mut Buffer) {\n        // Draw the border first.\n        let inner = self.inner(area);\n        buf.set_string(inner.x, inner.y, \"title\", Style::new());\n        self.render_title(area, buf);\n    }\n}\n\nimpl Block<'_> {\n    /// The area inside the border.\n    pub fn inner(&self, area: Rect) -> Rect {\n        area.inner(Margin::new(2, 1))\n    }\n}\n";
+    const BLOCK_RS_PATCH: &str = "@@ -5,14 +5,16 @@\n    and a title. */\n impl Widget for Block<'_> {\n     fn render(self, area: Rect, buf: &mut Buffer) {\n+        // Draw the border first.\n         let inner = self.inner(area);\n-        buf.set_string(inner.x, inner.y, \"name\", Style::default());\n+        buf.set_string(inner.x, inner.y, \"title\", Style::new());\n+        self.render_title(area, buf);\n     }\n }\n \n impl Block<'_> {\n     /// The area inside the border.\n     pub fn inner(&self, area: Rect) -> Rect {\n-        area.inner(Margin::new(1, 1))\n+        area.inner(Margin::new(2, 1))\n     }\n }";
+
+    /// One file's diff with colour on, before its syntax colour arrives.
+    fn one_file(path: &str, patch: &str) -> Harness {
+        let d = PrDiff {
+            files: vec![file(path, "modified", 3, 2, Some(patch))],
+            files_total: 1,
+            ..sample()
+        };
+        open_with(IconSet::Unicode, true, d)
+    }
+
+    /// The syntax colour of `path` arrives, as the session sends it: a
+    /// file that stays plain sends nothing.
+    fn colour_arrives(h: &mut Harness, path: &str, patch: &str, text: &str) {
+        let (id, _) = colour_requests(h).remove(0);
+        let hunks = ngt_core::diff::parse_patch(patch).unwrap();
+        let files = ngt_core::syntax::colour_file(path, &hunks, Some(text))
+            .unwrap()
+            .map(|lines| (path.to_owned(), lines))
+            .into_iter()
+            .collect();
+        h.app.update(&Update::Colours {
+            id,
+            head_oid: sample().head_oid,
+            files,
+        });
+    }
+
+    fn coloured(path: &str, patch: &str, text: &str) -> Harness {
+        let mut h = one_file(path, patch);
+        colour_arrives(&mut h, path, patch, text);
+        h
+    }
+
+    /// Each cell of the screen: its text, colour and reverse video.
+    fn cells(h: &Harness, w: u16, rows: u16) -> Vec<Vec<(String, ratatui::style::Color, bool)>> {
+        let mut terminal = Terminal::new(TestBackend::new(w, rows)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        (0..rows)
+            .map(|y| {
+                (0..w)
+                    .map(|x| {
+                        let c = &buf[(x, y)];
+                        let rev = c.modifier.contains(ratatui::style::Modifier::REVERSED);
+                        (c.symbol().to_owned(), c.fg, rev)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// NEX-155: a changed line is marked outside its code: its line
+    /// numbers and sign take the line's colour. The code never takes the
+    /// diff's red or green, nor the hunk header's colour, except for the
+    /// changed words, which are reversed in the line's own colour.
+    #[test]
+    fn code_never_takes_the_diff_colours() {
+        use ratatui::style::Color;
+        let diff_colours = [Color::Red, Color::Green, Color::LightRed, Color::LightGreen];
+        for (path, patch, text, lines) in [
+            ("pkg/browse.go", BROWSE_GO_PATCH, BROWSE_GO, 5),
+            ("src/block.rs", BLOCK_RS_PATCH, BLOCK_RS, 6),
+        ] {
+            let screen = cells(&coloured(path, patch, text), 120, 30);
+            // Line numbers are two digits wide: the sign sits in column 7
+            // and the code starts in column 9.
+            let hunk = screen
+                .iter()
+                .find(|r| r[1].0 == "@")
+                .map(|r| r[1].1)
+                .unwrap();
+            let mut changed = 0;
+            for row in &screen {
+                let sign = row[7].0.as_str();
+                let line = match sign {
+                    "-" => Color::Red,
+                    "+" => Color::Green,
+                    _ => continue,
+                };
+                let digit = |x: usize| row[x].0.chars().all(|c| c.is_ascii_digit());
+                if !(digit(2) || digit(5)) {
+                    continue;
+                }
+                changed += 1;
+                let text: String = row.iter().map(|c| c.0.as_str()).collect();
+                for (x, (s, fg, _)) in row[1..8].iter().enumerate() {
+                    if s != " " {
+                        assert_eq!(*fg, line, "{path}: number or sign at {x}: {text}");
+                    }
+                }
+                for (s, fg, rev) in &row[9..] {
+                    if *rev {
+                        assert_eq!(*fg, line, "{path}: changed word {s:?}: {text}");
+                    } else {
+                        assert!(
+                            !diff_colours.contains(fg),
+                            "{path}: {s:?} in {fg:?}: {text}"
+                        );
+                        assert_ne!(*fg, hunk, "{path}: {s:?} in the hunk colour: {text}");
+                    }
+                }
+            }
+            assert_eq!(changed, lines, "{path}: every changed line was checked");
+        }
+    }
+
+    /// NEX-155: unequal blocks pair by likeness, so their changed words
+    /// show; the comment line added before them pairs with nothing.
+    #[test]
+    fn unequal_blocks_show_their_changed_words() {
+        let screen = marked(&one_file("pkg/browse.go", BROWSE_GO_PATCH), 120, 30);
+        assert!(screen.contains("if width < [80] {"), "{screen}");
+        assert!(screen.contains("if width < [100] {"), "{screen}");
+        assert!(screen.contains("%d[ columns]\""), "{screen}");
+        assert!(!screen.contains("[//"), "{screen}");
+        let screen = marked(&one_file("src/block.rs", BLOCK_RS_PATCH), 120, 30);
+        assert!(
+            screen.contains("\"[name]\", Style::[default]()"),
+            "{screen}"
+        );
+        assert!(screen.contains("\"[title]\", Style::[new]()"), "{screen}");
+    }
+
+    /// NEX-155: one look per file. A line too long to colour leaves the
+    /// whole file in the plain diff colours, as before its colour arrived;
+    /// lines before and after it never differ in look.
+    #[test]
+    fn a_file_with_a_line_too_long_to_colour_keeps_one_look() {
+        // After the comment line, which takes syntax colour.
+        let long = format!(
+            "const banner = \"{}\"",
+            "=".repeat(ngt_core::syntax::LINE_MAX)
+        );
+        let text = BROWSE_GO.replace("func NewCmdBrowse", &format!("{long}\nfunc NewCmdBrowse"));
+        let patch = BROWSE_GO_PATCH
+            .replace("@@ -7,8 +7,9 @@", "@@ -7,9 +7,10 @@")
+            .replace("browser.\n", &format!("browser.\n {long}\n"));
+        let mut h = one_file("pkg/browse.go", &patch);
+        let before = painted(&h, 120, 24);
+        colour_arrives(&mut h, "pkg/browse.go", &patch, &text);
+        assert_eq!(painted(&h, 120, 24), before);
+    }
+
+    #[test]
+    fn go_hunk_80x24() {
+        let h = coloured("pkg/browse.go", BROWSE_GO_PATCH, BROWSE_GO);
+        insta::assert_snapshot!(painted(&h, 80, 24));
+    }
+
+    #[test]
+    fn go_hunk_200x50() {
+        let h = coloured("pkg/browse.go", BROWSE_GO_PATCH, BROWSE_GO);
+        insta::assert_snapshot!(painted(&h, 200, 50));
+    }
+
+    #[test]
+    fn rust_hunk_80x24() {
+        let h = coloured("src/block.rs", BLOCK_RS_PATCH, BLOCK_RS);
+        insta::assert_snapshot!(painted(&h, 80, 24));
+    }
+
+    #[test]
+    fn rust_hunk_200x50() {
+        let h = coloured("src/block.rs", BLOCK_RS_PATCH, BLOCK_RS);
+        insta::assert_snapshot!(painted(&h, 200, 50));
     }
 
     #[test]

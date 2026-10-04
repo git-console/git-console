@@ -336,6 +336,18 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Diff colours are easier to read (NEX-155). Code never takes the colours
+  of the diff: strings are yellow and comments bright black, not green;
+  JSX tags are blue, not red; cyan stays for the hunk header. In the
+  colour-blind palette, where blue marks added lines, blue code takes the
+  terminal's own colour. A changed
+  line shows its line numbers and sign in red or green, so a removed line
+  never looks like an unchanged one. Changed words are reversed in the
+  line's own red or green. A removed line now pairs with a like added
+  line when the blocks differ in size (one line against two), so their
+  changed words show. A file has syntax colour on every line or on none:
+  until its colour arrives, and when a line is too long to colour, the
+  whole file keeps the plain red and green.
 - Long ASCII job-log lines render only their visible prefix, so a 4 MiB
   line stays within the frame budget. Stored log text is unchanged.
 - A rate limit or refused token during secondary section reads stops

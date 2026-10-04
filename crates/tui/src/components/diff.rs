@@ -30,7 +30,6 @@ use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{self, Entry, HELP_ONLY, Key};
-use crate::theme::Theme;
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -294,6 +293,8 @@ impl DiffView {
     }
 
     /// Syntax colour for the lines of one file, in the order of its rows.
+    /// All lines or none: one file never mixes coloured lines with plain
+    /// ones (NEX-155).
     fn set_colours(&mut self, path: &str, lines: &[LineColours]) {
         let Some(d) = self.diff.clone() else {
             return;
@@ -310,9 +311,22 @@ impl DiffView {
                 Row::Line(l) => Some((start + at, l)),
                 _ => None,
             });
-        for ((at, l), colours) in rows.zip(lines) {
-            if let (Some(runs), Some(paint)) = (colours, self.paint.get_mut(at)) {
-                *paint = paint_of(&l.raw, &l.text, runs);
+        let mut painted = Vec::new();
+        let mut lines = lines.iter();
+        for (at, l) in rows {
+            let paint = lines
+                .next()
+                .and_then(Option::as_deref)
+                .and_then(|runs| paint_of(&l.raw, &l.text, runs));
+            match paint {
+                Some(p) => painted.push((at, p)),
+                None if l.kind == LineKind::NoNewline => {}
+                None => return,
+            }
+        }
+        for (at, p) in painted {
+            if let Some(slot) = self.paint.get_mut(at) {
+                *slot = Some(p);
             }
         }
     }
@@ -454,20 +468,34 @@ impl DiffView {
                 } else {
                     Span::raw(" ")
                 };
+                // A changed line is marked outside its code: its numbers and
+                // sign take the line's colour, so syntax colour never hides
+                // it (NEX-155).
+                let numbers = match kind {
+                    LineKind::Added | LineKind::Removed => style,
+                    LineKind::Context | LineKind::NoNewline => t.dim,
+                };
                 let mut spans = vec![
                     gutter,
-                    Span::styled(format!("{:>num_w$} {:>num_w$} ", num(old), num(new)), t.dim),
+                    Span::styled(
+                        format!("{:>num_w$} {:>num_w$} ", num(old), num(new)),
+                        numbers,
+                    ),
                     Span::styled(format!("{mark} "), style),
                 ];
-                // Syntax colour replaces the line's colour; the sign keeps
-                // it (doc 18: colour only on the signs, NEX-72).
+                // Syntax colour replaces the line's colour in the code
+                // (NEX-72). A file has it on every line or on none
+                // (`set_colours`): until it arrives, the code takes the
+                // line's colour.
                 let paint = self
                     .paint
                     .get(at)
                     .and_then(Option::as_deref)
                     .filter(|_| t.syntax);
-                // Changed words in reverse video: seen without colour, in
-                // ascii, on light and dark backgrounds (NEX-47).
+                // Changed words in reverse video, in the line's own colour:
+                // seen without colour, in ascii, on light and dark
+                // backgrounds (NEX-47, NEX-155).
+                let changed_style = style.add_modifier(Modifier::REVERSED);
                 let mut body: Vec<Span<'static>> = Vec::new();
                 let mut used = 0;
                 for (i, c) in text.chars().enumerate().skip(self.left) {
@@ -476,18 +504,16 @@ impl DiffView {
                         break;
                     }
                     used += w;
-                    let on = changed.iter().any(|r| r.contains(&i));
-                    let base = match paint {
-                        None => style,
-                        Some(p) => p
-                            .iter()
-                            .find(|(a, b, _)| (*a..*b).contains(&i))
-                            .map_or(Style::new(), |(_, _, c)| Theme::syntax_colour(*c)),
-                    };
-                    let want = if on {
-                        base.add_modifier(Modifier::REVERSED)
+                    let want = if changed.iter().any(|r| r.contains(&i)) {
+                        changed_style
                     } else {
-                        base
+                        match paint {
+                            None => style,
+                            Some(p) => p
+                                .iter()
+                                .find(|(a, b, _)| (*a..*b).contains(&i))
+                                .map_or(Style::new(), |(_, _, c)| t.syntax_colour(*c)),
+                        }
                     };
                     match body.last_mut() {
                         Some(last) if last.style == want => last.content.to_mut().push(c),
@@ -889,6 +915,24 @@ mod tests {
             marked(&[thread("LEFT", 2)]),
             (vec![(Context, false), (Removed, true), (Added, false)], 1)
         );
+    }
+
+    /// NEX-155: a file takes syntax colour on every line or on none, so it
+    /// never mixes coloured lines with plain ones.
+    #[test]
+    fn a_file_takes_colour_on_every_line_or_none() {
+        let run = || {
+            Some(vec![Run {
+                start: 0,
+                end: 1,
+                colour: 3,
+            }])
+        };
+        let mut v = view();
+        v.set_colours("a.rs", &[run(), None, run()]);
+        assert!(v.paint.iter().all(Option::is_none));
+        v.set_colours("a.rs", &[run(), run(), run()]);
+        assert_eq!(v.paint.iter().filter(|p| p.is_some()).count(), 3);
     }
 
     /// NEX-47: word-level changes are found once, when the diff arrives,

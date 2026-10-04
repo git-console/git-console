@@ -237,11 +237,36 @@ pub fn parse_patch(patch: &str) -> Result<Vec<Hunk>, String> {
 /// comparison would cost more than it tells (doc 18).
 pub const WORD_DIFF_MAX: usize = 400;
 
-/// Removed and added lines of a hunk to compare word by word (NEX-47):
-/// a run of removed lines right before a run of added lines of the same
-/// length pairs line by line, as git's diff-highlight does. Returns index
-/// pairs into `lines`: (removed, added).
-pub fn pairs(lines: &[DiffLine]) -> Vec<(usize, usize)> {
+/// A removed and an added line of a hunk that pair, by index into its
+/// lines, with their changed words (`word_changes`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pair {
+    pub removed: usize,
+    pub added: usize,
+    pub old: Changed,
+    pub new: Changed,
+}
+
+/// The removed and added lines of a hunk that pair for word-level
+/// changes. `texts`: each line's text as shown, in the order of `lines`.
+///
+/// A run of removed lines right before a run of added lines of the same
+/// length pairs line by line, as git's diff-highlight does (NEX-47). Runs
+/// of other lengths pair by likeness, as delta does (NEX-155): each removed
+/// line, in order, takes the first later added line that is at least half
+/// the same. That search compares at most as many line pairs as the block
+/// has lines, so a big block costs no more than one comparison per line.
+/// Lines that are not alike enough do not pair.
+pub fn pairs<S: AsRef<str>>(lines: &[DiffLine], texts: &[S]) -> Vec<Pair> {
+    let pair = |removed: usize, added: usize| {
+        let (old, new) = word_changes(texts[removed].as_ref(), texts[added].as_ref())?;
+        Some(Pair {
+            removed,
+            added,
+            old,
+            new,
+        })
+    };
     let mut out = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -258,7 +283,25 @@ pub fn pairs(lines: &[DiffLine]) -> Vec<(usize, usize)> {
             i += 1;
         }
         if i - added == added - removed {
-            out.extend((0..added - removed).map(|k| (removed + k, added + k)));
+            out.extend((0..added - removed).filter_map(|k| pair(removed + k, added + k)));
+            continue;
+        }
+        // Comparisons left in this block, and the first added line free.
+        let mut tries = i - removed;
+        let mut next = added;
+        for r in removed..added {
+            let end = i.min(next + tries);
+            match (next..end).find_map(|a| pair(r, a)) {
+                Some(p) => {
+                    tries -= p.added + 1 - next;
+                    next = p.added + 1;
+                    out.push(p);
+                }
+                None => tries -= end - next,
+            }
+            if tries == 0 {
+                break;
+            }
         }
     }
     out
@@ -297,14 +340,49 @@ pub type Changed = Vec<std::ops::Range<usize>>;
 /// The changed tokens of two paired lines, as char ranges of each (NEX-47).
 /// `None` when a line is longer than `WORD_DIFF_MAX`, or when less than
 /// half of the tokens are the same: then the whole line is the change.
+/// Spaces do not count as the same (NEX-155): indented lines share many,
+/// and a comment would pair with the code below it.
 pub fn word_changes(old: &str, new: &str) -> Option<(Changed, Changed)> {
-    use similar::{Algorithm, DiffOp, capture_diff_slices, get_diff_ratio};
+    use similar::{Algorithm, DiffOp, capture_diff_slices};
     if old.chars().count() > WORD_DIFF_MAX || new.chars().count() > WORD_DIFF_MAX {
         return None;
     }
     let (a, b) = (tokens(old), tokens(new));
+    let solid = |t: &[&str]| t.iter().filter(|s| !s.trim().is_empty()).count();
+    // A cheap bound first: no more tokens can be the same than both lines
+    // hold. It turns most unlike pairs away before the diff, which costs
+    // more on unlike lines (NEX-155: pairing tries several lines).
+    fn sorted<'a>(t: &[&'a str]) -> Vec<&'a str> {
+        let mut s: Vec<&str> = t.iter().copied().filter(|s| !s.trim().is_empty()).collect();
+        s.sort_unstable();
+        s
+    }
+    let (sa, sb) = (sorted(&a), sorted(&b));
+    let (mut i, mut j, mut common) = (0, 0, 0);
+    while i < sa.len() && j < sb.len() {
+        match sa[i].cmp(sb[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                common += 1;
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    if 4 * common < sa.len() + sb.len() {
+        return None;
+    }
     let ops = capture_diff_slices(Algorithm::Myers, &a, &b);
-    if get_diff_ratio(&ops, a.len(), b.len()) < 0.5 {
+    let same: usize = ops
+        .iter()
+        .map(|op| match *op {
+            DiffOp::Equal { old_index, len, .. } => solid(&a[old_index..old_index + len]),
+            _ => 0,
+        })
+        .sum();
+    // The share of tokens that are the same, 2 × same / all, under one half.
+    if 4 * same < solid(&a) + solid(&b) {
         return None;
     }
     // Char offset of each token start, and of the end.
@@ -598,13 +676,60 @@ mod tests {
         assert!(sides(&hunks, None).is_err());
     }
 
+    /// The (removed, added) index pairs of a hunk's first hunk.
+    fn paired(patch: &str) -> Vec<(usize, usize)> {
+        let hunks = parse_patch(patch).unwrap();
+        let texts: Vec<&str> = hunks[0].lines.iter().map(|l| l.text.as_str()).collect();
+        pairs(&hunks[0].lines, &texts)
+            .into_iter()
+            .map(|p| (p.removed, p.added))
+            .collect()
+    }
+
     /// NEX-47: runs of removed and added lines of the same length pair
-    /// line by line; runs of other lengths do not pair.
+    /// line by line, when the lines are alike enough.
     #[test]
     fn removed_and_added_runs_pair_line_by_line() {
-        let hunks = parse_patch("@@ -1,6 +1,7 @@\n a\n-b\n-c\n+B\n+C\n d\n-e\n+E\n+F\n f").unwrap();
-        // b-c pairs with B-C; e does not pair with E-F.
-        assert_eq!(pairs(&hunks[0].lines), [(1, 3), (2, 4)]);
+        let patch = "@@ -1,4 +1,4 @@\n a\n-let b = 1;\n-let c = 2;\n+let b = 10;\n+something else entirely\n d";
+        // b pairs with b; c is too unlike its partner.
+        assert_eq!(paired(patch), [(1, 3)]);
+    }
+
+    /// NEX-155: runs of other lengths pair by likeness, in order: a
+    /// comment added before a changed line pairs with nothing.
+    #[test]
+    fn unequal_runs_pair_by_likeness() {
+        // Indented as shown (a tab is four spaces): the shared indent must
+        // not pair the comment.
+        let patch = "@@ -1,4 +1,5 @@\n func f() {\n-    if width < 80 {\n-        return fmt.Sprintf(\"narrow: %d\", width)\n+    // Narrow terminals use one column.\n+    if width < 100 {\n+        return fmt.Sprintf(\"narrow: %d columns\", width)\n }";
+        assert_eq!(paired(patch), [(1, 4), (2, 5)]);
+        let hunks = parse_patch(patch).unwrap();
+        let texts: Vec<&str> = hunks[0].lines.iter().map(|l| l.text.as_str()).collect();
+        let p = &pairs(&hunks[0].lines, &texts)[0];
+        assert_eq!((p.old.len(), p.old[0].clone()), (1, 15..17));
+        assert_eq!((p.new.len(), p.new[0].clone()), (1, 15..18));
+        // One removed line against two added ones.
+        let patch =
+            "@@ -1,1 +1,2 @@\n-let _guard = lock.lock();\n+let guard = lock.lock();\n+drop(guard);";
+        assert_eq!(paired(patch), [(0, 1)]);
+    }
+
+    /// NEX-155: the search for a partner is bounded: a block compares at
+    /// most as many line pairs as it has lines. A removed line that matches
+    /// nothing uses up the tries; the next one finds no partner it would
+    /// have found with more.
+    #[test]
+    fn the_partner_search_is_bounded() {
+        let mut patch =
+            String::from("@@ -1,2 +1,40 @@\n-unlike anything below\n-let x = compute(1);");
+        for i in 0..39 {
+            patch.push_str(&format!("\n+other_{i}()"));
+        }
+        patch.push_str("\n+let x = compute(2);");
+        assert_eq!(paired(&patch), []);
+        // With the far line near, it pairs.
+        let near = "@@ -1,2 +1,3 @@\n-unlike anything below\n-let x = compute(1);\n+other()\n+let x = compute(2);\n+more()";
+        assert_eq!(paired(near), [(1, 3)]);
     }
 
     /// Only the changed tokens are marked; code splits into identifiers
@@ -628,5 +753,13 @@ mod tests {
         );
         let long = "x ".repeat(WORD_DIFF_MAX);
         assert_eq!(word_changes(&long, &format!("{long}y")), None);
+        // NEX-155: shared indent and spaces do not make lines alike.
+        assert_eq!(
+            word_changes(
+                "    if width < 80 {",
+                "    // Narrow terminals use one column."
+            ),
+            None
+        );
     }
 }

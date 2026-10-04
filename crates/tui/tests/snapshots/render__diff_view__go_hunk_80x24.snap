@@ -1,0 +1,29 @@
+---
+source: crates/tui/tests/render.rs
+expression: "painted(&h, 80, 24)"
+---
+ ngt   <j/k> scroll  <:> command  <esc> back  <?> help +7  <q> quit
+ org/api-gateway#4812 · 1 file · +3 -2 · on 3f7d57f · fetched 2m ago
+.................................gg.rr
+─ M pkg/browse.go  +3 -2 ───────────────────────────────────────────────────────
+ @@ -7,8 +7,9 @@ import (
+ccccccccccccccccccccccccc
+  7  7
+  8  8   // NewCmdBrowse shows the extension browser.
+.........KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
+  9  9   func NewCmdBrowse(width int) string {
+.........mmmm.bbbbbbbbbbbb.......mmm..mmmmmm
+ 10    -     if width < 80 {
+.rrrrrrrr....mm.......m.rr
+ 11    -         return fmt.Sprintf("narrow: %d", width)
+.rrrrrrrr........mmmmmm.............yyyyyyyyyyyy
+    10 +     // Narrow terminals use one column.
+.gggggggg....KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
+    11 +     if width < 100 {
+.gggggggg....mm.......m.ggg
+    12 +         return fmt.Sprintf("narrow: %d columns", width)
+.gggggggg........mmmmmm.............yyyyyyyyyyyggggggggy
+ 12 13       }
+ 13 14       return strings.Repeat("-", width)
+.............mmmmmm................yyy
+ 14 15   }

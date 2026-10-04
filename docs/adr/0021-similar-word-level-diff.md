@@ -39,4 +39,20 @@ view now only swaps the rows in (microseconds).
 - One crate. similar 3.x exists; staying on 2.7 keeps one version, the one
   insta uses.
 - Runs of unequal length do not pair (as in diff-highlight); delta's
-  Levenshtein pairing is a possible later step.
+  Levenshtein pairing is a possible later step. (Done in NEX-155; see the
+  note.)
+
+## Note, 2026-10-04 (NEX-155)
+
+- Runs of unequal length now pair by likeness, as delta does: each
+  removed line, in order, takes the first later added line that is at
+  least half the same. Equal runs still pair line by line. The search
+  compares at most as many line pairs as the block has lines.
+- Spaces no longer count as the same: shared indent made a comment look
+  like the code below it. A cheap bound (the tokens both lines hold)
+  turns most unlike pairs away before the diff.
+- Measured (release, Apple silicon), 20,000 changed lines in the worker:
+  equal pairs 42 ms; blocks of 3 against 4, alike 39 ms, unlike 48 ms
+  (168 ms without the bound).
+- Changed words are reversed in the line's own red or green, not in the
+  syntax colour of the token (ADR 0022 note).

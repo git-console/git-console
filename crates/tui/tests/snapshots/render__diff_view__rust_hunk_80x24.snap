@@ -1,0 +1,41 @@
+---
+source: crates/tui/tests/render.rs
+expression: "painted(&h, 80, 24)"
+---
+ ngt   <j/k> scroll  <:> command  <esc> back  <?> help +7  <q> quit
+ org/api-gateway#4812 · 1 file · +3 -2 · on 3f7d57f · fetched 2m ago
+.................................gg.rr
+─ M src/block.rs  +3 -2 ────────────────────────────────────────────────────────
+ @@ -5,14 +5,16 @@
+cccccccccccccccccc
+  5  5      and a title. */
+.........KKKKKKKKKKKKKKKKKK
+  6  6   impl Widget for Block<'_> {
+.........mmmm........mmm.yyyyy..m
+  7  7       fn render(self, area: Rect, buf: &mut Buffer) {
+.............mm.bbbbbb........................mmmm
+     8 +         // Draw the border first.
+.gggggggg........KKKKKKKKKKKKKKKKKKKKKKKKK
+  8  9           let inner = self.inner(area);
+.................mmm.......m......bbbbb
+  9    -         buf.set_string(inner.x, inner.y, "name", Style::default());
+.rrrrrrrr............bbbbbbbbbb...................yrrrry.........rrrrrrr
+    10 +         buf.set_string(inner.x, inner.y, "title", Style::new());
+.gggggggg............bbbbbbbbbb...................ygggggy.........ggg
+    11 +         self.render_title(area, buf);
+.gggggggg.............bbbbbbbbbbbb
+ 10 12       }
+ 11 13   }
+ 12 14
+ 13 15   impl Block<'_> {
+.........mmmm.yyyyy..m
+ 14 16       /// The area inside the border.
+.............KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
+ 15 17       pub fn inner(&self, area: Rect) -> Rect {
+.............mmm.mm.bbbbb.m
+ 16    -         area.inner(Margin::new(1, 1))
+.rrrrrrrr.............bbbbb.............r..y
+    18 +         area.inner(Margin::new(2, 1))
+.gggggggg.............bbbbb.............g..y
+ 17 19       }
+ 18 20   }

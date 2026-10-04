@@ -67,6 +67,14 @@ Stage 1, now:
    syntaxes load on the first diff open; lines over 400 characters and
    container grammars stay plain.
 
+Note, 2026-10-04 (NEX-155): "colour only on the signs" read badly once
+syntax colour came (item 3): the code took the line's place, and the
+`ansi` theme drew strings and comments in the diff's green. Now the line
+numbers and the sign carry the line's red or green, code never uses red,
+green or cyan, changed words are reversed in the line's colour, unequal
+blocks pair by likeness, and a file is coloured on every line or on none.
+Details in the notes of ADR 0021 and ADR 0022.
+
 Stage 2, later: full-file context (blobs by SHA, cached for ever) for
 correct multi-line colours; optional truecolor backgrounds with
 terminal-colorsaurus; a blue/orange colour-blind palette. Not tree-sitter:

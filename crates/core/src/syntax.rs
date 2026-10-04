@@ -5,6 +5,10 @@
 //! or a string (delta #117). So each side of a file is coloured from its
 //! first line, and the hunk lines take their colours from there. Runs in a
 //! worker, never on the render path.
+//!
+//! Code never takes the diff's own colours (NEX-155): red and green mark
+//! removed and added lines, cyan the hunk header. The theme is changed
+//! once, when it loads (`code_colour`).
 
 use std::sync::LazyLock;
 
@@ -15,9 +19,14 @@ use two_face::theme::EmbeddedThemeName;
 
 use crate::diff::{Hunk, LineKind, sides};
 
-/// Lines longer than this, in chars, stay plain, and so does the rest of
-/// their side: the colour after an uncoloured line is not known (doc 18).
+/// A file with a line longer than this, in chars, before or in its hunks
+/// stays plain: the colour after an uncoloured line is not known (doc 18),
+/// and one file never mixes two looks (NEX-155).
 pub const LINE_MAX: usize = 400;
+
+/// Palette indexes code never takes (NEX-155): red and green (normal and
+/// bright) mark removed and added lines, cyan the hunk header.
+pub const DIFF_COLOURS: [u8; 6] = [1, 2, 6, 9, 10, 14];
 
 /// Chars `start..end` of a line in colour `colour`, an index into the
 /// terminal's palette (0–7 normal, 8–15 bright). Other chars keep the
@@ -35,10 +44,50 @@ pub type LineColours = Option<Vec<Run>>;
 /// Loaded on the first use: about 12 ms (doc 23).
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
 static THEME: LazyLock<Theme> = LazyLock::new(|| {
-    two_face::theme::extra()
+    let mut theme = two_face::theme::extra()
         .get(EmbeddedThemeName::Ansi)
-        .clone()
+        .clone();
+    for item in &mut theme.scopes {
+        let scope = item
+            .scope
+            .selectors
+            .first()
+            .and_then(|s| s.path.as_slice().first())
+            .map(|s| s.build_string())
+            .unwrap_or_default();
+        // Alpha 0: `r` is a palette index (see `colour_lines`).
+        if let Some(c) = item.style.foreground.as_mut().filter(|c| c.a == 0) {
+            match code_colour(&scope, c.r) {
+                Some(index) => c.r = index,
+                // Alpha 1: the terminal's own colour.
+                None => c.a = 1,
+            }
+        }
+    }
+    theme
 });
+
+/// The colour code in `scope` takes instead of the theme's `index`
+/// (NEX-155). Code keeps yellow, blue, magenta and bright black; `None`
+/// is the terminal's own colour.
+fn code_colour(scope: &str, index: u8) -> Option<u8> {
+    let is = |prefix: &str| scope.starts_with(prefix);
+    match index {
+        // Comments in bright black, as most themes dim them.
+        2 | 10 if is("comment") || is("punctuation.definition.comment") => Some(8),
+        // Strings, and the rest of the green.
+        2 | 10 => Some(3),
+        // Tags (JSX, HTML) and links.
+        1 | 9 => Some(4),
+        // Built-in functions, as other functions.
+        6 | 14 if is("support.function") => Some(4),
+        6 | 14 if is("constant.character.escape") => Some(5),
+        6 | 14 if is("string.regexp") || is("constant.other.color") => Some(3),
+        // Labels and parameters.
+        6 | 14 => None,
+        other => Some(other),
+    }
+}
 
 /// The language of a file, by its name, its extension, then its first line
 /// (`#!/bin/sh`). `None` for plain text.
@@ -57,8 +106,9 @@ fn language(path: &str, first_line: Option<&str>) -> Option<&'static SyntaxRefer
 
 /// The colours of every line of each hunk of a file, in order (the lines
 /// of `parse_patch`). `new` is the file's text at the head; see
-/// `diff::sides` for when it is needed. `Ok(None)`: no known language, so
-/// the file stays plain. An error: `new` does not match the diff.
+/// `diff::sides` for when it is needed. `Ok(None)`: the file stays plain,
+/// because its language is not known or a line could not be coloured
+/// (one look per file, NEX-155). An error: `new` does not match the diff.
 pub fn colour_file(
     path: &str,
     hunks: &[Hunk],
@@ -80,15 +130,19 @@ pub fn colour_file(
         n.and_then(|n| side.get((n as usize).checked_sub(1)?).cloned())
             .flatten()
     };
-    Ok(Some(
-        lines()
-            .map(|l| match l.kind {
-                LineKind::Removed => at(&old, l.old),
-                LineKind::Context | LineKind::Added => at(&new, l.new),
-                LineKind::NoNewline => None,
-            })
-            .collect(),
-    ))
+    let colours: Vec<LineColours> = lines()
+        .map(|l| match l.kind {
+            LineKind::Removed => at(&old, l.old),
+            LineKind::Context | LineKind::Added => at(&new, l.new),
+            LineKind::NoNewline => None,
+        })
+        .collect();
+    // A line without colour (one too long, or after one) would mix two
+    // looks in one file: then the whole file stays plain.
+    let whole = lines()
+        .zip(&colours)
+        .all(|(l, c)| l.kind == LineKind::NoNewline || c.is_some());
+    Ok(whole.then_some(colours))
 }
 
 /// The colours of `lines[..upto]`, from the first line on.
@@ -206,15 +260,63 @@ mod tests {
         assert!(colour_file("script/run", &hunks, None).unwrap().is_some());
     }
 
-    /// A long line leaves the rest of its side plain: its colour state is
-    /// not known after it.
+    /// A long line leaves the whole file plain: its colour state is not
+    /// known after it, and one file never mixes two looks (NEX-155).
     #[test]
-    fn after_a_long_line_the_side_stays_plain() {
+    fn a_long_line_leaves_the_file_plain() {
         let long = format!("let s = \"{}\";", "x".repeat(LINE_MAX));
         let patch = format!("@@ -0,0 +1,3 @@\n+let a = 1;\n+{long}\n+let b = 2;");
         let hunks = parse_patch(&patch).unwrap();
-        let got = colour_file("a.rs", &hunks, None).unwrap().unwrap();
-        assert!(got[0].as_ref().is_some_and(|r| !r.is_empty()));
-        assert_eq!(got[1..], [None, None]);
+        assert_eq!(colour_file("a.rs", &hunks, None), Ok(None));
+        // At the limit, the file takes colour.
+        let fits = format!("let s = \"{}\";", "x".repeat(LINE_MAX - 11));
+        let patch = format!("@@ -0,0 +1,3 @@\n+let a = 1;\n+{fits}\n+let b = 2;");
+        let hunks = parse_patch(&patch).unwrap();
+        assert!(colour_file("a.rs", &hunks, None).unwrap().is_some());
+    }
+
+    /// NEX-155: code never takes red or green, which mark removed and
+    /// added lines, nor cyan, the hunk header's colour. Checked on the
+    /// theme and on real code: comments, strings, JSX tags, escapes.
+    #[test]
+    fn code_never_takes_the_diff_colours() {
+        for item in &THEME.scopes {
+            if let Some(c) = item.style.foreground.filter(|c| c.a == 0) {
+                assert!(!DIFF_COLOURS.contains(&c.r), "{:?}: {}", item.scope, c.r);
+            }
+        }
+        let samples = [
+            (
+                "a.go",
+                "// A comment.\nfunc f(w int) string {\n\treturn fmt.Sprintf(\"%d\\n\", len(\"x\"))\n}",
+            ),
+            (
+                "a.rs",
+                "/* block */\nfn f(area: Rect) -> &'static str {\n    let re = r\"\\d+\"; // note\n    \"text\"\n}",
+            ),
+            (
+                "a.tsx",
+                "// A view.\nexport const V = ({ name }: Props) => <div className=\"x\">{`hi ${name}`}</div>;",
+            ),
+        ];
+        for (path, text) in samples {
+            let lines: Vec<&str> = text.lines().collect();
+            let colours = alone(path, &lines);
+            let used: Vec<u8> = colours
+                .iter()
+                .flatten()
+                .flatten()
+                .map(|r| r.colour)
+                .collect();
+            assert!(!used.is_empty(), "{path}");
+            for c in &used {
+                assert!(!DIFF_COLOURS.contains(c), "{path}: colour {c}");
+            }
+        }
+        // Comments in bright black, strings in yellow.
+        let go = alone("a.go", &["// A comment.", "var s = \"x\""]);
+        assert_eq!(go[0].as_ref().unwrap()[0].colour, 8);
+        let string = go[1].as_ref().unwrap().iter().find(|r| r.start == 8);
+        assert_eq!(string.map(|r| r.colour), Some(3));
     }
 }
