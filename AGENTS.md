@@ -377,6 +377,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Live checks start on the founder's review queue, which holds private
   repos. Do not capture the list screen; filter views to a public repo
   (`:landed --repo cli/cli`) first.
+  A config with only public sections is not enough: the built-in
+  `:next` searches run on the alerts timer and add the founder's private
+  repos to "my world", so activity and landed show them (NEX-87).
 - Never start a real browser in a test or live check: set `GH_BROWSER`
   to a script that logs its arguments (NEX-70).
 - Another session can switch branches in the main checkout while you
