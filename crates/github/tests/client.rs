@@ -100,7 +100,7 @@ async fn maps_a_search_answer_exactly() {
         .await;
 
     let r = gh.search_prs("is:pr review-requested:@me").await.unwrap();
-    assert!(r.complete);
+    assert!(r.complete && r.read_all);
     assert_eq!((r.total, r.prs.len()), (3, 3));
 
     let p = &r.prs[0];
@@ -305,7 +305,7 @@ async fn follows_pages_and_marks_capped_results_incomplete() {
         .mount(&server)
         .await;
     let r = gh.search_prs("q").await.unwrap();
-    assert!(!r.complete);
+    assert!(!r.complete && !r.read_all);
     assert_eq!(r.total, 1_500);
 }
 
@@ -506,6 +506,7 @@ mod access {
         let r = gh.search_prs("is:pr").await.unwrap();
         assert_eq!(r.prs.len(), 1);
         assert!(!r.complete, "a hidden PR makes the result incomplete");
+        assert!(r.read_all, "but every page was read (NEX-140)");
         let h = r.hidden.unwrap();
         assert_eq!(h.count, 1);
         assert!(h.why.contains("SAML single sign-on"), "{}", h.why);
@@ -750,7 +751,8 @@ async fn pages_that_shift_while_read_are_incomplete() {
         )))
         .mount(&server)
         .await;
-    assert!(!gh.search_prs("q").await.unwrap().complete);
+    let r = gh.search_prs("q").await.unwrap();
+    assert!(!r.complete && !r.read_all);
 
     // A PR repeats across pages: kept once, result incomplete.
     let (server, gh) = setup().await;
@@ -774,7 +776,7 @@ async fn pages_that_shift_while_read_are_incomplete() {
         .await;
     let r = gh.search_prs("q").await.unwrap();
     assert_eq!(r.prs.len(), 1);
-    assert!(!r.complete);
+    assert!(!r.complete && !r.read_all);
 }
 
 #[tokio::test]
@@ -2456,6 +2458,102 @@ mod pr_states {
                 ("C".to_owned(), Some(PrState::Open)),
             ]
         );
+    }
+
+    /// NEX-140: a PR an organization hides from the token (SAML SSO) gets
+    /// `null` and a `FORBIDDEN` error; the rest of the batch is read. The
+    /// hidden PR is left out: its state is not known, it is not gone.
+    #[tokio::test]
+    async fn a_pr_sso_hides_is_left_out_and_the_rest_are_read() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(asked(&["A", "B"]))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "x-github-sso",
+                        "required; url=https://github.com/orgs/acme/sso?authorization_request=A1",
+                    )
+                    .set_body_json(json!({
+                        "data": { "nodes": [node("A", "CLOSED"), Value::Null] },
+                        "errors": [ { "type": "FORBIDDEN", "path": ["nodes", 1],
+                                      "extensions": { "saml_failure": true },
+                                      "locations": [ { "line": 2, "column": 3 } ],
+                                      "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." } ]
+                    })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let got = gh
+            .pr_states(&["A".to_owned(), "B".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(got, [("A".to_owned(), Some(PrState::Closed))]);
+    }
+
+    /// NEX-140: a hidden PR before a gone one in one batch. The batch is
+    /// read in halves: the gone PR is `None`, the hidden one left out.
+    #[tokio::test]
+    async fn a_batch_with_a_hidden_and_a_gone_pr_is_read_in_halves() {
+        let (server, gh) = setup().await;
+        let hidden = || {
+            json!({ "type": "FORBIDDEN", "path": ["nodes", 0],
+                    "extensions": { "saml_failure": true },
+                    "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." })
+        };
+        for (ids, answer) in [
+            (
+                vec!["A", "B", "C"],
+                json!({
+                    "data": { "nodes": [Value::Null, Value::Null, node("C", "OPEN")] },
+                    "errors": [ hidden(),
+                                { "type": "NOT_FOUND", "path": ["nodes", 1],
+                                  "message": "Could not resolve to a node with the global id of 'B'" } ]
+                }),
+            ),
+            (
+                vec!["A"],
+                json!({ "data": { "nodes": [Value::Null] }, "errors": [hidden()] }),
+            ),
+            (
+                vec!["B", "C"],
+                json!({
+                    "data": { "nodes": [Value::Null, node("C", "OPEN")] },
+                    "errors": [ { "type": "NOT_FOUND", "path": ["nodes", 0],
+                                  "message": "Could not resolve to a node with the global id of 'B'" } ]
+                }),
+            ),
+            (vec!["B"], gone_one("B")),
+            (
+                vec!["C"],
+                json!({ "data": { "nodes": [node("C", "OPEN")] } }),
+            ),
+        ] {
+            Mock::given(method("POST"))
+                .and(asked(&ids))
+                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+                .mount(&server)
+                .await;
+        }
+        let ids: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
+        let mut got = gh.pr_states(&ids).await.unwrap();
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            got,
+            [
+                ("B".to_owned(), None),
+                ("C".to_owned(), Some(PrState::Open)),
+            ]
+        );
+    }
+
+    fn gone_one(id: &str) -> Value {
+        json!({
+            "data": { "nodes": [Value::Null] },
+            "errors": [ { "type": "NOT_FOUND", "path": ["nodes", 0],
+                          "message": format!("Could not resolve to a node with the global id of '{id}'") } ]
+        })
     }
 
     /// Any other failure fails the read: nothing is guessed.

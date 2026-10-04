@@ -96,6 +96,7 @@ pub fn app_with_full_list() -> (App, Sink) {
             last_synced_at_ms: Some(NOW),
             last_synced_end_ms: None,
             complete: Some(true),
+            read_all: Some(true),
             total: Some(LIST_LIMIT as u64),
             last_error: None,
             next_allowed_at_ms: None,

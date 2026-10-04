@@ -85,6 +85,29 @@ pub fn of_queue(shown: &crate::next::Shown, on: &[Kind]) -> Prs {
         .collect()
 }
 
+/// The kinds whose search this read of `:next` got whole: complete, or
+/// missing only PRs an organization hides from the token (NEX-140). For
+/// those, a PR that is not in the read left the search.
+pub fn complete_kinds(shown: &crate::next::Shown, on: &[Kind]) -> Vec<Kind> {
+    use crate::next::Source;
+    let whole = |src: Source| {
+        shown.queue.sources.iter().any(|(s, st)| {
+            *s == src
+                && st
+                    .as_ref()
+                    .is_some_and(crate::cache::SyncStatus::complete_for_token)
+        })
+    };
+    on.iter()
+        .copied()
+        .filter(|k| match k {
+            Kind::ReviewRequested => whole(Source::ReviewRequested),
+            Kind::CiFailedOnMine => whole(Source::Mine),
+            Kind::MainRed => false,
+        })
+        .collect()
+}
+
 /// Per repo, whether its newest landed commit's CI is red, from one read
 /// of `:landed` (rows newest first). Only settled CI counts: running or
 /// unknown CI says nothing.

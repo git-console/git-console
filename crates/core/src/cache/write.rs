@@ -237,6 +237,9 @@ pub struct SectionFetch {
     pub prs: Vec<PrRecord>,
     /// PRs an organization kept from the token (NEX-63).
     pub hidden: Option<crate::provider::Hidden>,
+    /// Every page loaded in one stable walk; with `hidden`, the hidden PRs
+    /// are the only ones missing (NEX-140). True when `complete` is.
+    pub read_all: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -320,8 +323,9 @@ pub(super) fn record_section_fetch(
         tx.execute(
             "INSERT INTO sync_state (scope, last_synced_at_ms, last_attempt_at_ms,
                                      last_complete, last_total, last_error, last_error_code,
-                                     hidden_count, hidden_why, hidden_hint, last_synced_end_ms)
-             VALUES (?1, ?2, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?7, ?9)
+                                     hidden_count, hidden_why, hidden_hint, last_synced_end_ms,
+                                     last_read_all)
+             VALUES (?1, ?2, ?2, ?3, ?4, NULL, NULL, ?5, ?6, ?7, ?9, ?11)
              ON CONFLICT (scope) DO UPDATE SET
                last_synced_at_ms = excluded.last_synced_at_ms,
                last_synced_end_ms = excluded.last_synced_end_ms,
@@ -332,6 +336,7 @@ pub(super) fn record_section_fetch(
                                          ELSE max(coalesce(last_attempt_at_ms, 0),
                                                   excluded.last_attempt_at_ms) END,
                last_complete = excluded.last_complete,
+               last_read_all = excluded.last_read_all,
                last_total = excluded.last_total,
                last_error = CASE WHEN ?10 THEN NULL ELSE last_error END,
                last_error_code = CASE WHEN ?10 THEN NULL ELSE last_error_code END,
@@ -352,6 +357,7 @@ pub(super) fn record_section_fetch(
                 // A clock step inside the fetch cannot end it before it began.
                 fetch.finished_ms.max(started),
                 newest_attempt,
+                fetch.read_all || fetch.complete,
             ],
         )
         .map_err(|e| Error::cache("record section state", e))?;

@@ -1593,6 +1593,14 @@
             "id": {
               "type": "string"
             },
+            "not_seen_since_ms": {
+              "description": "The last sync of a search that gives one of its reasons did not\nreturn it (an incomplete sync removes nothing), so that reason may\nbe gone: the oldest time such a search last returned it (NEX-140).\n`null`: the last syncs saw it.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "number": {
               "format": "uint64",
               "minimum": 0,
@@ -1650,6 +1658,7 @@
             "read_at_ms",
             "facts_read_at_ms",
             "old_facts",
+            "not_seen_since_ms",
             "snoozed",
             "read_by_viewer",
             "trust"

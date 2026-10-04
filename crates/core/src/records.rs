@@ -568,6 +568,11 @@ pub struct NextPr {
     /// PR is past the 30 details a sync reads. Merge state, queue, checks
     /// and threads may have changed since.
     pub old_facts: bool,
+    /// The last sync of a search that gives one of its reasons did not
+    /// return it (an incomplete sync removes nothing), so that reason may
+    /// be gone: the oldest time such a search last returned it (NEX-140).
+    /// `null`: the last syncs saw it.
+    pub not_seen_since_ms: Option<i64>,
     /// The user snoozed it in the TUI (`z`), and it has not changed since
     /// (NEX-120). It still waits; the user chose to see it later.
     pub snoozed: bool,

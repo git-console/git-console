@@ -730,6 +730,15 @@ ALTER TABLE pull_requests ADD COLUMN read_by_viewer INTEGER
 ALTER TABLE pull_requests ADD COLUMN read_by_viewer_at_ms INTEGER
   CHECK (read_by_viewer IS NULL OR read_by_viewer_at_ms IS NOT NULL);
 "#,
+    // Step 31 (NEX-140): whether a section's last good fetch read every
+    // page. With hidden rows (SAML SSO, OAuth-app rules) it is never
+    // complete, but a member the token can read and the walk did not see
+    // left the search. A complete fetch read every page. NULL: stored
+    // before this step, not known.
+    r#"
+ALTER TABLE sync_state ADD COLUMN last_read_all INTEGER
+  CHECK (last_read_all IN (0, 1) AND (last_complete = 0 OR last_read_all = 1));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -2008,6 +2008,7 @@ mod tests {
                                     pr: fixture_pr(),
                                     reasons: vec![ngt_core::next::Reason::ReviewRequested],
                                     facts_at_ms: None,
+                                    not_seen_since_ms: None,
                                 }],
                                 unknown: ngt_core::next::Unknown::default(),
                                 sources: vec![],

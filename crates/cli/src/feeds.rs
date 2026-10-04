@@ -220,11 +220,18 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
             .map(|r| {
                 let reasons: Vec<&str> = r.reasons.iter().map(|x| x.code()).collect();
                 format!(
-                    "{}#{}  {}  [{}]{}{}{}",
+                    "{}#{}  {}  [{}]{}{}{}{}",
                     clean(&r.pr.pr_ref.full_name),
                     r.pr.pr_ref.number,
                     clean(&r.pr.title),
                     reasons.join(", "),
+                    match r.not_seen_since_ms {
+                        Some(at) => format!(
+                            "  (not in last sync; seen {})",
+                            ngt_core::time::ago(src.now_ms, at)
+                        ),
+                        None => String::new(),
+                    },
                     if r.new_activity() {
                         "  (new activity)"
                     } else {
@@ -255,6 +262,10 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
         let old = q.old_facts(src.now_ms);
         if old > 0 {
             notes.push(format!("{old} with old facts"));
+        }
+        let unseen = q.not_seen();
+        if unseen > 0 {
+            notes.push(format!("{unseen} not in last sync"));
         }
         let failed = q
             .sources

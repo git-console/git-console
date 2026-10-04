@@ -179,26 +179,53 @@ impl NextView {
             None => (ago(ctx.now_ms, row.pr.updated_at_ms), t.dim),
         };
         let reasons = fit(&Self::reasons(row), REASONS_W, ctx.theme.icons.ellipsis);
+        // The last sync of its search did not see it: its reason may be
+        // gone. Dim, with how long ago a sync saw it, as in the list
+        // (NEX-91, NEX-140).
+        let mut tag = match row.not_seen_since_ms {
+            Some(at) => format!("[not seen {}] ", crate::format::age(ctx.now_ms, at)),
+            None => String::new(),
+        };
         // GitHub says the user has not read its latest activity (NEX-119):
         // a tag before the title, as `[draft]` in the list.
-        let tag = if row.new_activity() {
-            "[new activity] "
+        if row.new_activity() {
+            tag.push_str("[new activity] ");
+        }
+        // The tags share the title's room: the age always shows.
+        let fixed = 1 + REASONS_W + 2 + width(&pr_ref) + 2 + 2 + width(&age) + 1;
+        let room = cols.saturating_sub(fixed);
+        // `fit` pads to its width: cut the tags only when they do not fit.
+        let tag = if width(&tag) > room {
+            fit(&tag, room, t.icons.ellipsis)
         } else {
-            ""
+            tag
         };
-        let fixed = 1 + REASONS_W + 2 + width(&pr_ref) + 2 + tag.len() + 2 + width(&age) + 1;
+        let title = fit(
+            &row.pr.title,
+            room.saturating_sub(width(&tag)),
+            t.icons.ellipsis,
+        );
+        let dim = |s: ratatui::style::Style| {
+            if row.not_seen_since_ms.is_some() {
+                t.dim
+            } else {
+                s
+            }
+        };
+        // Old facts keep their warning on a dim row.
+        let age_style = if row.old_facts(ctx.now_ms).is_some() {
+            age_style
+        } else {
+            dim(age_style)
+        };
         Line::from(vec![
             Span::raw(" "),
-            Span::styled(format!("{reasons:<REASONS_W$}"), style),
+            Span::styled(format!("{reasons:<REASONS_W$}"), dim(style)),
             Span::raw("  "),
-            Span::styled(pr_ref, t.title),
+            Span::styled(pr_ref, dim(t.title)),
             Span::raw("  "),
-            Span::styled(tag, t.title),
-            Span::raw(fit(
-                &row.pr.title,
-                cols.saturating_sub(fixed),
-                t.icons.ellipsis,
-            )),
+            Span::styled(tag, dim(t.title)),
+            Span::styled(title, dim(ratatui::style::Style::default())),
             Span::styled(format!("  {age}"), age_style),
         ])
     }
@@ -238,6 +265,13 @@ impl NextView {
         let old = q.old_facts(ctx.now_ms);
         if !self.snoozed && old > 0 {
             spans.push(Span::styled(format!(" · {old} with old facts"), t.warn));
+        }
+        let unseen = q.not_seen();
+        if !self.snoozed && unseen > 0 {
+            spans.push(Span::styled(
+                format!(" · {unseen} not in last sync"),
+                t.warn,
+            ));
         }
         // The stalest search says how old the queue is; one that never
         // synced makes it "not synced yet".

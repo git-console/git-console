@@ -31,6 +31,10 @@ pub struct SearchResult {
     /// Rows an organization kept from this token (SAML SSO, OAuth-app
     /// restrictions, NEX-63). The rest are kept; the result is incomplete.
     pub hidden: Option<Hidden>,
+    /// Every page was read, in one stable walk under the host's cap. With
+    /// `hidden`, the hidden rows are the only ones missing (NEX-140).
+    /// `complete` is `read_all` with nothing hidden.
+    pub read_all: bool,
 }
 
 /// Rows kept from the token, why, and what to do. `why` holds only our
@@ -95,7 +99,9 @@ pub trait Provider {
     /// The state of these PRs (node IDs), at most 100 (NEX-100): after an
     /// incomplete section sync, for the members it did not see. A PR the
     /// host no longer returns (deleted, or out of the token's reach) is
-    /// `None`. A PR it gave no answer for is left out.
+    /// `None`. A PR it gave no answer for is left out, and so is one an
+    /// organization keeps from the token (SAML SSO, OAuth-app rules,
+    /// NEX-140): its state is not known.
     fn pr_states(
         &self,
         node_ids: &[String],

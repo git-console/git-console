@@ -6,9 +6,11 @@
 //! The model is the rule set, written plainly:
 //! - A failed fetch changes no member and no row, and says it failed.
 //! - A complete fetch makes the members exactly what the host listed.
-//! - An incomplete fetch adds what it saw. Unless rows were hidden, it
-//!   drops the unseen members that the host says are no longer open, if
-//!   the state read works.
+//! - An incomplete fetch adds what it saw. It drops the unseen members
+//!   that the host says are no longer open, if the state read works. The
+//!   host gives no state for a hidden PR: it stays.
+//! - A fetch that read every page and missed only hidden PRs drops every
+//!   unseen member that is not hidden, if the state read works (NEX-140).
 //! - A fetch that started before the last good one, by less than a clock
 //!   step, changes no member (a late answer).
 //! - A row's update time never goes back.
@@ -49,9 +51,11 @@ enum Outcome {
     Incomplete {
         seen: u8,
     },
-    /// Like `Incomplete`, and the host says rows were hidden.
+    /// Like `Incomplete`, and the host says rows were hidden: the open
+    /// PRs not seen. With `read_all`, those are the only ones missing.
     Hidden {
         seen: u8,
+        read_all: bool,
     },
     Fails(Failure),
 }
@@ -85,7 +89,8 @@ fn outcome() -> impl Strategy<Value = Outcome> {
     prop_oneof![
         3 => Just(Outcome::Complete),
         2 => any::<u8>().prop_map(|seen| Outcome::Incomplete { seen }),
-        1 => any::<u8>().prop_map(|seen| Outcome::Hidden { seen }),
+        2 => (any::<u8>(), any::<bool>())
+            .prop_map(|(seen, read_all)| Outcome::Hidden { seen, read_all }),
         2 => prop_oneof![
             Just(Failure::RateLimited),
             Just(Failure::Denied),
@@ -110,6 +115,16 @@ fn step() -> impl Strategy<Value = Step> {
         1 => prop_oneof![Just(5i64), Just(20), Just(60)]
             .prop_map(|minutes| Step::Back { minutes }),
     ]
+}
+
+/// Which unseen members a successful fetch drops, if the state read works.
+#[derive(Debug)]
+enum Drops {
+    None,
+    /// Those the host says are no longer open.
+    Closed,
+    /// Every one but these hidden PRs (NEX-140).
+    AllBut(BTreeSet<u64>),
 }
 
 /// What the host holds, and what the cache must hold.
@@ -161,7 +176,7 @@ impl Model {
         started: i64,
         listed: &[(u64, i64)],
         complete: bool,
-        drops: bool,
+        drops: &Drops,
         states_fail: bool,
     ) {
         for (n, updated) in listed {
@@ -187,10 +202,19 @@ impl Model {
             self.last_attempt = Some(started);
             self.failed = false;
         }
-        if drops && !states_fail {
-            let open = &self.open;
-            self.members
-                .retain(|n, seen| *seen >= started || open.get(n) == Some(&true));
+        if states_fail {
+            return;
+        }
+        match drops {
+            Drops::None => {}
+            Drops::Closed => {
+                let open = &self.open;
+                self.members
+                    .retain(|n, seen| *seen >= started || open.get(n) == Some(&true));
+            }
+            Drops::AllBut(hidden) => self
+                .members
+                .retain(|n, seen| *seen >= started || hidden.contains(n)),
         }
     }
 }
@@ -306,7 +330,7 @@ fn run(steps: &[Step], case: u64) -> std::result::Result<(), TestCaseError> {
                     model_clock,
                     0,
                 ));
-                model.fetched(started, &then, true, false, false);
+                model.fetched(started, &then, true, &Drops::None, false);
             }
             Step::Sync {
                 outcome,
@@ -314,16 +338,25 @@ fn run(steps: &[Step], case: u64) -> std::result::Result<(), TestCaseError> {
             } => {
                 let started = model.now;
                 let all = listed(&model.open, &model.updated, None);
-                let (got, complete, drops) = match outcome {
-                    Outcome::Fails(_) | Outcome::Complete => (all.clone(), true, false),
-                    Outcome::Incomplete { seen } => {
-                        (listed(&model.open, &model.updated, Some(seen)), false, true)
+                let (got, complete) = match outcome {
+                    Outcome::Fails(_) | Outcome::Complete => (all.clone(), true),
+                    Outcome::Incomplete { seen } | Outcome::Hidden { seen, .. } => {
+                        (listed(&model.open, &model.updated, Some(seen)), false)
                     }
-                    Outcome::Hidden { seen } => (
-                        listed(&model.open, &model.updated, Some(seen)),
-                        false,
-                        false,
-                    ),
+                };
+                // The open PRs the host hides: it gives no state for them.
+                let hidden: BTreeSet<u64> = match outcome {
+                    Outcome::Hidden { .. } => all
+                        .iter()
+                        .map(|(n, _)| *n)
+                        .filter(|n| !got.iter().any(|(m, _)| m == n))
+                        .collect(),
+                    _ => BTreeSet::new(),
+                };
+                let drops = match outcome {
+                    Outcome::Fails(_) | Outcome::Complete => Drops::None,
+                    Outcome::Hidden { read_all: true, .. } => Drops::AllBut(hidden.clone()),
+                    Outcome::Incomplete { .. } | Outcome::Hidden { .. } => Drops::Closed,
                 };
                 let answer = match outcome {
                     Outcome::Fails(f) => Err(failure(f)),
@@ -336,6 +369,8 @@ fn run(steps: &[Step], case: u64) -> std::result::Result<(), TestCaseError> {
                             why: "an organization hides rows".into(),
                             hint: "Sign in with SSO.".into(),
                         }),
+                        read_all: complete
+                            || matches!(outcome, Outcome::Hidden { read_all: true, .. }),
                     }),
                 };
                 let state = Arc::new(State::default());
@@ -347,6 +382,7 @@ fn run(steps: &[Step], case: u64) -> std::result::Result<(), TestCaseError> {
                     Ok(model
                         .open
                         .iter()
+                        .filter(|(n, _)| !hidden.contains(n))
                         .map(|(n, open)| {
                             let s = if *open {
                                 PrState::Open
@@ -369,7 +405,7 @@ fn run(steps: &[Step], case: u64) -> std::result::Result<(), TestCaseError> {
                 ));
                 match outcome {
                     Outcome::Fails(_) => model.failed_at(started),
-                    _ => model.fetched(started, &got, complete, drops, states_fail),
+                    _ => model.fetched(started, &got, complete, &drops, states_fail),
                 }
             }
         }

@@ -25,7 +25,9 @@ struct Node {
 
 /// The state of each PR. GitHub fails a whole batch when one node is gone
 /// (`NOT_FOUND`, HTTP 200): such a batch is read in halves, and a single
-/// PR it cannot find is `None`. A node that is not a PR is left out.
+/// PR it cannot find is `None`. A node that is not a PR is left out, and
+/// so is one an organization keeps from the token (NEX-140): GitHub
+/// answers `null` and a `FORBIDDEN` error for it, and the rest as usual.
 pub async fn states_of(
     client: &Client,
     node_ids: &[String],
@@ -37,7 +39,7 @@ pub async fn states_of(
             continue;
         }
         match client
-            .graphql::<Data>(STATES, serde_json::json!({ "ids": ids }))
+            .graphql_partial::<Data>(STATES, serde_json::json!({ "ids": ids }))
             .await
         {
             Ok(answer) => out.extend(states_from(client.host(), answer.data)?),

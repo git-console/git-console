@@ -155,6 +155,7 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
         last_synced_at_ms: Some(NOW - ago),
         last_synced_end_ms: None,
         complete: Some(true),
+        read_all: Some(true),
         total: None,
         last_error: error.map(|m| SyncError {
             code: "rate_limited".into(),
@@ -328,6 +329,7 @@ fn list_never_synced_and_failed_says_so() {
             last_synced_at_ms: None,
             last_synced_end_ms: None,
             complete: None,
+            read_all: None,
             total: None,
             last_error: Some(SyncError {
                 code: "network".into(),
@@ -5696,6 +5698,7 @@ mod next_view {
             pr,
             reasons,
             facts_at_ms: None,
+            not_seen_since_ms: None,
         }
     }
 
@@ -5837,6 +5840,58 @@ mod next_view {
         assert_eq!(find("facts 2h ago"), warn);
         assert_eq!(find("facts 3d ago"), warn);
         assert_ne!(find("5h ago"), warn, "a fresh row keeps its update age");
+    }
+
+    /// NEX-140: a row the last sync of its search did not see is dim, with
+    /// how long ago a sync saw it, as in the list; the header counts such
+    /// rows. The first row also has unread activity: both tags show.
+    fn with_not_seen() -> Harness {
+        let mut s = shown();
+        s.queue.rows[0].not_seen_since_ms = Some(NOW - 3 * HOUR);
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, s, false, None);
+        h
+    }
+
+    #[test]
+    fn next_not_seen_80x24() {
+        insta::assert_snapshot!(with_not_seen().screen(80, 24));
+    }
+
+    #[test]
+    fn next_not_seen_200x50() {
+        insta::assert_snapshot!(with_not_seen().screen(200, 50));
+    }
+
+    #[test]
+    fn a_row_not_seen_is_dim() {
+        let h = with_not_seen();
+        let mut terminal = Terminal::new(TestBackend::new(160, 30)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let find = |text: &str| -> (u16, u16) {
+            for y in 0..30u16 {
+                let line: String = (0..160u16)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect();
+                if let Some(at) = line.find(text) {
+                    return (line[..at].chars().count() as u16, y);
+                }
+            }
+            panic!("`{text}` is not on the screen");
+        };
+        let style = |at: (u16, u16)| buf[at].style();
+        let warn = style(find("2 not known"));
+        assert_eq!(style(find("1 not in last sync")), warn);
+        let (x, y) = find("[not seen 3h]");
+        let dim = style((x, y));
+        assert_ne!(dim, warn);
+        // Every text cell of the row is dim, its reasons too.
+        for x in 1..140u16 {
+            if buf[(x, y)].symbol() != " " {
+                assert_eq!(buf[(x, y)].style(), dim, "cell {x} of the row");
+            }
+        }
     }
 
     #[test]

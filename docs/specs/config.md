@@ -223,7 +223,9 @@ approval), no PR details. A rate-limit hold or a backoff waits the round
 as it waits the sections. Each kind is judged by its own search: a
 search that is never complete (an SSO org hides some PRs) still alerts
 on new PRs, and a PR one read left out does not alert again when it is
-back. `r` in `:next` while such a round runs syncs with details right
+back. A search that read every page and missed only the PRs that an
+organization hides (SAML SSO, OAuth-app rules) counts as complete here:
+a PR asked again after it left alerts (NEX-140). `r` in `:next` while such a round runs syncs with details right
 after it, and `:next` reads details when its last full sync is older
 than 5 minutes. `main_red` compares the newest landed commit of each
 repo over the last 30 days, so a quiet repo's first red alerts too. With `main_red` on, my world keeps syncing at the away pace

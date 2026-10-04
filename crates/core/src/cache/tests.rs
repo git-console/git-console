@@ -89,6 +89,7 @@ fn fetch(key: &str, started: i64, complete: bool, prs: Vec<PrRecord>) -> Section
         total: prs.len() as u64,
         prs,
         hidden: None,
+        read_all: complete,
     }
 }
 
@@ -1744,6 +1745,33 @@ async fn the_detail_schema_rejects_bad_rows() {
     }
 }
 
+/// NEX-140: a section's last fetch is stored with whether it read every
+/// page; the schema refuses a complete fetch that did not.
+#[tokio::test]
+async fn a_fetch_stores_whether_it_read_every_page() {
+    let dir = Dir::new("read-all");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut f = fetch("s", 10, false, vec![pr(1, 1, "a", 5)]);
+    f.read_all = true;
+    cache.record_section_fetch(f).await.unwrap();
+    let sync = cache.section("s".into(), 1).await.unwrap().sync.unwrap();
+    assert_eq!((sync.complete, sync.read_all), (Some(false), Some(true)));
+    cache
+        .record_section_fetch(fetch("s", 20, false, vec![pr(1, 1, "a", 5)]))
+        .await
+        .unwrap();
+    let sync = cache.section("s".into(), 1).await.unwrap().sync.unwrap();
+    assert_eq!(sync.read_all, Some(false));
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let bad = "UPDATE sync_state SET last_complete = 1, last_read_all = 0";
+    assert!(conn.execute(bad, []).is_err(), "accepted: {bad}");
+    let bad = "UPDATE sync_state SET last_read_all = 2";
+    assert!(conn.execute(bad, []).is_err(), "accepted: {bad}");
+}
+
 /// NEX-65: the chain and release tables reject rows the code must never
 /// write: a moving tag with a place, two commits with one number, a
 /// release state without its source.
@@ -1837,10 +1865,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 30 to 3, as a cache from an older release would be.
+    // Undo steps 31 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pull_requests DROP COLUMN read_by_viewer_at_ms;
+        "ALTER TABLE sync_state DROP COLUMN last_read_all;
+         ALTER TABLE pull_requests DROP COLUMN read_by_viewer_at_ms;
          ALTER TABLE pull_requests DROP COLUMN read_by_viewer;
          ALTER TABLE pr_detail_state DROP COLUMN stack_json;
          ALTER TABLE pull_requests DROP COLUMN stack_base;
@@ -1940,6 +1969,9 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     assert_eq!(d.stack, None);
     // NEX-119: nor whether it was read.
     assert_eq!(d.read_by_viewer, None);
+    // NEX-140: nor whether its section's last fetch read every page.
+    let sync = c.section("s".into(), 1).await.unwrap().sync.unwrap();
+    assert_eq!((sync.complete, sync.read_all), (Some(true), None));
     // NEX-32: both search indexes hold the old row after the upgrade.
     let hits = |q: &'static str| {
         let c = c.clone();
@@ -4231,6 +4263,35 @@ mod next {
         assert_eq!(at(2).old_facts(NOW), None, "fresh facts");
         assert_eq!(at(3).facts_at_ms, None, "CI comes from the list query");
         assert_eq!(q.old_facts(NOW), 1);
+    }
+
+    /// NEX-140: a row the last sync of its search did not see (it was
+    /// incomplete, so it removed nothing) says so, with when a sync last
+    /// saw it there: its reason may be gone. Each reason is judged by its
+    /// own search.
+    #[tokio::test]
+    async fn a_row_the_last_sync_did_not_see_is_marked() {
+        let dir = Dir::new("next-not-seen");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let asked = Source::ReviewRequested.section().key;
+        let failing = |n| row(n, 10, Some(CiState::Failure), None);
+        store(
+            &cache,
+            Source::ReviewRequested,
+            vec![failing(1), failing(2)],
+        )
+        .await;
+        store(&cache, Source::Mine, vec![failing(3)]).await;
+        cache
+            .record_section_fetch(fetch(&asked, 300, false, vec![failing(1)]))
+            .await
+            .unwrap();
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        let at = |n: u64| q.rows.iter().find(|r| r.pr.id.number == n).unwrap();
+        assert_eq!(at(1).not_seen_since_ms, None);
+        assert_eq!(at(2).not_seen_since_ms, Some(100));
+        assert_eq!(at(3).not_seen_since_ms, None, "its own search saw it");
+        assert_eq!(q.not_seen(), 1);
     }
 
     /// A host merge state alone does not meet the queue's requirement

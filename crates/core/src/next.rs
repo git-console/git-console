@@ -146,6 +146,11 @@ pub struct NextRow {
     /// When the stored detail behind its merge reason (blocked, in the
     /// merge queue, ready to merge) was read. `None`: no such reason.
     pub facts_at_ms: Option<i64>,
+    /// The last sync of a search that gives one of its reasons did not
+    /// return it (an incomplete sync removes nothing), so that reason may
+    /// be gone: the oldest time such a search last returned it (NEX-140).
+    /// `None`: the last syncs saw it.
+    pub not_seen_since_ms: Option<i64>,
 }
 
 impl NextRow {
@@ -197,6 +202,15 @@ pub struct NextQueue {
 }
 
 impl NextQueue {
+    /// Rows that the last sync of a search for one of their reasons did
+    /// not see.
+    pub fn not_seen(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| r.not_seen_since_ms.is_some())
+            .count()
+    }
+
     /// Rows whose merge reason rests on facts older than `STALE_MS`.
     pub fn old_facts(&self, now_ms: i64) -> usize {
         self.rows
@@ -264,6 +278,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 pr: pr.clone(),
                 reasons: vec![reason],
                 facts_at_ms: None,
+                not_seen_since_ms: None,
             });
             rows.len() - 1
         }
@@ -274,7 +289,8 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         .iter()
         .filter(|p| !mine.contains(&p.id))
     {
-        add(pr, Reason::ReviewRequested, &mut rows);
+        let i = add(pr, Reason::ReviewRequested, &mut rows);
+        mark_unseen(&mut rows[i], &inputs.syncs, Source::ReviewRequested, pr);
     }
     for pr in inputs.reviewed.iter().filter(|p| !mine.contains(&p.id)) {
         match pr
@@ -288,7 +304,8 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                     .as_ref()
                     .is_some_and(|d| d.changed_since_my_review())
                 {
-                    add(pr, Reason::ReReview, &mut rows);
+                    let i = add(pr, Reason::ReReview, &mut rows);
+                    mark_unseen(&mut rows[i], &inputs.syncs, Source::Reviewed, pr);
                 }
             }
             _ => unknown.review_not_known += 1,
@@ -367,6 +384,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             if facts_at_ms.is_some() {
                 rows[i].facts_at_ms = facts_at_ms;
             }
+            mark_unseen(&mut rows[i], &inputs.syncs, Source::Mine, pr);
         }
     }
     for row in &mut rows {
@@ -383,6 +401,25 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         rows,
         unknown,
         sources: inputs.syncs,
+    }
+}
+
+/// Mark `row` when the last sync of `source` did not see `pr` in it
+/// (NEX-91), with the oldest time a sync saw it.
+fn mark_unseen(
+    row: &mut NextRow,
+    syncs: &[(Source, Option<SyncStatus>)],
+    source: Source,
+    pr: &PrSummary,
+) {
+    let synced = syncs
+        .iter()
+        .find(|(s, _)| *s == source)
+        .and_then(|(_, st)| st.as_ref()?.last_synced_at_ms);
+    if let (Some(seen), Some(synced)) = (pr.seen_ms, synced)
+        && seen < synced
+    {
+        row.not_seen_since_ms = Some(row.not_seen_since_ms.map_or(seen, |at| at.min(seen)));
     }
 }
 
@@ -481,8 +518,9 @@ pub struct Shown {
 /// Split the queue by the snoozes. A snoozed PR whose fingerprint
 /// changed wakes: it shows again, and its ID is returned so the snooze
 /// can be dropped. Snoozes of PRs no longer in the queue are returned too,
-/// but only when every search completed: a queue read before a sync is
-/// empty, and must not wake everything.
+/// but only when every search completed, or missed only PRs an
+/// organization hides (NEX-140): a queue read before a sync is empty, and
+/// must not wake everything.
 pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<String>) {
     let mut snoozed = Vec::new();
     let mut woken = Vec::new();
@@ -505,7 +543,7 @@ pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<Str
     let complete = queue
         .sources
         .iter()
-        .all(|(_, sync)| sync.as_ref().and_then(|s| s.complete) == Some(true));
+        .all(|(_, sync)| sync.as_ref().is_some_and(SyncStatus::complete_for_token));
     if complete {
         woken.extend(snoozes.keys().filter(|id| !seen.contains(*id)).cloned());
     }
@@ -566,6 +604,7 @@ mod tests {
             last_synced_at_ms: Some(1),
             last_synced_end_ms: None,
             complete: Some(complete),
+            read_all: Some(complete),
             total: None,
             last_error: None,
             next_allowed_at_ms: None,
@@ -582,10 +621,61 @@ mod tests {
                     pr,
                     reasons: vec![Reason::ReviewRequested],
                     facts_at_ms: None,
+                    not_seen_since_ms: None,
                 })
                 .collect(),
             unknown: Unknown::default(),
             sources: Source::ALL.iter().map(|s| (*s, sync(complete))).collect(),
+        }
+    }
+
+    /// NEX-140: a search that read every page, where an organization hid
+    /// PRs from the token, missed nothing the token can read. A PR asked
+    /// again after it left alerts, and a PR that left loses its snooze.
+    /// A search that did not read every page proves neither (NEX-134).
+    #[test]
+    fn a_search_that_missed_only_hidden_prs_is_whole_for_the_token() {
+        use crate::alert::{Kind, Seen, complete_kinds, of_queue};
+        let hidden = |prs: Vec<PrSummary>, read_all: bool| {
+            let mut q = queue(prs, false);
+            for (_, s) in &mut q.sources {
+                let s = s.as_mut().unwrap();
+                s.read_all = Some(read_all);
+                s.hidden = Some(crate::provider::Hidden {
+                    count: 1,
+                    why: "an organization requires SAML single sign-on".into(),
+                    hint: "Authorize the token.".into(),
+                });
+            }
+            q
+        };
+        let on = [Kind::ReviewRequested];
+        let a = pr(1, "aaa", Some(CiState::Pending));
+        let b = pr(2, "bbb", Some(CiState::Pending));
+        let none = snooze::Snoozes::new();
+        for read_all in [true, false] {
+            let mut seen = Seen::default();
+            let mut read = |prs: Vec<PrSummary>| {
+                let (shown, _) = split(hidden(prs, read_all), &none);
+                let complete = complete_kinds(&shown, &on);
+                seen.new_prs(of_queue(&shown, &on), &complete)
+            };
+            assert!(read(vec![a.clone(), b.clone()]).is_empty(), "baseline");
+            assert!(read(vec![a.clone()]).is_empty(), "#2 left");
+            let back = read(vec![a.clone(), b.clone()]);
+            if read_all {
+                assert_eq!(back, [(Kind::ReviewRequested, "o/r#2".to_owned())]);
+            } else {
+                assert!(back.is_empty(), "#2 may never have left");
+            }
+            let snoozes: snooze::Snoozes = [(b.id.to_string(), fingerprint(&b))].into();
+            let (_, woken) = split(hidden(vec![a.clone()], read_all), &snoozes);
+            let want = if read_all {
+                vec![b.id.to_string()]
+            } else {
+                vec![]
+            };
+            assert_eq!(woken, want, "read_all: {read_all}");
         }
     }
 

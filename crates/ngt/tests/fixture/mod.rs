@@ -95,6 +95,7 @@ pub fn write(cache_dir: &Path, state_dir: &Path, n: u64) {
         total: n,
         prs: (0..n).map(|i| pr(i, now_ms)).collect(),
         hidden: None,
+        read_all: true,
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

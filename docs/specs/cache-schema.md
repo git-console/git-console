@@ -280,7 +280,14 @@ and the records say `"unknown"`. The next detail fetch fills them.
    in the section, so it leaves at once, unless a fetch saw it since or a
    newer fetch of the section succeeded. A PR still open stays until a
    complete fetch, shown as not seen (NEX-91). A failed read changes
-   nothing.
+   nothing. After a fetch that read every page but was incomplete only
+   because organizations hid PRs (item 24), the unseen members are read
+   in any section, and every one the host answers for leaves: the token
+   can read it, so the walk would have listed it. A hidden PR gets no
+   answer and stays, shown as not seen (NEX-140). GitHub answers a hidden
+   node with `null` and a FORBIDDEN error (`saml_failure`), also inside
+   other queries (cli/cli#5587, cli/cli#7881). While hidden members stay,
+   each sync reads them again: 1 point per 100.
 7. Retention, once a day across processes (`meta.last_prune_ms`), after a
    successful section sync (NEX-53): first forget sections that are not in
    the config (removed, or their query changed, since the key is the
@@ -483,6 +490,13 @@ and the records say `"unknown"`. The next detail fetch fills them.
     only; it reaches the log) and `hidden_hint` (what to do, with the org
     or the authorize link) in `sync_state`. The next good fetch replaces
     them; a failure keeps them with the data they describe.
+    `sync_state.last_read_all` (schema step 31, NEX-140) says whether the
+    fetch read every page, in one stable walk under the host's cap. With
+    hidden PRs, those are then the only ones missing: rule 6 drops the
+    unseen members the token can read, and alerts and snoozes count the
+    search as whole (`SyncStatus::complete_for_token`). The schema
+    refuses a complete fetch that did not read every page. NULL: stored
+    before step 31, not known.
 
 25. CI history expires (schema step 16, NEX-75). From 2026-10-01 the host
     deletes checks, runs and statuses older than a repo's retention.
@@ -564,7 +578,10 @@ and the records say `"unknown"`. The next detail fetch fills them.
       older than the section's `last_synced_at_ms` means the last sync
       did not see the row (it was incomplete, so it removed nothing). The
       row stays, dim, with `[not seen 3h]`, and the status line counts
-      such rows.
+      such rows. `:next` does the same for a row that the last sync of a
+      search that gives one of its reasons did not see, since that reason
+      may be gone;
+      `ngt next` gives `not_seen_since_ms` (NEX-140).
     - A backward clock step (a VM resumes, a wrong clock is corrected)
       leaves stored times in the future. A stored time more than
       `time::CLOCK_STEP_MS` (15 min) after a fetch's start means the clock

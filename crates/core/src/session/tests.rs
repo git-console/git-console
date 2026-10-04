@@ -169,6 +169,7 @@ async fn seed_in(cache: &Cache, section: &Section, prs: Vec<PrRecord>, ago: Dura
             total: prs.len() as u64,
             prs,
             hidden: None,
+            read_all: true,
         })
         .await
         .unwrap();
@@ -506,6 +507,7 @@ fn found(prs: Vec<PrRecord>) -> Result<SearchResult> {
         complete: true,
         prs,
         hidden: None,
+        read_all: true,
     })
 }
 
@@ -531,6 +533,7 @@ async fn seed(cache: &Cache, prs: Vec<PrRecord>, ago: Duration) {
             total: prs.len() as u64,
             prs,
             hidden: None,
+            read_all: true,
         })
         .await
         .unwrap();
@@ -833,10 +836,106 @@ async fn orphan(cache: &Cache, number: u64, ago: Duration) {
                 total: prs.len() as u64,
                 prs,
                 hidden: None,
+                read_all: true,
             })
             .await
             .unwrap();
     }
+}
+
+/// NEX-140: a walk that read every page, where an organization hid PRs
+/// from the token (SAML SSO), missed only those. Every unseen member the
+/// host answers for left the search, open or not, in any section; the one
+/// it gives no state for (hidden) stays. The section stays incomplete.
+/// A walk that did not read every page still drops only closed PRs.
+#[tokio::test(start_paused = true)]
+async fn a_walk_that_read_every_page_drops_every_unseen_pr_the_token_can_read() {
+    fresh_clock();
+    let dir = Dir::new("read-all-hidden");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let hidden = |prs: Vec<PrRecord>, read_all: bool| {
+        Ok(SearchResult {
+            total: 5,
+            complete: false,
+            prs,
+            hidden: Some(crate::provider::Hidden {
+                count: 1,
+                why: "an organization on github.com requires SAML single sign-on".into(),
+                hint: "Authorize the token.".into(),
+            }),
+            read_all,
+        })
+    };
+    let members = |cache: Cache, key: String| async move {
+        let mut n: Vec<u64> = cache
+            .section(key, 100)
+            .await
+            .unwrap()
+            .prs
+            .iter()
+            .map(|p| p.id.number)
+            .collect();
+        n.sort_unstable();
+        n
+    };
+    // A section that may hold closed PRs: the read-all rule needs none.
+    let asked = Section::new("Asked", "is:pr review-requested:@me").unwrap();
+    assert!(!asked.open_only());
+    let keys = vec![asked.key.clone()];
+    seed_in(&cache, &asked, (1..=5).map(pr).collect(), MIN).await;
+    let state = Arc::new(State::default());
+    let fake = Fake(state.clone());
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(hidden(vec![pr(1)], true));
+    // #2 is open but asks no more, #3 merged, #4 gone; #5 is hidden.
+    state.states.lock().unwrap().push_back(Ok(vec![
+        ("PR_2".into(), Some(PrState::Open)),
+        ("PR_3".into(), Some(PrState::Merged)),
+        ("PR_4".into(), None),
+    ]));
+    sync_section(&fake, &cache, &asked, &keys, clock, 0)
+        .await
+        .unwrap();
+    assert_eq!(members(cache.clone(), asked.key.clone()).await, [1, 5]);
+    let sync = cache
+        .section(asked.key.clone(), 1)
+        .await
+        .unwrap()
+        .sync
+        .unwrap();
+    assert_eq!((sync.complete, sync.read_all), (Some(false), Some(true)));
+    assert!(sync.complete_for_token());
+
+    // Not every page read: in a section of open PRs only closed ones go.
+    tokio::time::advance(2 * MIN).await;
+    let queue = Section::review_queue();
+    seed(&cache, (6..=8).map(pr).collect(), MIN).await;
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(hidden(vec![pr(6)], false));
+    state.states.lock().unwrap().push_back(Ok(vec![
+        ("PR_7".into(), Some(PrState::Open)),
+        ("PR_8".into(), Some(PrState::Closed)),
+    ]));
+    sync_section(
+        &fake,
+        &cache,
+        &queue,
+        std::slice::from_ref(&queue.key),
+        clock,
+        0,
+    )
+    .await
+    .unwrap();
+    assert_eq!(members(cache.clone(), queue.key.clone()).await, [6, 7]);
+    let sync = cache.section(queue.key, 1).await.unwrap().sync.unwrap();
+    assert_eq!(sync.read_all, Some(false));
+    assert!(!sync.complete_for_token());
 }
 
 /// NEX-100: after an incomplete walk of a section of open PRs, the members
@@ -870,6 +969,7 @@ async fn an_incomplete_walk_drops_the_unseen_prs_that_closed() {
             complete: false,
             prs,
             hidden: None,
+            read_all: false,
         })
     };
     seed(&cache, (1..=5).map(pr).collect(), MIN).await;
@@ -5206,6 +5306,7 @@ async fn a_backward_clock_step_does_not_hold_the_sync() {
                 total: 1,
                 prs: vec![pr(1)],
                 hidden: None,
+                read_all: true,
             })
             .await
             .unwrap();

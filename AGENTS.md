@@ -395,6 +395,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   returns such an answer, with its denials; `graphql` makes it an error.
   Keep host text (the org, the SSO link) out of `Error::Auth` messages:
   `log_text` logs the message; put them in the remediation.
+  A search with SSO-hidden rows is never complete, but `read_all` says
+  it read every page: an unseen member the token can still read has
+  left (NEX-140). Read such members through `graphql_partial`; a hidden
+  one is unknown, never gone.
 - A `rest_get` path refuses only `.` and `..` segments, so a compare's
   `a...b` passes. Keep building paths from checked parts.
 - GraphQL `search(type: ISSUE)` returns 0 rows, with no error, for a

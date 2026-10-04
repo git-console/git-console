@@ -127,6 +127,8 @@ pub struct SyncStatus {
     pub last_synced_end_ms: Option<i64>,
     /// Whether the last successful fetch saw every match.
     pub complete: Option<bool>,
+    /// Whether it read every page (NEX-140); `None` before NEX-140.
+    pub read_all: Option<bool>,
     /// Matches the host reported in the last successful fetch.
     pub total: Option<u64>,
     /// Set when the last attempt failed. The list still shows the last good
@@ -140,6 +142,16 @@ pub struct SyncStatus {
     /// Why the last read of waiting workflows failed (NEX-104). A PR's
     /// "passing" may then hide a workflow that waits for approval.
     pub waiting_error: Option<String>,
+}
+
+impl SyncStatus {
+    /// The last good fetch missed no PR the token can read (NEX-140): it
+    /// was complete, or it read every page and only PRs an organization
+    /// hides from the token are missing. A PR that is not a member then
+    /// is not in the search, or the token cannot see it.
+    pub fn complete_for_token(&self) -> bool {
+        self.complete == Some(true) || self.read_all == Some(true)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,7 +334,8 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         .query_row(
             "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
                     last_error_code, last_error, next_allowed_at_ms,
-                    hidden_count, hidden_why, hidden_hint, last_synced_end_ms, waiting_error
+                    hidden_count, hidden_why, hidden_hint, last_synced_end_ms, waiting_error,
+                    last_read_all
              FROM sync_state WHERE scope = ?1",
             [super::write::section_scope(section_key)],
             |r| {
@@ -342,6 +355,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
                         r.get::<_, Option<String>>(9)?,
                         r.get::<_, Option<i64>>(10)?,
                         r.get::<_, Option<String>>(11)?,
+                        r.get::<_, Option<bool>>(12)?,
                     ),
                 ))
             },
@@ -350,7 +364,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         .map_err(|e| Error::cache("read section state", e))?;
     let Some((
         (attempt, synced, complete, total, code, message, next_allowed),
-        (hidden_count, hidden_why, hidden_hint, synced_end, waiting_error),
+        (hidden_count, hidden_why, hidden_hint, synced_end, waiting_error, read_all),
     )) = row
     else {
         return Ok(None);
@@ -374,6 +388,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         last_synced_at_ms: synced,
         last_synced_end_ms: synced_end,
         complete,
+        read_all,
         total: total
             .map(|t| u64::try_from(t).map_err(|_| corrupt("section total", &t.to_string())))
             .transpose()?,

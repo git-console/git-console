@@ -760,6 +760,7 @@ pub fn next_row(
         read_at_ms: pr.fetched_at_ms,
         facts_read_at_ms: row.facts_at_ms,
         old_facts: row.old_facts(now_ms).is_some(),
+        not_seen_since_ms: row.not_seen_since_ms,
         snoozed: crate::next::snooze::holds(snoozes, pr),
         read_by_viewer: pr.details.as_ref().and_then(|d| d.read_by_viewer),
         trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
@@ -2060,6 +2061,7 @@ mod golden {
                     }),
                 ],
                 facts_at_ms: Some(5),
+                not_seen_since_ms: Some(4),
             }],
             unknown: Unknown {
                 merge_not_read: 1,
@@ -2075,6 +2077,7 @@ mod golden {
                         last_synced_at_ms: None,
                         last_synced_end_ms: None,
                         complete: None,
+                        read_all: None,
                         total: Some(40),
                         last_error: Some(SyncError {
                             code: "rate_limited".into(),

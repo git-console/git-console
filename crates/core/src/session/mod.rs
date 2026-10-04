@@ -570,7 +570,7 @@ pub async fn sync_section<P: Provider>(
     };
     match provider.search_prs(&section.search_query()).await {
         Ok(found) => {
-            let (complete, hidden) = (found.complete, found.hidden.is_some());
+            let (complete, read_all) = (found.complete, found.read_all);
             cache
                 .record_section_fetch(SectionFetch {
                     section_key: section.key.clone(),
@@ -580,6 +580,7 @@ pub async fn sync_section<P: Provider>(
                     total: found.total,
                     prs: found.prs,
                     hidden: found.hidden,
+                    read_all: found.read_all,
                 })
                 .await
                 .map_err(fail)?;
@@ -610,12 +611,15 @@ pub async fn sync_section<P: Provider>(
             }
             // An incomplete walk prunes nothing (rule 6). In a section of
             // open PRs, the members it did not see are read one by one:
-            // a closed, merged or gone PR leaves now (NEX-100). A failure
+            // a closed, merged or gone PR leaves now (NEX-100). A walk
+            // that read every page missed only the PRs organizations hide
+            // from the token: every unseen member the token can read left
+            // the search, and the hidden ones stay (NEX-140). A failure
             // keeps them; they show as not seen (NEX-91).
-            if !complete && !hidden && section.open_only() {
-                match drop_closed(provider, cache, &section.key, started_ms).await {
+            if !complete && (read_all || section.open_only()) {
+                match drop_unseen(provider, cache, &section.key, started_ms, read_all).await {
                     Ok(0) => {}
-                    Ok(n) => tracing::info!(left = n, "closed PRs left an incomplete section"),
+                    Ok(n) => tracing::info!(left = n, "unseen PRs left an incomplete section"),
                     Err(e) => {
                         tracing::warn!(
                             code = e.code().as_str(),
@@ -690,12 +694,16 @@ async fn hold_on_rate_limit(cache: &Cache, section_key: &str, e: &Error, clock: 
 const UNSEEN_MAX: usize = 200;
 
 /// Read the states of the members an incomplete sync did not see, and
-/// take out those that are closed, merged or gone. Returns how many left.
-async fn drop_closed<P: Provider>(
+/// take out those that are closed, merged or gone. After a walk that read
+/// every page (`read_all`), take out every one the host answered for: only
+/// a PR an organization hides from the token gets no answer (NEX-140).
+/// Returns how many left.
+async fn drop_unseen<P: Provider>(
     provider: &P,
     cache: &Cache,
     section_key: &str,
     started_ms: i64,
+    read_all: bool,
 ) -> Result<usize> {
     let unseen = cache
         .unseen_members(section_key.to_owned(), started_ms, UNSEEN_MAX)
@@ -703,7 +711,7 @@ async fn drop_closed<P: Provider>(
     let mut gone = Vec::new();
     for ids in unseen.chunks(100) {
         for (id, state) in provider.pr_states(ids).await? {
-            if state != Some(ngt_proto::PrState::Open) {
+            if read_all || state != Some(ngt_proto::PrState::Open) {
                 gone.push(id);
             }
         }
@@ -2123,23 +2131,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         // After this process's own sync: what is new alerts (NEX-132).
         // Each kind is judged by its own search, whole or not (NEX-134).
         if alert && self.alerts.iter().any(|k| k.reads_next()) {
-            use crate::alert::Kind;
-            use crate::next::Source;
-            let whole = |src: Source| {
-                shown.queue.sources.iter().any(|(s, st)| {
-                    *s == src && st.as_ref().and_then(|st| st.complete) == Some(true)
-                })
-            };
-            let complete: Vec<Kind> = self
-                .alerts
-                .iter()
-                .copied()
-                .filter(|k| match k {
-                    Kind::ReviewRequested => whole(Source::ReviewRequested),
-                    Kind::CiFailedOnMine => whole(Source::Mine),
-                    Kind::MainRed => false,
-                })
-                .collect();
+            let complete = crate::alert::complete_kinds(&shown, &self.alerts);
             let now_set = crate::alert::of_queue(&shown, &self.alerts);
             let new = self.alert_seen.new_prs(now_set, &complete);
             self.alert(new).await;

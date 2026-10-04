@@ -391,14 +391,16 @@ impl Provider for GitHub {
                 Some(cursor) => after = cursor,
             }
         }
-        // Complete only if we read every page and GitHub's cap did not cut
-        // the result. Only a complete result may prune a section.
-        let complete = pages_complete && stable && total <= search::RESULT_CAP && denied.is_empty();
+        // Complete only if we read every page, GitHub's cap did not cut
+        // the result, and no organization hid a PR. Only a complete result
+        // may prune a section.
+        let read_all = pages_complete && stable && total <= search::RESULT_CAP;
         Ok(SearchResult {
             prs,
-            complete,
+            complete: read_all && denied.is_empty(),
             total,
             hidden: denied.first().map(|d| d.hidden(&host, denied.len() as u64)),
+            read_all,
         })
     }
 }

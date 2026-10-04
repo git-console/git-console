@@ -971,8 +971,10 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
                 Reason::ChangesRequestedOnMine,
                 Reason::Blocked(vec![Blocker::Conflicts, Blocker::BehindBase]),
             ],
-            // Old facts: the longest age column (NEX-126).
+            // Old facts: the longest age column (NEX-126); not seen by
+            // the last sync: the longest tag (NEX-140).
             facts_at_ms: Some(0),
+            not_seen_since_ms: Some(0),
         })
         .collect();
     let shown = std::sync::Arc::new(Shown {

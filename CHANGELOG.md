@@ -336,6 +336,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- When an SSO organization hides some PRs from the token, a section
+  that read every page now drops the PRs that left it. Before, closed
+  and merged PRs stayed in it as long as the organization was not
+  authorized, and a review asked again never alerted. `:next` and
+  `ngt next` now mark a PR that the last sync of its search did not see
+  (`[not seen 3h]`, `not_seen_since_ms`), as the list does (NEX-140).
 - Alerts: a PR that wakes from a snooze no longer alerts as a new
   review request, and a renamed repo no longer makes its PRs alert
   again. Alerts now know a PR by its stable ID (NEX-139).

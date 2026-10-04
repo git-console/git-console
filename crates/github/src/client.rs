@@ -848,19 +848,16 @@ fn decode<T: DeserializeOwned>(
     let env: Envelope<T> =
         serde_json::from_slice(bytes).map_err(|e| bad(format!("unexpected answer: {e}")))?;
     // Nodes an organization kept from the token (NEX-63).
-    let denied: Vec<crate::access::Denied> = env
-        .errors
-        .iter()
-        .map_while(|e| {
-            let saml = e
-                .extensions
-                .as_ref()
-                .and_then(|x| x.get("saml_failure"))
-                .and_then(serde_json::Value::as_bool)
-                == Some(true);
-            crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host)
-        })
-        .collect();
+    let deny = |e: &GqlError| {
+        let saml = e
+            .extensions
+            .as_ref()
+            .and_then(|x| x.get("saml_failure"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+        crate::access::denied(e.kind.as_deref(), saml, &e.message, headers, host)
+    };
+    let denied: Vec<crate::access::Denied> = env.errors.iter().map_while(deny).collect();
     if !denied.is_empty() && denied.len() == env.errors.len() {
         return match (partial, env.data) {
             (true, Some(data)) => Ok(Answer {
@@ -870,6 +867,17 @@ fn decode<T: DeserializeOwned>(
             }),
             _ => Err(denied[0].error(host)),
         };
+    }
+    // Hidden nodes and gone ones in one answer (NEX-140): say a node is
+    // gone, so a caller that reads in halves (`states`) can part them.
+    let not_found = |e: &GqlError| e.kind.as_deref() == Some("NOT_FOUND");
+    if partial
+        && let Some(gone) = env.errors.iter().find(|e| not_found(e))
+        && env.errors.iter().all(|e| not_found(e) || deny(e).is_some())
+    {
+        return Err(Error::NotFound {
+            what: host_text(&gone.message),
+        });
     }
     // Other errors too: a denial first still names its cause.
     if let Some(d) = denied.first() {
