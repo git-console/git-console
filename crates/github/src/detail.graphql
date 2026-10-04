@@ -36,6 +36,12 @@ fragment Detail on PullRequest {
     totalCount
     nodes { author { login __typename } state submittedAt }
   }
+  # Each writer's latest approval or change request (NEX-151). In
+  # `latestReviews` a later comment replaces an approval.
+  latestOpinionatedReviews(first: 100, writersOnly: true) {
+    totalCount
+    nodes { author { login __typename } state submittedAt body }
+  }
   reviewRequests(first: 100) {
     totalCount
     nodes {

@@ -34,6 +34,7 @@ macro_rules! pr_fields {
         labels(first: 100) { nodes { name color } }
         comments { totalCount }
         reviewDecision
+        latestOpinionatedReviews(first: 20, writersOnly: true) { totalCount nodes { state } }
         headRefOid
         commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
         viewerLatestReview { submittedAt commit { oid } }
@@ -128,6 +129,23 @@ pub struct Node {
     /// NEX-119. Missing: not asked for; `null`: GitHub did not say.
     #[serde(default, deserialize_with = "present")]
     is_read_by_viewer: Option<Option<bool>>,
+    /// NEX-151. Missing: not asked for; `null`: GitHub did not say.
+    #[serde(default, deserialize_with = "present")]
+    latest_opinionated_reviews: Option<Option<Opinions>>,
+}
+
+/// Each writer's latest approval or change request; the detail asks for
+/// more fields, which this mapping does not read.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Opinions {
+    total_count: u64,
+    nodes: Vec<Option<Opinion>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Opinion {
+    state: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -358,9 +376,38 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
             base_ref: n.base_ref_name.filter(|b| !b.is_empty()),
             stack: stack(n.stack, n.stack_entry),
             read_by_viewer: n.is_read_by_viewer,
+            opinions: n.latest_opinionated_reviews.map(opinions),
             ..details(n.review_decision.as_deref(), n.commits, n.head_ref_oid)
         }),
     })
+}
+
+/// Approvals and change requests (NEX-151). A cut list or a state new to
+/// ngt cannot say: the counts are unknown, never 0.
+fn opinions(list: Option<Opinions>) -> Option<ngt_core::review::Opinions> {
+    let list = list?;
+    if list.total_count > list.nodes.len() as u64 {
+        return None;
+    }
+    let mut out = ngt_core::review::Opinions {
+        approved: 0,
+        changes_requested: 0,
+    };
+    for o in list.nodes {
+        match o?.state.as_str() {
+            "APPROVED" => out.approved += 1,
+            "CHANGES_REQUESTED" => out.changes_requested += 1,
+            // Not an opinion, but a known review state.
+            "COMMENTED" | "DISMISSED" | "PENDING" => {}
+            _ => {
+                tracing::warn!(
+                    "unknown review state in latestOpinionatedReviews; it stays unknown"
+                );
+                return None;
+            }
+        }
+    }
+    Some(out)
 }
 
 /// The PR's place in its stack. An answer ngt cannot read leaves it
@@ -440,6 +487,7 @@ fn details(
         my_review: None,
         stack: None,
         read_by_viewer: None,
+        opinions: None,
         ci_known,
         head_at_ms,
     }
@@ -511,5 +559,37 @@ pub(crate) mod tests {
         assert!(log.contains("reviewDecision"), "{log}");
         assert!(log.contains("statusCheckRollup"), "{log}");
         assert!(!log.contains("private-host-marker"), "{log}");
+    }
+
+    /// NEX-151: approvals and change requests are counted only from a
+    /// whole list of states ngt knows; otherwise they stay unknown, never 0.
+    #[test]
+    fn opinions_are_counted_only_from_a_whole_known_list() {
+        use ngt_core::review::Opinions;
+        let read = |list: serde_json::Value| super::opinions(serde_json::from_value(list).unwrap());
+        let states = |s: &[&str], total: usize| {
+            serde_json::json!({ "totalCount": total,
+                "nodes": s.iter().map(|s| serde_json::json!({ "state": s })).collect::<Vec<_>>() })
+        };
+        assert_eq!(
+            read(states(&["APPROVED", "CHANGES_REQUESTED", "APPROVED"], 3)),
+            Some(Opinions {
+                approved: 2,
+                changes_requested: 1
+            })
+        );
+        assert_eq!(
+            read(states(&[], 0)),
+            Some(Opinions {
+                approved: 0,
+                changes_requested: 0
+            })
+        );
+        assert_eq!(read(states(&["APPROVED"], 21)), None, "a cut list");
+        assert_eq!(read(serde_json::Value::Null), None, "GitHub did not say");
+        let marker = "private-host-marker";
+        let log = captured(|| assert_eq!(read(states(&[marker], 1)), None));
+        assert!(log.contains("latestOpinionatedReviews"), "{log}");
+        assert!(!log.contains(marker), "{log}");
     }
 }

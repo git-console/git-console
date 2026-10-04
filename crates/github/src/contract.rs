@@ -94,6 +94,20 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-151: an approval and a later comment; a `null` decision
+        // with an approval; an approval with open threads.
+        Case {
+            fixtures: &["pr_detail_cli_14475_opinions.json"],
+            replay: by_number("cli", "cli", 14475),
+        },
+        Case {
+            fixtures: &["pr_detail_hol_guard_3537_no_decision.json"],
+            replay: by_number("hashgraph-online", "hol-guard", 3537),
+        },
+        Case {
+            fixtures: &["pr_detail_abacus_8074_open_threads.json"],
+            replay: by_number("deepmodeling", "abacus-develop", 8074),
+        },
         // NEX-95: a head whose CI history GitHub deleted.
         Case {
             fixtures: &["pr_detail_cli_11149_expired.json"],

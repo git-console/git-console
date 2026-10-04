@@ -739,6 +739,22 @@ ALTER TABLE pull_requests ADD COLUMN read_by_viewer_at_ms INTEGER
 ALTER TABLE sync_state ADD COLUMN last_read_all INTEGER
   CHECK (last_read_all IN (0, 1) AND (last_complete = 0 OR last_read_all = 1));
 "#,
+    // Step 32 (NEX-151): what reviewers with write access said last
+    // (`latestOpinionatedReviews`), with the other details: approvals and
+    // change requests. `reviewDecision` is `null` when the base asks for no
+    // approval, also after approvals. NULL: not read yet, or the answer
+    // could not say. `opinions_json`: those reviews with their text, as
+    // the last detail read got them; NULL when not asked.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN approvals INTEGER
+  CHECK (approvals IS NULL OR approvals >= 0);
+ALTER TABLE pull_requests ADD COLUMN changes_requested INTEGER
+  CHECK ((changes_requested IS NULL) = (approvals IS NULL)
+         AND (changes_requested IS NULL OR changes_requested >= 0));
+ALTER TABLE pr_detail_state ADD COLUMN opinions_json TEXT
+  CHECK (opinions_json IS NULL
+         OR (json_valid(opinions_json) AND json_type(opinions_json) = 'object'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

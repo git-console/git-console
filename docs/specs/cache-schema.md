@@ -652,6 +652,30 @@ and the records say `"unknown"`. The next detail fetch fills them.
     - It follows the notification thread: 1 can also mean "no
       notification". Only 0 says something: activity the user has not
       read. NULL: not read yet, or GitHub did not say.
+32. What reviewers said (schema step 32, NEX-151). GitHub's
+    `reviewDecision` is `null` when the base asks for no approval, also
+    after approvals (hashgraph-online/hol-guard#3537 was `null` with an
+    approval while a ruleset asked for one). `latestReviews` keeps each
+    person's last review, so a reply after an approval reads "commented"
+    (cli/cli#14475). The list reads
+    `latestOpinionatedReviews(first: 20, writersOnly: true) { totalCount
+    nodes { state } }`; the detail reads the same field (`first: 100`)
+    with author, time and text. Both still cost 1 point (dry run,
+    2026-10-04). Open threads do not change the decision
+    (deepmodeling/abacus-develop#8074).
+    - `pull_requests.approvals` and `changes_requested` count them. They
+      are written with the details, by fetch start, also by the insert.
+      An answer without the field keeps them; a list cut by `first`, or a
+      state new to ngt, makes both NULL. NULL: not read yet, or the answer
+      could not say. The schema refuses one without the other and a
+      negative count.
+    - `pr_detail_state.opinions_json`: `{ "total": n, "reviews": [...] }`
+      as the last detail read got them; each review as in `reviews_json`
+      plus its `body`. NULL: not asked (a snapshot from before the step).
+    - A `null` decision with unknown counts shows as unknown, never as "no
+      review required". The PR view says "not required" or "no review
+      required" only for an open PR whose base rules were read whole and
+      ask for no approval.
 
 ## Tests the implementation must have
 

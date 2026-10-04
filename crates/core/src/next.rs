@@ -593,6 +593,7 @@ mod tests {
                 head_at_ms: None,
                 retention: crate::ci::Retention::default(),
                 review_known: true,
+                opinions: None,
             }),
             seen_ms: None,
         }

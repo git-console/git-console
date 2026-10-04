@@ -17,7 +17,32 @@
 //!   hidden until it is submitted: the confirmation says so.
 //! - `convertPullRequestToDraft` on a draft answers `null` with no error.
 
-use ngt_proto::{PrId, PrRef};
+use ngt_proto::{PrId, PrRef, ReviewDecision};
+
+/// What reviewers with write access said last (NEX-151): GitHub's
+/// `latestOpinionatedReviews`, counted. Each reviewer counts once, with
+/// their last approval or change request; a later comment does not
+/// replace it (`latestReviews` does).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opinions {
+    pub approved: u64,
+    pub changes_requested: u64,
+}
+
+/// The review state to show (NEX-151). GitHub's `reviewDecision` is
+/// `null` when the base asks for no approval, also after approvals; it was
+/// also `null` on a PR that a ruleset blocked
+/// (hashgraph-online/hol-guard#3537). So `null` alone never means "no
+/// review required".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewNow {
+    /// Not read, or an answer ngt cannot read.
+    Unknown,
+    /// GitHub's review decision.
+    Decision(ReviewDecision),
+    /// GitHub gives no decision; what reviewers said.
+    NoDecision(Opinions),
+}
 
 /// The viewer's latest submitted review of a PR (NEX-38): the commit it
 /// was made on and when. Pending reviews do not count.

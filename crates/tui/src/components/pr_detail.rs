@@ -2,11 +2,11 @@
 //! Every value shows its age; unknown review or CI reads "unknown".
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::cache::{PrDetailView as Detail, PrSummary, ThreadRecord};
+use ngt_core::cache::{PrDetailView as Detail, PrSummary, ReviewRecord, ThreadRecord};
 use ngt_core::checks::Outcome;
 use ngt_core::landed::PrLanding;
 use ngt_core::merge::Verdict;
-use ngt_core::review::{FileChangeKind, SinceReview, WriteKind, WriteTarget};
+use ngt_core::review::{FileChangeKind, Opinions, ReviewNow, SinceReview, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_proto::{CiState, PrState, ReviewDecision};
@@ -277,13 +277,19 @@ fn ci_word(ci: Option<CiState>) -> &'static str {
     }
 }
 
-fn review_word(r: Option<ReviewDecision>) -> &'static str {
+fn review_word(r: ReviewDecision) -> &'static str {
     match r {
-        None => "no review required",
-        Some(ReviewDecision::Approved) => "approved",
-        Some(ReviewDecision::ChangesRequested) => "changes requested",
-        Some(ReviewDecision::ReviewRequired) => "review required",
+        ReviewDecision::Approved => "approved",
+        ReviewDecision::ChangesRequested => "changes requested",
+        ReviewDecision::ReviewRequired => "review required",
     }
+}
+
+/// A reviewer's login, cleaned.
+fn reviewer(r: &ReviewRecord) -> String {
+    r.author_login
+        .as_deref()
+        .map_or("a deleted user".into(), clean)
 }
 
 impl PrDetailView {
@@ -661,7 +667,7 @@ impl PrDetailView {
         }
         match &p.details {
             None => {
-                let (g, s) = t.review(None);
+                let (g, s) = t.review(ReviewNow::Unknown);
                 lines.push(Line::from(vec![
                     Span::raw(" Review "),
                     Span::styled(g, s),
@@ -676,11 +682,15 @@ impl PrDetailView {
             }
             Some(d) => {
                 let when = format!(" (as of {})", ago(now, d.fetched_at_ms));
-                let (g, s) = t.review(d.review());
-                let words = match d.review() {
-                    Some(decision) => format!(" {}{when}", review_word(decision)),
-                    // NEX-90: a decision ngt could not read.
-                    None => format!(" unknown ({})", ngt_core::ci::Why::NotRead.words()),
+                let (g, s) = t.review(d.review_now());
+                let words = match d.review_now() {
+                    ReviewNow::Decision(decision) => format!(" {}{when}", review_word(decision)),
+                    ReviewNow::NoDecision(o) => format!(" {}{when}", self.no_decision(o)),
+                    // NEX-90: a decision ngt could not read. NEX-151: with
+                    // no decision, what reviewers said is not read yet.
+                    ReviewNow::Unknown => {
+                        format!(" unknown ({})", ngt_core::ci::Why::NotRead.words())
+                    }
                 };
                 lines.push(Line::from(vec![
                     Span::raw(" Review "),
@@ -762,6 +772,57 @@ impl PrDetailView {
             std::rc::Rc::new(wrap_all(&lines, cols)),
             std::rc::Rc::new(wrap_all(&tail, cols)),
         )
+    }
+
+    /// GitHub gives no review decision (NEX-151): who approved or asked
+    /// for changes. "Not required" and "no review required" only when the
+    /// base's rules were read whole and ask for no approval: `null` was
+    /// also seen on a PR whose ruleset asks for one. Only for an open PR:
+    /// a closed PR's base may have changed since.
+    fn no_decision(&self, o: Opinions) -> String {
+        let rules = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.merge.as_ref())
+            .and_then(|m| m.rules.as_ref());
+        let not_required = self.pr.state == PrState::Open
+            && rules.is_some_and(|r| r.complete && r.required_approvals.is_none());
+        // Names from the detail when it counts the same; else the count.
+        let by = |state: &str, n: u64| {
+            let names: Vec<String> = self
+                .detail
+                .as_ref()
+                .and_then(|d| d.opinions.as_ref())
+                .map(|o| {
+                    o.reviews
+                        .iter()
+                        .filter(|r| r.state == state)
+                        .map(reviewer)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if names.len() as u64 == n {
+                names.join(", ")
+            } else {
+                count(n as usize, "reviewer")
+            }
+        };
+        let mut said = Vec::new();
+        if o.changes_requested > 0 {
+            said.push(format!(
+                "changes requested by {}",
+                by("CHANGES_REQUESTED", o.changes_requested)
+            ));
+        }
+        if o.approved > 0 {
+            said.push(format!("approved by {}", by("APPROVED", o.approved)));
+        }
+        match (said.is_empty(), not_required) {
+            (true, true) => "no review required".into(),
+            (true, false) => "no decision from GitHub".into(),
+            (false, true) => format!("{} (not required)", said.join(", ")),
+            (false, false) => format!("{}; GitHub gives no decision", said.join(", ")),
+        }
     }
 
     /// Its layer in a native stack (NEX-39); nothing when it is in none.
@@ -906,15 +967,14 @@ impl PrDetailView {
         out.extend(cut(d.checks.len(), d.checks_total, "checks"));
         out.extend(landed);
 
-        // Reviews: each reviewer's latest, then who is still asked.
-        let mut review: Vec<String> = d
-            .reviews
+        // Reviews: each reviewer's opinion (their latest approval or change
+        // request, NEX-151), else their latest review; then who is still
+        // asked. A comment after an approval does not replace it.
+        let shown = reviews_shown(d);
+        let mut review: Vec<String> = shown
             .iter()
             .map(|r| {
-                let who = r
-                    .author_login
-                    .as_deref()
-                    .map_or("a deleted user".into(), clean);
+                let who = reviewer(r);
                 let state = clean(&r.state).to_lowercase().replace('_', " ");
                 match r.submitted_at_ms {
                     Some(at) => format!("{who} {state} {}", ago(now, at)),
@@ -939,6 +999,17 @@ impl PrDetailView {
             d.requested_total,
             "requested reviewers",
         ));
+        if let Some(o) = &d.opinions {
+            out.extend(cut(
+                o.reviews.len(),
+                o.total,
+                "approvals and change requests",
+            ));
+        }
+        // What each reviewer wrote with their opinion (NEX-151).
+        for r in &shown {
+            out.extend(review_text(r, t));
+        }
 
         // Threads: open ones in full with their code, resolved ones in a line.
         let open = d.threads.iter().filter(|t| !t.is_resolved).count();
@@ -1044,6 +1115,69 @@ fn count(n: usize, what: &str) -> String {
         _ => format!("{n} {what}s"),
     }
 }
+
+/// Each reviewer once: their opinion if they gave one, else their latest
+/// review; opinions of reviewers `latestReviews` did not list come last.
+fn reviews_shown(d: &Detail) -> Vec<&ReviewRecord> {
+    let opinions: &[ReviewRecord] = d.opinions.as_ref().map_or(&[], |o| &o.reviews);
+    let same = |a: &ReviewRecord, b: &ReviewRecord| {
+        a.author_login.is_some() && a.author_login == b.author_login
+    };
+    let mut shown: Vec<&ReviewRecord> = d
+        .reviews
+        .iter()
+        .map(|r| opinions.iter().find(|o| same(o, r)).unwrap_or(r))
+        .collect();
+    for o in opinions {
+        if !shown.iter().any(|s| std::ptr::eq(*s, o) || same(s, o)) {
+            shown.push(o);
+        }
+    }
+    shown
+}
+
+/// The text of a review, cleaned: its first lines, each cut to a length,
+/// so a long review costs the frame little. Nothing for an empty text.
+fn review_text(r: &ReviewRecord, t: &crate::theme::Theme) -> Vec<Line<'static>> {
+    let Some(body) = r.body.as_deref().filter(|b| !b.trim().is_empty()) else {
+        return Vec::new();
+    };
+    let lines: Vec<&str> = body.lines().filter(|l| !l.trim().is_empty()).collect();
+    let short = |l: &str| {
+        let mut chars = l.trim_end().chars();
+        let head: String = chars.by_ref().take(REVIEW_LINE_CHARS).collect();
+        let more = if chars.next().is_some() {
+            t.icons.ellipsis
+        } else {
+            ""
+        };
+        format!("{}{more}", clean(&head))
+    };
+    let mut out = vec![Line::raw(format!(
+        "   {}: {}",
+        reviewer(r),
+        short(lines[0])
+    ))];
+    for l in lines.iter().skip(1).take(REVIEW_LINES - 1) {
+        out.push(Line::raw(format!("     {}", short(l))));
+    }
+    let rest = lines.len().saturating_sub(REVIEW_LINES);
+    if rest > 0 {
+        out.push(Line::styled(
+            format!(
+                "     {} +{rest} {}",
+                t.icons.ellipsis,
+                if rest == 1 { "line" } else { "lines" }
+            ),
+            t.dim,
+        ));
+    }
+    out
+}
+
+/// Lines of a review's text shown, and the characters of each.
+const REVIEW_LINES: usize = 5;
+const REVIEW_LINE_CHARS: usize = 160;
 
 /// Newest commits and files listed under "Since your review".
 const COMMIT_LINES: usize = 5;

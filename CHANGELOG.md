@@ -336,6 +336,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Review state (NEX-151). An approval followed by a comment showed as
+  "commented" in the PR view; it now shows as "approved", with the text
+  of each approval or change request (up to 5 lines). When GitHub gives
+  no review decision, the list and the PR view now show what reviewers
+  said: `☑` (ascii `a`) "approved by X", or `✗` for a change request.
+  The PR view says "not required" or "no review required" only when it
+  read the open PR's base rules and they ask for no approval; else "no
+  decision from GitHub". Until the next sync reads it, such a row is
+  `?` (unknown).
 - Diff colours are easier to read (NEX-155). Code never takes the colours
   of the diff: strings are yellow and comments bright black, not green;
   JSX tags are blue, not red; cyan stays for the hunk header. In the

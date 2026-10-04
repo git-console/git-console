@@ -92,6 +92,9 @@ pub struct PrDetails {
     /// GitHub's `isReadByViewer` (NEX-119). Outer `None`: not asked for;
     /// inner `None`: GitHub did not say.
     pub read_by_viewer: Option<Option<bool>>,
+    /// What reviewers said (NEX-151). Outer `None`: not asked for; inner
+    /// `None`: the answer cannot say (a cut list, a state new to ngt).
+    pub opinions: Option<Option<crate::review::Opinions>>,
 }
 
 /// One check on a PR's head commit, as the host reported it. Status and
@@ -174,6 +177,17 @@ pub struct ReviewRecord {
     /// `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, …, verbatim.
     pub state: String,
     pub submitted_at_ms: Option<i64>,
+    /// The review's text, verbatim (NEX-151). `None`: not asked.
+    pub body: Option<String>,
+}
+
+/// Each latest approval or change request of a reviewer with write
+/// access (NEX-151): GitHub's `latestOpinionatedReviews`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opinionated {
+    pub reviews: Vec<ReviewRecord>,
+    /// The host's count; more than `reviews.len()` when the list was cut.
+    pub total: u64,
 }
 
 /// Everything one detail fetch said about a PR (NEX-26).
@@ -191,7 +205,11 @@ pub struct PrDetailRecord {
     pub waiting: Option<u64>,
     /// What GitHub said about merging (NEX-79); `None`: not asked.
     pub merge: Option<crate::merge::MergeFacts>,
+    /// Each reviewer's latest review, comments too (`latestReviews`).
     pub reviews: Vec<ReviewRecord>,
+    /// Each reviewer's latest approval or change request (NEX-151).
+    /// `None`: not asked.
+    pub opinions: Option<Opinionated>,
     /// Logins or `org/team` slugs whose review is requested.
     pub requested_reviewers: Vec<String>,
     pub requested_total: u64,
@@ -624,27 +642,26 @@ pub(super) fn record_pr_detail(
         tx.commit().map_err(|e| Error::cache("commit write", e))?;
         return Ok(());
     }
-    let reviews = serde_json::Value::Array(
-        d.reviews
-            .iter()
-            .map(|r| {
-                serde_json::json!({
-                    "author": r.author_login, "bot": r.author_is_bot,
-                    "state": r.state, "at": r.submitted_at_ms,
-                })
-            })
-            .collect(),
-    );
+    let reviews = serde_json::Value::Array(d.reviews.iter().map(review_json).collect());
+    // A snapshot like the other parts: not asked stores NULL (unknown).
+    let opinions = d.opinions.as_ref().map(|o| {
+        serde_json::json!({
+            "total": o.total,
+            "reviews": o.reviews.iter().map(review_json).collect::<Vec<_>>(),
+        })
+        .to_string()
+    });
     tx.execute(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
                                       requested_total, requested_json, reviews_json, head_oid,
                                       merge_known, merge_oid, checks_at_ms, events_known,
-                                      merge_json, pr_updated_at_ms, stack_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13)
+                                      merge_json, pr_updated_at_ms, stack_json, opinions_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            pr_updated_at_ms = excluded.pr_updated_at_ms,
            stack_json = excluded.stack_json,
+           opinions_json = excluded.opinions_json,
            checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
                                ELSE excluded.checks_at_ms END,
@@ -671,6 +688,7 @@ pub(super) fn record_pr_detail(
             // The version of the PR this detail is of (NEX-94).
             d.pr.updated_at_ms,
             d.stack_layers.as_ref().map(layers_json),
+            opinions,
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;
@@ -913,6 +931,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     let labels = labels_json(&pr.labels);
     let comments = to_i64(pr.comments_count, "comment count")?;
 
+    let opinions = opinion_params(pr.details.as_ref())?;
     let Some((pk, stored_updated, stored_fetched, stored_detail)) = existing else {
         let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
         let (known, mine, mine_at) = my_review_params(pr.details.as_ref());
@@ -922,9 +941,10 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
                host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
                detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms,
-               base_ref, ci_known, ci_at_ms, head_at_ms, review_known)
+               base_ref, ci_known, ci_at_ms, head_at_ms, review_known, approvals,
+               changes_requested)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?19, ?25, ?26)",
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?19, ?25, ?26, ?27, ?28)",
             params![
                 repo_id,
                 number,
@@ -952,6 +972,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 pr.details.as_ref().is_none_or(|d| d.ci_known),
                 pr.details.as_ref().and_then(|d| d.head_at_ms),
                 pr.details.as_ref().is_none_or(|d| d.review_known),
+                opinions.1,
+                opinions.2,
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
@@ -1021,7 +1043,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                my_review_oid = CASE WHEN ?6 THEN ?7 ELSE my_review_oid END,
                my_review_at_ms = CASE WHEN ?6 THEN ?8 ELSE my_review_at_ms END,
                my_review_known = CASE WHEN ?6 THEN ?6 ELSE my_review_known END,
-               base_ref = coalesce(?9, base_ref)
+               base_ref = coalesce(?9, base_ref),
+               approvals = CASE WHEN ?13 THEN ?14 ELSE approvals END,
+               changes_requested = CASE WHEN ?13 THEN ?15 ELSE changes_requested END
              WHERE pk = ?1",
             params![
                 pk,
@@ -1036,6 +1060,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 pr.details.as_ref().is_none_or(|d| d.ci_known),
                 pr.details.as_ref().and_then(|d| d.head_at_ms),
                 pr.details.as_ref().is_none_or(|d| d.review_known),
+                opinions.0,
+                opinions.1,
+                opinions.2,
             ],
         )
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
@@ -1053,6 +1080,19 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
             Change::SkippedOlder
         },
     })
+}
+
+/// One review as `reviews_json` and `opinions_json` store it. `body` is
+/// left out when not asked.
+fn review_json(r: &ReviewRecord) -> serde_json::Value {
+    let mut v = serde_json::json!({
+        "author": r.author_login, "bot": r.author_is_bot,
+        "state": r.state, "at": r.submitted_at_ms,
+    });
+    if let Some(body) = &r.body {
+        v["body"] = body.as_str().into();
+    }
+    v
 }
 
 /// A stack's layers as `pr_detail_state.stack_json` stores them.
@@ -1583,6 +1623,21 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
 }
 
 /// Known with the details; `None` details keep "unknown".
+/// What reviewers said (NEX-151): whether the answer asked, then the
+/// approvals and change requests (NULL: the answer could not say).
+fn opinion_params(details: Option<&PrDetails>) -> Result<(bool, Option<i64>, Option<i64>)> {
+    let Some(asked) = details.and_then(|d| d.opinions) else {
+        return Ok((false, None, None));
+    };
+    Ok((
+        true,
+        asked.map(|o| to_i64(o.approved, "approvals")).transpose()?,
+        asked
+            .map(|o| to_i64(o.changes_requested, "change requests"))
+            .transpose()?,
+    ))
+}
+
 fn my_review_params(details: Option<&PrDetails>) -> (bool, Option<&str>, Option<i64>) {
     match details {
         Some(PrDetails {

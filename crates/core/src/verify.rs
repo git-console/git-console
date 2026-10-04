@@ -150,6 +150,10 @@ fn pr_fields_that_differ(s: &PrSummary, l: &PrRecord) -> Vec<&'static str> {
         if let (Some(a), Some(b)) = (&sd.base_ref, &ld.base_ref) {
             check("base", a == b);
         }
+        // NEX-151: only when both know it.
+        if let (Some(a), Some(Some(b))) = (&sd.opinions, &ld.opinions) {
+            check("opinions", a == b);
+        }
         // NEX-39: only when both know it.
         if let (Some(a), Some(b)) = (&sd.stack, &ld.stack) {
             check("stack", a == b);
@@ -373,6 +377,7 @@ mod tests {
             base_ref: None,
             fetched_at_ms: 10,
             my_review: None,
+            opinions: None,
         });
         let mut l = live(1, 10);
         l.details = Some(crate::cache::PrDetails {
@@ -386,6 +391,7 @@ mod tests {
             head_sha: Some("a".repeat(40)),
             base_ref: Some("main".into()),
             my_review: None,
+            opinions: None,
         });
         let r = compare_prs(&[(id.clone(), s.clone())], std::slice::from_ref(&l));
         assert_eq!(

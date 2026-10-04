@@ -46,6 +46,9 @@ pub struct PrDetailsView {
     /// (new activity); `Some(true)` can mean "no notification". `None`:
     /// not known.
     pub read_by_viewer: Option<bool>,
+    /// What reviewers with write access said last (NEX-151). `None`: not
+    /// read yet, or the answer could not say.
+    pub opinions: Option<crate::review::Opinions>,
 }
 
 impl PrDetailsView {
@@ -53,6 +56,18 @@ impl PrDetailsView {
     /// when the repo requires no review.
     pub fn review(&self) -> Option<Option<ReviewDecision>> {
         self.review_known.then_some(self.review_decision)
+    }
+
+    /// The review state to show (NEX-151): GitHub's decision, or with
+    /// none, what reviewers said. A `null` decision with unknown opinions
+    /// is unknown, never "no review required".
+    pub fn review_now(&self) -> crate::review::ReviewNow {
+        use crate::review::ReviewNow;
+        match (self.review(), self.opinions) {
+            (None, _) | (Some(None), None) => ReviewNow::Unknown,
+            (Some(Some(d)), _) => ReviewNow::Decision(d),
+            (Some(None), Some(o)) => ReviewNow::NoDecision(o),
+        }
     }
 
     /// The head's CI as of `now_ms` (NEX-75): no checks on a head older
@@ -213,6 +228,9 @@ pub struct PrDetailView {
     /// What GitHub said about merging (NEX-79); `None`: not asked.
     pub merge: Option<crate::merge::MergeFacts>,
     pub reviews: Vec<ReviewRecord>,
+    /// Each latest approval or change request (NEX-151). `None`: not
+    /// asked (a snapshot from before NEX-151).
+    pub opinions: Option<super::write::Opinionated>,
     pub requested_reviewers: Vec<String>,
     pub requested_total: u64,
     pub threads: Vec<ThreadRecord>,
@@ -233,9 +251,9 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.head_at_ms, r.ci_retention_days, p.review_known,
     CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END,
     p.stack_known, p.stack_number, p.stack_size, p.stack_position, p.stack_base,
-    p.read_by_viewer";
+    p.read_by_viewer, p.approvals, p.changes_requested";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 34;
+const COLUMN_COUNT: usize = 36;
 
 pub(super) fn section(
     conn: &Connection,
@@ -1564,13 +1582,13 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let Some((
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
-        (events_known, merge_json, pr_updated_at_ms, stack_json),
+        (events_known, merge_json, pr_updated_at_ms, stack_json, opinions_json),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
                     coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
-                    pr_updated_at_ms, stack_json
+                    pr_updated_at_ms, stack_json, opinions_json
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -1594,6 +1612,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, Option<String>>(11)?,
                         r.get::<_, Option<i64>>(12)?,
                         r.get::<_, Option<String>>(13)?,
+                        r.get::<_, Option<String>>(14)?,
                     ),
                 ))
             },
@@ -1608,20 +1627,23 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         serde_json::from_str(&requested).map_err(|_| corrupt("requested reviewers", &requested))?;
     let reviews: Vec<serde_json::Value> =
         serde_json::from_str(&reviews).map_err(|_| corrupt("reviews", &reviews))?;
-    let reviews = reviews
-        .into_iter()
-        .map(|v| {
-            Ok(ReviewRecord {
-                author_login: v["author"].as_str().map(str::to_owned),
-                author_is_bot: v["bot"].as_bool().ok_or_else(|| corrupt("review", "bot"))?,
-                state: v["state"]
-                    .as_str()
-                    .ok_or_else(|| corrupt("review", "state"))?
-                    .to_owned(),
-                submitted_at_ms: v["at"].as_i64(),
+    let reviews = review_records(reviews)?;
+    let opinions = opinions_json
+        .map(|j| {
+            let v: serde_json::Value =
+                serde_json::from_str(&j).map_err(|_| corrupt("opinions", "JSON"))?;
+            let list = v["reviews"]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| corrupt("opinions", "reviews"))?;
+            Ok::<_, Error>(super::write::Opinionated {
+                reviews: review_records(list)?,
+                total: v["total"]
+                    .as_u64()
+                    .ok_or_else(|| corrupt("opinions", "total"))?,
             })
         })
-        .collect::<Result<Vec<_>>>()?;
+        .transpose()?;
 
     let mut stmt = conn
         .prepare(
@@ -1732,6 +1754,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
             .map(|j| serde_json::from_str(&j).map_err(|_| corrupt("merge facts", "JSON")))
             .transpose()?,
         reviews,
+        opinions,
         requested_reviewers,
         requested_total: count(requested_total)?,
         threads,
@@ -1739,6 +1762,24 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         merge_oid: merge_known.then_some(merge_oid),
         stack_layers: stack_json.map(|j| layers(&j)).transpose()?,
     }))
+}
+
+/// Reviews as `reviews_json` and `opinions_json` store them.
+fn review_records(list: Vec<serde_json::Value>) -> Result<Vec<ReviewRecord>> {
+    list.into_iter()
+        .map(|v| {
+            Ok(ReviewRecord {
+                author_login: v["author"].as_str().map(str::to_owned),
+                author_is_bot: v["bot"].as_bool().ok_or_else(|| corrupt("review", "bot"))?,
+                state: v["state"]
+                    .as_str()
+                    .ok_or_else(|| corrupt("review", "state"))?
+                    .to_owned(),
+                submitted_at_ms: v["at"].as_i64(),
+                body: v["body"].as_str().map(str::to_owned),
+            })
+        })
+        .collect()
 }
 
 /// `stack_json` as the detail write stored it (NEX-39).
@@ -1812,6 +1853,8 @@ struct Raw {
     stack_position: Option<i64>,
     stack_base: Option<String>,
     read_by_viewer: Option<bool>,
+    approvals: Option<i64>,
+    changes_requested: Option<i64>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -1851,6 +1894,8 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         stack_position: row.get(31).map_err(e)?,
         stack_base: row.get(32).map_err(e)?,
         read_by_viewer: row.get(33).map_err(e)?,
+        approvals: row.get(34).map_err(e)?,
+        changes_requested: row.get(35).map_err(e)?,
     })
 }
 
@@ -1920,6 +1965,18 @@ impl Raw {
                 },
                 stack,
                 read_by_viewer: self.read_by_viewer,
+                opinions: match (self.approvals, self.changes_requested) {
+                    (Some(a), Some(c)) => {
+                        let n = |v: i64| {
+                            u64::try_from(v).map_err(|_| corrupt("opinion count", &v.to_string()))
+                        };
+                        Some(crate::review::Opinions {
+                            approved: n(a)?,
+                            changes_requested: n(c)?,
+                        })
+                    }
+                    _ => None,
+                },
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(
                         |(commit_oid, submitted_at_ms)| crate::review::ReviewedAt {

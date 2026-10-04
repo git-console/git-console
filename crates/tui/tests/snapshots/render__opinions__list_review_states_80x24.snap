@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +6  <q> quit "
+" [1 Needs my review (5)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" C R REPO                # TITLE                                AUTHOR      UPD "
+" ✓ ✓ api-gateway        #1 GitHub says approved                 mkoenig      1h "
+" ✓ ☑ api-gateway        #2 Approved, no decision                mkoenig      1h "
+" ✓ ✗ api-gateway        #3 Changes requested, no decision       mkoenig      1h "
+" ✓ - api-gateway        #4 Nobody said anything                 mkoenig      1h "
+" ✓ ? api-gateway        #5 Not read yet                         mkoenig      1h "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+" ✓ synced 1m ago · 5 PRs                                      torben@github.com "

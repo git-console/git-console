@@ -76,6 +76,7 @@ fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>)
         ci_known: true,
         head_at_ms: None,
         review_known: true,
+        opinions: None,
     });
     p
 }
@@ -1528,12 +1529,14 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
             author_is_bot: false,
             state: "CHANGES_REQUESTED".into(),
             submitted_at_ms: Some(30),
+            body: None,
         }],
         requested_reviewers: vec!["org/team".into()],
         requested_total: 1,
         threads_total: threads.len() as u64,
         commits: None,
         threads,
+        opinions: None,
     }
 }
 
@@ -1572,10 +1575,94 @@ async fn a_pr_detail_round_trips() {
     assert_eq!(got.threads, d.threads);
     assert_eq!(got.reviews, d.reviews);
     assert_eq!(got.requested_reviewers, ["org/team"]);
+    assert_eq!(got.opinions, None, "not asked: unknown");
     assert_eq!(
         cache.get_pr(id(1, 1)).await.unwrap().unwrap().node_id,
         "PR_1_1"
     );
+}
+
+/// NEX-151: each reviewer's latest approval or change request, with its
+/// text, is stored and read back exactly; an empty text stays empty.
+#[tokio::test]
+async fn opinionated_reviews_round_trip_with_their_text() {
+    let dir = Dir::new("detail-opinions");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut d = detail(vec![], vec![]);
+    let review = |who: &str, body: &str| ReviewRecord {
+        author_login: Some(who.into()),
+        author_is_bot: false,
+        state: "APPROVED".into(),
+        submitted_at_ms: Some(40),
+        body: Some(body.into()),
+    };
+    d.opinions = Some(crate::cache::Opinionated {
+        reviews: vec![
+            review("a", "Looks good.\n\nOne nit below."),
+            review("b", ""),
+        ],
+        total: 3,
+    });
+    cache.record_pr_detail(200, d.clone()).await.unwrap();
+    assert_eq!(stored(&cache).await.opinions, d.opinions);
+}
+
+/// NEX-151: what reviewers said is stored with the details from the
+/// first insert, kept by a fetch that did not ask, and unknown when the
+/// answer could not say. With a `null` decision it is what shows.
+#[tokio::test]
+async fn opinions_are_kept_when_not_asked_and_unknown_when_not_said() {
+    use crate::review::{Opinions, ReviewNow};
+    let dir = Dir::new("opinions");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let store = |o: Option<Option<Opinions>>, at: i64| {
+        let mut p = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+        p.details.as_mut().unwrap().opinions = o;
+        fetch("s", at, true, vec![p])
+    };
+    let approved = Opinions {
+        approved: 1,
+        changes_requested: 0,
+    };
+    let shown = || async { summary(&cache, 1, 1).await.details.unwrap() };
+    cache
+        .record_section_fetch(store(Some(Some(approved)), 100))
+        .await
+        .unwrap();
+    assert_eq!(shown().await.opinions, Some(approved), "the insert sets it");
+    assert_eq!(shown().await.review_now(), ReviewNow::NoDecision(approved));
+    cache.record_section_fetch(store(None, 200)).await.unwrap();
+    assert_eq!(shown().await.opinions, Some(approved), "not asked keeps it");
+    cache
+        .record_section_fetch(store(Some(None), 300))
+        .await
+        .unwrap();
+    assert_eq!(shown().await.opinions, None);
+    assert_eq!(shown().await.review_now(), ReviewNow::Unknown);
+}
+
+/// NEX-151: the schema refuses half a count and a negative one.
+#[tokio::test]
+async fn the_schema_refuses_half_or_negative_opinions() {
+    let dir = Dir::new("opinions-schema");
+    let path = {
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    for bad in [
+        "UPDATE pull_requests SET approvals = 1",
+        "UPDATE pull_requests SET changes_requested = 1",
+        "UPDATE pull_requests SET approvals = -1, changes_requested = 0",
+    ] {
+        assert!(conn.execute_batch(bad).is_err(), "{bad}");
+    }
+    conn.execute_batch("UPDATE pull_requests SET approvals = 2, changes_requested = 0")
+        .unwrap();
 }
 
 /// NEX-75: an answer with no checks for the head the stored checks belong
@@ -1635,6 +1722,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         head_at_ms: head_ago.map(|d| NOW - d * DAY_MS),
         retention,
         review_known: true,
+        opinions: None,
     };
     // Unread: a public repo may keep CI for only 1 day (NEX-104).
     let unread = Retention::default();
@@ -1865,10 +1953,13 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 31 to 3, as a cache from an older release would be.
+    // Undo steps 32 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE sync_state DROP COLUMN last_read_all;
+        "ALTER TABLE pr_detail_state DROP COLUMN opinions_json;
+         ALTER TABLE pull_requests DROP COLUMN changes_requested;
+         ALTER TABLE pull_requests DROP COLUMN approvals;
+         ALTER TABLE sync_state DROP COLUMN last_read_all;
          ALTER TABLE pull_requests DROP COLUMN read_by_viewer_at_ms;
          ALTER TABLE pull_requests DROP COLUMN read_by_viewer;
          ALTER TABLE pr_detail_state DROP COLUMN stack_json;
@@ -1969,6 +2060,10 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     assert_eq!(d.stack, None);
     // NEX-119: nor whether it was read.
     assert_eq!(d.read_by_viewer, None);
+    // NEX-151: nor what reviewers said, so a `null` decision is unknown,
+    // not "no review required".
+    assert_eq!(d.opinions, None);
+    assert_eq!(d.review_now(), crate::review::ReviewNow::Unknown);
     // NEX-140: nor whether its section's last fetch read every page.
     let sync = c.section("s".into(), 1).await.unwrap().sync.unwrap();
     assert_eq!((sync.complete, sync.read_all), (Some(true), None));
@@ -2069,6 +2164,7 @@ mod since_review {
             ci_known: true,
             head_at_ms: None,
             review_known: true,
+            opinions: None,
         });
         p
     }

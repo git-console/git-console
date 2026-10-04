@@ -73,6 +73,10 @@ fn pr(
             head_at_ms: Some(NOW - 2 * MIN),
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
+            opinions: Some(ngt_core::review::Opinions {
+                approved: 0,
+                changes_requested: 0,
+            }),
         }),
         seen_ms: None,
     }
@@ -844,6 +848,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                 author_is_bot: false,
                 state: "CHANGES_REQUESTED".into(),
                 submitted_at_ms: Some(NOW - HOUR),
+                body: None,
             }],
             requested_reviewers: vec!["org/platform".into()],
             requested_total: 1,
@@ -880,6 +885,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
             ],
             threads_total: 2,
             checks_at_ms: NOW - fetched_ago,
+            opinions: None,
         }),
     }
 }
@@ -2753,6 +2759,7 @@ mod since_review {
                 head_at_ms: Some(NOW),
                 retention: ngt_core::ci::Retention::default(),
                 review_known: true,
+                opinions: None,
             });
             d.head_sha = Some(HEAD.into());
             d.my_review = Some(Some(ReviewedAt {
@@ -6297,6 +6304,272 @@ mod stacked {
             !harness(IconSet::Unicode)
                 .screen(120, 30)
                 .contains("[stack ?")
+        );
+    }
+}
+
+/// NEX-151: the review state from GitHub's decision and, with no
+/// decision, from what reviewers said.
+mod opinions {
+    use super::*;
+    use ngt_core::cache::Opinionated;
+    use ngt_core::merge::{BaseRules, MergeFacts};
+    use ngt_core::review::Opinions;
+
+    fn said(approved: u64, changes_requested: u64) -> Option<Opinions> {
+        Some(Opinions {
+            approved,
+            changes_requested,
+        })
+    }
+
+    /// A row with no decision from GitHub and these opinions.
+    fn no_decision(number: u64, title: &str, opinions: Option<Opinions>) -> PrSummary {
+        let mut p = pr(
+            "org/api-gateway",
+            number,
+            title,
+            Some("mkoenig"),
+            HOUR,
+            Some((Some(CiState::Success), None)),
+        );
+        p.details.as_mut().unwrap().opinions = opinions;
+        p
+    }
+
+    fn states() -> SectionView {
+        SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(synced(MIN, None)),
+            prs: vec![
+                pr(
+                    "org/api-gateway",
+                    1,
+                    "GitHub says approved",
+                    Some("mkoenig"),
+                    HOUR,
+                    Some((Some(CiState::Success), Some(ReviewDecision::Approved))),
+                ),
+                no_decision(2, "Approved, no decision", said(1, 0)),
+                no_decision(3, "Changes requested, no decision", said(1, 1)),
+                no_decision(4, "Nobody said anything", said(0, 0)),
+                no_decision(5, "Not read yet", None),
+            ],
+        }
+    }
+
+    /// The review glyph of each row, by PR number.
+    fn glyphs(screen: &str) -> Vec<(u64, String)> {
+        screen
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim_matches('"');
+                let n = l
+                    .split('#')
+                    .nth(1)?
+                    .split_whitespace()
+                    .next()?
+                    .parse()
+                    .ok()?;
+                let glyph = l.chars().nth(3)?.to_string();
+                Some((n, glyph))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn list_review_states_80x24() {
+        let screen = Harness::new(IconSet::Unicode).with(states()).screen(80, 24);
+        let mut g = glyphs(&screen);
+        g.sort();
+        assert_eq!(
+            g,
+            [
+                (1, "✓".to_owned()),
+                (2, "☑".to_owned()),
+                (3, "✗".to_owned()),
+                (4, "-".to_owned()),
+                (5, "?".to_owned()),
+            ],
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn list_review_states_200x50() {
+        insta::assert_snapshot!(
+            Harness::new(IconSet::Unicode)
+                .with(states())
+                .screen(200, 50)
+        );
+    }
+
+    #[test]
+    fn list_review_states_ascii_80x24() {
+        let screen = Harness::new(IconSet::Ascii).with(states()).screen(80, 24);
+        let mut g = glyphs(&screen);
+        g.sort();
+        assert_eq!(g[1], (2, "a".to_owned()), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    fn review(who: &str, state: &str, ago: i64, body: Option<&str>) -> ReviewRecord {
+        ReviewRecord {
+            author_login: Some(who.into()),
+            author_is_bot: false,
+            state: state.into(),
+            submitted_at_ms: Some(NOW - ago),
+            body: body.map(str::to_owned),
+        }
+    }
+
+    /// cli/cli#14475's shape: an approval with a text, then a reply in a
+    /// thread; GitHub gives no decision.
+    fn approved_then_commented(rules: Option<BaseRules>) -> PrView {
+        let mut v = with_detail(MIN);
+        let row = v.summary.details.as_mut().unwrap();
+        row.review_decision = None;
+        row.opinions = said(1, 0);
+        let d = v.detail.as_mut().unwrap();
+        d.reviews = vec![
+            review("williammartin", "COMMENTED", 10 * MIN, None),
+            review("copilot-reviewer", "COMMENTED", 2 * DAY, None),
+        ];
+        d.opinions = Some(Opinionated {
+            reviews: vec![review(
+                "williammartin",
+                "APPROVED",
+                5 * HOUR,
+                Some(
+                    "Lots of thoughts and potential changes.\n\nI created a PR stacked on this.\n\
+                     red\none\ntwo\nthree\nfour",
+                ),
+            )],
+            total: 1,
+        });
+        d.merge = rules.map(|r| MergeFacts {
+            state: Some("CLEAN".into()),
+            mergeable: Some("MERGEABLE".into()),
+            queue: None,
+            rules: Some(r),
+            below: None,
+        });
+        v.detail.as_mut().unwrap().requested_reviewers.clear();
+        v.detail.as_mut().unwrap().requested_total = 0;
+        v
+    }
+
+    fn rules(required_approvals: Option<u32>, complete: bool) -> BaseRules {
+        BaseRules {
+            required_approvals,
+            complete,
+            ..BaseRules::default()
+        }
+    }
+
+    fn review_line(v: PrView) -> String {
+        let screen = opened_with(v).screen(200, 50);
+        screen
+            .lines()
+            .find(|l| l.contains(" Review "))
+            .unwrap_or_else(|| panic!("no Review line in\n{screen}"))
+            .trim_matches([' ', '"'])
+            .to_owned()
+    }
+
+    #[test]
+    fn detail_approved_without_a_decision_80x24() {
+        insta::assert_snapshot!(opened_with(approved_then_commented(None)).screen(80, 24));
+    }
+
+    #[test]
+    fn detail_approved_without_a_decision_200x50() {
+        let screen = opened_with(approved_then_commented(None)).screen(200, 50);
+        // Bug B: a reply after an approval does not replace it.
+        assert!(
+            screen.contains(
+                "Reviews williammartin approved 5h ago · copilot-reviewer commented 2d ago"
+            ),
+            "{screen}"
+        );
+        // The approval's text, cleaned, cut after five lines.
+        assert!(
+            screen.contains("williammartin: Lots of thoughts and potential changes."),
+            "{screen}"
+        );
+        assert!(screen.contains("     red"), "{screen}");
+        assert!(screen.contains("+2 lines"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn detail_approved_without_a_decision_ascii() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app
+            .update(&Update::Pr(Box::new(approved_then_commented(None))));
+        insta::assert_snapshot!(h.screen(80, 40));
+    }
+
+    /// Bug A, and item 3: "not required" only when the base's rules were
+    /// read whole and ask for no approval; never "no review required"
+    /// when they are unknown or ask for one.
+    #[test]
+    fn not_required_only_when_the_rules_say_so() {
+        let line = |r| review_line(approved_then_commented(r));
+        assert_eq!(
+            line(None),
+            "Review ☑ approved by williammartin; GitHub gives no decision (as of 2m ago)"
+        );
+        assert_eq!(
+            line(Some(rules(None, true))),
+            "Review ☑ approved by williammartin (not required) (as of 2m ago)"
+        );
+        // hashgraph-online/hol-guard#3537: a ruleset asks for 1.
+        assert!(line(Some(rules(Some(1), true))).contains("; GitHub gives no decision"));
+        assert!(line(Some(rules(None, false))).contains("; GitHub gives no decision"));
+
+        let nobody = |r| {
+            let mut v = approved_then_commented(r);
+            v.summary.details.as_mut().unwrap().opinions = said(0, 0);
+            v.detail.as_mut().unwrap().opinions = Some(Opinionated {
+                reviews: vec![],
+                total: 0,
+            });
+            review_line(v)
+        };
+        assert!(nobody(None).starts_with("Review - no decision from GitHub"));
+        assert!(nobody(Some(rules(Some(1), true))).starts_with("Review - no decision from GitHub"));
+        assert!(nobody(Some(rules(None, true))).starts_with("Review - no review required"));
+
+        // A merged PR's base may have changed since: no claim.
+        let mut v = approved_then_commented(Some(rules(None, true)));
+        v.summary.state = PrState::Merged;
+        assert!(review_line(v).contains("; GitHub gives no decision"));
+
+        // A change request shows, with the approvals; names come from the
+        // detail only when it counts the same.
+        let mut v = approved_then_commented(None);
+        v.summary.details.as_mut().unwrap().opinions = said(2, 1);
+        v.detail.as_mut().unwrap().opinions = Some(Opinionated {
+            reviews: vec![
+                review("lena-s", "CHANGES_REQUESTED", HOUR, Some("")),
+                review("williammartin", "APPROVED", HOUR, None),
+            ],
+            total: 2,
+        });
+        assert_eq!(
+            review_line(v),
+            "Review ✗ changes requested by lena-s, approved by 2 reviewers; GitHub gives no decision (as of 2m ago)"
+        );
+
+        // Not read yet: unknown, never "no review required".
+        let mut v = approved_then_commented(Some(rules(None, true)));
+        v.summary.details.as_mut().unwrap().opinions = None;
+        assert_eq!(
+            review_line(v),
+            "Review ? unknown (the host's answer did not say)"
         );
     }
 }

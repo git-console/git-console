@@ -1933,6 +1933,7 @@ mod golden {
                 head_at_ms: None,
                 retention: crate::ci::Retention::default(),
                 review_known: false,
+                opinions: None,
             }),
             seen_ms: None,
         }

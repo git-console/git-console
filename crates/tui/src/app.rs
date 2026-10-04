@@ -187,6 +187,8 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         (i.error.into(), "CI error"),
         (i.pending.into(), "running, or new since you looked"),
         (i.expected.into(), "expected, or review required"),
+        // NEX-151: GitHub's decision is empty, but reviewers approved.
+        (i.approved.into(), "approved, but GitHub gives no decision"),
         (i.none.into(), "none: the host reported none"),
         // CI history the host may have deleted is unknown too (NEX-75).
         (
@@ -2151,6 +2153,7 @@ mod tests {
                     threads: vec![],
                     threads_total: 0,
                     merge_oid: None,
+                    opinions: None,
                 }),
             })));
         }

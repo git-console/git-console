@@ -8,7 +8,7 @@
 //! the fetch, and nothing reaches the cache. Check status and conclusion are
 //! kept verbatim; the view decides what it knows.
 
-use ngt_core::cache::{CommentRecord, PrDetailRecord, ReviewRecord, ThreadRecord};
+use ngt_core::cache::{CommentRecord, Opinionated, PrDetailRecord, ReviewRecord, ThreadRecord};
 use ngt_core::{Error, Result};
 use ngt_proto::{Host, PrState};
 use serde::Deserialize;
@@ -95,6 +95,8 @@ struct Extra {
     base_ref: Option<Option<GqlBaseRef>>,
     commits: Option<Nodes<CommitNode>>,
     latest_reviews: Option<Page<GqlReview>>,
+    /// NEX-151. Missing: not asked (an answer shape from before).
+    latest_opinionated_reviews: Option<Page<GqlReview>>,
     review_requests: Option<Page<GqlRequest>>,
     review_threads: Option<Page<GqlThread>>,
     all_commits: Option<Page<GqlCommitNode>>,
@@ -424,6 +426,18 @@ struct GqlReview {
     author: Option<Author>,
     state: String,
     submitted_at: Option<String>,
+    /// Asked only with the opinions (NEX-151).
+    body: Option<String>,
+}
+
+fn review(r: GqlReview) -> ReviewRecord {
+    ReviewRecord {
+        author_is_bot: r.author.as_ref().is_some_and(|a| a.typename == "Bot"),
+        author_login: r.author.map(|a| a.login),
+        state: r.state,
+        submitted_at_ms: r.submitted_at.as_deref().and_then(parse_ms),
+        body: r.body,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -556,17 +570,11 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
         checks_total: read.total,
         waiting: read.waiting,
         merge,
-        reviews: reviews
-            .nodes
-            .into_iter()
-            .flatten()
-            .map(|r| ReviewRecord {
-                author_is_bot: r.author.as_ref().is_some_and(|a| a.typename == "Bot"),
-                author_login: r.author.map(|a| a.login),
-                state: r.state,
-                submitted_at_ms: r.submitted_at.as_deref().and_then(parse_ms),
-            })
-            .collect(),
+        reviews: reviews.nodes.into_iter().flatten().map(review).collect(),
+        opinions: extra.latest_opinionated_reviews.map(|page| Opinionated {
+            reviews: page.nodes.into_iter().flatten().map(review).collect(),
+            total: page.total_count,
+        }),
         requested_reviewers: requests
             .nodes
             .into_iter()
@@ -1137,5 +1145,126 @@ mod ruleset_tests {
         assert_eq!(rules.required_approvals, Some(2));
         assert!(rules.complete);
         assert!(!rules.threads_must_resolve);
+    }
+}
+
+/// NEX-151: what reviewers said, from real answers (public PRs,
+/// 2026-10-04).
+#[cfg(test)]
+mod opinion_tests {
+    use super::*;
+    use ngt_core::review::Opinions;
+    use ngt_proto::ReviewDecision;
+
+    fn record(name: &str) -> PrDetailRecord {
+        let text = match name {
+            "cli_14475" => include_str!("../tests/fixtures/pr_detail_cli_14475_opinions.json"),
+            "hol_guard_3537" => {
+                include_str!("../tests/fixtures/pr_detail_hol_guard_3537_no_decision.json")
+            }
+            "abacus_8074" => {
+                include_str!("../tests/fixtures/pr_detail_abacus_8074_open_threads.json")
+            }
+            _ => unreachable!(),
+        };
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        to_record(&Host::github_com(), data.into()).unwrap().0
+    }
+
+    fn opinions(d: &PrDetailRecord) -> Option<Option<Opinions>> {
+        d.pr.details.as_ref().unwrap().opinions
+    }
+
+    /// Bug B: williammartin approved, then replied in a thread.
+    /// `latestReviews` keeps the reply (COMMENTED); his opinion is the
+    /// approval, with its text.
+    #[test]
+    fn an_approval_stays_after_a_later_comment() {
+        let d = record("cli_14475");
+        let latest: Vec<_> = d
+            .reviews
+            .iter()
+            .map(|r| (r.author_login.as_deref().unwrap(), r.state.as_str()))
+            .collect();
+        assert!(
+            latest.contains(&("williammartin", "COMMENTED")),
+            "{latest:?}"
+        );
+        let o = d.opinions.as_ref().expect("asked");
+        assert_eq!(o.total, 1);
+        let r = &o.reviews[0];
+        assert_eq!(
+            (r.author_login.as_deref(), r.state.as_str(), r.author_is_bot),
+            (Some("williammartin"), "APPROVED", false)
+        );
+        assert!(r.submitted_at_ms.is_some());
+        assert!(
+            r.body
+                .as_deref()
+                .is_some_and(|b| b.starts_with("Lots of thoughts")),
+            "{:?}",
+            r.body
+        );
+        // `latestReviews` asks for no text: not asked, not empty.
+        assert!(d.reviews.iter().all(|r| r.body.is_none()));
+        assert_eq!(
+            opinions(&d),
+            Some(Some(Opinions {
+                approved: 1,
+                changes_requested: 0
+            }))
+        );
+    }
+
+    /// Bug A: an approval, and `reviewDecision` is `null`. The base's
+    /// ruleset still asks for 1 approval, so `null` is not "no review
+    /// required".
+    #[test]
+    fn a_null_decision_with_an_approval_keeps_the_approval() {
+        let d = record("hol_guard_3537");
+        let x = d.pr.details.as_ref().unwrap();
+        assert_eq!((x.review_decision, x.review_known), (None, true));
+        assert_eq!(
+            x.opinions,
+            Some(Some(Opinions {
+                approved: 1,
+                changes_requested: 0
+            }))
+        );
+        let o = d.opinions.as_ref().unwrap();
+        assert_eq!(o.reviews[0].author_login.as_deref(), Some("kantorcodes"));
+        assert_eq!(o.reviews[0].body.as_deref(), Some(""));
+        let rules = d.merge.unwrap().rules.unwrap();
+        assert_eq!((rules.required_approvals, rules.complete), (Some(1), true));
+    }
+
+    /// Open threads do not change the decision: 8 open threads, approved.
+    #[test]
+    fn open_threads_do_not_change_the_decision() {
+        let d = record("abacus_8074");
+        let open = d.threads.iter().filter(|t| !t.is_resolved).count();
+        assert_eq!(open, 8);
+        let x = d.pr.details.as_ref().unwrap();
+        assert_eq!(x.review_decision, Some(ReviewDecision::Approved));
+        assert_eq!(
+            x.opinions,
+            Some(Some(Opinions {
+                approved: 1,
+                changes_requested: 0
+            }))
+        );
+    }
+
+    /// An answer shape from before NEX-151: not asked, not "none".
+    #[test]
+    fn an_answer_without_opinions_says_not_asked() {
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/pr_detail_cli_14474.json"))
+                .unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        let d = to_record(&Host::github_com(), data.into()).unwrap().0;
+        assert_eq!(d.opinions, None);
+        assert_eq!(opinions(&d), None);
     }
 }

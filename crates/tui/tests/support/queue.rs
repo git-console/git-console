@@ -65,6 +65,10 @@ pub fn pr(i: u64) -> PrSummary {
             head_at_ms: Some(NOW),
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
+            opinions: Some(ngt_core::review::Opinions {
+                approved: 0,
+                changes_requested: 0,
+            }),
         }),
         seen_ms: None,
     }
@@ -121,6 +125,73 @@ pub fn app_with_full_list() -> (App, Sink) {
 #[allow(dead_code)]
 pub fn app_with_every_thread() -> (App, Sink) {
     let (app, mut term) = app_with_every_thread_arrived();
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    (app, term)
+}
+
+/// The PR view of the first PR with every review at its limit (NEX-151):
+/// 100 reviewers, each with a comment after their approval, and each
+/// approval with GitHub's longest text (65,536 characters) in long lines.
+/// GitHub gives no decision. Its first frame is drawn.
+#[allow(dead_code)]
+pub fn app_with_every_review() -> (App, Sink) {
+    use crossterm::event::{KeyCode, KeyEvent};
+    use ngt_core::cache::{Opinionated, PrDetailView, PrView, ReviewRecord};
+    let (mut app, mut term) = app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let review = |i: u64, state: &str, body: Option<String>| ReviewRecord {
+        author_login: Some(format!("reviewer-{i}")),
+        author_is_bot: false,
+        state: state.into(),
+        submitted_at_ms: Some(NOW - i as i64 * 60_000),
+        body,
+    };
+    let text = |i: u64| {
+        let line = format!("Review {i}: the refresh path needs a lock. ").repeat(200);
+        let mut text: String = std::iter::repeat_n(line, 8).collect::<Vec<_>>().join("\n");
+        text.truncate(65_536);
+        text
+    };
+    let mut summary = pr(0);
+    let mut row = pr(1).details;
+    if let Some(d) = row.as_mut() {
+        d.review_decision = None;
+        d.opinions = Some(ngt_core::review::Opinions {
+            approved: 100,
+            changes_requested: 0,
+        });
+    }
+    summary.details = row;
+    app.update(&Update::Pr(Box::new(PrView {
+        summary,
+        body: "A body.".into(),
+        node_id: "PR_0".into(),
+        detail: Some(PrDetailView {
+            stack_layers: None,
+            pr_updated_at_ms: None,
+            fetched_at_ms: NOW,
+            head_sha: None,
+            checks: vec![],
+            checks_total: 0,
+            events_known: true,
+            merge: None,
+            reviews: (0..100).map(|i| review(i, "COMMENTED", None)).collect(),
+            opinions: Some(Opinionated {
+                reviews: (0..100)
+                    .map(|i| review(i, "APPROVED", Some(text(i))))
+                    .collect(),
+                total: 100,
+            }),
+            requested_reviewers: vec![],
+            requested_total: 0,
+            threads: vec![],
+            threads_total: 0,
+            merge_oid: Some(None),
+            checks_at_ms: NOW,
+        }),
+        since_review: None,
+        landing: None,
+    })));
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     (app, term)
 }
@@ -200,6 +271,7 @@ pub fn app_with_every_thread_arrived() -> (App, Sink) {
             threads_total: 100,
             merge_oid: Some(None),
             checks_at_ms: NOW,
+            opinions: None,
         }),
         since_review: None,
         landing: None,

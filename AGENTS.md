@@ -666,6 +666,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Frame fixtures must vary line length as well as total bytes. One 4 MiB
   ASCII log line missed 16 ms while a log of short lines passed. Clip
   visible prefixes before full-line scans; preserve Unicode width rules.
+- Review state (NEX-151): `reviewDecision: null` does not mean "no
+  review required". It was `null` with an approval on a PR whose ruleset
+  asks for one (hol-guard#3537). `latestReviews` keeps each person's last
+  review, so a reply after an approval reads COMMENTED; each person's
+  opinion is in `latestOpinionatedReviews`. Show the decision through
+  `PrDetailsView::review_now()`, never `review()` alone.
 - A secondary read must return a typed `stops_all()` error after storing
   its outcome, so callers stop later sections too. A stored cooldown alone
   does not stop requests already in the current operation.

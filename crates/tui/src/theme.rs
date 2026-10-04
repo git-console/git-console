@@ -3,6 +3,7 @@
 //! state also has its own glyph (WCAG 1.4.1). `NO_COLOR` turns colour off.
 
 use ngt_core::config::{IconSet, Palette};
+use ngt_core::review::ReviewNow;
 use ngt_proto::{CiState, ReviewDecision};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
@@ -38,7 +39,9 @@ pub struct Icons {
     pub error: &'static str,
     pub pending: &'static str,
     pub expected: &'static str,
-    /// The host reported nothing (no checks, no review policy).
+    /// Reviewers approved, but GitHub gives no review decision (NEX-151).
+    pub approved: &'static str,
+    /// The host reported nothing (no checks, no review decision).
     pub none: &'static str,
     /// Not fetched yet: we do not know.
     pub unknown: &'static str,
@@ -61,6 +64,7 @@ impl Icons {
             error: "!",
             pending: "◉",
             expected: "◦",
+            approved: "☑",
             none: "-",
             unknown: "?",
             sort_desc: "▾",
@@ -84,6 +88,7 @@ impl Icons {
                 error: "!",
                 pending: "*",
                 expected: "o",
+                approved: "a",
                 none: "-",
                 unknown: "?",
                 sort_desc: "v",
@@ -219,15 +224,19 @@ impl Theme {
         }
     }
 
-    /// Glyph and style for the review decision, same `Option` rules as `ci`.
-    pub fn review(&self, review: Option<Option<ReviewDecision>>) -> (&'static str, Style) {
+    /// Glyph and style for the review state (NEX-151). With no decision
+    /// from GitHub, a change request shows as one, and approvals get
+    /// their own glyph: they are not GitHub's "approved".
+    pub fn review(&self, review: ReviewNow) -> (&'static str, Style) {
         let i = &self.icons;
         match review {
-            None => (i.unknown, self.dim),
-            Some(None) => (i.none, self.dim),
-            Some(Some(ReviewDecision::Approved)) => (i.ok, self.good),
-            Some(Some(ReviewDecision::ChangesRequested)) => (i.bad, self.alert),
-            Some(Some(ReviewDecision::ReviewRequired)) => (i.expected, Style::new()),
+            ReviewNow::Unknown => (i.unknown, self.dim),
+            ReviewNow::Decision(ReviewDecision::Approved) => (i.ok, self.good),
+            ReviewNow::Decision(ReviewDecision::ChangesRequested) => (i.bad, self.alert),
+            ReviewNow::Decision(ReviewDecision::ReviewRequired) => (i.expected, Style::new()),
+            ReviewNow::NoDecision(o) if o.changes_requested > 0 => (i.bad, self.alert),
+            ReviewNow::NoDecision(o) if o.approved > 0 => (i.approved, self.good),
+            ReviewNow::NoDecision(_) => (i.none, self.dim),
         }
     }
 }
@@ -273,6 +282,7 @@ mod tests {
                 i.error,
                 i.pending,
                 i.expected,
+                i.approved,
                 i.none,
                 i.unknown,
                 i.sort_desc,
@@ -281,6 +291,12 @@ mod tests {
                 assert_eq!(Span::raw(g).width(), 1, "{set:?} {g:?}");
             }
             assert_ne!(i.none, i.unknown, "{set:?}");
+            // NEX-151: approvals with no decision are not GitHub's
+            // "approved", nor "none".
+            assert!(
+                ![i.ok, i.bad, i.expected, i.none, i.unknown].contains(&i.approved),
+                "{set:?}"
+            );
         }
         assert_eq!(Span::raw(Icons::for_set(IconSet::Unicode).pre).width(), 1);
         assert!(Icons::for_set(IconSet::Ascii).pre.is_ascii());
@@ -481,6 +497,7 @@ mod tests {
                 i.error,
                 i.pending,
                 i.expected,
+                i.approved,
                 i.none,
                 i.unknown,
                 i.sort_desc,

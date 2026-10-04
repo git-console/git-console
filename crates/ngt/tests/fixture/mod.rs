@@ -77,6 +77,10 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
             ci_known: true,
             head_at_ms: None,
             review_known: true,
+            opinions: Some(Some(ngt_core::review::Opinions {
+                approved: 0,
+                changes_requested: 0,
+            })),
         }),
     }
 }
