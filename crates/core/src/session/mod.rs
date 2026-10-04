@@ -25,7 +25,7 @@ use tokio::sync::mpsc;
 use crate::cache::{Cache, PrSummary, PrView, ScheduleState, SectionFetch, SectionView};
 use crate::grammar::PrTarget;
 use crate::history;
-use crate::provider::Provider;
+use crate::provider::{Provider, as_user};
 use crate::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use crate::{Error, ErrorCode, Result};
 
@@ -563,6 +563,21 @@ pub async fn sync_section<P: Provider>(
     clock: Clock,
     failures: u32,
 ) -> std::result::Result<(), Failure> {
+    sync_section_showing(provider, cache, section, configured, clock, failures, None).await
+}
+
+/// `sync_section` that sends the stored rows to `rows` as soon as the
+/// search is stored, before the waiting-workflow reads (NEX-154). Rows
+/// whose waiting workflows are read then say "checking", never passing.
+async fn sync_section_showing<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    section: &Section,
+    configured: &[String],
+    clock: Clock,
+    failures: u32,
+    rows: Option<&mpsc::Sender<Update>>,
+) -> std::result::Result<(), Failure> {
     let started_ms = clock();
     let fail = |error: Error| {
         let retry_in = schedule::backoff(&error, failures + 1, schedule::random_unit());
@@ -589,7 +604,7 @@ pub async fn sync_section<P: Provider>(
             // "passing" may then miss a workflow that waits. A rate limit
             // holds the next sync, as it does after a failed search.
             let mut stop_followups = None;
-            let waiting = match read_waiting(provider, cache, &section.key, clock).await {
+            let waiting = match read_waiting(provider, cache, &section.key, clock, rows).await {
                 Ok(()) => None,
                 Err(e) => {
                     tracing::warn!(
@@ -749,21 +764,56 @@ const WAITING_CHUNK: usize = 10;
 /// are due (NEX-89): GitHub's rollup says "passing" while their checks
 /// never ran. Due: a new head, a changed rollup, or still waiting. The
 /// rest wait for the next sync. A failed query keeps what is stored.
+/// With `rows`, the section goes there first, the due heads "checking".
 async fn read_waiting<P: Provider>(
     provider: &P,
     cache: &Cache,
     section_key: &str,
     clock: Clock,
+    rows: Option<&mpsc::Sender<Update>>,
 ) -> Result<()> {
     let due = cache
         .waiting_due(section_key.to_owned(), WAITING_MAX)
         .await?;
-    for chunk in due.chunks(WAITING_CHUNK) {
+    if let Some(rows) = rows
+        && !due.is_empty()
+    {
+        show_checking(cache, section_key, &due, rows).await;
+    }
+    let nodes: Vec<String> = due.into_iter().map(|(node, _)| node).collect();
+    for chunk in nodes.chunks(WAITING_CHUNK) {
         let started = clock();
         let reads = provider.waiting_workflows(chunk).await?;
         cache.record_waiting(started, reads).await?;
     }
     Ok(())
+}
+
+/// Send the section as stored, with the heads whose waiting workflows are
+/// read next marked "checking" (NEX-154): until that read ends, a passing
+/// rollup on them is not known. The session sends the section again after
+/// the read. A failed cache read sends nothing; that update still comes.
+async fn show_checking(
+    cache: &Cache,
+    section_key: &str,
+    due: &[(String, PrId)],
+    rows: &mpsc::Sender<Update>,
+) {
+    match cache.section(section_key.to_owned(), LIST_LIMIT).await {
+        Ok(mut view) => {
+            for pr in &mut view.prs {
+                if let Some(d) = pr.details.as_mut()
+                    && d.waiting.is_none()
+                    && due.iter().any(|(_, id)| *id == pr.id)
+                {
+                    d.checking_waiting = true;
+                }
+            }
+            // A closed channel: the session is gone, and so is its screen.
+            let _ = rows.send(Update::Section(view)).await;
+        }
+        Err(e) => tracing::warn!("cannot read the section to show it early: {}", e.log_text()),
+    }
 }
 
 /// The shared schedule without times from before a backward clock step
@@ -972,6 +1022,10 @@ struct Session<P> {
     open_pr: Option<(PrId, String)>,
     /// When its detail is due again.
     detail_next_ms: Option<i64>,
+    /// The next detail fetch is one the user waits for: the PR was just
+    /// opened, or `r` pressed. Scheduled refreshes are background
+    /// (NEX-154).
+    detail_user: bool,
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
@@ -1153,8 +1207,17 @@ impl<P: Provider + Send + Sync> Session<P> {
         // Every configured key: the prune forgets other sections (NEX-36).
         let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
         let (clock, failures) = (self.clock, self.failures);
+        let rows = self.updates.clone();
         Some(Box::pin(async move {
-            let synced = sync_section(&*provider, &cache, &section, &configured, clock, failures);
+            let synced = sync_section_showing(
+                &*provider,
+                &cache,
+                &section,
+                &configured,
+                clock,
+                failures,
+                Some(&rows),
+            );
             Done::Synced(synced.await)
         }))
     }
@@ -1310,6 +1373,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     async fn open(&mut self, id: PrId) -> bool {
         self.open_pr = None;
         self.detail_next_ms = None;
+        self.detail_user = false;
         self.merge_unknown = 0;
         let Some((cache, _)) = &self.shown else {
             return self.send(Update::PrMissing(id)).await;
@@ -1322,10 +1386,13 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(Some(pr)) => {
                 // Cached detail first; fetch again if it is older than 30 s.
                 let now = (self.clock)();
-                self.detail_next_ms = Some(match pr.detail.as_ref().map(|d| d.fetched_at_ms) {
-                    Some(at) if now - at < ms(DETAIL_ON_OPEN) => at + ms(schedule::FOCUSED),
-                    _ => now,
-                });
+                let fresh = pr
+                    .detail
+                    .as_ref()
+                    .map(|d| d.fetched_at_ms)
+                    .filter(|at| now - at < ms(DETAIL_ON_OPEN));
+                self.detail_next_ms = Some(fresh.map_or(now, |at| at + ms(schedule::FOCUSED)));
+                self.detail_user = fresh.is_none();
                 self.open_pr = Some((id, pr.node_id.clone()));
                 self.send(Update::Pr(Box::new(pr))).await
             }
@@ -1429,7 +1496,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             return (self.send(u).await, None);
         };
         let clock = self.clock;
-        let fetch = Box::pin(async move {
+        // A `:` bar read: the user waits for it (NEX-154).
+        let fetch = Box::pin(as_user(async move {
             let started = clock();
             let result = async {
                 let detail = provider.pr_by_number(&full_name, number).await?;
@@ -1446,7 +1514,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
             .await;
             Done::Found(target, cache.path().to_owned(), result)
-        });
+        }));
         (true, Some(fetch))
     }
 
@@ -1510,10 +1578,11 @@ impl<P: Provider + Send + Sync> Session<P> {
             )));
         }
         self.prepared = None;
-        Ok(Box::pin(async move {
+        // The user waits for each write step (NEX-154).
+        Ok(Box::pin(as_user(async move {
             let result = provider.write_context(&target.node_id).await;
             Done::Prepared(target, kind, cache.path().to_owned(), result)
-        }))
+        })))
     }
 
     async fn prepared_done(
@@ -1564,7 +1633,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         };
         let clock = self.clock;
-        Ok(Box::pin(async move {
+        Ok(Box::pin(as_user(async move {
             let result = provider.write(&w).await;
             let started = clock();
             let refreshed = match provider.pr_detail(&w.target.node_id).await {
@@ -1572,7 +1641,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 Err(e) => Err(e),
             };
             Done::Written(w, result, refreshed)
-        }))
+        })))
     }
 
     /// Read what a re-run acts on: the job's run, and its jobs that did not
@@ -1600,7 +1669,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             .details
             .as_ref()
             .and_then(|d| d.head_sha.clone());
-        Ok(Box::pin(async move {
+        Ok(Box::pin(as_user(async move {
             let result = async {
                 let repo = &pr_ref.full_name;
                 let run = provider.run_of_job(repo, job_id).await?;
@@ -1615,7 +1684,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
             .await;
             Done::RerunPrepared(pr, cache.path().to_owned(), result)
-        }))
+        })))
     }
 
     async fn rerun_prepared(
@@ -1676,7 +1745,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             _ => None,
         };
         let clock = self.clock;
-        Ok(Box::pin(async move {
+        Ok(Box::pin(as_user(async move {
             let outcome = crate::rerun::send(&*provider, &plan).await;
             let started = clock();
             let refreshed = match node_id {
@@ -1687,7 +1756,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 None => Err(Error::Internal("the PR is not in the cache".into())),
             };
             Done::Rerun(plan, outcome, refreshed)
-        }))
+        })))
     }
 
     /// A re-run's outcome, after showing the PR as fetched again (NEX-105:
@@ -2050,7 +2119,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             );
         };
         let (full_name, number, clock) = (pr.summary.pr_ref.full_name, id.number, self.clock);
-        let fetch = Box::pin(async move {
+        // The user waits for the diff (NEX-154).
+        let fetch = Box::pin(as_user(async move {
             let result = async {
                 let started = clock();
                 let diff = provider.pr_diff(&full_name, number, started).await?;
@@ -2067,7 +2137,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
             .await;
             Done::Diffed(id, cache.path().to_owned(), result)
-        });
+        }));
         (true, Some(fetch))
     }
 
@@ -2358,7 +2428,8 @@ impl<P: Provider + Send + Sync> Session<P> {
         let shown = self.shown.clone();
         let provider = self.provider.clone();
         let clock = self.clock;
-        Box::pin(async move {
+        // The files on screen and the next page: the user waits (NEX-154).
+        Box::pin(as_user(async move {
             let Some((cache, _)) = shown else {
                 return Done::Coloured(
                     id,
@@ -2368,7 +2439,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             };
             let result = colour_files(provider, &cache, &id, paths, clock).await;
             Done::Coloured(id, cache.path().to_owned(), result)
-        })
+        }))
     }
 
     async fn coloured(&self, id: PrId, cache: PathBuf, result: Result<Coloured>) -> bool {
@@ -2657,7 +2728,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (id, node_id) = self.open_pr.clone()?;
         let clock = self.clock;
         self.detail_next_ms = None;
-        Some(Box::pin(async move {
+        let fetch = async move {
             let started = clock();
             let result = match provider.pr_detail(&node_id).await {
                 Ok(detail) => cache.record_pr_detail(started, detail).await,
@@ -2668,7 +2739,12 @@ impl<P: Provider + Send + Sync> Session<P> {
                 failed => failed,
             };
             Done::Detail(id, cache.path().to_owned(), result)
-        }))
+        };
+        if std::mem::take(&mut self.detail_user) {
+            Some(Box::pin(as_user(fetch)))
+        } else {
+            Some(Box::pin(fetch))
+        }
     }
 
     /// A finished detail fetch: show the PR as stored, or say what failed.
@@ -2841,6 +2917,7 @@ pub async fn run<P, C, F>(
         last_active_ms: clock(),
         open_pr: None,
         detail_next_ms: None,
+        detail_user: false,
         merge_unknown: 0,
         prefetch_wanted: Vec::new(),
         prefetch_next_ms: None,
@@ -2869,6 +2946,8 @@ pub async fn run<P, C, F>(
     let mut detail_pending: Option<Pending<'_, P>> = None;
     // The PR the detail fetch reads: an open of another PR drops it.
     let mut detail_for: Option<PrId> = None;
+    // The detail fetch is in the user lane (NEX-154).
+    let mut detail_for_user = false;
     // One prefetch at a time, apart from the open PR's fetch (NEX-94).
     let mut prefetch_pending: Option<Pending<'_, P>> = None;
     // One resync at a time (NEX-92).
@@ -2950,7 +3029,14 @@ pub async fn run<P, C, F>(
                         detail_pending = None;
                         detail_for = None;
                     }
-                    s.activity(None).await && s.open(id).await
+                    let alive = s.activity(None).await && s.open(id).await;
+                    // The user waits for this PR now: a background refresh
+                    // of it must not hold the user's fetch (NEX-154).
+                    if s.detail_user && !detail_for_user {
+                        detail_pending = None;
+                        detail_for = None;
+                    }
+                    alive
                 }
                 Some(Command::Resync(repo)) => {
                     if resync_pending.is_none() {
@@ -2972,13 +3058,19 @@ pub async fn run<P, C, F>(
                 Some(Command::Close) => {
                     s.open_pr = None;
                     s.detail_next_ms = None;
+                    s.detail_user = false;
                     true
                 }
                 Some(Command::Refresh) => {
                     s.refresh_wanted = true;
-                    // With a PR open, `r` also fetches its detail now.
-                    if s.open_pr.is_some() && detail_pending.is_none() {
+                    // With a PR open, `r` also fetches its detail now, in
+                    // the user lane: a background refresh that still runs
+                    // gives way (NEX-154).
+                    if s.open_pr.is_some() && (detail_pending.is_none() || !detail_for_user) {
+                        detail_pending = None;
+                        detail_for = None;
                         s.detail_next_ms = Some(clock());
+                        s.detail_user = true;
                     }
                     s.activity(None).await
                 }
@@ -3013,7 +3105,8 @@ pub async fn run<P, C, F>(
                 Some(Command::JobLog { repo, job_id }) => match s.provider.clone() {
                     Some(provider) => {
                         // A newer request replaces one still running.
-                        log_pending = Some(Box::pin(async move {
+                        // The user waits for the log (NEX-154).
+                        log_pending = Some(Box::pin(as_user(async move {
                             let result = async {
                                 let log = provider.job_log(&repo, job_id).await?;
                                 tokio::task::spawn_blocking(move || {
@@ -3024,7 +3117,7 @@ pub async fn run<P, C, F>(
                             }
                             .await;
                             Done::Logged(job_id, result)
-                        }));
+                        })));
                         true
                     }
                     None => {
@@ -3302,6 +3395,7 @@ pub async fn run<P, C, F>(
             _ = tokio::time::sleep(sleep), if wake_ms.is_some() => {
                 let now = clock();
                 if detail_wake.is_some_and(|w| w <= now) {
+                    detail_for_user = s.detail_user;
                     detail_pending = s.start_detail();
                     detail_for = detail_pending
                         .as_ref()

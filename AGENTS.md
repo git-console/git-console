@@ -666,6 +666,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Frame fixtures must vary line length as well as total bytes. One 4 MiB
   ASCII log line missed 16 ms while a log of short lines passed. Clip
   visible prefixes before full-line scans; preserve Unicode width rules.
+- Requests the user waits for go in the client's user lane (NEX-154):
+  wrap the future in `provider::as_user`. In the session: write steps,
+  the open PR's detail on open and `r`, the diff, syntax colour, job logs
+  and `Find`. Syncs, scheduled refreshes, prefetch, events and `:next`
+  are background. The lane is a task-local: work handed to
+  `tokio::spawn` or `spawn_blocking` is background again.
 - clap is built without `wrap_help`, so it never wraps: the shell's
   `--help` goes through `grammar::wrap_help` (100 columns), the bar's
   help through `wrap_help_line`. Write each help paragraph as one line.

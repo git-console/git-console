@@ -11,6 +11,7 @@ pub mod client;
 mod contract;
 pub mod detail;
 pub mod files;
+mod gate;
 pub mod landed;
 pub mod search;
 pub mod since;

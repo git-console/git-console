@@ -590,6 +590,7 @@ mod tests {
                 ci_known: true,
                 ci_at_ms: 1,
                 waiting: None,
+                checking_waiting: false,
                 head_at_ms: None,
                 retention: crate::ci::Retention::default(),
                 review_known: true,

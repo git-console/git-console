@@ -5,6 +5,8 @@
 //! - The token goes only to the one configured endpoint. Redirects are never
 //!   followed, so the token cannot leak to another origin.
 //! - Requests are serial with a minimum gap (GitHub asks for serial requests).
+//!   A request the user waits for goes before waiting background ones
+//!   (`gate`, NEX-154).
 //! - Bodies are capped; a larger answer is an error, not a truncated result.
 //! - Server errors and network errors are retried a few times. Rate limits are
 //!   not retried here: the caller gets the wait time and schedules.
@@ -83,7 +85,8 @@ pub struct Client {
     rest_base: String,
     token: SecretString,
     pacing: Pacing,
-    last_request: Mutex<Option<Instant>>,
+    /// One request in flight, `min_gap` between starts, the user first.
+    gate: crate::gate::Gate,
     /// When the last write was sent, for `Pacing::mutation_gap`.
     last_mutation: Mutex<Option<Instant>>,
     /// Only a client for a local test server allows http.
@@ -241,8 +244,8 @@ impl Client {
             endpoint,
             rest_base,
             token,
+            gate: crate::gate::Gate::new(pacing.min_gap),
             pacing,
-            last_request: Mutex::new(None),
             last_mutation: Mutex::new(None),
             https_only,
             blob: std::sync::OnceLock::new(),
@@ -498,17 +501,10 @@ impl Client {
         make: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
         what: &str,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>)> {
-        // Serial: hold the lock for the whole request.
-        let mut last = self.last_request.lock().await;
-        if let Some(prev) = *last {
-            let next = prev + self.pacing.min_gap;
-            let now = Instant::now();
-            if next > now {
-                tokio::time::sleep(next - now).await;
-            }
-        }
+        // Serial: hold the gate for the whole request.
+        let lane = ngt_core::provider::lane();
+        let permit = self.gate.enter(lane).await;
         let start = Instant::now();
-        *last = Some(start);
 
         let mut auth = HeaderValue::from_str(&format!("Bearer {}", self.token.expose_secret()))
             .map_err(|_| Error::Auth {
@@ -523,7 +519,14 @@ impl Client {
             .await
             .map_err(|e| self.network(&e))?;
         let status = resp.status();
-        tracing::debug!(host = %self.host, %status, ms = start.elapsed().as_millis() as u64, "{what}");
+        tracing::debug!(
+            host = %self.host,
+            %status,
+            ms = start.elapsed().as_millis() as u64,
+            waited_ms = permit.waited.as_millis() as u64,
+            ?lane,
+            "{what}"
+        );
         let headers = resp.headers().clone();
         let cap = self.pacing.body_cap;
         let bytes = read_capped(resp, cap).await.map_err(|e| match e {

@@ -371,6 +371,7 @@ mod tests {
             ci_known: false,
             ci_at_ms: 0,
             waiting: None,
+            checking_waiting: false,
             head_at_ms: None,
             retention: crate::ci::Retention::default(),
             head_sha: Some("a".repeat(40)),

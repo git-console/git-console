@@ -259,10 +259,15 @@ impl Cache {
             .await
     }
 
-    /// Node IDs of a section's open PRs whose waiting workflows are due
-    /// (NEX-89), most recently updated first, at most `limit`.
-    pub async fn waiting_due(&self, section_key: String, limit: usize) -> Result<Vec<String>> {
-        self.call(move |conn| read::waiting_due(conn, &section_key, limit))
+    /// Node IDs and IDs of a section's open PRs whose waiting workflows
+    /// are due (NEX-89), most recently updated first, at most `limit`.
+    pub async fn waiting_due(
+        &self,
+        section_key: String,
+        limit: usize,
+    ) -> Result<Vec<(String, PrId)>> {
+        let host = self.account().host.clone();
+        self.call(move |conn| read::waiting_due(conn, &host, &section_key, limit))
             .await
     }
 

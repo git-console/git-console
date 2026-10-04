@@ -127,6 +127,57 @@ struct State {
     /// with none queued, the host returns no PR.
     states: Mutex<VecDeque<Result<States>>>,
     state_calls: Mutex<Vec<Vec<String>>>,
+    /// The lane of each call, by method (NEX-154).
+    lanes: Mutex<Vec<(&'static str, crate::provider::Lane)>>,
+    /// A serial host (NEX-154): each request takes this long, one at a
+    /// time, the user lane first; a search is `walk_pages` requests.
+    serial: Mutex<Option<Duration>>,
+    walk_pages: AtomicU32,
+    line: tokio::sync::Mutex<()>,
+    users_waiting: AtomicU32,
+    /// Holds the next `waiting_workflows` call until the sender fires.
+    waiting_gate: Mutex<Option<oneshot::Receiver<()>>>,
+}
+
+impl State {
+    /// One request to the fake host: note its lane; with `serial` set,
+    /// wait for its turn and take that long.
+    async fn request(&self, method: &'static str) {
+        use crate::provider::{Lane, lane};
+        let lane = lane();
+        self.lanes.lock().unwrap().push((method, lane));
+        let Some(cost) = *self.serial.lock().unwrap() else {
+            return;
+        };
+        let user = lane == Lane::User;
+        if user {
+            self.users_waiting.fetch_add(1, Ordering::SeqCst);
+        }
+        // `line` is first come, first served; a background request that
+        // gets it while a user request waits gives it up and queues again.
+        let turn = loop {
+            let turn = self.line.lock().await;
+            if user || self.users_waiting.load(Ordering::SeqCst) == 0 {
+                break turn;
+            }
+            drop(turn);
+            tokio::task::yield_now().await;
+        };
+        if user {
+            self.users_waiting.fetch_sub(1, Ordering::SeqCst);
+        }
+        tokio::time::sleep(cost).await;
+        drop(turn);
+    }
+
+    fn lanes_of(&self, method: &str) -> Vec<crate::provider::Lane> {
+        let lanes = self.lanes.lock().unwrap();
+        lanes
+            .iter()
+            .filter(|(m, _)| *m == method)
+            .map(|(_, l)| *l)
+            .collect()
+    }
 }
 
 /// A `pr_states` answer.
@@ -186,6 +237,7 @@ impl Provider for Fake {
     }
 
     async fn pr_detail(&self, node_id: &str) -> Result<PrDetailRecord> {
+        self.0.request("pr_detail").await;
         self.0.detail_calls.lock().unwrap().push(clock());
         self.0.detail_nodes.lock().unwrap().push(node_id.to_owned());
         let gate = self.0.detail_gate.lock().unwrap().take();
@@ -231,6 +283,7 @@ impl Provider for Fake {
         _number: u64,
         _started_ms: i64,
     ) -> Result<crate::diff::PrDiff> {
+        self.0.request("pr_diff").await;
         self.0.diff_calls.fetch_add(1, Ordering::SeqCst);
         let next = self.0.diffs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no diff answer".into())))
@@ -241,6 +294,7 @@ impl Provider for Fake {
         _full_name: &str,
         oids: &[String],
     ) -> Result<Vec<(String, Option<crate::diff::Blob>)>> {
+        self.0.request("blobs").await;
         self.0.blob_calls.lock().unwrap().push(oids.to_vec());
         let next = self.0.blobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no blobs answer".into())))
@@ -285,6 +339,7 @@ impl Provider for Fake {
     }
 
     async fn job_log(&self, _full_name: &str, _job_id: u64) -> Result<crate::ci::JobLog> {
+        self.0.request("job_log").await;
         let next = self.0.job_logs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no job log answer".into())))
     }
@@ -309,17 +364,20 @@ impl Provider for Fake {
     }
 
     async fn write_context(&self, _node_id: &str) -> Result<crate::review::WriteContext> {
+        self.0.request("write_context").await;
         let next = self.0.contexts.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no context answer".into())))
     }
 
     async fn write(&self, w: &crate::review::Write) -> Result<()> {
+        self.0.request("write").await;
         self.0.writes.lock().unwrap().push(w.kind);
         let next = self.0.write_results.lock().unwrap().pop_front();
         next.unwrap_or(Ok(()))
     }
 
     async fn pr_by_number(&self, full_name: &str, number: u64) -> Result<PrDetailRecord> {
+        self.0.request("pr_by_number").await;
         self.0
             .by_number_calls
             .lock()
@@ -405,7 +463,12 @@ impl Provider for Fake {
         &self,
         node_ids: &[String],
     ) -> Result<Vec<crate::provider::Waiting>> {
+        self.0.request("waiting_workflows").await;
         self.0.waiting_calls.lock().unwrap().push(node_ids.to_vec());
+        let gate = self.0.waiting_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         let next = self.0.waiting.lock().unwrap().pop_front();
         next.unwrap_or(Ok(Vec::new()))
     }
@@ -423,6 +486,9 @@ impl Provider for Fake {
     }
 
     async fn search_prs(&self, query: &str) -> Result<SearchResult> {
+        for _ in 0..self.0.walk_pages.load(Ordering::SeqCst).max(1) {
+            self.0.request("search_prs").await;
+        }
         self.0.calls.lock().unwrap().push(clock());
         self.0.queries.lock().unwrap().push(query.to_owned());
         let gate = self.0.gate.lock().unwrap().take();
@@ -2713,6 +2779,33 @@ mod writes {
         assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Comment]);
     }
 
+    /// NEX-154: every write step is a request the user waits for: the
+    /// prepare read, the write, and the read of the PR after it.
+    #[tokio::test(start_paused = true)]
+    async fn write_steps_go_in_the_user_lane() {
+        use crate::provider::Lane::User;
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("write-lanes").await;
+        state.contexts.lock().unwrap().push_back(Ok(context(false)));
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(detail_of(1, "SUCCESS")));
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Comment,
+        })
+        .await;
+        run.until(is_write_answer).await;
+        run.send(Command::Write(write(WriteKind::Comment))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(matches!(u, Update::Written { .. }), "{u:?}");
+        assert_eq!(state.lanes_of("write_context"), [User]);
+        assert_eq!(state.lanes_of("write"), [User]);
+        assert_eq!(state.lanes_of("pr_detail"), [User]);
+    }
+
     /// Approving your own PR is refused before any question.
     #[tokio::test(start_paused = true)]
     async fn a_refusal_comes_at_prepare() {
@@ -3449,6 +3542,77 @@ mod diffs {
         let second = run.until(|u| got(u).is_some()).await;
         assert_eq!(got(&second), Some((HEAD.to_owned(), true)));
         assert_eq!(state.diff_calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// NEX-154: a long section walk and a prefetch take turns at a serial
+    /// host. A diff the user asks for waits only for the request in
+    /// flight, not for the background requests queued before it.
+    #[tokio::test(start_paused = true)]
+    async fn a_diff_goes_before_a_long_background_walk() {
+        use crate::provider::Lane::{Background, User};
+        fresh_clock();
+        let dir = Dir::new("lane-diff");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let prs: Vec<PrRecord> = (1..=6).map(pr).collect();
+        seed(&cache, prs.clone(), 10 * MIN).await;
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(prs);
+        state.auto_details.store(true, Ordering::SeqCst);
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        // Each request takes 1 s; the search walks 10 pages.
+        *state.serial.lock().unwrap() = Some(SEC);
+        state.walk_pages.store(10, Ordering::SeqCst);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        run.send(Command::Prefetch((2..=6).map(pr_id).collect()))
+            .await;
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        let asked = clock();
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let u = run.until(|u| got(u).is_some()).await;
+        let took = clock() - asked;
+        assert_eq!(got(&u), Some((HEAD.to_owned(), true)));
+        // The rest of the request in flight (0.5 s), then its own (1 s).
+        assert!(took <= 1_600, "the diff came {took} ms after the key");
+        assert!(
+            !kinds(&run.seen).contains(&"syncing false".to_owned()),
+            "the walk still runs"
+        );
+        run.sync_done().await;
+        assert_eq!(state.lanes_of("pr_diff"), [User]);
+        assert!(
+            state
+                .lanes_of("search_prs")
+                .iter()
+                .all(|l| *l == Background)
+        );
+        let prefetched = state.lanes_of("pr_detail");
+        assert!(!prefetched.is_empty() && prefetched.iter().all(|l| *l == Background));
+    }
+
+    /// NEX-154: the open PR's detail is in the user lane when the user
+    /// opens the PR or presses `r`, and in the background lane when the
+    /// schedule refreshes it.
+    #[tokio::test(start_paused = true)]
+    async fn the_open_prs_detail_is_a_user_request_on_open_and_r() {
+        use crate::provider::Lane::{Background, User};
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("lane-detail").await;
+        state.auto_details.store(true, Ordering::SeqCst);
+        run.send(Command::Open(pr_id(1))).await;
+        detail_calls_reach(&state, 1, MIN).await;
+        assert_eq!(state.lanes_of("pr_detail"), [User]);
+        // The scheduled refresh, a minute later.
+        detail_calls_reach(&state, 2, 2 * MIN).await;
+        assert_eq!(state.lanes_of("pr_detail"), [User, Background]);
+        run.send(Command::Refresh).await;
+        detail_calls_reach(&state, 3, MIN).await;
+        assert_eq!(state.lanes_of("pr_detail"), [User, Background, User]);
+        run.until(|u| matches!(u, Update::Pr(_))).await;
     }
 }
 
@@ -5080,6 +5244,74 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
         // A good read clears it.
         run.sync_done().await;
         assert_eq!(why(&run.seen), None);
+    })
+    .await;
+}
+
+/// NEX-154: the rows show as soon as the search is stored, while the
+/// waiting workflows are still read. A head being read says "checking",
+/// never "passing". A failed read changes no stored row.
+#[tokio::test(start_paused = true)]
+async fn rows_show_before_the_waiting_workflows_are_read() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("waiting-early");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let mut p = pr(1);
+        p.details = Some(PrDetails {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            my_review: None,
+            review_decision: None,
+            ci_state: Some(CiState::Success),
+            head_sha: Some("a".repeat(40)),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+            opinions: None,
+        });
+        let state = Arc::new(State::default());
+        state
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(found(vec![p, pr(2)]));
+        let (release, held) = oneshot::channel();
+        *state.waiting_gate.lock().unwrap() = Some(held);
+        state
+            .waiting
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Internal("the read failed".into())));
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        // The read of waiting workflows is held: these rows came first.
+        let early = run
+            .until(|u| matches!(u, Update::Section(v) if !v.prs.is_empty()))
+            .await;
+        let Update::Section(early) = early else {
+            unreachable!()
+        };
+        assert_eq!(numbers(&early), [2, 1]);
+        let ci = |v: &SectionView, n: u64| {
+            let p = v.prs.iter().find(|p| p.id.number == n).unwrap();
+            p.details.as_ref().unwrap().ci(clock())
+        };
+        assert_eq!(
+            ci(&early, 1),
+            crate::ci::CiNow::Unknown(crate::ci::Why::Checking)
+        );
+        let key = Section::review_queue().key;
+        let stored = cache.section(key.clone(), 10).await.unwrap().prs;
+        release.send(()).unwrap();
+        run.sync_done().await;
+        assert_eq!(state.waiting_calls.lock().unwrap().len(), 1);
+        assert_eq!(cache.section(key, 10).await.unwrap().prs, stored);
+        // The last update is the stored one, and says why it may be wrong.
+        let last = last_section(&run.seen);
+        assert!(!last.prs[1].details.as_ref().unwrap().checking_waiting);
+        assert!(last.sync.as_ref().unwrap().waiting_error.is_some());
     })
     .await;
 }

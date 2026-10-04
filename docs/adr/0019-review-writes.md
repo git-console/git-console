@@ -45,3 +45,16 @@ as unknown, never retried.
   it, and a changed plan sends nothing (exit 11, `plan_stale`). The
   commands (`ngt pr approve` … `pr request-review`) and their `:` bar
   forms, which open this dialog, shipped with NEX-45.
+
+## Amended 2026-10-04 (NEX-154): the dialog opens before prepare answers
+The TUI draws the dialog in the frame after the key, from what the PR
+view shows: the action, the PR, the head the user saw, and "checking the
+head on GitHub". Step 1 runs meanwhile, in the user lane of the client
+(ADR 0008). Until it answers, `y` sends nothing and the dialog says why.
+- The head it reads must be the head the user saw. When it differs, the
+  dialog says so and nothing can be sent from it; the user reads the PR
+  again (`r`) and starts over. Before, it only warned.
+- A refusal or a failed read replaces the dialog's text.
+- A write that needs a text or a reviewer opens the editor or the choice
+  only after step 1, as before.
+The three steps stay: nothing is sent without a prepared write.

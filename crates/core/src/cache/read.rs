@@ -27,6 +27,9 @@ pub struct PrDetailsView {
     /// Workflows that wait for a maintainer's approval on this head
     /// (NEX-89). `None`: not read for this head, or not countable.
     pub waiting: Option<u64>,
+    /// A section sync reads `waiting` for this head now (NEX-154): rows
+    /// show before that read ends. Never stored; only the session sets it.
+    pub checking_waiting: bool,
     /// The head commit's date; `None` when not known.
     pub head_at_ms: Option<i64>,
     /// How long the repo keeps CI history.
@@ -79,6 +82,9 @@ impl PrDetailsView {
         match self.ci_state {
             _ if !self.ci_known => CiNow::Unknown(Why::NotRead),
             Some(CiState::Success) | None if self.waits() => CiNow::Known(Some(CiState::Expected)),
+            Some(CiState::Success) | None if self.checking_waiting && self.waiting.is_none() => {
+                CiNow::Unknown(Why::Checking)
+            }
             Some(s) => CiNow::Known(Some(s)),
             None if self.retention.may_have_expired(self.head_at_ms, now_ms) => {
                 CiNow::Unknown(Why::MayHaveExpired)
@@ -1554,11 +1560,12 @@ pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::e
 /// GitHub made the suites). Most recently updated first.
 pub(super) fn waiting_due(
     conn: &Connection,
+    host: &Host,
     section_key: &str,
     limit: usize,
-) -> Result<Vec<String>> {
+) -> Result<Vec<(String, PrId)>> {
     conn.prepare(
-        "SELECT p.node_id FROM section_members m
+        "SELECT p.node_id, p.repo_db_id, p.number FROM section_members m
          JOIN pull_requests p ON p.pk = m.pr_pk
          WHERE m.section_key = ?1 AND p.state = 'open' AND p.head_sha IS NOT NULL
            AND (p.waiting_head IS NOT p.head_sha OR p.waiting_count > 0
@@ -1570,9 +1577,16 @@ pub(super) fn waiting_due(
     .and_then(|mut s| {
         s.query_map(
             params![section_key, i64::try_from(limit).unwrap_or(i64::MAX)],
-            |r| r.get(0),
+            |r| {
+                let id = PrId {
+                    host: host.clone(),
+                    repo_db_id: r.get::<_, i64>(1)? as u64,
+                    number: r.get::<_, i64>(2)? as u64,
+                };
+                Ok((r.get(0)?, id))
+            },
         )?
-        .collect::<rusqlite::Result<Vec<String>>>()
+        .collect::<rusqlite::Result<Vec<(String, PrId)>>>()
     })
     .map_err(|e| Error::cache("read PRs with waiting workflows due", e))
 }
@@ -1956,6 +1970,7 @@ impl Raw {
                     .waiting
                     .map(|n| u64::try_from(n).map_err(|_| corrupt("waiting count", &n.to_string())))
                     .transpose()?,
+                checking_waiting: false,
                 head_at_ms: self.head_at_ms,
                 retention: crate::ci::Retention {
                     days: self

@@ -1719,6 +1719,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         ci_known: true,
         ci_at_ms: NOW,
         waiting: None,
+        checking_waiting: false,
         head_at_ms: head_ago.map(|d| NOW - d * DAY_MS),
         retention,
         review_known: true,
@@ -3080,7 +3081,8 @@ mod waiting {
     }
 
     async fn due(cache: &Cache) -> Vec<String> {
-        cache.waiting_due("s".into(), 10).await.unwrap()
+        let due = cache.waiting_due("s".into(), 10).await.unwrap();
+        due.into_iter().map(|(node, _)| node).collect()
     }
 
     #[tokio::test]

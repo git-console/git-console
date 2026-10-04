@@ -70,3 +70,17 @@ with a second client that:
 
 Tested with a fake storage (no `Authorization`, an unknown host refused, an
 expired link, a tail read) and live on cli/cli.
+
+## Amended 2026-10-04 (NEX-154): two lanes, still serial
+Requests stay serial: one in flight, `min_gap` between starts. The wait
+for a turn is no longer first come, first served. A request the user
+waits for (`ngt_core::provider::Lane::User`) goes before every waiting
+background request; within a lane, arrival order holds. The order is
+decided when the gate is free and the gap has passed, so a user request
+that comes during the gap still goes first. A request dropped while it
+waits leaves the queue.
+
+The lane is a tokio task-local that core sets with `provider::as_user`
+around the work the user waits for. The client reads it when it sends.
+Before, a key behind a sync waited for every queued read: `d` took 2.0 to
+2.3 s idle and 4.2 to 6.4 s just after a PR opened.

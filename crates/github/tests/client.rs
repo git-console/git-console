@@ -700,6 +700,139 @@ async fn requests_are_serial() {
     );
 }
 
+/// Records when each request reached the server, and its `n` variable.
+struct Arrivals {
+    seen: std::sync::Arc<std::sync::Mutex<Vec<(std::time::Instant, String)>>>,
+    delay: Duration,
+}
+
+impl wiremock::Respond for Arrivals {
+    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let n = body["variables"]["n"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        self.seen
+            .lock()
+            .unwrap()
+            .push((std::time::Instant::now(), n));
+        ResponseTemplate::new(200)
+            .set_body_json(json!({ "data": { "ok": true } }))
+            .set_delay(self.delay)
+    }
+}
+
+/// A test server that answers each request after `delay`, and a client
+/// with `min_gap` between starts.
+async fn arrivals(
+    delay: Duration,
+    min_gap: Duration,
+) -> (
+    MockServer,
+    std::sync::Arc<Client>,
+    std::sync::Arc<std::sync::Mutex<Vec<(std::time::Instant, String)>>>,
+) {
+    let server = MockServer::start().await;
+    let seen = std::sync::Arc::default();
+    Mock::given(method("POST"))
+        .respond_with(Arrivals {
+            seen: std::sync::Arc::clone(&seen),
+            delay,
+        })
+        .mount(&server)
+        .await;
+    let client = Client::for_local_test(
+        &format!("{}/graphql", server.uri()),
+        SecretString::from(TOKEN.to_owned()),
+        Pacing { min_gap, ..fast() },
+    )
+    .unwrap();
+    (server, std::sync::Arc::new(client), seen)
+}
+
+fn ask(client: &std::sync::Arc<Client>, n: &str) -> impl Future<Output = ()> + use<> {
+    let (client, n) = (std::sync::Arc::clone(client), n.to_owned());
+    async move {
+        client
+            .graphql::<Value>("query($n: String) { ok }", json!({ "n": n }))
+            .await
+            .unwrap();
+    }
+}
+
+/// NEX-154: a request the user waits for goes before background requests
+/// that came earlier and still wait. Requests never overlap, and starts
+/// keep `min_gap`.
+#[tokio::test]
+async fn a_user_request_goes_before_waiting_background_ones() {
+    let delay = Duration::from_millis(200);
+    let gap = Duration::from_millis(50);
+    let (_server, client, seen) = arrivals(delay, gap).await;
+    let pause = || tokio::time::sleep(Duration::from_millis(20));
+    let a = tokio::spawn(ask(&client, "a"));
+    pause().await;
+    let b1 = tokio::spawn(ask(&client, "b1"));
+    pause().await;
+    let b2 = tokio::spawn(ask(&client, "b2"));
+    pause().await;
+    // Task-locals do not cross `spawn`: the lane is set inside the task.
+    let u = tokio::spawn(ngt_core::provider::as_user(ask(&client, "u")));
+    for task in [a, b1, b2, u] {
+        task.await.unwrap();
+    }
+    let seen = seen.lock().unwrap().clone();
+    let order: Vec<&str> = seen.iter().map(|(_, n)| n.as_str()).collect();
+    assert_eq!(order, ["a", "u", "b1", "b2"]);
+    for pair in seen.windows(2) {
+        let between = pair[1].0 - pair[0].0;
+        // The next request starts only after the answer before it.
+        assert!(between >= delay, "{between:?} between two requests");
+    }
+}
+
+/// The gap holds between starts, in either lane, also for requests that
+/// all wait at once.
+#[tokio::test]
+async fn starts_keep_the_minimum_gap() {
+    let gap = Duration::from_millis(100);
+    let (_server, client, seen) = arrivals(Duration::ZERO, gap).await;
+    let user = |n: &str| ngt_core::provider::as_user(ask(&client, n));
+    tokio::join!(ask(&client, "a"), user("b"), ask(&client, "c"), user("d"));
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 4);
+    // The server sees arrivals, not starts: the way there varies by a
+    // few ms (99 ms once on a CI runner). Without the gap they come
+    // about 1 ms apart.
+    let slack = Duration::from_millis(20);
+    for pair in seen.windows(2) {
+        let between = pair[1].0 - pair[0].0;
+        assert!(between >= gap - slack, "{between:?} between two starts");
+    }
+}
+
+/// A request dropped while it waits (a newer one replaced it) leaves the
+/// queue: the requests after it still go.
+#[tokio::test]
+async fn a_dropped_waiting_request_does_not_block_the_next() {
+    let (_server, client, seen) = arrivals(Duration::from_millis(100), Duration::ZERO).await;
+    let a = tokio::spawn(ask(&client, "a"));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let dropped = tokio::time::timeout(Duration::from_millis(20), ask(&client, "b")).await;
+    assert!(dropped.is_err(), "b waited behind a and was dropped");
+    tokio::time::timeout(Duration::from_secs(5), ask(&client, "c"))
+        .await
+        .expect("c is not stuck behind b");
+    a.await.unwrap();
+    let order: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, n)| n.clone())
+        .collect();
+    assert_eq!(order, ["a", "c"]);
+}
+
 #[tokio::test]
 async fn graphql_rate_limits_use_the_reset_header() {
     let (server, gh) = setup().await;

@@ -7,6 +7,19 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- What you ask for no longer waits behind background syncs. Requests to
+  GitHub stay one at a time, but a request you wait for (a write step,
+  the PR you open or refresh with `r`, its diff, syntax colour, a job
+  log, a `:` bar lookup) goes before waiting sync, refresh and prefetch
+  requests (NEX-154).
+- `v`, `X`, `c`, `W`, `R`, `e` and `s` open their dialog at once, with
+  "checking the head on GitHub". `y` sends nothing until that check
+  answers. When the PR has new commits since you looked, the dialog says
+  so and sends nothing; before, it only warned. A refusal (your own PR,
+  already a draft) shows in the dialog (NEX-154).
+- A section sync shows its rows as soon as the search is stored. Heads
+  whose waiting workflows are still being read show CI as unknown
+  ("checking"), never as passing (NEX-154).
 - The `:` bar (NEX-153): ↑ and ↓ choose a row of the popup, and Enter
   then runs it. On an empty line the popup lists recent lines first;
   on a typed word, the recent lines that start with it follow the word's

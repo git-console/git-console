@@ -62,6 +62,7 @@ pub fn pr(i: u64) -> PrSummary {
             ci_known: true,
             ci_at_ms: NOW,
             waiting: None,
+            checking_waiting: false,
             head_at_ms: Some(NOW),
             retention: ngt_core::ci::Retention::default(),
             review_known: true,

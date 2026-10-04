@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use ngt_core::complete::Context;
 use ngt_core::grammar::{self, BarOutcome, PrCommand, PrTarget};
 use ngt_core::history;
-use ngt_core::review::{self, Write, WriteKind, WriteTarget};
+use ngt_core::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Section, Update};
 use ngt_proto::PrId;
 use tokio::sync::mpsc;
@@ -126,8 +126,13 @@ const LANDED: usize = 10;
 /// A write on its way (NEX-37). One at a time; each step waits for the
 /// one before, so nothing is sent that the user did not confirm.
 enum Flow {
-    /// `Prepare` sent; waiting for what the write depends on.
-    Preparing(WriteTarget, WriteKind),
+    /// `Prepare` sent; waiting for what the write depends on. The dialog
+    /// opens at once from what the view shows; `y` waits for the answer
+    /// (NEX-154). `true`: `y` was pressed too early, and the dialog says so.
+    Preparing(WriteTarget, WriteKind, bool),
+    /// The prepare refused the write, failed, or found new commits: the
+    /// dialog says why. Nothing can be sent from it.
+    Stopped(WriteTarget, WriteKind, String),
     /// The editor is open for the text.
     Editing(Box<Write>),
     /// Choosing whom to ask again for a review.
@@ -479,7 +484,13 @@ impl App {
     pub fn dialog_open(&self) -> bool {
         matches!(
             self.flow,
-            Some(Flow::Picking(..) | Flow::Confirming(_) | Flow::ConfirmingRerun(_))
+            Some(
+                Flow::Preparing(..)
+                    | Flow::Stopped(..)
+                    | Flow::Picking(..)
+                    | Flow::Confirming(_)
+                    | Flow::ConfirmingRerun(_)
+            )
         )
     }
 
@@ -528,7 +539,7 @@ impl App {
             target,
             kind: bw.kind,
         }));
-        if matches!(&self.flow, Some(Flow::Preparing(t, _)) if t.pr == view.summary.id) {
+        if matches!(&self.flow, Some(Flow::Preparing(t, ..)) if t.pr == view.summary.id) {
             self.bar_write = Some(BarWrite { sent: true, ..bw });
         } else {
             self.bar_write = None;
@@ -591,6 +602,27 @@ impl App {
             crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT,
         );
         match self.flow.take() {
+            // The dialog is open, but the head is not checked yet: `y`
+            // sends nothing (NEX-154).
+            Some(Flow::Preparing(target, kind, early)) => match key.code {
+                KeyCode::Char('y' | 'Y') if plain => {
+                    self.flow = Some(Flow::Preparing(target, kind, true));
+                }
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
+                    self.bar_write = None;
+                    self.notify(&target.pr, "cancelled; nothing was sent".into(), false);
+                }
+                KeyCode::Char('c') if !plain => {
+                    self.bar_write = None;
+                    self.notify(&target.pr, "cancelled; nothing was sent".into(), false);
+                }
+                _ => self.flow = Some(Flow::Preparing(target, kind, early)),
+            },
+            Some(Flow::Stopped(target, kind, why)) => match key.code {
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {}
+                KeyCode::Char('c') if !plain => {}
+                _ => self.flow = Some(Flow::Stopped(target, kind, why)),
+            },
             Some(Flow::Picking(mut w, mut choice)) => {
                 let n = w.context.reviewers.len();
                 match key.code {
@@ -647,6 +679,45 @@ impl App {
                 _ => self.flow = Some(Flow::Confirming(w)),
             },
             other => self.flow = other,
+        }
+    }
+
+    /// A write's context arrived for the dialog that waits for it. The
+    /// write is for the head the user saw, or for none (NEX-154): new
+    /// commits since then send nothing.
+    fn prepared(&mut self, target: &WriteTarget, kind: WriteKind, context: &WriteContext) {
+        if let Some(seen) = &target.seen_head
+            && *seen != context.head_oid
+        {
+            let short = |oid: &str| oid.chars().take(12).collect::<String>();
+            let why = format!(
+                "The PR has new commits since you looked: its head was {}, now {}. \
+                 Nothing was sent: press r to read the PR again, look at what changed, \
+                 then try again.",
+                short(seen),
+                short(&context.head_oid)
+            );
+            self.bar_write = None;
+            self.notify(&target.pr, why.clone(), true);
+            self.flow = Some(Flow::Stopped(target.clone(), kind, why));
+            return;
+        }
+        self.flow = None;
+        let w = Box::new(Write {
+            target: target.clone(),
+            kind,
+            context: context.clone(),
+            body: None,
+            reviewer: None,
+        });
+        match self.bar_write.take() {
+            Some(bw) if bw.pr.as_ref() == Some(&target.pr) && bw.kind == kind => {
+                self.bar_advance(w, bw);
+            }
+            other => {
+                self.bar_write = other;
+                self.advance(w);
+            }
         }
     }
 
@@ -1107,7 +1178,7 @@ impl App {
                     );
                 }
                 let pr = target.pr.clone();
-                self.flow = Some(Flow::Preparing(target.clone(), kind));
+                self.flow = Some(Flow::Preparing(target.clone(), kind, false));
                 self.send_write(&pr, Command::Prepare { target, kind });
             }
             Action::Ci(pr) => {
@@ -1221,24 +1292,9 @@ impl App {
                 target,
                 kind,
                 context,
-            } if matches!(&self.flow, Some(Flow::Preparing(t, k)) if t == target && k == kind) => {
-                self.flow = None;
-                let w = Box::new(Write {
-                    target: target.clone(),
-                    kind: *kind,
-                    context: context.clone(),
-                    body: None,
-                    reviewer: None,
-                });
-                match self.bar_write.take() {
-                    Some(bw) if bw.pr.as_ref() == Some(&target.pr) && bw.kind == *kind => {
-                        self.bar_advance(w, bw);
-                    }
-                    other => {
-                        self.bar_write = other;
-                        self.advance(w);
-                    }
-                }
+            } if matches!(&self.flow, Some(Flow::Preparing(t, k, _)) if t == target && k == kind) =>
+            {
+                self.prepared(target, *kind, context);
             }
             Update::Written {
                 target,
@@ -1272,8 +1328,10 @@ impl App {
                 message,
                 unknown,
                 refresh_failed,
-            } if matches!(&self.flow, Some(Flow::Preparing(t, k) | Flow::Sending(t, k)) if t == target && k == kind) =>
+            } if matches!(&self.flow, Some(Flow::Preparing(t, k, _) | Flow::Sending(t, k)) if t == target && k == kind) =>
             {
+                // A refused or failed prepare: its dialog says why.
+                let preparing = matches!(&self.flow, Some(Flow::Preparing(..)));
                 self.flow = None;
                 self.bar_write = None;
                 let text = match (unknown, refresh_failed) {
@@ -1288,7 +1346,14 @@ impl App {
                          before you try again"
                     ),
                 };
-                self.notify(&target.pr, text, true);
+                self.notify(&target.pr, text.clone(), true);
+                if preparing {
+                    self.flow = Some(Flow::Stopped(
+                        target.clone(),
+                        *kind,
+                        format!("{text}; nothing was sent"),
+                    ));
+                }
             }
             Update::RerunPrepared(plan) if matches!(&self.flow, Some(Flow::PreparingRerun(pr)) if *pr == plan.pr) =>
             {
@@ -1466,7 +1531,51 @@ impl App {
         let login_room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(3);
         // The chosen reviewer's row in the box (NEX-85).
         let mut chosen_row = None;
+        // Inside the border, one space each side.
+        let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
         let (title, lines): (&str, Vec<Line<'static>>) = match &self.flow {
+            // Opened at once, from what the view shows (NEX-154).
+            Some(Flow::Preparing(target, kind, early)) => {
+                let short = |oid: &str| oid.chars().take(12).collect::<String>();
+                let mut lines = self.write_heading(target, *kind, room);
+                lines.push(Line::raw(match &target.seen_head {
+                    Some(head) => format!(" head commit {}", short(head)),
+                    None => " head commit not known yet".to_owned(),
+                }));
+                lines.push(if *early {
+                    Line::styled(
+                        " y waits until the head is checked; nothing was sent",
+                        t.warn,
+                    )
+                } else {
+                    Line::styled(
+                        format!(" checking the head on GitHub{}", t.icons.ellipsis),
+                        t.dim,
+                    )
+                });
+                lines.push(Line::raw(""));
+                lines.push(Line::from(vec![
+                    Span::styled(" y ", t.key),
+                    Span::raw("send, once checked   "),
+                    Span::styled("n / q / esc / enter ", t.key),
+                    Span::raw("cancel"),
+                ]));
+                ("confirm · nothing is sent without y", lines)
+            }
+            Some(Flow::Stopped(target, kind, why)) => {
+                let mut lines = self.write_heading(target, *kind, room);
+                lines.extend(
+                    wrap(&clean(why), room)
+                        .into_iter()
+                        .map(|part| Line::styled(format!(" {part}"), t.warn)),
+                );
+                lines.push(Line::raw(""));
+                lines.push(Line::from(vec![
+                    Span::styled(" n / q / esc / enter ", t.key),
+                    Span::raw("close"),
+                ]));
+                ("nothing was sent", lines)
+            }
             // The chosen reviewer stays in view (NEX-135): one row per
             // login, cut to the box (NEX-138).
             Some(Flow::Picking(w, choice)) => {
@@ -1532,8 +1641,6 @@ impl App {
                 ("confirm · nothing is sent without y", lines)
             }
             Some(Flow::Confirming(w)) => {
-                // Inside the border, one space each side.
-                let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
                 let described = review::describe(w);
                 // The account goes after the whole title, however it wraps.
                 let title_rows = described
@@ -1629,6 +1736,34 @@ impl App {
                 ..inner
             }));
         }
+    }
+
+    /// The first lines of a write's dialog before its context is read:
+    /// the action and the PR, wrapped, and who sends it.
+    fn write_heading(
+        &self,
+        target: &WriteTarget,
+        kind: WriteKind,
+        room: usize,
+    ) -> Vec<Line<'static>> {
+        let verb = kind.verb();
+        let mut chars = verb.chars();
+        let verb: String = chars
+            .next()
+            .map(|c| c.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
+        let mut lines: Vec<Line<'static>> =
+            wrap(&clean(&format!("{verb} {}", target.pr_ref)), room)
+                .into_iter()
+                .map(|part| Line::styled(format!(" {part}"), self.theme.title))
+                .collect();
+        if let Some(account) = &self.account {
+            lines.push(Line::styled(
+                format!(" as {}", clean(account)),
+                self.theme.dim,
+            ));
+        }
+        lines
     }
 
     /// The `?` overlay over the view: a filter line, then the view's keys

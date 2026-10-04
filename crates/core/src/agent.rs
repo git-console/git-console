@@ -1930,6 +1930,7 @@ mod golden {
                 ci_known: false,
                 ci_at_ms: 3,
                 waiting: None,
+                checking_waiting: false,
                 head_at_ms: None,
                 retention: crate::ci::Retention::default(),
                 review_known: false,

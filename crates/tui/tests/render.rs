@@ -70,6 +70,7 @@ fn pr(
             ci_known: true,
             ci_at_ms: NOW - 2 * MIN,
             waiting: None,
+            checking_waiting: false,
             head_at_ms: Some(NOW - 2 * MIN),
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
@@ -2192,8 +2193,9 @@ mod writes {
         }
     }
 
-    /// The `Prepare` the app sent, answered with `context`.
-    pub(super) fn prepared(h: &mut Harness, context: WriteContext) -> WriteKind {
+    /// The `Prepare` the app sent, answered with `context`. The host
+    /// reports the head the user saw, if the user saw one.
+    pub(super) fn prepared(h: &mut Harness, mut context: WriteContext) -> WriteKind {
         let (target, kind) = commands_of(h)
             .into_iter()
             .find_map(|c| match c {
@@ -2201,6 +2203,9 @@ mod writes {
                 _ => None,
             })
             .expect("a prepare");
+        if let Some(seen) = &target.seen_head {
+            context.head_oid.clone_from(seen);
+        }
         h.app.update(&Update::Prepared {
             target,
             kind,
@@ -2389,7 +2394,7 @@ mod writes {
     }
 
     /// NEX-60 (P6): the prepare carries the head the user saw. If the PR
-    /// moved since, the confirmation says so before anything is sent.
+    /// moved since, the dialog says so, and since NEX-154 it sends nothing.
     #[test]
     fn the_confirmation_says_when_the_pr_moved_since_you_looked() {
         let mut h = opened_with(seen("aaaaaaaaaaaaaaaa"));
@@ -2509,8 +2514,8 @@ mod writes {
         assert!(!screen.contains("dev00"), "{screen}");
     }
 
-    /// NEX-138: a dialog that opens over the help or the bar takes every
-    /// key and paste; the help stays open under it.
+    /// NEX-138: a write dialog takes every key and paste. Since NEX-154 it
+    /// opens at once, so `?` and `:` pressed while it prepares go to it.
     #[test]
     fn a_dialog_over_the_help_or_the_bar_takes_the_keys() {
         for opener in ['?', ':'] {
@@ -2532,7 +2537,7 @@ mod writes {
                 Some("jdoe"),
                 "{opener}"
             );
-            assert_eq!(h.app.help_open(), opener == '?');
+            assert!(!h.app.help_open() && !h.app.bar_open(), "{opener}");
             assert!(!h.screen(80, 24).contains("zz"), "{opener}");
         }
     }
@@ -2620,6 +2625,130 @@ mod writes {
         assert_eq!(kind, WriteKind::Unresolve, "the next thread is resolved");
     }
 
+    /// NEX-154: `v` draws its dialog in the next frame, from what the view
+    /// shows, while the head is checked. `y` sends nothing until the check
+    /// answers, and says why.
+    #[test]
+    fn a_write_dialog_opens_at_once_and_y_waits_for_the_check() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('v'));
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Prepare { target, .. } => Some(target),
+                _ => None,
+            })
+            .expect("a prepare");
+        assert!(h.app.dialog_open());
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("Approve org/api-gateway#4812"), "{screen}");
+        assert!(screen.contains("head commit 0123456789ab"), "{screen}");
+        assert!(screen.contains("checking the head on GitHub"), "{screen}");
+        h.press(KeyCode::Char('y'));
+        assert!(writes(&mut h).is_empty(), "y sent before the check");
+        assert!(h.app.dialog_open());
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("y waits until the head is checked"),
+            "{screen}"
+        );
+        // The check answers: now `y` sends, once.
+        h.app.update(&Update::Prepared {
+            target,
+            kind: WriteKind::Approve,
+            context: context(vec![]),
+        });
+        h.press(KeyCode::Char('y'));
+        let sent = writes(&mut h);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].context.head_oid, "0123456789abcdef");
+    }
+
+    /// NEX-154: new commits since the user looked: the dialog says so, and
+    /// nothing can be sent from it. A refusal (your own PR) replaces the
+    /// dialog's text too.
+    #[test]
+    fn a_moved_head_or_a_refusal_sends_nothing() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('v'));
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Prepare { target, .. } => Some(target),
+                _ => None,
+            })
+            .expect("a prepare");
+        let mut moved = context(vec![]);
+        moved.head_oid = "fedcba9876543210".into();
+        h.app.update(&Update::Prepared {
+            target: target.clone(),
+            kind: WriteKind::Approve,
+            context: moved,
+        });
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("The PR has new commits since you looked"),
+            "{screen}"
+        );
+        assert!(screen.contains("fedcba987654"), "{screen}");
+        for key in ['y', 'Y'] {
+            h.press(KeyCode::Char(key));
+        }
+        assert!(writes(&mut h).is_empty(), "sent on a moved head");
+        assert!(h.app.dialog_open());
+        h.press(KeyCode::Esc);
+        assert!(!h.app.dialog_open());
+
+        h.press(KeyCode::Char('v'));
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Prepare { target, .. } => Some(target),
+                _ => None,
+            })
+            .expect("a prepare");
+        h.app.update(&Update::WriteFailed {
+            target,
+            kind: WriteKind::Approve,
+            message: "you cannot approve your own pull request".into(),
+            unknown: false,
+            refresh_failed: None,
+        });
+        assert!(h.app.dialog_open());
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("you cannot approve your own"), "{screen}");
+        assert!(!screen.contains("checking the head"), "{screen}");
+        h.press(KeyCode::Char('y'));
+        assert!(writes(&mut h).is_empty());
+        insta::assert_snapshot!("write_refused_80x24", h.screen(80, 24));
+    }
+
+    #[test]
+    fn write_checking_80x24() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('v'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn write_checking_200x50() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('v'));
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn write_checking_ascii_80x24() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app
+            .update(&Update::Pr(Box::new(seen("0123456789abcdef"))));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('v'));
+        h.press(KeyCode::Char('y'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
     /// NEX-73: a notice that comes from a key, not an update, shows at
     /// once, although the view caches its rows.
     #[test]
@@ -2627,12 +2756,9 @@ mod writes {
         let mut h = loaded();
         let _ = h.screen(120, 40);
         h.press(KeyCode::Char('v'));
-        h.press(KeyCode::Char('v'));
+        h.press(KeyCode::Esc);
         let screen = h.screen(120, 40);
-        assert!(
-            screen.contains("another write is still on its way"),
-            "{screen}"
-        );
+        assert!(screen.contains("cancelled; nothing was sent"), "{screen}");
     }
 
     /// A write that the other account prepared never continues.
@@ -2841,6 +2967,7 @@ mod since_review {
                 ci_known: true,
                 ci_at_ms: NOW,
                 waiting: None,
+                checking_waiting: false,
                 head_at_ms: Some(NOW),
                 retention: ngt_core::ci::Retention::default(),
                 review_known: true,
@@ -4624,6 +4751,38 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 let mut h = writes::loaded();
                 h.press(KeyCode::Char('v'));
                 writes::prepared(&mut h, writes::context(vec![]));
+                h
+            }),
+        ),
+        (
+            "checking",
+            false,
+            Box::new(|| {
+                let mut h = writes::loaded();
+                h.press(KeyCode::Char('v'));
+                h
+            }),
+        ),
+        (
+            "refused",
+            false,
+            Box::new(|| {
+                let mut h = writes::loaded();
+                h.press(KeyCode::Char('v'));
+                let mut moved = writes::context(vec![]);
+                moved.head_oid = "fedcba9876543210".into();
+                let target = commands_of(&mut h)
+                    .into_iter()
+                    .find_map(|c| match c {
+                        Command::Prepare { target, .. } => Some(target),
+                        _ => None,
+                    })
+                    .expect("a prepare");
+                h.app.update(&Update::Prepared {
+                    target,
+                    kind: ngt_core::review::WriteKind::Approve,
+                    context: moved,
+                });
                 h
             }),
         ),

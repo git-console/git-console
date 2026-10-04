@@ -45,6 +45,9 @@ pub enum Why {
     NotRead,
     /// No checks, but the head is older than the repo keeps CI history.
     MayHaveExpired,
+    /// The rollup says passing or no checks, and ngt is reading the
+    /// workflows that wait for approval on this head now (NEX-154).
+    Checking,
 }
 
 impl Why {
@@ -53,6 +56,7 @@ impl Why {
         match self {
             Self::NotRead => "the host's answer did not say",
             Self::MayHaveExpired => "CI history may have expired",
+            Self::Checking => "checking for workflows that wait for approval",
         }
     }
 }
