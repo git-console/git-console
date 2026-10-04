@@ -460,7 +460,18 @@ pub struct PrStatus {
     pub required_checks: OrUnknown<Vec<String>>,
     /// `null`: no rule.
     pub approvals_required: OrUnknown<Option<u32>>,
+    /// GitHub's review decision: `approved`, `changes_requested` or
+    /// `review_required`. `none`: GitHub gives none, and the base's rules,
+    /// read whole, ask for no approval. GitHub also gives none where a
+    /// ruleset asks for an approval: then `unknown` (NEX-168), and
+    /// `approvals` and `changes_requested` say what reviewers said.
     pub review: OrUnknown<&'static str>,
+    /// Reviewers whose latest opinion is an approval (GitHub's
+    /// `latestOpinionatedReviews`). `null`: not known.
+    pub approvals: Option<u64>,
+    /// Reviewers whose latest opinion is a change request. `null`: not
+    /// known.
+    pub changes_requested: Option<u64>,
     pub ci: OrUnknown<&'static str>,
     pub checked_at_ms: Option<i64>,
     pub trust: Trust,

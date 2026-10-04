@@ -11,6 +11,7 @@ expression: v
   },
   "items": [
     {
+      "approvals": null,
       "approvals_required": 1,
       "blockers": [
         {
@@ -30,6 +31,7 @@ expression: v
           "code": "review_required"
         }
       ],
+      "changes_requested": null,
       "checked_at_ms": "[time]",
       "ci": "expected",
       "draft": false,

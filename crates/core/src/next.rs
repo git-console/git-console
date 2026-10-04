@@ -10,8 +10,9 @@
 //! come, checks that run) is not in the queue. Within a group the PR with
 //! the oldest update comes first.
 
-use crate::cache::{PrDetailView, PrSummary, SyncStatus};
+use crate::cache::{PrDetailView, PrDetailsView, PrSummary, SyncStatus};
 use crate::merge::{Blocker, QueueEntry, Verdict};
+use crate::review::ReviewNow;
 use crate::session::Section;
 use ngt_proto::{CiState, ReviewDecision};
 
@@ -187,7 +188,8 @@ impl NextRow {
 pub struct Unknown {
     /// My PRs whose merge state was not read for their head.
     pub merge_not_read: usize,
-    /// My PRs whose CI or review decision is not known.
+    /// My PRs whose CI or review state is not known: also a `null`
+    /// decision with opinions not read (NEX-168).
     pub state_not_known: usize,
     /// PRs I reviewed whose latest review of mine is not known.
     pub review_not_known: usize,
@@ -258,6 +260,16 @@ fn mine_to_act_on(b: &Blocker) -> bool {
     }
 }
 
+/// Approved: GitHub's decision says so, or with no decision, a reviewer
+/// approved and none asked for changes (NEX-168).
+fn approved(review: ReviewNow) -> bool {
+    match review {
+        ReviewNow::Decision(d) => d == ReviewDecision::Approved,
+        ReviewNow::NoDecision(o) => o.approved > 0 && o.changes_requested == 0,
+        ReviewNow::Unknown => false,
+    }
+}
+
 /// The queue at `now_ms`.
 pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     use std::collections::HashMap;
@@ -318,12 +330,18 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         };
         let mut own = Vec::new();
         let mut not_known = false;
-        match d.review() {
-            Some(Some(ReviewDecision::ChangesRequested)) => {
+        // GitHub's decision, or with none what reviewers said (NEX-168):
+        // `null` was also seen where a ruleset asks for an approval.
+        let review = d.review_now();
+        match review {
+            ReviewNow::Decision(ReviewDecision::ChangesRequested) => {
                 own.push(Reason::ChangesRequestedOnMine)
             }
-            Some(_) => {}
-            None => not_known = true,
+            ReviewNow::NoDecision(o) if o.changes_requested > 0 => {
+                own.push(Reason::ChangesRequestedOnMine)
+            }
+            ReviewNow::Decision(_) | ReviewNow::NoDecision(_) => {}
+            ReviewNow::Unknown => not_known = true,
         }
         match d.ci(now_ms) {
             crate::ci::CiNow::Known(Some(CiState::Failure | CiState::Error)) => {
@@ -339,7 +357,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             // Ready means approved and green (the scope): GitHub also
             // allows a merge while checks that are not required fail.
             Verdict::Ready
-                if d.review() == Some(Some(ReviewDecision::Approved))
+                if approved(review)
                     && d.ci(now_ms) == crate::ci::CiNow::Known(Some(CiState::Success)) =>
             {
                 own.push(Reason::ReadyToMerge)
@@ -423,8 +441,12 @@ fn mark_unseen(
     }
 }
 
-/// A PR's state as snooze sees it: its head, CI and review decision. A
-/// snoozed PR comes back when this changes (founder, 2026-09-26).
+/// A PR's state as snooze sees it: its head, CI and review. A snoozed PR
+/// comes back when this changes (founder, 2026-09-26). With no decision
+/// from GitHub, the review is what reviewers said (NEX-168): an approval
+/// or a change request wakes it. No opinions, and opinions not known, keep
+/// the form of before (`-`): snoozes taken then still hold, and a read
+/// that cannot tell wakes nothing.
 pub fn fingerprint(pr: &PrSummary) -> String {
     let d = pr.details.as_ref();
     format!(
@@ -437,9 +459,13 @@ pub fn fingerprint(pr: &PrSummary) -> String {
             crate::ci::CiNow::Unknown(_) => None,
         })
         .map_or("-", |c| c.as_str()),
-        d.and_then(|d| d.review())
-            .flatten()
-            .map_or("-", |r| r.as_str()),
+        match d.map_or(ReviewNow::Unknown, PrDetailsView::review_now) {
+            ReviewNow::Decision(r) => r.as_str().to_owned(),
+            ReviewNow::NoDecision(o) if o.approved > 0 || o.changes_requested > 0 => {
+                format!("-:{}:{}", o.approved, o.changes_requested)
+            }
+            ReviewNow::NoDecision(_) | ReviewNow::Unknown => "-".to_owned(),
+        },
     )
 }
 

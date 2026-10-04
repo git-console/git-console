@@ -694,6 +694,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - A secondary read must return a typed `stops_all()` error after storing
   its outcome, so callers stop later sections too. A stored cooldown alone
   does not stop requests already in the current operation.
+- Read a PR's review through `review_now()`, never `review()` alone:
+  GitHub's `null` decision also comes where a ruleset asks for an
+  approval (hol-guard#3537). Say "none" only when the base's rules, read
+  whole, ask for no approval (NEX-168). A test that stores a real answer
+  and reads it back through core (`:next`, snooze) can live in
+  `crates/github` with a scratch `Cache` (`detail::opinion_tests::stored`).
 - Diff colours (NEX-155): code never takes `syntax::DIFF_COLOURS` (red
   and green mark lines, cyan the hunk header). Core changes the `ansi`
   theme when it loads; a new theme rule passes through `code_colour`.

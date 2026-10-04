@@ -826,6 +826,66 @@ mod agent {
         assert_eq!(rows[1]["verdict"], "blocked");
     }
 
+    /// NEX-168: hashgraph-online/hol-guard#3537 has an approval, and
+    /// GitHub gives no review decision, while its ruleset asks for one
+    /// approval. The review is not "none": it is unknown, with what
+    /// reviewers said. Golden, with times masked.
+    #[test]
+    fn pr_status_of_a_null_decision_is_golden() {
+        let sb = Sandbox::new("agent-pr-status-no-decision");
+        let store = events(&sb);
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_hol_guard_3537_no_decision.json"
+        ));
+        let out = sb.run(
+            &["pr", "status", "hashgraph-online/hol-guard#3537", "--json"],
+            &[],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for key in ["read_at_ms", "synced_at_ms"] {
+            v["meta"][key] = "[time]".into();
+        }
+        v["items"][0]["checked_at_ms"] = "[time]".into();
+        let pr = &v["items"][0];
+        assert_eq!(
+            (&pr["review"], &pr["approvals"], &pr["changes_requested"]),
+            (&"unknown".into(), &1.into(), &0.into())
+        );
+        insta::assert_json_snapshot!(v);
+        // With no rule that asks for an approval, no decision is "none".
+        let mut answer: serde_json::Value = serde_json::from_str(include_str!(
+            "../../github/tests/fixtures/pr_detail_hol_guard_3537_no_decision.json"
+        ))
+        .unwrap();
+        let rules = &mut answer["data"]["repository"]["pullRequest"]["baseRef"]["rules"];
+        rules["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|r| r["type"] != "PULL_REQUEST");
+        rules["totalCount"] = 4.into();
+        store.store_detail(&answer.to_string());
+        let rows = records(&sb.run(
+            &[
+                "pr",
+                "status",
+                "hashgraph-online/hol-guard#3537",
+                "--ndjson",
+            ],
+            &[],
+        ));
+        assert_eq!(
+            (&rows[1]["approvals_required"], &rows[1]["review"]),
+            (&serde_json::Value::Null, &"none".into())
+        );
+        assert_eq!(rows[1]["approvals"], 1);
+    }
+
     /// NEX-81: `pr threads` from a real stored detail (cli/cli#14318, 9
     /// threads): every field, bodies cleaned and marked, the cursor.
     #[test]

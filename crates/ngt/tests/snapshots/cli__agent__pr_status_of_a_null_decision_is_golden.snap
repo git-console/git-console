@@ -1,0 +1,72 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 1,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "approvals": 1,
+      "approvals_required": 1,
+      "blockers": [
+        {
+          "code": "threads_unresolved",
+          "count": 2
+        }
+      ],
+      "changes_requested": 0,
+      "checked_at_ms": "[time]",
+      "ci": "pending",
+      "draft": false,
+      "head": "6c98d43b52181091e5171e2791b5f9759c593d38",
+      "id": "pr:gh:1194748811:3537",
+      "merge_state": "BLOCKED",
+      "mergeable": "MERGEABLE",
+      "number": 3537,
+      "queue": null,
+      "repo": "hashgraph-online/hol-guard",
+      "required_checks": [
+        "quality",
+        "ci (3.12)",
+        "dashboard",
+        "cisco-full",
+        "Semgrep",
+        "Gitleaks",
+        "Trivy release scan",
+        "CodeQL"
+      ],
+      "review": "unknown",
+      "state": "open",
+      "summary": "blocked: 2 unresolved threads",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "pr_status",
+      "verdict": "blocked"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "pr status",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "summary",
+      "blockers",
+      "required_checks"
+    ]
+  }
+}

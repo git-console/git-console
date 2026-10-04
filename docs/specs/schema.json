@@ -2099,6 +2099,15 @@
         },
         "PrStatus": {
           "properties": {
+            "approvals": {
+              "description": "Reviewers whose latest opinion is an approval (GitHub's\n`latestOpinionatedReviews`). `null`: not known.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "approvals_required": {
               "$ref": "#/$defs/OrUnknown4",
               "description": "`null`: no rule."
@@ -2109,6 +2118,15 @@
                 "$ref": "#/$defs/Blocker"
               },
               "type": "array"
+            },
+            "changes_requested": {
+              "description": "Reviewers whose latest opinion is a change request. `null`: not\nknown.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "checked_at_ms": {
               "format": "int64",
@@ -2154,7 +2172,8 @@
               "$ref": "#/$defs/OrUnknown3"
             },
             "review": {
-              "$ref": "#/$defs/OrUnknown"
+              "$ref": "#/$defs/OrUnknown",
+              "description": "GitHub's review decision: `approved`, `changes_requested` or\n`review_required`. `none`: GitHub gives none, and the base's rules,\nread whole, ask for no approval. GitHub also gives none where a\nruleset asks for an approval: then `unknown` (NEX-168), and\n`approvals` and `changes_requested` say what reviewers said."
             },
             "state": {
               "description": "`open`, `closed` or `merged`.",
@@ -2188,6 +2207,8 @@
             "required_checks",
             "approvals_required",
             "review",
+            "approvals",
+            "changes_requested",
             "ci",
             "checked_at_ms",
             "trust"

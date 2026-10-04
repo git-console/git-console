@@ -4608,13 +4608,24 @@ mod next {
         unknown_review.details.as_mut().unwrap().review_known = false;
         unknown_review.details.as_mut().unwrap().review_decision = None;
         prs.push(unknown_review);
+        // NEX-168: no decision from GitHub, and nobody approved: known,
+        // not ready. With what reviewers said not read: not known.
+        prs[5].details.as_mut().unwrap().opinions = Some(Some(crate::review::Opinions {
+            approved: 0,
+            changes_requested: 0,
+        }));
+        let mut no_decision = prs[5].clone();
+        no_decision.number = 9;
+        no_decision.node_id = "PR_1_9".into();
+        no_decision.details.as_mut().unwrap().opinions = None;
+        prs.push(no_decision);
         store(&cache, Source::Mine, prs.clone()).await;
         for p in prs {
             stored_detail(&cache, p, facts("CLEAN", None)).await;
         }
         let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
         assert_eq!(codes(&q), [(1, vec!["ready_to_merge"])]);
-        assert_eq!(q.unknown.state_not_known, 3);
+        assert_eq!(q.unknown.state_not_known, 4);
     }
 
     /// Every reason from stored facts, others first, the oldest update

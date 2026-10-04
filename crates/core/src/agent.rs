@@ -796,6 +796,7 @@ pub fn verdict_code(state: ngt_proto::PrState, verdict: &crate::merge::Verdict) 
 /// head is `"unknown"`, never a guess.
 pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Value {
     use crate::merge;
+    use crate::review::ReviewNow;
     use ngt_proto::{PrState, ReviewDecision};
     let s = &pr.summary;
     let row = s.details.as_ref();
@@ -841,16 +842,25 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Va
         approvals_required: rules.map_or(OrUnknown::UNKNOWN, |r| {
             OrUnknown::Known(r.required_approvals)
         }),
-        review: row
-            .and_then(|r| r.review())
-            .map_or(OrUnknown::UNKNOWN, |d| {
-                OrUnknown::Known(match d {
-                    None => "none",
-                    Some(ReviewDecision::Approved) => "approved",
-                    Some(ReviewDecision::ChangesRequested) => "changes_requested",
-                    Some(ReviewDecision::ReviewRequired) => "review_required",
-                })
+        // GitHub's decision. `null` was also seen where a ruleset asks
+        // for an approval (NEX-168): "none" only when the base's rules,
+        // read whole, ask for none, as the PR view says.
+        review: match row.map_or(ReviewNow::Unknown, |r| r.review_now()) {
+            ReviewNow::Decision(d) => OrUnknown::Known(match d {
+                ReviewDecision::Approved => "approved",
+                ReviewDecision::ChangesRequested => "changes_requested",
+                ReviewDecision::ReviewRequired => "review_required",
             }),
+            ReviewNow::NoDecision(_)
+                if s.state == PrState::Open
+                    && rules.is_some_and(|r| r.complete && r.required_approvals.is_none()) =>
+            {
+                OrUnknown::Known("none")
+            }
+            ReviewNow::NoDecision(_) | ReviewNow::Unknown => OrUnknown::UNKNOWN,
+        },
+        approvals: row.and_then(|r| r.opinions).map(|o| o.approved),
+        changes_requested: row.and_then(|r| r.opinions).map(|o| o.changes_requested),
         ci: row.map_or(OrUnknown::UNKNOWN, |r| match r.ci(now_ms) {
             crate::ci::CiNow::Known(None) => OrUnknown::Known("none"),
             crate::ci::CiNow::Known(Some(c)) => OrUnknown::Known(c.as_str()),

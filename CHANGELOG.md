@@ -365,6 +365,17 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A review with no decision from GitHub (NEX-168). GitHub sends no
+  decision also where a ruleset asks for an approval. Three places still
+  read that as "no review required". Now `:next` says "ready to merge"
+  for an approved, green PR with no decision, and "changes requested"
+  for a change request with no decision; when it cannot tell what
+  reviewers said, it counts the PR in `meta.unknown.state_not_known`.
+  An approval or a change request with no decision wakes a snoozed PR;
+  snoozes taken before this change still hold. The `pr status` record
+  says `review: "unknown"` in place of `"none"`, unless the base's rules
+  ask for no approval, and has the new fields `approvals` and
+  `changes_requested` (`null`: not known).
 - Landed CI (NEX-152). GitHub's Actions runs list sometimes answers from
   a copy days or weeks old. ngt stored it: a finished run could show as
   running again, or with an old result. Now a finished run changes only

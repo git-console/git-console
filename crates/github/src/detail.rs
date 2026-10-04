@@ -1153,6 +1153,7 @@ mod ruleset_tests {
 #[cfg(test)]
 mod opinion_tests {
     use super::*;
+    use ngt_core::cache::PrView;
     use ngt_core::review::Opinions;
     use ngt_proto::ReviewDecision;
 
@@ -1254,6 +1255,130 @@ mod opinion_tests {
                 changes_requested: 0
             }))
         );
+    }
+
+    /// 2026-10-04T19:00:00Z, after the fixture was read.
+    const NOW: i64 = 1_791_140_400_000;
+
+    /// hol-guard#3537 stored in a new cache, read back as `:next` and
+    /// snooze see it (NEX-168). `edits` change the answer before it is
+    /// stored, in order, one detail read each.
+    async fn stored(name: &str, edits: &[&dyn Fn(&mut serde_json::Value)]) -> PrView {
+        use ngt_core::cache::{Cache, Owner};
+        let dir = std::env::temp_dir().join(format!("ngt-github-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "zerocodefast".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        let text = include_str!("../tests/fixtures/pr_detail_hol_guard_3537_no_decision.json");
+        for (i, edit) in edits.iter().enumerate() {
+            let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+            edit(&mut v["data"]["repository"]["pullRequest"]);
+            let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+            let d = to_record(&Host::github_com(), data.into()).unwrap().0;
+            let at = NOW - 60_000 + i as i64;
+            cache.record_pr_detail(at, d).await.unwrap();
+        }
+        let id = cache.find_pr("hashgraph-online/hol-guard".into(), 3537);
+        let id = id.await.unwrap().unwrap();
+        let view = cache.get_pr(id).await.unwrap().unwrap();
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+        view
+    }
+
+    /// The answer as GitHub sent it.
+    fn as_sent(_: &mut serde_json::Value) {}
+
+    /// GitHub says it can merge and its CI passed.
+    fn clean(pr: &mut serde_json::Value) {
+        pr["mergeStateStatus"] = "CLEAN".into();
+        pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "SUCCESS".into();
+    }
+
+    /// An answer that did not ask for opinions (before NEX-151).
+    fn not_asked(pr: &mut serde_json::Value) {
+        pr.as_object_mut()
+            .unwrap()
+            .remove("latestOpinionatedReviews");
+    }
+
+    fn no_opinions(pr: &mut serde_json::Value) {
+        pr["latestOpinionatedReviews"] = serde_json::json!({ "totalCount": 0, "nodes": [] });
+    }
+
+    fn changes_requested(pr: &mut serde_json::Value) {
+        pr["latestOpinionatedReviews"]["nodes"][0]["state"] = "CHANGES_REQUESTED".into();
+    }
+
+    /// The `:next` queue with only this PR, as one of mine.
+    fn next(view: &PrView) -> ngt_core::next::NextQueue {
+        let inputs = ngt_core::next::Inputs {
+            mine: vec![view.summary.clone()],
+            details: [(view.summary.id.clone(), view.detail.clone().unwrap())].into(),
+            ..Default::default()
+        };
+        ngt_core::next::derive(inputs, NOW)
+    }
+
+    fn codes(q: &ngt_core::next::NextQueue) -> Vec<&'static str> {
+        q.rows
+            .iter()
+            .flat_map(|r| r.reasons.iter().map(ngt_core::next::Reason::code))
+            .collect()
+    }
+
+    /// NEX-168: `:next` reads a `null` decision through what reviewers
+    /// said. Approved and green with no decision is ready to merge; a
+    /// change request is one on mine; with opinions not known, it is
+    /// neither, and counted as not known.
+    #[tokio::test]
+    async fn next_reads_a_null_decision_through_the_opinions() {
+        let ready = next(&stored("next-ready", &[&clean]).await);
+        assert_eq!(codes(&ready), ["ready_to_merge"]);
+        assert_eq!(ready.unknown.state_not_known, 0);
+
+        let unknown = next(&stored("next-unknown", &[&|pr| (clean(pr), not_asked(pr)).0]).await);
+        assert_eq!(codes(&unknown), Vec::<&str>::new());
+        assert_eq!(unknown.unknown.state_not_known, 1);
+
+        let asked = next(&stored("next-asked", &[&changes_requested]).await);
+        assert_eq!(codes(&asked)[0], "changes_requested_on_mine");
+        let not_ready = next(
+            &stored(
+                "next-not-ready",
+                &[&|pr| (clean(pr), changes_requested(pr)).0],
+            )
+            .await,
+        );
+        assert_eq!(codes(&not_ready), ["changes_requested_on_mine"]);
+    }
+
+    /// NEX-168: an approval under a `null` decision wakes a snoozed PR.
+    /// No opinions and unknown opinions keep the fingerprint of before
+    /// NEX-168, so old snoozes hold and unknown never wakes one.
+    #[tokio::test]
+    async fn an_approval_with_no_decision_wakes_a_snooze() {
+        use ngt_core::next::{fingerprint, snooze};
+        let before = stored("snooze-before", &[&no_opinions]).await.summary;
+        let at = fingerprint(&before);
+        assert!(at.ends_with("|-"), "{at}");
+        let snoozes: snooze::Snoozes = [(before.id.to_string(), at.clone())].into();
+        assert!(snooze::holds(&snoozes, &before));
+        let unknown = stored("snooze-unknown", &[&not_asked]).await.summary;
+        assert_eq!(fingerprint(&unknown), at, "unknown does not wake it");
+
+        let approved = stored("snooze-approved", &[&no_opinions, &as_sent]).await;
+        assert!(!snooze::holds(&snoozes, &approved.summary), "approved");
+        let asked = stored("snooze-asked", &[&no_opinions, &changes_requested]).await;
+        assert!(!snooze::holds(&snoozes, &asked.summary), "changes asked");
+        assert_ne!(fingerprint(&approved.summary), fingerprint(&asked.summary));
     }
 
     /// An answer shape from before NEX-151: not asked, not "none".
