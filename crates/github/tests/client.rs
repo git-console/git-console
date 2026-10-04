@@ -1920,6 +1920,145 @@ mod landed {
         assert!(err.to_string().contains("run time"), "{err}");
     }
 
+    /// NEX-152: GitHub's runs list sometimes answers from a copy days or
+    /// weeks old (community discussion 206725). Cut from cli/cli on
+    /// 2026-10-04: the list now, and the list as it stood on 2026-09-20.
+    /// GitHub's old copies cannot be fetched on demand; the second answer
+    /// holds what one would. After it, the stored runs, the list's ETag and
+    /// its completeness are still those of the first answer.
+    #[tokio::test]
+    async fn an_old_copy_of_the_runs_list_keeps_the_stored_runs() {
+        use ngt_core::cache::{Cache, Owner, RepoRecord};
+        use ngt_core::landed::{RepoLanded, RunsRead};
+        let (server, gh) = setup().await;
+        for (fixture, etag) in [
+            ("runs_cli_trunk.json", "W/\"now\""),
+            ("runs_cli_trunk_2026_09_20.json", "W/\"old\""),
+        ] {
+            let path_ = format!("{}/tests/fixtures/{fixture}", env!("CARGO_MANIFEST_DIR"));
+            let body: Value =
+                serde_json::from_str(&std::fs::read_to_string(path_).unwrap()).unwrap();
+            Mock::given(method("GET"))
+                .and(path("/repositories/212613049/actions/runs"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("etag", etag)
+                        .set_body_json(body),
+                )
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let dir = std::env::temp_dir().join(format!("ngt-github-old-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: ngt_proto::Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "user1".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        // 2026-10-04T12:00:00Z; the lists reach back to 2026-09-04.
+        let now = 1_791_115_200_000;
+        let (day, day_ms) = ngt_core::landed::utc_day(now - 30 * 86_400_000);
+        assert_eq!(day, "2026-09-04");
+        let repo = RepoRecord {
+            db_id: 212_613_049,
+            node_id: "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=".into(),
+            full_name: "cli/cli".into(),
+            is_private: false,
+        };
+        cache.record_repo(repo, now).await.unwrap();
+        let stored = || {
+            cache.call(|c| {
+                let runs = c
+                    .prepare("SELECT run_id, status, conclusion FROM workflow_runs ORDER BY run_id")
+                    .and_then(|mut s| {
+                        s.query_map([], |r| {
+                            Ok(format!(
+                                "{} {} {}",
+                                r.get::<_, i64>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, Option<String>>(2)?.unwrap_or_default()
+                            ))
+                        })?
+                        .collect::<Result<Vec<String>, _>>()
+                    })
+                    .map_err(|e| ngt_core::Error::Internal(e.to_string()))?;
+                let list = c
+                    .query_row(
+                        "SELECT push_etag, push_since_ms, runs_full_ms, last_success_ms
+                         FROM landed_sync",
+                        [],
+                        |r| {
+                            Ok((
+                                r.get::<_, Option<String>>(0)?,
+                                r.get::<_, Option<i64>>(1)?,
+                                r.get::<_, Option<i64>>(2)?,
+                                r.get::<_, Option<i64>>(3)?,
+                            ))
+                        },
+                    )
+                    .map_err(|e| ngt_core::Error::Internal(e.to_string()))?;
+                Ok((runs, list))
+            })
+        };
+        for at in [now, now + 60_000] {
+            let RunsPage::Page { runs, last, etag } = gh
+                .workflow_runs(212_613_049, "push", "trunk", &day, 1, None)
+                .await
+                .unwrap()
+            else {
+                panic!("a page");
+            };
+            assert!(last);
+            let read = |etag| {
+                Some(RunsRead {
+                    etag,
+                    since_ms: Some(day_ms),
+                })
+            };
+            let landed = RepoLanded {
+                repo_db_id: 212_613_049,
+                branch: Some("trunk".into()),
+                commits: vec![],
+                events: vec![],
+                runs,
+                push: read(etag),
+                queue: read(None),
+                runs_full: true,
+                chain: None,
+                releases: None,
+            };
+            cache.record_landed(landed, at, at).await.unwrap();
+        }
+        let (runs, list) = stored().await.unwrap();
+        assert_eq!(
+            runs,
+            [
+                "37031499885 completed success",
+                "37031499987 completed success",
+                "37031500085 completed success"
+            ],
+            "only the current answer's runs"
+        );
+        assert_eq!(
+            list,
+            (
+                Some("W/\"now\"".to_owned()),
+                Some(day_ms),
+                Some(now),
+                Some(now)
+            ),
+            "the first answer's ETag; complete and synced at the first answer"
+        );
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Shapes cut from neovim/neovim (2026-09-26). Drafts and releases
     /// whose tag is gone are skipped; the list stops at the first release
     /// created before the time asked for, and is complete from there.

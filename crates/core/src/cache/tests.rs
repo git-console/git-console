@@ -3332,7 +3332,8 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
         "org/latest"
     );
 
-    let landed = |status: &str| RepoLanded {
+    // A re-run counts up the attempt (NEX-152).
+    let landed = |status: &str, attempt: u32| RepoLanded {
         repo_db_id: 1,
         branch: None,
         commits: vec![],
@@ -3345,7 +3346,7 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
             head_sha: "e".repeat(40),
             status: status.into(),
             conclusion: None,
-            attempt: 1,
+            attempt,
             created_at_ms: 1,
         }],
         push: None,
@@ -3355,11 +3356,11 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
         releases: None,
     };
     cache
-        .record_landed(landed("completed"), t, t)
+        .record_landed(landed("completed", 1), t, t)
         .await
         .unwrap();
     cache
-        .record_landed(landed("in_progress"), back, back)
+        .record_landed(landed("in_progress", 2), back, back)
         .await
         .unwrap();
     assert_eq!(
@@ -3367,6 +3368,190 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
         "in_progress",
         "the re-run's new state lands"
     );
+}
+
+/// The stored run 9 and where the push list stands (NEX-152).
+type RunAndList = (String, Option<String>, i64, Option<String>, Option<i64>);
+
+async fn run_and_list(cache: &Cache) -> RunAndList {
+    cache
+        .call(|c| {
+            c.query_row(
+                "SELECT w.status, w.conclusion, w.attempt, s.push_etag, s.runs_full_ms
+                 FROM workflow_runs w, landed_sync s WHERE w.run_id = 9",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .map_err(|e| Error::cache("read", e))
+        })
+        .await
+        .unwrap()
+}
+
+fn one_run(status: &str, conclusion: Option<&str>, attempt: u32) -> crate::landed::WorkflowRun {
+    crate::landed::WorkflowRun {
+        run_id: 9,
+        workflow_id: 1,
+        name: "ci".into(),
+        event: "push".into(),
+        head_sha: "e".repeat(40),
+        status: status.into(),
+        conclusion: conclusion.map(str::to_owned),
+        attempt,
+        created_at_ms: 5_000,
+    }
+}
+
+fn runs_landed(runs: Vec<crate::landed::WorkflowRun>, etag: &str) -> crate::landed::RepoLanded {
+    crate::landed::RepoLanded {
+        repo_db_id: 1,
+        branch: Some("main".into()),
+        commits: vec![],
+        events: vec![],
+        runs,
+        push: Some(crate::landed::RunsRead {
+            etag: Some(etag.into()),
+            since_ms: Some(1_000),
+        }),
+        queue: None,
+        runs_full: false,
+        chain: None,
+        releases: None,
+    }
+}
+
+/// NEX-152: GitHub's runs list can answer from an old copy. A run that
+/// ended keeps its result against any other state of the same attempt,
+/// and an older attempt never lands. A re-run counts up the attempt, so
+/// it still lands, and so does its end.
+#[tokio::test]
+async fn a_run_state_never_goes_back() {
+    let t = 10 * 3_600_000;
+    let dir = Dir::new("runs-never-go-back");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let repo = RepoRecord {
+        db_id: 1,
+        node_id: "R_1".into(),
+        full_name: "org/app".into(),
+        is_private: false,
+    };
+    cache.record_repo(repo, t).await.unwrap();
+    let mut at = t;
+    let mut write = async |status: &str, conclusion: Option<&str>, attempt: u32| {
+        at += 1;
+        let l = runs_landed(vec![one_run(status, conclusion, attempt)], "E");
+        cache.record_landed(l, at, at).await.unwrap();
+        let (status, conclusion, attempt, ..) = run_and_list(&cache).await;
+        (status, conclusion, attempt)
+    };
+    let done = |c: &str, a: i64| ("completed".to_owned(), Some(c.to_owned()), a);
+    assert_eq!(
+        write("completed", Some("success"), 1).await,
+        done("success", 1)
+    );
+    assert_eq!(
+        write("in_progress", None, 1).await,
+        done("success", 1),
+        "an old copy: the run had not ended"
+    );
+    assert_eq!(
+        write("completed", Some("failure"), 1).await,
+        done("success", 1),
+        "an attempt ends once"
+    );
+    assert_eq!(
+        write("completed", Some("success"), 1).await,
+        done("success", 1)
+    );
+    assert_eq!(
+        write("in_progress", None, 2).await,
+        ("in_progress".to_owned(), None, 2),
+        "a re-run lands"
+    );
+    assert_eq!(
+        write("completed", Some("failure"), 1).await,
+        ("in_progress".to_owned(), None, 2),
+        "an older attempt never lands"
+    );
+    assert_eq!(
+        write("completed", Some("failure"), 2).await,
+        done("failure", 2)
+    );
+}
+
+/// NEX-152: a runs list whose newest run is older than the newest stored
+/// one is an old copy of the list. The stored runs, the list's ETag and
+/// its completeness stay, and the repo does not count as synced now. The
+/// next current answer clears it.
+#[tokio::test]
+async fn an_old_copy_of_the_runs_list_changes_nothing() {
+    let t = 10 * 3_600_000;
+    let dir = Dir::new("runs-old-copy");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let repo = RepoRecord {
+        db_id: 1,
+        node_id: "R_1".into(),
+        full_name: "org/app".into(),
+        is_private: false,
+    };
+    cache.record_repo(repo, t).await.unwrap();
+    let older = |id: u64| crate::landed::WorkflowRun {
+        run_id: id,
+        created_at_ms: 2_000,
+        ..one_run("in_progress", None, 1)
+    };
+    let sync = || {
+        cache.call(|c| {
+            c.query_row(
+                "SELECT last_success_ms, last_error FROM landed_sync",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .map_err(|e| Error::cache("read", e))
+        })
+    };
+    let mut first = runs_landed(
+        vec![one_run("completed", Some("success"), 1), older(8)],
+        "A",
+    );
+    first.runs_full = true;
+    cache.record_landed(first, t, t).await.unwrap();
+    let good = run_and_list(&cache).await;
+    assert_eq!(good.3.as_deref(), Some("A"));
+    assert_eq!(good.4, Some(t));
+    let count = || {
+        cache.call(|c| {
+            c.query_row(
+                "SELECT count(*), sum(status = 'completed') FROM workflow_runs",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .map_err(|e| Error::cache("read", e))
+        })
+    };
+    let rows = count().await.unwrap();
+
+    // The copy lists only older runs, one of them new to the cache, and
+    // the stored run 8 still running; or it lists nothing at all.
+    for runs in [vec![older(7), older(8)], vec![]] {
+        let mut copy = runs_landed(runs, "OLD");
+        copy.runs_full = true;
+        cache.record_landed(copy, t + 1, t + 1).await.unwrap();
+        assert_eq!(run_and_list(&cache).await, good);
+        assert_eq!(count().await.unwrap(), rows, "no row is added");
+        assert_eq!(
+            sync().await.unwrap(),
+            (t, Some(crate::cache::write::OLD_COPY.to_owned()))
+        );
+    }
+
+    // A current answer: its newest run is the stored one.
+    let mut current = runs_landed(vec![one_run("completed", Some("success"), 1)], "B");
+    current.runs_full = true;
+    cache.record_landed(current, t + 2, t + 2).await.unwrap();
+    let now = run_and_list(&cache).await;
+    assert_eq!((now.3.as_deref(), now.4), (Some("B"), Some(t + 2)));
+    assert_eq!(sync().await.unwrap(), (t + 2, None));
 }
 
 /// NEX-117: after the clock steps back, a failed sync still shows its

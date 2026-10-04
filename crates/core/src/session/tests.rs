@@ -4198,6 +4198,8 @@ mod landed {
         fresh_clock();
         let (_dir, cache, state) = setup("landed").await;
         first_sync(&state);
+        // The runs' times: a later answer gives each run the same time.
+        let t0 = clock();
         let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
             .await
             .unwrap();
@@ -4275,14 +4277,18 @@ mod landed {
             .lock()
             .unwrap()
             .push_back(Ok(ActivityPage::NotModified));
-        let mut rerun = run(12, 2, 'c', "success", 50 * MIN + 16 * MIN);
+        let at = |mut r: WorkflowRun, ago: Duration| {
+            r.created_at_ms = t0 - ms_of(ago);
+            r
+        };
+        let mut rerun = at(run(12, 2, 'c', "success", MIN), 50 * MIN);
         rerun.attempt = 2;
         state.runs.lock().unwrap().extend([
             Ok(RunsPage::Page {
                 runs: vec![
-                    run(11, 1, 'c', "success", 50 * MIN + 16 * MIN),
+                    at(run(11, 1, 'c', "success", MIN), 50 * MIN),
                     rerun,
-                    run(13, 1, 'b', "success", 110 * MIN + 16 * MIN),
+                    at(run(13, 1, 'b', "success", MIN), 110 * MIN),
                 ],
                 last: true,
                 etag: Some("P".into()),

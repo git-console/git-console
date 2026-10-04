@@ -1845,6 +1845,17 @@ pub(super) fn record_landed(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
     let repo = to_i64(l.repo_db_id, "repo ID")?;
+    let push_old = old_copy(&tx, repo, "push", l)?;
+    let queue_old = old_copy(&tx, repo, "merge_group", l)?;
+    let old = push_old || queue_old;
+    if old {
+        tracing::warn!(
+            repo = l.repo_db_id,
+            push = push_old,
+            merge_group = queue_old,
+            "a runs list answered an old copy: kept the stored runs"
+        );
+    }
     let mut added = 0;
     {
         let mut commit = tx
@@ -1890,6 +1901,9 @@ pub(super) fn record_landed(
                 .execute(params![key, state.as_str()])
                 .map_err(|e| Error::cache(format!("store landed event {key}"), e))?;
         }
+        // A run's state never goes back (NEX-152): GitHub's runs list
+        // can answer from an old copy. An older attempt is old news, and
+        // an ended attempt ends only once; a re-run counts up the attempt.
         let mut run = tx
             .prepare_cached(
                 "INSERT INTO workflow_runs (run_id, repo_db_id, workflow_id, name, event, head_sha,
@@ -1899,11 +1913,19 @@ pub(super) fn record_landed(
                    status = excluded.status, conclusion = excluded.conclusion,
                    attempt = excluded.attempt, name = excluded.name,
                    fetched_at_ms = excluded.fetched_at_ms
-                 WHERE excluded.fetched_at_ms >= workflow_runs.fetched_at_ms
-                    OR workflow_runs.fetched_at_ms > excluded.fetched_at_ms + ?12",
+                 WHERE (excluded.fetched_at_ms >= workflow_runs.fetched_at_ms
+                        OR workflow_runs.fetched_at_ms > excluded.fetched_at_ms + ?12)
+                   AND (excluded.attempt > workflow_runs.attempt
+                        OR (excluded.attempt = workflow_runs.attempt
+                            AND (workflow_runs.status <> 'completed'
+                                 OR (excluded.status = 'completed'
+                                     AND excluded.conclusion IS workflow_runs.conclusion))))",
             )
             .map_err(|e| Error::cache("prepare runs", e))?;
         for r in &l.runs {
+            if (r.event == "push" && push_old) || (r.event == "merge_group" && queue_old) {
+                continue;
+            }
             added += run
                 .execute(params![
                     to_i64(r.run_id, "run ID")?,
@@ -1930,10 +1952,14 @@ pub(super) fn record_landed(
         .queue
         .as_ref()
         .map_or((None, None), |r| (r.etag.clone(), r.since_ms));
+    // An old copy is no read: its ETag and reach are not stored, the
+    // runs are not complete, and the repo shows as not synced now. The
+    // next sync reads the list again with the stored ETag.
     tx.execute(
         "INSERT INTO landed_sync (repo_db_id, branch, push_etag, queue_etag, push_since_ms,
            queue_since_ms, last_attempt_ms, last_success_ms, last_error, runs_full_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL, CASE WHEN ?10 THEN ?7 END)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CASE WHEN ?11 IS NULL THEN ?7 END, ?11,
+                 CASE WHEN ?10 THEN ?7 END)
          ON CONFLICT (repo_db_id) DO UPDATE SET
            branch = coalesce(excluded.branch, landed_sync.branch),
            push_etag = CASE WHEN ?8 THEN excluded.push_etag ELSE landed_sync.push_etag END,
@@ -1941,7 +1967,9 @@ pub(super) fn record_landed(
            queue_etag = CASE WHEN ?9 THEN excluded.queue_etag ELSE landed_sync.queue_etag END,
            queue_since_ms = CASE WHEN ?9 THEN excluded.queue_since_ms ELSE landed_sync.queue_since_ms END,
            last_attempt_ms = max(landed_sync.last_attempt_ms, excluded.last_attempt_ms),
-           last_success_ms = excluded.last_success_ms, last_error = NULL,
+           last_success_ms = CASE WHEN ?11 IS NULL THEN excluded.last_success_ms
+                                  ELSE landed_sync.last_success_ms END,
+           last_error = ?11,
            runs_full_ms = CASE WHEN ?10 THEN excluded.last_attempt_ms
                                ELSE landed_sync.runs_full_ms END",
         params![
@@ -1952,9 +1980,10 @@ pub(super) fn record_landed(
             push_since,
             queue_since,
             started_ms,
-            l.push.is_some(),
-            l.queue.is_some(),
-            l.runs_full
+            l.push.is_some() && !push_old,
+            l.queue.is_some() && !queue_old,
+            l.runs_full && !old,
+            old.then_some(OLD_COPY)
         ],
     )
     .map_err(|e| Error::cache("store landed sync", e))?;
@@ -2039,6 +2068,41 @@ pub(super) fn record_landed(
     .map_err(|e| Error::cache("move runs completeness", e))?;
     tx.commit().map_err(|e| Error::cache("commit landed", e))?;
     Ok(added)
+}
+
+/// Why a landed sync kept its stored runs (NEX-152). No host text.
+pub(crate) const OLD_COPY: &str = "GitHub answered an old copy of the Actions runs list; \
+                            the stored runs stay until a current answer";
+
+/// GitHub's runs list sometimes answers from a copy days or weeks old
+/// (NEX-152). An answer whose newest run is older than the newest stored
+/// run it covers is such a copy: a run list only grows at the top. A list
+/// not read, or answered 304, is no copy.
+fn old_copy(
+    tx: &rusqlite::Transaction<'_>,
+    repo: i64,
+    event: &str,
+    l: &crate::landed::RepoLanded,
+) -> Result<bool> {
+    let read = if event == "push" { &l.push } else { &l.queue };
+    let Some(since) = read.as_ref().and_then(|r| r.since_ms) else {
+        return Ok(false);
+    };
+    let newest = l
+        .runs
+        .iter()
+        .filter(|r| r.event == event)
+        .map(|r| r.created_at_ms)
+        .max();
+    let stored: Option<i64> = tx
+        .query_row(
+            "SELECT max(created_at_ms) FROM workflow_runs
+             WHERE repo_db_id = ?1 AND event = ?2 AND created_at_ms >= ?3",
+            params![repo, event, since],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read the newest stored run", e))?;
+    Ok(stored.is_some_and(|s| newest.is_none_or(|n| n < s)))
 }
 
 /// Bring the stored first-parent chain up to a read (NEX-65). Tags placed

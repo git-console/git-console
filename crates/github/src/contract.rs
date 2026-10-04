@@ -199,6 +199,19 @@ fn cases() -> Vec<Case> {
             fixtures: &["activity_cli_3.json"],
             replay: Replay::Rest("/repositories/212613049/activity?per_page=3"),
         },
+        // NEX-152: the runs list, now and as it stood on 2026-09-20.
+        Case {
+            fixtures: &["runs_cli_trunk.json"],
+            replay: Replay::Rest(
+                "/repositories/212613049/actions/runs?event=push&per_page=3&page=1&created=%3E%3D2026-09-04&branch=trunk",
+            ),
+        },
+        Case {
+            fixtures: &["runs_cli_trunk_2026_09_20.json"],
+            replay: Replay::Rest(
+                "/repositories/212613049/actions/runs?event=push&per_page=3&page=1&created=2026-09-04..2026-09-20&branch=trunk",
+            ),
+        },
         // NEX-81. GitHub deletes check runs after the repo's retention
         // (90 days by default): record new ones when these go.
         Case {

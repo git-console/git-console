@@ -352,6 +352,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Landed CI (NEX-152). GitHub's Actions runs list sometimes answers from
+  a copy days or weeks old. ngt stored it: a finished run could show as
+  running again, or with an old result. Now a finished run changes only
+  for a re-run. An answer older than the stored runs changes nothing:
+  `:landed` counts the repo as failed to sync, and the next sync reads
+  the list again.
 - Review state (NEX-151). An approval followed by a comment showed as
   "commented" in the PR view; it now shows as "approved", with the text
   of each approval or change request (up to 5 lines). When GitHub gives

@@ -697,6 +697,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   and a worktree) gave the same `ngt` binary: cargo found the other
   checkout's build fresh. Build a before/after pair in separate target
   dirs and compare their checksums.
+- GitHub's `actions/runs` list (by branch or event) sometimes answers
+  from a copy days or weeks old (NEX-152). Seen live on
+  microsoft/vscode on 2026-10-04: newest run 2026-08-17, current again
+  seconds later. Lists by `head_sha` were reported current. A run's
+  stored state never goes back, and a list older than the stored runs
+  changes nothing (`write::old_copy`). Old copies cannot be fetched on
+  demand: test with a real list cut for an earlier date range.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

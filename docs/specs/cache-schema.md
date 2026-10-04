@@ -602,6 +602,18 @@ and the records say `"unknown"`. The next detail fetch fills them.
       were last read to the end. While a stored run in reach failed or has
       not finished, the lists are read without ETags after
       `landed::RERUN_EVERY` (15 min).
+    - GitHub's runs list sometimes answers from a copy days or weeks old
+      (NEX-152; community discussion 206725). A stored run's state never
+      goes back: the upsert's `WHERE` refuses an older attempt, and an
+      ended attempt (`completed`) changes only to a higher attempt (a
+      re-run). An answer whose newest run is older than the newest stored
+      run of the same event in its reach is an old copy: its runs, ETag
+      and reach are not stored, the lists do not count as read to the
+      end, `last_success_ms` stays and `last_error` says why (no host
+      text), so `:landed` counts the repo as failed to sync. The next
+      sync reads the list again with the stored ETag. A newest run that
+      the repo deleted also reads as an old copy until a newer run
+      starts.
 
 29. Cache upkeep (NEX-83). The cache holds private-repo text, and every
     process keeps one connection open for its whole run.
