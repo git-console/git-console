@@ -588,6 +588,7 @@ pub async fn sync_section<P: Provider>(
             // the rows and the sync, but the section says why (NEX-104):
             // "passing" may then miss a workflow that waits. A rate limit
             // holds the next sync, as it does after a failed search.
+            let mut stop_followups = None;
             let waiting = match read_waiting(provider, cache, &section.key, clock).await {
                 Ok(()) => None,
                 Err(e) => {
@@ -597,7 +598,11 @@ pub async fn sync_section<P: Provider>(
                         e.log_text()
                     );
                     hold_on_rate_limit(cache, &section.key, &e, clock).await;
-                    Some(e.to_string())
+                    let message = e.to_string();
+                    if e.stops_all() {
+                        stop_followups = Some(e);
+                    }
+                    Some(message)
                 }
             };
             if let Err(e) = cache
@@ -608,6 +613,11 @@ pub async fn sync_section<P: Provider>(
                     "cannot store the waiting-workflow outcome: {}",
                     e.log_text()
                 );
+            }
+            // Keep the successful list and secondary error above, but
+            // return the typed refusal so callers stop later sections too.
+            if let Some(error) = stop_followups {
+                return Err(fail(error));
             }
             // An incomplete walk prunes nothing (rule 6). In a section of
             // open PRs, the members it did not see are read one by one:
@@ -627,6 +637,9 @@ pub async fn sync_section<P: Provider>(
                             e.log_text()
                         );
                         hold_on_rate_limit(cache, &section.key, &e, clock).await;
+                        if e.stops_all() {
+                            return Err(fail(e));
+                        }
                     }
                 }
             }

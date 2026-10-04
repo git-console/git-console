@@ -660,6 +660,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   that keeps cargo's test filter in a variable needs `${=var}`; else
   cargo reads one bad argument and the probe proves nothing.
 
+- Frame fixtures must vary line length as well as total bytes. One 4 MiB
+  ASCII log line missed 16 ms while a log of short lines passed. Clip
+  visible prefixes before full-line scans; preserve Unicode width rules.
+- A secondary read must return a typed `stops_all()` error after storing
+  its outcome, so callers stop later sections too. A stored cooldown alone
+  does not stop requests already in the current operation.
+
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,
 plain words, no jargon or invented process labels. This applies to commit

@@ -1,7 +1,7 @@
 //! The real binary in a real terminal (NEX-12, ADR 0014).
 //!
 //! - Cold start: from spawn to the first frame that shows the cached list,
-//!   with 2,000 PRs in the cache. Budget: median < 100 ms, p95 < 150 ms.
+//!   with 2,000 PRs in the cache. Budget: median < 100 ms; p95 stall gate < 500 ms.
 //! - Smoke: the list draws, every frame is inside synchronized output
 //!   markers, `q` quits with status 0 and restores the terminal.
 //! - The same smoke run inside tmux (`NGT_REQUIRE_TMUX=1` makes a missing

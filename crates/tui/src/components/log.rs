@@ -301,10 +301,32 @@ impl LogView {
             room = room.saturating_sub(9);
         }
         spans.push(Span::styled(format!("{mark} "), style));
-        let shown: String = row.text.chars().skip(self.left).collect();
-        spans.push(Span::styled(fit(&shown, room, t.icons.ellipsis), style));
+        let shown = visible_text(&row.text, self.left, room);
+        spans.push(Span::styled(fit(shown, room, t.icons.ellipsis), style));
         Line::from(spans)
     }
+}
+
+/// The worker has cleaned the text. An ASCII prefix needs only the visible
+/// cells and one overflowing character so `fit` can mark the cut. Keep the
+/// full suffix for Unicode: ligatures can span several characters.
+fn visible_text(text: &str, left: usize, room: usize) -> &str {
+    if room == 0 {
+        return "";
+    }
+    let Some((start, _)) = text.char_indices().nth(left) else {
+        return "";
+    };
+    let text = &text[start..];
+    for (at, c) in text.char_indices() {
+        if !c.is_ascii() {
+            return text;
+        }
+        if at >= room {
+            return &text[..at + c.len_utf8()];
+        }
+    }
+    text
 }
 
 impl Component for LogView {
@@ -431,5 +453,33 @@ impl Component for LogView {
             .map(|i| self.row_line(i, usize::from(body.width), ctx))
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipping_a_log_line_keeps_cells_and_horizontal_offsets() {
+        for text in [
+            "hello world",
+            "界面 log text",
+            "cafe\u{301} log text",
+            "لا لا لا",
+            "가가 log text",
+            "",
+        ] {
+            for left in 0..=text.chars().count() + 1 {
+                let suffix: String = text.chars().skip(left).collect();
+                for room in 0..=20 {
+                    assert_eq!(
+                        fit(visible_text(text, left, room), room, "…"),
+                        fit(&suffix, room, "…"),
+                        "{text:?}, offset {left}, width {room}"
+                    );
+                }
+            }
+        }
     }
 }

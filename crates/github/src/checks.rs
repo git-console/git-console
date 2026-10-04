@@ -390,8 +390,8 @@ fn check(c: GqlCheck) -> std::result::Result<Option<CheckRecord>, String> {
             completed_at_ms: None,
             url: c.target_url,
         })),
-        other => {
-            tracing::warn!("unknown check kind `{other}`; not shown");
+        _ => {
+            tracing::warn!("unknown check kind; not shown");
             Ok(None)
         }
     }
@@ -402,6 +402,20 @@ mod tests {
     use super::*;
     use ngt_core::checks::newest;
     use ngt_proto::{CiState, Host};
+
+    #[test]
+    fn unknown_check_kinds_do_not_log_host_text() {
+        let value = serde_json::json!({ "__typename": "private-host-marker\u{1b}[31m" });
+        let log = crate::search::tests::captured(|| {
+            assert!(
+                check(serde_json::from_value(value).unwrap())
+                    .unwrap()
+                    .is_none()
+            );
+        });
+        assert!(log.contains("unknown check kind"), "{log}");
+        assert!(!log.contains("private-host-marker"), "{log}");
+    }
 
     /// Real answers, saved 2026-09-28 (public PRs).
     fn fixture(name: &str) -> serde_json::Value {

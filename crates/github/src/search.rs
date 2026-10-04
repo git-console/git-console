@@ -405,8 +405,8 @@ fn details(
         Some("APPROVED") => (Some(ReviewDecision::Approved), true),
         Some("CHANGES_REQUESTED") => (Some(ReviewDecision::ChangesRequested), true),
         Some("REVIEW_REQUIRED") => (Some(ReviewDecision::ReviewRequired), true),
-        Some(other) => {
-            tracing::warn!("unknown reviewDecision `{other}`; it stays unknown");
+        Some(_) => {
+            tracing::warn!("unknown reviewDecision; it stays unknown");
             (None, false)
         }
     };
@@ -455,9 +455,61 @@ pub(crate) fn rollup_state(state: Option<&str>) -> (Option<CiState>, bool) {
         Some("PENDING") => (Some(CiState::Pending), true),
         Some("ERROR") => (Some(CiState::Error), true),
         Some("EXPECTED") => (Some(CiState::Expected), true),
-        Some(other) => {
-            tracing::warn!("unknown statusCheckRollup state `{other}`; it stays unknown");
+        Some(_) => {
+            tracing::warn!("unknown statusCheckRollup state; it stays unknown");
             (None, false)
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::sync::{Arc, Mutex};
+    use tracing::{Event, Metadata, Subscriber, field::Visit, span};
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<String>>);
+
+    impl Visit for Capture {
+        fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            use std::fmt::Write;
+            write!(self.0.lock().unwrap(), "{value:?}").unwrap();
+        }
+    }
+
+    impl Subscriber for Capture {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn event(&self, event: &Event<'_>) {
+            event.record(&mut self.clone());
+        }
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    pub(crate) fn captured(run: impl FnOnce()) -> String {
+        let capture = Capture::default();
+        tracing::subscriber::with_default(capture.clone(), run);
+        capture.0.lock().unwrap().clone()
+    }
+
+    /// Unknown enum values remain unknown without putting host text in logs.
+    #[test]
+    fn unknown_search_enums_do_not_log_host_text() {
+        let marker = "private-host-marker\u{1b}[31m";
+        let log = captured(|| {
+            let details = super::details(Some(marker), None, None);
+            assert!(!details.review_known);
+            assert_eq!(super::rollup_state(Some(marker)), (None, false));
+        });
+        assert!(log.contains("reviewDecision"), "{log}");
+        assert!(log.contains("statusCheckRollup"), "{log}");
+        assert!(!log.contains("private-host-marker"), "{log}");
     }
 }

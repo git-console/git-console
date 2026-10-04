@@ -84,6 +84,11 @@ show the same text.
 CI is known and successful, and the merge verdict is ready. A ready verdict
 alone is not sufficient. Invalid `--since` text, including a Unicode suffix,
 returns a usage error (2).
+A rate limit or refused token during waiting-workflow or unseen-member
+reads also stops `next --sync` and `sync`. A successful list read stays
+in the cache with its own freshness; a waiting-read error stays separate
+from the list error.
+
 Snooze compares CI at its stored read time, including waiting workflows.
 A new waiting-workflow result can wake a PR even if the host rollup stays
 successful. Time passing alone does not wake it.

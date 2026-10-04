@@ -1042,9 +1042,10 @@ async fn an_incomplete_walk_drops_the_unseen_prs_that_closed() {
             host: "github.com".into(),
             retry_after_secs: 300,
         }));
-    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+    let failure = sync_section(&fake, &cache, &queue, &keys, clock, 0)
         .await
-        .unwrap();
+        .unwrap_err();
+    assert!(matches!(failure.error, Error::RateLimited { .. }));
     assert_eq!(members(cache.clone(), queue.key.clone()).await, [1, 8]);
     let held = cache
         .section(queue.key.clone(), 1)
@@ -5094,7 +5095,16 @@ async fn a_rate_limited_waiting_read_holds_the_sections() {
             review_known: true,
         });
         let state = Arc::new(State::default());
-        state.answers.lock().unwrap().push_back(found(vec![p]));
+        // A partial search leaves one member unseen. Its follow-up state
+        // read must also wait after the waiting-workflow rate limit.
+        seed(&cache, vec![p.clone(), pr(2)], MIN).await;
+        state.answers.lock().unwrap().push_back(Ok(SearchResult {
+            prs: vec![p],
+            total: 2,
+            complete: false,
+            hidden: None,
+            read_all: false,
+        }));
         state
             .waiting
             .lock()
@@ -5106,6 +5116,20 @@ async fn a_rate_limited_waiting_read_holds_the_sections() {
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
         let mut run = Run::start(None, connect);
         run.sync_done().await;
+        assert_eq!(state.waiting_calls.lock().unwrap().len(), 1);
+        assert!(
+            state.state_calls.lock().unwrap().is_empty(),
+            "no unseen-member request may follow a rate limit"
+        );
+        assert_eq!(
+            cache
+                .section(Section::review_queue().key, 10)
+                .await
+                .unwrap()
+                .prs
+                .len(),
+            2
+        );
         let sync = last_section(&run.seen).sync.clone().unwrap();
         assert!(sync.last_error.is_none(), "the list itself is good");
         assert!(sync.waiting_error.is_some());
@@ -5922,6 +5946,65 @@ async fn next_after_sync(run: &mut Run) -> (Arc<crate::next::Shown>, Option<Stri
         if synced && !syncing {
             return (shown, problem);
         }
+    }
+}
+
+/// A secondary host-wide failure must stop the next source too, while
+/// keeping the successful list and its separate waiting-read error.
+#[tokio::test(start_paused = true)]
+async fn a_waiting_failure_stops_the_next_sources() {
+    fresh_clock();
+    for (name, error) in [
+        (
+            "next-waiting-limit",
+            Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 600,
+            },
+        ),
+        (
+            "next-waiting-auth",
+            Error::Auth {
+                message: "token refused".into(),
+                remediation: "authenticate again".into(),
+            },
+        ),
+    ] {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let mut p = pr(1);
+        p.details = Some(PrDetails {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            my_review: None,
+            review_decision: None,
+            ci_state: Some(CiState::Success),
+            head_sha: Some("a".repeat(40)),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+        });
+        *state.fallback.lock().unwrap() = Some(vec![p]);
+        let expected = error.code();
+        state.waiting.lock().unwrap().push_back(Err(error));
+        let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, false).await;
+        assert_eq!(state.waiting_calls.lock().unwrap().len(), 1);
+        assert_eq!(
+            state.queries.lock().unwrap().len(),
+            1,
+            "no next source after {name}"
+        );
+        assert_eq!(result.unwrap_err().code(), expected);
+        let section = cache
+            .section(crate::next::Source::ReviewRequested.section().key, 10)
+            .await
+            .unwrap();
+        assert_eq!(section.prs.len(), 1);
+        let sync = section.sync.unwrap();
+        assert!(sync.last_error.is_none(), "the list itself succeeded");
+        assert!(sync.waiting_error.is_some());
     }
 }
 

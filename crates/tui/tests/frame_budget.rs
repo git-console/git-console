@@ -847,6 +847,33 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
     let _serial = serial();
+    let mut text = String::with_capacity(4 * 1024 * 1024);
+    let mut i = 0;
+    while text.len() < 4 * 1024 * 1024 - 200 {
+        let line = if i % 500 == 499 {
+            "##[error]Process completed with exit code 1.".to_owned()
+        } else {
+            format!(
+                "\tgithub.com/org/app/pkg{i} some test output line {} with more words",
+                "x".repeat(i % 80)
+            )
+        };
+        text.push_str(&format!("2026-09-24T10:02:31.0200000Z {line}\n"));
+        i += 1;
+    }
+    job_log_budget(text);
+}
+
+/// CI can print a large JSON value or minified source on one line. The
+/// same 4 MiB window must fit as one ASCII line or many short lines.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_long_log_line_repaints_within_budget() {
+    let _serial = serial();
+    job_log_budget("x".repeat(4 * 1024 * 1024));
+}
+
+fn job_log_budget(text: String) {
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char('C')));
     let checks = vec![ngt_core::cache::CheckRecord {
@@ -888,20 +915,6 @@ fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
         },
     )));
     app.handle_key(KeyEvent::from(KeyCode::Char('l')));
-    let mut text = String::with_capacity(4 * 1024 * 1024);
-    let mut i = 0;
-    while text.len() < 4 * 1024 * 1024 - 200 {
-        let line = if i % 500 == 499 {
-            "##[error]Process completed with exit code 1.".to_owned()
-        } else {
-            format!(
-                "\tgithub.com/org/app/pkg{i} some test output line {} with more words",
-                "x".repeat(i % 80)
-            )
-        };
-        text.push_str(&format!("2026-09-24T10:02:31.0200000Z {line}\n"));
-        i += 1;
-    }
     let rows = std::sync::Arc::new(ngt_core::ci_log::LogRows::new(&ngt_core::ci::JobLog {
         total: text.len() as u64,
         bytes: text.into_bytes(),

@@ -336,6 +336,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Long ASCII job-log lines render only their visible prefix, so a 4 MiB
+  line stays within the frame budget. Stored log text is unchanged.
+- A rate limit or refused token during secondary section reads stops
+  later requests too, while keeping the successful list and its age.
+- Unknown host enum values stay out of logs; warnings still name the
+  field whose value was not understood.
 - When an SSO organization hides some PRs from the token, a section
   that read every page now drops the PRs that left it. Before, closed
   and merged PRs stayed in it as long as the organization was not
