@@ -871,22 +871,14 @@ fn decode<T: DeserializeOwned>(
             _ => Err(denied[0].error(host)),
         };
     }
-    // Hidden nodes and gone ones in one answer (NEX-140): say a node is
-    // gone, so a caller that reads in halves (`states`) can part them.
-    let not_found = |e: &GqlError| e.kind.as_deref() == Some("NOT_FOUND");
-    if partial
-        && let Some(gone) = env.errors.iter().find(|e| not_found(e))
-        && env.errors.iter().all(|e| not_found(e) || deny(e).is_some())
-    {
-        return Err(Error::NotFound {
-            what: host_text(&gone.message),
-        });
-    }
-    // Other errors too: a denial first still names its cause.
-    if let Some(d) = denied.first() {
+    // Other errors too: a denial first still names its cause. A partial
+    // read expects denials, so it judges by the other errors: a gone node
+    // lets a caller read in halves (`states`), a rate limit holds, a
+    // costly batch is split (NEX-140, NEX-143).
+    if !partial && let Some(d) = denied.first() {
         return Err(d.error(host));
     }
-    if let Some(first) = env.errors.first() {
+    if let Some(first) = env.errors.iter().find(|e| !partial || deny(e).is_none()) {
         if first.kind.as_deref() == Some("RATE_LIMITED")
             || first.message.to_ascii_lowercase().contains("rate limit")
         {

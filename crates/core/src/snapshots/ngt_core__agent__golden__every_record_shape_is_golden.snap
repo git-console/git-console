@@ -19,8 +19,9 @@ expression: "lines.join(\"\\n\")"
 {"approvals":null,"approvals_required":"unknown","blockers":[],"changes_requested":null,"checked_at_ms":null,"ci":"unknown","draft":true,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","id":"pr:gh:1:8","merge_state":"unknown","mergeable":"CONFLICTING","number":8,"queue":"unknown","repo":"o/r","required_checks":"unknown","review":"unknown","size":{"additions":120,"changed_files":8,"deletions":30},"state":"merged","summary":"merged","trust":{"confidentiality":"private","integrity":"untrusted"},"type":"pr_status","verdict":"merged"}
 {"count":1,"more":false,"next":null,"type":"end"}
 {"account":"me@github.com","command":"sync","read_at_ms":10,"schema":1,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"meta","untrusted_fields":["message","repo"]}
-{"complete":true,"error":null,"section":"is:pr review-requested:@me","title":"Needs my review","total":4,"trust":{"confidentiality":"unknown","integrity":"trusted"},"type":"section"}
-{"complete":null,"error":{"code":"rate_limited","message":"stopped  here"},"section":"is:pr author:@me","title":"Mine","total":null,"trust":{"confidentiality":"unknown","integrity":"untrusted"},"type":"section"}
+{"complete":true,"error":null,"section":"is:pr review-requested:@me","stopped":null,"title":"Needs my review","total":4,"trust":{"confidentiality":"unknown","integrity":"trusted"},"type":"section"}
+{"complete":false,"error":null,"section":"is:pr team-review-requested:o/t","stopped":{"code":"rate_limited","message":"stopped  here"},"title":"Team","total":40,"trust":{"confidentiality":"unknown","integrity":"untrusted"},"type":"section"}
+{"complete":null,"error":{"code":"rate_limited","message":"stopped  here"},"section":"is:pr author:@me","stopped":null,"title":"Mine","total":null,"trust":{"confidentiality":"unknown","integrity":"untrusted"},"type":"section"}
 {"error":null,"failed_repos":1,"landed":1,"new_events":5,"repos":2,"trust":{"confidentiality":"unknown","integrity":"trusted"},"type":"world","unknown_config_repos":["o/gone"]}
 {"error":null,"events":10,"landed":3,"repo":"o/r","trust":{"confidentiality":"private","integrity":"untrusted"},"type":"resync"}
 {"error":{"code":"host","message":"stopped  here"},"events":null,"landed":null,"repo":"o/s","trust":{"confidentiality":"public","integrity":"untrusted"},"type":"resync"}

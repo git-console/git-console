@@ -2763,6 +2763,107 @@ mod waiting_limits {
         let one = |id: &str| (id.to_owned(), Some(1));
         assert_eq!(got, [one("A"), one("B"), one("D")], "C stays unread");
     }
+
+    /// NEX-143: an SSO-hidden PR (`null`, FORBIDDEN, `saml_failure`) is
+    /// left out and the rest of the batch is read: before, the denial made
+    /// the whole read an `Auth` error that stopped the sync. A gone PR is
+    /// read apart in halves and left out too.
+    #[tokio::test]
+    async fn a_hidden_or_gone_pr_is_left_out_and_the_rest_are_read() {
+        let (server, gh) = setup().await;
+        let hidden = json!({ "type": "FORBIDDEN", "path": ["nodes", 1],
+                             "extensions": { "saml_failure": true },
+                             "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." });
+        let gone = |at: usize| {
+            json!({ "type": "NOT_FOUND", "path": ["nodes", at],
+                    "message": "Could not resolve to a node with the global id of 'C'" })
+        };
+        for (ids, answer) in [
+            (
+                vec!["A", "B", "C"],
+                json!({ "data": { "nodes": [pr("A"), Value::Null, Value::Null] },
+                        "errors": [hidden.clone(), gone(2)] }),
+            ),
+            (vec!["A"], json!({ "data": { "nodes": [pr("A")] } })),
+            (
+                vec!["B", "C"],
+                json!({ "data": { "nodes": [Value::Null, Value::Null] },
+                        "errors": [{ "type": "FORBIDDEN", "path": ["nodes", 0],
+                                     "extensions": { "saml_failure": true },
+                                     "message": hidden["message"] }, gone(1)] }),
+            ),
+            (
+                vec!["B"],
+                json!({ "data": { "nodes": [Value::Null] },
+                        "errors": [{ "type": "FORBIDDEN", "path": ["nodes", 0],
+                                     "extensions": { "saml_failure": true },
+                                     "message": hidden["message"] }] }),
+            ),
+            (
+                vec!["C"],
+                json!({ "data": { "nodes": [Value::Null] }, "errors": [gone(0)] }),
+            ),
+        ] {
+            Mock::given(method("POST"))
+                .and(asked(&ids))
+                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+                .mount(&server)
+                .await;
+        }
+        let ids: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
+        let got: Vec<(String, Option<u64>)> = gh
+            .waiting_workflows(&ids)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|w| (w.node_id, w.waiting))
+            .collect();
+        assert_eq!(got, [("A".to_owned(), Some(1))]);
+    }
+
+    /// NEX-143 review: a hidden PR and a batch that asks too much, the
+    /// denial first. The batch is split, not refused: before, the denial
+    /// named the error (`Auth`) and stopped the sync.
+    #[tokio::test]
+    async fn a_hidden_pr_in_a_costly_batch_still_splits_it() {
+        let (server, gh) = setup().await;
+        for (ids, answer) in [
+            (
+                vec!["A", "B"],
+                json!({ "data": { "nodes": [Value::Null, Value::Null] },
+                        "errors": [
+                            { "type": "FORBIDDEN", "path": ["nodes", 1],
+                              "extensions": { "saml_failure": true },
+                              "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." },
+                            { "type": "RESOURCE_LIMITS_EXCEEDED",
+                              "path": ["nodes", 0, "commits", "nodes", 0, "commit", "checkSuites"],
+                              "message": "Resource limits for this query exceeded." } ] }),
+            ),
+            (vec!["A"], json!({ "data": { "nodes": [pr("A")] } })),
+            (
+                vec!["B"],
+                json!({ "data": { "nodes": [Value::Null] },
+                        "errors": [{ "type": "FORBIDDEN", "path": ["nodes", 0],
+                                     "extensions": { "saml_failure": true },
+                                     "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." }] }),
+            ),
+        ] {
+            Mock::given(method("POST"))
+                .and(asked(&ids))
+                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+                .mount(&server)
+                .await;
+        }
+        let ids: Vec<String> = ["A", "B"].map(String::from).to_vec();
+        let got: Vec<String> = gh
+            .waiting_workflows(&ids)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|w| w.node_id)
+            .collect();
+        assert_eq!(got, ["A"]);
+    }
 }
 
 /// NEX-100: PR states by node ID. GitHub fails the whole batch when one PR

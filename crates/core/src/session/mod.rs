@@ -567,6 +567,10 @@ pub struct Failure {
     /// How long to wait before the next try. `None`: waiting does not help
     /// (the token is missing or refused); only `r` tries again.
     pub retry_in: Option<Duration>,
+    /// The list was read and stored; a read after it (waiting workflows,
+    /// unseen members) stopped with a rate limit or a refused token
+    /// (NEX-143). The list keeps its own freshness.
+    pub listed: bool,
 }
 
 /// A PR's list row is newer than its stored detail, or it has none
@@ -625,7 +629,11 @@ async fn sync_section_showing<P: Provider>(
     let started_ms = clock();
     let fail = |error: Error| {
         let retry_in = schedule::backoff(&error, failures + 1, schedule::random_unit());
-        Failure { error, retry_in }
+        Failure {
+            error,
+            retry_in,
+            listed: false,
+        }
     };
     match provider.search_prs(&section.search_query()).await {
         Ok(found) => {
@@ -676,7 +684,10 @@ async fn sync_section_showing<P: Provider>(
             // Keep the successful list and secondary error above, but
             // return the typed refusal so callers stop later sections too.
             if let Some(error) = stop_followups {
-                return Err(fail(error));
+                return Err(Failure {
+                    listed: true,
+                    ..fail(error)
+                });
             }
             // An incomplete walk prunes nothing (rule 6). In a section of
             // open PRs, the members it did not see are read one by one:
@@ -697,7 +708,10 @@ async fn sync_section_showing<P: Provider>(
                         );
                         hold_on_rate_limit(cache, &section.key, &e, clock).await;
                         if e.stops_all() {
-                            return Err(fail(e));
+                            return Err(Failure {
+                                listed: true,
+                                ..fail(e)
+                            });
                         }
                     }
                 }

@@ -3500,6 +3500,17 @@
             "section": {
               "type": "string"
             },
+            "stopped": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Failure"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The list synced (`complete`, `total`), then a read after it\nstopped the run: a rate limit or a refused token (NEX-143)."
+            },
             "title": {
               "type": "string"
             },
@@ -3521,6 +3532,7 @@
             "complete",
             "total",
             "error",
+            "stopped",
             "trust"
           ],
           "type": "object"

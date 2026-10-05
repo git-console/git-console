@@ -577,6 +577,27 @@ fn pr(number: u64) -> PrRecord {
     }
 }
 
+/// A PR with known green CI on a head: its waiting workflows are due.
+fn waiting_pr(number: u64) -> PrRecord {
+    let mut p = pr(number);
+    p.details = Some(PrDetails {
+        stack: None,
+        read_by_viewer: None,
+        base_ref: None,
+        my_review: None,
+        review_decision: None,
+        ci_state: Some(CiState::Success),
+        head_sha: Some("a".repeat(40)),
+        ci_known: true,
+        head_at_ms: None,
+        review_known: true,
+        opinions: None,
+        size: None,
+        mergeable: None,
+    });
+    p
+}
+
 fn pr_id(number: u64) -> PrId {
     PrId {
         host: Host::github_com(),
@@ -6418,6 +6439,81 @@ mod sync_all {
         let held = run(&fake, &cache).await;
         assert_eq!(searches(&state), 2, "A was not searched either");
         assert_eq!(held.exit_status(), 5);
+    }
+
+    /// NEX-143: A's list synced, then its waiting read hit a rate limit.
+    /// A keeps its list facts and says what stopped the run; B is not
+    /// searched. The record keeps `complete` and `total`.
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_after_the_list_keeps_its_facts() {
+        fresh_clock();
+        let dir = Dir::new("sync-all-stopped");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        *state.fallback.lock().unwrap() = Some(vec![waiting_pr(1)]);
+        state
+            .waiting
+            .lock()
+            .unwrap()
+            .push_back(rate_limited(60).map(|_| vec![]));
+        let report = run(&fake, &cache).await;
+        assert_eq!(searches(&state), 1, "B was not searched");
+        assert_eq!(report.exit_status(), 5);
+        let a = &report.sections[0];
+        assert_eq!(a.result.as_ref().unwrap(), &(true, 1), "the list synced");
+        assert_eq!(a.stopped.as_ref().unwrap().code, ErrorCode::RateLimited);
+        let b = report.sections[1].result.as_ref().unwrap_err();
+        assert!(b.message.starts_with("not synced"), "{}", b.message);
+        let records = crate::agent::sync_records(
+            "me@github.com",
+            &report,
+            clock(),
+            &crate::records::Visibility::default(),
+        );
+        let a = &records[1];
+        assert_eq!(a["type"], "section");
+        assert_eq!(
+            (a["complete"].clone(), a["total"].clone()),
+            (true.into(), 1.into())
+        );
+        assert!(a["error"].is_null());
+        assert_eq!(a["stopped"]["code"], "rate_limited");
+        assert_eq!(records.last().unwrap()["ok"], false);
+    }
+
+    /// NEX-143 review: the same after the unseen-member read. A's list
+    /// was incomplete, so its unseen member is read, and that read is
+    /// rate limited. A keeps its list facts; B is not searched.
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_in_the_unseen_read_keeps_the_facts() {
+        fresh_clock();
+        let dir = Dir::new("sync-all-unseen-stop");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2)]);
+        assert_eq!(run(&fake, &cache).await.exit_status(), 0);
+        tokio::time::advance(MIN).await;
+        state.answers.lock().unwrap().push_back(Ok(SearchResult {
+            total: 2,
+            complete: false,
+            prs: vec![pr(1)],
+            hidden: None,
+            read_all: false,
+        }));
+        state
+            .states
+            .lock()
+            .unwrap()
+            .push_back(rate_limited(60).map(|_| vec![]));
+        let before = searches(&state);
+        let report = run(&fake, &cache).await;
+        assert_eq!(searches(&state), before + 1, "B was not searched");
+        assert_eq!(report.exit_status(), 5);
+        let a = &report.sections[0];
+        assert_eq!(a.result.as_ref().unwrap(), &(false, 2));
+        assert_eq!(a.stopped.as_ref().unwrap().code, ErrorCode::RateLimited);
     }
 
     /// A refused token stops the run too; an ordinary failure does not,

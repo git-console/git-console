@@ -707,8 +707,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   opinion is in `latestOpinionatedReviews`. Show the decision through
   `PrDetailsView::review_now()`, never `review()` alone.
 - A secondary read must return a typed `stops_all()` error after storing
-  its outcome, so callers stop later sections too. A stored cooldown alone
-  does not stop requests already in the current operation.
+  its outcome, so callers stop later sections too: only a rate limit or a
+  refused token. A stored cooldown alone does not stop requests already in
+  the current operation. An SSO denial of some nodes is not a refusal:
+  read node batches through `graphql_partial`, or one hidden PR stops the
+  whole sync (NEX-143). Such a stop sets `Failure::listed` when the list
+  was stored first, so `ngt sync` keeps the list's facts.
 - Read a PR's review through `review_now()`, never `review()` alone:
   GitHub's `null` decision also comes where a ruleset asks for an
   approval (hol-guard#3537). Say "none" only when the base's rules, read

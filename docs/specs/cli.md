@@ -151,7 +151,11 @@ returns a usage error (2).
 A rate limit or refused token during waiting-workflow or unseen-member
 reads also stops `next --sync` and `sync`. A successful list read stays
 in the cache with its own freshness; a waiting-read error stays separate
-from the list error.
+from the list error. In `sync`, that section's record keeps the list's
+`complete` and `total` and names the stop in `stopped`; `error` stays
+`null` (NEX-143). A PR that an organization hides from the token (SAML
+SSO, OAuth-app rules) is not a refusal: its waiting state stays as
+stored, the rest of its batch is read, and nothing stops.
 
 Snooze compares CI at its stored read time, including waiting workflows.
 A new waiting-workflow result can wake a PR even if the host rollup stays
@@ -211,10 +215,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 - **`sync`** (NEX-92) reads the host: each configured section, then my
   world (events and landings), as the TUI syncs them. It prints `meta`
   (`untrusted_fields`: `message`), a `section` record per section
-  (`section`, `title`, `complete`, `total`, `error`), a `world` record
+  (`section`, `title`, `complete`, `total`, `error`, `stopped`: the list
+  synced, then a read after it stopped the run, NEX-143), a `world` record
   (`repos`, `new_events`, `landed`: landed commits and CI runs this sync
   wrote, `failed_repos`, `unknown_config_repos`, `error`) and `end` (`ok`: nothing failed). An
-  `error` is `{code, message}`. A failed part keeps the others; the exit
+  `error` and `stopped` are `{code, message}`. A failed part keeps the others; the exit
   status is 0, or the status of the first failure (for example 5 for a
   rate limit), after all records printed. Without a token it stops before
   any network call (`auth`, 3). `--after`, `--fields`, `--limit` and

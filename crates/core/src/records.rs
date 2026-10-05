@@ -650,6 +650,9 @@ pub struct Section {
     pub complete: Option<bool>,
     pub total: Option<u64>,
     pub error: Option<Failure>,
+    /// The list synced (`complete`, `total`), then a read after it
+    /// stopped the run: a rate limit or a refused token (NEX-143).
+    pub stopped: Option<Failure>,
     pub trust: Trust,
 }
 

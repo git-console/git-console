@@ -429,6 +429,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- One PR that an SSO organization hides no longer stops a sync. Its
+  waiting-workflow read failed as a refused token: the section showed
+  as blocked, and `ngt sync` stopped every later section. Now the hidden
+  PR keeps its stored state and the rest is read. When a real rate limit
+  or a refused token stops `ngt sync` after a list synced, that section's record keeps
+  `complete` and `total` and says why in `stopped` (NEX-143).
 - A review with no decision from GitHub (NEX-168). GitHub sends no
   decision also where a ruleset asks for an approval. Three places still
   read that as "no review required". Now `:next` says "ready to merge"

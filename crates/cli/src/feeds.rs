@@ -668,15 +668,23 @@ pub fn sync(
                 .iter()
                 .map(|s| match &s.result {
                     Ok((complete, total)) => format!(
-                        "{}: {total} PRs{}",
+                        "{}: {total} PRs{}{}",
                         s.title,
                         if *complete {
                             ""
                         } else {
                             ", not complete (the list moved while read)"
+                        },
+                        // NEX-143: the list synced; a read after it stopped.
+                        match &s.stopped {
+                            Some(f) => format!(" · then {}", failed(f)),
+                            None => String::new(),
                         }
                     ),
-                    Err(f) => format!("{}: {}", s.title, failed(f)),
+                    Err(f) => match &s.stopped {
+                        Some(stop) => format!("{}: {} · {}", s.title, failed(stop), failed(f)),
+                        None => format!("{}: {}", s.title, failed(f)),
+                    },
                 })
                 .collect();
             lines.push(match &report.world {
@@ -926,6 +934,7 @@ mod tests {
                     key: "is:pr is:open review-requested:@me".into(),
                     title: "Needs my review".into(),
                     result: Ok((true, 12)),
+                    stopped: None,
                 },
                 SectionSynced {
                     key: "is:pr is:open author:@me".into(),
@@ -934,6 +943,7 @@ mod tests {
                         code: ngt_core::ErrorCode::RateLimited,
                         message: "rate limited by github.com; retry in 60 s".into(),
                     }),
+                    stopped: None,
                 },
             ],
             world: Ok(WorldSync {

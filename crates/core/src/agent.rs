@@ -1093,7 +1093,7 @@ impl SyncReport {
     pub fn first_failure(&self) -> Option<&Failed> {
         self.sections
             .iter()
-            .find_map(|s| s.result.as_ref().err())
+            .find_map(|s| s.stopped.as_ref().or(s.result.as_ref().err()))
             .or(self.world.as_ref().err())
             .or_else(|| self.resync.iter().find_map(|r| r.result.as_ref().err()))
     }
@@ -1126,25 +1126,27 @@ pub async fn sync_all<P: crate::provider::Provider>(
     };
     let mut out = Vec::new();
     for s in sections {
-        let result = match &stop {
-            Some(f) => Err(not_tried(f)),
+        let (result, stopped) = match &stop {
+            Some(f) => (Err(not_tried(f)), None),
             None => sync_one(provider, cache, s, &keys, clock).await,
         };
+        // A stop after the list wins over a later cache error.
         if stop.is_none()
-            && let Err(f) = &result
+            && let Some(f) = stopped.as_ref().or(result.as_ref().err())
             && f.code.stops_all()
         {
             stop = Some(f.clone());
         }
         tracing::info!(
             section = s.title,
-            ok = result.is_ok(),
+            ok = result.is_ok() && stopped.is_none(),
             "section synced for a command"
         );
         out.push(SectionSynced {
             key: s.key.clone(),
             title: s.title.clone(),
             result,
+            stopped,
         });
     }
     let world = match &stop {
@@ -1216,26 +1218,31 @@ async fn held(
     None
 }
 
-/// One section of `ngt sync`.
+/// One section of `ngt sync`: the list's facts, and what stopped the run
+/// after the list synced (NEX-143).
 async fn sync_one<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     s: &crate::session::Section,
     keys: &[String],
     clock: crate::session::Clock,
-) -> std::result::Result<(bool, u64), Failed> {
-    crate::session::sync_section(provider, cache, s, keys, clock, 0)
-        .await
-        .map_err(|f| Failed::from(&f.error))?;
-    let view = cache
-        .section(s.key.clone(), 0)
-        .await
-        .map_err(|e| Failed::from(&e))?;
-    let sync = view.sync.as_ref();
-    Ok((
-        sync.and_then(|s| s.complete).unwrap_or(false),
-        sync.and_then(|s| s.total).unwrap_or(0),
-    ))
+) -> (std::result::Result<(bool, u64), Failed>, Option<Failed>) {
+    let stopped = match crate::session::sync_section(provider, cache, s, keys, clock, 0).await {
+        Ok(()) => None,
+        Err(f) if f.listed => Some(Failed::from(&f.error)),
+        Err(f) => return (Err(Failed::from(&f.error)), None),
+    };
+    let listed = match cache.section(s.key.clone(), 0).await {
+        Ok(view) => {
+            let sync = view.sync.as_ref();
+            Ok((
+                sync.and_then(|s| s.complete).unwrap_or(false),
+                sync.and_then(|s| s.total).unwrap_or(0),
+            ))
+        }
+        Err(e) => Err(Failed::from(&e)),
+    };
+    (listed, stopped)
 }
 
 /// One section's sync, as the cache stored it after the sync.
@@ -1246,6 +1253,9 @@ pub struct SectionSynced {
     /// The walk read every page and nothing moved; and how many PRs the
     /// host counts.
     pub result: std::result::Result<(bool, u64), Failed>,
+    /// The list synced, then a read after it stopped the run: a rate
+    /// limit or a refused token (NEX-143).
+    pub stopped: Option<Failed>,
 }
 
 /// The records of `ngt sync`: `meta`, one `section` per section, `world`,
@@ -1276,13 +1286,15 @@ pub fn sync_records(
             Ok((complete, total)) => (Some(*complete), Some(*total), None),
             Err(f) => (None, None, Some(failed(f))),
         };
+        let stopped = s.stopped.as_ref().map(failed);
         out.push(SyncRecord::Section(r::Section {
             section: s.key.clone(),
             title: s.title.clone(),
             complete,
             total,
-            trust: spans(&error),
+            trust: spans(&error.clone().or(stopped.clone())),
             error,
+            stopped,
         }));
     }
     out.push(SyncRecord::World(match &report.world {
@@ -2168,11 +2180,21 @@ mod golden {
                         key: "is:pr review-requested:@me".into(),
                         title: "Needs my review".into(),
                         result: Ok((true, 4)),
+                        stopped: None,
+                    },
+                    // NEX-143: the list synced, then a read after it
+                    // stopped the run.
+                    SectionSynced {
+                        key: "is:pr team-review-requested:o/t".into(),
+                        title: "Team".into(),
+                        result: Ok((false, 40)),
+                        stopped: Some(failed(crate::ErrorCode::RateLimited)),
                     },
                     SectionSynced {
                         key: "is:pr author:@me".into(),
                         title: "Mine".into(),
                         result: Err(failed(crate::ErrorCode::RateLimited)),
+                        stopped: None,
                     },
                 ],
                 world: Ok(crate::events::WorldSync {

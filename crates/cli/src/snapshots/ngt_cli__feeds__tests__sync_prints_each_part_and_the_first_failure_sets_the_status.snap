@@ -12,6 +12,7 @@ expression: json
       "complete": true,
       "error": null,
       "section": "is:pr is:open review-requested:@me",
+      "stopped": null,
       "title": "Needs my review",
       "total": 12,
       "trust": {
@@ -27,6 +28,7 @@ expression: json
         "message": "rate limited by github.com; retry in 60 s"
       },
       "section": "is:pr is:open author:@me",
+      "stopped": null,
       "title": "My PRs",
       "total": null,
       "trust": {
