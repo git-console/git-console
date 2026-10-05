@@ -1037,9 +1037,10 @@ impl App {
     /// view named `staying`: another view of its kind replaces it, so the
     /// user stays there (NEX-158). The session stops a PR's refresh when
     /// no PR is on screen any more.
-    fn pop_to(&mut self, len: usize, staying: Option<&str>) {
+    /// Returns whether the view that comes back was asked to read again.
+    fn pop_to(&mut self, len: usize, staying: Option<&str>) -> bool {
         if self.stack.len() <= len.max(1) {
-            return;
+            return false;
         }
         let mut showed_pr = false;
         while self.stack.len() > len.max(1) {
@@ -1062,10 +1063,18 @@ impl App {
         if self.stack.len() == 1 || (showed_pr && !shows_pr) {
             self.send(Command::Close);
         }
-        // The cache may have changed while the view was hidden.
+        // The cache may have changed while the view was hidden: its
+        // section, or the feed's events and sync state (NEX-144).
+        let mut read = false;
         if let Some(cmd) = self.top().on_section_changed() {
             self.send(cmd);
+            read = true;
         }
+        if let Some(cmd) = self.top().on_events_changed() {
+            self.send(cmd);
+            read = true;
+        }
+        read
     }
 
     /// Open a top-level view (NEX-158, k9s): it replaces every view above
@@ -1074,8 +1083,10 @@ impl App {
     fn open_top(&mut self, view: Box<dyn Component>) {
         let key = view.view_key();
         if key.is_some() && self.stack.get(1).and_then(|v| v.view_key()) == key {
-            self.pop_to(2, None);
-            if let Some(cmd) = self.top().reopen() {
+            // One read: Back may already have asked for it.
+            if !self.pop_to(2, None)
+                && let Some(cmd) = self.top().reopen()
+            {
                 self.send(cmd);
             }
             return;
@@ -1304,7 +1315,9 @@ impl App {
                 }
                 self.stack.push(view);
             }
-            Action::Back => self.pop_to(self.stack.len() - 1, None),
+            Action::Back => {
+                self.pop_to(self.stack.len() - 1, None);
+            }
             Action::Forward => {
                 if let Some(view) = self.forward.pop() {
                     // Its data may be old: ask for it again. It shows what

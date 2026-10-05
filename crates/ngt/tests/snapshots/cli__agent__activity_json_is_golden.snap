@@ -47,6 +47,7 @@ expression: v
       "integrity": "untrusted"
     },
     "type": "meta",
+    "unsynced_repos": 0,
     "untrusted_fields": [
       "repo",
       "ref",

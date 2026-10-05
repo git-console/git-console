@@ -708,6 +708,8 @@ pub struct Feed {
     /// Repos with an event sync, and those whose last try failed.
     pub repos: u64,
     pub failing: u64,
+    /// Repos of my world that never synced (NEX-144), as in landed.
+    pub unsynced: u64,
     /// The stalest repo's last successful sync; `None` if any never synced.
     pub synced_at_ms: Option<i64>,
     /// Every repo's history is complete from here on.
@@ -746,6 +748,8 @@ pub struct EventPage {
     /// Repos with an event sync, and those whose last try failed.
     pub repos: u64,
     pub failing: u64,
+    /// Repos of my world that never synced (NEX-144), as in landed.
+    pub unsynced: u64,
     /// The stalest repo's last successful sync; `None` if any never synced.
     pub synced_at_ms: Option<i64>,
     /// Every repo's history is complete from here on.

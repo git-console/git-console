@@ -3903,6 +3903,7 @@ mod activity_view {
             hidden: 312,
             repos: 5,
             failing: 1,
+            unsynced: 0,
             synced_at_ms: Some(NOW - 2 * MIN),
             complete_since_ms: Some(NOW - 90 * 24 * HOUR),
             since_ms: Some(NOW - 7 * 24 * HOUR),
@@ -4568,7 +4569,8 @@ mod landed_view {
     }
 
     /// NEX-51: Enter on a commit with a PR finds the PR and opens it on
-    /// top of `:landed`; `esc` comes back and stops the PR's refresh.
+    /// top of `:landed`; `esc` comes back, stops the PR's refresh, and
+    /// reads the feed again: the cache may have changed (NEX-144).
     #[test]
     fn enter_opens_the_commits_pr_and_esc_comes_back() {
         let mut h = opened(IconSet::Unicode);
@@ -4590,8 +4592,37 @@ mod landed_view {
         );
         h.press(KeyCode::Esc);
         assert_eq!(h.app.depth(), depth);
-        assert!(commands_of(&mut h).contains(&Command::Close));
+        let asked = commands_of(&mut h);
+        assert!(asked.contains(&Command::Close));
+        assert!(
+            asked.contains(&Command::Landed(Filter {
+                repo: None,
+                since: ngt_core::landed::DEFAULT_SINCE,
+            })),
+            "{asked:?}"
+        );
         assert!(h.screen(200, 50).contains("Fix the lock in refresh"));
+    }
+
+    /// NEX-144 review: `L` over a PR opened from `:landed` goes back to
+    /// the feed and reads it once, not twice (Back and reopen).
+    #[test]
+    fn l_over_a_pr_reads_the_feed_once() {
+        let mut h = opened(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        let want = target("cli/cli", 14437);
+        h.app.update(&Update::Found {
+            target: want,
+            pr: Box::new(queue()[0].clone()),
+        });
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('L'));
+        let reads = commands_of(&mut h)
+            .iter()
+            .filter(|c| matches!(c, Command::Landed(_)))
+            .count();
+        assert_eq!(reads, 1);
     }
 
     /// The cursor skips day headers. A direct push or an unknown PR opens

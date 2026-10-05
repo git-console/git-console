@@ -3100,7 +3100,32 @@ mod events {
             .record_events_failure(2, NOW, "timed out".into())
             .await
             .unwrap();
-        assert_eq!(feed(all, NOW - 1_000).await.failing, 1);
+        assert_eq!(feed(all.clone(), NOW - 1_000).await.failing, 1);
+
+        // NEX-144: a repo of my world that never synced counts as not
+        // synced, and the feed is not "synced" until it has, as in landed.
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 3,
+                    node_id: "R_3".into(),
+                    full_name: "org/r3".into(),
+                    is_private: false,
+                },
+                10,
+            )
+            .await
+            .unwrap();
+        let window = crate::cache::Window {
+            since_ms: Some(NOW - 1_000),
+            after: None,
+            mark_after: None,
+        };
+        let three = cache.event_feed(all, window, vec![1, 2, 3]).await.unwrap();
+        assert_eq!(
+            (three.repos, three.unsynced, three.synced_at_ms),
+            (2, 1, None)
+        );
     }
 
     /// NEX-60 (P5): a repo stays in my world for 14 days after its last

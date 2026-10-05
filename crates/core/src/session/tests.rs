@@ -3980,6 +3980,124 @@ mod events {
         assert_eq!(stored.etag.as_deref(), Some("E"));
     }
 
+    fn all() -> crate::events::Filter {
+        crate::events::Filter {
+            repo: None,
+            actor: None,
+            kinds: vec![],
+            since: crate::events::Since::Ago(crate::events::DEFAULT_SINCE),
+        }
+    }
+
+    /// Wait for the next world sync's `EventsChanged`, then read the feed.
+    async fn feed_after_sync(run: &mut Run) -> crate::events::Feed {
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.send(Command::Activity {
+            filter: all(),
+            pinned: Some(None),
+        })
+        .await;
+        let Update::Activity(feed) = run.until(|u| matches!(u, Update::Activity(_))).await else {
+            unreachable!()
+        };
+        *feed
+    }
+
+    /// NEX-144: every world sync tells the feed to read again, also when
+    /// it brings no new rows. A repo that fails, recovers with a 304, then
+    /// polls a quiet 304: the feed shows the failure, then none with a
+    /// newer sync time, then a newer one again. The rows stay.
+    #[tokio::test(start_paused = true)]
+    async fn every_world_sync_refreshes_the_feed() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-quiet").await;
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![ev(2), ev(1)],
+                next: None,
+                etag: Some("E".into()),
+            }),
+            Err(Error::NotFound {
+                what: "repository".into(),
+            }),
+            Ok(ActivityPage::NotModified),
+            Ok(ActivityPage::NotModified),
+        ]);
+        let first = feed_after_sync(&mut run).await;
+        assert_eq!((first.total, first.failing), (2, 0));
+        let failed = feed_after_sync(&mut run).await;
+        assert_eq!((failed.total, failed.failing), (2, 1), "the 404 shows");
+        let back = feed_after_sync(&mut run).await;
+        assert_eq!((back.total, back.failing), (2, 0), "the recovery shows");
+        assert!(back.synced_at_ms > first.synced_at_ms, "{back:?}");
+        let quiet = feed_after_sync(&mut run).await;
+        assert_eq!(quiet.total, 2);
+        assert!(
+            quiet.synced_at_ms > back.synced_at_ms,
+            "a 304 moves the age"
+        );
+    }
+
+    /// Act as the TUI with the feed open, for `until` of paused time:
+    /// answer every `EventsChanged` with a feed read, press no key.
+    async fn answer_feeds(run: &mut Run, until: Duration) {
+        let end = tokio::time::Instant::now() + until;
+        while let Ok(Some(u)) = tokio::time::timeout_at(end, run.updates.recv()).await {
+            if matches!(u, Update::EventsChanged) {
+                run.send(Command::Activity {
+                    filter: all(),
+                    pinned: Some(None),
+                })
+                .await;
+            }
+        }
+    }
+
+    /// NEX-144 review: the TUI answers every `EventsChanged` with a feed
+    /// read. That read is no sign of the user, so a feed left open on a
+    /// quiet world still lets the session go idle and stop polling.
+    #[tokio::test(start_paused = true)]
+    async fn an_open_feed_does_not_keep_the_session_awake() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-idle").await;
+        let calls = |state: &State| state.activity_calls.lock().unwrap().len();
+        answer_feeds(&mut run, Duration::from_secs(3600)).await;
+        let after_an_hour = calls(&state);
+        answer_feeds(&mut run, Duration::from_secs(2 * 3600)).await;
+        assert_eq!(calls(&state), after_an_hour, "polling stopped");
+    }
+
+    /// NEX-144: two ngt on one cache. A holds the world sync and stores
+    /// the events; B loses the claim, but its feed still reads again on
+    /// its tick and shows A's rows. B asks the host for nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_feed_shows_what_another_process_synced() {
+        fresh_clock();
+        let (mut a, a_state, dir) = open_session("events-two").await;
+        a_state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(2), ev(1)],
+                next: None,
+                etag: Some("E".into()),
+            }));
+        a.send(Command::Active).await;
+        a.until(|u| matches!(u, Update::EventsChanged)).await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let b_state = Arc::new(State::default());
+        *b_state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, _) = connects(vec![ok(&b_state, &cache, "me@github.com")]);
+        // B may not sync its section at all: A just did, and the
+        // schedule is shared. Wait only for the feed.
+        let mut b = Run::start(Some((cache, "me@github.com".into())), connect);
+        let feed = feed_after_sync(&mut b).await;
+        assert_eq!(feed.total, 2, "A's rows");
+        assert!(b_state.activity_calls.lock().unwrap().is_empty());
+    }
+
     /// NEX-52: a stopped event sync reaches the feed, so the view can say
     /// why it is stale; open views are told to read again.
     #[tokio::test(start_paused = true)]
@@ -4549,6 +4667,50 @@ mod landed {
                 etag: Some("Q".into()),
             }),
         ]);
+    }
+
+    /// Wait for the next world sync's `EventsChanged`, then read landed.
+    async fn landed_after_sync(run: &mut Run) -> crate::landed::Feed {
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.send(Command::Landed(Filter {
+            repo: None,
+            since: Duration::from_secs(24 * 3600),
+        }))
+        .await;
+        let Update::Landed(feed) = run.until(|u| matches!(u, Update::Landed(_))).await else {
+            unreachable!()
+        };
+        *feed
+    }
+
+    /// NEX-144, the landed twin: a quiet poll whose landed read fails
+    /// stores the failure with no new rows. The world sync still tells
+    /// the feed to read again, and the feed shows the failing repo.
+    #[tokio::test(start_paused = true)]
+    async fn a_landed_failure_without_new_rows_reaches_the_feed() {
+        fresh_clock();
+        let dir = Dir::new("landed-quiet-fail");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        // The next poll: no new events; the runs read fails (no answer).
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.sync_done().await;
+        let first = landed_after_sync(&mut run).await;
+        assert_eq!(first.failing, 0, "{first:?}");
+        assert!(first.total > 0);
+        let quiet = landed_after_sync(&mut run).await;
+        assert_eq!(quiet.failing, 1, "the failed runs read shows");
+        assert_eq!(quiet.total, first.total, "the rows stay");
     }
 
     /// NEX-92: a resync reads a repo's events and landings again and swaps

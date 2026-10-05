@@ -183,6 +183,7 @@ pub fn activity_meta(account: &str, page: &EventPage, now_ms: i64, vis: &Visibil
         read_at_ms: now_ms,
         repos: page.repos,
         failing_repos: page.failing,
+        unsynced_repos: page.unsynced,
         synced_at_ms: page.synced_at_ms,
         complete_since_ms: page.complete_since_ms,
         untrusted_fields: UNTRUSTED_ACTIVITY,

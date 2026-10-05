@@ -1123,6 +1123,8 @@ struct Session<P> {
     events_next_ms: Option<i64>,
     /// Why the last event sync stopped or left repos out (NEX-52).
     events_problem: Option<String>,
+    /// Another process held the world sync at the last tick (NEX-144).
+    events_elsewhere: bool,
     /// Why `:next`'s last sync stopped (NEX-64).
     next_problem: Option<String>,
     /// How the next connect opens the cache: `Refused` after another ngt
@@ -2078,7 +2080,10 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (cache, _) = self.shown.clone()?;
         match cache.claim_events(now, now + ms(every)).await {
             Ok(true) => self.events_claim = Some((cache.clone(), now + ms(every))),
-            Ok(false) => return None,
+            Ok(false) => {
+                self.events_elsewhere = true;
+                return None;
+            }
             Err(e) => {
                 tracing::warn!("cannot claim the event sync: {}", e.log_text());
                 return None;
@@ -2091,11 +2096,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         }))
     }
 
-    /// Returns whether an open feed should read again: new events, new
-    /// landings, or a changed problem (NEX-52).
-    fn events_done(&mut self, result: Result<crate::events::WorldSync>) -> bool {
+    /// Store a world sync's outcome. An open feed reads again after every
+    /// one (NEX-144): a quiet 304 moves its sync age, and a failure or a
+    /// recovery changes its failing repos, with no new rows.
+    fn events_done(&mut self, result: Result<crate::events::WorldSync>) {
         self.events_claim = None;
-        let before = self.events_problem.clone();
         match result {
             Ok(w) => {
                 tracing::info!(
@@ -2113,7 +2118,6 @@ impl<P: Provider + Send + Sync> Session<P> {
                         names.join(", ")
                     )
                 });
-                return w.new_events > 0 || w.landed > 0 || self.events_problem != before;
             }
             Err(e) => {
                 tracing::warn!(
@@ -2131,7 +2135,6 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }
             }
         }
-        self.events_problem != before
     }
 
     /// Show the stored diff, and fetch one if it is not for the current head.
@@ -3111,6 +3114,7 @@ pub async fn run<P, C, F>(
         next_full_wanted: false,
         events_next_ms: None,
         events_problem: None,
+        events_elsewhere: false,
         next_problem: None,
         snooze_problem: None,
         rebuild: crate::cache::Rebuild::Allowed,
@@ -3307,16 +3311,16 @@ pub async fn run<P, C, F>(
                     s.remember(line).await;
                     true
                 }
+                // A feed read is no sign of the user: the TUI sends one after
+                // each world sync, and keys already send `Active` (NEX-144).
                 Some(Command::Activity { filter, pinned }) => {
-                    s.activity(None).await && s.activity_feed(filter, pinned).await
+                    s.activity_feed(filter, pinned).await
                 }
                 Some(Command::Looked { cursor, cache_id }) => {
                     s.looked(cursor, cache_id).await;
                     true
                 }
-                Some(Command::Landed(filter)) => {
-                    s.activity(None).await && s.landed_feed(filter).await
-                }
+                Some(Command::Landed(filter)) => s.landed_feed(filter).await,
                 Some(Command::CiBoard) => s.ci_board().await,
                 Some(Command::SyncEvents) => {
                     if s.provider.is_some() {
@@ -3510,7 +3514,8 @@ pub async fn run<P, C, F>(
                         // A result for an account no longer on screen changes nothing.
                         let ours = s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
                         let ok = result.is_ok();
-                        let alive = if ours && s.events_done(result) {
+                        let alive = if ours {
+                            s.events_done(result);
                             s.send(Update::EventsChanged).await
                         } else {
                             true
@@ -3652,8 +3657,15 @@ pub async fn run<P, C, F>(
                 if prefetch_wake.is_some_and(|w| w <= now) {
                     prefetch_pending = s.start_prefetch(detail_for.as_ref()).await;
                 }
+                // The world sync is held (another process, or this one's
+                // own claim after `r`): what is stored reaches the feed only
+                // if the feed reads again (NEX-144).
+                let mut feed_alive = true;
                 if events_wake.is_some_and(|w| w <= now) {
                     events_pending = s.start_events().await;
+                    if std::mem::take(&mut s.events_elsewhere) {
+                        feed_alive = s.send(Update::EventsChanged).await;
+                    }
                 }
                 if next_wake.is_some_and(|w| w <= now) {
                     // A rate-limit hold or this process's backoff waits
@@ -3672,7 +3684,9 @@ pub async fn run<P, C, F>(
                     }
                 }
                 let manual = manual_ms.is_some_and(|m| m <= now);
-                if section_wake.is_none_or(|w| w > now) {
+                if !feed_alive {
+                    false
+                } else if section_wake.is_none_or(|w| w > now) {
                     true
                 } else if s.provider.is_none() || (manual && s.blocked) {
                     // Not connected, or the token was refused: connect

@@ -429,6 +429,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Activity and landed show each sync of my world, also one with no new
+  rows: a repo that starts to fail, a recovery, and a quiet poll's newer
+  "synced" time. At its next poll they also show what another ngt synced
+  on the same cache, and they read again when you come back to them.
+  Activity says "not all repos synced yet" while a repo of my world has
+  never synced, as landed does; `ngt activity` adds `unsynced_repos`
+  (NEX-144).
 - One PR that an SSO organization hides no longer stops a sync. Its
   waiting-workflow read failed as a refused token: the section showed
   as blocked, and `ngt sync` stopped every later section. Now the hidden

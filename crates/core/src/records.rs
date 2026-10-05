@@ -135,6 +135,8 @@ pub struct ActivityMeta {
     pub read_at_ms: i64,
     pub repos: u64,
     pub failing_repos: u64,
+    /// Repos of my world that never synced (NEX-144), as in `landed`.
+    pub unsynced_repos: u64,
     /// The stalest repo's last sync; `null` if one never synced.
     pub synced_at_ms: Option<i64>,
     /// The history is complete from here on.

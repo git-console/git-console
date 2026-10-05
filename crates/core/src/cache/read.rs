@@ -1421,6 +1421,7 @@ pub(super) fn event_feed(
         hidden: hidden_n,
         repos: state.repos,
         failing: state.failing,
+        unsynced: state.unsynced,
         synced_at_ms: state.synced_at_ms,
         complete_since_ms: state.complete_since_ms,
         since_ms: w.since_ms,
@@ -1437,13 +1438,18 @@ pub(super) fn event_feed(
 struct SyncState {
     repos: u64,
     failing: u64,
+    unsynced: u64,
     synced_at_ms: Option<i64>,
     complete_since_ms: Option<i64>,
 }
 
 /// The state of the repos synced now (`world_json`), narrowed to `repo`.
+/// A repo of my world with no sync row has never synced: it counts in
+/// `unsynced`, and the feed is not "synced" until it has (NEX-144), as in
+/// the landed feed.
 fn event_sync_state(conn: &Connection, world_json: &str, repo: Option<&str>) -> Result<SyncState> {
-    let (repos, failing, never, synced, complete_never, complete): (
+    let (repos, failing, unsynced, never, synced, complete_never, complete): (
+        i64,
         i64,
         i64,
         i64,
@@ -1452,14 +1458,16 @@ fn event_sync_state(conn: &Connection, world_json: &str, repo: Option<&str>) -> 
         Option<i64>,
     ) = conn
         .query_row(
-            "SELECT count(*),
+            "SELECT count(s.repo_db_id),
                     count(*) FILTER (WHERE s.last_error IS NOT NULL),
-                    count(*) FILTER (WHERE s.last_success_ms IS NULL),
+                    count(*) FILTER (WHERE s.repo_db_id IS NULL),
+                    count(*) FILTER (WHERE s.repo_db_id IS NOT NULL AND s.last_success_ms IS NULL),
                     min(s.last_success_ms),
                     count(*) FILTER (WHERE s.complete_since_ms IS NULL),
                     max(s.complete_since_ms)
-             FROM event_sync s JOIN repos r ON r.repo_db_id = s.repo_db_id
-             WHERE s.repo_db_id IN (SELECT value FROM json_each(?1))
+             FROM repos r
+             LEFT JOIN event_sync s ON s.repo_db_id = r.repo_db_id
+             WHERE r.repo_db_id IN (SELECT value FROM json_each(?1))
                AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)",
             params![world_json, repo],
             |r| {
@@ -1470,6 +1478,7 @@ fn event_sync_state(conn: &Connection, world_json: &str, repo: Option<&str>) -> 
                     r.get(3)?,
                     r.get(4)?,
                     r.get(5)?,
+                    r.get(6)?,
                 ))
             },
         )
@@ -1477,7 +1486,12 @@ fn event_sync_state(conn: &Connection, world_json: &str, repo: Option<&str>) -> 
     Ok(SyncState {
         repos: repos.max(0) as u64,
         failing: failing.max(0) as u64,
-        synced_at_ms: if never == 0 { synced } else { None },
+        unsynced: unsynced.max(0) as u64,
+        synced_at_ms: if never == 0 && unsynced == 0 {
+            synced
+        } else {
+            None
+        },
         complete_since_ms: if complete_never == 0 { complete } else { None },
     })
 }
@@ -1586,6 +1600,7 @@ pub(super) fn event_page(
         gone,
         repos: state.repos,
         failing: state.failing,
+        unsynced: state.unsynced,
         synced_at_ms: state.synced_at_ms,
         complete_since_ms: state.complete_since_ms,
     })
