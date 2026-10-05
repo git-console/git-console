@@ -6,6 +6,8 @@
 //! Release builds only: unoptimized ratatui is about 13x slower. CI runs it
 //! with `cargo test --release`.
 
+#[path = "support/doctor.rs"]
+mod doctor_fixture;
 #[path = "support/queue.rs"]
 mod queue;
 
@@ -1067,6 +1069,55 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
     let p99 = times[times.len() * 99 / 100];
     let arrival = arrivals[arrivals.len() / 2];
     eprintln!("next: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// NEX-153: the doctor view at its limit: 100 cached accounts, each with
+/// its sections, and a check per account. The report arrives and a key
+/// repaints within the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    for c in ":doctor --online".chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let shown = doctor_fixture::shown(doctor_fixture::report(100, 1_790_000_000_000));
+    assert!(shown.text.lines().count() > 600, "a long report");
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let update = ngt_core::session::Update::Doctor(std::sync::Arc::clone(&shown));
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::PageUp,
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!("doctor: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");

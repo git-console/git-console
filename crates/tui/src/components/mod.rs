@@ -10,6 +10,7 @@ pub mod ci;
 pub mod ci_board;
 pub mod command_bar;
 pub mod diff;
+pub mod doctor;
 pub mod input;
 pub mod landed;
 pub mod list_view;
@@ -174,7 +175,8 @@ pub trait Component {
     }
 
     /// The PR the cursor is on, or the view's PR: the copy menu offers its
-    /// title when `o` opens that PR (NEX-158).
+    /// title when `o` opens that PR (NEX-158), and a `:` command that
+    /// names no PR acts on it (NEX-153).
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
         None
     }

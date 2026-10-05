@@ -23,6 +23,7 @@ pub fn start(
     repos: Vec<String>,
     alerts: Vec<ngt_core::alert::Kind>,
     read_only: bool,
+    doctor: ngt_core::doctor::Runner,
 ) -> impl FnOnce(mpsc::Sender<Update>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()> {
     move |updates, commands| {
         tokio::spawn(async move {
@@ -56,6 +57,7 @@ pub fn start(
                 state_dir: Some(state_dir),
                 repos,
                 alerts,
+                doctor: Some(doctor),
             };
             session::run(
                 preload,

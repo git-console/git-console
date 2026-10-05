@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt                                                                            "
+" [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" C R REPO                # TITLE                                AUTHOR      UPD "
+" ✗ ◦ api-gateway     #4812 Fix token refresh race in session m⋯ mkoenig     12m "
+" ◉ ◦ web-app         #9921 [draft] Migrate settings page to th⋯ lena-s       1h "
+" ✓ ✓ api-gateway     #4807 Add rate-limit headers to public en⋯ jdoe         3h "
+" ✓ ◦ infra-terrafo⋯   #311 Bump aws provider to 6.14            (renovate)   5h "
+" ! ◦ billing         #1204 Handle Stripe webhook retries idemp⋯ akira       23h "
+" - - dotfiles-shar⋯    #57 Document the new zsh prompt setup    (deleted)    4d "
+" ? ? mobile-ios      #2210 Cache avatar images on disk          nina         2w "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+" 1 of 13 · up/down choose · tab accepts · enter runs · esc closes ──────────────"
+" › list                    Go to the list, or to a section with --section       "
+"   show                    Open a pull request                                  "
+"   status                  Open a pull request; its Merge line says why it waits"
+"   threads                 Open a pull request with its review threads          "
+"   approve          write  Approve the pull request, for its head commit        "
+"   request-changes  write  Request changes, with a text                         "
+"   comment          write  Comment on the pull request, not on a line           "
+"   reply            write  Reply to a review thread                             "
+" :pr list                                                                       "

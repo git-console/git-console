@@ -67,10 +67,12 @@ fn base() -> Report {
         },
         hosts: vec![host("github.com", Some("gh"), None)],
         accounts: vec![account("me@github.com", Some(2 * MIN), None)],
+        sections: vec![(&Section::review_queue()).into()],
         last_run: None,
         online: false,
         checks: Vec::new(),
         ok: false,
+        checked_at_ms: 0,
     }
 }
 
@@ -102,8 +104,9 @@ fn a_healthy_setup_passes_every_check() {
     );
     assert_eq!(
         check(&r, "cache:me@github.com").message,
-        "review queue data from 2m ago"
+        "Needs my review data from 2m ago"
     );
+    assert_eq!(r.checked_at_ms, NOW);
 }
 
 #[test]
@@ -215,7 +218,55 @@ fn a_failed_last_sync_warns_with_the_data_age() {
     assert_eq!(c.status, Status::Warn);
     assert_eq!(
         c.message,
-        "the last sync failed (rate_limited) 1m ago; data from 47m ago"
+        "the last sync of Needs my review failed (rate_limited) 1m ago; data from 47m ago"
+    );
+}
+
+/// NEX-153: every configured section counts, not only the review
+/// queue: a failed sync of any of them warns, and the message gives the
+/// oldest data and the sections never synced.
+#[test]
+fn each_configured_section_has_an_age() {
+    let state = |key: &str, ago: Option<i64>, error: Option<&str>| SectionState {
+        section: key.into(),
+        last_synced_at_ms: ago.map(|a| NOW - a),
+        last_attempt_at_ms: Some(NOW - MIN),
+        last_error_code: error.map(str::to_owned),
+        hidden: None,
+    };
+    let configured = |title: &str, key: &str| ConfiguredSection {
+        title: title.into(),
+        key: key.into(),
+    };
+    let mut r = base();
+    r.sections = vec![
+        configured("Mine", "a"),
+        configured("Team", "b"),
+        configured("Later", "c"),
+    ];
+    r.accounts[0].cache.sections = vec![
+        state("a", Some(2 * MIN), None),
+        state("b", Some(90 * MIN), None),
+        // Not configured: `:next`'s built-in searches are not judged.
+        state("is:pr x", Some(9 * 60 * MIN), Some("network")),
+    ];
+    let c = check(&run(r.clone()), "cache:me@github.com").clone();
+    assert_eq!(c.status, Status::Ok);
+    assert_eq!(
+        c.message,
+        "2 sections, the oldest data from 1h ago (Team); 1 section not synced yet"
+    );
+    r.accounts[0].cache.sections[1] = state("b", Some(90 * MIN), Some("network"));
+    let c = check(&run(r.clone()), "cache:me@github.com").clone();
+    assert_eq!(c.status, Status::Warn);
+    assert_eq!(
+        c.message,
+        "the last sync of Team failed (network) 1m ago; data from 1h ago"
+    );
+    r.accounts[0].cache.sections = vec![];
+    assert_eq!(
+        check(&run(r), "cache:me@github.com").message,
+        "no section synced yet"
     );
 }
 
@@ -329,7 +380,7 @@ fn hidden_prs_are_named_without_the_link() {
     assert_eq!(c.status, Status::Warn);
     assert_eq!(
         c.message,
-        "review queue data from 2m ago; 3 PRs hidden: an organization on github.com requires SAML single sign-on for this token"
+        "Needs my review data from 2m ago; 3 PRs hidden: an organization on github.com requires SAML single sign-on for this token"
     );
     assert_eq!(
         c.remediation.as_deref(),
@@ -408,7 +459,7 @@ fn a_damaged_cache_says_rebuild_and_a_future_time_warns() {
         Some("network"),
     );
     assert!(
-        check(&r, id).message.contains("the last sync failed"),
+        check(&r, id).message.contains("the last sync of"),
         "{:?}",
         check(&r, id)
     );

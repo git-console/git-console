@@ -685,6 +685,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   The bar's help is the short help of `bar_command()`, which hides
   shell-only commands and flags (`SHELL_ONLY`); they still parse
   (NEX-153). Usage errors go through `grammar::usage_error`.
+- clap's `mut_subcommand` and `mut_arg` move the changed item to the
+  end: the popup's order changed, and a moved positional takes another
+  index. Change items in place with `mut_subcommands` and `mut_args`
+  (`grammar::bar_command`, NEX-153).
+- `:doctor` runs the binary's doctor (`doctor::Runner`) on the blocking
+  pool; the runner drives `--online` with `Handle::block_on`, which is
+  allowed there. Doctor text is core's `doctor::human`, for the shell
+  and the TUI alike.
 - An overlay whose keys depend on what the last frame showed (the bar's
   PgDn) must be drawn once in its opener in
   `every_key_an_overlay_takes_is_in_its_hints`, or the key changes

@@ -324,6 +324,7 @@ fn doctor_json(sb: &Sandbox, out: &Output) -> serde_json::Value {
     v["os"] = "[os]".into();
     v["arch"] = "[arch]".into();
     v["version"] = "[version]".into();
+    v["checked_at_ms"] = "[time]".into();
     for a in v["accounts"].as_array_mut().unwrap() {
         a["cache"]["bytes"] = 0.into();
         for s in a["cache"]["sections"].as_array_mut().unwrap() {

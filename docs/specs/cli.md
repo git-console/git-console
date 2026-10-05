@@ -72,9 +72,24 @@ Help and usage errors (NEX-153):
 - A missing argument names the argument and gives a one-line usage:
   `missing argument: <PR>; usage: ngt pr show <PR>` (in the TUI without
   `ngt`).
-- The `:` bar does not offer `doctor`, `schema` and `watch`: they run in
-  a shell. Typed, they say so. It does not offer `--confirm` and
-  `--body-file` either.
+- The `:` bar does not offer `schema` and `watch`: they run in a shell.
+  Typed, they say so. It does not offer `--confirm` and `--body-file`
+  either. `doctor` runs in the TUI too (see below).
+- The bar's one-line help for `pr`, `ci rerun`, `ci failures` and
+  `doctor` says what the command does in the TUI. Write commands carry a
+  `write` tag in the popup. When the next word is an argument, the popup
+  names it first (`<PR>` with its help); Tab puts nothing in for it.
+- `:pr` alone keeps the bar open as `pr `: the popup lists the
+  subcommands. `:pr <PR>` (a number, `owner/repo#123`, a URL or a stable
+  ID) is `:pr show <PR>`.
+- In the bar, a command that needs a `<PR>` and gets none acts on the
+  selected PR: the PR the cursor is on, or the view's PR (the list, the
+  PR view, the checks, `:next`, search, the CI board and the diff). The
+  PR goes before the other arguments, so `:pr reply PRRT_x --body hi`
+  replies on the selected PR. A write still opens its dialog. A bare
+  number (`:pr show 123`) is a PR of the selected row's repo. With
+  nothing selected, the argument is missing, as in the shell. The shell's
+  grammar does not change.
 - Each subcommand's help still lists all seven global flags; each flag's
   text names the commands that use it.
 
@@ -120,7 +135,7 @@ activity, `L` landed, `C` checks).
 | `pr status <PR> [--sync]` | Opens the PR; its Merge line says why it waits (NEX-79) | Records: why the PR waits, from the stored detail (`--sync` reads it from the host first); see "Agents" below |
 | `pr threads <PR> [--unresolved] [--after CURSOR] [--max-bytes N] [--sync]` | Opens the PR, whose view lists its threads | Records (NEX-81): the PR's review threads from the cache; `--sync` reads the PR's detail from GitHub first, once (1 point). Each `thread`: its ID (`PRRT_…`, what resolving it needs), path and lines, `resolved`, `outdated`, `viewer_can_resolve`, the last 8 lines of its diff (`hunk`), and its comments with author, `author_kind`, `association` (the author's tie to the repo, verbatim), time and body. Pending comments (the viewer's unsent review) are left out. Bodies are host text: cleaned line by line, cut at 4 KB (`body_truncated`), and `hidden_markup: true` when they hold an HTML comment or `<details>`. Threads come in the order their newest comment came, inside `--max-bytes` (default 32768, at least 8192); `end.more` and `end.next` page on with `--after`, and a later call with the last `next` gives only threads with a newer comment. A thread bigger than the budget still prints, with its newest comments (`comments_left_out`). Without a stored detail: `not_found` (4) with the hint to pass `--sync`. `--fields` and `--limit` are usage errors; records in `skills/ngt/references/records.md` |
 | `sync [--full [--repo R]]` | Syncs the section on screen now, like `r`; `--full` (or `:resync`) resyncs my world, and the activity and landed views say when it failed | Syncs every section, then my world, once; `--full` also resyncs; records per part (NEX-92); see "Agents" below. A rate limit (5) or a refused token (3) stops the run: what was not tried says `not synced: …` with that code. A rate limit holds every section in the cache, also for the TUI and other runs; while it holds, `sync` sends nothing for a held section and exits 5. A backoff after another failure does not hold a command (NEX-128) |
-| `doctor [--online]` | Says to run it in a shell | see below |
+| `doctor [--online] [--full] [--verify]` | Opens the doctor view (NEX-153), a top-level view as `:next` (NEX-158); each `:doctor` runs again: the shell's report, run on a worker, with each check's status word in colour and how old the run is. `r` runs it again; `y` copies the report's text, which holds the login and local paths, never a token (the view says so). `--online` costs one GraphQL call per token; `--verify` about 3 points | see below |
 | `activity [--repo R] [--actor LOGIN] [--type T]… [--since WHEN]` | Opens the feed of my world's events (also `A`). The header says what it covers: the number of repos of my world, or `repo R`. "New since you looked" counts from the time you last left the feed (Esc, another view, or quit), up to the newest event the feed showed then; opening or refreshing the feed does not move it (NEX-158). `T`: push, force-push, merge, branch (branch events show only when asked). `WHEN`: `30m`, `12h`, `7d` (default) or `last` (since I last looked), at most 90 days | Records in insertion order; see "Agents" below. `last` is refused: pass `--after` |
 | `landed [--repo R] [--since WHEN]` | Opens what landed on my world's default branches (also `L`; the header says what it covers, as in `activity`): each commit with its PR (`#n`, `direct`, or unknown), its CI (pass, fail, running, cancelled, no runs, unknown) and the first release that holds it (a tag, `unreleased`, `no releases`, or unknown). Enter opens the commit's PR. A revert says what it reverts, and a reverted commit what reverted it. On a red commit, a footer says per red workflow what changed since it was last green. `WHEN`: `30m`, `12h`, `1d` (default) up to `30d` | A snapshot of the window as records; see "Agents" below |
 
@@ -299,9 +314,11 @@ JSON fields:
 | `…sections[]` | `section`, `last_synced_at_ms`, `last_attempt_at_ms`, `last_error_code` (UTC ms, ADR 0004), `hidden` (`count`, `why`, `hint`: PRs an organization keeps from the token, NEX-63; the hint's authorize link is left out) |
 | `…check` | With `--online`: `ok`, `login`, `scopes`, `error` |
 | `last_run` | The last TUI run (NEX-93), or `null`: `at_ms` (when it ended), `phases` (ms since the process started: `config`, `cache_open`, `first_rows`, `first_frame`, `first_fresh`; a phase that did not happen is left out), `frames` and `keys` (`count`, `p50_us`, `p95_us`, `max_us`, `over_budget`: times over 16 ms; percentiles accurate to 0.1 ms), each `null` when there was none |
+| `sections[]` | The configured sections, in order (the defaults when the config cannot be read): `title`, `key` (the query; the cache's section key) |
 | `online` | Whether the online checks ran |
 | `checks[]` | `id`, `status` (`ok`, `warn`, `fail`), `message`, `remediation`, `code` (failed checks only) |
 | `ok` | No check failed |
+| `checked_at_ms` | When the checks ran (UTC ms) |
 
 A problem is `{code, message, remediation}`, as in an error.
 
@@ -314,7 +331,9 @@ Rules:
   On other hosts it warns.
 - A missing gh warns: environment variable tokens still work.
 - An unreadable cache fails. A cache from an older or incompatible version,
-  or a failed last sync, warns.
+  or a failed last sync of any configured section, warns. Otherwise the
+  cache check gives the oldest data of the configured sections, and how
+  many were never synced (NEX-153).
 - A damaged cache fails and says to rebuild it: SQLite reports corruption,
   its check finds problems, or rows point to rows that are gone. Rebuild:
   quit ngt, delete the folder that holds `cache.db`, start again; the cache
@@ -329,6 +348,8 @@ Rules:
   (NEX-91).
 - A classic token without the `repo` scope warns: private repositories stay
   hidden. Fine-grained tokens list no scopes and are not judged.
+- `--online` asks once per token: when the host's token and an account's
+  are the same, the account's check is the host's answer.
 
 The last TUI run comes from `<state dir>/last-run.json` (0600), written when
 the TUI exits. The log holds the same: one `startup phase` line per phase,
@@ -346,4 +367,9 @@ machine. Debug builds take the slow-frame budget from
 `NGT_DEBUG_FRAME_BUDGET_MS`, for tests.
 
 The output holds the login and local paths. Human text shows the home
-directory as `~`.
+directory as `~`. It names checks in words (`token for github.com`,
+`cache of me@github.com`, `token test for …`); the JSON keeps the IDs.
+Under each account it lists each configured section with the age of its
+data, a failed last sync, and hidden PRs. Token tests with the same result
+are one line (`token test for github.com and me@github.com`). The TUI's
+doctor view shows the same text, with `:doctor` in place of `ngt doctor`.

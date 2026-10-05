@@ -186,11 +186,12 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                 loaded.config.aliases.clone(),
                 session::start(
                     dirs.clone(),
-                    account,
+                    account.clone(),
                     loaded.sections.clone(),
                     loaded.config.changes.repos.clone(),
                     loaded.config.alerts.kinds().0,
                     read_only,
+                    doctor_runner(dirs.clone(), account),
                 ),
             ));
             // A dropped runtime waits for its blocking tasks. A hung `gh`
@@ -228,27 +229,40 @@ fn run_doctor(
         gh: ngt_github::auth::run_gh,
         env: |k: &str| std::env::var(k).ok(),
     };
-    let (mut report, found) = doctor::gather(&world, dirs, loaded, account, args.full);
-    if args.verify {
-        let section = loaded
-            .as_ref()
-            .ok()
-            .and_then(|l| l.sections.first().cloned())
-            .unwrap_or_else(ngt_core::session::Section::review_queue);
-        runtime(false)?.block_on(doctor::verify(&mut report, &found, &section));
-    }
-    if args.online {
-        runtime(false)?.block_on(doctor::check_online(&mut report, found));
-    }
-    ngt_core::doctor::evaluate(&mut report, ngt_core::time::now_ms());
-    // Windows sets USERPROFILE, not HOME.
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from);
-    let text = ngt_cli::doctor::render(&report, out, home.as_deref());
+    let rt = runtime(false)?;
+    let report = doctor::report(&world, dirs, loaded, account, args, &|step| {
+        rt.block_on(step)
+    });
+    let text = ngt_cli::doctor::render(&report, out, home().as_deref());
     // A closed pipe (`ngt doctor | head -3`) is not an error.
     let _ = writeln!(std::io::stdout().lock(), "{}", text.trim_end());
     Ok(ngt_core::doctor::exit_status(&report))
+}
+
+/// The home directory, shown as `~` in doctor's text. Windows sets
+/// USERPROFILE, not HOME.
+fn home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+}
+
+/// `:doctor` in the TUI (NEX-153): the shell's doctor, run by the
+/// session on the blocking pool. It reads the config again, as the shell
+/// does, so it shows the file as it is now.
+fn doctor_runner(dirs: Dirs, account: Option<Selector>) -> ngt_core::doctor::Runner {
+    ngt_core::doctor::Runner::new(home(), move |args| {
+        let world = doctor::World {
+            gh: ngt_github::auth::run_gh,
+            env: |k: &str| std::env::var(k).ok(),
+        };
+        let loaded = config::load(&dirs.config_file());
+        // On the blocking pool: the handle drives the network checks.
+        let handle = tokio::runtime::Handle::current();
+        doctor::report(&world, &dirs, &loaded, account.as_ref(), args, &|step| {
+            handle.block_on(step)
+        })
+    })
 }
 
 /// Multi-thread for the TUI, so workers never share the render thread;

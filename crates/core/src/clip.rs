@@ -1,6 +1,8 @@
 //! Copy a page's URL or ref to the clipboard (NEX-84). Only text ngt
 //! builds from checked parts (`web::url`, `web::label`): never host text,
-//! so a paste cannot carry a newline or an escape into a shell.
+//! so a paste cannot carry a newline or an escape into a shell. The one
+//! text with lines is the doctor report (NEX-153): each line is cleaned
+//! (`text::clean`), so it holds no escape either.
 //!
 //! The clipboard is where the user sits. On this machine: its tool first
 //! (pbcopy, wl-copy, xclip, xsel, clip.exe). Over SSH that would fill the

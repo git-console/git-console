@@ -32,6 +32,9 @@ pub struct Report {
     pub hosts: Vec<HostAuth>,
     /// Every account with a cache on this machine.
     pub accounts: Vec<Account>,
+    /// The configured sections, in order (NEX-153): each cache reports
+    /// their age. The defaults when the config cannot be read.
+    pub sections: Vec<ConfiguredSection>,
     /// The last TUI run's startup phases and frame times (NEX-93).
     pub last_run: Option<crate::timing::LastRun>,
     /// True when `--online` ran the network checks.
@@ -39,6 +42,24 @@ pub struct Report {
     pub checks: Vec<Check>,
     /// True when no check failed.
     pub ok: bool,
+    /// When the checks ran: UTC Unix milliseconds (NEX-153).
+    pub checked_at_ms: i64,
+}
+
+/// A section from the config: its title and its query, the cache key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConfiguredSection {
+    pub title: String,
+    pub key: String,
+}
+
+impl From<&Section> for ConfiguredSection {
+    fn from(s: &Section) -> Self {
+        Self {
+            title: s.title.clone(),
+            key: s.key.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -369,7 +390,7 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
         ));
     }
     for a in &report.accounts {
-        checks.push(cache_check(a, now_ms));
+        checks.push(cache_check(a, &report.sections, now_ms));
         if let Some(v) = &a.verify {
             checks.push(verify_check(&a.account, v));
         }
@@ -400,6 +421,7 @@ pub fn evaluate(report: &mut Report, now_ms: i64) {
 
     report.ok = !checks.iter().any(|c| c.status == Status::Fail);
     report.checks = checks;
+    report.checked_at_ms = now_ms;
 }
 
 /// `text` with each link replaced by where to find it.
@@ -471,8 +493,8 @@ fn verify_check(account: &str, v: &VerifyState) -> Check {
     )
 }
 
-fn cache_check(a: &Account, now_ms: i64) -> Check {
-    let check = cache_state_check(a, now_ms);
+fn cache_check(a: &Account, sections: &[ConfiguredSection], now_ms: i64) -> Check {
+    let check = cache_state_check(a, sections, now_ms);
     // Times in the future only matter when all else is fine.
     match a.cache.integrity.as_ref().map(|i| &i.future_times) {
         Some(future) if !future.is_empty() && check.status == Status::Ok => {
@@ -492,7 +514,7 @@ fn cache_check(a: &Account, now_ms: i64) -> Check {
     }
 }
 
-fn cache_state_check(a: &Account, now_ms: i64) -> Check {
+fn cache_state_check(a: &Account, sections: &[ConfiguredSection], now_ms: i64) -> Check {
     let id = format!("cache:{}", a.account);
     let c = &a.cache;
     if let Some(p) = &c.error {
@@ -540,33 +562,99 @@ fn cache_state_check(a: &Account, now_ms: i64) -> Check {
         }
         _ => {}
     }
-    let queue = Section::review_queue();
-    let Some(s) = c.sections.iter().find(|s| s.section == queue.key) else {
-        return Check::ok(id, "the review queue was never synced");
-    };
-    let data = match s.last_synced_at_ms {
-        Some(at) => format!("data from {}", ago(now_ms, at)),
-        None => "no data yet".into(),
-    };
-    match (&s.last_error_code, s.last_attempt_at_ms, &s.hidden) {
-        (Some(code), Some(at), _) => Check::warn(
-            id,
-            format!("the last sync failed ({code}) {}; {data}", ago(now_ms, at)),
-            Some("Run `ngt doctor --online` to test the token and the network.".into()),
-        ),
-        // Some PRs could not be seen (NEX-63): say why and what to do.
-        (_, _, Some(h)) => Check::warn(
+    // Each configured section, in order (NEX-153): a failed sync of any
+    // of them warns, not only the review queue's.
+    let states: Vec<(&ConfiguredSection, Option<&SectionState>)> = sections
+        .iter()
+        .map(|s| (s, c.sections.iter().find(|st| st.section == s.key)))
+        .collect();
+    let failed: Vec<(&ConfiguredSection, &SectionState, &String, i64)> = states
+        .iter()
+        .filter_map(|(cfg, st)| {
+            let st = (*st)?;
+            Some((
+                *cfg,
+                st,
+                st.last_error_code.as_ref()?,
+                st.last_attempt_at_ms?,
+            ))
+        })
+        .collect();
+    if let Some((cfg, st, code, at)) = failed.first() {
+        let more = match failed.len() - 1 {
+            0 => String::new(),
+            n => format!("; {n} more section{} failed too", plural(n)),
+        };
+        return Check::warn(
             id,
             format!(
-                "review queue {data}; {} PR{} hidden: {}",
+                "the last sync of {} failed ({code}) {}; {}{more}",
+                cfg.title,
+                ago(now_ms, *at),
+                section_data(st, now_ms)
+            ),
+            Some(
+                "Run `ngt doctor --online` (or `:doctor --online` in ngt) to test the \
+                 token and the network."
+                    .into(),
+            ),
+        );
+    }
+    // Some PRs could not be seen (NEX-63): say why and what to do.
+    if let Some((cfg, st, h)) = states
+        .iter()
+        .find_map(|(cfg, st)| st.and_then(|st| Some((*cfg, st, st.hidden.as_ref()?))))
+    {
+        return Check::warn(
+            id,
+            format!(
+                "{} {}; {} PR{} hidden: {}",
+                cfg.title,
+                section_data(st, now_ms),
                 h.count,
                 if h.count == 1 { "" } else { "s" },
                 h.why
             ),
             Some(h.hint.clone()),
-        ),
-        _ => Check::ok(id, format!("review queue {data}")),
+        );
     }
+    let synced: Vec<(&ConfiguredSection, i64)> = states
+        .iter()
+        .filter_map(|(cfg, st)| Some((*cfg, st.and_then(|st| st.last_synced_at_ms)?)))
+        .collect();
+    let never = states.len() - synced.len();
+    let Some(&(oldest, at)) = synced.iter().min_by_key(|(_, at)| *at) else {
+        return Check::ok(id, "no section synced yet");
+    };
+    let mut message = if synced.len() == 1 {
+        format!("{} data from {}", oldest.title, ago(now_ms, at))
+    } else {
+        format!(
+            "{} sections, the oldest data from {} ({})",
+            synced.len(),
+            ago(now_ms, at),
+            oldest.title
+        )
+    };
+    if never > 0 {
+        message.push_str(&format!(
+            "; {never} section{} not synced yet",
+            plural(never)
+        ));
+    }
+    Check::ok(id, message)
+}
+
+/// How old a section's data is: "data from 2m ago" or "no data yet".
+pub fn section_data(s: &SectionState, now_ms: i64) -> String {
+    match s.last_synced_at_ms {
+        Some(at) => format!("data from {}", ago(now_ms, at)),
+        None => "no data yet".into(),
+    }
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 fn online_check(id: &str, c: &OnlineCheck, required: bool) -> Check {
@@ -622,6 +710,67 @@ pub fn accounts_from_caches(
         })
         .collect()
 }
+
+/// What the TUI's doctor view shows (NEX-153).
+#[derive(Debug, Clone)]
+pub struct Shown {
+    /// The flags it ran with.
+    pub args: crate::grammar::DoctorArgs,
+    pub report: Report,
+    /// The text `ngt doctor` prints, each line cleaned: what `y` copies.
+    /// It holds the login and local paths, never a token.
+    pub text: String,
+}
+
+type RunFn = dyn Fn(&crate::grammar::DoctorArgs) -> Report + Send + Sync;
+
+/// Runs doctor for the TUI (NEX-153). The binary passes it in, as it does
+/// `connect`: only the binary knows gh and the provider.
+#[derive(Clone)]
+pub struct Runner {
+    run: std::sync::Arc<RunFn>,
+    /// Shown as `~` in the text.
+    home: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for Runner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Runner").finish_non_exhaustive()
+    }
+}
+
+impl Runner {
+    /// `run` gathers the facts, runs the network checks the flags ask
+    /// for, and judges them: [`evaluate`] has run on what it returns.
+    pub fn new(
+        home: Option<PathBuf>,
+        run: impl Fn(&crate::grammar::DoctorArgs) -> Report + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            run: std::sync::Arc::new(run),
+            home,
+        }
+    }
+
+    /// Run it. Blocks on gh, files and the network: call it only on the
+    /// blocking pool, never on an async worker or the UI loop.
+    pub fn shown(&self, args: &crate::grammar::DoctorArgs) -> Shown {
+        let report = (self.run)(args);
+        let text = human(&report, self.home.as_deref(), ":doctor")
+            .lines()
+            .map(crate::text::clean)
+            .collect::<Vec<_>>()
+            .join("\n");
+        Shown {
+            args: args.clone(),
+            report,
+            text,
+        }
+    }
+}
+
+mod human;
+pub use human::{human, label};
 
 #[cfg(test)]
 mod tests;

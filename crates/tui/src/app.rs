@@ -788,11 +788,20 @@ impl App {
             }
             _ => {}
         }
-        let result = match grammar::parse_bar(&expanded) {
+        // A left-out <PR> is the selected one (NEX-153).
+        let selected = self.top().chosen_pr().map(|p| p.id.to_string());
+        let result = match grammar::parse_bar_in(&expanded, selected.as_deref()) {
             Ok(BarOutcome::Run(cmd)) => self.run_command(cmd),
             Ok(BarOutcome::Help(text)) => {
                 if let Some(bar) = self.bar.as_mut() {
                     bar.show_help(text);
+                }
+                return;
+            }
+            // `pr` alone: the popup lists its subcommands.
+            Ok(BarOutcome::Choose(line)) => {
+                if let Some(bar) = self.bar.as_mut() {
+                    bar.set_line(&line);
                 }
                 return;
             }
@@ -841,8 +850,14 @@ impl App {
                 let action = self.landed_view(filter);
                 self.handle_action(action);
             }
-            grammar::Command::Doctor(_) => {
-                return Err("doctor runs in a shell: ngt doctor".into());
+            grammar::Command::Doctor(args) => {
+                self.bar = None;
+                // A top-level view, as `:next` (NEX-158). It has no view
+                // key: each `:doctor` is a new run. Opened, the view asks
+                // the session to run it (`reopen`).
+                self.handle_action(Action::Top(Box::new(
+                    crate::components::doctor::DoctorView::new(args),
+                )));
             }
             grammar::Command::Schema(_) => {
                 return Err("schema runs in a shell: ngt schema".into());
@@ -885,7 +900,7 @@ impl App {
                             .into(),
                     );
                 }
-                let target = PrTarget::parse(&call.pr).map_err(|e| e.to_string())?;
+                let target = self.bar_target(&call.pr)?;
                 if let Some(bar) = self.bar.as_mut() {
                     bar.finding(target.clone());
                 }
@@ -933,7 +948,7 @@ impl App {
             // why the PR waits (NEX-101).
             // `pr threads`: the PR view lists its threads.
             grammar::Command::Pr(PrCommand::Threads(grammar::PrThreadsArgs { pr, .. })) => {
-                let target = PrTarget::parse(&pr).map_err(|e| e.to_string())?;
+                let target = self.bar_target(&pr)?;
                 if let Some(bar) = self.bar.as_mut() {
                     bar.finding(target.clone());
                 }
@@ -941,7 +956,7 @@ impl App {
                 self.send(Command::Find(target));
             }
             grammar::Command::Pr(PrCommand::Show(args) | PrCommand::Status(args)) => {
-                let target = PrTarget::parse(&args.pr).map_err(|e| e.to_string())?;
+                let target = self.bar_target(&args.pr)?;
                 if let Some(bar) = self.bar.as_mut() {
                     bar.finding(target.clone());
                 }
@@ -974,7 +989,7 @@ impl App {
                     }
                 };
                 self.ci_rerun_hint = rerun;
-                let target = PrTarget::parse(pr).map_err(|e| e.to_string())?;
+                let target = self.bar_target(pr)?;
                 if let Some(bar) = self.bar.as_mut() {
                     bar.finding(target.clone());
                 }
@@ -983,6 +998,13 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// A bar command's PR: a bare number is in the selected row's repo
+    /// (NEX-153).
+    fn bar_target(&self, text: &str) -> Result<PrTarget, String> {
+        let repo = self.top().chosen_pr().map(|p| p.pr_ref.full_name.clone());
+        PrTarget::parse_in(text, repo.as_deref()).map_err(|e| e.to_string())
     }
 
     /// The activity feed with `filter`, a top-level view; opening it asks
@@ -1551,12 +1573,18 @@ impl App {
             // What `y` and `Y` did (NEX-84). OSC 52 has no answer: say
             // only that the text went to the terminal.
             Update::Copied { text, how } => {
+                // A text of many lines (the doctor report) is named, not
+                // shown (NEX-153).
+                let what = match text.lines().count() {
+                    0 | 1 => text.clone(),
+                    n => format!("{n} lines"),
+                };
                 let words = match how {
-                    ngt_core::clip::Copied::Tool(_) => format!("copied {text}"),
-                    ngt_core::clip::Copied::Tmux => format!("copied {text} to the tmux buffer"),
+                    ngt_core::clip::Copied::Tool(_) => format!("copied {what}"),
+                    ngt_core::clip::Copied::Tmux => format!("copied {what} to the tmux buffer"),
                     ngt_core::clip::Copied::Terminal => {
                         self.clipboard = Some(text.clone());
-                        format!("sent {text} to the terminal's clipboard")
+                        format!("sent {what} to the terminal's clipboard")
                     }
                 };
                 self.top_mut().say(words, false);
@@ -2406,6 +2434,37 @@ mod tests {
                 Box::new(|| Box::new(log_view(true)) as Box<dyn Component>),
             ),
             (
+                "doctor, running",
+                Box::new(|| {
+                    Box::new(crate::components::doctor::DoctorView::new(
+                        grammar::DoctorArgs {
+                            online: false,
+                            full: false,
+                            verify: false,
+                        },
+                    )) as Box<dyn Component>
+                }),
+            ),
+            (
+                "doctor, loaded",
+                Box::new(|| {
+                    let args = grammar::DoctorArgs {
+                        online: false,
+                        full: false,
+                        verify: false,
+                    };
+                    let mut view = crate::components::doctor::DoctorView::new(args.clone());
+                    view.update(&Update::Doctor(std::sync::Arc::new(
+                        ngt_core::doctor::Shown {
+                            args,
+                            report: doctor_report(),
+                            text: "ngt 0\n\nChecks\n  ok    gh CLI: gh 2".into(),
+                        },
+                    )));
+                    Box::new(view) as Box<dyn Component>
+                }),
+            ),
+            (
                 "activity, empty",
                 Box::new(|| {
                     Box::new(crate::components::activity::ActivityView::new(
@@ -2420,6 +2479,33 @@ mod tests {
                 }),
             ),
         ]
+    }
+
+    fn doctor_report() -> ngt_core::doctor::Report {
+        let mut report = ngt_core::doctor::Report {
+            version: "0",
+            os: "linux",
+            arch: "x86_64",
+            paths: ngt_core::doctor::Paths::new(
+                std::path::Path::new("/c"),
+                std::path::Path::new("/k"),
+                std::path::Path::new("/s"),
+            ),
+            config: ngt_core::doctor::ConfigState::default(),
+            selected_account: None,
+            last_account: None,
+            gh: ngt_core::doctor::Gh::default(),
+            hosts: Vec::new(),
+            accounts: Vec::new(),
+            sections: Vec::new(),
+            last_run: None,
+            online: false,
+            checks: Vec::new(),
+            ok: false,
+            checked_at_ms: 0,
+        };
+        ngt_core::doctor::evaluate(&mut report, 0);
+        report
     }
 
     fn diff_view(loaded: bool) -> crate::components::diff::DiffView {
@@ -3038,15 +3124,15 @@ mod tests {
         assert!(resyncs(&mut rx).is_empty(), "the user's alias wins");
     }
 
-    /// `pr list --help` shows the grammar's help; `doctor` explains where it
-    /// runs. Neither is remembered.
+    /// `pr list --help` shows the grammar's help; `schema` explains where
+    /// it runs. Neither is remembered.
     #[test]
-    fn help_and_doctor_keep_the_bar_open() {
+    fn help_and_shell_commands_keep_the_bar_open() {
         let (mut app, mut rx) = app_with_rx();
         bar_line(&mut app, "pr list --help");
         assert!(app.bar_open());
         press(&mut app, KeyCode::Esc);
-        bar_line(&mut app, "doctor");
+        bar_line(&mut app, "schema");
         assert!(app.bar_open());
         assert!(sent(&mut rx).is_empty());
     }

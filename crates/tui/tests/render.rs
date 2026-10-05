@@ -3,6 +3,9 @@
 //! one with the ascii icon set (ADR 0005). All times are fixed, so every
 //! age on screen is exact.
 
+#[path = "support/doctor.rs"]
+mod doctor_fixture;
+
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -2017,8 +2020,8 @@ fn bar_popup(icons: IconSet) -> Harness {
 fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
-    assert!(screen.contains(" 9 of 10 · up/down choose"), "{screen}");
-    assert!(screen.contains("› search"), "{screen}");
+    assert!(screen.contains(" 9 of 11 · up/down choose"), "{screen}");
+    assert!(screen.contains("› ci"), "{screen}");
     insta::assert_snapshot!(screen);
 }
 
@@ -2065,11 +2068,12 @@ fn bar_help(icons: IconSet) -> Harness {
 #[test]
 fn bar_help_80x24() {
     let mut h = bar_help(IconSet::Unicode);
-    let screen = h.screen(80, 24);
+    insta::assert_snapshot!(h.screen(80, 24));
+    // Too long for the room: it scrolls.
+    let screen = h.screen(80, 16);
     assert!(screen.contains("pgup/pgdn scroll"), "{screen}");
-    insta::assert_snapshot!(screen);
     h.press(KeyCode::PageDown);
-    insta::assert_snapshot!("bar_help_80x24_scrolled", h.screen(80, 24));
+    insta::assert_snapshot!("bar_help_80x16_scrolled", h.screen(80, 16));
 }
 
 #[test]
@@ -2276,7 +2280,7 @@ mod writes {
         found(&mut h);
         // A refresh of the PR while the write prepares starts nothing.
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
-        let screen = h.screen(120, 24);
+        let screen = h.screen(200, 24);
         assert!(!screen.contains("another write"), "{screen}");
         assert_eq!(prepared(&mut h, context(vec![])), WriteKind::Comment);
         assert!(h.app.dialog_open());
@@ -2303,7 +2307,7 @@ mod writes {
             !cmds.iter().any(|c| matches!(c, Command::Prepare { .. })),
             "{cmds:?}"
         );
-        let screen = h.screen(120, 24);
+        let screen = h.screen(200, 24);
         assert!(screen.contains("no review thread T_9"), "{screen}");
 
         let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -6560,7 +6564,7 @@ mod next_view {
         let waiting = "Handle Stripe webhook retries";
         let snoozed = "Document the new zsh prompt";
         let on = |h: &Harness| {
-            let screen = h.screen(120, 24);
+            let screen = h.screen(200, 24);
             let head = screen.lines().nth(1).unwrap_or_default().to_owned();
             match (screen.contains(waiting), screen.contains(snoozed)) {
                 (true, false) => {
@@ -7517,5 +7521,211 @@ mod copy_menu {
         for name in ["number", "checkout", "title"] {
             assert!(!screen.contains(&format!("{name}  ")), "{name}\n{screen}");
         }
+    }
+}
+
+/// NEX-153: `:doctor` in the TUI. The bar pushes the view, which asks
+/// the session to run doctor with the flags; the report shows each check
+/// with its status word, the accounts with each section's age, and what
+/// `y` copies.
+mod doctor_view {
+    use super::*;
+
+    fn sent(h: &mut Harness) -> Vec<Command> {
+        std::iter::from_fn(|| h.commands.try_recv().ok())
+            .filter(|c| *c != Command::Active)
+            .collect()
+    }
+
+    fn harness(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "doctor --online");
+        h.press(KeyCode::Enter);
+        assert!(!h.app.bar_open());
+        assert!(
+            sent(&mut h).contains(&Command::Doctor(doctor_fixture::online())),
+            "the view asks for the run"
+        );
+        h.app.update(&Update::Doctor(doctor_fixture::shown(
+            doctor_fixture::report(2, NOW),
+        )));
+        h
+    }
+
+    #[test]
+    fn doctor_80x24() {
+        let h = harness(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("checks ran 2m ago"), "{screen}");
+        assert!(screen.contains("never a token"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn doctor_200x50() {
+        let screen = harness(IconSet::Unicode).screen(200, 50);
+        assert!(
+            screen
+                .contains("ok    token test for github.com and torben@github.com: the token works"),
+            "one line for the shared token: {screen}"
+        );
+        assert!(
+            screen.contains("Needs my review  data from 5m ago"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("warn  cache of user1@github.com"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn doctor_ascii_80x24() {
+        insta::assert_snapshot!(harness(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// `r` runs it again, once until it answers; `y` copies the text.
+    #[test]
+    fn r_runs_again_and_y_copies_the_report() {
+        let mut h = harness(IconSet::Unicode);
+        h.press(KeyCode::Char('r'));
+        h.press(KeyCode::Char('r'));
+        assert_eq!(
+            sent(&mut h),
+            [Command::Doctor(doctor_fixture::online())],
+            "one run at a time"
+        );
+        assert!(h.screen(80, 24).contains("running the checks"));
+        h.app.update(&Update::Doctor(doctor_fixture::shown(
+            doctor_fixture::report(2, NOW),
+        )));
+        h.press(KeyCode::Char('y'));
+        let copy = sent(&mut h);
+        let [Command::CopyText(text)] = copy.as_slice() else {
+            panic!("{copy:?}");
+        };
+        assert!(text.contains("Checks\n  ok    config file:"), "{text}");
+        h.app.update(&Update::Copied {
+            text: text.clone(),
+            how: ngt_core::clip::Copied::Tool("pbcopy".into()),
+        });
+        let screen = h.screen(100, 24);
+        assert!(screen.contains("lines"), "{screen}");
+        assert!(!screen.contains("copied ngt"), "{screen}");
+    }
+
+    /// A report for other flags is not this view's; a failure says why.
+    #[test]
+    fn a_failed_run_says_why() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "doctor");
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Doctor(doctor_fixture::shown(
+            doctor_fixture::report(1, NOW),
+        )));
+        assert!(
+            h.screen(80, 24).contains("running the checks"),
+            "other flags"
+        );
+        h.app
+            .update(&Update::DoctorFailed("the doctor worker stopped".into()));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("doctor did not run: the doctor worker stopped"),
+            "{screen}"
+        );
+    }
+}
+
+/// NEX-153: `:pr` in the bar. Alone it lists its subcommands, writes
+/// tagged; a left-out PR is the selected one; a number is a PR of the
+/// selected row's repo.
+mod pr_bar {
+    use super::*;
+    use ngt_core::grammar::PrTarget;
+
+    fn finds(h: &mut Harness) -> Vec<PrTarget> {
+        std::iter::from_fn(|| h.commands.try_recv().ok())
+            .filter_map(|c| match c {
+                Command::Find(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn line(h: &mut Harness, text: &str) {
+        h.press(KeyCode::Char(':'));
+        type_text(h, text);
+        h.press(KeyCode::Enter);
+    }
+
+    fn pr_alone(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        line(&mut h, "pr");
+        assert!(h.app.bar_open(), "the bar stays open");
+        h
+    }
+
+    #[test]
+    fn pr_alone_80x24() {
+        let screen = pr_alone(IconSet::Unicode).screen(80, 24);
+        assert!(screen.contains(" :pr "), "{screen}");
+        assert!(screen.contains("write  Approve"), "{screen}");
+        assert!(!screen.contains("error"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn pr_alone_200x50() {
+        insta::assert_snapshot!(pr_alone(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn pr_alone_ascii_80x24() {
+        insta::assert_snapshot!(pr_alone(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The popup names the argument to type next; Tab puts no name in.
+    #[test]
+    fn the_popup_names_the_pr_argument() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "pr approve ");
+        let screen = h.screen(200, 24);
+        assert!(screen.contains("<PR>"), "{screen}");
+        assert!(screen.contains("Without one: the selected PR"), "{screen}");
+        h.press(KeyCode::Tab);
+        assert!(!h.screen(200, 24).contains(":pr approve <PR>"));
+    }
+
+    #[test]
+    fn pr_approve_acts_on_the_selected_row() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Down);
+        let selected = queue()[1].id.clone();
+        line(&mut h, "pr approve");
+        assert_eq!(finds(&mut h), [PrTarget::Id(selected)]);
+        assert!(
+            h.app.bar_open(),
+            "it looks the PR up; the dialog asks later"
+        );
+    }
+
+    #[test]
+    fn a_number_is_a_pr_of_the_selected_repo() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        line(&mut h, "pr show 123");
+        let in_repo = PrTarget::Ref {
+            host: None,
+            full_name: "org/api-gateway".into(),
+            number: 123,
+        };
+        assert_eq!(finds(&mut h), std::slice::from_ref(&in_repo));
+        h.press(KeyCode::Esc);
+        line(&mut h, "pr 123");
+        assert_eq!(finds(&mut h), [in_repo], "`pr 123` opens it");
     }
 }

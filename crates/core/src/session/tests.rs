@@ -40,6 +40,7 @@ fn fresh_clock() {
     // Each test starts with one section; `two_sections` changes that.
     SECTIONS.with(|s| *s.borrow_mut() = vec![Section::review_queue()]);
     STATE_DIR.with(|s| *s.borrow_mut() = None);
+    DOCTOR.with(|d| *d.borrow_mut() = None);
 }
 
 fn ms_of(d: Duration) -> i64 {
@@ -197,6 +198,8 @@ thread_local! {
     static STATE_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     /// What alerts in the next `Run`; nothing by default (NEX-132).
     static ALERTS: std::cell::RefCell<Vec<crate::alert::Kind>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Runs `:doctor` in the next `Run`; none by default (NEX-153).
+    static DOCTOR: std::cell::RefCell<Option<crate::doctor::Runner>> = const { std::cell::RefCell::new(None) };
 }
 
 fn sections() -> Vec<Section> {
@@ -677,6 +680,7 @@ impl Run {
             state_dir,
             repos: Vec::new(),
             alerts: ALERTS.with(|a| a.borrow().clone()),
+            doctor: DOCTOR.with(|d| d.borrow().clone()),
         };
         let task = tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
@@ -3529,6 +3533,112 @@ mod diffs {
                 "{u:?}"
             );
         }
+    }
+
+    /// A doctor report with nothing in it.
+    fn empty_report(online: bool) -> crate::doctor::Report {
+        let mut report = crate::doctor::Report {
+            version: "0.0.0",
+            os: "linux",
+            arch: "x86_64",
+            paths: crate::doctor::Paths::new(
+                std::path::Path::new("/cfg/config.toml"),
+                std::path::Path::new("/cache"),
+                std::path::Path::new("/state"),
+            ),
+            config: crate::doctor::ConfigState::default(),
+            selected_account: None,
+            last_account: None,
+            gh: crate::doctor::Gh::default(),
+            hosts: Vec::new(),
+            accounts: Vec::new(),
+            sections: Vec::new(),
+            last_run: None,
+            online,
+            checks: Vec::new(),
+            ok: false,
+            checked_at_ms: 0,
+        };
+        crate::doctor::evaluate(&mut report, 0);
+        report
+    }
+
+    /// NEX-153: `:doctor` runs gh and reads files: the session runs it
+    /// on the blocking pool, never on the loop's thread (here the test's
+    /// own: the runtime has one thread). The loop answers other commands
+    /// while doctor runs.
+    #[tokio::test(start_paused = true)]
+    async fn doctor_runs_on_the_blocking_pool() {
+        fresh_clock();
+        let ran_on = Arc::new(std::sync::Mutex::new(None));
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        DOCTOR.with(|d| {
+            let ran_on = Arc::clone(&ran_on);
+            *d.borrow_mut() = Some(crate::doctor::Runner::new(None, move |args| {
+                *ran_on.lock().unwrap() = Some(std::thread::current().id());
+                // A bound, so a doctor run on the loop fails the test, not hangs it.
+                let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                empty_report(args.online)
+            }));
+        });
+        let (mut run, _state, _dir) = open_session("doctor-pool").await;
+        let args = crate::grammar::DoctorArgs {
+            online: true,
+            full: false,
+            verify: false,
+        };
+        run.send(Command::Doctor(args.clone())).await;
+        // Doctor waits; the loop still answers.
+        run.send(Command::Search {
+            seq: 7,
+            query: "x".into(),
+        })
+        .await;
+        run.until(|u| {
+            matches!(
+                u,
+                Update::Searched { seq: 7, .. } | Update::SearchFailed { seq: 7, .. }
+            )
+        })
+        .await;
+        release.send(()).unwrap();
+        let u = run.until(|u| matches!(u, Update::Doctor(_))).await;
+        let Update::Doctor(shown) = u else {
+            unreachable!()
+        };
+        assert_eq!(shown.args, args);
+        assert!(shown.report.online);
+        assert!(
+            shown.text.contains("  warn  gh CLI: gh is not installed"),
+            "{}",
+            shown.text
+        );
+        let ran_on = ran_on.lock().unwrap().expect("doctor ran");
+        assert_ne!(
+            ran_on,
+            std::thread::current().id(),
+            "doctor ran on the loop"
+        );
+    }
+
+    /// NEX-153: without a runner (a front-end that has none), `:doctor`
+    /// says where it runs.
+    #[tokio::test(start_paused = true)]
+    async fn doctor_without_a_runner_says_where_it_runs() {
+        fresh_clock();
+        let (mut run, _state, _dir) = open_session("doctor-none").await;
+        run.send(Command::Doctor(crate::grammar::DoctorArgs {
+            online: false,
+            full: false,
+            verify: false,
+        }))
+        .await;
+        let u = run.until(|u| matches!(u, Update::DoctorFailed(_))).await;
+        assert!(
+            matches!(&u, Update::DoctorFailed(m) if m.contains("ngt doctor")),
+            "{u:?}"
+        );
     }
 
     /// NEX-60 (P7): a stacked PR retargeted to another base keeps its

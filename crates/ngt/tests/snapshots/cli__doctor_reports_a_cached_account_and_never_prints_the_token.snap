@@ -34,6 +34,7 @@ expression: "doctor_json(&sb, &out)"
     }
   ],
   "arch": "[arch]",
+  "checked_at_ms": "[time]",
   "checks": [
     {
       "id": "config",
@@ -52,7 +53,7 @@ expression: "doctor_json(&sb, &out)"
     },
     {
       "id": "cache:speed@github.com",
-      "message": "review queue data from just now",
+      "message": "Needs my review data from just now; 3 sections not synced yet",
       "status": "ok"
     }
   ],
@@ -86,6 +87,24 @@ expression: "doctor_json(&sb, &out)"
     "log_dir": "[root]/state/logs",
     "state_dir": "[root]/state"
   },
+  "sections": [
+    {
+      "key": "is:pr is:open review-requested:@me archived:false",
+      "title": "Needs my review"
+    },
+    {
+      "key": "is:pr is:open author:@me archived:false",
+      "title": "My PRs"
+    },
+    {
+      "key": "is:pr is:open author:@me status:failure archived:false",
+      "title": "Failing checks"
+    },
+    {
+      "key": "is:pr is:open involves:@me -author:@me archived:false",
+      "title": "Involved"
+    }
+  ],
   "selected_account": null,
   "version": "[version]"
 }

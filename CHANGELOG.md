@@ -7,6 +7,22 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- `:doctor` runs in the TUI (NEX-153): a top-level view, as `:next`,
+  shows each check, the
+  accounts with the age of each section, the paths and the last run. `r`
+  runs it again, `y` copies the report. `--online`, `--verify` and
+  `--full` work there too. The bar offers `doctor` again.
+- `:pr` alone lists its subcommands; writes carry a `write` tag. A `:pr`
+  command without a PR acts on the PR the cursor is on, or the view's
+  PR (the list, the PR view, the checks, `:next`, search, the CI board,
+  the diff), `:pr show 123` finds #123 in the selected row's repo,
+  and `:pr 123` opens it. The popup names the argument to type next
+  (NEX-153).
+- `ngt doctor` names checks in words, lists the age of each configured
+  section under its account, warns when any configured section's last
+  sync failed, and prints one line for a host and an account that share
+  a token; `--online` then asks once. The JSON keeps its check IDs and
+  adds `sections` and `checked_at_ms` (NEX-153).
 - Navigation (NEX-158). Activity, landed, `:next`, `:ci` and search are
   top-level views: opening one replaces every view above the PR list,
   so the breadcrumb starts with it and Esc goes back to the list.

@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use crate::grammar::bar_command;
+use crate::grammar::{bar_command, bar_writes};
 
 static BAR: LazyLock<clap::Command> = LazyLock::new(bar_command);
 
@@ -32,6 +32,11 @@ pub struct Candidate {
     pub help: String,
     /// A recent line: it replaces the whole line, not the word.
     pub whole_line: bool,
+    /// A tag the popup shows before the help, such as `write` (NEX-153).
+    pub tag: Option<&'static str>,
+    /// The name of the argument to type next, such as `<PR>` (NEX-153):
+    /// shown, never put in the line.
+    pub placeholder: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -97,6 +102,8 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     let mut cmd: &clap::Command = &BAR;
     let mut at_root = true;
     let mut value_of: Option<&clap::Arg> = None;
+    // The arguments typed after the command's name (NEX-153).
+    let mut given = 0;
     for (_, w) in &typed {
         if value_of.take().is_some() {
             continue;
@@ -111,17 +118,46 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
         }
         if let Some(sub) = cmd.find_subcommand(w) {
             cmd = sub;
+            given = 0;
         } else if let Some(long) = w.strip_prefix("--") {
             value_of = cmd
                 .get_arguments()
                 .find(|a| a.get_long() == Some(long))
                 .filter(|a| a.get_action().takes_values());
+        } else if !w.starts_with('-') {
+            given += 1;
         }
         at_root = false;
     }
+    // Subcommands offered here are under `cmd`: "" at the root.
+    let parent = if std::ptr::eq(cmd, &*BAR) {
+        String::new()
+    } else {
+        cmd.get_name().to_owned()
+    };
+    // The argument to type next, named in the popup (NEX-153).
+    let next_arg = (value_of.is_none() && word.is_empty())
+        .then(|| cmd.get_positionals().nth(given))
+        .flatten()
+        .map(|a| {
+            let name = a
+                .get_value_names()
+                .and_then(|v| v.first())
+                .map_or_else(|| a.get_id().as_str().to_uppercase(), |v| v.to_string());
+            Candidate {
+                text: format!("<{name}>"),
+                help: a
+                    .get_help()
+                    .map(|h| h.to_string().lines().next().unwrap_or_default().to_owned())
+                    .unwrap_or_default(),
+                whole_line: false,
+                tag: None,
+                placeholder: true,
+            }
+        });
 
-    // (text, help, is_alias), in grammar order.
-    let mut offered: Vec<(String, String, bool)> = Vec::new();
+    // (text, help, is_alias, tag), in grammar order.
+    let mut offered: Vec<(String, String, bool, Option<&'static str>)> = Vec::new();
     let help_of = |s: Option<&clap::builder::StyledStr>| {
         s.map(|h| h.to_string().lines().next().unwrap_or_default().to_owned())
             .unwrap_or_default()
@@ -131,27 +167,26 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
             offered.extend(
                 ctx.sections
                     .iter()
-                    .map(|t| (quoted(t), "section".to_owned(), false)),
+                    .map(|t| (quoted(t), "section".to_owned(), false, None)),
             );
         }
     } else {
         let flags = word.starts_with('-') || (word.is_empty() && !cmd.has_subcommands());
         if !word.starts_with('-') {
-            offered.extend(
-                cmd.get_subcommands()
-                    .filter(|c| !c.is_hide_set())
-                    .map(|c| (c.get_name().to_owned(), help_of(c.get_about()), false)),
-            );
+            offered.extend(cmd.get_subcommands().filter(|c| !c.is_hide_set()).map(|c| {
+                let tag = bar_writes(&parent, c.get_name()).then_some("write");
+                (c.get_name().to_owned(), help_of(c.get_about()), false, tag)
+            }));
             if at_root {
                 offered.extend(
                     TUI_ONLY
                         .iter()
-                        .map(|(n, h)| ((*n).to_owned(), (*h).to_owned(), false)),
+                        .map(|(n, h)| ((*n).to_owned(), (*h).to_owned(), false, None)),
                 );
                 offered.extend(
                     ctx.aliases
                         .iter()
-                        .map(|(n, line)| (n.clone(), format!("alias: {line}"), true)),
+                        .map(|(n, line)| (n.clone(), format!("alias: {line}"), true, None)),
                 );
             }
         }
@@ -161,7 +196,7 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                     .filter(|a| !a.is_hide_set())
                     .filter_map(|a| {
                         a.get_long()
-                            .map(|l| (format!("--{l}"), help_of(a.get_help()), false))
+                            .map(|l| (format!("--{l}"), help_of(a.get_help()), false, None))
                     }),
             );
         }
@@ -178,7 +213,7 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     let mut ranked: Vec<(u8, usize, usize, Candidate)> = offered
         .into_iter()
         .enumerate()
-        .filter_map(|(order, (text, help, alias))| {
+        .filter_map(|(order, (text, help, alias, tag))| {
             let bare = text.trim_matches('\'').to_lowercase();
             let tier = if bare == needle {
                 0
@@ -194,9 +229,11 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 recency(&text),
                 order,
                 Candidate {
+                    tag,
                     text,
                     help,
                     whole_line: false,
+                    placeholder: false,
                 },
             ))
         })
@@ -216,6 +253,8 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 text: l.clone(),
                 help: RECENT_HELP.to_owned(),
                 whole_line: true,
+                tag: None,
+                placeholder: false,
             });
         }
     }
@@ -223,10 +262,11 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     // An empty line lists the recent lines first (founder, NEX-153). A
     // typed word keeps its completion first, so the ghost text and Tab
     // complete the word; the history rows follow.
+    // The argument to type next comes first: what to type now.
     let candidates = if empty {
-        recent.into_iter().chain(words).collect()
+        recent.into_iter().chain(next_arg).chain(words).collect()
     } else {
-        words.chain(recent).collect()
+        next_arg.into_iter().chain(words).chain(recent).collect()
     };
     Completion {
         start,
@@ -266,7 +306,8 @@ mod tests {
         assert_eq!(
             texts("", &[]),
             [
-                "pr", "sync", "activity", "landed", "next", "ci", "search", "quit", "mine", "sh"
+                "pr", "doctor", "sync", "activity", "landed", "next", "ci", "search", "quit",
+                "mine", "sh"
             ]
         );
         // Prefix, then alias prefix; substring last.
@@ -317,10 +358,13 @@ mod tests {
                 "request-review"
             ]
         );
-        assert_eq!(texts("c", &[]), ["ci", "sync", "activity", "search"]);
+        assert_eq!(
+            texts("c", &[]),
+            ["ci", "doctor", "sync", "activity", "search"]
+        );
         assert_eq!(
             texts("c", &["activity"]),
-            ["ci", "activity", "sync", "search"]
+            ["ci", "activity", "doctor", "sync", "search"]
         );
         // Recency never lifts a match over a better tier.
         // (The recent line itself follows, as a whole line.)
@@ -384,7 +428,7 @@ mod tests {
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         assert_eq!(
             texts("pr show ", &many),
-            [&["--help"], &many[..RECENT]].concat(),
+            [&["<PR>", "--help"], &many[..RECENT]].concat(),
             "at most RECENT, newest first"
         );
         let c = complete(
@@ -409,6 +453,56 @@ mod tests {
         }
         assert_eq!(texts("pr approve o/r#1 --", &[]), ["--body", "--help"]);
         assert_eq!(texts("ci rerun o/r#1 --", &[]), ["--help"]);
+    }
+
+    /// NEX-153: write subcommands carry a `write` tag; the argument to
+    /// type next is named, and accepting it puts nothing in the line.
+    #[test]
+    fn writes_are_tagged_and_the_next_argument_is_named() {
+        let ctx = Context {
+            aliases: &BTreeMap::new(),
+            sections: &[],
+            history: &[],
+        };
+        let c = complete("pr ", ctx);
+        let tag = |name: &str| {
+            c.candidates
+                .iter()
+                .find(|k| k.text == name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .tag
+        };
+        assert_eq!(tag("approve"), Some("write"));
+        assert_eq!(tag("request-review"), Some("write"));
+        assert_eq!(tag("show"), None);
+        assert_eq!(tag("list"), None);
+        assert!(c.candidates.iter().all(|k| !k.help.contains("A write")));
+        assert_eq!(complete("ci ", ctx).candidates[0].text, "<PR>");
+        let c = complete("pr approve ", ctx);
+        assert_eq!(c.candidates[0].text, "<PR>");
+        assert!(c.candidates[0].placeholder);
+        assert!(
+            c.candidates[0].help.contains("the selected PR"),
+            "{}",
+            c.candidates[0].help
+        );
+        let c = complete("pr reply o/r#1 ", ctx);
+        assert_eq!(c.candidates[0].text, "<THREAD>");
+        assert!(
+            complete("pr approve o/r#1 ", ctx)
+                .candidates
+                .iter()
+                .all(|k| !k.placeholder),
+            "nothing left to name"
+        );
+        assert!(
+            complete("pr approve o", ctx)
+                .candidates
+                .iter()
+                .all(|k| !k.placeholder),
+            "not while the word is typed"
+        );
+        assert!(complete("", ctx).candidates.iter().all(|k| k.tag.is_none()));
     }
 
     #[test]

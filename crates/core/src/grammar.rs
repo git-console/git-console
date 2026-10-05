@@ -518,6 +518,21 @@ impl PrTarget {
             number,
         })
     }
+
+    /// [`parse`](Self::parse), and in the TUI's bar a bare number (`123`)
+    /// is that PR of `repo` (`owner/name`): the selected row's repo
+    /// (NEX-153).
+    pub fn parse_in(text: &str, repo: Option<&str>) -> Result<Self> {
+        let trimmed = text.trim();
+        let number = !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit());
+        match (number, repo) {
+            (true, Some(repo)) => Self::parse(&format!("{repo}#{trimmed}")),
+            (true, None) => Err(Error::Usage(format!(
+                "`{trimmed}` needs a repo: select a PR of that repo first, or use owner/repo#{trimmed}"
+            ))),
+            (false, _) => Self::parse(text),
+        }
+    }
 }
 
 /// Replace a leading alias with its line: `mine --x` becomes
@@ -533,7 +548,90 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
 
 /// Commands that run only in a shell. The bar says so when one is run, and
 /// does not offer them (NEX-153).
-pub const SHELL_ONLY: &[&str] = &["doctor", "schema", "watch"];
+pub const SHELL_ONLY: &[&str] = &["schema", "watch"];
+
+/// The bar's one-line help where the shell's does not fit the TUI, and
+/// whether the command writes (NEX-153): `(parent, name, help, write)`.
+/// The popup shows a `write` tag, not the words "A write".
+const BAR_ABOUT: &[(&str, &str, &str, bool)] = &[
+    (
+        "",
+        "doctor",
+        "Check the setup: config, token, gh and each cache",
+        false,
+    ),
+    (
+        "pr",
+        "list",
+        "Go to the list, or to a section with --section",
+        false,
+    ),
+    ("pr", "show", "Open a pull request", false),
+    (
+        "pr",
+        "status",
+        "Open a pull request; its Merge line says why it waits",
+        false,
+    ),
+    (
+        "pr",
+        "threads",
+        "Open a pull request with its review threads",
+        false,
+    ),
+    (
+        "pr",
+        "approve",
+        "Approve the pull request, for its head commit",
+        true,
+    ),
+    (
+        "pr",
+        "request-changes",
+        "Request changes, with a text",
+        true,
+    ),
+    (
+        "pr",
+        "comment",
+        "Comment on the pull request, not on a line",
+        true,
+    ),
+    ("pr", "reply", "Reply to a review thread", true),
+    ("pr", "resolve", "Resolve a review thread", true),
+    ("pr", "unresolve", "Unresolve a review thread", true),
+    ("pr", "ready", "Mark a draft ready for review", true),
+    ("pr", "draft", "Convert the pull request to a draft", true),
+    (
+        "pr",
+        "request-review",
+        "Ask a reviewer to review again",
+        true,
+    ),
+    (
+        "ci",
+        "rerun",
+        "Open the checks; R re-runs the failed jobs, after asking",
+        true,
+    ),
+    (
+        "ci",
+        "failures",
+        "Open the checks; l opens a failed job's log",
+        false,
+    ),
+];
+
+/// The bar's help for a `<PR>` it can leave out (NEX-153).
+const BAR_PR_HELP: &str = "A pull request: owner/repo#123, a number in the selected row's repo, a URL or a stable ID. Without one: the selected PR";
+
+/// Whether the bar command `name` under `parent` (`""` at the root)
+/// writes: the popup tags it (NEX-153).
+pub fn bar_writes(parent: &str, name: &str) -> bool {
+    BAR_ABOUT
+        .iter()
+        .any(|(p, n, _, write)| *p == parent && *n == name && *write)
+}
 
 /// Flags the bar refuses (NEX-45): a write there opens its dialog.
 const SHELL_ONLY_FLAGS: &[&str] = &["confirm", "body_file"];
@@ -549,9 +647,31 @@ pub fn bar_command() -> clap::Command {
         })
         .mut_subcommands(hide_flags)
     }
+    /// The bar's help for `c` under `parent`, when it has its own.
+    fn about(c: clap::Command, parent: &str) -> clap::Command {
+        match BAR_ABOUT
+            .iter()
+            .find(|(p, n, ..)| *p == parent && *n == c.get_name())
+        {
+            Some((.., about, _)) => c.about(*about),
+            None => c,
+        }
+    }
+    // `mut_subcommands` and `mut_args` keep the order; `mut_subcommand`
+    // and `mut_arg` move the changed item to the end.
     let mut cmd = hide_flags(Bar::command()).mut_subcommands(|c| {
         let hidden = SHELL_ONLY.contains(&c.get_name());
-        c.hide(hidden)
+        let parent = c.get_name().to_owned();
+        about(c.hide(hidden), "").mut_subcommands(move |s| {
+            // The bar fills in a left-out <PR> with the selected one.
+            about(s, &parent).mut_args(|a| {
+                if a.get_id() == "pr" && a.is_required_set() {
+                    a.help(BAR_PR_HELP)
+                } else {
+                    a
+                }
+            })
+        })
     });
     cmd.build();
     cmd
@@ -590,14 +710,34 @@ pub enum BarOutcome {
     Run(Command),
     /// `--help` was asked for; show this text in a pane.
     Help(String),
+    /// The line needs a subcommand (`pr`): put this text in the bar, so
+    /// its popup lists the subcommands (NEX-153).
+    Choose(String),
 }
 
 /// Parse one command-bar line. Errors are short, plain text for the status line.
 pub fn parse_bar(line: &str) -> Result<BarOutcome> {
-    let words =
+    parse_bar_in(line, None)
+}
+
+/// [`parse_bar`] with the PR the TUI has selected (NEX-153), as its
+/// stable ID: a command that needs a `<PR>` and was given none takes it,
+/// and `pr <PR>` is `pr show <PR>`.
+pub fn parse_bar_in(line: &str, selected: Option<&str>) -> Result<BarOutcome> {
+    let mut words =
         shlex::split(line).ok_or_else(|| Error::Usage("unbalanced quotes in command".into()))?;
     if words.is_empty() {
         return Err(Error::Usage("empty command".into()));
+    }
+    let root = Bar::command();
+    if let [pr, target] = words.as_slice()
+        && pr == "pr"
+        && root
+            .find_subcommand("pr")
+            .is_some_and(|p| p.find_subcommand(target).is_none())
+        && looks_like_pr(target)
+    {
+        words.insert(1, "show".into());
     }
     match Bar::try_parse_from(&words) {
         Ok(bar) => Ok(BarOutcome::Run(bar.command)),
@@ -605,10 +745,55 @@ pub fn parse_bar(line: &str) -> Result<BarOutcome> {
             Ok(BarOutcome::Help(bar_help(&words)))
         }
         Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            Err(Error::Usage(missing_subcommand(&Bar::command(), &words)))
+            Ok(BarOutcome::Choose(format!("{} ", words.join(" "))))
+        }
+        Err(e) if e.kind() == clap::error::ErrorKind::MissingRequiredArgument => {
+            // The selected PR fills a left-out <PR>: it goes right after
+            // the subcommand's name, before every other argument.
+            let (at, takes_pr) = subcommand_end(&root, &words);
+            match selected {
+                Some(pr) if takes_pr => {
+                    words.insert(at, pr.to_owned());
+                    match Bar::try_parse_from(&words) {
+                        Ok(bar) => Ok(BarOutcome::Run(bar.command)),
+                        Err(again) => Err(Error::Usage(usage_error(&again))),
+                    }
+                }
+                _ => Err(Error::Usage(usage_error(&e))),
+            }
         }
         Err(e) => Err(Error::Usage(usage_error(&e))),
     }
+}
+
+/// A word that names a PR rather than a subcommand: `123`, `o/r#1`, a URL
+/// or a stable ID.
+fn looks_like_pr(word: &str) -> bool {
+    (!word.is_empty() && word.bytes().all(|b| b.is_ascii_digit()))
+        || word.contains('#')
+        || word.starts_with("https://")
+        || word.starts_with("http://")
+        || word.starts_with("pr:")
+}
+
+/// Where the subcommand names in `words` end, and whether that command
+/// has a required `<PR>`.
+fn subcommand_end(root: &clap::Command, words: &[String]) -> (usize, bool) {
+    let mut cmd = root;
+    let mut at = 0;
+    for word in words {
+        match cmd.find_subcommand(word) {
+            Some(sub) => {
+                cmd = sub;
+                at += 1;
+            }
+            None => break,
+        }
+    }
+    let takes_pr = cmd
+        .get_arguments()
+        .any(|a| a.get_id() == "pr" && a.is_positional() && a.is_required_set());
+    (at, takes_pr)
 }
 
 /// A clap error in one line: its first line, plus its tip when it has
@@ -882,7 +1067,7 @@ mod tests {
     fn bar_help_is_short_and_leaves_out_the_shell() {
         let help = |line: &str| match parse_bar(line).unwrap() {
             BarOutcome::Help(text) => text,
-            BarOutcome::Run(_) => panic!("{line}: no help"),
+            other => panic!("{line}: no help: {other:?}"),
         };
         for (line, shell_only) in [
             ("doctor --help", "Exit status"),
@@ -945,13 +1130,137 @@ mod tests {
         );
     }
 
+    /// The shell names the subcommands; the bar (NEX-153) keeps the line
+    /// open, so its popup lists them with their help.
     #[test]
     fn missing_subcommand_names_the_choices() {
-        let err = parse_bar("pr").unwrap_err().to_string();
         assert_eq!(
-            err,
+            missing_subcommand(&Bar::command(), &["pr"]),
             "`pr` needs a subcommand: list, show, status, threads, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review"
         );
+        assert_eq!(parse_bar("pr").unwrap(), BarOutcome::Choose("pr ".into()));
+        assert_eq!(parse_bar(" pr ").unwrap(), BarOutcome::Choose("pr ".into()));
+    }
+
+    /// NEX-153: in the bar, a left-out <PR> is the selected PR; it goes
+    /// before the other arguments. `pr <PR>` shows the PR.
+    #[test]
+    fn a_left_out_pr_is_the_selected_one() {
+        let sel = Some("pr:gh:1:7");
+        let run = |line: &str, sel: Option<&str>| match parse_bar_in(line, sel) {
+            Ok(BarOutcome::Run(Command::Pr(p))) => p,
+            other => panic!("{line}: {other:?}"),
+        };
+        let write = |line: &str| run(line, sel).write().expect("a write");
+        assert_eq!(write("pr approve").pr, "pr:gh:1:7");
+        let reply = write("pr reply PRRT_x --body hi");
+        assert_eq!(
+            (
+                reply.pr.as_str(),
+                reply.thread.as_deref(),
+                reply.text.body.as_deref()
+            ),
+            ("pr:gh:1:7", Some("PRRT_x"), Some("hi"))
+        );
+        assert_eq!(
+            write("pr request-review alice").login.as_deref(),
+            Some("alice")
+        );
+        assert_eq!(write("pr approve o/r#2").pr, "o/r#2", "a given PR wins");
+        assert_eq!(
+            run("pr show", sel),
+            PrCommand::Show(PrShowArgs {
+                pr: "pr:gh:1:7".into()
+            })
+        );
+        assert_eq!(
+            run("pr 123", None),
+            PrCommand::Show(PrShowArgs { pr: "123".into() })
+        );
+        assert_eq!(
+            run("pr o/r#5", None),
+            PrCommand::Show(PrShowArgs { pr: "o/r#5".into() })
+        );
+        assert!(matches!(
+            parse_bar_in("ci rerun", sel),
+            Ok(BarOutcome::Run(Command::Ci(CiArgs {
+                action: Some(CiAction::Rerun(CiRerunArgs { pr, .. })),
+                ..
+            }))) if pr == "pr:gh:1:7"
+        ));
+        // Nothing selected: the argument is missing, as before.
+        assert_eq!(
+            parse_bar_in("pr approve", None).unwrap_err().to_string(),
+            "missing argument: <PR>; usage: pr approve <PR>"
+        );
+        // Still missing after the selected PR: say what is left.
+        assert_eq!(
+            parse_bar_in("pr reply", sel).unwrap_err().to_string(),
+            "missing argument: <THREAD>; usage: pr reply <PR> <THREAD>"
+        );
+        // A word that is no PR stays a wrong subcommand.
+        assert!(
+            parse_bar_in("pr lst", sel)
+                .unwrap_err()
+                .to_string()
+                .contains("similar subcommand exists: 'list'")
+        );
+        assert_eq!(
+            run("pr list", sel),
+            PrCommand::List(PrListArgs {
+                needs_review: false,
+                section: None
+            })
+        );
+        // The shell's grammar is unchanged.
+        assert!(Bar::try_parse_from(["pr", "approve"]).is_err());
+    }
+
+    /// NEX-153: a bare number is a PR of the selected row's repo.
+    #[test]
+    fn a_bare_number_is_in_the_selected_repo() {
+        assert_eq!(
+            PrTarget::parse_in("123", Some("cli/cli")).unwrap(),
+            PrTarget::Ref {
+                host: None,
+                full_name: "cli/cli".into(),
+                number: 123
+            }
+        );
+        assert_eq!(
+            PrTarget::parse_in("o/r#2", Some("cli/cli")).unwrap(),
+            PrTarget::parse("o/r#2").unwrap()
+        );
+        let err = PrTarget::parse_in("123", None).unwrap_err().to_string();
+        assert!(err.contains("owner/repo#123"), "{err}");
+        assert!(PrTarget::parse_in("0", Some("cli/cli")).is_err());
+    }
+
+    /// NEX-153: the popup's `write` tag says what the grammar says: a
+    /// `pr` subcommand writes when it names a write. Each has bar help.
+    #[test]
+    fn the_bar_tags_exactly_the_writes() {
+        let bar = bar_command();
+        let pr = bar.find_subcommand("pr").unwrap();
+        for sub in pr.get_subcommands() {
+            let name = sub.get_name();
+            assert!(
+                BAR_ABOUT.iter().any(|(p, n, ..)| *p == "pr" && *n == name),
+                "{name} has no bar help"
+            );
+            let mut line = vec!["pr".to_owned(), name.to_owned()];
+            for a in sub.get_positionals() {
+                line.push(if a.get_id() == "pr" { "o/r#1" } else { "x" }.to_owned());
+            }
+            let Ok(BarOutcome::Run(Command::Pr(p))) = parse_bar(&line.join(" ")) else {
+                panic!("{line:?} does not parse");
+            };
+            assert_eq!(p.write().is_some(), bar_writes("pr", name), "{name}");
+            let about = sub.get_about().unwrap().to_string();
+            assert!(!about.contains("A write"), "{name}: {about}");
+        }
+        assert!(bar_writes("ci", "rerun"));
+        assert!(!bar_writes("", "doctor"));
     }
 
     #[test]

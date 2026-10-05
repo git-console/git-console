@@ -4,17 +4,23 @@
 //! Offline, the only processes are `gh --version`, `gh config get` (the
 //! active login, no token) and `gh auth token`, whose output stays in a
 //! `SecretString`. `--online` makes one small GraphQL call per token, the
-//! same call the TUI makes at start.
+//! same call the TUI makes at start; a token that two checks share is
+//! asked once. The TUI's `:doctor` runs [`report`] on the blocking pool
+//! (NEX-153).
 
 use std::collections::BTreeSet;
+use std::future::Future;
+use std::pin::Pin;
 use std::process::Output;
 
 use ngt_core::account::Selector;
 use ngt_core::cache::inspect::CacheInfo;
 use ngt_core::config::Loaded;
 use ngt_core::doctor::{
-    self, Account, CacheState, ConfigState, Gh, HostAuth, OnlineCheck, Paths, Problem, Report,
+    self, Account, CacheState, ConfigState, ConfiguredSection, Gh, HostAuth, OnlineCheck, Paths,
+    Problem, Report,
 };
+use ngt_core::grammar::DoctorArgs;
 use ngt_core::paths::Dirs;
 use ngt_core::provider::Provider;
 use ngt_core::{Result, accounts};
@@ -188,12 +194,59 @@ where
         gh,
         hosts,
         accounts,
+        sections: match config {
+            Ok(loaded) => loaded
+                .sections
+                .iter()
+                .map(ConfiguredSection::from)
+                .collect(),
+            Err(_) => ngt_core::session::Section::defaults()
+                .iter()
+                .map(ConfiguredSection::from)
+                .collect(),
+        },
         last_run: ngt_core::timing::load(&dirs.state),
         online: false,
         checks: Vec::new(),
         ok: false,
+        checked_at_ms: 0,
     };
     (report, found)
+}
+
+/// A future `report` waits for: the network checks.
+pub type Step<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
+
+/// The whole of `ngt doctor`: gather, then `--verify` and `--online` when
+/// asked, then judge. Blocks on gh and files; `block_on` drives the
+/// network checks. Call it outside async code: the shell's main thread,
+/// or the TUI's blocking pool.
+pub fn report<G, E>(
+    world: &World<G, E>,
+    dirs: &Dirs,
+    loaded: &Result<Loaded>,
+    selected: Option<&Selector>,
+    args: &DoctorArgs,
+    block_on: &dyn Fn(Step<'_>),
+) -> Report
+where
+    G: Fn(&[&str]) -> std::io::Result<Output>,
+    E: Fn(&str) -> Option<String>,
+{
+    let (mut report, found) = gather(world, dirs, loaded, selected, args.full);
+    if args.verify {
+        let section = loaded
+            .as_ref()
+            .ok()
+            .and_then(|l| l.sections.first().cloned())
+            .unwrap_or_else(ngt_core::session::Section::review_queue);
+        block_on(Box::pin(verify(&mut report, &found, &section)));
+    }
+    if args.online {
+        block_on(Box::pin(check_online(&mut report, found)));
+    }
+    ngt_core::doctor::evaluate(&mut report, ngt_core::time::now_ms());
+    report
 }
 
 /// With `--verify`: compare a sample of the cache of the account a session
@@ -244,18 +297,27 @@ pub async fn verify(report: &mut Report, found: &[Found], section: &ngt_core::se
     });
 }
 
-/// With `--online`: ask the host whose each token is. One call per token.
+/// With `--online`: ask the host whose each token is. One call per
+/// token: a host and an account with the same token share the answer.
 pub async fn check_online(report: &mut Report, found: Vec<Found>) {
     report.online = true;
+    let mut asked: Vec<(Found, OnlineCheck)> = Vec::new();
     for f in found {
-        let check = match Client::new(f.host, f.token.secret) {
-            Ok(client) => viewer_check(&GitHub::new(client)).await,
-            Err(e) => failed(&e),
+        let same = asked
+            .iter()
+            .find(|(a, _)| a.host == f.host && a.token.same_secret(&f.token));
+        let check = match same {
+            Some((_, check)) => check.clone(),
+            None => match Client::new(f.host.clone(), f.token.secret.clone()) {
+                Ok(client) => viewer_check(&GitHub::new(client)).await,
+                Err(e) => failed(&e),
+            },
         };
         match f.target {
-            Target::Host(i) => report.hosts[i].check = Some(check),
-            Target::Account(i) => report.accounts[i].check = Some(check),
+            Target::Host(i) => report.hosts[i].check = Some(check.clone()),
+            Target::Account(i) => report.accounts[i].check = Some(check.clone()),
         }
+        asked.push((f, check));
     }
 }
 

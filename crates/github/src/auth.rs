@@ -23,6 +23,15 @@ pub struct Token {
     pub source: TokenSource,
 }
 
+impl Token {
+    /// Whether both hold the same secret (NEX-153: doctor tests a token
+    /// once). The secret is compared, never shown.
+    pub fn same_secret(&self, other: &Token) -> bool {
+        use secrecy::ExposeSecret;
+        self.secret.expose_secret() == other.secret.expose_secret()
+    }
+}
+
 impl std::fmt::Debug for Token {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Token")

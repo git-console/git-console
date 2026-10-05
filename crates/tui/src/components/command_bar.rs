@@ -101,7 +101,7 @@ impl CommandBar {
     /// shown as ghost text. A quoted value matches with or without its
     /// opening quote typed; accepting adds the quote.
     fn ghost(&self, c: &Completion) -> Option<String> {
-        let cand = c.candidates.get(self.chosen)?;
+        let cand = c.candidates.get(self.chosen).filter(|k| !k.placeholder)?;
         let raw = &self.input.value()[start(c, cand)..];
         let cand = &cand.text;
         let rest = |text: &str| {
@@ -119,7 +119,8 @@ impl CommandBar {
 
     /// Replace the word with the chosen completion and a space.
     fn accept(&mut self, c: &Completion) -> bool {
-        let Some(cand) = c.candidates.get(self.chosen) else {
+        // An argument's name only says what to type (NEX-153).
+        let Some(cand) = c.candidates.get(self.chosen).filter(|k| !k.placeholder) else {
             return false;
         };
         let line = format!("{}{} ", &self.input.value()[..start(c, cand)], cand.text);
@@ -134,6 +135,13 @@ impl CommandBar {
         self.top.set(0);
         self.note = Note::None;
         self.walk = None;
+    }
+
+    /// Put `line` in the bar, as if typed: `pr` alone becomes `pr `, so
+    /// the popup lists its subcommands (NEX-153).
+    pub fn set_line(&mut self, line: &str) {
+        self.input.set(line);
+        self.edited();
     }
 
     pub fn show_error(&mut self, message: String) {
@@ -367,6 +375,13 @@ impl CommandBar {
             .max()
             .unwrap_or(0)
             .min(room / 2);
+        // A tag column (`write`, NEX-153) when a row has one.
+        let tag_w = c
+            .candidates
+            .iter()
+            .filter_map(|k| k.tag.map(width))
+            .max()
+            .unwrap_or(0);
         let rows = c
             .candidates
             .iter()
@@ -375,11 +390,17 @@ impl CommandBar {
             .take(shown)
             .map(|(i, k)| {
                 let mark = if i == chosen { theme.icons.cursor } else { " " };
-                let row = Line::from(vec![
+                let name = if k.placeholder { theme.dim } else { theme.key };
+                let mut spans = vec![
                     Span::styled(format!(" {mark} "), theme.key),
-                    Span::styled(fit(&k.text, name_w, theme.icons.ellipsis), theme.key),
-                    Span::styled(format!("  {}", clean(&k.help)), theme.dim),
-                ]);
+                    Span::styled(fit(&k.text, name_w, theme.icons.ellipsis), name),
+                ];
+                if tag_w > 0 {
+                    let tag = k.tag.unwrap_or("");
+                    spans.push(Span::styled(format!("  {tag:<tag_w$}"), theme.warn));
+                }
+                spans.push(Span::styled(format!("  {}", clean(&k.help)), theme.dim));
+                let row = Line::from(spans);
                 if i == chosen {
                     row.style(theme.selected)
                 } else {

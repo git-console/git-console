@@ -51,6 +51,9 @@ pub struct Setup {
     pub repos: Vec<String>,
     /// What alerts (NEX-132); none in tests unless asked.
     pub alerts: Vec<crate::alert::Kind>,
+    /// Runs `:doctor` on the blocking pool (NEX-153). `None`: the
+    /// command answers that doctor runs only in a shell.
+    pub doctor: Option<crate::doctor::Runner>,
 }
 
 /// The first event sync waits this long after connecting, so the section
@@ -313,6 +316,10 @@ pub enum Update {
     Alert {
         text: String,
     },
+    /// Doctor ran (NEX-153).
+    Doctor(Arc<crate::doctor::Shown>),
+    /// Doctor could not run: why.
+    DoctorFailed(String),
     /// A write is ready to confirm: what it depends on, read just now.
     Prepared {
         target: WriteTarget,
@@ -386,6 +393,8 @@ impl Update {
             Self::Copied { .. } => "Copied",
             Self::CopyFailed { .. } => "CopyFailed",
             Self::Alert { .. } => "Alert",
+            Self::Doctor(_) => "Doctor",
+            Self::DoctorFailed(_) => "DoctorFailed",
             Self::Prepared { .. } => "Prepared",
             Self::Written { .. } => "Written",
             Self::WriteFailed { .. } => "WriteFailed",
@@ -516,6 +525,12 @@ pub enum Command {
     /// Send a confirmed write, once. Only after a `Prepare` of the same
     /// write on the same account, and never while another write runs.
     Write(Box<Write>),
+    /// Run doctor with these flags (NEX-153), on the blocking pool.
+    /// Answered with `Doctor` or `DoctorFailed`.
+    Doctor(crate::grammar::DoctorArgs),
+    /// Copy text ngt built, such as the doctor report (NEX-153).
+    /// Answered with `Copied` or `CopyFailed`.
+    CopyText(String),
 }
 
 /// A provider with its account's cache, ready to sync.
@@ -1056,6 +1071,8 @@ struct Session<P> {
     prepared: Option<(WriteTarget, WriteKind, PathBuf)>,
     /// The last re-run prepared, for the account whose cache this is.
     rerun_prepared: Option<(crate::rerun::RerunPlan, PathBuf)>,
+    /// Runs `:doctor` (NEX-153); `None` where the front-end has none.
+    doctor: Option<crate::doctor::Runner>,
     /// Repos of my world beyond my sections' (NEX-48).
     world_repos: Vec<String>,
     /// What alerts, when `:next`'s searches sync on their own for it, and
@@ -2566,6 +2583,58 @@ impl<P: Provider + Send + Sync> Session<P> {
         true
     }
 
+    /// Copy text ngt built (the doctor report, NEX-153), in a worker.
+    /// Its lines are cleaned: no control character reaches a paste.
+    fn copy_text(&self, text: String) -> bool {
+        let text = text
+            .lines()
+            .map(crate::text::clean)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let updates = self.updates.clone();
+        tokio::spawn(async move {
+            let copied = tokio::task::spawn_blocking({
+                let text = text.clone();
+                move || crate::clip::copy(&text)
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("the copy worker stopped: {e}")));
+            let u = match copied {
+                Ok(how) => Update::Copied { text, how },
+                Err(e) => Update::CopyFailed {
+                    message: format!("cannot copy the text: {e}"),
+                },
+            };
+            let _ = updates.send(u).await;
+        });
+        true
+    }
+
+    /// Run doctor (NEX-153). It runs gh, reads every cache and, with
+    /// `--online` or `--verify`, asks the host: all on the blocking pool,
+    /// so the loop and the UI never wait for it.
+    async fn doctor(&self, args: crate::grammar::DoctorArgs) -> bool {
+        let Some(runner) = self.doctor.clone() else {
+            return self
+                .send(Update::DoctorFailed(
+                    "doctor runs in a shell here: ngt doctor".into(),
+                ))
+                .await;
+        };
+        let updates = self.updates.clone();
+        tokio::spawn(async move {
+            let u = match tokio::task::spawn_blocking(move || runner.shown(&args)).await {
+                Ok(shown) => Update::Doctor(Arc::new(shown)),
+                Err(e) => {
+                    tracing::warn!("the doctor worker stopped: {e}");
+                    Update::DoctorFailed(format!("the doctor worker stopped: {e}"))
+                }
+            };
+            let _ = updates.send(u).await;
+        });
+        true
+    }
+
     /// When the open PR's detail is due, while the user is here.
     fn detail_wake_ms(&self) -> Option<i64> {
         if self.open_pr.is_none() || self.provider.is_none() || self.blocked {
@@ -2901,6 +2970,7 @@ pub async fn run<P, C, F>(
         state_dir,
         repos,
         alerts,
+        doctor,
     } = setup;
     assert!(
         !sections.is_empty(),
@@ -2947,6 +3017,7 @@ pub async fn run<P, C, F>(
         state_dir,
         prepared: None,
         rerun_prepared: None,
+        doctor,
     };
     if let Some((_, label)) = s.shown.clone()
         && (!s
@@ -3196,6 +3267,8 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Browse(page)) => s.browse(page).await,
                 Some(Command::Copy { page, what }) => s.copy(page, what).await,
+                Some(Command::CopyText(text)) => s.copy_text(text),
+                Some(Command::Doctor(args)) => s.doctor(args).await,
                 Some(Command::Colour { id, paths }) => {
                     if colour_pending.is_none() {
                         colour_pending = Some(s.colour(id, paths));

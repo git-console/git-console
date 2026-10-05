@@ -1,0 +1,20 @@
+---
+source: crates/tui/tests/render.rs
+expression: "h.screen(80, 16)"
+---
+" ngt                                                                            "
+" help 9-21 of 21 · pgup/pgdn scroll · esc closes ───────────────────────────────"
+"   threads          Open a pull request with its review threads                 "
+"   approve          Approve the pull request, for its head commit               "
+"   request-changes  Request changes, with a text                                "
+"   comment          Comment on the pull request, not on a line                  "
+"   reply            Reply to a review thread                                    "
+"   resolve          Resolve a review thread                                     "
+"   unresolve        Unresolve a review thread                                   "
+"   ready            Mark a draft ready for review                               "
+"   draft            Convert the pull request to a draft                         "
+"   request-review   Ask a reviewer to review again                              "
+"                                                                                "
+" Options:                                                                       "
+"   -h, --help  Print help                                                       "
+" :pr --help                                                                     "
