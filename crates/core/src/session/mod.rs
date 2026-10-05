@@ -193,6 +193,13 @@ pub enum Update {
     /// The account's command-bar history, newest first. Sent with each
     /// account the session shows.
     History(Vec<String>),
+    /// The account's view choices (NEX-159). Sent with each account the
+    /// session shows, before its first section.
+    Prefs(crate::prefs::Prefs),
+    /// What the `:` bar completes values from (NEX-159), read from the
+    /// cache after connect, a sync and new events, and sent when it
+    /// changed.
+    Values(std::sync::Arc<crate::complete::Values>),
     /// The PR a `Find` asked for, now in the cache.
     Found {
         target: PrTarget,
@@ -377,6 +384,8 @@ impl Update {
             Self::PrMissing(_) => "PrMissing",
             Self::DetailFailed { .. } => "DetailFailed",
             Self::History(_) => "History",
+            Self::Prefs(_) => "Prefs",
+            Self::Values(_) => "Values",
             Self::Found { .. } => "Found",
             Self::FindFailed { .. } => "FindFailed",
             Self::Activity(_) => "Activity",
@@ -471,6 +480,9 @@ pub enum Command {
     Find(PrTarget),
     /// Add a command-bar line to this account's history.
     Remember(String),
+    /// The PR list hides drafts (`true`) or shows them: save it for the
+    /// account on screen (NEX-159).
+    HideDrafts(bool),
     /// Read my world's activity. Reading is not looking: the feed sends
     /// `Looked` when the user leaves it (NEX-158).
     Activity {
@@ -1327,7 +1339,9 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }
             }
         }
-        self.show_section().await && self.send(Update::Syncing(false)).await
+        self.show_section().await
+            && self.send(Update::Syncing(false)).await
+            && self.send_values().await
     }
 
     /// Connected: show the account and its own cache at once, before any
@@ -1393,7 +1407,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         })
         .await
             && self.send_history().await
+            && self.send_prefs().await
             && self.show_section().await
+            && self.send_values().await
             && match reopen {
                 Some(id) => self.open(id).await,
                 None => true,
@@ -1486,6 +1502,60 @@ impl<P: Provider + Send + Sync> Session<P> {
             .await
             .unwrap_or_default();
         self.send(Update::History(lines)).await
+    }
+
+    /// Send what the `:` bar completes values from (NEX-159). A failed
+    /// read keeps the last values: completion is a convenience, and the
+    /// log says why.
+    async fn send_values(&self) -> bool {
+        let Some((cache, _)) = &self.shown else {
+            return true;
+        };
+        match cache.completion_values((self.clock)()).await {
+            Ok(values) => self.send(Update::Values(Arc::new(values))).await,
+            Err(Error::CacheReplaced) => true,
+            Err(e) => {
+                tracing::warn!("cannot read the completion values: {}", e.log_text());
+                true
+            }
+        }
+    }
+
+    /// The view choices file of the account on screen.
+    fn prefs_file(&self) -> Option<PathBuf> {
+        let (cache, _) = self.shown.as_ref()?;
+        Some(crate::prefs::file(
+            self.state_dir.as_ref()?,
+            cache.account(),
+        ))
+    }
+
+    /// Send the view choices of the account on screen (NEX-159).
+    async fn send_prefs(&self) -> bool {
+        let Some(path) = self.prefs_file() else {
+            return true;
+        };
+        let prefs = tokio::task::spawn_blocking(move || crate::prefs::load(&path))
+            .await
+            .unwrap_or_default();
+        self.send(Update::Prefs(prefs)).await
+    }
+
+    /// Change and save the view choices. Awaited, so two saves never
+    /// read the file at the same time and lose a change.
+    async fn save_prefs(&self, change: impl FnOnce(&mut crate::prefs::Prefs) + Send + 'static) {
+        let Some(path) = self.prefs_file() else {
+            return;
+        };
+        let saved = tokio::task::spawn_blocking(move || {
+            let mut prefs = crate::prefs::load(&path);
+            change(&mut prefs);
+            crate::prefs::save(&path, prefs)
+        })
+        .await;
+        if let Ok(Err(e)) = saved {
+            tracing::warn!("cannot save the view choices: {}", e.log_text());
+        }
     }
 
     /// Save one line. Awaited, so two saves never read the file at the
@@ -3156,7 +3226,9 @@ pub async fn run<P, C, F>(
             })
             .await
             || !s.send_history().await
-            || !s.show_section().await)
+            || !s.send_prefs().await
+            || !s.show_section().await
+            || !s.send_values().await)
     {
         return;
     }
@@ -3309,6 +3381,10 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Remember(line)) => {
                     s.remember(line).await;
+                    true
+                }
+                Some(Command::HideDrafts(hide)) => {
+                    s.save_prefs(move |p| p.hide_drafts = hide).await;
                     true
                 }
                 // A feed read is no sign of the user: the TUI sends one after
@@ -3516,7 +3592,8 @@ pub async fn run<P, C, F>(
                         let ok = result.is_ok();
                         let alive = if ours {
                             s.events_done(result);
-                            s.send(Update::EventsChanged).await
+                            // New actors for the bar's values (NEX-159).
+                            s.send(Update::EventsChanged).await && s.send_values().await
                         } else {
                             true
                         };
@@ -3618,7 +3695,7 @@ pub async fn run<P, C, F>(
                         if s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache) =>
                     {
                         s.resynced(result);
-                        s.send(Update::EventsChanged).await
+                        s.send(Update::EventsChanged).await && s.send_values().await
                     }
                     Done::Resynced(..) => true,
                     _ => unreachable!("only resyncs run here"),

@@ -2768,6 +2768,60 @@ mod events {
         .unwrap()
     }
 
+    /// NEX-159: the bar's values come from the cache: every repo, the
+    /// logins of PR authors and of event actors of the last 30 days
+    /// (newest first, once each), and PRs, the one opened last first,
+    /// then the newest updated.
+    #[tokio::test]
+    async fn completion_values_come_from_rows_and_events() {
+        let dir = Dir::new("events-values");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mut old = pr(2, 7, "Old one", 5);
+        old.author_login = Some("mkoenig".into());
+        cache
+            .record_section_fetch(fetch(
+                "s",
+                100,
+                true,
+                vec![pr(1, 1, "First", 10), pr(1, 2, "Second", 20), old],
+            ))
+            .await
+            .unwrap();
+        let mut late = ev(1, NOW - 10);
+        late.actor_login = Some("lena".into());
+        let mut early = ev(2, NOW - 1_000);
+        early.actor_login = Some("octocat".into());
+        // Older than `VALUE_ACTOR_DAYS`: not read.
+        let mut old = ev(3, NOW - 31 * crate::ci::DAY_MS);
+        old.actor_login = Some("ghost".into());
+        cache
+            .record_repo_events(run(vec![late, early, old], "E", None), 50, NOW)
+            .await
+            .unwrap();
+        cache
+            .mark_opened(
+                PrId {
+                    host: Host::github_com(),
+                    repo_db_id: 2,
+                    number: 7,
+                },
+                NOW,
+            )
+            .await
+            .unwrap();
+        let v = cache.completion_values(NOW).await.unwrap();
+        assert_eq!(v.repos, ["org/repo1", "org/repo2"]);
+        assert_eq!(v.logins, ["lena", "octocat", "mkoenig"]);
+        assert_eq!(
+            v.prs,
+            [
+                ("org/repo2#7".to_owned(), "Old one".to_owned()),
+                ("org/repo1#2".to_owned(), "Second".to_owned()),
+                ("org/repo1#1".to_owned(), "First".to_owned()),
+            ]
+        );
+    }
+
     /// NEX-92: a resync swaps a repo's history in one transaction. A
     /// reader in a read transaction sees only the old rows, also after the
     /// swap; a new read sees only the new ones, numbered after the old,
@@ -5436,5 +5490,7 @@ async fn an_old_busy_cache_reads_fast() {
         cache.landed_feed(landed(30), NOW - 30 * DAY, world.clone())
     );
     time!("search \"token\"", cache.search("token".into(), 50));
+    // NEX-159: read after each sync and each event read.
+    time!("completion values", cache.completion_values(NOW));
     assert!(slow.is_empty(), "over 100 ms at p95: {slow:?}");
 }

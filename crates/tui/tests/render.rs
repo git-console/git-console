@@ -1663,6 +1663,155 @@ fn filter_errors_are_inline_and_fields_work() {
     assert!(numbers_on(&h.screen(200, 20)).is_empty());
 }
 
+/// NEX-159: `ci:`, `review:`, `org:` and `|` work in the view. Unknown
+/// CI (never read, 2210) is in neither `ci:fail` nor `-ci:fail`.
+#[test]
+fn the_new_filter_tokens_work_in_the_list() {
+    let shown = |line: &str| {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste(line);
+        numbers_on(&h.screen(200, 20))
+    };
+    assert_eq!(shown("ci:fail"), [4812, 1204]);
+    assert_eq!(shown("-ci:fail"), [9921, 4807, 311, 57]);
+    assert_eq!(shown("ci:unknown"), [2210]);
+    assert_eq!(shown("review:approved"), [4807]);
+    assert_eq!(shown("-review:required"), [4807], "57: no decision");
+    assert_eq!(shown("org:org repo:billing|mobile"), [1204, 2210]);
+    assert_eq!(shown("is:conflict"), Vec::<u64>::new(), "not read: unknown");
+    assert_eq!(
+        shown("-is:conflict"),
+        Vec::<u64>::new(),
+        "not read: unknown"
+    );
+}
+
+/// Ctrl-D: the draft switch (NEX-159).
+fn ctrl_d(h: &mut Harness) {
+    h.app.handle_key(KeyEvent::new(
+        KeyCode::Char('d'),
+        crossterm::event::KeyModifiers::CONTROL,
+    ));
+}
+
+/// NEX-159: Ctrl-D hides drafts and counts them in the header; it works
+/// with `/`, keeps the selected PR, and asks the session to save the
+/// choice. `D` does not switch (founder, 2026-10-05: Ctrl switches).
+#[test]
+fn ctrl_d_hides_drafts_and_counts_them() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let all = numbers_on(&h.screen(200, 20));
+    assert!(all.contains(&9921), "the draft shows by default");
+    h.press(KeyCode::Char('D'));
+    let screen = h.screen(200, 20);
+    assert!(numbers_on(&screen).contains(&9921), "D: {screen}");
+    assert!(!screen.contains("drafts hidden"), "{screen}");
+    assert!(
+        !commands_of(&mut h)
+            .iter()
+            .any(|c| matches!(c, Command::HideDrafts(_))),
+        "D sends nothing"
+    );
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Down); // 4807, below the draft
+    ctrl_d(&mut h);
+    let screen = h.screen(200, 20);
+    assert_eq!(
+        numbers_on(&screen),
+        [4812, 4807, 311, 1204, 57, 2210],
+        "{screen}"
+    );
+    assert!(screen.contains("drafts hidden (1)"), "{screen}");
+    assert!(
+        commands_of(&mut h).contains(&Command::HideDrafts(true)),
+        "saved"
+    );
+    h.press(KeyCode::Enter);
+    assert_eq!(h.opened_id().map(|id| id.number), Some(4807), "kept");
+    h.press(KeyCode::Esc);
+
+    // With a filter: "n of m" counts what shows; the drafts count stays.
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "router|gateway");
+    let screen = h.screen(200, 20);
+    assert_eq!(numbers_on(&screen), [4812, 4807], "{screen}");
+    assert!(screen.contains("(2 of 7)"), "{screen}");
+    assert!(screen.contains("drafts hidden (1)"), "{screen}");
+    // While the filter has the keys, Ctrl-D deletes the next character.
+    h.press(KeyCode::Home);
+    ctrl_d(&mut h);
+    assert!(h.screen(200, 20).contains("/outer|gateway"), "deleted");
+    assert!(
+        !commands_of(&mut h)
+            .iter()
+            .any(|c| matches!(c, Command::HideDrafts(_))),
+        "no switch while typing"
+    );
+    h.press(KeyCode::Char('r'));
+    for _ in "|gateway".chars() {
+        h.press(KeyCode::End);
+        h.press(KeyCode::Backspace);
+    }
+    let screen = h.screen(200, 20);
+    assert!(screen.contains("No PRs match /router"), "{screen}");
+    assert!(
+        screen.contains("1 draft hidden: ctrl-d shows drafts."),
+        "{screen}"
+    );
+    h.press(KeyCode::Enter);
+    ctrl_d(&mut h);
+    let screen = h.screen(200, 20);
+    assert_eq!(numbers_on(&screen), [9921], "{screen}");
+    assert!(!screen.contains("drafts hidden"), "{screen}");
+    assert!(commands_of(&mut h).contains(&Command::HideDrafts(false)));
+}
+
+/// NEX-159: the saved choice comes from the session; another account
+/// starts with drafts shown until its own choice arrives.
+#[test]
+fn the_saved_draft_choice_applies_per_account() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app
+        .update(&Update::Prefs(ngt_core::prefs::Prefs { hide_drafts: true }));
+    let screen = h.screen(200, 20);
+    assert!(!numbers_on(&screen).contains(&9921), "{screen}");
+    assert!(screen.contains("drafts hidden (1)"), "{screen}");
+    h.app.update(&Update::Account {
+        label: "other@github.com".into(),
+        previous: None,
+    });
+    let h = h.with(normal());
+    let screen = h.screen(200, 20);
+    assert!(numbers_on(&screen).contains(&9921), "{screen}");
+    assert!(!screen.contains("drafts hidden"), "{screen}");
+}
+
+/// NEX-159: the header with drafts hidden; a list of only drafts says why
+/// it is empty.
+#[test]
+fn drafts_hidden_snapshots() {
+    for (name, icons, w, h) in [
+        ("list_drafts_hidden_80x24", IconSet::Unicode, 80, 24),
+        ("list_drafts_hidden_200x50", IconSet::Unicode, 200, 50),
+        ("list_drafts_hidden_ascii_80x24", IconSet::Ascii, 80, 24),
+    ] {
+        let mut harness = Harness::new(icons).with(normal());
+        ctrl_d(&mut harness);
+        insta::assert_snapshot!(name, harness.screen(w, h));
+    }
+    let mut only = queue();
+    for p in &mut only {
+        p.is_draft = true;
+    }
+    let mut h = Harness::new(IconSet::Unicode).with(SectionView {
+        prs: only,
+        ..normal()
+    });
+    ctrl_d(&mut h);
+    insta::assert_snapshot!("list_only_drafts_hidden_80x24", h.screen(80, 24));
+}
+
 /// NEX-41: a paste lands in the filter as one line; Esc clears the filter.
 #[test]
 fn paste_into_the_filter_and_clear() {
@@ -2038,6 +2187,85 @@ fn bar_popup_ascii_80x24() {
     let screen = h.screen(80, 24);
     assert!(screen.contains(" > next      recent"), "{screen}");
     insta::assert_snapshot!(screen);
+}
+
+/// NEX-159: values the session sent (never a cache read on a key).
+fn bar_values() -> Update {
+    Update::Values(std::sync::Arc::new(ngt_core::complete::Values {
+        repos: vec!["org/api-gateway".into(), "org/billing".into()],
+        logins: vec!["mkoenig".into(), "jdoe".into()],
+        prs: vec![
+            (
+                "org/billing#1204".into(),
+                "Handle Stripe webhook retries idempotently".into(),
+            ),
+            (
+                "org/api-gateway#4812".into(),
+                "Fix token refresh race in session middleware".into(),
+            ),
+        ],
+    }))
+}
+
+/// NEX-159: `:pr show ` names `<PR>`, then offers the selected row's PR
+/// with its title, then the session's PRs.
+fn bar_values_popup(icons: IconSet) -> Harness {
+    let mut h = Harness::new(icons).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "pr show ");
+    h
+}
+
+#[test]
+fn bar_values_80x24() {
+    let screen = bar_values_popup(IconSet::Unicode).screen(80, 24);
+    let rows: Vec<&str> = screen
+        .lines()
+        .filter(|l| l.contains("org/") && l.contains('#'))
+        .collect();
+    assert_eq!(rows.len(), 2, "{screen}");
+    assert!(
+        rows[0].contains("org/api-gateway#4812"),
+        "selected first: {screen}"
+    );
+    assert!(rows[1].contains("org/billing#1204"), "{screen}");
+    insta::assert_snapshot!(screen);
+}
+
+#[test]
+fn bar_values_200x50() {
+    insta::assert_snapshot!(bar_values_popup(IconSet::Unicode).screen(200, 50));
+}
+
+#[test]
+fn bar_values_ascii_80x24() {
+    insta::assert_snapshot!(bar_values_popup(IconSet::Ascii).screen(80, 24));
+}
+
+/// NEX-159: the bar completes flag values from what the session sent,
+/// and Tab puts the value in the line.
+#[test]
+fn the_bar_completes_repos_and_logins_from_the_session() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "activity --repo bil");
+    let screen = h.screen(80, 24);
+    assert!(!screen.contains("org/billing"), "no values yet: {screen}");
+    h.app.update(&bar_values());
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("org/billing"), "{screen}");
+    h.press(KeyCode::Tab);
+    type_text(&mut h, "--actor j");
+    h.press(KeyCode::Tab);
+    type_text(&mut h, "--");
+    let screen = h.screen(80, 24);
+    assert!(
+        screen.contains(":activity --repo org/billing --actor jdoe --"),
+        "{screen}"
+    );
+    assert!(!screen.contains("--repo  "), "a used flag: {screen}");
+    assert!(screen.contains("--since"), "{screen}");
 }
 
 /// NEX-153: Enter on a row chosen with the arrow keys runs it.

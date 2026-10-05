@@ -646,6 +646,13 @@ impl Cache {
             .await
     }
 
+    /// What the `:` bar completes values from (NEX-159). See
+    /// [`read::completion_values`].
+    pub async fn completion_values(&self, now_ms: i64) -> Result<crate::complete::Values> {
+        self.call(move |conn| read::completion_values(conn, now_ms))
+            .await
+    }
+
     /// The `:ci` board of a section. See [`read::ci_board`].
     pub async fn ci_board(
         &self,

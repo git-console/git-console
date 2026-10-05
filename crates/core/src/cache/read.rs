@@ -1216,6 +1216,71 @@ pub(super) fn unseen_members(
 
 /// The repos with a PR in a section: the part of my world that renews its
 /// stay (NEX-106).
+/// Repos the cache knows, at most this many, by name.
+pub const VALUE_REPOS: usize = 1_000;
+/// Logins (PR authors and event actors), newest first, at most this many.
+pub const VALUE_LOGINS: usize = 500;
+/// PRs, at most this many: the ones opened last, then the newest updated.
+pub const VALUE_PRS: usize = 200;
+
+/// Event actors of this many days count as logins: older ones cost a
+/// scan of every stored event (55 ms on a busy cache, NEX-159).
+pub const VALUE_ACTOR_DAYS: i64 = 30;
+
+/// What the `:` bar completes values from (NEX-159). One read
+/// transaction; the session sends the result, so a key never reads.
+pub(super) fn completion_values(conn: &Connection, now_ms: i64) -> Result<crate::complete::Values> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let since = now_ms - VALUE_ACTOR_DAYS * crate::ci::DAY_MS;
+    let strings = |sql: &str, args: &[&dyn rusqlite::ToSql]| -> Result<Vec<String>> {
+        let mut stmt = tx
+            .prepare_cached(sql)
+            .map_err(|e| Error::cache("prepare completion values", e))?;
+        let rows = stmt
+            .query_map(args, |r| r.get::<_, String>(0))
+            .map_err(|e| Error::cache("read completion values", e))?;
+        rows.map(|r| r.map_err(|e| Error::cache("read completion value", e)))
+            .collect()
+    };
+    let repos = strings(
+        "SELECT full_name FROM repos ORDER BY full_name COLLATE NOCASE LIMIT ?1",
+        &[&i64::try_from(VALUE_REPOS).unwrap_or(i64::MAX)],
+    )?;
+    let logins = strings(
+        "SELECT login FROM (
+           SELECT author_login AS login, updated_at_ms AS at FROM pull_requests
+            WHERE author_login IS NOT NULL
+           UNION ALL
+           SELECT actor_login, occurred_at_ms FROM events
+            WHERE occurred_at_ms >= ?2 AND actor_login IS NOT NULL)
+         GROUP BY login ORDER BY max(at) DESC, login LIMIT ?1",
+        &[&i64::try_from(VALUE_LOGINS).unwrap_or(i64::MAX), &since],
+    )?;
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT r.full_name, p.number, p.title FROM pull_requests p
+               JOIN repos r ON r.repo_db_id = p.repo_db_id
+             ORDER BY p.last_opened_ms IS NULL, p.last_opened_ms DESC, p.updated_at_ms DESC
+             LIMIT ?1",
+        )
+        .map_err(|e| Error::cache("prepare completion PRs", e))?;
+    let prs = stmt
+        .query_map([i64::try_from(VALUE_PRS).unwrap_or(i64::MAX)], |r| {
+            Ok((
+                format!("{}#{}", r.get::<_, String>(0)?, r.get::<_, i64>(1)?),
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read completion PRs", e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| Error::cache("read completion PR", e))?;
+    drop(stmt);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(crate::complete::Values { repos, logins, prs })
+}
+
 pub(super) fn section_repos(conn: &Connection) -> Result<Vec<u64>> {
     let mut stmt = conn
         .prepare_cached(

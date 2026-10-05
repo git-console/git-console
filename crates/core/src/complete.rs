@@ -7,6 +7,11 @@
 //! The recent lines that start with the typed text follow, newest first
 //! (NEX-153); on an empty line the newest lines come first. Commands that
 //! run only in a shell are not offered (`grammar::SHELL_ONLY`).
+//!
+//! Values (NEX-159): a flag's clap values (`--type`), presets for
+//! `--since`, and repos, logins and PRs from `Values`, which the session
+//! reads from the cache and sends; a key never reads the cache. Flags
+//! already given are not offered again, unless they repeat.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -57,6 +62,39 @@ pub struct Context<'a> {
     pub sections: &'a [String],
     /// Earlier lines, newest first.
     pub history: &'a [String],
+    /// Repos, logins and PRs from the cache (NEX-159).
+    pub values: &'a Values,
+    /// The PR the view has chosen, as `owner/name#123`, with its title:
+    /// the first value for `<PR>`.
+    pub chosen: Option<(&'a str, &'a str)>,
+}
+
+/// Values the session read from the cache for completion (NEX-159),
+/// with `cache::read::completion_values`'s limits.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Values {
+    /// `owner/name` of every repo the cache knows, by name.
+    pub repos: Vec<String>,
+    /// PR authors and event actors, the newest first.
+    pub logins: Vec<String>,
+    /// PRs as `owner/name#123` with their titles (host text): the ones
+    /// opened last first, then the newest updated.
+    pub prs: Vec<(String, String)>,
+}
+
+/// `--since` presets with their help: `:activity` also takes `last`.
+fn since_presets(command: &str) -> Vec<(&'static str, &'static str)> {
+    let mut out = vec![
+        ("30m", "30 minutes"),
+        ("12h", "12 hours"),
+        ("1d", "1 day"),
+        ("7d", "7 days"),
+        ("30d", "30 days"),
+    ];
+    if command == "activity" {
+        out.push(("last", "since I last looked"));
+    }
+    out
 }
 
 /// The words of `line` with their byte offsets. Quotes group words; an open
@@ -104,6 +142,8 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     let mut value_of: Option<&clap::Arg> = None;
     // The arguments typed after the command's name (NEX-153).
     let mut given = 0;
+    // The flags typed after it (NEX-159).
+    let mut used: Vec<&str> = Vec::new();
     for (_, w) in &typed {
         if value_of.take().is_some() {
             continue;
@@ -119,7 +159,9 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
         if let Some(sub) = cmd.find_subcommand(w) {
             cmd = sub;
             given = 0;
+            used.clear();
         } else if let Some(long) = w.strip_prefix("--") {
+            used.push(long);
             value_of = cmd
                 .get_arguments()
                 .find(|a| a.get_long() == Some(long))
@@ -162,13 +204,28 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
         s.map(|h| h.to_string().lines().next().unwrap_or_default().to_owned())
             .unwrap_or_default()
     };
+    let value = |text: &str, help: &str| (text.to_owned(), help.to_owned(), false, None);
     if let Some(arg) = value_of {
-        if arg.get_id() == "section" {
-            offered.extend(
+        match arg.get_id().as_str() {
+            "section" => offered.extend(
                 ctx.sections
                     .iter()
                     .map(|t| (quoted(t), "section".to_owned(), false, None)),
-            );
+            ),
+            "repo" => offered.extend(ctx.values.repos.iter().map(|r| value(r, "repo"))),
+            "actor" => offered.extend(ctx.values.logins.iter().map(|l| value(l, "login"))),
+            "since" => offered.extend(
+                since_presets(cmd.get_name())
+                    .into_iter()
+                    .map(|(t, h)| value(t, h)),
+            ),
+            // clap's own values (`--type`, `--until`).
+            _ => offered.extend(
+                arg.get_possible_values()
+                    .into_iter()
+                    .filter(|v| !v.is_hide_set())
+                    .map(|v| (v.get_name().to_owned(), help_of(v.get_help()), false, None)),
+            ),
         }
     } else {
         let flags = word.starts_with('-') || (word.is_empty() && !cmd.has_subcommands());
@@ -194,6 +251,12 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
             offered.extend(
                 cmd.get_arguments()
                     .filter(|a| !a.is_hide_set())
+                    // A flag given once is not offered again, unless it
+                    // repeats (`--type`).
+                    .filter(|a| {
+                        matches!(a.get_action(), clap::ArgAction::Append)
+                            || a.get_long().is_none_or(|l| !used.contains(&l))
+                    })
                     .filter_map(|a| {
                         a.get_long()
                             .map(|l| (format!("--{l}"), help_of(a.get_help()), false, None))
@@ -203,6 +266,59 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     }
 
     let needle = word.to_lowercase();
+    // Values of the argument typed now (NEX-159), in their own order: the
+    // chosen PR first. Exact, prefix, then substring; never by history.
+    let mut pinned: Vec<(u8, Candidate)> = Vec::new();
+    if value_of.is_none() && !word.starts_with('-') {
+        let arg = cmd
+            .get_positionals()
+            .nth(given)
+            .map(|a| a.get_id().as_str());
+        let rows: Vec<(String, String)> = match arg {
+            Some("pr") => ctx
+                .chosen
+                .map(|(r, t)| (r.to_owned(), t.to_owned()))
+                .into_iter()
+                .chain(
+                    ctx.values
+                        .prs
+                        .iter()
+                        .filter(|(r, _)| ctx.chosen.is_none_or(|(c, _)| c != r))
+                        .cloned(),
+                )
+                .collect(),
+            Some("login") => ctx
+                .values
+                .logins
+                .iter()
+                .map(|l| (l.clone(), "login".to_owned()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for (text, help) in rows {
+            let bare = text.to_lowercase();
+            let tier = if bare == needle {
+                0
+            } else if bare.starts_with(&needle) {
+                1
+            } else if bare.contains(&needle) {
+                3
+            } else {
+                continue;
+            };
+            pinned.push((
+                tier,
+                Candidate {
+                    text,
+                    help,
+                    whole_line: false,
+                    tag: None,
+                    placeholder: false,
+                },
+            ));
+        }
+        pinned.sort_by_key(|(tier, _)| *tier);
+    }
     let recency = |text: &str| {
         let bare = text.trim_matches('\'');
         ctx.history
@@ -258,7 +374,10 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
             });
         }
     }
-    let words = ranked.into_iter().map(|(.., c)| c);
+    let words = pinned
+        .into_iter()
+        .map(|(_, c)| c)
+        .chain(ranked.into_iter().map(|(.., c)| c));
     // An empty line lists the recent lines first (founder, NEX-153). A
     // typed word keeps its completion first, so the ghost text and Tab
     // complete the word; the history rows follow.
@@ -293,6 +412,8 @@ mod tests {
                 aliases: &aliases,
                 sections: &sections,
                 history: &history,
+                values: &Values::default(),
+                chosen: None,
             },
         )
         .candidates
@@ -437,6 +558,8 @@ mod tests {
                 aliases: &BTreeMap::new(),
                 sections: &[],
                 history: &["pr show o/r#2".to_owned()],
+                values: &Values::default(),
+                chosen: None,
             },
         );
         assert!(!c.candidates[0].whole_line);
@@ -463,6 +586,8 @@ mod tests {
             aliases: &BTreeMap::new(),
             sections: &[],
             history: &[],
+            values: &Values::default(),
+            chosen: None,
         };
         let c = complete("pr ", ctx);
         let tag = |name: &str| {
@@ -520,6 +645,142 @@ mod tests {
         assert_eq!(texts("pr list --section inv", &[]), ["Involved"]);
     }
 
+    fn values() -> Values {
+        Values {
+            repos: vec!["cli/cli".into(), "org/api".into(), "org/web".into()],
+            logins: vec!["lena".into(), "mkoenig".into()],
+            prs: vec![
+                ("org/api#12".into(), "Fix token refresh".into()),
+                ("cli/cli#7".into(), "Add a flag".into()),
+            ],
+        }
+    }
+
+    /// Completions with values and a chosen PR, as `(text, help)`.
+    fn with_values(line: &str, chosen: Option<(&str, &str)>) -> Vec<(String, String)> {
+        let values = values();
+        complete(
+            line,
+            Context {
+                aliases: &BTreeMap::new(),
+                sections: &[],
+                history: &[],
+                values: &values,
+                chosen,
+            },
+        )
+        .candidates
+        .into_iter()
+        .map(|c| (c.text, c.help))
+        .collect()
+    }
+
+    fn texts_of(rows: Vec<(String, String)>) -> Vec<String> {
+        rows.into_iter().map(|(t, _)| t).collect()
+    }
+
+    /// NEX-159: clap's values at once; `--since` presets, `last` only
+    /// where it works.
+    #[test]
+    fn enum_values_and_since_presets() {
+        assert_eq!(
+            texts("activity --type ", &[]),
+            ["push", "force-push", "merge", "branch"]
+        );
+        assert_eq!(texts("activity --type f", &[]), ["force-push"]);
+        assert_eq!(
+            texts("watch pr o/r#1 --until ", &[]),
+            ["checks", "failure", "ready", "merged", "review"]
+        );
+        assert_eq!(
+            texts("activity --since ", &[]),
+            ["30m", "12h", "1d", "7d", "30d", "last"]
+        );
+        assert_eq!(
+            texts("landed --since ", &[]),
+            ["30m", "12h", "1d", "7d", "30d"]
+        );
+        let rows = with_values("activity --since l", None);
+        assert_eq!(rows, [("last".into(), "since I last looked".into())]);
+    }
+
+    /// NEX-159: repos and logins from the session's values.
+    #[test]
+    fn repos_and_logins_come_from_the_values() {
+        assert_eq!(
+            texts_of(with_values("activity --repo ", None)),
+            ["cli/cli", "org/api", "org/web"]
+        );
+        assert_eq!(
+            texts_of(with_values("landed --repo api", None)),
+            ["org/api"]
+        );
+        assert_eq!(
+            texts_of(with_values("sync --full --repo org/", None)),
+            ["org/api", "org/web"]
+        );
+        assert_eq!(
+            texts_of(with_values("activity --actor ", None)),
+            ["lena", "mkoenig"]
+        );
+        assert_eq!(
+            texts_of(with_values("pr request-review o/r#1 ", None)),
+            ["<LOGIN>", "lena", "mkoenig", "--help"]
+        );
+        assert!(texts("activity --repo ", &[]).is_empty(), "no values yet");
+    }
+
+    /// NEX-159: `<PR>` is named, then the chosen PR, then the others,
+    /// each with its title; the chosen PR is not offered twice.
+    #[test]
+    fn pr_refs_come_chosen_first_with_their_titles() {
+        let chosen = Some(("cli/cli#7", "Add a flag"));
+        let rows = with_values("pr show ", chosen);
+        assert_eq!(rows[0].0, "<PR>");
+        assert_eq!(
+            rows[1..3],
+            [
+                ("cli/cli#7".into(), "Add a flag".into()),
+                ("org/api#12".into(), "Fix token refresh".into()),
+            ]
+        );
+        assert_eq!(
+            texts_of(with_values("pr show ", chosen)).len(),
+            4,
+            "+ --help"
+        );
+        assert_eq!(
+            texts_of(with_values("ci org", None)),
+            ["org/api#12"],
+            "a typed word: only matches"
+        );
+        assert_eq!(texts_of(with_values("pr approve 12", None)), ["org/api#12"]);
+        assert!(
+            texts_of(with_values("pr approve o/r#1 ", chosen))
+                .iter()
+                .all(|t| !t.contains('#')),
+            "no PR after the PR"
+        );
+    }
+
+    /// NEX-159: a flag given once is not offered again; one that repeats
+    /// is.
+    #[test]
+    fn used_flags_are_dropped() {
+        assert_eq!(
+            texts("activity --repo o/r ", &[]),
+            ["--actor", "--type", "--since", "--help"]
+        );
+        assert_eq!(
+            texts("activity --type push --", &[]),
+            ["--repo", "--actor", "--type", "--since", "--help"]
+        );
+        assert_eq!(
+            texts("pr list --section Involved --", &[]),
+            ["--needs-review", "--help"]
+        );
+    }
+
     /// NEX-52: a completed title reads back as itself, apostrophes and all.
     #[test]
     fn titles_are_quoted_for_the_bar_parser() {
@@ -545,6 +806,8 @@ mod tests {
                 aliases: &BTreeMap::new(),
                 sections: &[],
                 history: &[],
+                values: &Values::default(),
+                chosen: None,
             },
         );
         assert_eq!((c.start, c.word.as_str()), (18, "My"));

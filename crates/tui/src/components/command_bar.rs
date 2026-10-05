@@ -456,6 +456,7 @@ mod tests {
         aliases: BTreeMap<String, String>,
         sections: Vec<String>,
         history: Vec<String>,
+        values: ngt_core::complete::Values,
     }
 
     impl World {
@@ -464,6 +465,7 @@ mod tests {
                 aliases: BTreeMap::new(),
                 sections: vec!["My PRs".into(), "Involved".into()],
                 history: history.iter().map(|s| (*s).to_owned()).collect(),
+                values: ngt_core::complete::Values::default(),
             }
         }
 
@@ -472,6 +474,8 @@ mod tests {
                 aliases: &self.aliases,
                 sections: &self.sections,
                 history: &self.history,
+                values: &self.values,
+                chosen: None,
             }
         }
     }

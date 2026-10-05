@@ -790,6 +790,7 @@ fn kinds(seen: &[Update]) -> Vec<String> {
             Update::Account { label, previous } => format!("account {label} was {previous:?}"),
             Update::Section(v) => format!("section {:?}", numbers(v)),
             Update::Syncing(on) => format!("syncing {on}"),
+            Update::Values(_) => "values".into(),
             other => format!("{other:?}"),
         })
         .collect()
@@ -821,6 +822,7 @@ async fn paints_from_cache_then_syncs() {
             [
                 "account me@github.com was None",
                 "section [1]",
+                "values",
                 "syncing true",
                 "section [2, 1]",
                 "syncing false"
@@ -1576,8 +1578,10 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
             [
                 "account alice@github.com was None",
                 "section [1]",
+                "values",
                 "account bob@github.com was Some(\"alice@github.com\")",
                 "section [2]",
+                "values",
                 "syncing true",
                 "section [3, 2]",
                 "syncing false",
@@ -2722,6 +2726,45 @@ async fn history_survives_a_restart() {
         matches!(&u, Update::History(h) if h == &["sync", "pr show org/app#1"]),
         "{u:?}"
     );
+}
+
+/// NEX-159: the draft switch is saved per account and comes back after a
+/// restart, before the first section, so drafts never flash on screen.
+#[tokio::test(start_paused = true)]
+async fn the_draft_switch_survives_a_restart() {
+    use crate::prefs::Prefs;
+    fresh_clock();
+    let state_dir = Dir::new("prefs-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, _state, dir) = open_session("prefs").await;
+    assert!(
+        run.seen
+            .iter()
+            .any(|u| matches!(u, Update::Prefs(p) if *p == Prefs::default())),
+        "{:?}",
+        kinds(&run.seen)
+    );
+    run.send(Command::HideDrafts(true)).await;
+    // Commands run in order: once this answers, the choice is saved.
+    run.send(Command::Find(target("org/app", 1))).await;
+    run.until(|u| matches!(u, Update::Found { .. })).await;
+    drop(run);
+
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let (connect, _) = connects(vec![]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Section(_))).await;
+    let prefs = run
+        .seen
+        .iter()
+        .position(|u| matches!(u, Update::Prefs(p) if *p == Prefs { hide_drafts: true }));
+    let section = run
+        .seen
+        .iter()
+        .position(|u| matches!(u, Update::Section(_)));
+    assert!(prefs.is_some() && prefs < section, "{:?}", kinds(&run.seen));
+    let file = crate::prefs::file(&state_dir.0, &owner().account);
+    assert_eq!(crate::prefs::load(&file), Prefs { hide_drafts: true });
 }
 
 mod writes {

@@ -134,7 +134,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | none | `tool agent-context <id> --format md` | `agent_context` | read, untrusted text tagged |
 | `w` on a PR | `tool watch pr <id>` (NDJSON events) | none | stream |
 
-Merge (`m`) is dropped (NEX-30): the browser does it better. Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`.
+Merge (`m`) is dropped (NEX-30): the browser does it better. Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`); Ctrl and a letter switches something on or off (Ctrl-D drafts; founder, 2026-10-05, NEX-159). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`.
 
 Output rules for the CLI: human text on a TTY, JSON when piped; `--json` everywhere, `--ndjson` and `--fields` on the record commands; `NO_COLOR` turns colour off; errors as JSON on stderr with `code` and `remediation`; exit statuses in `docs/specs/cli.md`. The MCP tool list stays small and lazy-loaded; a short skill file and `AGENTS.md` teach agents the entry point and progressive `--help` discovery.
 

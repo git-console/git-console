@@ -116,6 +116,14 @@ const KEYS: &[Entry] = &[
         priority: 4,
     },
     crate::keys::COPY,
+    // Ctrl switches (founder, 2026-10-05, NEX-159), as in k9s: lowercase
+    // acts on the item, Shift opens a view.
+    Entry {
+        keys: &[Key::ctrl('d')],
+        hint: "ctrl-d",
+        label: "hide/show drafts",
+        priority: 5,
+    },
 ];
 
 const OPEN: usize = 0;
@@ -128,6 +136,7 @@ const SECTION: usize = 6;
 const BROWSE: usize = 7;
 const CI: usize = 8;
 const DIFF: usize = 9;
+const DRAFTS: usize = 11;
 
 /// The `/` filter: the text being typed, and the last filter that parsed.
 struct FilterState {
@@ -156,6 +165,15 @@ pub struct PrListView {
     filter: Option<FilterState>,
     /// Positions in `prs()` of the rows that pass the filter, in list order.
     shown: Vec<usize>,
+    /// Drafts are hidden (Ctrl-D, NEX-159); saved per account by the
+    /// session.
+    hide_drafts: bool,
+    /// Drafts that pass the `/` filter but the switch hides.
+    drafts_hidden: usize,
+    /// The time of the last frame: `ci:` filters on the CI shown then
+    /// (NEX-159). A section update filters again, so it lags at most one
+    /// poll behind the frame.
+    now_ms: Cell<i64>,
     syncing: bool,
     /// The selected PR left the list in the last update: said once in the
     /// status line, until the next key.
@@ -181,6 +199,9 @@ impl PrListView {
             view: None,
             filter: None,
             shown: Vec::new(),
+            hide_drafts: false,
+            drafts_hidden: 0,
+            now_ms: Cell::new(0),
             syncing: false,
             left: None,
             said: None,
@@ -231,13 +252,21 @@ impl PrListView {
     /// place (clamped). The list order never changes.
     fn refilter(&mut self, keep: Option<PrId>, first: bool) {
         let filter = self.filter.as_ref().map(|f| &f.applied);
+        let now = self.now_ms.get();
+        let mut drafts = 0;
         self.shown = self
             .prs()
             .iter()
             .enumerate()
-            .filter(|(_, p)| filter.is_none_or(|f| f.matches(p)))
+            .filter(|(_, p)| filter.is_none_or(|f| f.matches(p, now)))
+            .filter(|(_, p)| {
+                let hide = self.hide_drafts && p.is_draft;
+                drafts += usize::from(hide);
+                !hide
+            })
             .map(|(i, _)| i)
             .collect();
+        self.drafts_hidden = drafts;
         self.cursor.set_total(self.shown.len());
         let found = keep.and_then(|id| {
             (0..self.shown.len()).find(|&pos| self.shown_pr(pos).is_some_and(|p| p.id == id))
@@ -306,6 +335,8 @@ impl PrListView {
             self.view = None;
             self.shown.clear();
             self.filter = None;
+            self.hide_drafts = false;
+            self.drafts_hidden = 0;
             self.blocked = None;
             self.syncing = false;
             self.cursor = ListCursor::new(0);
@@ -373,7 +404,8 @@ impl PrListView {
             Some(_) => (format!("({n})"), t.title),
         };
         let mut spans = self.tabs(ctx, &count, count_style, false);
-        let filter = self.filter_span(ctx);
+        let mut filter: Vec<Span<'static>> = self.filter_span(ctx).into_iter().collect();
+        filter.extend(self.drafts_span(ctx));
         spans.extend(filter.clone());
         let has_data = self.sync().is_some_and(|s| s.last_synced_at_ms.is_some());
         let note = match self.sync().and_then(|s| s.last_synced_at_ms) {
@@ -395,6 +427,17 @@ impl PrListView {
         let rest = usize::from(width_cells).saturating_sub(used);
         spans.push(Span::raw(t.icons.rule.repeat(rest)));
         Line::from(spans)
+    }
+
+    /// `drafts hidden (3)` while Ctrl-D hides drafts (NEX-159): hidden rows
+    /// are always counted.
+    fn drafts_span(&self, ctx: &Ctx<'_>) -> Option<Span<'static>> {
+        self.hide_drafts.then(|| {
+            Span::styled(
+                format!("drafts hidden ({}) ", self.drafts_hidden),
+                ctx.theme.warn,
+            )
+        })
     }
 
     /// `/query (12 of 347)` while a filter is set.
@@ -635,6 +678,15 @@ impl PrListView {
     }
 }
 
+/// `1 draft`, `3 drafts`.
+fn count(n: usize, what: &str) -> String {
+    if n == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{n} {what}s")
+    }
+}
+
 /// A short wait: "40s", "3m". Rounded up, so it never reads "0s".
 fn wait(now_ms: i64, at_ms: i64) -> String {
     let secs = u64::try_from(at_ms - now_ms).unwrap_or(0).div_ceil(1_000);
@@ -828,6 +880,8 @@ impl Component for PrListView {
         match index {
             CLEAR => self.filter.is_some(),
             SECTION => self.sections.len() > 1,
+            // While the filter has the keys, Ctrl-D deletes a character.
+            DRAFTS => !self.typing(),
             BROWSE | CI | DIFF => self.selected().is_some(),
             _ => true,
         }
@@ -871,6 +925,12 @@ impl Component for PrListView {
                 return self
                     .selected()
                     .map_or(Action::Consumed, |p| Action::Diff(Box::new(p.clone())));
+            }
+            DRAFTS => {
+                let keep = self.selected().map(|p| p.id.clone());
+                self.hide_drafts = !self.hide_drafts;
+                self.refilter(keep, false);
+                return Action::Send(Command::HideDrafts(self.hide_drafts));
             }
             BROWSE => {
                 return self.selected().map_or(Action::Consumed, |p| {
@@ -939,6 +999,11 @@ impl Component for PrListView {
                 ..
             } => self.blocked = Some((message.clone(), remediation.clone())),
             Update::Account { label, .. } => self.set_account(label),
+            Update::Prefs(prefs) if prefs.hide_drafts != self.hide_drafts => {
+                let keep = self.selected().map(|p| p.id.clone());
+                self.hide_drafts = prefs.hide_drafts;
+                self.refilter(keep, false);
+            }
             // Other views' events: a new session event needs no edit here.
             _ => {}
         }
@@ -946,6 +1011,7 @@ impl Component for PrListView {
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
+        self.now_ms.set(ctx.now_ms);
         let [title, body, status] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Fill(1),
@@ -990,15 +1056,30 @@ impl Component for PrListView {
         }
 
         if self.view.is_some() && !self.prs().is_empty() && self.shown.is_empty() {
-            let query = self.filter.as_ref().map_or("", |f| f.input.value());
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::raw(""),
-                    Line::raw(format!("   No PRs match /{}", clean(query))),
-                    Line::styled("   Esc to clear the filter.", t.dim),
-                ]),
-                body,
-            );
+            let query = self
+                .filter
+                .as_ref()
+                .map(|f| f.input.value())
+                .filter(|q| !q.trim().is_empty());
+            let mut lines = vec![Line::raw("")];
+            match query {
+                Some(q) => lines.push(Line::raw(format!("   No PRs match /{}", clean(q)))),
+                None => lines.push(Line::raw("   No PRs to show.")),
+            }
+            // NEX-159: say what the switch hides, and how to show it.
+            if self.drafts_hidden > 0 {
+                lines.push(Line::styled(
+                    format!(
+                        "   {} hidden: ctrl-d shows drafts.",
+                        count(self.drafts_hidden, "draft")
+                    ),
+                    t.dim,
+                ));
+            }
+            if query.is_some() {
+                lines.push(Line::styled("   Esc to clear the filter.", t.dim));
+            }
+            frame.render_widget(Paragraph::new(lines), body);
             return;
         }
 

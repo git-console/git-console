@@ -264,6 +264,9 @@ pub struct App {
     aliases: BTreeMap<String, String>,
     /// This account's command-bar history, newest first.
     history: Vec<String>,
+    /// What the bar completes values from, as the session read it
+    /// (NEX-159).
+    values: std::sync::Arc<ngt_core::complete::Values>,
     flow: Option<Flow>,
     /// The PR a view asked to open (Enter in `:landed`), until it is found
     /// or fails. A newer ask replaces it.
@@ -324,6 +327,7 @@ impl App {
             section_titles,
             aliases: BTreeMap::new(),
             history: Vec::new(),
+            values: std::sync::Arc::default(),
             flow: None,
             finding: None,
             ci_target: None,
@@ -760,7 +764,19 @@ impl App {
         self.bar.is_some()
     }
 
+    /// The chosen PR as the bar completes it: `owner/name#123` and its
+    /// title (NEX-159).
+    fn bar_chosen(&self) -> Option<(String, String)> {
+        self.top().chosen_pr().map(|p| {
+            (
+                format!("{}#{}", p.pr_ref.full_name, p.pr_ref.number),
+                p.title.clone(),
+            )
+        })
+    }
+
     fn bar_key(&mut self, key: KeyEvent) {
+        let chosen = self.bar_chosen();
         let Some(bar) = self.bar.as_mut() else {
             return;
         };
@@ -768,6 +784,8 @@ impl App {
             aliases: &self.aliases,
             sections: &self.section_titles,
             history: &self.history,
+            values: &self.values,
+            chosen: chosen.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
         };
         match bar.handle_key(key, ctx) {
             BarEvent::None => {}
@@ -1585,6 +1603,7 @@ impl App {
                 self.notify(pr, text, bad);
             }
             Update::History(lines) => self.history.clone_from(lines),
+            Update::Values(values) => self.values = values.clone(),
             // What `o` did (NEX-70): the view on top asked.
             Update::Browsing { url } => self.top_mut().say(format!("opening {url}"), false),
             Update::BrowseFailed { message } => self.top_mut().say(message.clone(), true),
@@ -1683,10 +1702,13 @@ impl App {
             self.links.take();
         }
         if let Some(bar) = &self.bar {
+            let chosen = self.bar_chosen();
             let ctx = Context {
                 aliases: &self.aliases,
                 sections: &self.section_titles,
                 history: &self.history,
+                values: &self.values,
+                chosen: chosen.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
             };
             bar.render(frame, body, &self.theme, ctx);
         }

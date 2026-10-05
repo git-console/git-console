@@ -85,6 +85,88 @@ fn a_filter_keystroke_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-159: the state tokens (`ci:`, `review:`, `is:conflict`, `org:`,
+/// `|`) filter 1,000 rows with drafts hidden and repaint within the frame
+/// budget. `ci:` reads the CI as shown, which checks the retention.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_filter_keystroke_with_state_tokens_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::new(
+        KeyCode::Char('d'),
+        crossterm::event::KeyModifiers::CONTROL,
+    ));
+    app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+    let text = "ci:fail|pending -is:conflict review:required|changes org:example author:a|b";
+    let mut times: Vec<Duration> = Vec::new();
+    for _ in 0..10 {
+        for c in text.chars() {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            times.push(start.elapsed());
+        }
+        for _ in text.chars() {
+            app.handle_key(KeyEvent::from(KeyCode::Backspace));
+        }
+    }
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("state filter key to frame: median {median:?}, p99 {p99:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// NEX-159: the bar ranks the most values the session sends (1,000
+/// repos, 500 logins, 200 PRs) on each key within the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_bar_keystroke_with_full_values_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let values = ngt_core::complete::Values {
+        repos: (0..1_000)
+            .map(|n| format!("example-org/service-{n}"))
+            .collect(),
+        logins: (0..500).map(|n| format!("author-{n}")).collect(),
+        prs: (0..200)
+            .map(|n| {
+                (
+                    format!("example-org/service-{n}#{n}"),
+                    format!("Refactor the session token refresh path ({n})"),
+                )
+            })
+            .collect(),
+    };
+    app.update(&ngt_core::session::Update::Values(std::sync::Arc::new(
+        values,
+    )));
+    let mut times: Vec<Duration> = Vec::new();
+    for line in ["activity --repo service-9", "pr show service-1"] {
+        app.handle_key(KeyEvent::from(KeyCode::Char(':')));
+        for _ in 0..10 {
+            for c in line.chars() {
+                let start = Instant::now();
+                app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                times.push(start.elapsed());
+            }
+            for _ in line.chars() {
+                app.handle_key(KeyEvent::from(KeyCode::Backspace));
+            }
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+    }
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("bar values key to frame: median {median:?}, p99 {p99:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
 /// NEX-42: each letter typed into the `:` bar completes, ranks by a full
 /// history (500 lines) and repaints within the frame budget.
 #[test]

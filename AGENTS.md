@@ -706,6 +706,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   review, so a reply after an approval reads COMMENTED; each person's
   opinion is in `latestOpinionatedReviews`. Show the decision through
   `PrDetailsView::review_now()`, never `review()` alone.
+- `/` filter terms answer yes, no or unknown (NEX-159): an unknown value
+  fails the term and its negation, so `-is:conflict` never shows a PR as
+  clean. A new state term must keep that. `ci:` reads `PrDetailsView::ci`
+  at the frame's time, never the stored field.
+- The bar's values (`complete::Values`) come from the session after
+  connect, sync and new events (`Update::Values`). A GROUP BY over every
+  stored event took 55 ms on the busy cache; bound such reads by time.
+  An update the session sends at connect shows in the sequences of
+  `paints_from_cache_then_syncs` and the account-switch test.
 - A secondary read must return a typed `stops_all()` error after storing
   its outcome, so callers stop later sections too: only a rate limit or a
   refused token. A stored cooldown alone does not stop requests already in

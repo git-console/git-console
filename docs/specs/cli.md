@@ -107,6 +107,57 @@ error or help), ↑ and ↓ walk the history by prefix. Text inputs
 take the readline keys and, with the kitty keyboard protocol, Cmd keys
 (`docs/specs/terminals.md`).
 
+Values in the bar (NEX-159): after a flag, the popup lists its values
+at once: clap's values (`--type`, `--until`), presets for `--since`
+(`30m`, `12h`, `1d`, `7d`, `30d`, and `last` in `activity`), repos for
+`--repo` (every repo in the cache, by name), and logins for `--actor`
+(PR authors and the actors of the last 30 days of events, newest first).
+For a `<PR>` the popup names the argument, then lists the selected PR,
+then the PRs opened last and the newest updated (at most 200), each with
+its title; `<LOGIN>` lists the logins. A typed word keeps only the values
+that hold it. The session reads these lists from the cache after it
+connects, after each sync and after new events, and sends them to the
+bar: a key never reads the cache. A flag that was given is not offered
+again, unless it repeats (`--type`).
+
+The list filter (`/`, NEX-41, NEX-159) is local: it filters the rows on
+screen and never asks the host. Terms are split on spaces, and every
+term must match. A term with an upper-case letter matches case; others
+ignore it. A plain term matches the title, `owner/repo`, `#number`, the
+author or a label. `-` before a term excludes. `|` inside a term is OR:
+`repo:api|web`, `ci:fail|pending`, `fix|bump`.
+
+| Term | Matches |
+|---|---|
+| `author:x`, `@x` | the author's login holds `x` |
+| `repo:x` | `owner/repo` holds `x` |
+| `org:x` | the owner holds `x` |
+| `label:x` | a label holds `x` |
+| `is:draft`, `is:open`, `is:closed`, `is:merged`, `is:bot` | the state |
+| `is:conflict` | GitHub says the head conflicts with the base (an open PR only) |
+| `ci:fail`, `ci:pass`, `ci:pending`, `ci:none`, `ci:unknown` | the CI the list shows: `fail` is failure or error, `pending` also counts workflows that wait for approval, `none` is no checks |
+| `review:approved`, `review:changes`, `review:required`, `review:unknown` | the review state the list shows: GitHub's decision; with none, what reviewers said |
+
+A value ngt does not know matches neither a term nor its negation:
+CI not read or maybe expired, a review not read, or a merge check that
+GitHub has not finished or ngt has not read for the head. So
+`-is:conflict` never shows a PR as free of conflicts when that is not
+known, and `-ci:fail` never shows unknown CI as "not failing". With no
+decision from GitHub, whether a review is required is not known: such a
+PR is in neither `review:required` nor `-review:required`. There is no
+`review:none`: only the PR view reads the base's rules that say "no
+review required". `ci:unknown` and `review:unknown` find the rows ngt
+does not know. An unknown field or value is an error under the input;
+the last good result stays. The header says `/text (n of m)`.
+
+Ctrl-D in the list hides drafts or shows them again (NEX-159). While
+the `/` input has the keys, Ctrl-D deletes a character there. The header
+says `drafts hidden (3)`: the drafts that pass the `/` filter. It works
+together with `/` and does not change the section's query. The choice
+is per account, in `<state dir>/prefs/<host>-<user id>.json` (0600), and
+comes back after a restart. A file that cannot be read gives the
+default: drafts show.
+
 Views (NEX-158, as in k9s): `activity`, `landed`, `next`, `ci` (the
 board) and `search` open top-level views. A top-level view replaces
 every view above the PR list, so the breadcrumb starts with it, and Esc
@@ -117,7 +168,8 @@ they open on top of the view they come from. `[` and Esc go back, `]`
 goes forward again, `-` switches between the last two views; opening a
 view drops what `]` would show. The keys follow one rule: a lowercase
 letter acts on the chosen item, Shift and a letter opens a view (`A`
-activity, `L` landed, `C` checks).
+activity, `L` landed, `C` checks), and Ctrl and a letter switches
+something on or off (Ctrl-D drafts; founder, 2026-10-05, as in k9s).
 
 | Command | TUI `:` bar | CLI |
 |---|---|---|

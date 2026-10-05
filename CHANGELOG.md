@@ -6,6 +6,17 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Added
+- The list filter (`/`) takes `org:`, `ci:fail|pass|pending|none|unknown`,
+  `review:approved|changes|required|unknown` and `is:conflict`, and `|`
+  for OR inside a term (`repo:api|web`). A value ngt does not know
+  matches neither a term nor its negation (NEX-159).
+- Ctrl-D in the PR list hides drafts; the header counts them. The choice is
+  saved per account (NEX-159).
+- The `:` bar completes values: clap's values (`--type`), `--since`
+  presets, repos, logins, and PRs (the selected one first, with titles).
+  A flag that was given is not offered again (NEX-159).
+
 ### Changed
 - The diff reads syntax colour for the file you land on first, then for
   the next two files in the background, so it is often there before you

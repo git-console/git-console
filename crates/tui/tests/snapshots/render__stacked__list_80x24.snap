@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "harness(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +7  <q> quit "
+" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +8  <q> quit "
 " [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
 " C R REPO                # TITLE                                AUTHOR      UPD "
 " ✗ ◦ api-gateway     #4812 [stack 3/7] Fix token refresh race ⋯ mkoenig     12m "
