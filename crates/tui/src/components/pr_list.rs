@@ -11,7 +11,7 @@ use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
 use ngt_core::filter::Filter;
 use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
 use ngt_core::web::Page;
-use ngt_proto::{PrId, PrState};
+use ngt_proto::{Mergeable, PrId, PrState};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -657,48 +657,116 @@ fn incomplete_count(n: usize, total: Option<u64>) -> String {
 /// Column widths for a terminal width. Columns drop as it narrows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Columns {
+    /// The conflict glyph after CI and review (NEX-160). Narrower lists
+    /// tag a conflict in the title instead.
+    conflict: bool,
     repo: usize,
     number: usize,
     title: usize,
     author: usize,
     labels: usize,
+    /// Lines added and removed (NEX-160).
+    size: usize,
+    /// Files changed (NEX-160).
+    files: usize,
     comments: usize,
     created: usize,
     updated: usize,
 }
 
-fn columns(total: u16) -> Columns {
+/// `+1.2k −340`: two counts of at most 5 cells each (NEX-160).
+const SIZE_CELLS: usize = 11;
+/// From 200 columns the title stops here, and the labels get the rest
+/// (NEX-160): a longer title row is mostly blank.
+const TITLE_CAP: usize = 80;
+
+impl Columns {
+    /// Lead space and the glyphs, each with a space after it.
+    fn lead(&self) -> usize {
+        if self.conflict { 7 } else { 5 }
+    }
+
+    /// Every cell but the title's.
+    fn fixed(&self) -> usize {
+        self.lead()
+            + [
+                self.repo,
+                self.number,
+                self.author,
+                self.labels,
+                self.size,
+                self.files,
+                self.comments,
+                self.created,
+                self.updated,
+            ]
+            .iter()
+            .filter(|w| **w > 0)
+            .map(|w| w + 1)
+            .sum::<usize>()
+    }
+}
+
+/// `one_repo`: every row on screen is in one repo, so a narrow list
+/// leaves the repo out (NEX-160); the header names it.
+fn columns(total: u16, one_repo: bool) -> Columns {
     let total = usize::from(total);
     let wide = total >= 140;
+    let full = total >= 200;
     let mut c = Columns {
-        repo: if wide { 28 } else { 14 },
+        conflict: wide,
+        repo: match (wide, one_repo) {
+            (true, _) => 28,
+            (false, true) => 0,
+            (false, false) => 14,
+        },
         number: if wide { 7 } else { 6 },
         title: 0,
         author: if wide { 16 } else { 10 },
-        labels: if wide { 24 } else { 0 },
+        labels: match (full, wide) {
+            (true, _) => 24,
+            (false, true) => 16,
+            (false, false) => 0,
+        },
+        size: if wide { SIZE_CELLS } else { 0 },
+        files: if full { 5 } else { 0 },
         comments: if wide { 4 } else { 0 },
         created: if wide { 4 } else { 0 },
         updated: 4,
     };
-    // Lead space, two glyphs, and a space after every column.
-    let fixed = |c: &Columns| {
-        5 + [
-            c.repo, c.number, c.author, c.labels, c.comments, c.created, c.updated,
-        ]
-        .iter()
-        .filter(|w| **w > 0)
-        .map(|w| w + 1)
-        .sum::<usize>()
-    };
     // Keep at least 12 cells of title: drop author, then repo.
-    if total.saturating_sub(fixed(&c)) < 12 {
+    if total.saturating_sub(c.fixed()) < 12 {
         c.author = 0;
     }
-    if total.saturating_sub(fixed(&c)) < 12 {
+    if total.saturating_sub(c.fixed()) < 12 {
         c.repo = 0;
     }
-    c.title = total.saturating_sub(fixed(&c) + 1);
+    c.title = total.saturating_sub(c.fixed() + 1);
+    if full && c.title > TITLE_CAP {
+        c.labels += c.title - TITLE_CAP;
+        c.title = TITLE_CAP;
+    }
     c
+}
+
+/// A count in at most 4 cells: `340`, `1.2k`, `56k`, `1.2M` (NEX-160).
+/// It cuts, never rounds up, as ages do.
+fn compact(n: u64) -> String {
+    const UNITS: [&str; 6] = ["k", "M", "G", "T", "P", "E"];
+    if n < 1_000 {
+        return n.to_string();
+    }
+    let (mut base, mut unit) = (1_000u64, 0);
+    while n / base >= 1_000 && unit + 1 < UNITS.len() {
+        base *= 1_000;
+        unit += 1;
+    }
+    let whole = n / base;
+    if whole < 10 {
+        format!("{whole}.{}{}", (n % base) / (base / 10), UNITS[unit])
+    } else {
+        format!("{whole}{}", UNITS[unit])
+    }
 }
 
 impl Component for PrListView {
@@ -926,18 +994,34 @@ impl Component for PrListView {
             return;
         }
 
-        let c = columns(body.width);
         let [head, rows] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+        let view = self
+            .viewport
+            .get()
+            .resize(usize::from(rows.height), self.shown.len())
+            .follow(self.cursor.selected());
+        self.viewport.set(view);
+        // NEX-160: the repo, when every row on screen is in it.
+        let mut on_screen = view.range().filter_map(|pos| self.shown_pr(pos));
+        let one_repo = on_screen
+            .next()
+            .map(|p| &p.pr_ref.full_name)
+            .filter(|name| on_screen.all(|p| p.pr_ref.full_name == **name));
+        let c = columns(body.width, one_repo.is_some());
         let ell = t.icons.ellipsis;
-        let mut header = String::from(" C R ");
+        let mut header = String::from(if c.conflict { " C R M " } else { " C R " });
         if c.repo > 0 {
             header.push_str(&fit("REPO", c.repo, ell));
             header.push(' ');
         }
         header.push_str(&right("#", c.number, ell));
         header.push(' ');
-        header.push_str(&fit("TITLE", c.title, ell));
+        let title = match one_repo.filter(|_| c.repo == 0) {
+            Some(repo) => format!("TITLE in {repo}"),
+            None => "TITLE".into(),
+        };
+        header.push_str(&fit(&title, c.title, ell));
         header.push(' ');
         for (w, name) in [(c.labels, "LABELS"), (c.author, "AUTHOR")] {
             if w > 0 {
@@ -945,20 +1029,19 @@ impl Component for PrListView {
                 header.push(' ');
             }
         }
-        for (w, name) in [(c.comments, "CMT"), (c.created, "AGE"), (c.updated, "UPD")] {
+        for (w, name) in [
+            (c.size, "SIZE"),
+            (c.files, "FILES"),
+            (c.comments, "CMT"),
+            (c.created, "AGE"),
+            (c.updated, "UPD"),
+        ] {
             if w > 0 {
                 header.push_str(&right(name, w, ell));
                 header.push(' ');
             }
         }
         frame.render_widget(Line::styled(header, t.dim), head);
-
-        let view = self
-            .viewport
-            .get()
-            .resize(usize::from(rows.height), self.shown.len())
-            .follow(self.cursor.selected());
-        self.viewport.set(view);
         let marks = self
             .filter
             .as_ref()
@@ -1086,6 +1169,26 @@ fn row(
         Span::styled(rv, rv_style),
         Span::raw(" "),
     ];
+    // NEX-160: GitHub's `mergeable` for the head. Only a conflict gets a
+    // mark, and only on an open PR; "no conflicts" gets none.
+    let mergeable = pr
+        .details
+        .as_ref()
+        .and_then(|d| d.mergeable)
+        .map(|(m, _)| m);
+    let open = pr.state == PrState::Open;
+    let conflicts = open && mergeable == Some(Mergeable::Conflicting);
+    if c.conflict {
+        let (glyph, style) = match mergeable {
+            _ if !open => (" ", Style::new()),
+            Some(Mergeable::Mergeable) => (" ", Style::new()),
+            Some(Mergeable::Conflicting) => (t.icons.conflict, t.alert),
+            // GitHub is still checking, or not read for this head.
+            Some(Mergeable::Unknown) | None => (t.icons.unknown, t.dim),
+        };
+        spans.push(Span::styled(glyph, style));
+        spans.push(Span::raw(" "));
+    }
     let mark = t.matched;
     if c.repo > 0 {
         let name = pr.pr_ref.full_name.as_str();
@@ -1117,6 +1220,9 @@ fn row(
         (PrState::Open, true) => "[draft] ",
         (PrState::Open, false) => "",
     });
+    if conflicts && !c.conflict {
+        title.push_str("[conflict] ");
+    }
     // NEX-39: its layer in a native stack.
     if let Some(Some(place)) = pr.details.as_ref().and_then(|d| d.stack.as_ref()) {
         title.push_str(&format!("[stack {}/{}] ", place.position, place.size));
@@ -1148,6 +1254,30 @@ fn row(
         spans.extend(marked(fit(&author, c.author, ell), marks, mark));
         spans.push(Span::raw(" "));
     }
+    if c.size > 0 {
+        let size = pr.details.as_ref().and_then(|d| d.size);
+        match size {
+            None => spans.push(Span::styled(right("?", c.size, ell), t.dim)),
+            Some(s) => {
+                // Each count right-aligned in its half, so they line up.
+                let half = (c.size - 1) / 2;
+                let added = format!("+{}", compact(s.additions));
+                let removed = format!("{}{}", t.icons.minus, compact(s.deletions));
+                spans.push(Span::styled(right(&added, c.size - 1 - half, ell), t.added));
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(right(&removed, half, ell), t.removed));
+            }
+        }
+        spans.push(Span::raw(" "));
+    }
+    if c.files > 0 {
+        let files = pr.details.as_ref().and_then(|d| d.size);
+        match files {
+            None => spans.push(Span::styled(right("?", c.files, ell), t.dim)),
+            Some(s) => spans.push(Span::raw(right(&s.changed_files.to_string(), c.files, ell))),
+        }
+        spans.push(Span::raw(" "));
+    }
     let mut text = String::new();
     if c.comments > 0 {
         text.push_str(&right(&pr.comments_count.to_string(), c.comments, ell));
@@ -1175,26 +1305,60 @@ mod tests {
     #[test]
     fn columns_fit_every_width_without_panic() {
         for w in 0..=260u16 {
-            let c = columns(w);
-            let used = 5
-                + [
-                    c.repo, c.number, c.author, c.labels, c.comments, c.created, c.updated,
-                ]
-                .iter()
-                .filter(|x| **x > 0)
-                .map(|x| x + 1)
-                .sum::<usize>()
-                + c.title
-                + 1;
-            if w >= 40 {
-                assert!(used <= usize::from(w), "width {w}: {c:?}");
+            for one_repo in [false, true] {
+                let c = columns(w, one_repo);
+                let used = c.fixed() + c.title + 1;
+                if w >= 40 {
+                    assert!(used <= usize::from(w), "width {w}: {c:?}");
+                }
+                if w >= 200 {
+                    assert_eq!(used, usize::from(w), "width {w}: {c:?}");
+                }
             }
         }
-        let c80 = columns(80);
+        let c80 = columns(80, false);
         assert_eq!(
-            (c80.repo, c80.author, c80.title, c80.labels),
-            (14, 10, 36, 0)
+            (c80.repo, c80.author, c80.title, c80.labels, c80.size),
+            (14, 10, 36, 0, 0)
         );
-        assert!(columns(200).labels > 0);
+        assert!(!c80.conflict);
+        assert!(columns(200, false).labels > 0);
+    }
+
+    /// NEX-160: from 140 columns the size and the conflict mark; from 200
+    /// the title stops at 80 cells; a narrow list of one repo leaves the
+    /// repo out.
+    #[test]
+    fn wide_lists_give_room_to_size_and_conflicts() {
+        let c140 = columns(140, false);
+        assert!(c140.conflict);
+        assert_eq!((c140.size, c140.files), (SIZE_CELLS, 0));
+        assert!(c140.title >= 30, "{c140:?}");
+        for w in [200, 260] {
+            let c = columns(w, false);
+            assert_eq!((c.title, c.files), (TITLE_CAP, 5), "{w}");
+        }
+        assert!(columns(260, false).labels > columns(200, false).labels);
+        let narrow = columns(80, true);
+        assert_eq!((narrow.repo, narrow.title), (0, 51));
+        assert_eq!(columns(200, true).repo, 28, "wide lists keep the repo");
+    }
+
+    #[test]
+    fn counts_fit_four_cells_and_never_round_up() {
+        for (n, text) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1.0k"),
+            (1_299, "1.2k"),
+            (9_999, "9.9k"),
+            (10_000, "10k"),
+            (999_999, "999k"),
+            (1_000_000, "1.0M"),
+            (123_456_789, "123M"),
+            (u64::MAX, "18E"),
+        ] {
+            assert_eq!(compact(n), text, "{n}");
+        }
     }
 }

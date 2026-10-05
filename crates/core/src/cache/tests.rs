@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use ngt_proto::{AccountId, CiState, Host, PrId, PrState, ReviewDecision};
+use ngt_proto::{AccountId, CiState, Host, Mergeable, PrId, PrState, ReviewDecision};
 use rusqlite::Connection;
 
 use super::*;
@@ -77,6 +77,8 @@ fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>)
         head_at_ms: None,
         review_known: true,
         opinions: None,
+        size: None,
+        mergeable: None,
     });
     p
 }
@@ -1641,6 +1643,142 @@ async fn opinions_are_kept_when_not_asked_and_unknown_when_not_said() {
     assert_eq!(shown().await.review_now(), ReviewNow::Unknown);
 }
 
+const SIZE: crate::cache::Size = crate::cache::Size {
+    additions: 120,
+    deletions: 30,
+    changed_files: 8,
+};
+
+fn with_shape(
+    mut p: PrRecord,
+    size: Option<Option<crate::cache::Size>>,
+    mergeable: Option<Option<Mergeable>>,
+) -> PrRecord {
+    let d = p.details.as_mut().expect("details");
+    d.size = size;
+    d.mergeable = mergeable;
+    p
+}
+
+/// NEX-160: size and `mergeable` are stored with the details from the
+/// first insert, kept by a fetch that did not ask, unknown when the
+/// answer could not say, and an older fetch never replaces them.
+#[tokio::test]
+async fn size_and_conflicts_are_kept_when_not_asked_and_ordered_by_fetch() {
+    let dir = Dir::new("size-mergeable");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let store = |size, mergeable, at: i64| {
+        let p = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+        fetch("s", at, true, vec![with_shape(p, size, mergeable)])
+    };
+    let shown = || async {
+        let d = summary(&cache, 1, 1).await.details.unwrap();
+        (d.size, d.mergeable)
+    };
+    let conflicting = Some(Some(Mergeable::Conflicting));
+    cache
+        .record_section_fetch(store(Some(Some(SIZE)), conflicting, 100))
+        .await
+        .unwrap();
+    assert_eq!(
+        shown().await,
+        (Some(SIZE), Some((Mergeable::Conflicting, 100))),
+        "the insert sets them"
+    );
+    cache
+        .record_section_fetch(store(None, None, 200))
+        .await
+        .unwrap();
+    assert_eq!(
+        shown().await,
+        (Some(SIZE), Some((Mergeable::Conflicting, 100))),
+        "not asked keeps them, with their own fetch time"
+    );
+    let resolved = Some(Some(Mergeable::Mergeable));
+    cache
+        .record_section_fetch(store(Some(Some(SIZE)), resolved, 300))
+        .await
+        .unwrap();
+    assert_eq!(shown().await.1, Some((Mergeable::Mergeable, 300)));
+    // A fetch that started before the stored one is older news.
+    cache
+        .record_section_fetch(store(Some(None), conflicting, 250))
+        .await
+        .unwrap();
+    assert_eq!(
+        shown().await,
+        (Some(SIZE), Some((Mergeable::Mergeable, 300)))
+    );
+    // GitHub still checking is its own answer; a value new to ngt and a
+    // size the answer could not give are unknown.
+    let checking = Some(Some(Mergeable::Unknown));
+    cache
+        .record_section_fetch(store(Some(None), checking, 400))
+        .await
+        .unwrap();
+    assert_eq!(shown().await, (None, Some((Mergeable::Unknown, 400))));
+    cache
+        .record_section_fetch(store(None, Some(None), 500))
+        .await
+        .unwrap();
+    assert_eq!(shown().await, (None, None));
+}
+
+/// NEX-160: a new head makes the stored size and `mergeable` unknown
+/// until a fetch reads them for it: they were GitHub's answer for the
+/// old head.
+#[tokio::test]
+async fn a_new_head_makes_stored_size_and_conflicts_unknown() {
+    let dir = Dir::new("size-new-head");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let p = with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None);
+    let first = with_shape(p, Some(Some(SIZE)), Some(Some(Mergeable::Mergeable)));
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![first.clone()]))
+        .await
+        .unwrap();
+    let mut pushed = with_shape(first, None, None);
+    pushed.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+    cache
+        .record_section_fetch(fetch("s", 200, true, vec![pushed]))
+        .await
+        .unwrap();
+    let d = summary(&cache, 1, 1).await.details.unwrap();
+    assert_eq!(d.head_sha, Some("b".repeat(40)));
+    assert_eq!((d.size, d.mergeable), (None, None));
+}
+
+/// NEX-160: the schema refuses part of a size, a negative count, a state
+/// it does not know, and a value with no fetch time.
+#[tokio::test]
+async fn the_schema_refuses_half_a_size_or_an_unknown_mergeable() {
+    let dir = Dir::new("size-schema");
+    let path = {
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    for bad in [
+        "UPDATE pull_requests SET additions = 1, size_at_ms = 1",
+        "UPDATE pull_requests SET additions = 1, deletions = 1, changed_files = 1",
+        "UPDATE pull_requests SET additions = -1, deletions = 0, changed_files = 0,
+                                  size_at_ms = 1",
+        "UPDATE pull_requests SET mergeable = 'CONFLICTING', mergeable_at_ms = 1",
+        "UPDATE pull_requests SET mergeable = 'conflicting'",
+    ] {
+        assert!(conn.execute_batch(bad).is_err(), "{bad}");
+    }
+    conn.execute_batch(
+        "UPDATE pull_requests SET additions = 1, deletions = 0, changed_files = 1,
+                                  size_at_ms = 1, mergeable = 'unknown', mergeable_at_ms = 1",
+    )
+    .unwrap();
+}
+
 /// NEX-151: the schema refuses half a count and a negative one.
 #[tokio::test]
 async fn the_schema_refuses_half_or_negative_opinions() {
@@ -1724,6 +1862,8 @@ fn no_checks_on_an_old_head_is_unknown() {
         retention,
         review_known: true,
         opinions: None,
+        size: None,
+        mergeable: None,
     };
     // Unread: a public repo may keep CI for only 1 day (NEX-104).
     let unread = Retention::default();
@@ -1947,17 +2087,29 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     let dir = Dir::new("detail-migrate");
     let path = {
         let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-        let row = with_ci(pr(1, 1, "legacy_title", 10), Some(CiState::Success), None);
+        let row = with_shape(
+            with_ci(pr(1, 1, "legacy_title", 10), Some(CiState::Success), None),
+            Some(Some(SIZE)),
+            Some(Some(Mergeable::Conflicting)),
+        );
         c.record_section_fetch(fetch("s", 100, true, vec![row]))
             .await
             .unwrap();
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 32 to 3, as a cache from an older release would be.
+    // Undo steps 33 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pr_detail_state DROP COLUMN opinions_json;
+        "ALTER TABLE pull_requests DROP COLUMN mergeable_at_ms;
+         ALTER TABLE pull_requests DROP COLUMN mergeable_head;
+         ALTER TABLE pull_requests DROP COLUMN mergeable;
+         ALTER TABLE pull_requests DROP COLUMN size_at_ms;
+         ALTER TABLE pull_requests DROP COLUMN size_head;
+         ALTER TABLE pull_requests DROP COLUMN changed_files;
+         ALTER TABLE pull_requests DROP COLUMN deletions;
+         ALTER TABLE pull_requests DROP COLUMN additions;
+         ALTER TABLE pr_detail_state DROP COLUMN opinions_json;
          ALTER TABLE pull_requests DROP COLUMN changes_requested;
          ALTER TABLE pull_requests DROP COLUMN approvals;
          ALTER TABLE sync_state DROP COLUMN last_read_all;
@@ -2065,6 +2217,8 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     // not "no review required".
     assert_eq!(d.opinions, None);
     assert_eq!(d.review_now(), crate::review::ReviewNow::Unknown);
+    // NEX-160: nor its size or conflicts.
+    assert_eq!((d.size, d.mergeable), (None, None));
     // NEX-140: nor whether its section's last fetch read every page.
     let sync = c.section("s".into(), 1).await.unwrap().sync.unwrap();
     assert_eq!((sync.complete, sync.read_all), (Some(true), None));
@@ -2166,6 +2320,8 @@ mod since_review {
             head_at_ms: None,
             review_known: true,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         p
     }

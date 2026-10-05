@@ -16,6 +16,7 @@ expression: v
       "facts_read_at_ms": null,
       "group": 1,
       "id": "pr:gh:1001:10001",
+      "mergeable": "unknown",
       "not_seen_since_ms": null,
       "number": 10001,
       "old_facts": false,
@@ -27,6 +28,7 @@ expression: v
         }
       ],
       "repo": "example-org/service-01",
+      "size": "unknown",
       "snoozed": false,
       "title": "Refactor the session token refresh path so retries back off (1)",
       "trust": {
@@ -42,6 +44,7 @@ expression: v
       "facts_read_at_ms": null,
       "group": 1,
       "id": "pr:gh:1000:10000",
+      "mergeable": "unknown",
       "not_seen_since_ms": null,
       "number": 10000,
       "old_facts": false,
@@ -53,6 +56,7 @@ expression: v
         }
       ],
       "repo": "example-org/service-00",
+      "size": "unknown",
       "snoozed": false,
       "title": "Refactor the session token refresh path so retries back off (0)",
       "trust": {

@@ -49,6 +49,16 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- Size and conflicts (NEX-160). The PR view shows "+120 −30 in 8 files"
+  and a Base line: "conflicts with main", "no conflicts with main", or
+  "GitHub is still checking for conflicts". From 140 columns the list
+  has a SIZE column (`+1.2k −340`) and a conflict column (`↯`, ascii
+  `X`; `?` while GitHub still checks or ngt has not read it; nothing for
+  "no conflicts"); from 200 columns also FILES, and the title stops at
+  80 cells. Narrower lists tag a conflict `[conflict]`, and leave the
+  repo column out when every row on screen is in one repo. `ngt next`
+  and `ngt pr status` records have `size` and `mergeable`. A list page
+  takes about 0.45 s longer to read.
 - `scripts/run-ngt` builds and runs a checkout with normal files (`cached`),
   an empty cache and state (`cold`), or no saved ngt setup (`fresh`). Test
   folders stay separate from normal files and remain available after exit.

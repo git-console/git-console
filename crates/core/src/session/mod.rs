@@ -852,7 +852,7 @@ enum Done<P> {
     /// result.
     Prefetched(PrId, std::path::PathBuf, Result<()>),
     /// A `Find` that went to the host, the cache it wrote to, and the PR.
-    Found(PrTarget, std::path::PathBuf, Result<PrSummary>),
+    Found(PrTarget, std::path::PathBuf, Box<Result<PrSummary>>),
     /// An event sync of my world, and the cache it wrote to.
     Events(PathBuf, Result<crate::events::WorldSync>),
     /// A diff fetch, and the cache of the account it wrote to.
@@ -1513,7 +1513,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }
             }
             .await;
-            Done::Found(target, cache.path().to_owned(), result)
+            Done::Found(target, cache.path().to_owned(), Box::new(result))
         }));
         (true, Some(fetch))
     }
@@ -3345,7 +3345,7 @@ pub async fn run<P, C, F>(
             done = async { find_pending.as_mut().expect("guarded").await }, if find_pending.is_some() => {
                 find_pending = None;
                 match done {
-                    Done::Found(target, cache, result) => s.found(target, cache, result).await,
+                    Done::Found(target, cache, result) => s.found(target, cache, *result).await,
                     _ => unreachable!("only finds run here"),
                 }
             },

@@ -1481,6 +1481,106 @@ async fn read_by_viewer_is_read_null_or_missing() {
     assert_eq!(got, [Some(Some(false)), Some(Some(true)), Some(None), None]);
 }
 
+/// NEX-160: size and `mergeable` from a real answer of the list's fields
+/// (2026-10-04): cli/cli#14592 MERGEABLE, cli/cli#13894 CONFLICTING and
+/// NixOS/nixpkgs#413644 UNKNOWN (GitHub had not computed it yet). The
+/// search and the read by ID map them the same way.
+#[tokio::test]
+async fn size_and_mergeable_come_from_the_list_fields() {
+    use ngt_core::cache::Size;
+    use ngt_proto::Mergeable;
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/list_mergeable_states.json")).unwrap();
+    let nodes = fixture["data"]["nodes"].as_array().unwrap().clone();
+    let ids: Vec<String> = nodes
+        .iter()
+        .map(|n| n["id"].as_str().unwrap().to_owned())
+        .collect();
+    let (server, gh) = setup().await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({ "variables": { "ids": ids } })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&fixture))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({ "variables": { "q": "q" } })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(3, nodes, None)))
+        .mount(&server)
+        .await;
+    let size = |additions, deletions, changed_files| Size {
+        additions,
+        deletions,
+        changed_files,
+    };
+    let want = vec![
+        (
+            14592,
+            Some(Some(size(4, 2, 1))),
+            Some(Some(Mergeable::Mergeable)),
+        ),
+        (
+            13894,
+            Some(Some(size(503, 105, 7))),
+            Some(Some(Mergeable::Conflicting)),
+        ),
+        (
+            413644,
+            Some(Some(size(56, 0, 1))),
+            Some(Some(Mergeable::Unknown)),
+        ),
+    ];
+    let got = |prs: Vec<ngt_core::cache::PrRecord>| {
+        prs.into_iter()
+            .map(|p| {
+                let d = p.details.unwrap();
+                (p.number, d.size, d.mergeable)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(got(gh.prs_by_id(&ids).await.unwrap()), want);
+    assert_eq!(got(gh.search_prs("q").await.unwrap().prs), want);
+}
+
+/// NEX-160: not asked is unknown (`None`), never "no conflicts" or 0; an
+/// answer ngt cannot read is unknown too.
+#[tokio::test]
+async fn size_and_mergeable_not_asked_or_new_stay_unknown() {
+    use ngt_proto::Mergeable;
+    let (server, gh) = setup().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(
+            3,
+            vec![
+                pr_node(1, json!({})),
+                pr_node(
+                    2,
+                    json!({ "mergeable": "private-host-marker", "additions": 1,
+                            "deletions": null, "changedFiles": 1 }),
+                ),
+                pr_node(3, json!({ "mergeable": "CONFLICTING" })),
+            ],
+            None,
+        )))
+        .mount(&server)
+        .await;
+    let prs = gh.search_prs("q").await.unwrap().prs;
+    let got: Vec<_> = prs
+        .iter()
+        .map(|p| {
+            let d = p.details.as_ref().unwrap();
+            (d.size, d.mergeable)
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (None, None),
+            (Some(None), Some(None)),
+            (None, Some(Some(Mergeable::Conflicting))),
+        ]
+    );
+}
+
 mod files {
     use super::*;
     use ngt_core::diff::FileStatus;

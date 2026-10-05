@@ -1593,6 +1593,10 @@
             "id": {
               "type": "string"
             },
+            "mergeable": {
+              "$ref": "#/$defs/OrUnknown",
+              "description": "GitHub's `mergeable` for the head at the last read, verbatim:\n`MERGEABLE`, `CONFLICTING` or `UNKNOWN` (GitHub is still checking)\n(NEX-160)."
+            },
             "not_seen_since_ms": {
               "description": "The last sync of a search that gives one of its reasons did not\nreturn it (an incomplete sync removes nothing), so that reason may\nbe gone: the oldest time such a search last returned it (NEX-140).\n`null`: the last syncs saw it.",
               "format": "int64",
@@ -1630,6 +1634,10 @@
             "repo": {
               "type": "string"
             },
+            "size": {
+              "$ref": "#/$defs/OrUnknown2",
+              "description": "Lines added and removed, and files changed, for the head (NEX-160)."
+            },
             "snoozed": {
               "description": "The user snoozed it in the TUI (`z`), and it has not changed since\n(NEX-120). It still waits; the user chose to see it later.",
               "type": "boolean"
@@ -1661,6 +1669,8 @@
             "not_seen_since_ms",
             "snoozed",
             "read_by_viewer",
+            "mergeable",
+            "size",
             "trust"
           ],
           "type": "object"
@@ -1778,6 +1788,28 @@
           ],
           "type": "object"
         },
+        "OrUnknown": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown2": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Size"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
         "Reason": {
           "anyOf": [
             {
@@ -1833,6 +1865,32 @@
           ],
           "description": "Why a PR waits on me: a code, with blockers or a queue place."
         },
+        "Size": {
+          "description": "A PR's size as GitHub counts it, against the merge base (NEX-160).",
+          "properties": {
+            "additions": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "changed_files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "deletions": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "additions",
+            "deletions",
+            "changed_files"
+          ],
+          "type": "object"
+        },
         "Trust": {
           "description": "A trust label (NEX-82), in the shape of GitHub's MCP labels. On a row:\nthat row. On `meta`: the strictest label of the rows, what the whole\nresult must be treated as.",
           "properties": {
@@ -1850,6 +1908,13 @@
             "confidentiality"
           ],
           "type": "object"
+        },
+        "UnknownWord": {
+          "description": "The word `unknown`: ngt could not tell. Never a guess.",
+          "enum": [
+            "unknown"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2052,6 +2117,17 @@
         "OrUnknown2": {
           "anyOf": [
             {
+              "$ref": "#/$defs/Size"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown3": {
+          "anyOf": [
+            {
               "anyOf": [
                 {
                   "$ref": "#/$defs/Queue"
@@ -2067,7 +2143,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown3": {
+        "OrUnknown4": {
           "anyOf": [
             {
               "items": {
@@ -2081,7 +2157,7 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
-        "OrUnknown4": {
+        "OrUnknown5": {
           "anyOf": [
             {
               "format": "uint32",
@@ -2109,7 +2185,7 @@
               ]
             },
             "approvals_required": {
-              "$ref": "#/$defs/OrUnknown4",
+              "$ref": "#/$defs/OrUnknown5",
               "description": "`null`: no rule."
             },
             "blockers": {
@@ -2155,7 +2231,8 @@
               "description": "GitHub's value, verbatim."
             },
             "mergeable": {
-              "$ref": "#/$defs/OrUnknown"
+              "$ref": "#/$defs/OrUnknown",
+              "description": "GitHub's `mergeable` for `head`, verbatim: `MERGEABLE`,\n`CONFLICTING` or `UNKNOWN` (GitHub is still checking). The newest\nlist or detail read (NEX-160)."
             },
             "number": {
               "format": "uint64",
@@ -2163,17 +2240,21 @@
               "type": "integer"
             },
             "queue": {
-              "$ref": "#/$defs/OrUnknown2"
+              "$ref": "#/$defs/OrUnknown3"
             },
             "repo": {
               "type": "string"
             },
             "required_checks": {
-              "$ref": "#/$defs/OrUnknown3"
+              "$ref": "#/$defs/OrUnknown4"
             },
             "review": {
               "$ref": "#/$defs/OrUnknown",
               "description": "GitHub's review decision: `approved`, `changes_requested` or\n`review_required`. `none`: GitHub gives none, and the base's rules,\nread whole, ask for no approval. GitHub also gives none where a\nruleset asks for an approval: then `unknown` (NEX-168), and\n`approvals` and `changes_requested` say what reviewers said."
+            },
+            "size": {
+              "$ref": "#/$defs/OrUnknown2",
+              "description": "Lines added and removed, and files changed, for `head` (NEX-160)."
             },
             "state": {
               "description": "`open`, `closed` or `merged`.",
@@ -2203,6 +2284,7 @@
             "blockers",
             "merge_state",
             "mergeable",
+            "size",
             "queue",
             "required_checks",
             "approvals_required",
@@ -2285,6 +2367,32 @@
             "position",
             "state",
             "eta_secs"
+          ],
+          "type": "object"
+        },
+        "Size": {
+          "description": "A PR's size as GitHub counts it, against the merge base (NEX-160).",
+          "properties": {
+            "additions": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "changed_files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "deletions": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "additions",
+            "deletions",
+            "changed_files"
           ],
           "type": "object"
         },

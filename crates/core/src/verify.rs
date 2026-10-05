@@ -158,6 +158,13 @@ fn pr_fields_that_differ(s: &PrSummary, l: &PrRecord) -> Vec<&'static str> {
         if let (Some(a), Some(b)) = (&sd.stack, &ld.stack) {
             check("stack", a == b);
         }
+        // NEX-160: only when both know it for the same head. `mergeable`
+        // is left out: GitHub computes it again after each base push.
+        if let (Some(a), Some(Some(b))) = (&sd.size, &ld.size)
+            && sd.head_sha == ld.head_sha
+        {
+            check("size", a == b);
+        }
     }
     out
 }
@@ -379,6 +386,8 @@ mod tests {
             fetched_at_ms: 10,
             my_review: None,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         let mut l = live(1, 10);
         l.details = Some(crate::cache::PrDetails {
@@ -393,6 +402,8 @@ mod tests {
             base_ref: Some("main".into()),
             my_review: None,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         let r = compare_prs(&[(id.clone(), s.clone())], std::slice::from_ref(&l));
         assert_eq!(

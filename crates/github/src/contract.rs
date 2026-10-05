@@ -184,6 +184,19 @@ fn cases() -> Vec<Case> {
                 json!({ "ids": ["PR_kwDODKw3uc8AAAABEKVfxA", "PR_kwDODKw3uc4AAAAAAAAAAA"] }),
             ),
         },
+        // NEX-160: the list's fields of PRs that are MERGEABLE,
+        // CONFLICTING and UNKNOWN (GitHub still checking).
+        Case {
+            fixtures: &["list_mergeable_states.json"],
+            replay: Replay::Graphql(
+                crate::search::BY_IDS.into(),
+                json!({ "ids": [
+                    "PR_kwDODKw3uc8AAAABGhmklA",
+                    "PR_kwDODKw3uc7ydmf8",
+                    "PR_kwDOAEVQ_M6Y3A71",
+                ] }),
+            ),
+        },
         Case {
             fixtures: &["history_cli_revert.json"],
             replay: Replay::Graphql(

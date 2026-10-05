@@ -763,8 +763,28 @@ pub fn next_row(
         not_seen_since_ms: row.not_seen_since_ms,
         snoozed: crate::next::snooze::holds(snoozes, pr),
         read_by_viewer: pr.details.as_ref().and_then(|d| d.read_by_viewer),
+        mergeable: mergeable_record(crate::merge::mergeable(pr, None)),
+        size: size_record(pr.details.as_ref()),
         trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
     }))
+}
+
+/// GitHub's `mergeable` as it says it (NEX-160).
+fn mergeable_record(m: Option<(ngt_proto::Mergeable, i64)>) -> OrUnknown<String> {
+    m.map_or(OrUnknown::UNKNOWN, |(m, _)| {
+        OrUnknown::Known(m.as_str().to_ascii_uppercase())
+    })
+}
+
+/// The PR's size for its head (NEX-160).
+fn size_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<r::Size> {
+    d.and_then(|d| d.size).map_or(OrUnknown::UNKNOWN, |s| {
+        OrUnknown::Known(r::Size {
+            additions: s.additions,
+            deletions: s.deletions,
+            changed_files: s.changed_files,
+        })
+    })
 }
 
 /// The `end` record of `next`: the whole queue, no cursor.
@@ -825,7 +845,8 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Va
         },
         blockers: blockers.iter().map(blocker_record).collect(),
         merge_state: known(facts.and_then(|f| f.state.as_ref())),
-        mergeable: known(facts.and_then(|f| f.mergeable.as_ref())),
+        mergeable: mergeable_record(merge::mergeable(s, pr.detail.as_ref())),
+        size: size_record(row),
         queue: facts.map_or(OrUnknown::UNKNOWN, |f| {
             OrUnknown::Known(f.queue.as_ref().map(|q| r::Queue {
                 position: q.position,
@@ -1945,6 +1966,13 @@ mod golden {
                 retention: crate::ci::Retention::default(),
                 review_known: false,
                 opinions: None,
+                // NEX-160: the shape of a known size and conflict.
+                size: Some(crate::cache::Size {
+                    additions: 120,
+                    deletions: 30,
+                    changed_files: 8,
+                }),
+                mergeable: Some((ngt_proto::Mergeable::Conflicting, 3)),
             }),
             seen_ms: None,
         }

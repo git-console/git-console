@@ -470,6 +470,11 @@ pub fn of(
     let row = pr.details.as_ref();
     let head = row.and_then(|r| r.head_sha.as_deref());
     let d = detail.filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head);
+    // NEX-160: one `mergeable` for the head, the newest read.
+    let facts = d.and_then(|d| d.merge.as_ref()).map(|f| MergeFacts {
+        mergeable: mergeable(pr, detail).map(|(m, _)| m.as_str().to_ascii_uppercase()),
+        ..f.clone()
+    });
     let cx = Context {
         is_draft: pr.is_draft,
         // All pages, or the checks cannot say what never reported.
@@ -483,7 +488,28 @@ pub fn of(
             (open, d.threads.len() as u64 == d.threads_total)
         }),
     };
-    waits(d.and_then(|d| d.merge.as_ref()), &cx)
+    waits(facts.as_ref(), &cx)
+}
+
+/// GitHub's `mergeable` for the row's head, and the start of the fetch
+/// that read it (NEX-160). The list and the detail both write it to the
+/// row, and the newest fetch wins there. A stored detail for the same head
+/// counts only while the row has none (a cache from before NEX-160).
+/// `None`: not read for this head, or a value new to ngt.
+pub fn mergeable(
+    pr: &crate::cache::PrSummary,
+    detail: Option<&crate::cache::PrDetailView>,
+) -> Option<(ngt_proto::Mergeable, i64)> {
+    let row = pr.details.as_ref()?;
+    if let Some(m) = row.mergeable {
+        return Some(m);
+    }
+    let d = detail.filter(|d| d.head_sha.is_some() && d.head_sha == row.head_sha)?;
+    let value = d.merge.as_ref()?.mergeable.as_deref()?;
+    Some((
+        ngt_proto::Mergeable::parse(&value.to_ascii_lowercase())?,
+        d.fetched_at_ms,
+    ))
 }
 
 #[cfg(test)]

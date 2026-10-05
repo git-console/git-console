@@ -455,7 +455,12 @@ pub struct PrStatus {
     pub blockers: Vec<Blocker>,
     /// GitHub's value, verbatim.
     pub merge_state: OrUnknown<String>,
+    /// GitHub's `mergeable` for `head`, verbatim: `MERGEABLE`,
+    /// `CONFLICTING` or `UNKNOWN` (GitHub is still checking). The newest
+    /// list or detail read (NEX-160).
     pub mergeable: OrUnknown<String>,
+    /// Lines added and removed, and files changed, for `head` (NEX-160).
+    pub size: OrUnknown<Size>,
     pub queue: OrUnknown<Option<Queue>>,
     pub required_checks: OrUnknown<Vec<String>>,
     /// `null`: no rule.
@@ -591,7 +596,21 @@ pub struct NextPr {
     /// activity the user has not read. It follows the notification
     /// thread, so `true` can also mean no notification. `null`: not known.
     pub read_by_viewer: Option<bool>,
+    /// GitHub's `mergeable` for the head at the last read, verbatim:
+    /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN` (GitHub is still checking)
+    /// (NEX-160).
+    pub mergeable: OrUnknown<String>,
+    /// Lines added and removed, and files changed, for the head (NEX-160).
+    pub size: OrUnknown<Size>,
     pub trust: Trust,
+}
+
+/// A PR's size as GitHub counts it, against the merge base (NEX-160).
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct Size {
+    pub additions: u64,
+    pub deletions: u64,
+    pub changed_files: u64,
 }
 
 // `ngt sync`

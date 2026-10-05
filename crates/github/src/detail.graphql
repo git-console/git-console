@@ -21,6 +21,8 @@ fragment Detail on PullRequest {
   # Why it waits (NEX-79). `mergeStateStatus` is slow in batches: only
   # here, never in the list.
   mergeable mergeStateStatus isInMergeQueue
+  # The size the list shows too (NEX-160).
+  additions deletions changedFiles
   mergeQueueEntry { position state estimatedTimeToMerge }
   baseRef { ...BaseRules }
   commits(last: 1) {

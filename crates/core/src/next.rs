@@ -621,6 +621,8 @@ mod tests {
                 retention: crate::ci::Retention::default(),
                 review_known: true,
                 opinions: None,
+                size: None,
+                mergeable: None,
             }),
             seen_ms: None,
         }

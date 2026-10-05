@@ -19,7 +19,7 @@ pub use read::{
 };
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, FetchResult, Label, Opinionated,
-    PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord, ReviewRecord, SectionFetch,
+    PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord, ReviewRecord, SectionFetch, Size,
     ThreadRecord,
 };
 

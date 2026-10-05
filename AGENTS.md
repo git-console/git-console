@@ -709,6 +709,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   and a worktree) gave the same `ngt` binary: cargo found the other
   checkout's build fresh. Build a before/after pair in separate target
   dirs and compare their checksums.
+- Size and conflicts (NEX-160): a dry run of 1 point says nothing about
+  time. `additions deletions changedFiles` in the search kept 1 point but
+  made a 25-PR page about 0.45 s slower (median of 8). Time 8 interleaved
+  runs before and after; 4 runs were within noise once.
+- GitHub computes `mergeable` when a query asks for it: the next read
+  says MERGEABLE or CONFLICTING. Many open nixpkgs PRs say UNKNOWN. To
+  record UNKNOWN, list the IDs without `mergeable`, then read them once.
+  A stored `mergeable` holds only for its head (`mergeable_head`).
 - GitHub's `actions/runs` list (by branch or event) sometimes answers
   from a copy days or weeks old (NEX-152). Seen live on
   microsoft/vscode on 2026-10-04: newest run 2026-08-17, current again

@@ -70,6 +70,20 @@ pub fn pr(i: u64) -> PrSummary {
                 approved: 0,
                 changes_requested: 0,
             }),
+            // NEX-160: every size and conflict state, as the list draws them.
+            size: Some(ngt_core::cache::Size {
+                additions: i * 997 % 150_000,
+                deletions: i * 389 % 20_000,
+                changed_files: i % 300,
+            }),
+            mergeable: Some((
+                [
+                    ngt_proto::Mergeable::Mergeable,
+                    ngt_proto::Mergeable::Conflicting,
+                    ngt_proto::Mergeable::Unknown,
+                ][(i % 3) as usize],
+                NOW,
+            )),
         }),
         seen_ms: None,
     }

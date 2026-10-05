@@ -41,6 +41,7 @@ expression: v
         "CodeQL"
       ],
       "review": "unknown",
+      "size": "unknown",
       "state": "open",
       "summary": "blocked: 2 unresolved threads",
       "trust": {

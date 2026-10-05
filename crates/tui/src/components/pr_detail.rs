@@ -9,7 +9,7 @@ use ngt_core::merge::Verdict;
 use ngt_core::review::{FileChangeKind, Opinions, ReviewNow, SinceReview, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
-use ngt_proto::{CiState, PrState, ReviewDecision};
+use ngt_proto::{CiState, Mergeable, PrState, ReviewDecision};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -659,11 +659,13 @@ impl PrDetailView {
                         h.chars().take(12).collect::<String>()
                     ))
             )),
+            self.size_line(ctx),
             Line::raw(""),
         ]);
         // Why it waits (NEX-79): open PRs only.
         if p.state == PrState::Open {
             lines.extend(self.merge_line(ctx, cols));
+            lines.push(self.base_line(ctx));
         }
         match &p.details {
             None => {
@@ -868,6 +870,69 @@ impl PrDetailView {
             Some(_) => Span::raw(words),
         };
         Some(Line::from(vec![Span::raw(" Stack  "), words]))
+    }
+
+    /// Lines added and removed, and files changed, for the head (NEX-160).
+    fn size_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        match self.pr.details.as_ref().and_then(|d| d.size) {
+            None => Line::styled(" size unknown (not read for this head yet)", t.dim),
+            Some(s) => Line::from(vec![
+                Span::raw(" "),
+                Span::styled(format!("+{}", s.additions), t.added),
+                Span::raw(" "),
+                Span::styled(format!("{}{}", t.icons.minus, s.deletions), t.removed),
+                Span::raw(format!(
+                    " in {} file{}",
+                    s.changed_files,
+                    if s.changed_files == 1 { "" } else { "s" }
+                )),
+            ]),
+        }
+    }
+
+    /// Conflicts with the base branch (NEX-160), from GitHub's
+    /// `mergeable` for the head. "No conflicts" only from GitHub's own
+    /// answer for this head; still checking or not read is unknown.
+    fn base_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let base = self
+            .pr
+            .details
+            .as_ref()
+            .and_then(|d| d.base_ref.as_deref())
+            .map_or_else(|| "the base branch".to_owned(), clean);
+        let mergeable = ngt_core::merge::mergeable(&self.pr, self.detail.as_ref());
+        let (glyph, style, words) = match mergeable {
+            None => (
+                t.icons.unknown,
+                t.dim,
+                "unknown (not read for this head yet)".to_owned(),
+            ),
+            Some((Mergeable::Unknown, _)) => (
+                t.icons.unknown,
+                t.dim,
+                "GitHub is still checking for conflicts".to_owned(),
+            ),
+            Some((Mergeable::Conflicting, _)) => {
+                (t.icons.conflict, t.alert, format!("conflicts with {base}"))
+            }
+            Some((Mergeable::Mergeable, _)) => {
+                (t.icons.ok, t.good, format!("no conflicts with {base}"))
+            }
+        };
+        let mut spans = vec![
+            Span::raw(" Base   "),
+            Span::styled(glyph, style),
+            Span::raw(format!(" {words}")),
+        ];
+        if let Some((_, at)) = mergeable {
+            spans.push(Span::styled(
+                format!(" (as of {})", ago(ctx.now_ms, at)),
+                t.dim,
+            ));
+        }
+        Line::from(spans)
     }
 
     /// The Merge line (NEX-79): GitHub's merge state, and for a blocked

@@ -95,6 +95,22 @@ pub struct PrDetails {
     /// What reviewers said (NEX-151). Outer `None`: not asked for; inner
     /// `None`: the answer cannot say (a cut list, a state new to ngt).
     pub opinions: Option<Option<crate::review::Opinions>>,
+    /// Lines added and removed, and files changed, for `head_sha`
+    /// (NEX-160). Outer `None`: not asked for; inner `None`: the answer
+    /// cannot say.
+    pub size: Option<Option<Size>>,
+    /// GitHub's `mergeable` for `head_sha` (NEX-160). Outer `None`: not
+    /// asked for; inner `None`: a value new to ngt.
+    pub mergeable: Option<Option<ngt_proto::Mergeable>>,
+}
+
+/// A PR's size as GitHub counts it (NEX-160): `additions`, `deletions`
+/// and `changedFiles` of the head against the merge base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub additions: u64,
+    pub deletions: u64,
+    pub changed_files: u64,
 }
 
 /// One check on a PR's head commit, as the host reported it. Status and
@@ -979,6 +995,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
         let pk = tx.last_insert_rowid();
         record_stack(tx, pk, pr.details.as_ref())?;
+        record_size(tx, pk, pr.details.as_ref(), started)?;
         record_read(tx, pk, pr.details.as_ref(), started)?;
         return Ok(Outcome {
             pk,
@@ -1067,6 +1084,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         )
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
         record_stack(tx, pk, pr.details.as_ref())?;
+        record_size(tx, pk, pr.details.as_ref(), started)?;
     }
     // Not with the other details: a detail fetch that does not ask for it
     // must not make a list fetch that started a moment before older news.
@@ -1142,6 +1160,48 @@ fn record_stack(tx: &Connection, pk: i64, details: Option<&PrDetails>) -> Result
 /// fetches that asked for it: reading a PR does not move its `updatedAt`,
 /// and the PR view's detail fetch does not ask. Not asked keeps what is
 /// stored.
+/// The PR's size and GitHub's `mergeable` (NEX-160), with the other
+/// details, so the newest fetch start wins. Each part keeps the head it
+/// was read for: a read shows it only while that is the row's head. Not
+/// asked keeps what is stored; the answer could not say stores NULL.
+fn record_size(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i64) -> Result<()> {
+    let Some(d) = details else {
+        return Ok(());
+    };
+    if let Some(size) = d.size {
+        let n = |v: u64, what: &str| to_i64(v, what);
+        tx.execute(
+            "UPDATE pull_requests SET additions = ?2, deletions = ?3, changed_files = ?4,
+                                      size_head = ?5, size_at_ms = ?6
+             WHERE pk = ?1",
+            params![
+                pk,
+                size.map(|s| n(s.additions, "additions")).transpose()?,
+                size.map(|s| n(s.deletions, "deletions")).transpose()?,
+                size.map(|s| n(s.changed_files, "changed files"))
+                    .transpose()?,
+                d.head_sha,
+                started,
+            ],
+        )
+        .map_err(|e| Error::cache("store the PR's size", e))?;
+    }
+    if let Some(mergeable) = d.mergeable {
+        tx.execute(
+            "UPDATE pull_requests SET mergeable = ?2, mergeable_head = ?3, mergeable_at_ms = ?4
+             WHERE pk = ?1",
+            params![
+                pk,
+                mergeable.map(ngt_proto::Mergeable::as_str),
+                d.head_sha,
+                started
+            ],
+        )
+        .map_err(|e| Error::cache("store whether the PR merges", e))?;
+    }
+    Ok(())
+}
+
 fn record_read(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i64) -> Result<()> {
     let Some(read) = details.and_then(|d| d.read_by_viewer) else {
         return Ok(());

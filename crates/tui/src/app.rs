@@ -200,8 +200,12 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
             i.unknown.into(),
             "unknown: not known, or CI history expired",
         ),
-        ("C R".into(), "list columns: CI and Review"),
+        // NEX-160: never a mark for "no conflicts".
+        (i.conflict.into(), "conflicts with the base branch"),
+        ("C R M".into(), "list columns: CI, Review, conflicts"),
+        (format!("+12 {}3", i.minus), "lines added and removed"),
         ("[draft]".into(), "a draft PR"),
+        ("[conflict]".into(), "conflicts with the base branch"),
         ("[re-review]".into(), "new commits since your review"),
         ("[merged]".into(), "merged; [closed]: closed"),
         (format!("v1.2{}", i.pre), "a pre-release (in :landed)"),

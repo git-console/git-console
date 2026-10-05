@@ -755,6 +755,29 @@ ALTER TABLE pr_detail_state ADD COLUMN opinions_json TEXT
   CHECK (opinions_json IS NULL
          OR (json_valid(opinions_json) AND json_type(opinions_json) = 'object'));
 "#,
+    // Step 33 (NEX-160): the PR's size (`additions`, `deletions`,
+    // `changedFiles`) and GitHub's `mergeable`, with the other details.
+    // Each part keeps the head it was read for and the fetch start: a
+    // fetch that did not ask keeps them, and a new head makes them unknown
+    // on read. NULL: not read yet, or the answer could not say.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN additions INTEGER
+  CHECK (additions IS NULL OR additions >= 0);
+ALTER TABLE pull_requests ADD COLUMN deletions INTEGER
+  CHECK ((deletions IS NULL) = (additions IS NULL)
+         AND (deletions IS NULL OR deletions >= 0));
+ALTER TABLE pull_requests ADD COLUMN changed_files INTEGER
+  CHECK ((changed_files IS NULL) = (additions IS NULL)
+         AND (changed_files IS NULL OR changed_files >= 0));
+ALTER TABLE pull_requests ADD COLUMN size_head TEXT;
+ALTER TABLE pull_requests ADD COLUMN size_at_ms INTEGER
+  CHECK (additions IS NULL OR size_at_ms IS NOT NULL);
+ALTER TABLE pull_requests ADD COLUMN mergeable TEXT
+  CHECK (mergeable IN ('mergeable', 'conflicting', 'unknown'));
+ALTER TABLE pull_requests ADD COLUMN mergeable_head TEXT;
+ALTER TABLE pull_requests ADD COLUMN mergeable_at_ms INTEGER
+  CHECK (mergeable IS NULL OR mergeable_at_ms IS NOT NULL);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

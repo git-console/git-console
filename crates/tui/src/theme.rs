@@ -41,6 +41,10 @@ pub struct Icons {
     pub expected: &'static str,
     /// Reviewers approved, but GitHub gives no review decision (NEX-151).
     pub approved: &'static str,
+    /// The PR's head conflicts with its base (NEX-160).
+    pub conflict: &'static str,
+    /// Before the lines a PR removes (NEX-160).
+    pub minus: &'static str,
     /// The host reported nothing (no checks, no review decision).
     pub none: &'static str,
     /// Not fetched yet: we do not know.
@@ -65,6 +69,8 @@ impl Icons {
             pending: "◉",
             expected: "◦",
             approved: "☑",
+            conflict: "↯",
+            minus: "−",
             none: "-",
             unknown: "?",
             sort_desc: "▾",
@@ -89,6 +95,8 @@ impl Icons {
                 pending: "*",
                 expected: "o",
                 approved: "a",
+                conflict: "X",
+                minus: "-",
                 none: "-",
                 unknown: "?",
                 sort_desc: "v",
@@ -283,6 +291,8 @@ mod tests {
                 i.pending,
                 i.expected,
                 i.approved,
+                i.conflict,
+                i.minus,
                 i.none,
                 i.unknown,
                 i.sort_desc,
@@ -295,6 +305,14 @@ mod tests {
             // "approved", nor "none".
             assert!(
                 ![i.ok, i.bad, i.expected, i.none, i.unknown].contains(&i.approved),
+                "{set:?}"
+            );
+            // NEX-160: a conflict is no other state.
+            assert!(
+                ![
+                    i.ok, i.bad, i.error, i.expected, i.none, i.unknown, i.approved
+                ]
+                .contains(&i.conflict),
                 "{set:?}"
             );
         }
@@ -498,6 +516,8 @@ mod tests {
                 i.pending,
                 i.expected,
                 i.approved,
+                i.conflict,
+                i.minus,
                 i.none,
                 i.unknown,
                 i.sort_desc,

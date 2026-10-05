@@ -5,10 +5,10 @@
 //! know (GitHub may add one) makes that PR's review and CI details unknown
 //! instead of guessing.
 
-use ngt_core::cache::{Label, PrDetails, PrRecord, RepoRecord};
+use ngt_core::cache::{Label, PrDetails, PrRecord, RepoRecord, Size};
 use ngt_core::stack::Place;
 use ngt_core::{Error, Result};
-use ngt_proto::{CiState, Host, PrState, ReviewDecision};
+use ngt_proto::{CiState, Host, Mergeable, PrState, ReviewDecision};
 use serde::Deserialize;
 
 use crate::time::parse_ms;
@@ -41,6 +41,7 @@ macro_rules! pr_fields {
         baseRefName
         stack { number size baseRefName } stackEntry { position }
         isReadByViewer
+        additions deletions changedFiles mergeable
         "
     };
 }
@@ -132,6 +133,16 @@ pub struct Node {
     /// NEX-151. Missing: not asked for; `null`: GitHub did not say.
     #[serde(default, deserialize_with = "present")]
     latest_opinionated_reviews: Option<Option<Opinions>>,
+    /// NEX-160. Missing: not asked for. GitHub's schema has no `null`
+    /// for these; one makes that part unknown.
+    #[serde(default, deserialize_with = "present")]
+    additions: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    deletions: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    changed_files: Option<Option<u64>>,
+    #[serde(default, deserialize_with = "present")]
+    mergeable: Option<Option<String>>,
 }
 
 /// Each writer's latest approval or change request; the detail asks for
@@ -377,6 +388,8 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
             stack: stack(n.stack, n.stack_entry),
             read_by_viewer: n.is_read_by_viewer,
             opinions: n.latest_opinionated_reviews.map(opinions),
+            size: size(n.additions, n.deletions, n.changed_files),
+            mergeable: n.mergeable.map(|m| mergeable(m.as_deref())),
             ..details(n.review_decision.as_deref(), n.commits, n.head_ref_oid)
         }),
     })
@@ -408,6 +421,47 @@ fn opinions(list: Option<Opinions>) -> Option<ngt_core::review::Opinions> {
         }
     }
     Some(out)
+}
+
+/// The PR's size (NEX-160): asked when any part is in the answer; known
+/// only when every part is.
+fn size(
+    additions: Option<Option<u64>>,
+    deletions: Option<Option<u64>>,
+    changed_files: Option<Option<u64>>,
+) -> Option<Option<Size>> {
+    if additions.is_none() && deletions.is_none() && changed_files.is_none() {
+        return None;
+    }
+    Some(
+        match (
+            additions.flatten(),
+            deletions.flatten(),
+            changed_files.flatten(),
+        ) {
+            (Some(additions), Some(deletions), Some(changed_files)) => Some(Size {
+                additions,
+                deletions,
+                changed_files,
+            }),
+            _ => None,
+        },
+    )
+}
+
+/// GitHub's `mergeable` (NEX-160). A value new to ngt is unknown, never
+/// "no conflicts".
+pub(crate) fn mergeable(value: Option<&str>) -> Option<Mergeable> {
+    match value {
+        Some("MERGEABLE") => Some(Mergeable::Mergeable),
+        Some("CONFLICTING") => Some(Mergeable::Conflicting),
+        Some("UNKNOWN") => Some(Mergeable::Unknown),
+        None => None,
+        Some(_) => {
+            tracing::warn!("unknown mergeable state; it stays unknown");
+            None
+        }
+    }
 }
 
 /// The PR's place in its stack. An answer ngt cannot read leaves it
@@ -488,6 +542,8 @@ fn details(
         stack: None,
         read_by_viewer: None,
         opinions: None,
+        size: None,
+        mergeable: None,
         ci_known,
         head_at_ms,
     }
@@ -555,7 +611,9 @@ pub(crate) mod tests {
             let details = super::details(Some(marker), None, None);
             assert!(!details.review_known);
             assert_eq!(super::rollup_state(Some(marker)), (None, false));
+            assert_eq!(super::mergeable(Some(marker)), None);
         });
+        assert!(log.contains("mergeable"), "{log}");
         assert!(log.contains("reviewDecision"), "{log}");
         assert!(log.contains("statusCheckRollup"), "{log}");
         assert!(!log.contains("private-host-marker"), "{log}");

@@ -78,6 +78,8 @@ fn pr(
                 approved: 0,
                 changes_requested: 0,
             }),
+            size: None,
+            mergeable: None,
         }),
         seen_ms: None,
     }
@@ -1247,9 +1249,12 @@ fn scrolling_stops_at_the_end_of_the_content() {
         screen.contains("Adds a mutex around the refresh."),
         "{screen}"
     );
+    // The content is a little taller than the screen (NEX-160 added two
+    // rows), so one `k` moves the last row out: the screen must change.
     h.press(KeyCode::Char('k'));
-    assert!(
-        h.screen(80, 24).contains("Adds a mutex"),
+    assert_ne!(
+        h.screen(80, 24),
+        screen,
         "one `k` brings content back at once"
     );
 }
@@ -2972,6 +2977,8 @@ mod since_review {
                 retention: ngt_core::ci::Retention::default(),
                 review_known: true,
                 opinions: None,
+                size: None,
+                mergeable: None,
             });
             d.head_sha = Some(HEAD.into());
             d.my_review = Some(Some(ReviewedAt {
@@ -6858,5 +6865,267 @@ mod opinions {
             review_line(v),
             "Review ? unknown (the host's answer did not say)"
         );
+    }
+}
+
+/// NEX-160: the size and the conflicts with the base, in the list and the
+/// PR view. Only a conflict gets a mark; still checking or not read is
+/// `?`, never "no conflicts".
+mod size_and_conflicts {
+    use super::*;
+    use ngt_core::cache::Size;
+    use ngt_core::merge::MergeFacts;
+    use ngt_proto::Mergeable;
+
+    fn shaped(
+        repo: &str,
+        number: u64,
+        title: &str,
+        size: Option<(u64, u64, u64)>,
+        mergeable: Option<Mergeable>,
+    ) -> PrSummary {
+        let mut p = pr(
+            repo,
+            number,
+            title,
+            Some("mkoenig"),
+            HOUR,
+            Some((Some(CiState::Success), Some(ReviewDecision::ReviewRequired))),
+        );
+        let d = p.details.as_mut().unwrap();
+        d.base_ref = Some("main".into());
+        d.size = size.map(|(additions, deletions, changed_files)| Size {
+            additions,
+            deletions,
+            changed_files,
+        });
+        d.mergeable = mergeable.map(|m| (m, NOW - 2 * MIN));
+        p
+    }
+
+    fn rows(other_repo: &str) -> SectionView {
+        let mut merged = shaped(
+            "org/api-gateway",
+            5,
+            "Merged with a stale conflict",
+            Some((7, 7, 2)),
+            Some(Mergeable::Conflicting),
+        );
+        merged.state = PrState::Merged;
+        SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(synced(MIN, None)),
+            prs: vec![
+                shaped(
+                    "org/api-gateway",
+                    1,
+                    "Conflicts with main",
+                    Some((1_299, 340, 8)),
+                    Some(Mergeable::Conflicting),
+                ),
+                shaped(
+                    "org/api-gateway",
+                    2,
+                    "No conflicts",
+                    Some((12, 3, 1)),
+                    Some(Mergeable::Mergeable),
+                ),
+                shaped(
+                    "org/api-gateway",
+                    3,
+                    "GitHub still checks",
+                    Some((150_000, 20_000, 300)),
+                    Some(Mergeable::Unknown),
+                ),
+                shaped(other_repo, 4, "Not read for this head", None, None),
+                merged,
+            ],
+        }
+    }
+
+    /// The conflict column of each row at 140 columns and wider, by PR
+    /// number: the cell after the CI and review glyphs.
+    fn marks(screen: &str) -> Vec<(u64, String)> {
+        screen
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim_matches('"');
+                let n = l
+                    .split('#')
+                    .nth(1)?
+                    .split_whitespace()
+                    .next()?
+                    .parse()
+                    .ok()?;
+                Some((n, l.chars().nth(5)?.to_string()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn list_80x24() {
+        let screen = Harness::new(IconSet::Unicode)
+            .with(rows("org/api-gateway"))
+            .screen(80, 24);
+        // One repo on screen: no repo column; the header names it.
+        assert!(screen.contains("# TITLE in org/api-gateway"), "{screen}");
+        assert!(!screen.contains("REPO"), "{screen}");
+        // Only an open PR that conflicts is tagged.
+        assert_eq!(screen.matches("[conflict]").count(), 1, "{screen}");
+        assert!(
+            screen.contains("#1 [conflict] Conflicts with main"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn list_of_two_repos_keeps_the_repo_80x24() {
+        let screen = Harness::new(IconSet::Unicode)
+            .with(rows("org/web-app"))
+            .screen(80, 24);
+        assert!(screen.contains("REPO"), "{screen}");
+        assert!(!screen.contains("TITLE in"), "{screen}");
+    }
+
+    #[test]
+    fn list_200x50() {
+        let screen = Harness::new(IconSet::Unicode)
+            .with(rows("org/web-app"))
+            .screen(200, 50);
+        let mut m = marks(&screen);
+        m.sort();
+        assert_eq!(
+            m,
+            [
+                (1, "↯".to_owned()),
+                (2, " ".to_owned()),
+                (3, "?".to_owned()),
+                (4, "?".to_owned()),
+                (5, " ".to_owned()),
+            ],
+            "{screen}"
+        );
+        assert!(screen.contains("+1.2k  −340     8"), "{screen}");
+        assert!(screen.contains(" +150k  −20k   300"), "{screen}");
+        assert!(!screen.contains("[conflict]"), "the column says it");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn list_ascii_160x24() {
+        let screen = Harness::new(IconSet::Ascii)
+            .with(rows("org/web-app"))
+            .screen(160, 24);
+        let mut m = marks(&screen);
+        m.sort();
+        assert_eq!(m[0], (1, "X".to_owned()), "{screen}");
+        assert!(screen.contains("+1.2k  -340"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    /// The first PR of the queue, with this size and `mergeable`.
+    fn view(size: Option<(u64, u64, u64)>, mergeable: Option<Mergeable>) -> PrView {
+        let mut v = with_detail(MIN);
+        let shaped = shaped("org/api-gateway", 4812, "", size, mergeable);
+        let d = v.summary.details.as_mut().unwrap();
+        d.base_ref = Some("main".into());
+        d.size = shaped.details.as_ref().unwrap().size;
+        d.mergeable = shaped.details.as_ref().unwrap().mergeable;
+        v
+    }
+
+    fn line(screen: &str, start: &str) -> String {
+        screen
+            .lines()
+            .map(|l| l.trim_matches('"').trim_end())
+            .find(|l| l.starts_with(start))
+            .unwrap_or_else(|| panic!("no line {start:?} in\n{screen}"))
+            .to_owned()
+    }
+
+    #[test]
+    fn pr_view_conflicting_80x24() {
+        let screen =
+            opened_with(view(Some((1_299, 340, 8)), Some(Mergeable::Conflicting))).screen(80, 24);
+        assert_eq!(line(&screen, " +"), " +1299 −340 in 8 files");
+        assert_eq!(
+            line(&screen, " Base"),
+            " Base   ↯ conflicts with main (as of 2m ago)"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn pr_view_mergeable_200x50() {
+        let screen =
+            opened_with(view(Some((12, 3, 1)), Some(Mergeable::Mergeable))).screen(200, 50);
+        assert_eq!(line(&screen, " +"), " +12 −3 in 1 file");
+        assert_eq!(
+            line(&screen, " Base"),
+            " Base   ✓ no conflicts with main (as of 2m ago)"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn pr_view_still_checking_ascii() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(view(
+            Some((12, 3, 1)),
+            Some(Mergeable::Unknown),
+        ))));
+        let screen = h.screen(80, 24);
+        assert_eq!(line(&screen, " +"), " +12 -3 in 1 file");
+        assert_eq!(
+            line(&screen, " Base"),
+            " Base   ? GitHub is still checking for conflicts (as of 2m ago)"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    /// A detail read for an older head said CONFLICTING; the row has no
+    /// answer for its head: unknown, never the old answer, never clean.
+    #[test]
+    fn an_answer_for_an_old_head_is_unknown() {
+        let mut v = view(None, None);
+        let d = v.detail.as_mut().unwrap();
+        d.head_sha = Some("old".into());
+        d.merge = Some(MergeFacts {
+            state: Some("DIRTY".into()),
+            mergeable: Some("CONFLICTING".into()),
+            ..MergeFacts::default()
+        });
+        let screen = opened_with(v).screen(80, 24);
+        assert_eq!(
+            line(&screen, " Base"),
+            " Base   ? unknown (not read for this head yet)"
+        );
+        assert_eq!(
+            line(&screen, " size"),
+            " size unknown (not read for this head yet)"
+        );
+    }
+
+    /// A detail for this head, from before NEX-160 stored `mergeable` in
+    /// the row, still counts; the row's own answer is newer and wins.
+    #[test]
+    fn the_row_answer_wins_over_an_older_detail() {
+        let mut v = view(None, Some(Mergeable::Mergeable));
+        let d = v.detail.as_mut().unwrap();
+        d.head_sha = Some("abc".into());
+        d.merge = Some(MergeFacts {
+            state: Some("BLOCKED".into()),
+            mergeable: Some("CONFLICTING".into()),
+            ..MergeFacts::default()
+        });
+        let screen = opened_with(v.clone()).screen(200, 50);
+        assert!(line(&screen, " Base").contains("no conflicts with main"));
+        assert!(!line(&screen, " Merge").contains("conflicts"), "{screen}");
+        v.summary.details.as_mut().unwrap().mergeable = None;
+        let screen = opened_with(v).screen(200, 50);
+        assert!(line(&screen, " Base").contains("↯ conflicts with main"));
+        assert!(line(&screen, " Merge").contains("conflicts"), "{screen}");
     }
 }

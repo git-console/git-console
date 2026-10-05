@@ -48,6 +48,7 @@ expression: v
         "build (windows-latest)"
       ],
       "review": "review_required",
+      "size": "unknown",
       "state": "open",
       "summary": "blocked: 3 required checks not reported yet (build (macos-latest), build (ubuntu-latest), +1 more), 1 workflow waits for approval, review required (1 approval)",
       "trust": {

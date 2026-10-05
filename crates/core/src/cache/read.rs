@@ -1,7 +1,7 @@
 //! Reads. Stored strings are parsed strictly: a value the schema should have
 //! rejected is reported as a cache error, never shown as a guess.
 
-use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
+use ngt_proto::{CiState, Host, Mergeable, PrId, PrRef, PrState, ReviewDecision};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::write::{
@@ -52,6 +52,13 @@ pub struct PrDetailsView {
     /// What reviewers with write access said last (NEX-151). `None`: not
     /// read yet, or the answer could not say.
     pub opinions: Option<crate::review::Opinions>,
+    /// Lines added and removed, and files changed (NEX-160). `None`: not
+    /// read for `head_sha`.
+    pub size: Option<super::write::Size>,
+    /// GitHub's `mergeable` for `head_sha` (NEX-160), and the start of the
+    /// fetch that read it. `None`: not read for this head, or a value new
+    /// to ngt. `Mergeable::Unknown` is GitHub's: it is still checking.
+    pub mergeable: Option<(Mergeable, i64)>,
 }
 
 impl PrDetailsView {
@@ -257,9 +264,14 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     p.head_at_ms, r.ci_retention_days, p.review_known,
     CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END,
     p.stack_known, p.stack_number, p.stack_size, p.stack_position, p.stack_base,
-    p.read_by_viewer, p.approvals, p.changes_requested";
+    p.read_by_viewer, p.approvals, p.changes_requested,
+    CASE WHEN p.size_head = p.head_sha THEN p.additions END,
+    CASE WHEN p.size_head = p.head_sha THEN p.deletions END,
+    CASE WHEN p.size_head = p.head_sha THEN p.changed_files END,
+    CASE WHEN p.mergeable_head = p.head_sha THEN p.mergeable END,
+    CASE WHEN p.mergeable_head = p.head_sha THEN p.mergeable_at_ms END";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 36;
+const COLUMN_COUNT: usize = 41;
 
 pub(super) fn section(
     conn: &Connection,
@@ -1869,6 +1881,12 @@ struct Raw {
     read_by_viewer: Option<bool>,
     approvals: Option<i64>,
     changes_requested: Option<i64>,
+    /// NEX-160: only for the row's head; NULL otherwise.
+    additions: Option<i64>,
+    deletions: Option<i64>,
+    changed_files: Option<i64>,
+    mergeable: Option<String>,
+    mergeable_at_ms: Option<i64>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -1910,6 +1928,11 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         read_by_viewer: row.get(33).map_err(e)?,
         approvals: row.get(34).map_err(e)?,
         changes_requested: row.get(35).map_err(e)?,
+        additions: row.get(36).map_err(e)?,
+        deletions: row.get(37).map_err(e)?,
+        changed_files: row.get(38).map_err(e)?,
+        mergeable: row.get(39).map_err(e)?,
+        mergeable_at_ms: row.get(40).map_err(e)?,
     })
 }
 
@@ -1990,6 +2013,26 @@ impl Raw {
                             changes_requested: n(c)?,
                         })
                     }
+                    _ => None,
+                },
+                size: match (self.additions, self.deletions, self.changed_files) {
+                    (Some(a), Some(d), Some(f)) => {
+                        let n = |v: i64| {
+                            u64::try_from(v).map_err(|_| corrupt("PR size", &v.to_string()))
+                        };
+                        Some(super::write::Size {
+                            additions: n(a)?,
+                            deletions: n(d)?,
+                            changed_files: n(f)?,
+                        })
+                    }
+                    _ => None,
+                },
+                mergeable: match (self.mergeable, self.mergeable_at_ms) {
+                    (Some(v), Some(at_ms)) => Some((
+                        Mergeable::parse(&v).ok_or_else(|| corrupt("mergeable", &v))?,
+                        at_ms,
+                    )),
                     _ => None,
                 },
                 my_review: self.my_review_known.then(|| {

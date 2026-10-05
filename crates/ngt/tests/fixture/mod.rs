@@ -81,6 +81,8 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
                 approved: 0,
                 changes_requested: 0,
             })),
+            size: None,
+            mergeable: None,
         }),
     }
 }

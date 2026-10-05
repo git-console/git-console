@@ -688,6 +688,30 @@ and the records say `"unknown"`. The next detail fetch fills them.
       review required". The PR view says "not required" or "no review
       required" only for an open PR whose base rules were read whole and
       ask for no approval.
+33. Size and conflicts (schema step 33, NEX-160). The list fields (search
+    and `BY_IDS`) and the detail read `additions`, `deletions`,
+    `changedFiles` and `mergeable` (`MERGEABLE`, `CONFLICTING`, or
+    `UNKNOWN` while GitHub still computes it). The search stays at 1
+    point (dry run, 2026-10-04), but a 25-PR page took about 0.45 s
+    longer (median of 8: cli/cli 2.33 to 2.79 s, zephyr 2.89 to 3.35 s).
+    - `pull_requests.additions`, `deletions` and `changed_files`, with
+      `size_head` (the head they were read for) and `size_at_ms` (the
+      fetch start). All three or none; no count below 0.
+    - `pull_requests.mergeable` (`mergeable`, `conflicting`, `unknown`),
+      with `mergeable_head` and `mergeable_at_ms`. `unknown` is GitHub's
+      answer (still checking); NULL is "not read" or a value new to ngt.
+    - Written with the details, by fetch start, also by the insert. An
+      answer without the fields keeps them. A read shows them only while
+      their head is the row's `head_sha`: after a push they are unknown
+      until a fetch reads them for the new head.
+    - One `mergeable`: the list and the detail both write the row, and the
+      newest fetch start wins. `merge_json` keeps the detail's value
+      verbatim; the merge line and `pr status` take the row's value, and
+      the detail's only for the same head while the row has none (a cache
+      from before this step).
+    - The list marks only a conflict on an open PR; still checking or not
+      read is `?`, and "no conflicts" gets no mark. The PR view says "no
+      conflicts with <base>" only from GitHub's `MERGEABLE` for the head.
 
 ## Tests the implementation must have
 

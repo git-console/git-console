@@ -1941,6 +1941,8 @@ async fn ci_state_refreshes_when_updated_at_does_not_change() {
                 head_at_ms: None,
                 review_known: true,
                 opinions: None,
+                size: None,
+                mergeable: None,
             });
             p
         };
@@ -3064,6 +3066,8 @@ mod since_review {
             head_at_ms: None,
             review_known: true,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         d
     }
@@ -3205,6 +3209,8 @@ mod diffs {
             head_at_ms: None,
             review_known: true,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         d
     }
@@ -5184,6 +5190,8 @@ async fn a_sync_reads_the_workflows_that_wait_for_approval() {
                 head_at_ms: None,
                 review_known: true,
                 opinions: None,
+                size: None,
+                mergeable: None,
             });
             p
         };
@@ -5270,6 +5278,8 @@ async fn rows_show_before_the_waiting_workflows_are_read() {
             head_at_ms: None,
             review_known: true,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         let state = Arc::new(State::default());
         state
@@ -5337,6 +5347,8 @@ async fn a_rate_limited_waiting_read_holds_the_sections() {
             head_at_ms: None,
             review_known: true,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         let state = Arc::new(State::default());
         // A partial search leaves one member unseen. Its follow-up state
@@ -5411,6 +5423,8 @@ async fn an_unknown_merge_state_is_read_again_soon() {
             head_at_ms: None,
             review_known: true,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         d.merge = Some(crate::merge::MergeFacts {
             state: Some(s.into()),
@@ -5453,6 +5467,8 @@ async fn pr_status_sync_reads_again_while_the_state_is_unknown() {
             head_at_ms: None,
             review_known: true,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         d.merge = Some(crate::merge::MergeFacts {
             state: Some(s.into()),
@@ -6232,6 +6248,8 @@ async fn a_waiting_failure_stops_the_next_sources() {
             head_at_ms: None,
             review_known: true,
             opinions: None,
+            size: None,
+            mergeable: None,
         });
         *state.fallback.lock().unwrap() = Some(vec![p]);
         let expected = error.code();
@@ -6770,6 +6788,8 @@ async fn a_newly_failing_pr_of_mine_alerts_when_away() {
         head_at_ms: None,
         review_known: true,
         opinions: None,
+        size: None,
+        mergeable: None,
     });
     *state.fallback.lock().unwrap() = Some(vec![pr(1), failing]);
     let Update::Alert { text } = run.until(|u| matches!(u, Update::Alert { .. })).await else {

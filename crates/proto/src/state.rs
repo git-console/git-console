@@ -57,6 +57,18 @@ text_enum!(
     }
 );
 
+text_enum!(
+    /// GitHub `mergeable`: whether the head merges into the base without
+    /// conflicts (NEX-160). `Unknown` is GitHub's own answer: it is still
+    /// checking (it computes this lazily). A value ngt has not read is
+    /// `Option::None`, never `Unknown`.
+    Mergeable {
+        Mergeable = "mergeable",
+        Conflicting = "conflicting",
+        Unknown = "unknown",
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,6 +83,9 @@ mod tests {
         }
         for s in CiState::ALL {
             assert_eq!(CiState::parse(s.as_str()), Some(*s));
+        }
+        for s in Mergeable::ALL {
+            assert_eq!(Mergeable::parse(s.as_str()), Some(*s));
         }
         assert_eq!(CiState::parse("SUCCESS"), None, "stored form is lower case");
     }

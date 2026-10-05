@@ -972,6 +972,19 @@ mod merge_tests {
         );
     }
 
+    /// NEX-160: the detail writes `mergeable` to the row too, so the list
+    /// and the detail keep one value. A fixture from before the size was
+    /// asked leaves the size unknown, never 0.
+    #[test]
+    fn the_detail_reads_mergeable_for_the_row() {
+        use ngt_proto::Mergeable;
+        let d = record("dirty").pr.details.unwrap();
+        assert_eq!(d.mergeable, Some(Some(Mergeable::Conflicting)));
+        assert_eq!(d.size, None, "not asked");
+        let d = record("clean").pr.details.unwrap();
+        assert_eq!(d.mergeable, Some(Some(Mergeable::Mergeable)));
+    }
+
     /// Without the stack's ID the stack base's rules are unknown, never
     /// the direct base's "none"; a PR on its stack's base is left alone.
     #[test]
