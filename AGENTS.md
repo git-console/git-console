@@ -235,6 +235,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - A view gives its breadcrumb part in `Component::crumb` and the command
   that refreshes it after `]` in `Component::reopen` (NEX-43). `Back` keeps
   the popped view for `]`; opening a view or switching account clears it.
+- Top-level views (activity, landed, `:next`, `:ci`, search; NEX-158)
+  return `Component::view_key` and open through `Action::Top`, never
+  `Action::Push`: `App::open_top` replaces the stack above the list, or
+  goes back to the same view. Their breadcrumb leaves out the list.
+  Every removal from the stack goes through `App::pop_to`, which sends
+  each leaving view's `Component::on_leave` (the activity feed saves the
+  look there, not when it reads).
 - The `:` bar parses with `ngt_core::grammar` and completes from the same
   clap tree (`ngt_core::complete`), so a new subcommand or flag appears in
   completion and help by itself. Run it in `App::run_command`; the CLI gets

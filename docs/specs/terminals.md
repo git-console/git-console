@@ -73,13 +73,16 @@ others it needs `set -as terminal-features '*:hyperlinks'`. Snapshots
 are drawn without links (`App::render`); the terminal gets
 `App::render_linked`, and so do the speed gates.
 
-On `y` or `Y` (copy, NEX-84), only when no clipboard tool took the text:
+On a copy (`y` and a row of its menu, or `Y`; NEX-84, NEX-158), only when no clipboard tool took the text:
 OSC 52 (`OSC 52 ; c ; <base64> BEL`) just before the next frame. That is
 over SSH outside tmux, or where no tool is installed. On this machine
 ngt runs the tool (pbcopy, wl-copy, xclip, xsel, clip.exe); in tmux it
 runs `tmux load-buffer -w -`, which sends the text on to the terminal:
 tmux drops an app's own OSC 52 unless `set-clipboard on`. Only text ngt
-builds is copied (a URL or `owner/name#123`), at most 100 KB. The status
+builds is copied (a URL, `#123`, `owner/name#123`, `gh pr checkout 123
+-R owner/name`), at most 100 KB. The one exception is a PR's title,
+which the menu offers: it is host text, so ngt removes control and
+invisible characters and joins its lines first. The status
 line says "copied" after a tool or tmux, and "sent … to the terminal's
 clipboard" after OSC 52: no terminal answers it, and some ignore it
 (Terminal.app; xterm and iTerm2 by default).

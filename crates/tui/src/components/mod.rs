@@ -159,6 +159,26 @@ pub trait Component {
         None
     }
 
+    /// What a top-level view shows, for example `landed` and its filter
+    /// (NEX-158). Opening a view with the same key goes back to this one
+    /// and reads it again, so no view is open twice.
+    fn view_key(&self) -> Option<String> {
+        None
+    }
+
+    /// What the session must hear when this view leaves the stack (Back,
+    /// another top-level view, quit): the activity feed saves where the
+    /// user looked (NEX-158).
+    fn on_leave(&self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
+    /// The PR the cursor is on, or the view's PR: the copy menu offers its
+    /// title when `o` opens that PR (NEX-158).
+    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+        None
+    }
+
     /// A message about the last write on this view's PR. Only the PR view
     /// shows one.
     fn notice(&mut self, _pr: &ngt_proto::PrId, _text: String, _bad: bool) {}

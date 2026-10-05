@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · Needs my review › search   <enter> open                                                                                                                                      "
+" ngt · torben@github.com · search   <enter> open                                                                                                                                                        "
 " search token refresh                                                                                                                                                                                   "
 " 42 PRs, the best 4 shown · 2 landed commits · from the cache                                                                                                                                           "
 "                                                                                                                                                                                                        "

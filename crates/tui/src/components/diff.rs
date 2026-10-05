@@ -115,6 +115,16 @@ const SIDE_STEP: usize = 8;
 /// Where review threads sit: path, side (`LEFT`/`RIGHT`) and line.
 type ThreadMarks = Vec<(String, bool, u64)>;
 
+fn marks(threads: &[ThreadRecord]) -> ThreadMarks {
+    threads
+        .iter()
+        .filter_map(|t| {
+            let right = t.diff_side.as_deref() != Some("LEFT");
+            t.line.map(|l| (t.path.clone(), right, l))
+        })
+        .collect()
+}
+
 pub struct DiffView {
     pr: PrSummary,
     /// The diff and its rows, built by core (NEX-109).
@@ -146,15 +156,10 @@ pub struct DiffView {
 }
 
 impl DiffView {
-    /// `threads`: the PR's review threads, to mark their lines.
+    /// `threads`: the PR's review threads, to mark their lines. The PR's
+    /// detail can bring them later (NEX-158: `d` in the list).
     pub fn new(pr: PrSummary, threads: &[ThreadRecord]) -> Self {
-        let marks = threads
-            .iter()
-            .filter_map(|t| {
-                let right = t.diff_side.as_deref() != Some("LEFT");
-                t.line.map(|l| (t.path.clone(), right, l))
-            })
-            .collect();
+        let marks = marks(threads);
         Self {
             pr,
             diff: None,
@@ -183,6 +188,21 @@ impl DiffView {
     /// place: the same file, as near the same row as the new diff allows.
     fn set_diff(&mut self, diff: Arc<DiffRows>, current: bool) {
         let keep = self.file_at(self.top).map(|i| self.files()[i].path.clone());
+        self.mark_rows(&diff);
+        self.paint = vec![None; diff.rows.len()];
+        self.diff = Some(diff);
+        self.current = current;
+        self.error = None;
+        // New rows have no colour yet: ask again as files come into view.
+        self.asked.clear();
+        self.colour_error = None;
+        let at = keep.and_then(|p| self.files().iter().position(|f| f.path == p));
+        self.top = at.map_or(0, |i| self.file_rows()[i]).min(self.max_top());
+    }
+
+    /// The rows of `diff` that have a review thread on their line, and
+    /// each file's count.
+    fn mark_rows(&mut self, diff: &DiffRows) {
         self.threads.clear();
         self.file_threads = vec![0; diff.file_rows.len()];
         for (i, f) in diff.files().iter().enumerate() {
@@ -212,15 +232,6 @@ impl DiffView {
                 }
             }
         }
-        self.paint = vec![None; diff.rows.len()];
-        self.diff = Some(diff);
-        self.current = current;
-        self.error = None;
-        // New rows have no colour yet: ask again as files come into view.
-        self.asked.clear();
-        self.colour_error = None;
-        let at = keep.and_then(|p| self.files().iter().position(|f| f.path == p));
-        self.top = at.map_or(0, |i| self.file_rows()[i]).min(self.max_top());
     }
 
     fn files(&self) -> &[FileDiff] {
@@ -604,6 +615,10 @@ impl Component for DiffView {
         Some("diff".into())
     }
 
+    fn chosen_pr(&self) -> Option<&PrSummary> {
+        Some(&self.pr)
+    }
+
     fn shows_its_ref(&self) -> bool {
         true
     }
@@ -683,6 +698,18 @@ impl Component for DiffView {
             }
             Update::DiffFailed { id, message } if id == self.id() => {
                 self.error = Some(message.clone());
+            }
+            // The PR's detail, read after the diff opened, or fresher:
+            // its threads mark their lines (NEX-158).
+            Update::Pr(view) if view.summary.id == *self.id() => {
+                let Some(detail) = &view.detail else { return };
+                let marks = marks(&detail.threads);
+                if marks != self.marks {
+                    self.marks = marks;
+                    if let Some(diff) = self.diff.clone() {
+                        self.mark_rows(&diff);
+                    }
+                }
             }
             Update::Colours {
                 id,

@@ -3509,7 +3509,13 @@ mod diffs {
     async fn a_page_from_bad_parts_is_not_copied() {
         fresh_clock();
         let (mut run, _state, _dir) = open_session("copy-bad").await;
-        for what in [CopyWhat::Url, CopyWhat::Label] {
+        for what in [
+            CopyWhat::Url,
+            CopyWhat::Label,
+            CopyWhat::Number,
+            CopyWhat::Checkout,
+            CopyWhat::Title("t".into()),
+        ] {
             let page = crate::web::Page::Commit {
                 repo: "cli/cli".into(),
                 oid: "main; rm -rf ~".into(),
@@ -3692,7 +3698,6 @@ mod events {
                 kinds: vec![],
                 since: crate::events::Since::Ago(crate::events::DEFAULT_SINCE),
             },
-            look: false,
             pinned: Some(None),
         })
         .await;
@@ -3718,7 +3723,6 @@ mod events {
                 kinds: vec![],
                 since: crate::events::Since::Ago(crate::events::DEFAULT_SINCE),
             },
-            look: false,
             pinned: Some(None),
         })
         .await;
@@ -3861,7 +3865,7 @@ mod events {
 
 mod activity {
     use super::*;
-    use crate::events::{EventRecord, Feed, Filter, Look, RepoEvents, Since};
+    use crate::events::{EventRecord, Feed, Filter, RepoEvents, Since};
 
     fn filter(since: Since) -> Filter {
         Filter {
@@ -3917,7 +3921,8 @@ mod activity {
     /// NEX-60: "new since I last looked" is by insertion: an event GitHub
     /// timed before my look but that ngt stored after it is new (P2). A
     /// refresh with the pinned look keeps the window (P1). The look
-    /// survives a restart.
+    /// survives a restart. NEX-158: reading is not looking; leaving the
+    /// feed (`Looked`) is, and only for the cache on screen.
     #[tokio::test(start_paused = true)]
     async fn new_means_stored_after_my_look_and_refreshes_keep_the_window() {
         fresh_clock();
@@ -3926,30 +3931,40 @@ mod activity {
         let (mut run, _state, dir) = open_session("looked").await;
         let cache = Cache::open(&dir.0, &owner()).unwrap();
         store(&cache, 1, MIN).await;
-        let ask = |look, pinned| Command::Activity {
+        let ask = |pinned| Command::Activity {
             filter: filter(Since::LastLooked),
-            look,
             pinned,
         };
+        let left = |f: &crate::events::Feed| Command::Looked {
+            cursor: f.cursor,
+            cache_id: f.cache_id.clone(),
+        };
 
-        run.send(ask(true, None)).await;
+        run.send(ask(None)).await;
         let first = run.until(|u| feed(u).is_some()).await;
         let first = feed(&first).unwrap().clone();
         assert_eq!(first.last_looked, None, "never looked before");
         assert_eq!(first.rows.len(), 1, "no look yet: the default window");
-        let first_look = Look {
-            at_ms: clock(),
-            cursor: first.cursor,
-            cache_id: first.cache_id.clone(),
-        };
+        run.send(ask(None)).await;
+        let again = run.until(|u| feed(u).is_some()).await;
+        assert_eq!(
+            feed(&again).unwrap().last_looked,
+            None,
+            "a second read is no look"
+        );
+        run.send(left(&first)).await;
 
         // Pushed 10 minutes ago, stored only now: after my look.
         tokio::time::sleep(MIN).await;
         store(&cache, 2, 10 * MIN).await;
-        run.send(ask(true, None)).await;
+        run.send(ask(None)).await;
         let second = run.until(|u| feed(u).is_some()).await;
         let second = feed(&second).unwrap().clone();
-        assert_eq!(second.last_looked, Some(first_look.clone()));
+        let first_look = second.last_looked.clone().expect("leaving saved a look");
+        assert_eq!(
+            (first_look.cursor, first_look.cache_id.as_str()),
+            (first.cursor, first.cache_id.as_str())
+        );
         let keys: Vec<(&str, bool)> = second
             .rows
             .iter()
@@ -3965,18 +3980,27 @@ mod activity {
         // A refresh pinned to the look this view opened with keeps it,
         // although the saved look moved on.
         store(&cache, 3, 30 * MIN).await;
-        run.send(ask(false, Some(Some(first_look.clone())))).await;
+        run.send(ask(Some(Some(first_look.clone())))).await;
         let refresh = run.until(|u| feed(u).is_some()).await;
         let refresh = feed(&refresh).unwrap();
         assert_eq!(refresh.last_looked, Some(first_look));
         assert_eq!(refresh.new_count, 2, "events 2 and 3 are still new");
         let second_look_cursor = second.cursor;
+        run.send(left(&second)).await;
+        // A look from another cache means nothing here: not saved.
+        run.send(Command::Looked {
+            cursor: second.cursor + 100,
+            cache_id: "another cache".into(),
+        })
+        .await;
+        run.send(ask(None)).await;
+        run.until(|u| feed(u).is_some()).await;
         drop(run);
 
         let cache2 = Cache::open(&dir.0, &owner()).unwrap();
         let (connect, _) = connects(vec![]);
         let mut run = Run::start(Some((cache2, "me@github.com".into())), connect);
-        run.send(ask(false, None)).await;
+        run.send(ask(None)).await;
         let u = run.until(|u| feed(u).is_some()).await;
         let restarted = feed(&u).unwrap();
         assert_eq!(
@@ -4002,9 +4026,16 @@ mod activity {
         }
         let ask = Command::Activity {
             filter: filter(Since::LastLooked),
-            look: true,
             pinned: None,
         };
+        run.send(ask.clone()).await;
+        let u = run.until(|u| feed(u).is_some()).await;
+        let f = feed(&u).unwrap();
+        run.send(Command::Looked {
+            cursor: f.cursor,
+            cache_id: f.cache_id.clone(),
+        })
+        .await;
         run.send(ask.clone()).await;
         run.until(|u| feed(u).is_some()).await;
         drop(run);
@@ -4053,13 +4084,18 @@ mod activity {
             .unwrap();
         store(&cache, 1, MIN).await;
         store_in(&cache, 8, 2, MIN).await;
-        let ask = |look| Command::Activity {
+        let ask = Command::Activity {
             filter: filter(Since::Ago(crate::events::DEFAULT_SINCE)),
-            look,
             pinned: None,
         };
-        run.send(ask(true)).await;
-        run.until(|u| feed(u).is_some()).await;
+        run.send(ask.clone()).await;
+        let u = run.until(|u| feed(u).is_some()).await;
+        let f = feed(&u).unwrap();
+        run.send(Command::Looked {
+            cursor: f.cursor,
+            cache_id: f.cache_id.clone(),
+        })
+        .await;
 
         // The repo with the newest event goes (a prune does this).
         let conn = rusqlite::Connection::open(cache.path()).unwrap();
@@ -4067,7 +4103,7 @@ mod activity {
             .unwrap();
         drop(conn);
         store(&cache, 3, MIN).await;
-        run.send(ask(false)).await;
+        run.send(ask).await;
         let u = run.until(|u| feed(u).is_some()).await;
         let f = feed(&u).unwrap();
         let rows: Vec<(&str, bool)> = f

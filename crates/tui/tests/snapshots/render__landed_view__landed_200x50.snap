@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "opened(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · Needs my review › landed   <j/k> move  <enter> open PR  <:> command  <r> sync  <a> activity  <L> landed  <o> open in browser  <esc> back  <?> help  <q> quit                 "
-" Landed · ✗ 1 failed CI · last 24 hours · 5 commits · 4 repos · synced 2m ago                                                                                                                           "
+" ngt · torben@github.com · landed   <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <L> landed  <o> open in browser  <esc> back  <?> help  <q> quit                                   "
+" Landed · ✗ 1 failed CI · 4 repos · last 24 hours · 5 commits · synced 2m ago                                                                                                                           "
 " ✗ 1 repo failed to sync · ✗ releases of 1 repo failed to sync · 2 landings not read yet · 1 landing too deep in the history · 1 landing since removed by a force push                                  "
 " Today                                                                                                                                                                                                  "
 "   11:51  cli/cli          #14437   ✓ pass      unreleased   aaaaaaa Fix the lock in refresh  reverted by #14462                                                                                        "

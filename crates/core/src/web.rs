@@ -12,6 +12,8 @@ use std::time::Duration;
 
 use ngt_proto::Host;
 
+use crate::session::CopyWhat;
+
 /// A page of the host's web site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Page {
@@ -118,6 +120,42 @@ pub fn label(page: &Page) -> Option<String> {
             short(before)?,
             short(after)?
         )),
+    }
+}
+
+/// The PR a page names: its checked `owner/name` and number.
+fn pr_of(page: &Page) -> Option<(&str, u64)> {
+    match page {
+        Page::Pr { repo, number, .. } | Page::Checks { repo, number, .. } if *number > 0 => {
+            Some((checked_repo(repo)?, *number))
+        }
+        _ => None,
+    }
+}
+
+/// The text `y` copies (NEX-84, NEX-158). Everything but a title is built
+/// from checked parts; a title is host text and is cleaned, so it holds no
+/// newline that a shell would run on paste. `None` when a part does not
+/// pass its check, the page names no PR, or the URL has no host.
+pub fn copy_text(page: &Page, what: &CopyWhat, host: Option<&Host>) -> Option<String> {
+    match what {
+        CopyWhat::Url => url(page, host?),
+        CopyWhat::Label => label(page),
+        CopyWhat::Number => pr_of(page).map(|(_, n)| format!("#{n}")),
+        CopyWhat::Checkout => {
+            let (repo, n) = pr_of(page)?;
+            // gh takes `[HOST/]OWNER/REPO`; github.com is its default.
+            Some(match host.filter(|h| !h.is_github_com()) {
+                Some(h) => format!("gh pr checkout {n} -R {h}/{repo}"),
+                None => format!("gh pr checkout {n} -R {repo}"),
+            })
+        }
+        CopyWhat::Title(title) => {
+            pr_of(page)?;
+            let title = crate::text::clean(title);
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            (!title.is_empty()).then_some(title)
+        }
     }
 }
 
@@ -332,6 +370,57 @@ mod tests {
             label(&push).as_deref(),
             Some("cli/cli@38316c1c4f27...38316c1c4f27")
         );
+    }
+
+    /// NEX-158: the copy menu's texts. The number, the checkout command
+    /// and the title only for a page that names a PR; the checkout names
+    /// another host; a title loses control characters and newlines.
+    #[test]
+    fn copy_texts_come_from_checked_parts() {
+        let gh = Host::github_com();
+        let ghe = Host::parse("ghe.example.com").unwrap();
+        let pr = |repo: &str| Page::Pr {
+            repo: repo.into(),
+            number: 12,
+            files: false,
+        };
+        let text = |page: &Page, what: CopyWhat, host: &Host| copy_text(page, &what, Some(host));
+        assert_eq!(
+            text(&pr("cli/cli"), CopyWhat::Url, &gh).as_deref(),
+            Some("https://github.com/cli/cli/pull/12")
+        );
+        assert_eq!(copy_text(&pr("cli/cli"), &CopyWhat::Url, None), None);
+        assert_eq!(
+            text(&pr("cli/cli"), CopyWhat::Number, &gh).as_deref(),
+            Some("#12")
+        );
+        assert_eq!(
+            text(&pr("cli/cli"), CopyWhat::Checkout, &gh).as_deref(),
+            Some("gh pr checkout 12 -R cli/cli")
+        );
+        assert_eq!(
+            text(&pr("cli/cli"), CopyWhat::Checkout, &ghe).as_deref(),
+            Some("gh pr checkout 12 -R ghe.example.com/cli/cli")
+        );
+        assert_eq!(text(&pr("a/b;rm -rf ~"), CopyWhat::Checkout, &gh), None);
+        let title = |t: &str| CopyWhat::Title(t.into());
+        assert_eq!(
+            text(
+                &pr("cli/cli"),
+                title("Fix\n\x1b[31mred\x1b[0m  title\r"),
+                &gh
+            )
+            .as_deref(),
+            Some("Fix [31mred [0m title")
+        );
+        assert_eq!(text(&pr("cli/cli"), title(" \n\t"), &gh), None);
+        let commit = Page::Commit {
+            repo: "cli/cli".into(),
+            oid: OID.into(),
+        };
+        for what in [CopyWhat::Number, CopyWhat::Checkout, title("t")] {
+            assert_eq!(text(&commit, what, &gh), None);
+        }
     }
 
     #[test]

@@ -18,6 +18,10 @@ pub enum Action {
     Quit,
     /// Drill down: show this view on top of the current one.
     Push(Box<dyn Component>),
+    /// Open a top-level view (NEX-158): it replaces every view above the
+    /// list. When the same view is open already, go back to it and read
+    /// it again instead.
+    Top(Box<dyn Component>),
     /// Back out to the previous view. Does nothing on the root view.
     Back,
     /// Show again the view that the last `Back` left.
@@ -26,6 +30,12 @@ pub enum Action {
     Open(Box<PrSummary>),
     /// Show one PR's checks (NEX-31) and keep its detail fresh.
     Ci(Box<PrSummary>),
+    /// Show one PR's diff and keep its detail fresh, for its thread marks
+    /// (NEX-158: `d` in the list).
+    Diff(Box<PrSummary>),
+    /// `y`: the menu of what to copy of the page `o` opens, with the PR's
+    /// title when the page is the view's chosen PR (NEX-158).
+    CopyMenu(Box<ngt_core::web::Page>, Option<String>),
     /// Find a PR in the cache or on the host, then open it on top of the
     /// current view (NEX-51).
     Find(PrTarget),
@@ -42,10 +52,13 @@ impl std::fmt::Debug for Action {
             Self::Consumed => "Consumed",
             Self::Quit => "Quit",
             Self::Push(_) => "Push",
+            Self::Top(_) => "Top",
             Self::Back => "Back",
             Self::Forward => "Forward",
             Self::Open(_) => "Open",
             Self::Ci(_) => "Ci",
+            Self::Diff(_) => "Diff",
+            Self::CopyMenu(..) => "CopyMenu",
             Self::Find(_) => "Find",
             Self::Send(_) => "Send",
             Self::Suspend => "Suspend",

@@ -133,7 +133,8 @@ mean the same on every machine.
 
 The change flow (NEX-48). ngt reads the activity (pushes, force pushes,
 merges, branch creation and deletion) of the repos in "my world": every
-repo with a PR in one of my sections, plus these:
+repo with a PR in one of my sections or in the three built-in `:next`
+searches, plus these:
 
 ```toml
 [changes]

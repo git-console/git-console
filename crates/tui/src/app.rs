@@ -12,7 +12,7 @@ use ngt_core::complete::Context;
 use ngt_core::grammar::{self, BarOutcome, PrCommand, PrTarget};
 use ngt_core::history;
 use ngt_core::review::{self, Write, WriteContext, WriteKind, WriteTarget};
-use ngt_core::session::{Command, Section, Update};
+use ngt_core::session::{Command, CopyWhat, Section, Update};
 use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
@@ -85,9 +85,11 @@ const GLOBAL: &[Entry] = &[
         label: "last view",
         priority: HELP_ONLY,
     },
+    // Shift opens a view; lowercase acts on the chosen item (founder,
+    // 2026-10-04, NEX-158).
     Entry {
-        keys: &[Key::char('a')],
-        hint: "a",
+        keys: &[Key::char('A')],
+        hint: "A",
         label: "activity",
         priority: 2,
     },
@@ -172,6 +174,18 @@ fn draft_key(w: &Write) -> DraftKey {
     (w.target.pr.clone(), w.kind, w.target.thread.clone())
 }
 
+/// The `y` menu (NEX-158): what to copy of the item `o` opens. The URL
+/// comes first, so `y` then Enter copies it, as `y` alone did before.
+struct CopyMenu {
+    page: ngt_core::web::Page,
+    /// What each row copies, its name, and the text it copies.
+    items: Vec<(CopyWhat, &'static str, String)>,
+    choice: Choice,
+}
+
+/// The copy menu's title: its keys (NEX-73).
+const COPY_TITLE: &str = "copy · j/k move · enter copies · esc/q close";
+
 /// One row of the help: an entry of the top view's table or the global one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -238,6 +252,8 @@ pub struct App {
     active_sent_ms: Option<i64>,
     /// The `?` overlay: a filter over every key that works now.
     help: Option<Filter>,
+    /// The `y` menu, while it is open.
+    copy: Option<CopyMenu>,
     bar: Option<CommandBar>,
     /// Every section, in the session's order.
     sections: Vec<Section>,
@@ -299,6 +315,7 @@ impl App {
             now_ms: 0,
             active_sent_ms: None,
             help: None,
+            copy: None,
             bar: None,
             sections,
             section_titles,
@@ -390,6 +407,9 @@ impl App {
         if self.bar.is_some() {
             return self.bar_key(key);
         }
+        if self.copy.is_some() {
+            return self.copy_key(key);
+        }
         let action = match self.top_mut().handle_key(key) {
             Action::None => match keys::find(GLOBAL, &key) {
                 Some(i) if self.global_available(i) => self.run_global(i),
@@ -431,15 +451,18 @@ impl App {
         crate::terminal::link(frame.buffer_mut(), &self.links());
     }
 
+    /// The account's host, once the session knows the account.
+    fn host(&self) -> Option<ngt_proto::Host> {
+        self.account
+            .as_deref()
+            .and_then(|a| a.rsplit_once('@'))
+            .and_then(|(_, h)| ngt_proto::Host::parse(h).ok())
+    }
+
     /// The refs the last frame drew, each with its URL (NEX-84). The host
     /// is the account's; without an account, none.
     pub fn links(&self) -> Vec<(Rect, String, String)> {
-        let host = self
-            .account
-            .as_deref()
-            .and_then(|a| a.rsplit_once('@'))
-            .and_then(|(_, h)| ngt_proto::Host::parse(h).ok());
-        let Some(host) = host else {
+        let Some(host) = self.host() else {
             self.links.take();
             return Vec::new();
         };
@@ -760,7 +783,7 @@ impl App {
                 return;
             }
             "q" | "quit" => {
-                self.quit = true;
+                self.leave();
                 return;
             }
             _ => {}
@@ -829,8 +852,8 @@ impl App {
             }
             grammar::Command::Next => {
                 self.bar = None;
-                // Pushed, the view asks for the queue (`reopen`).
-                self.handle_action(Action::Push(Box::new(
+                // Opened, the view asks for the queue (`reopen`).
+                self.handle_action(Action::Top(Box::new(
                     crate::components::next::NextView::new(),
                 )));
                 return Ok(());
@@ -927,8 +950,8 @@ impl App {
             }
             grammar::Command::Search(args) => {
                 self.bar = None;
-                // Pushed, the view asks for its query (`reopen`).
-                self.handle_action(Action::Push(Box::new(
+                // Opened, the view asks for its query (`reopen`).
+                self.handle_action(Action::Top(Box::new(
                     crate::components::search::SearchView::new(&args.query(), self.tz.clone()),
                 )));
                 return Ok(());
@@ -944,7 +967,7 @@ impl App {
                     // The section's failing and running PRs (NEX-31).
                     (None, None) => {
                         self.bar = None;
-                        self.handle_action(Action::Push(Box::new(
+                        self.handle_action(Action::Top(Box::new(
                             crate::components::ci_board::CiBoardView::new(),
                         )));
                         return Ok(());
@@ -962,17 +985,18 @@ impl App {
         Ok(())
     }
 
-    /// The activity feed with `filter`; the push asks the session for it.
+    /// The activity feed with `filter`, a top-level view; opening it asks
+    /// the session for it.
     fn activity_view(&self, filter: ngt_core::events::Filter) -> Action {
-        Action::Push(Box::new(crate::components::activity::ActivityView::new(
+        Action::Top(Box::new(crate::components::activity::ActivityView::new(
             filter,
             self.tz.clone(),
         )))
     }
 
-    /// What landed, with `filter`; the push asks the session for it.
+    /// What landed, with `filter`, a top-level view.
     fn landed_view(&self, filter: ngt_core::landed::Filter) -> Action {
-        Action::Push(Box::new(crate::components::landed::LandedView::new(
+        Action::Top(Box::new(crate::components::landed::LandedView::new(
             filter,
             self.tz.clone(),
         )))
@@ -980,19 +1004,133 @@ impl App {
 
     /// Close every view above the list; `]` brings them back in order.
     fn close_to_root(&mut self) {
-        if self.stack.len() > 1 {
-            while self.stack.len() > 1 {
-                let view = self.stack.pop().expect("more than one view");
-                self.forward.push(view);
+        self.pop_to(1, None);
+    }
+
+    /// Close the views above the first `len`; `]` brings them back in
+    /// order. A view that leaves tells the session (`on_leave`), except a
+    /// view named `staying`: another view of its kind replaces it, so the
+    /// user stays there (NEX-158). The session stops a PR's refresh when
+    /// no PR is on screen any more.
+    fn pop_to(&mut self, len: usize, staying: Option<&str>) {
+        if self.stack.len() <= len.max(1) {
+            return;
+        }
+        let mut showed_pr = false;
+        while self.stack.len() > len.max(1) {
+            let view = self.stack.pop().expect("more than one view");
+            showed_pr |= [
+                crate::components::pr_detail::NAME,
+                crate::components::ci::NAME,
+            ]
+            .contains(&view.name());
+            if staying != Some(view.name())
+                && let Some(cmd) = view.on_leave()
+            {
+                self.send(cmd);
             }
+            self.forward.push(view);
+        }
+        // Back on the list, or out of a PR or its checks to a view that
+        // shows no PR: stop the PR's refresh.
+        let shows_pr = self.top().name() == crate::components::pr_detail::NAME;
+        if self.stack.len() == 1 || (showed_pr && !shows_pr) {
             self.send(Command::Close);
+        }
+        // The cache may have changed while the view was hidden.
+        if let Some(cmd) = self.top().on_section_changed() {
+            self.send(cmd);
         }
     }
 
-    /// The user types: the bar, a write dialog, or a view's input takes
-    /// printable keys (NEX-73).
+    /// Open a top-level view (NEX-158, k9s): it replaces every view above
+    /// the list, so the breadcrumb starts with it. The same view open
+    /// already: back to it, and read it again; never a second one.
+    fn open_top(&mut self, view: Box<dyn Component>) {
+        let key = view.view_key();
+        if key.is_some() && self.stack.get(1).and_then(|v| v.view_key()) == key {
+            self.pop_to(2, None);
+            if let Some(cmd) = self.top().reopen() {
+                self.send(cmd);
+            }
+            return;
+        }
+        self.pop_to(1, Some(view.name()));
+        self.handle_action(Action::Push(view));
+    }
+
+    /// Quit. Each view on the stack leaves first: the activity feed saves
+    /// where the user looked (NEX-158).
+    fn leave(&mut self) {
+        for view in &self.stack {
+            if let Some(cmd) = view.on_leave() {
+                self.send(cmd);
+            }
+        }
+        self.quit = true;
+    }
+
+    /// The copy menu for `page`, from what can be copied of it; `None`
+    /// when nothing can.
+    fn copy_menu(&self, page: ngt_core::web::Page, title: Option<String>) -> Option<CopyMenu> {
+        let host = self.host();
+        let mut wants = vec![
+            (CopyWhat::Url, "URL"),
+            (CopyWhat::Number, "number"),
+            (CopyWhat::Label, "ref"),
+            (CopyWhat::Checkout, "checkout"),
+        ];
+        if let Some(title) = title {
+            wants.push((CopyWhat::Title(title), "title"));
+        }
+        let items: Vec<(CopyWhat, &'static str, String)> = wants
+            .into_iter()
+            .filter_map(|(what, name)| {
+                let text = ngt_core::web::copy_text(&page, &what, host.as_ref())?;
+                Some((what, name, text))
+            })
+            .collect();
+        (!items.is_empty()).then(|| CopyMenu {
+            page,
+            items,
+            choice: Choice::default(),
+        })
+    }
+
+    /// Keys in the copy menu; its title names each one (NEX-73).
+    fn copy_key(&mut self, key: KeyEvent) {
+        let Some(mut menu) = self.copy.take() else {
+            return;
+        };
+        let ctrl = key
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::CONTROL);
+        let n = menu.items.len();
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') if !ctrl => menu.choice.down(n),
+            KeyCode::Up | KeyCode::Char('k') if !ctrl => menu.choice.up(),
+            KeyCode::Enter => {
+                if let Some(i) = menu.choice.of(n) {
+                    let what = menu.items.swap_remove(i).0;
+                    self.send(Command::Copy {
+                        page: menu.page,
+                        what,
+                    });
+                }
+                return;
+            }
+            KeyCode::Esc => return,
+            KeyCode::Char('q') if !ctrl => return,
+            KeyCode::Char('c') if ctrl => return,
+            _ => {}
+        }
+        self.copy = Some(menu);
+    }
+
+    /// The user types: the bar, a write dialog, the copy menu or a view's
+    /// input takes printable keys (NEX-73).
     fn typing(&self) -> bool {
-        self.bar.is_some() || self.dialog_open() || self.top().typing()
+        self.bar.is_some() || self.dialog_open() || self.copy.is_some() || self.top().typing()
     }
 
     fn global_available(&self, index: usize) -> bool {
@@ -1109,6 +1247,10 @@ impl App {
             bar.paste(text);
             return;
         }
+        // The copy menu takes no text either.
+        if self.copy.is_some() {
+            return;
+        }
         if let Some(help) = self.help.as_mut() {
             help.paste(text);
             return;
@@ -1120,7 +1262,14 @@ impl App {
     pub fn handle_action(&mut self, action: Action) {
         match action {
             Action::None | Action::Consumed => {}
-            Action::Quit => self.quit = true,
+            Action::Quit => self.leave(),
+            Action::Top(view) => self.open_top(view),
+            Action::CopyMenu(page, title) => match self.copy_menu(*page, title) {
+                Some(menu) => self.copy = Some(menu),
+                None => self
+                    .top_mut()
+                    .say("nothing to copy: the item has no page".into(), true),
+            },
             Action::Push(view) => {
                 self.forward.clear();
                 if let Some(cmd) = view.reopen() {
@@ -1128,27 +1277,7 @@ impl App {
                 }
                 self.stack.push(view);
             }
-            Action::Back => {
-                if self.stack.len() > 1 {
-                    let view = self.stack.pop().expect("more than one view");
-                    // Back on the list, or out of a PR or its checks to a
-                    // view that shows no PR: stop the PR's refresh.
-                    let showed_pr = [
-                        crate::components::pr_detail::NAME,
-                        crate::components::ci::NAME,
-                    ]
-                    .contains(&view.name());
-                    let shows_pr = self.top().name() == crate::components::pr_detail::NAME;
-                    self.forward.push(view);
-                    if self.stack.len() == 1 || (showed_pr && !shows_pr) {
-                        self.send(Command::Close);
-                    }
-                    // The cache may have changed while the view was hidden.
-                    if let Some(cmd) = self.top().on_section_changed() {
-                        self.send(cmd);
-                    }
-                }
-            }
+            Action::Back => self.pop_to(self.stack.len() - 1, None),
             Action::Forward => {
                 if let Some(view) = self.forward.pop() {
                     // Its data may be old: ask for it again. It shows what
@@ -1188,6 +1317,17 @@ impl App {
             Action::Ci(pr) => {
                 self.forward.clear();
                 let view = crate::components::ci::CiView::new(*pr, self.tz.clone());
+                if let Some(cmd) = view.reopen() {
+                    self.send(cmd);
+                }
+                self.stack.push(Box::new(view));
+            }
+            // The PR's detail too: it brings the thread marks, and stays
+            // fresh while the diff is open (NEX-158).
+            Action::Diff(pr) => {
+                self.forward.clear();
+                self.send(Command::Open(pr.id.clone()));
+                let view = crate::components::diff::DiffView::new(*pr, &[]);
                 if let Some(cmd) = view.reopen() {
                     self.send(cmd);
                 }
@@ -1262,9 +1402,11 @@ impl App {
                 self.edit = None;
                 self.drafts.clear();
                 self.bar_write = None;
-                // The bar and the help belong to the old account's views.
+                // The bar, the help and the copy menu belong to the old
+                // account's views.
                 self.bar = None;
                 self.help = None;
+                self.copy = None;
                 if self.stack.len() > 1 {
                     self.stack.truncate(1);
                     self.send(Command::Close);
@@ -1491,7 +1633,7 @@ impl App {
         };
         self.top().render(frame, body, &ctx);
         // An overlay covers the view's refs: no links under it.
-        if self.bar.is_some() || self.help.is_some() || self.flow.is_some() {
+        if self.bar.is_some() || self.help.is_some() || self.flow.is_some() || self.copy.is_some() {
             self.links.take();
         }
         if let Some(bar) = &self.bar {
@@ -1504,6 +1646,9 @@ impl App {
         }
         if let Some(help) = &self.help {
             self.render_help(frame, body, help);
+        }
+        if let Some(menu) = &self.copy {
+            self.render_copy(frame, body, menu);
         }
         // A dialog covers the view's selection; the reviewer picker has
         // its own.
@@ -1742,6 +1887,53 @@ impl App {
         }
     }
 
+    /// The copy menu over the view: one row per text, its name first.
+    fn render_copy(&self, frame: &mut Frame, area: Rect, menu: &CopyMenu) {
+        let t = &self.theme;
+        let width = area.width.saturating_sub(4).min(72);
+        // Inside the border: a space, the name, a space, the text.
+        let room = usize::from(width).saturating_sub(2 + 1 + 9 + 1);
+        let height = u16::try_from(menu.items.len() + 2)
+            .unwrap_or(u16::MAX)
+            .min(area.height);
+        let skip = skip_to(menu.choice.get(), usize::from(height.saturating_sub(2)));
+        let lines: Vec<Line<'static>> = menu
+            .items
+            .iter()
+            .enumerate()
+            .skip(skip)
+            .map(|(i, (_, name, text))| {
+                let row = Line::from(vec![
+                    Span::styled(format!(" {name:<9} "), t.key),
+                    Span::raw(fit(&clean(text), room, t.icons.ellipsis)),
+                ]);
+                if i == menu.choice.get() {
+                    row.style(t.selected)
+                } else {
+                    row
+                }
+            })
+            .collect();
+        let rect = centred(area, width, height);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(Paragraph::new(lines).block(t.block(COPY_TITLE)), rect);
+        // The chosen row, for screen readers (NEX-85).
+        let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
+        if let Some(row) = menu
+            .choice
+            .get()
+            .checked_sub(skip)
+            .and_then(|r| u16::try_from(r).ok())
+            && row < inner.height
+        {
+            self.selection.set(Some(Rect {
+                y: inner.y + row,
+                height: 1,
+                ..inner
+            }));
+        }
+    }
+
     /// The first lines of a write's dialog before its context is read:
     /// the action and the PR, wrapped, and who sends it.
     fn write_heading(
@@ -1826,7 +2018,7 @@ impl App {
     fn render_header(&self, frame: &mut Frame, area: Rect) {
         // The bar and the write dialogs take every key and show their own
         // (enter runs, esc closes): the header offers no view key then.
-        let overlay = self.bar.is_some() || self.dialog_open();
+        let overlay = self.bar.is_some() || self.dialog_open() || self.copy.is_some();
         let fixed: Vec<&Entry> = GLOBAL
             .iter()
             .enumerate()
@@ -1850,10 +2042,16 @@ impl App {
         let mut room = usize::from(area.width)
             .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
             .saturating_sub(fixed.iter().map(cells).sum::<usize>());
-        // Where the user is, once a view is open on top of the list.
+        // Where the user is, once a view is open on top of the list. A
+        // top-level view starts the breadcrumb: it does not depend on the
+        // list's section (NEX-158).
+        let first = usize::from(self.stack.get(1).is_some_and(|v| v.view_key().is_some()));
         let crumb = (self.stack.len() > 1 && (wide || !top.shows_its_ref()))
             .then(|| {
-                let crumbs: Vec<String> = self.stack.iter().filter_map(|v| v.crumb()).collect();
+                let crumbs: Vec<String> = self.stack[first..]
+                    .iter()
+                    .filter_map(|v| v.crumb())
+                    .collect();
                 if wide {
                     crumbs.join(&format!(" {} ", self.theme.icons.crumb))
                 } else {
@@ -1908,7 +2106,7 @@ impl App {
                 .chars()
                 .count()
                 .saturating_sub(if text == c { 0 } else { 1 });
-            if kept >= 3 {
+            if text == c || kept >= 3 {
                 spans.push(Span::styled(format!("· {text} "), self.theme.title));
             }
         }
@@ -1944,6 +2142,7 @@ mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
     use ngt_core::config::IconSet;
+    use ngt_core::session::CopyWhat;
 
     fn press(app: &mut App, code: KeyCode) {
         app.handle_key(KeyEvent::from(code));
@@ -2412,27 +2611,42 @@ mod tests {
         assert_eq!(id.number, 7);
     }
 
-    /// NEX-84: `y` copies the URL of what `o` opens, `Y` its ref; both
-    /// name the same page. Over OSC 52 the text waits for the main loop,
-    /// once; a clipboard tool needs nothing more.
+    /// NEX-84: `y` and `Y` copy what `o` opens: `Y` its ref at once; `y`
+    /// opens the copy menu (NEX-158), where Enter copies the URL, the
+    /// first row. Over OSC 52 the text waits for the main loop, once; a
+    /// clipboard tool needs nothing more.
     #[test]
     fn y_and_y_copy_what_o_opens() {
         use ngt_core::clip::Copied;
-        use ngt_core::session::CopyWhat;
         let (mut app, mut rx) = app_with_rx();
+        app.update(&Update::Account {
+            label: "me@github.com".into(),
+            previous: None,
+        });
         let page = ngt_core::web::Page::Pr {
             repo: "o/r".into(),
             number: 7,
             files: false,
         };
-        for (key, what) in [('y', CopyWhat::Url), ('Y', CopyWhat::Label)] {
-            press(&mut app, KeyCode::Char(key));
-            let sent: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        for (keys, what) in [
+            (&[KeyCode::Char('y'), KeyCode::Enter][..], CopyWhat::Url),
+            (&[KeyCode::Char('Y')][..], CopyWhat::Label),
+        ] {
+            for key in keys {
+                press(&mut app, *key);
+            }
             let copy = Command::Copy {
                 page: page.clone(),
                 what,
             };
-            assert!(sent.contains(&copy), "{key}: {sent:?}");
+            assert_eq!(
+                sent(&mut rx)
+                    .into_iter()
+                    .filter(|c| matches!(c, Command::Copy { .. }))
+                    .collect::<Vec<_>>(),
+                [copy],
+                "{keys:?}"
+            );
         }
         let copied = |how| Update::Copied {
             text: "o/r#7".into(),
@@ -2445,15 +2659,21 @@ mod tests {
         assert_eq!(app.take_clipboard(), None, "a tool copied it");
     }
 
-    /// NEX-133: choosing the copy row in the `?` help copies, as `y` does.
+    /// NEX-133: choosing the copy row in the `?` help does what `y` does:
+    /// it opens the copy menu, where Enter copies the URL (NEX-158).
     #[test]
     fn copy_from_the_help_copies() {
-        use ngt_core::session::CopyWhat;
         let (mut app, mut rx) = app_with_rx();
+        app.update(&Update::Account {
+            label: "me@github.com".into(),
+            previous: None,
+        });
         press(&mut app, KeyCode::Char('?'));
         for c in "copy".chars() {
             press(&mut app, KeyCode::Char(c));
         }
+        press(&mut app, KeyCode::Enter);
+        assert!(app.copy.is_some(), "the menu is open");
         press(&mut app, KeyCode::Enter);
         let sent: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         assert!(
@@ -2485,6 +2705,48 @@ mod tests {
             Some("ngt: default branch turned red in o/r")
         );
         assert_eq!(app.take_alert(), None);
+    }
+
+    /// NEX-158: the menu's rows, the URL first; the title only for the
+    /// PR `o` opens; nothing the host does not give (no branch name is
+    /// stored).
+    #[test]
+    fn the_copy_menu_offers_what_the_item_has() {
+        let (mut app, _rx) = app_with_rx();
+        app.update(&Update::Account {
+            label: "me@github.com".into(),
+            previous: None,
+        });
+        let rows = |app: &App| -> Vec<(&'static str, String)> {
+            app.copy
+                .as_ref()
+                .expect("open")
+                .items
+                .iter()
+                .map(|(_, name, text)| (*name, text.clone()))
+                .collect()
+        };
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(
+            rows(&app),
+            [
+                ("URL", "https://github.com/o/r/pull/7".to_owned()),
+                ("number", "#7".to_owned()),
+                ("ref", "o/r#7".to_owned()),
+                ("checkout", "gh pr checkout 7 -R o/r".to_owned()),
+                ("title", "t".to_owned()),
+            ]
+        );
+        press(&mut app, KeyCode::Esc);
+        let commit = ngt_core::web::Page::Commit {
+            repo: "o/r".into(),
+            oid: "a".repeat(40),
+        };
+        app.handle_action(Action::CopyMenu(Box::new(commit), Some("t".into())));
+        assert_eq!(
+            rows(&app).iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+            ["URL", "ref"]
+        );
     }
 
     #[test]

@@ -102,6 +102,16 @@ pub struct ActivityView {
     pinned: Option<Option<ngt_core::events::Look>>,
 }
 
+/// What a feed covers (NEX-158): one repo, or all repos of my world (the
+/// repos of the sections and of `:next`).
+pub(crate) fn scope(repo: Option<&str>, repos: u64) -> String {
+    match (repo, repos) {
+        (Some(r), _) => format!("repo {}", clean(r)),
+        (None, 1) => "1 repo".to_owned(),
+        (None, n) => format!("{n} repos"),
+    }
+}
+
 fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
     Timestamp::from_millisecond(ms)
         .ok()
@@ -124,11 +134,11 @@ impl ActivityView {
         }
     }
 
-    /// Read again with the same window and marks.
+    /// Read again with the same window and marks. Reading is not looking:
+    /// the look moves when the user leaves (`on_leave`, NEX-158).
     fn refresh(&self) -> Command {
         Command::Activity {
             filter: self.filter.clone(),
-            look: false,
             pinned: self.pinned.clone(),
         }
     }
@@ -258,13 +268,12 @@ impl ActivityView {
                 style,
             ));
         }
-        spans.extend([Span::raw(format!(
-            "· {window} · {} events · {} repos",
-            f.total, f.repos
-        ))]);
-        if let Some(r) = &self.filter.repo {
-            spans.push(Span::raw(format!(" · repo {}", clean(r))));
-        }
+        // What the feed covers (NEX-158): my world, or one repo.
+        spans.push(Span::raw(format!(
+            "· {} · {window} · {} events",
+            scope(self.filter.repo.as_deref(), f.repos),
+            f.total
+        )));
         if let Some(a) = &self.filter.actor {
             spans.push(Span::raw(format!(" · by {}", clean(a))));
         }
@@ -426,10 +435,18 @@ impl Component for ActivityView {
     }
 
     fn reopen(&self) -> Option<Command> {
-        Some(Command::Activity {
-            filter: self.filter.clone(),
-            look: self.pinned.is_none(),
-            pinned: self.pinned.clone(),
+        Some(self.refresh())
+    }
+
+    fn view_key(&self) -> Option<String> {
+        Some(format!("activity {:?}", self.filter))
+    }
+
+    /// Leaving the feed is looking at it, up to what it showed last.
+    fn on_leave(&self) -> Option<Command> {
+        self.feed.as_ref().map(|f| Command::Looked {
+            cursor: f.cursor,
+            cache_id: f.cache_id.clone(),
         })
     }
 
@@ -495,7 +512,7 @@ impl Component for ActivityView {
         };
         if feed.rows.is_empty() {
             let text = if feed.repos == 0 {
-                "   No events yet. ngt reads them for the repos of your sections."
+                "   No events yet. ngt reads them for the repos of your sections and of :next."
             } else {
                 "   Nothing happened in this window."
             };

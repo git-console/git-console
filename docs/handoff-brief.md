@@ -66,7 +66,7 @@ These hold for every feature, every release and every contributor. A change that
 
 **One tool.** PR lists, detail, diffs, review threads, CI status and logs, notifications, search and bulk actions live in one binary with one navigation model. No companion apps required. Hand off to `$EDITOR` and to local git tools rather than reimplementing them.
 
-**Navigation.** A `:` command bar with resource names and user-defined aliases; Enter drills down, Esc backs out, one consistent escape everywhere; `/` filters the current view against the local cache; breadcrumbs show the drill stack; the header shows the active keybindings. Keybindings and config change only additively between releases.
+**Navigation.** A `:` command bar with resource names and user-defined aliases; Enter drills down, Esc backs out, one consistent escape everywhere; top-level views (`:activity`, `:landed`, `:next`, `:ci`, `:search`) replace the stack above the list, so no view is open twice (NEX-158); `/` filters the current view against the local cache; breadcrumbs show the drill stack; the header shows the active keybindings. Keybindings and config change only additively between releases.
 
 **Security.** PR titles, bodies, comments and CI logs are attacker-controlled input. They are never executed and are tagged as untrusted wherever they are passed to an agent. Reads are inert by default; every write to a host requires an explicit confirmation, and every bulk write shows a dry-run first. Tokens are requested at the narrowest scope that works.
 
@@ -116,7 +116,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | --- | --- | --- | --- |
 | `:pr` / `:pr --needs-review` | `tool pr list --needs-review --json --fields id,repo,title,ci,threads` | `pr_list` | read |
 | Enter on a PR | `tool pr show <id> --json` | `pr_show` | read |
-| `d` in PR view | `tool pr diff <id> [--file <path>]` | `pr_diff` | read |
+| `d` in list or PR view | `tool pr diff <id> [--file <path>]` | `pr_diff` | read |
 | `t` in PR view | `tool pr comments <id> --unresolved --json` | `pr_comments` | read |
 | `C` in list or PR view / `:ci <pr>` (built, NEX-31) | not in the CLI yet | — | read |
 | `:ci` (built for the section on screen, NEX-31) / `:ci --failed --since 24h` | `tool ci failures --since 24h --json` | `ci_failures` | read |
@@ -128,13 +128,13 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
 | `v` on a PR (ADR 0019) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_approve` | write, confirmed |
 | `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_resolve` | write, confirmed |
-| `:activity` (`a`) | `tool activity --ndjson [--after <cursor>]` | later | read, built (NEX-49, NEX-62) |
+| `:activity` (`A`) | `tool activity --ndjson [--after <cursor>]` | later | read, built (NEX-49, NEX-62) |
 | `:landed` (`L`) | `tool landed --ndjson` | later | read, built (NEX-50, NEX-62) |
 | `:fleet <filter>` | `tool fleet merge --filter "author:bot ci:pass" --dry-run` | `fleet_preview` | bulk, dry-run first |
 | none | `tool agent-context <id> --format md` | `agent_context` | read, untrusted text tagged |
 | `w` on a PR | `tool watch pr <id>` (NDJSON events) | none | stream |
 
-Merge (`m`) is dropped (NEX-30): the browser does it better. Checkout (`c`) waits for P2, with worktree-per-PR (NEX-34). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`.
+Merge (`m`) is dropped (NEX-30): the browser does it better. Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`.
 
 Output rules for the CLI: human text on a TTY, JSON when piped; `--json` everywhere, `--ndjson` and `--fields` on the record commands; `NO_COLOR` turns colour off; errors as JSON on stderr with `code` and `remediation`; exit statuses in `docs/specs/cli.md`. The MCP tool list stays small and lazy-loaded; a short skill file and `AGENTS.md` teach agents the entry point and progressive `--help` discovery.
 

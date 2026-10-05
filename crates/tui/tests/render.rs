@@ -2443,7 +2443,9 @@ mod writes {
         h.press(KeyCode::Char('v'));
         prepared(&mut h, context(vec![]));
         h.press(KeyCode::Char('y'));
+        // The second `y` reaches the PR view: its copy menu opens (NEX-158).
         h.press(KeyCode::Char('y'));
+        h.press(KeyCode::Esc);
         h.press(KeyCode::Char('v'));
         let cmds = commands_of(&mut h);
         let sent: Vec<_> = cmds
@@ -3584,6 +3586,38 @@ mod diff_view {
         assert!(h.screen(80, 24).contains("No file matches."));
     }
 
+    /// NEX-158: `d` in the list opens the diff and asks for the PR's
+    /// detail too. Its threads mark their lines when the detail arrives
+    /// after the diff. Back on the list, the PR's refresh stops.
+    #[test]
+    fn d_in_the_list_opens_the_diff_and_marks_threads_that_come_later() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('d'));
+        let id = queue()[0].id.clone();
+        let asked = commands_of(&mut h);
+        assert!(asked.contains(&Command::Open(id.clone())), "{asked:?}");
+        assert!(asked.contains(&Command::OpenDiff(id.clone())), "{asked:?}");
+        assert_eq!(h.app.depth(), 2);
+        h.app.update(&Update::Diff {
+            id,
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
+            current: true,
+        });
+        let before = h.screen(200, 50);
+        assert!(!before.contains("1 thread"), "{before}");
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        let after = h.screen(200, 50);
+        assert!(after.contains("+2 -1 · 1 thread"), "{after}");
+        assert!(
+            after.lines().any(|l| l.starts_with("\"◉   84 +")),
+            "{after}"
+        );
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), 1);
+        assert!(commands_of(&mut h).contains(&Command::Close));
+    }
+
     /// Leaving the diff goes back to the PR, which stays open (no Close);
     /// leaving the PR closes it.
     #[test]
@@ -3775,18 +3809,18 @@ mod activity_view {
         );
     }
 
-    /// `a` opens the feed; the answer arrives; UTC+2 as the local zone.
+    /// `A` opens the feed; the answer arrives; UTC+2 as the local zone.
     pub(super) fn opened(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.app
             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
         let _ = commands_of(&mut h);
-        h.press(KeyCode::Char('a'));
+        h.press(KeyCode::Char('A'));
         let asked = commands_of(&mut h);
         assert!(
             asked
                 .iter()
-                .any(|c| matches!(c, Command::Activity { look: true, .. })),
+                .any(|c| matches!(c, Command::Activity { pinned: None, .. })),
             "{asked:?}"
         );
         h.app.update(&Update::Activity(Box::new(feed())));
@@ -3885,9 +3919,7 @@ mod activity_view {
         let filter = asked
             .iter()
             .find_map(|c| match c {
-                Command::Activity {
-                    filter, look: true, ..
-                } => Some(filter.clone()),
+                Command::Activity { filter, .. } => Some(filter.clone()),
                 _ => None,
             })
             .expect("asked for the feed");
@@ -3901,16 +3933,115 @@ mod activity_view {
             }
         );
         h.app.update(&Update::EventsChanged);
+        let asked = commands_of(&mut h);
         assert!(
-            commands_of(&mut h)
-                .iter()
-                .any(|c| matches!(c, Command::Activity { look: false, .. }))
+            asked.iter().any(|c| matches!(c, Command::Activity { .. })),
+            "{asked:?}"
+        );
+        assert!(
+            !asked.iter().any(|c| matches!(c, Command::Looked { .. })),
+            "a refresh is no look: {asked:?}"
         );
 
         h.press(KeyCode::Char(':'));
         type_text(&mut h, "activity --since 2w");
         h.press(KeyCode::Enter);
         assert!(h.screen(80, 24).contains("not a time"));
+    }
+
+    /// NEX-158: `A` on the feed reads it again: one view, the same marks.
+    /// Reading is not looking; leaving the feed is, with the cursor of
+    /// the feed the user saw.
+    #[test]
+    fn a_twice_keeps_one_view_and_its_marks() {
+        let mut h = opened(IconSet::Unicode);
+        let depth = h.app.depth();
+        h.press(KeyCode::Char('A'));
+        assert_eq!(h.app.depth(), depth, "no second feed");
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.contains(&Command::Activity {
+                filter: Filter {
+                    repo: None,
+                    actor: None,
+                    kinds: vec![],
+                    since: Since::Ago(ngt_core::events::DEFAULT_SINCE),
+                },
+                pinned: Some(feed().last_looked),
+            }),
+            "read again, pinned to its look: {asked:?}"
+        );
+        assert!(
+            !asked.iter().any(|c| matches!(c, Command::Looked { .. })),
+            "{asked:?}"
+        );
+        h.app.update(&Update::Activity(Box::new(feed())));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("4 new since you looked 3h ago"), "{screen}");
+        let head = screen.lines().next().unwrap_or_default();
+        assert!(
+            head.contains("· activity ") && !head.contains('›'),
+            "{head}"
+        );
+
+        // A narrower feed replaces it: the user stays in the feed.
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "activity --repo cli/cli");
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.depth(), depth);
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Looked { .. }))
+        );
+        h.app.update(&Update::Activity(Box::new(feed())));
+        h.press(KeyCode::Esc);
+        assert!(
+            commands_of(&mut h).contains(&Command::Looked {
+                cursor: feed().cursor,
+                cache_id: feed().cache_id,
+            }),
+            "leaving is looking"
+        );
+        // Quitting from the feed leaves it too.
+        h.press(KeyCode::Char(']'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('q'));
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Looked { .. }))
+        );
+    }
+
+    /// NEX-158: the header says what the feed covers: all of my world's
+    /// repos, or the one repo it is filtered to.
+    #[test]
+    fn the_header_says_the_scope() {
+        let h = opened(IconSet::Unicode);
+        let head = h
+            .screen(200, 50)
+            .lines()
+            .nth(1)
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            head.contains("Activity · ◉ 4 new since you looked 3h ago · 5 repos · last 7 days"),
+            "{head}"
+        );
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "activity --repo cli/cli");
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Activity(Box::new(feed())));
+        let head = h
+            .screen(200, 50)
+            .lines()
+            .nth(1)
+            .unwrap_or_default()
+            .to_owned();
+        assert!(head.contains(" · repo cli/cli · last 7 days"), "{head}");
+        assert!(!head.contains("5 repos"), "{head}");
     }
 
     /// `r` asks for an event sync (P9); a refresh after new events keeps
@@ -3922,11 +4053,7 @@ mod activity_view {
         assert!(commands_of(&mut h).contains(&Command::SyncEvents));
         h.app.update(&Update::EventsChanged);
         let pinned = commands_of(&mut h).into_iter().find_map(|c| match c {
-            Command::Activity {
-                look: false,
-                pinned,
-                ..
-            } => Some(pinned),
+            Command::Activity { pinned, .. } => Some(pinned),
             _ => None,
         });
         assert_eq!(pinned, Some(Some(feed().last_looked)));
@@ -4824,6 +4951,17 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 h.press(KeyCode::Char(':'));
                 type_text(&mut h, "pr show");
                 h.press(KeyCode::Enter);
+                h
+            }),
+        ),
+        // NEX-158: the `y` menu.
+        (
+            "copy menu",
+            false,
+            Box::new(|| {
+                let mut h = Harness::new(IconSet::Unicode).with(normal());
+                h.press(KeyCode::Char('y'));
+                h.press(KeyCode::Down);
                 h
             }),
         ),
@@ -6400,6 +6538,64 @@ mod next_view {
         insta::assert_snapshot!(h.screen(80, 24));
     }
 
+    #[test]
+    fn next_snoozed_tab_200x50() {
+        let mut h = with_queue(IconSet::Unicode);
+        h.press(KeyCode::Tab);
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn next_snoozed_tab_ascii_80x24() {
+        let mut h = with_queue(IconSet::Ascii);
+        h.press(KeyCode::Tab);
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-158: two tabs, with the PR list's tab keys; `Z` switches too.
+    /// The header counts both and brackets the one on screen.
+    #[test]
+    fn tabs_switch_between_waiting_and_snoozed() {
+        let mut h = with_queue(IconSet::Unicode);
+        let waiting = "Handle Stripe webhook retries";
+        let snoozed = "Document the new zsh prompt";
+        let on = |h: &Harness| {
+            let screen = h.screen(120, 24);
+            let head = screen.lines().nth(1).unwrap_or_default().to_owned();
+            match (screen.contains(waiting), screen.contains(snoozed)) {
+                (true, false) => {
+                    assert!(
+                        head.contains("[1 Waiting on me (6)]  2 Snoozed (1)"),
+                        "{head}"
+                    );
+                    1
+                }
+                (false, true) => {
+                    assert!(
+                        head.contains("1 Waiting on me (6)  [2 Snoozed (1)]"),
+                        "{head}"
+                    );
+                    2
+                }
+                _ => panic!("{screen}"),
+            }
+        };
+        assert_eq!(on(&h), 1);
+        for (key, tab) in [
+            (KeyCode::Tab, 2),
+            (KeyCode::Tab, 1),
+            (KeyCode::BackTab, 2),
+            (KeyCode::Char('1'), 1),
+            (KeyCode::Char('1'), 1),
+            (KeyCode::Char('2'), 2),
+            (KeyCode::Char('Z'), 1),
+            (KeyCode::Char('Z'), 2),
+        ] {
+            h.press(key);
+            assert_eq!(on(&h), tab, "{key:?}");
+        }
+    }
+
     /// `z` snoozes the chosen PR at its current state; in the snoozed list
     /// `z` wakes it. Enter opens; `r` syncs; a section change reads again.
     #[test]
@@ -7127,5 +7323,199 @@ mod size_and_conflicts {
         let screen = opened_with(v).screen(200, 50);
         assert!(line(&screen, " Base").contains("↯ conflicts with main"));
         assert!(line(&screen, " Merge").contains("conflicts"), "{screen}");
+    }
+}
+
+/// NEX-158: top-level views (activity, landed, `:next`, `:ci`, search)
+/// replace the stack above the list; PR, checks, diff and log push.
+mod navigation {
+    use super::*;
+
+    fn header(h: &Harness) -> String {
+        h.screen(200, 50)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn bar(h: &mut Harness, line: &str) {
+        h.press(KeyCode::Char(':'));
+        type_text(h, line);
+        h.press(KeyCode::Enter);
+    }
+
+    /// `:landed` from a PR view: the breadcrumb starts with landed, the
+    /// PR's refresh stops, Esc goes back to the list and `]` returns.
+    #[test]
+    fn landed_from_a_pr_view_starts_the_breadcrumb() {
+        let mut h = opened();
+        let _ = commands_of(&mut h);
+        bar(&mut h, "landed");
+        assert_eq!(h.app.depth(), 2);
+        let head = header(&h);
+        assert!(head.contains("· landed "), "{head}");
+        assert!(!head.contains('›'), "one part: {head}");
+        assert!(commands_of(&mut h).contains(&Command::Close));
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), 1);
+        h.press(KeyCode::Char(']'));
+        assert!(header(&h).contains("· landed "));
+    }
+
+    /// The view on top opened again is read again, not added; one lower
+    /// on the stack is gone back to. Drill-downs still push.
+    #[test]
+    fn no_top_level_view_is_open_twice() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        let depth = h.app.depth();
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('L'));
+        assert_eq!(h.app.depth(), depth);
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Landed(_)))
+        );
+        // Enter on a commit opens its PR on top (a drill-down).
+        h.press(KeyCode::Enter);
+        let found = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Find(t) => Some(t),
+                _ => None,
+            })
+            .expect("a find");
+        h.app.update(&Update::Found {
+            target: found,
+            pr: Box::new(queue()[0].clone()),
+        });
+        assert_eq!(h.app.depth(), depth + 1);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('L'));
+        assert_eq!(h.app.depth(), depth, "back to landed");
+        let asked = commands_of(&mut h);
+        assert!(asked.contains(&Command::Close), "{asked:?}");
+        assert!(asked.iter().any(|c| matches!(c, Command::Landed(_))));
+        assert!(h.screen(200, 50).contains("Fix the lock in refresh"));
+        // Another top-level view replaces it.
+        bar(&mut h, "next");
+        assert_eq!(h.app.depth(), depth);
+        bar(&mut h, "next");
+        assert_eq!(h.app.depth(), depth);
+        bar(&mut h, "ci");
+        assert_eq!(h.app.depth(), depth);
+        let head = header(&h);
+        assert!(head.contains("· ci "), "{head}");
+    }
+}
+
+/// NEX-158: `y` opens a menu of what to copy, the URL first; `Y` copies
+/// the ref at once.
+mod copy_menu {
+    use super::*;
+    use ngt_core::session::CopyWhat;
+    use ngt_core::web::Page;
+
+    fn page() -> Page {
+        Page::Pr {
+            repo: "org/api-gateway".into(),
+            number: 4812,
+            files: false,
+        }
+    }
+
+    fn open(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('y'));
+        h
+    }
+
+    #[test]
+    fn copy_menu_80x24() {
+        insta::assert_snapshot!(open(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn copy_menu_200x50() {
+        let mut h = open(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn copy_menu_ascii_80x24() {
+        insta::assert_snapshot!(open(IconSet::Ascii).screen(80, 24));
+    }
+
+    fn copied(h: &mut Harness) -> Vec<CopyWhat> {
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Copy { page: p, what } if p == page() => Some(what),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Enter copies the chosen row: the URL first, so `y` Enter does what
+    /// `y` did before. Each row says what it copies; Esc copies nothing.
+    #[test]
+    fn enter_copies_the_chosen_row() {
+        let mut h = open(IconSet::Unicode);
+        let screen = h.screen(100, 24);
+        for row in [
+            "URL       https://github.com/org/api-gateway/pull/4812",
+            "number    #4812",
+            "ref       org/api-gateway#4812",
+            "checkout  gh pr checkout 4812 -R org/api-gateway",
+            "title     Fix token refresh race in session middleware",
+        ] {
+            assert!(screen.contains(row), "{row}\n{screen}");
+        }
+        assert!(!screen.contains("branch"), "no branch name is stored");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(copied(&mut h), [CopyWhat::Url]);
+        for (downs, what) in [
+            (1, CopyWhat::Number),
+            (2, CopyWhat::Label),
+            (3, CopyWhat::Checkout),
+            (
+                9,
+                CopyWhat::Title("Fix token refresh race in session middleware".into()),
+            ),
+        ] {
+            h.press(KeyCode::Char('y'));
+            for _ in 0..downs {
+                h.press(KeyCode::Char('j'));
+            }
+            h.press(KeyCode::Enter);
+            assert_eq!(copied(&mut h), [what]);
+        }
+        h.press(KeyCode::Char('y'));
+        h.press(KeyCode::Esc);
+        assert!(copied(&mut h).is_empty());
+        assert!(!h.screen(100, 24).contains("checkout"), "closed");
+        h.press(KeyCode::Char('Y'));
+        assert_eq!(copied(&mut h), [CopyWhat::Label]);
+    }
+
+    /// A direct push has no PR: only its commit's URL and ref.
+    #[test]
+    fn a_commit_offers_its_url_and_ref() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('y'));
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("URL       https://github.com/org/web-app/commit/cccc"),
+            "{screen}"
+        );
+        assert!(screen.contains("ref       org/web-app@cccc"), "{screen}");
+        for name in ["number", "checkout", "title"] {
+            assert!(!screen.contains(&format!("{name}  ")), "{name}\n{screen}");
+        }
     }
 }

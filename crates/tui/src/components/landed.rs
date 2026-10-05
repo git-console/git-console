@@ -308,14 +308,12 @@ impl LandedView {
         }
         let count =
             |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        // What the feed covers (NEX-158): my world, or one repo.
         spans.push(Span::raw(format!(
-            "· {window} · {} · {}",
+            "· {} · {window} · {}",
+            super::activity::scope(self.filter.repo.as_deref(), f.repos),
             count(f.total, "commit", "commits"),
-            count(f.repos, "repo", "repos")
         )));
-        if let Some(r) = &self.filter.repo {
-            spans.push(Span::raw(format!(" · repo {}", clean(r))));
-        }
         spans.push(Span::styled(
             match f.synced_at_ms {
                 Some(at) => format!(" · synced {}", ago(ctx.now_ms, at)),
@@ -560,6 +558,10 @@ impl Component for LandedView {
         Some(Command::Landed(self.filter.clone()))
     }
 
+    fn view_key(&self) -> Option<String> {
+        Some(format!("landed {:?}", self.filter))
+    }
+
     fn on_events_changed(&self) -> Option<Command> {
         Some(Command::Landed(self.filter.clone()))
     }
@@ -690,7 +692,7 @@ impl Component for LandedView {
         self.page.set(height.saturating_sub(1).max(1));
         if feed.rows.is_empty() {
             let text = if feed.repos == 0 {
-                "   Nothing read yet. ngt reads the default branches of your sections' repos."
+                "   Nothing read yet. ngt reads the default branches of the repos of your sections and of :next."
             } else {
                 "   Nothing landed in this window."
             };

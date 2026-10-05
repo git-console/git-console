@@ -396,6 +396,17 @@ impl Component for SearchView {
         Some("search".into())
     }
 
+    fn view_key(&self) -> Option<String> {
+        Some(format!("search {}", self.input.value().trim()))
+    }
+
+    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+        match self.chosen()? {
+            Item::Pr(h) => Some(&h.pr),
+            Item::Commit(_) => None,
+        }
+    }
+
     fn reopen(&self) -> Option<Command> {
         self.ask()
     }

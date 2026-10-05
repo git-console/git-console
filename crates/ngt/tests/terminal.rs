@@ -629,8 +629,9 @@ fn the_cursor_follows_the_selection_when_asked() {
     assert_eq!(pty.quit().0, Some(0));
 }
 
-/// NEX-84: over SSH, `y` and `Y` send the selected PR's URL and ref to
-/// the terminal's clipboard (OSC 52). Snapshots cannot show these bytes.
+/// NEX-84: over SSH, `y` Enter (the copy menu's first row, NEX-158) and
+/// `Y` send the selected PR's URL and ref to the terminal's clipboard
+/// (OSC 52). Snapshots cannot show these bytes.
 /// The empty PATH and `SSH_TTY` keep every clipboard tool out, so the test
 /// never touches this machine's clipboard.
 #[test]
@@ -652,8 +653,11 @@ fn y_and_y_send_the_url_and_ref_to_the_terminal_clipboard() {
         .find_map(|w| w.strip_prefix('#')?.parse().ok())
         .expect("a number on the first row");
     for (key, text) in [
-        (b"y", format!("https://github.com/{repo}/pull/{number}")),
-        (b"Y", format!("{repo}#{number}")),
+        (
+            &b"y\r"[..],
+            format!("https://github.com/{repo}/pull/{number}"),
+        ),
+        (&b"Y"[..], format!("{repo}#{number}")),
     ] {
         let start = pty.bytes.len();
         pty.master.write_all(key).unwrap();

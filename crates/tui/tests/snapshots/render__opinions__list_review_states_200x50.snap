@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(states()).screen(200, 50)"
 ---
-" ngt · torben@github.com   <enter> open  <:> command  <j/k> move  </> filter  <a> activity  <L> landed  <r> sync  <tab/1-9> section  <C> checks  <o> open in browser  <?> help  <q> quit                "
+" ngt · torben@github.com   <enter> open  <:> command  <j/k> move  </> filter  <A> activity  <L> landed  <r> sync  <tab/1-9> section  <C> checks  <d> diff  <o> open in browser  <?> help  <q> quit      "
 " [1 Needs my review (5)]  2 My PRs  3 Failing checks  4 Involved  ── sort: updated ▾ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " C R M REPO                               # TITLE                                                                            LABELS                   AUTHOR                  SIZE FILES  CMT  AGE  UPD "
 " ✓ ✓ ? org/api-gateway                   #1 GitHub says approved                                                                                      mkoenig                    ?     ?    3   5d   1h "

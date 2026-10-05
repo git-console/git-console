@@ -7,6 +7,26 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- Navigation (NEX-158). Activity, landed, `:next`, `:ci` and search are
+  top-level views: opening one replaces every view above the PR list,
+  so the breadcrumb starts with it and Esc goes back to the list.
+  Opening the view that is open already reads it again; no view is open
+  twice. The PR view, checks, diff and log still open on top.
+- Activity opens with `A`, no longer `a`: a lowercase key acts on the
+  chosen item, Shift and a letter opens a view (`A`, `L`, `C`). No
+  release had `a` yet, so it has no deprecation period (NEX-158).
+- "New since you looked" in activity moves only when you leave the feed
+  (Esc, another view, quit). Before, each opening counted as a look, so
+  a second `a` showed "0 new" and the marks were lost (NEX-158).
+- The activity and landed headers say what they cover: the number of
+  repos of my world, or `repo R`. My world includes the repos of the
+  built-in `:next` searches; the docs now say so (NEX-158).
+- `:next` has two tabs, "Waiting on me" and "Snoozed", each with its
+  count. Tab, Shift-Tab, `1` and `2` switch, as in the PR list; `Z`
+  still works (NEX-158).
+- `y` opens a copy menu: URL (first, so `y` Enter copies it as `y` did
+  before), `#n`, `owner/repo#n`, `gh pr checkout n -R owner/repo` and
+  the title. `Y` still copies the ref at once (NEX-158).
 - What you ask for no longer waits behind background syncs. Requests to
   GitHub stay one at a time, but a request you wait for (a write step,
   the PR you open or refresh with `r`, its diff, syntax colour, a job
@@ -49,6 +69,8 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- `d` in the PR list opens the chosen PR's diff. Thread marks show when
+  the PR's detail arrives, also after the diff (NEX-158).
 - Size and conflicts (NEX-160). The PR view shows "+120 −30 in 8 files"
   and a Base line: "conflicts with main", "no conflicts with main", or
   "GitHub is still checking for conflicts". From 140 columns the list

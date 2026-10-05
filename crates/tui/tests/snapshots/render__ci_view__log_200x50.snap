@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "with_log(IconSet::Unicode, job_log(0)).screen(200, 50)"
 ---
-" ngt · torben@github.com · Needs ⋯linux)   <j/k> scroll  <n/N> next/previous error  <:> command  <t> times  <g/G> start/end  <a> activity  <L> landed  <r> read again  <esc> back  <?> help +1  <q> quit"
+" ngt · torben@github.com · Needs ⋯linux)   <j/k> scroll  <n/N> next/previous error  <:> command  <t> times  <g/G> start/end  <A> activity  <L> landed  <r> read again  <esc> back  <?> help +1  <q> quit"
 " test (linux) org/api-gateway#4812 · CI                                                                                                                                                                 "
 " 29 lines · error 1 of 3                                                                                                                                                                                "
 "                                                                                                                                                                                                        "

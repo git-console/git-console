@@ -109,6 +109,12 @@ const KEYS: &[Entry] = &[
         label: "checks",
         priority: 4,
     },
+    Entry {
+        keys: &[Key::char('d')],
+        hint: "d",
+        label: "diff",
+        priority: 4,
+    },
     crate::keys::COPY,
 ];
 
@@ -121,6 +127,7 @@ const CLEAR: usize = 5;
 const SECTION: usize = 6;
 const BROWSE: usize = 7;
 const CI: usize = 8;
+const DIFF: usize = 9;
 
 /// The `/` filter: the text being typed, and the last filter that parsed.
 struct FilterState {
@@ -809,6 +816,10 @@ impl Component for PrListView {
         Some(self.sections[self.active].title.clone())
     }
 
+    fn chosen_pr(&self) -> Option<&PrSummary> {
+        self.selected()
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -817,7 +828,7 @@ impl Component for PrListView {
         match index {
             CLEAR => self.filter.is_some(),
             SECTION => self.sections.len() > 1,
-            BROWSE | CI => self.selected().is_some(),
+            BROWSE | CI | DIFF => self.selected().is_some(),
             _ => true,
         }
     }
@@ -855,6 +866,11 @@ impl Component for PrListView {
                 return self
                     .selected()
                     .map_or(Action::Consumed, |p| Action::Ci(Box::new(p.clone())));
+            }
+            DIFF => {
+                return self
+                    .selected()
+                    .map_or(Action::Consumed, |p| Action::Diff(Box::new(p.clone())));
             }
             BROWSE => {
                 return self.selected().map_or(Action::Consumed, |p| {

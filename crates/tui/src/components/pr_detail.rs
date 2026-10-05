@@ -1269,6 +1269,10 @@ impl Component for PrDetailView {
         true
     }
 
+    fn chosen_pr(&self) -> Option<&PrSummary> {
+        Some(&self.pr)
+    }
+
     fn reopen(&self) -> Option<Command> {
         Some(Command::Open(self.pr.id.clone()))
     }

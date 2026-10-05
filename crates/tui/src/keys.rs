@@ -6,6 +6,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use ngt_core::session::{Command, CopyWhat};
+use ngt_core::web::Page;
 
 use crate::action::Action;
 use crate::components::Component;
@@ -63,14 +64,15 @@ pub fn find(entries: &[Entry], event: &KeyEvent) -> Option<usize> {
         .position(|e| e.keys.iter().any(|k| k.matches(event)))
 }
 
-/// `y` copies the URL of what `o` opens, `Y` its ref (NEX-84, founder
-/// 2026-10-01). A view with `o` adds this entry last; `dispatch` runs the
-/// view's own `o` and copies its page in place of opening it, so both
-/// keys always name the same item.
+/// `y` opens a menu of what to copy of the item `o` opens, the URL first
+/// (NEX-158); `Y` copies its ref (NEX-84, founder 2026-10-01). A view with
+/// `o` adds this entry last; `dispatch` runs the view's own `o` and takes
+/// its page in place of opening it, so both keys always name the same
+/// item.
 pub const COPY: Entry = Entry {
     keys: &[Key::char('y'), Key::char('Y')],
     hint: "y/Y",
-    label: "copy URL / ref",
+    label: "copy menu / copy ref",
     // Help only: in the header it would take the breadcrumb's room.
     priority: HELP_ONLY,
 };
@@ -97,14 +99,31 @@ pub fn dispatch<C: Component + ?Sized>(view: &mut C, key: KeyEvent) -> Action {
     let Some(Some(o)) = copies(entries, i) else {
         return view.run(i, key);
     };
-    let what = if key.code == KeyCode::Char('Y') {
-        CopyWhat::Label
-    } else {
-        CopyWhat::Url
-    };
     match view.run(o, KeyEvent::from(KeyCode::Char('o'))) {
-        Action::Send(Command::Browse(page)) => Action::Send(Command::Copy { page, what }),
+        Action::Send(Command::Browse(page)) if key.code == KeyCode::Char('Y') => {
+            Action::Send(Command::Copy {
+                page,
+                what: CopyWhat::Label,
+            })
+        }
+        Action::Send(Command::Browse(page)) => {
+            let title = view
+                .chosen_pr()
+                .filter(|pr| names(&page, pr))
+                .map(|pr| pr.title.clone());
+            Action::CopyMenu(Box::new(page), title)
+        }
         other => other,
+    }
+}
+
+/// `page` is `pr`'s page or its checks: the menu may offer its title.
+fn names(page: &Page, pr: &ngt_core::cache::PrSummary) -> bool {
+    match page {
+        Page::Pr { repo, number, .. } | Page::Checks { repo, number, .. } => {
+            *repo == pr.pr_ref.full_name && *number == pr.pr_ref.number
+        }
+        Page::Commit { .. } | Page::Compare { .. } => false,
     }
 }
 

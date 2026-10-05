@@ -1,8 +1,9 @@
 //! `:next` (NEX-64): the PRs that wait on me, each with its reasons, in
 //! the founder's order: others first, then mine. From the cache; the
 //! session syncs the three built-in searches when they are stale, and on
-//! `r`. `z` snoozes the chosen PR until its head, CI or review changes;
-//! `Z` shows the snoozed ones, where `z` wakes one.
+//! `r`. `z` snoozes the chosen PR until its head, CI or review changes.
+//! Two tabs, with the PR list's tab keys (NEX-158): what waits on me, and
+//! the snoozed PRs, where `z` wakes one. `Z` switches too.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -51,9 +52,14 @@ const KEYS: &[Entry] = &[
         priority: 2,
     },
     Entry {
-        keys: &[Key::char('Z')],
-        hint: "Z",
-        label: "snoozed",
+        keys: &[
+            Key::plain(KeyCode::Tab),
+            Key::plain(KeyCode::BackTab),
+            Key::char('1'),
+            Key::char('2'),
+        ],
+        hint: "tab/1-2",
+        label: "waiting/snoozed",
         priority: 3,
     },
     Entry {
@@ -79,16 +85,24 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 3,
     },
+    // The key before the tabs (NEX-64): it stays.
+    Entry {
+        keys: &[Key::char('Z')],
+        hint: "Z",
+        label: "other tab",
+        priority: HELP_ONLY,
+    },
     crate::keys::COPY,
 ];
 
 const MOVE: usize = 0;
 const OPEN: usize = 1;
 const SNOOZE: usize = 2;
-const SNOOZED: usize = 3;
+const TABS: usize = 3;
 const SYNC: usize = 4;
 const ENDS: usize = 5;
 const BROWSE: usize = 6;
+const SWITCH: usize = 7;
 
 /// Cells for the reasons column.
 const REASONS_W: usize = 24;
@@ -97,7 +111,7 @@ pub struct NextView {
     shown: Option<Arc<Shown>>,
     syncing: bool,
     problem: Option<String>,
-    /// The snoozed PRs are on screen, not the queue.
+    /// The snoozed tab is on screen, not the queue.
     snoozed: bool,
     sel: usize,
     top: Cell<usize>,
@@ -244,18 +258,21 @@ impl NextView {
             return out;
         };
         let q = &s.queue;
-        let prs = |n: usize| format!("{n} PR{}", if n == 1 { "" } else { "s" });
-        let what = if self.snoozed {
-            format!(
-                " Snoozed · {} · each comes back when it changes",
-                prs(s.snoozed.len())
-            )
-        } else {
-            format!(" What waits on you · {}", prs(q.rows.len()))
+        // The tabs, as in the PR list: brackets mark the one on screen
+        // without colour (ADR 0005).
+        let tab = |gap: &str, n: usize, name: &str, count: usize, on: bool| {
+            if on {
+                Span::styled(format!("{gap}[{n} {name} ({count})]"), t.title)
+            } else {
+                Span::styled(format!("{gap}{n} {name} ({count})"), t.dim)
+            }
         };
-        let mut spans = vec![Span::styled(what, t.title)];
-        if !self.snoozed && !s.snoozed.is_empty() {
-            spans.push(Span::raw(format!(" · {} snoozed", s.snoozed.len())));
+        let mut spans = vec![
+            tab(" ", 1, "Waiting on me", q.rows.len(), !self.snoozed),
+            tab("  ", 2, "Snoozed", s.snoozed.len(), self.snoozed),
+        ];
+        if self.snoozed {
+            spans.push(Span::raw(" · each comes back when it changes"));
         }
         let u = &q.unknown;
         let unknown = u.merge_not_read + u.state_not_known + u.review_not_known;
@@ -343,6 +360,14 @@ impl Component for NextView {
         Some("next".into())
     }
 
+    fn view_key(&self) -> Option<String> {
+        Some("next".into())
+    }
+
+    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+        self.chosen().map(|r| &r.pr)
+    }
+
     fn reopen(&self) -> Option<Command> {
         Some(Command::Next { sync: false })
     }
@@ -356,7 +381,7 @@ impl Component for NextView {
     }
 
     fn available(&self, index: usize) -> bool {
-        matches!(index, SYNC | SNOOZED) || self.chosen().is_some()
+        matches!(index, SYNC | TABS | SWITCH) || self.chosen().is_some()
     }
 
     fn say(&mut self, text: String, _bad: bool) {
@@ -383,10 +408,17 @@ impl Component for NextView {
                     })
                 });
             }
-            (SNOOZED, _) => {
-                self.snoozed = !self.snoozed;
-                self.sel = 0;
-                self.top.set(0);
+            (TABS | SWITCH, code) => {
+                let snoozed = match code {
+                    KeyCode::Char('1') => false,
+                    KeyCode::Char('2') => true,
+                    _ => !self.snoozed,
+                };
+                if snoozed != self.snoozed {
+                    self.snoozed = snoozed;
+                    self.sel = 0;
+                    self.top.set(0);
+                }
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),
             (BROWSE, _) => {

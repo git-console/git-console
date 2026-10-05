@@ -270,6 +270,14 @@ impl Component for CiBoardView {
         Some("ci".into())
     }
 
+    fn view_key(&self) -> Option<String> {
+        Some("ci".into())
+    }
+
+    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+        self.chosen().map(|r| &r.pr)
+    }
+
     fn reopen(&self) -> Option<Command> {
         Some(Command::CiBoard)
     }

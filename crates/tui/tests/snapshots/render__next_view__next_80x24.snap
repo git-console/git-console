@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "with_queue(IconSet::Unicode).screen(80, 24)"
 ---
 " ngt   <j/k> move  <enter> open  <:> command  <esc> back  <?> help +6  <q> quit "
-" What waits on you · 6 PRs · 1 snoozed · 2 not known · synced 3m ago            "
+" [1 Waiting on me (6)]  2 Snoozed (1) · 2 not known · synced 3m ago             "
 "                                                                                "
 " review requested · re-r⋯  org/api-gateway#4812  [new activity] Fix t⋯  12m ago "
 " re-review                 org/billing#1204  Handle Stripe webhook re⋯  23h ago "

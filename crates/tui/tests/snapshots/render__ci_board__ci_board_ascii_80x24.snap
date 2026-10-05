@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt   <j/k> move  <enter> checks  <esc> back  <?> help +5  <q> quit            "
+" ngt · ci   <j/k> move  <enter> checks  <esc> back  <?> help +5  <q> quit       "
 " Review queue · 7 PRs: 2 failing, 1 running, 1 waiting, 2 unknown · as of 1m ago"
 "                                                                                "
 " x org/api-gateway#4812  Fix token refresh race in session ~  failing    12m ago"

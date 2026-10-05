@@ -307,7 +307,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     use ngt_core::events::{EventRecord, FEED_LIMIT, Feed, FeedRow};
     let (mut app, mut term) = queue::app_with_full_list();
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
-    app.handle_key(KeyEvent::from(KeyCode::Char('a')));
+    app.handle_key(KeyEvent::from(KeyCode::Char('A')));
     let step = 90 * 24 * 3_600_000 / FEED_LIMIT as i64;
     let rows = (0..FEED_LIMIT)
         .map(|i| FeedRow {

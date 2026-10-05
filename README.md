@@ -24,8 +24,9 @@ What works (see `CHANGELOG.md`):
   type: words, parts of names like `refresh_token`, and text inside words.
   Local only, in milliseconds.
 - `:next`: the PRs that wait on you, each with its reasons, others' PRs
-  first. `z` snoozes a PR until it changes.
-- `:activity` (`a`): what happened in your repos since you last looked.
+  first. `z` snoozes a PR until it changes; the snoozed PRs have their
+  own tab.
+- `:activity` (`A`): what happened in your repos since you last looked.
 - `:landed` (`L`): what landed on the default branches, with each commit's
   PR, the CI on it, the first release that holds it, and what changed
   since a red workflow was last green.

@@ -376,6 +376,10 @@ impl Component for CiView {
         Some(Command::Open(self.pr.id.clone()))
     }
 
+    fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
+        Some(&self.pr)
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

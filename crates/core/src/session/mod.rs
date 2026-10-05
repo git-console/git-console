@@ -402,13 +402,20 @@ impl Update {
     }
 }
 
-/// What `y` and `Y` copy (NEX-84, founder 2026-10-01).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What `y` and `Y` copy (NEX-84, founder 2026-10-01). `y` opens a menu
+/// of these; `Y` copies the ref (NEX-158). The text is `web::copy_text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CopyWhat {
-    /// `y`: the page's URL.
+    /// The page's URL.
     Url,
-    /// `Y`: its ref, `owner/name#123` or `owner/name@<oid>`.
+    /// Its ref, `owner/name#123` or `owner/name@<oid>`.
     Label,
+    /// A PR's number, `#123`.
+    Number,
+    /// `gh pr checkout 123 -R owner/name`.
+    Checkout,
+    /// A PR's title, as the view shows it: host text, cleaned when copied.
+    Title(String),
 }
 
 /// What the front-end asks for.
@@ -442,14 +449,17 @@ pub enum Command {
     Find(PrTarget),
     /// Add a command-bar line to this account's history.
     Remember(String),
-    /// Read my world's activity. `look`: this counts as looking, so the
-    /// next "since I last looked" starts now; a refresh passes `false`.
+    /// Read my world's activity. Reading is not looking: the feed sends
+    /// `Looked` when the user leaves it (NEX-158).
     Activity {
         filter: crate::events::Filter,
-        look: bool,
         /// The look the view opened with; `None`: load my last look.
         pinned: Option<Option<crate::events::Look>>,
     },
+    /// The user left the activity feed: save "now" as my last look, with
+    /// the insertion cursor of the feed they saw last. A cursor of another
+    /// cache (rebuilt, or another account) is not saved.
+    Looked { cursor: i64, cache_id: String },
     /// Read my world's events now (`r` in the activity or landed view).
     SyncEvents,
     /// Read what landed in my world (NEX-50).
@@ -1844,26 +1854,22 @@ impl<P: Provider + Send + Sync> Session<P> {
         ))
     }
 
-    /// The activity feed, and "now" as the last look when `look`.
     /// Read the feed. `pinned`: the look a view opened with, so a refresh
     /// keeps the same window and marks (NEX-60); `None` loads my last look.
-    /// `look`: save this read as my new last look, after it succeeded.
     async fn activity_feed(
         &self,
         filter: crate::events::Filter,
-        look: bool,
         pinned: Option<Option<crate::events::Look>>,
     ) -> bool {
         use crate::cache::Window;
-        use crate::events::{DEFAULT_SINCE, Look, STAY, Since, looked};
+        use crate::events::{DEFAULT_SINCE, STAY, Since, looked};
         let Some((cache, _)) = self.shown.clone() else {
             return self
                 .send(Update::ActivityFailed("no account yet".into()))
                 .await;
         };
         let now = (self.clock)();
-        let file = self.looked_file();
-        let loaded = match (pinned, file.clone()) {
+        let loaded = match (pinned, self.looked_file()) {
             (Some(p), _) => p,
             (None, Some(f)) => tokio::task::spawn_blocking(move || looked::load(&f))
                 .await
@@ -1908,18 +1914,37 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
             Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
         };
-        if look && let Some(f) = file {
-            let seen = Look {
-                at_ms: now,
-                cursor: feed.cursor,
-                cache_id: feed.cache_id.clone(),
-            };
-            let saved = tokio::task::spawn_blocking(move || looked::save(&f, &seen)).await;
-            if let Ok(Err(e)) = saved {
+        self.send(Update::Activity(Box::new(feed))).await
+    }
+
+    /// The user left the feed (NEX-158): "now" is my last look, up to
+    /// `cursor`. Only for the cache on screen: a cursor means something
+    /// only in the cache that gave it (NEX-66).
+    async fn looked(&self, cursor: i64, cache_id: String) {
+        let (Some((cache, _)), Some(file)) = (self.shown.clone(), self.looked_file()) else {
+            return;
+        };
+        match cache.cache_id().await {
+            Ok(id) if id == cache_id => {}
+            Ok(_) => {
+                tracing::info!("a look from another cache is not saved");
+                return;
+            }
+            Err(e) => {
                 tracing::warn!("cannot save when I last looked: {}", e.log_text());
+                return;
             }
         }
-        self.send(Update::Activity(Box::new(feed))).await
+        let seen = crate::events::Look {
+            at_ms: (self.clock)(),
+            cursor,
+            cache_id,
+        };
+        let saved =
+            tokio::task::spawn_blocking(move || crate::events::looked::save(&file, &seen)).await;
+        if let Ok(Err(e)) = saved {
+            tracing::warn!("cannot save when I last looked: {}", e.log_text());
+        }
     }
 
     /// What landed in my world, over the window the filter asks for.
@@ -2513,13 +2538,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// Copy `page`'s URL or label, in a worker: a clipboard tool can take
     /// a while, and must never hold the loop.
     async fn copy(&self, page: crate::web::Page, what: CopyWhat) -> bool {
-        let text = match what {
-            CopyWhat::Url => self
-                .shown
-                .as_ref()
-                .and_then(|(cache, _)| crate::web::url(&page, &cache.account().host)),
-            CopyWhat::Label => crate::web::label(&page),
-        };
+        let host = self.shown.as_ref().map(|(cache, _)| &cache.account().host);
+        let text = crate::web::copy_text(&page, &what, host);
         let Some(text) = text else {
             return self
                 .send(Update::CopyFailed {
@@ -3087,11 +3107,13 @@ pub async fn run<P, C, F>(
                     s.remember(line).await;
                     true
                 }
-                Some(Command::Activity {
-                    filter,
-                    look,
-                    pinned,
-                }) => s.activity(None).await && s.activity_feed(filter, look, pinned).await,
+                Some(Command::Activity { filter, pinned }) => {
+                    s.activity(None).await && s.activity_feed(filter, pinned).await
+                }
+                Some(Command::Looked { cursor, cache_id }) => {
+                    s.looked(cursor, cache_id).await;
+                    true
+                }
                 Some(Command::Landed(filter)) => {
                     s.activity(None).await && s.landed_feed(filter).await
                 }

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com   <enter> open  <:> command  <j/k> move  </> filter  <a> activity  <L> landed  <r> sync  <tab/1-9> section  <?> help +2  <q> quit      "
+" ngt · torben@github.com   <enter> open  <:> command  <j/k> move  </> filter  <A> activity  <L> landed  <r> sync  <tab/1-9> section  <?> help +3  <q> quit      "
 " [1 Needs my review (5)]  2 My PRs  3 Failing checks  4 Involved  -- sort: updated v ---------------------------------------------------------------------------"
 " C R M REPO                               # TITLE                                                  LABELS           AUTHOR                  SIZE  CMT  AGE  UPD "
 " + o X org/api-gateway                   #1 Conflicts with main                                                     mkoenig          +1.2k  -340    3   5d   1h "
