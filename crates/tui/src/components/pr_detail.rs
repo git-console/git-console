@@ -2,7 +2,9 @@
 //! Every value shows its age; unknown review or CI reads "unknown".
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ngt_core::cache::{PrDetailView as Detail, PrSummary, ReviewRecord, ThreadRecord};
+use ngt_core::cache::{
+    ConversationComment, PrDetailView as Detail, PrSummary, ReviewRecord, ThreadRecord,
+};
 use ngt_core::checks::Outcome;
 use ngt_core::landed::PrLanding;
 use ngt_core::merge::Verdict;
@@ -17,6 +19,7 @@ use ratatui::widgets::Paragraph;
 
 use super::checks;
 use super::landed::{ci_label, release_label};
+use super::popup::{Filter, Look, Step};
 use super::text::{clean, clean_code, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -76,11 +79,37 @@ const KEYS: &[Entry] = &[
         label: "re-request review",
         priority: HELP_ONLY,
     },
+    // NEX-161: `n`/`N` skip resolved threads, as GitLab's do;
+    // Ctrl-n/Ctrl-p visit every thread.
     Entry {
         keys: &[Key::char('n'), Key::char('N')],
         hint: "n/N",
-        label: "next/previous thread",
+        label: "next/previous open thread",
         priority: 5,
+    },
+    Entry {
+        keys: &[Key::ctrl('n'), Key::ctrl('p')],
+        hint: "ctrl-n/ctrl-p",
+        label: "next/previous thread, resolved ones too",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('t')],
+        hint: "t",
+        label: "thread outline",
+        priority: 5,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "diff at the thread's line",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('b')],
+        hint: "b",
+        label: "all text / folded",
+        priority: 6,
     },
     Entry {
         keys: &[Key::char('e')],
@@ -123,11 +152,15 @@ const COMMENT: usize = 4;
 const DRAFT: usize = 5;
 const REREQUEST: usize = 6;
 const THREAD: usize = 7;
-const REPLY: usize = 8;
-const RESOLVE: usize = 9;
-const DIFF: usize = 10;
-const BROWSE: usize = 11;
-const CI: usize = 12;
+const ANY_THREAD: usize = 8;
+const OUTLINE: usize = 9;
+const GOTO: usize = 10;
+const FULL: usize = 11;
+const REPLY: usize = 12;
+const RESOLVE: usize = 13;
+const DIFF: usize = 14;
+const BROWSE: usize = 15;
+const CI: usize = 16;
 
 pub struct PrDetailView {
     pr: PrSummary,
@@ -169,10 +202,17 @@ pub struct PrDetailView {
     me: Option<String>,
     /// The last scroll offset that still shows content, from the last draw.
     max_scroll: std::cell::Cell<u16>,
-    /// The description wrapped for a width: wrapping a long body on every
-    /// frame costs more than the frame budget (NEX-55). Cleared when the
-    /// body changes.
-    body_rows: std::cell::RefCell<Option<(usize, std::rc::Rc<Vec<Line<'static>>>)>>,
+    /// The description wrapped for a width, folded (`[0]`) and whole
+    /// (`[1]`): wrapping a long body on every frame costs more than the
+    /// frame budget (NEX-55), and `b` goes back and forth. Cleared when
+    /// the body changes.
+    body_rows: std::cell::RefCell<[Option<(usize, Rows)>; 2]>,
+    /// The description as lines, parsed by the session (NEX-161).
+    doc: Option<std::sync::Arc<ngt_core::markdown::Doc>>,
+    /// `b`: every fold open, the whole description, every comment whole.
+    full: bool,
+    /// `t`: the thread outline, a filter over the threads.
+    outline: Option<Filter>,
 }
 
 impl PrDetailView {
@@ -192,8 +232,9 @@ struct HeadKey {
     second: i64,
 }
 
-/// The rows above the threads, and those below them.
-type HeadCache = (HeadKey, Rows, Rows);
+/// The rows above the description, between it and the threads, and
+/// below the threads.
+type HeadCache = (HeadKey, Rows, Rows, Rows);
 
 /// One thread's wrapped rows, and what they were built for.
 struct ThreadRows {
@@ -261,7 +302,10 @@ impl PrDetailView {
             landing: None,
             me: None,
             max_scroll: std::cell::Cell::new(u16::MAX),
-            body_rows: std::cell::RefCell::new(None),
+            body_rows: std::cell::RefCell::new([None, None]),
+            doc: None,
+            full: false,
+            outline: None,
         }
     }
 }
@@ -300,29 +344,44 @@ impl PrDetailView {
         self
     }
 
-    /// Since the viewer's latest review (NEX-38): new commits or force
-    /// pushes, the files that differ, and what others wrote. Nothing when
-    /// the viewer never reviewed or ngt does not know.
-    /// The description, cleaned and wrapped to `cols`; cached per width.
-    /// Line breaks stay; tabs keep their indentation, as in code (NEX-55).
-    fn body_rows(&self, cols: usize) -> std::rc::Rc<Vec<Line<'static>>> {
-        let Some(b) = self.body.as_deref().filter(|b| !b.trim().is_empty()) else {
+    /// The description as rows at `cols` (NEX-161): folded, its first
+    /// `FOLD_ROWS` rows with closed folds, then how much more there is;
+    /// with `b`, all of it. Cached per width and fold state.
+    fn body_rows(&self, ctx: &Ctx<'_>, cols: usize) -> Rows {
+        let t = ctx.theme;
+        let Some(doc) = self.doc.as_deref().filter(|d| !d.lines.is_empty()) else {
             return std::rc::Rc::new(Vec::new());
         };
-        if let Some((w, rows)) = self.body_rows.borrow().as_ref()
+        let slot = usize::from(self.full);
+        if let Some((w, rows)) = &self.body_rows.borrow()[slot]
             && *w == cols
         {
             return rows.clone();
         }
-        let rows: Vec<Line<'static>> = b
-            .lines()
-            .flat_map(|l| wrap_line(&Line::raw(format!(" {}", clean_code(l))), cols))
-            .collect();
+        let max = (!self.full).then_some(FOLD_ROWS);
+        let shown = super::doc::rows(doc, cols, self.full, max, t);
+        let mut rows = shown.rows;
+        let hidden = doc.has_folds();
+        if shown.left > 0 || (!self.full && hidden) {
+            let more = match shown.left {
+                0 => String::new(),
+                1 => "+1 line · ".to_owned(),
+                n => format!("+{n} lines · "),
+            };
+            rows.push(Line::styled(
+                format!(" {} {more}b shows all", t.icons.ellipsis),
+                t.dim,
+            ));
+        }
+        rows.push(Line::raw(""));
         let rows = std::rc::Rc::new(rows);
-        self.body_rows.replace(Some((cols, rows.clone())));
+        self.body_rows.borrow_mut()[slot] = Some((cols, rows.clone()));
         rows
     }
 
+    /// Since the viewer's latest review (NEX-38): new commits or force
+    /// pushes, the files that differ, and what others wrote. Nothing when
+    /// the viewer never reviewed or ngt does not know.
     fn since_lines(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(Some(mine)) = self.pr.details.as_ref().map(|d| &d.my_review) else {
@@ -554,19 +613,21 @@ impl PrDetailView {
             .head_cache
             .borrow()
             .as_ref()
-            .filter(|(k, _, _)| *k == key)
-            .map(|(_, top, tail)| (top.clone(), tail.clone()));
-        let (top, tail) = cached.unwrap_or_else(|| {
-            let (top, tail) = self.build_head(ctx, cols);
+            .filter(|(k, ..)| *k == key)
+            .map(|(_, top, middle, tail)| (top.clone(), middle.clone(), tail.clone()));
+        let (top, middle, tail) = cached.unwrap_or_else(|| {
+            let (top, middle, tail) = self.build_head(ctx, cols);
             self.head_cache
-                .replace(Some((key, top.clone(), tail.clone())));
-            (top, tail)
+                .replace(Some((key, top.clone(), middle.clone(), tail.clone())));
+            (top, middle, tail)
         });
+        // The description goes above the threads (founder, NEX-161).
+        let body = self.body_rows(ctx, cols);
         let threads = self.threads();
         let mut cache = self.thread_rows.borrow_mut();
         cache.resize_with(threads.len(), || None);
-        let mut at = top.len();
-        let mut parts = vec![top];
+        let mut at = top.len() + body.len() + middle.len();
+        let mut parts = vec![top, body, middle];
         let mut thread_row = None;
         let now = ctx.now_ms;
         for (n, (th, slot)) in threads.iter().zip(cache.iter_mut()).enumerate() {
@@ -604,8 +665,9 @@ impl PrDetailView {
         Head { parts, thread_row }
     }
 
-    /// The rows above the threads, and those below them, wrapped.
-    fn build_head(&self, ctx: &Ctx<'_>, cols: usize) -> (Rows, Rows) {
+    /// The rows above the description, those between it and the
+    /// threads, and those below the threads, wrapped.
+    fn build_head(&self, ctx: &Ctx<'_>, cols: usize) -> (Rows, Rows, Rows) {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let p = &self.pr;
@@ -741,39 +803,84 @@ impl PrDetailView {
             t.dim,
         );
         lines.push(rule.clone());
+        // The description's rows (`body_rows`) go after `lines`.
+        let empty = self.doc.as_ref().is_some_and(|d| d.lines.is_empty());
+        match &self.body {
+            None if self.missing => lines.push(Line::styled(
+                " This PR is not in this account's cache. Go back and press r to sync.",
+                t.alert,
+            )),
+            None => lines.push(Line::styled(
+                format!(" Loading the description{}", t.icons.ellipsis),
+                t.dim,
+            )),
+            Some(_) if empty => {
+                lines.push(Line::styled(" No description.", t.dim));
+                lines.push(Line::raw(""));
+            }
+            Some(_) => {
+                let mut title = vec![Span::styled(" Description", t.title)];
+                if let Some(tasks) = self.doc.as_ref().and_then(|d| d.tasks) {
+                    title.push(Span::raw(format!(
+                        " · {} of {} tasks done",
+                        tasks.done, tasks.total
+                    )));
+                }
+                lines.push(Line::from(title));
+            }
+        }
+        let mut middle = Vec::new();
         let since = self.since_lines(ctx);
         if !since.is_empty() {
-            lines.extend(since);
-            lines.push(Line::raw(""));
+            middle.extend(since);
+            middle.push(Line::raw(""));
         }
-        lines.extend(self.detail_lines(ctx));
-        // The threads go between `lines` and `tail`.
+        middle.extend(self.detail_lines(ctx));
+        // The threads go between `middle` and `tail`.
         let mut tail: Vec<Line<'static>> = self
             .detail
             .as_ref()
             .and_then(|d| cut(d.threads.len(), d.threads_total, "threads", t))
             .into_iter()
             .collect();
-        tail.push(rule);
-        match &self.body {
-            None if self.missing => tail.push(Line::styled(
-                " This PR is not in this account's cache. Go back and press r to sync.",
-                t.alert,
-            )),
-            None => tail.push(Line::styled(
-                format!(" Loading the description{}", t.icons.ellipsis),
-                t.dim,
-            )),
-            Some(b) if b.trim().is_empty() => tail.push(Line::styled(" No description.", t.dim)),
-            // Wrapped once per width: `body_rows`.
-            Some(_) => {}
+        if let Some(d) = &self.detail {
+            tail.push(rule);
+            tail.extend(self.conversation_lines(d, ctx));
         }
         // Wrap once, here: the rows drawn are the rows counted, so `j`
         // stops where the content ends (NEX-55).
         (
             std::rc::Rc::new(wrap_all(&lines, cols)),
+            std::rc::Rc::new(wrap_all(&middle, cols)),
             std::rc::Rc::new(wrap_all(&tail, cols)),
         )
+    }
+
+    /// The conversation (NEX-161): each comment's first line, or all of
+    /// it with `b`. A comment GitHub hid shows why, and its text only
+    /// with `b`; it is never left out.
+    fn conversation_lines(&self, d: &Detail, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let Some(c) = &d.conversation else {
+            return vec![Line::from(vec![
+                Span::styled(" Conversation ", t.title),
+                Span::styled("not read yet", t.dim),
+            ])];
+        };
+        let mut out = vec![Line::from(vec![
+            Span::styled(" Conversation ", t.title),
+            Span::raw(count(c.total as usize, "comment")),
+        ])];
+        if c.total > c.comments.len() as u64 {
+            out.push(Line::styled(
+                format!("   the last {} of {} comments", c.comments.len(), c.total),
+                t.warn,
+            ));
+        }
+        for comment in &c.comments {
+            out.extend(conversation_comment(comment, self.full, ctx));
+        }
+        out
     }
 
     /// GitHub gives no review decision (NEX-151): who approved or asked
@@ -1076,13 +1183,117 @@ impl PrDetailView {
             out.extend(review_text(r, t));
         }
 
-        // Threads: open ones in full with their code, resolved ones in a line.
+        // Threads: open ones in full with their code, resolved ones in a
+        // line. The counts say where to look first (NEX-161).
         let open = d.threads.iter().filter(|t| !t.is_resolved).count();
-        out.push(Line::from(vec![
+        let resolved = d.threads.len() - open;
+        let outdated = d.threads.iter().filter(|t| t.is_outdated).count();
+        let waits: Vec<Option<bool>> = d
+            .threads
+            .iter()
+            .filter(|th| !th.is_resolved)
+            .map(|th| self.waits(th))
+            .collect();
+        let waiting = waits.iter().filter(|w| **w == Some(true)).count();
+        let unknown = waits.iter().filter(|w| w.is_none()).count();
+        let mut spans = vec![
             Span::styled(" Threads ", t.title),
-            Span::raw(format!("{open} open of {}", d.threads.len())),
-        ]));
+            Span::raw(format!("{open} open")),
+        ];
+        if open > 0 {
+            spans.push(Span::raw(" · "));
+            let words = match unknown {
+                0 => format!("{waiting} waiting on you"),
+                u => format!("{waiting} waiting on you, {u} not known"),
+            };
+            spans.push(Span::styled(
+                words,
+                if waiting > 0 { t.warn } else { t.dim },
+            ));
+        }
+        spans.push(Span::raw(format!(
+            " · {resolved} resolved · {outdated} outdated"
+        )));
+        out.push(Line::from(spans));
         out
+    }
+
+    /// Whether `th` waits on the viewer's reply (NEX-161).
+    fn waits(&self, th: &ThreadRecord) -> Option<bool> {
+        ngt_core::review::waits_on_me(th, self.me.as_deref(), self.pr.author_login.as_deref())
+    }
+
+    /// Threads that are open: they come first in the view's order.
+    fn open_threads(&self) -> usize {
+        self.threads().iter().filter(|th| !th.is_resolved).count()
+    }
+
+    /// The outline's rows that match `query`: indexes in the view's order.
+    fn outlined(&self, query: &str) -> Vec<usize> {
+        let q = query.to_lowercase();
+        self.threads()
+            .iter()
+            .enumerate()
+            .filter(|(_, th)| {
+                q.is_empty()
+                    || th.path.to_lowercase().contains(&q)
+                    || th
+                        .comments
+                        .first()
+                        .and_then(|c| c.author_login.as_deref())
+                        .is_some_and(|a| a.to_lowercase().contains(&q))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn outline_key(&mut self, key: KeyEvent) -> Action {
+        let Some(mut o) = self.outline.take() else {
+            return Action::None;
+        };
+        match o.key(key, |q| self.outlined(q).len()) {
+            Step::Open => self.outline = Some(o),
+            Step::Closed => {}
+            Step::Chosen(row) => {
+                if let Some(i) = row.and_then(|r| self.outlined(o.query()).get(r).copied()) {
+                    self.thread = i;
+                    self.follow.set(true);
+                }
+            }
+        }
+        Action::Consumed
+    }
+
+    /// The outline (NEX-161): one row per thread, open ones first.
+    fn render_outline(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, o: &Filter) {
+        let t = ctx.theme;
+        let threads = self.threads();
+        let lines = self
+            .outlined(o.query())
+            .into_iter()
+            .enumerate()
+            .map(|(n, i)| (outline_row(threads[i], self.waits(threads[i]), t), Some(n)))
+            .collect();
+        let look = Look {
+            title: "threads · type to filter · enter jumps · esc closes",
+            prefix: " t ",
+            max_width: 100,
+            max_rows: 20,
+            empty: " No thread matches.",
+        };
+        o.render(frame, area, t, &look, lines);
+    }
+
+    /// The diff at the chosen thread's line (NEX-161).
+    fn diff_at_thread(&self) -> Action {
+        let Some(th) = self.threads().get(self.thread).copied() else {
+            return Action::None;
+        };
+        let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
+        let right = th.diff_side.as_deref() != Some("LEFT");
+        Action::Push(Box::new(
+            super::diff::DiffView::new(self.pr.clone(), threads).at_line(&th.path, right, th.line),
+        ))
     }
 
     /// One thread: open ones in full with their code, resolved ones in a
@@ -1103,10 +1314,17 @@ impl PrDetailView {
             .or(th.original_line)
             .map_or(String::new(), |l| format!(":{l}"));
         let outdated = if th.is_outdated { " (outdated)" } else { "" };
+        let hidden = th
+            .comments
+            .first()
+            .filter(|c| c.minimized == Some(true))
+            .map_or(String::new(), |c| {
+                format!(" · {}", hidden_words(c.minimized_reason.as_deref()))
+            });
         if th.is_resolved {
             let row = Line::styled(
                 format!(
-                    " {mark} {} {}{line}{outdated} resolved",
+                    " {mark} {} {}{line}{outdated} resolved{hidden}",
                     t.icons.ok,
                     clean(&th.path)
                 ),
@@ -1115,11 +1333,15 @@ impl PrDetailView {
             out.push(if chosen { row.style(t.selected) } else { row });
             return (out, until);
         }
-        let row = Line::from(vec![
+        let mut spans = vec![
             Span::raw(format!(" {mark} ")),
             Span::styled(t.icons.pending, t.warn),
-            Span::raw(format!(" {}{line}{outdated}", clean(&th.path))),
-        ]);
+            Span::raw(format!(" {}{line}{outdated}{hidden}", clean(&th.path))),
+        ];
+        if self.waits(th) == Some(true) {
+            spans.push(Span::styled(" · waiting on you", t.warn));
+        }
+        let row = Line::from(spans);
         out.push(if chosen { row.style(t.selected) } else { row });
         // The last lines of the hunk: the code the thread is about.
         if let Some(first) = th.comments.first() {
@@ -1138,13 +1360,26 @@ impl PrDetailView {
             let body: Vec<&str> = c.body.trim_end().lines().collect();
             let first = body.first().copied().unwrap_or_default();
             until = until.min(ngt_core::time::age_changes_at(now, c.created_at_ms));
+            // GitHub hid it: say why; its text shows with `b` (NEX-161).
+            if c.minimized == Some(true) && !self.full {
+                out.push(Line::styled(
+                    format!(
+                        "     {who} · {}: {}",
+                        ago(now, c.created_at_ms),
+                        hidden_words(c.minimized_reason.as_deref())
+                    ),
+                    t.dim,
+                ));
+                continue;
+            }
+            let whole = chosen || self.full;
             let mut head = vec![Span::raw(format!(
                 "     {who} · {}: {}",
                 ago(now, c.created_at_ms),
                 clean(first)
             ))];
             let rest = body.len().saturating_sub(1);
-            if rest > 0 && !chosen {
+            if rest > 0 && !whole {
                 head.push(Span::styled(
                     format!(
                         "  {} +{rest} {}",
@@ -1155,7 +1390,7 @@ impl PrDetailView {
                 ));
             }
             out.push(Line::from(head));
-            if chosen {
+            if whole {
                 for l in body.iter().skip(1) {
                     out.push(Line::raw(format!("       {}", clean(l))));
                 }
@@ -1251,6 +1486,118 @@ const FILE_LINES: usize = 10;
 /// Lines of code shown above an open thread.
 const CODE_LINES: usize = 3;
 
+/// Rows of the description shown before `b` (founder, NEX-161).
+const FOLD_ROWS: usize = 12;
+
+/// Why GitHub hid a comment, in words: `hidden (off topic)`.
+fn hidden_words(reason: Option<&str>) -> String {
+    match reason.map(|r| clean(r).to_lowercase().replace('_', " ")) {
+        Some(r) if !r.trim().is_empty() => format!("hidden ({r})"),
+        _ => "hidden".to_owned(),
+    }
+}
+
+/// One comment of the conversation: its first line and how much more,
+/// or all of it with `full`. A hidden one says why, its text only with
+/// `full`.
+fn conversation_comment(c: &ConversationComment, full: bool, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    let t = ctx.theme;
+    let who = c
+        .author_login
+        .as_deref()
+        .map_or("a deleted user".into(), clean);
+    let bot = if c.author_is_bot { " (bot)" } else { "" };
+    let when = ago(ctx.now_ms, c.created_at_ms);
+    let lines: Vec<&str> = c
+        .body
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    if c.minimized && !full {
+        return vec![Line::styled(
+            format!(
+                "   {who}{bot} · {when}: {}",
+                hidden_words(c.minimized_reason.as_deref())
+            ),
+            t.dim,
+        )];
+    }
+    let first = lines.first().copied().unwrap_or_default();
+    let mut head = vec![Span::raw(format!("   {who}{bot} · {when}: "))];
+    if c.minimized {
+        head.push(Span::styled(
+            format!("{} · ", hidden_words(c.minimized_reason.as_deref())),
+            t.dim,
+        ));
+    }
+    head.push(Span::raw(clean(first)));
+    let rest = lines.len().saturating_sub(1);
+    if rest > 0 && !full {
+        head.push(Span::styled(
+            format!(
+                "  {} +{rest} {}",
+                t.icons.ellipsis,
+                if rest == 1 { "line" } else { "lines" }
+            ),
+            t.dim,
+        ));
+    }
+    let mut out = vec![Line::from(head)];
+    if full {
+        out.extend(
+            lines
+                .iter()
+                .skip(1)
+                .map(|l| Line::raw(format!("     {}", clean(l)))),
+        );
+    }
+    out
+}
+
+/// A thread in the outline: its place, who started it, how many replies,
+/// and what state it is in.
+fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) -> Line<'static> {
+    let line = th
+        .line
+        .or(th.original_line)
+        .map_or(String::new(), |l| format!(":{l}"));
+    let first = th.comments.first();
+    let who = first
+        .and_then(|c| c.author_login.as_deref())
+        .map_or("a deleted user".into(), clean);
+    let replies = th.comments_total.saturating_sub(1) as usize;
+    let mut badges = Vec::new();
+    if th.is_outdated {
+        badges.push("outdated".to_owned());
+    }
+    if let Some(c) = first.filter(|c| c.minimized == Some(true)) {
+        badges.push(hidden_words(c.minimized_reason.as_deref()));
+    }
+    let (glyph, style) = if th.is_resolved {
+        badges.push("resolved".to_owned());
+        (t.icons.ok, t.dim)
+    } else {
+        (t.icons.pending, t.warn)
+    };
+    let mut spans = vec![
+        Span::raw(" "),
+        Span::styled(glyph, style),
+        Span::raw(format!(
+            " {}{line} · {who} · {}",
+            clean(&th.path),
+            count(replies, "reply")
+        )),
+    ];
+    if !badges.is_empty() {
+        spans.push(Span::styled(format!(" · {}", badges.join(" · ")), t.dim));
+    }
+    if waits == Some(true) {
+        spans.push(Span::styled(" · waiting on you", t.warn));
+    }
+    Line::from(spans)
+}
+
 impl Component for PrDetailView {
     fn name(&self) -> &'static str {
         NAME
@@ -1286,9 +1633,46 @@ impl Component for PrDetailView {
         let threads = self.threads().len();
         match index {
             APPROVE | CHANGES | COMMENT | DRAFT | REREQUEST => loaded,
-            THREAD => threads > 1,
+            // Somewhere to go: another open thread, or one from a
+            // resolved thread.
+            THREAD => {
+                let open = self.open_threads();
+                open > 1 || (open == 1 && self.thread >= open)
+            }
+            ANY_THREAD => threads > 1,
+            OUTLINE | GOTO => threads > 0,
+            FULL => {
+                self.doc.as_ref().is_some_and(|d| !d.lines.is_empty())
+                    || self
+                        .detail
+                        .as_ref()
+                        .and_then(|d| d.conversation.as_ref())
+                        .is_some_and(|c| !c.comments.is_empty())
+                    || threads > 0
+            }
             REPLY | RESOLVE => loaded && threads > 0,
             _ => true,
+        }
+    }
+
+    fn typing(&self) -> bool {
+        self.outline.is_some()
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) -> Action {
+        if self.outline.is_some() {
+            return self.outline_key(key);
+        }
+        crate::keys::dispatch(self, key)
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        match self.outline.as_mut() {
+            Some(o) => {
+                o.paste(text);
+                Action::Consumed
+            }
+            None => Action::None,
         }
     }
 
@@ -1309,14 +1693,34 @@ impl Component for PrDetailView {
             DRAFT if self.pr.is_draft => return self.prepare(WriteKind::Ready),
             DRAFT => return self.prepare(WriteKind::Draft),
             REREQUEST => return self.prepare(WriteKind::RequestReview),
+            // Open threads come first in the view's order: `n` and `N`
+            // go round them only (NEX-161).
             THREAD => {
+                let n = self.open_threads().max(1);
+                let back = key.code == KeyCode::Char('N');
+                self.thread = match (self.thread < n, back) {
+                    (true, true) => (self.thread + n - 1) % n,
+                    (true, false) => (self.thread + 1) % n,
+                    (false, true) => n - 1,
+                    (false, false) => 0,
+                };
+                self.follow.set(true);
+            }
+            ANY_THREAD => {
                 let n = self.threads().len().max(1);
-                self.thread = if key.code == KeyCode::Char('N') {
+                self.thread = if key.code == KeyCode::Char('p') {
                     (self.thread + n - 1) % n
                 } else {
                     (self.thread + 1) % n
                 };
                 self.follow.set(true);
+            }
+            OUTLINE => self.outline = Some(Filter::default()),
+            GOTO => return self.diff_at_thread(),
+            FULL => {
+                self.full = !self.full;
+                self.threads_generation = self.threads_generation.wrapping_add(1);
+                self.changed();
             }
             REPLY => return self.prepare(WriteKind::Reply),
             BROWSE => {
@@ -1366,9 +1770,10 @@ impl Component for PrDetailView {
                 self.since_review = view.since_review.clone();
                 self.landing = view.landing.clone();
                 if self.body.as_deref() != Some(view.body.as_str()) {
-                    self.body_rows.replace(None);
+                    self.body_rows.replace([None, None]);
                 }
                 self.body = Some(view.body.clone());
+                self.doc = Some(view.doc.clone());
                 // A newer snapshot clears an old failure; the same one does not.
                 if view.detail.as_ref().map(|d| d.fetched_at_ms)
                     != self.detail.as_ref().map(|d| d.fetched_at_ms)
@@ -1399,8 +1804,7 @@ impl Component for PrDetailView {
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let cols = usize::from(area.width.max(1));
         let head = self.head_rows(ctx, cols);
-        let body = self.body_rows(cols);
-        let total = head.len() + body.len();
+        let total = head.len();
         let max = u16::try_from(total.saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX);
         self.max_scroll.set(max);
         if self.follow.take()
@@ -1413,7 +1817,6 @@ impl Component for PrDetailView {
         // Only the rows on screen are built into the frame.
         let visible: Vec<Line<'static>> = head
             .rows()
-            .chain(body.iter())
             .skip(usize::from(self.scroll.get().min(max)))
             .take(usize::from(area.height))
             .cloned()
@@ -1425,6 +1828,9 @@ impl Component for PrDetailView {
             .and_then(|r| r.checked_sub(usize::from(self.scroll.get().min(max))))
         {
             ctx.select_row(area, row);
+        }
+        if let Some(o) = &self.outline {
+            self.render_outline(frame, area, ctx, o);
         }
         // The PR's ref links to it (NEX-84).
         ctx.link(

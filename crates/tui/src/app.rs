@@ -2608,6 +2608,7 @@ mod tests {
             view.update(&Update::Pr(Box::new(PrView {
                 summary: pr,
                 body: String::new(),
+                doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
                 node_id: "PR_1".into(),
                 since_review: None,
                 landing: None,
@@ -2628,6 +2629,7 @@ mod tests {
                     threads_total: 0,
                     merge_oid: None,
                     opinions: None,
+                    conversation: None,
                 }),
             })));
         }

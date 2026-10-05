@@ -2051,6 +2051,7 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
         threads_total: 0,
         commits: None,
         opinions: None,
+        conversation: None,
     }
 }
 

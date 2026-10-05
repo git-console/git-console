@@ -180,6 +180,7 @@ pub fn app_with_every_review() -> (App, Sink) {
     app.update(&Update::Pr(Box::new(PrView {
         summary,
         body: "A body.".into(),
+        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("A body.")),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
             stack_layers: None,
@@ -203,6 +204,7 @@ pub fn app_with_every_review() -> (App, Sink) {
             threads_total: 0,
             merge_oid: Some(None),
             checks_at_ms: NOW,
+            conversation: None,
         }),
         since_review: None,
         landing: None,
@@ -216,6 +218,16 @@ pub fn app_with_every_review() -> (App, Sink) {
 /// it yet.
 #[allow(dead_code)]
 pub fn app_with_every_thread_arrived() -> (App, Sink) {
+    app_with_every_thread_and("A body.", None)
+}
+
+/// The PR view at its limit with `body` and the conversation (NEX-161).
+/// The description is parsed here, as the session's worker does.
+#[allow(dead_code)]
+pub fn app_with_every_thread_and(
+    body: &str,
+    conversation: Option<ngt_core::cache::Conversation>,
+) -> (App, Sink) {
     use crossterm::event::{KeyCode, KeyEvent};
     use ngt_core::cache::{
         CheckKind, CheckRecord, CommentRecord, PrDetailView, PrView, ThreadRecord,
@@ -246,6 +258,8 @@ pub fn app_with_every_thread_arrived() -> (App, Sink) {
                     diff_hunk: hunk.into(),
                     author_association: None,
                     state: None,
+                    minimized: None,
+                    minimized_reason: None,
                 })
                 .collect(),
             comments_total: 50,
@@ -268,7 +282,8 @@ pub fn app_with_every_thread_arrived() -> (App, Sink) {
         .collect();
     app.update(&ngt_core::session::Update::Pr(Box::new(PrView {
         summary: pr(0),
-        body: "A body.".into(),
+        body: body.into(),
+        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(body)),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
             stack_layers: None,
@@ -287,6 +302,7 @@ pub fn app_with_every_thread_arrived() -> (App, Sink) {
             merge_oid: Some(None),
             checks_at_ms: NOW,
             opinions: None,
+            conversation,
         }),
         since_review: None,
         landing: None,

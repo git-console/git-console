@@ -18,6 +18,22 @@ tool copies the matching section into the GitHub release notes.
   A flag that was given is not offered again (NEX-159).
 
 ### Changed
+- The PR view is easier to read (NEX-161). The description comes first,
+  above the threads, read as markdown (pulldown-cmark, ADR 0027):
+  headings in bold, task lists as `[x]` and `[ ]` with "2 of 4 tasks
+  done", images as `[image: alt]` and their address, code blocks dim
+  and not wrapped. HTML comments and `<details>` fold to one line that
+  says what they hide; nothing is dropped. After 12 rows the
+  description folds with "+N lines"; `b` shows all of it, every fold
+  and every comment, and folds it again. `n` and `N` skip resolved
+  threads; Ctrl-n and Ctrl-p visit every thread, in the PR view and in
+  the diff. `t` opens an outline of the threads (place, author,
+  replies, outdated, resolved, hidden, waiting on you); Enter jumps to
+  one. Enter on a thread opens the diff at its line. The threads line
+  counts open threads, those that wait on your reply, resolved and
+  outdated ones. Below the threads, the PR's last 50 conversation
+  comments; a comment GitHub hid says why, and shows its text with
+  `b`. The detail query stays at 1 point.
 - The diff reads syntax colour for the file you land on first, then for
   the next two files in the background, so it is often there before you
   arrive (NEX-156).

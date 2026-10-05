@@ -485,6 +485,7 @@ fn detail_80x24_with_body() {
     h.app.update(&Update::Pr(Box::new(PrView {
         summary,
         body: "The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test".into(),
+        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test")),
         node_id: "PR_1".into(),
         since_review: None,
         detail: None,
@@ -810,6 +811,8 @@ fn comment(id: u64, who: &str, body: &str, ago: i64) -> CommentRecord {
         diff_hunk: "@@ -80,6 +80,9 @@ fn refresh() {\n     let token = cache.get();\n+    let _guard = lock.lock();\n+    if token.expired() {".into(),
         author_association: Some("MEMBER".into()),
         state: Some("SUBMITTED".into()),
+        minimized: None,
+        minimized_reason: None,
     }
 }
 
@@ -818,6 +821,9 @@ fn with_detail(fetched_ago: i64) -> PrView {
     PrView {
         summary: queue()[0].clone(),
         body: "Adds a mutex around the refresh.".into(),
+        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(
+            "Adds a mutex around the refresh.",
+        )),
         node_id: "PR_1".into(),
         since_review: None,
         landing: None,
@@ -892,6 +898,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
             threads_total: 2,
             checks_at_ms: NOW - fetched_ago,
             opinions: None,
+            conversation: None,
         }),
     }
 }
@@ -1110,7 +1117,10 @@ fn detail_with_checks_and_threads_200x50() {
         !screen.contains(" build (CI)"),
         "passed checks are counted, not listed: {screen}"
     );
-    assert!(screen.contains("1 open of 2"), "{screen}");
+    assert!(
+        screen.contains("Threads 1 open · 0 waiting on you · 1 resolved · 1 outdated"),
+        "{screen}"
+    );
     assert!(
         screen.contains("+    let _guard = lock.lock();"),
         "{screen}"
@@ -1326,13 +1336,18 @@ fn the_end_of_a_body_of_long_words_is_reachable() {
     let mut body: Vec<String> = (0..30).map(|_| format!("{word} {word} {word}")).collect();
     body.push("How to test: run the suite.".into());
     view.body = body.join("\n");
+    view.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&view.body));
     let mut h = opened_with(view);
     let _ = h.screen(80, 24);
+    // NEX-161: the description folds after 12 rows; `b` shows all. It
+    // sits above the threads, so its end shows on the way down.
+    h.press(KeyCode::Char('b'));
+    let mut seen = false;
     for _ in 0..500 {
         h.press(KeyCode::Char('j'));
+        seen |= h.screen(80, 24).contains("How to test: run the suite.");
     }
-    let screen = h.screen(80, 24);
-    assert!(screen.contains("How to test: run the suite."), "{screen}");
+    assert!(seen, "{}", h.screen(80, 24));
 }
 
 /// NEX-55: below 120 columns the header gives its room to keys. The PR
@@ -2858,7 +2873,11 @@ mod writes {
             kind: w.kind,
             refresh_failed: None,
         });
-        h.press(KeyCode::Char('n'));
+        // NEX-161: `n` skips resolved threads; Ctrl-n reaches them.
+        h.app.handle_key(KeyEvent::new(
+            KeyCode::Char('n'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
         h.press(KeyCode::Char('s'));
         let kind = prepared(&mut h, context(vec![]));
         assert_eq!(kind, WriteKind::Unresolve, "the next thread is resolved");
@@ -3252,7 +3271,7 @@ mod diff_view {
 
     /// Every shape: a thread on a changed line, a rename, a file too large
     /// to show, a binary file, a removal.
-    fn sample() -> PrDiff {
+    pub(super) fn sample() -> PrDiff {
         let mut renamed = file(
             "docs/SESSION.md",
             "renamed",
@@ -5290,6 +5309,18 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
             Box::new(|| {
                 let mut h = diff_view::diff_open(IconSet::Unicode);
                 h.press(KeyCode::Char('f'));
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
+        // NEX-161: the PR view's thread outline.
+        (
+            "thread outline",
+            true,
+            Box::new(|| {
+                let mut h = opened_with(with_detail(MIN));
+                let _ = h.screen(100, 30);
+                h.press(KeyCode::Char('t'));
                 h.press(KeyCode::Down);
                 h
             }),
@@ -8139,5 +8170,344 @@ mod pr_bar {
         h.press(KeyCode::Esc);
         line(&mut h, "pr 123");
         assert_eq!(finds(&mut h), [in_repo], "`pr 123` opens it");
+    }
+}
+
+/// NEX-161: a PR view that reads quickly: the description folded above
+/// the threads, an outline, `n` past resolved threads, counts, and the
+/// conversation.
+mod readable_pr {
+    use super::*;
+    use crossterm::event::KeyModifiers;
+    use ngt_core::cache::{Conversation, ConversationComment};
+
+    const BODY: &str = "<!--\nThanks for the PR.\nFill in each part.\n-->\n\n## Summary\n\nThe refresh path **races** when two requests expire at once.\n\n- [x] tests\n- [x] docs\n- [ ] changelog\n- [ ] release note\n\n<details>\n<summary>Logs</summary>\n\n```\npanic at session.rs:84\nthread 'main'\n```\n\n</details>\n\n![screen shot](https://example.com/shot.png)\n\n```rust\nlet guard = lock.lock();\n```\n\n## Notes\n\nOne more line.\nAnd another.\nAnd the last line of the description.";
+
+    fn thread(
+        id: &str,
+        path: &str,
+        line: Option<u64>,
+        comments: Vec<CommentRecord>,
+    ) -> ThreadRecord {
+        ThreadRecord {
+            node_id: id.into(),
+            path: path.into(),
+            line,
+            original_line: line.or(Some(7)),
+            start_line: None,
+            diff_side: Some("RIGHT".into()),
+            is_resolved: false,
+            is_outdated: line.is_none(),
+            comments_total: comments.len() as u64,
+            comments,
+            viewer_can_resolve: Some(true),
+        }
+    }
+
+    fn said(id: u64, who: &str, body: &str, ago: i64) -> ConversationComment {
+        ConversationComment {
+            db_id: id,
+            author_login: Some(who.into()),
+            author_is_bot: false,
+            body: body.into(),
+            created_at_ms: NOW - ago,
+            minimized: false,
+            minimized_reason: None,
+        }
+    }
+
+    /// Four threads: one waits on me (torben), one is resolved, one is
+    /// outdated and hidden by GitHub, one is on a later file. The order
+    /// the view lists them: session, old, lock, then client (resolved).
+    pub(super) fn rich() -> PrView {
+        let mut view = with_detail(MIN);
+        view.body = BODY.into();
+        view.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(BODY));
+        let d = view.detail.as_mut().unwrap();
+        let resolved = d.threads[1].clone();
+        let mut hidden = comment(5, "lena-s", "Old remark.", HOUR);
+        hidden.minimized = Some(true);
+        hidden.minimized_reason = Some("OUTDATED".into());
+        d.threads = vec![
+            thread(
+                "T_1",
+                "src/session.rs",
+                Some(84),
+                vec![
+                    comment(1, "lena-s", "This lock is held across the await.", HOUR),
+                    comment(2, "torben", "Why does it matter?", 50 * MIN),
+                    comment(3, "lena-s", "Two requests can both refresh.", 40 * MIN),
+                ],
+            ),
+            resolved,
+            thread("T_3", "src/old.rs", None, vec![hidden]),
+            thread(
+                "T_4",
+                "src/lock.rs",
+                Some(2),
+                vec![comment(6, "jdoe", "Use a RwLock?", 20 * MIN)],
+            ),
+        ];
+        d.threads_total = 4;
+        let mut spam = said(12, "spam-bot", "Buy now", 30 * MIN);
+        spam.minimized = true;
+        spam.minimized_reason = Some("OFF_TOPIC".into());
+        d.conversation = Some(Conversation {
+            comments: vec![
+                said(
+                    11,
+                    "mkoenig",
+                    "Ready for review.\nPlease look at the lock.",
+                    2 * HOUR,
+                ),
+                spam,
+                said(13, "lena-s", "LGTM after the lock fix.", 10 * MIN),
+            ],
+            total: 3,
+        });
+        view
+    }
+
+    /// The chosen thread's row: it starts with the cursor glyph.
+    fn chosen(h: &Harness) -> String {
+        let screen = h.screen(120, 80);
+        screen
+            .lines()
+            .find(|l| l.trim_start_matches('"').starts_with(" › "))
+            .map(|l| l.trim_end().to_owned())
+            .unwrap_or_else(|| panic!("no chosen thread: {screen}"))
+    }
+
+    fn ctrl(h: &mut Harness, c: char) {
+        h.app
+            .handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+    }
+
+    #[test]
+    fn n_skips_resolved_threads_and_ctrl_n_does_not() {
+        let mut h = opened_with(rich());
+        assert!(chosen(&h).contains("src/session.rs:84"), "{}", chosen(&h));
+        h.press(KeyCode::Char('n'));
+        assert!(chosen(&h).contains("src/old.rs:7"), "{}", chosen(&h));
+        h.press(KeyCode::Char('n'));
+        assert!(chosen(&h).contains("src/lock.rs:2"), "{}", chosen(&h));
+        // Round to the first open thread, past the resolved one.
+        h.press(KeyCode::Char('n'));
+        assert!(chosen(&h).contains("src/session.rs:84"), "{}", chosen(&h));
+        h.press(KeyCode::Char('N'));
+        assert!(chosen(&h).contains("src/lock.rs:2"), "{}", chosen(&h));
+        // Ctrl-n visits every thread, resolved ones too.
+        ctrl(&mut h, 'n');
+        assert!(chosen(&h).contains("src/client.rs:12"), "{}", chosen(&h));
+        h.press(KeyCode::Char('n'));
+        assert!(chosen(&h).contains("src/session.rs:84"), "{}", chosen(&h));
+        ctrl(&mut h, 'p');
+        assert!(chosen(&h).contains("src/client.rs:12"), "{}", chosen(&h));
+    }
+
+    #[test]
+    fn the_threads_are_counted_by_what_they_need() {
+        let h = opened_with(rich());
+        let screen = h.screen(120, 80);
+        assert!(
+            screen.contains("Threads 3 open · 1 waiting on you · 1 resolved · 2 outdated"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("src/session.rs:84 · waiting on you"),
+            "{screen}"
+        );
+        // GitHub hid the old thread's comment: it says why, not what.
+        assert!(
+            screen.contains("src/old.rs:7 (outdated) · hidden (outdated)"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("lena-s · 1h ago: hidden (outdated)"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Old remark."), "{screen}");
+    }
+
+    #[test]
+    fn the_outline_lists_every_thread_and_enter_jumps_to_one() {
+        let mut h = opened_with(rich());
+        h.press(KeyCode::Char('t'));
+        let screen = h.screen(120, 40);
+        for row in [
+            "src/session.rs:84 · lena-s · 2 replies · waiting on you",
+            "src/old.rs:7 · lena-s · 0 replies · outdated · hidden (outdated)",
+            "src/lock.rs:2 · jdoe · 0 replies",
+            "src/client.rs:12 · lena-s · 0 replies · outdated · resolved",
+        ] {
+            assert!(screen.contains(row), "{row}: {screen}");
+        }
+        for c in "client".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        let screen = h.screen(120, 40);
+        assert!(!screen.contains("src/lock.rs:2 · jdoe"), "{screen}");
+        h.press(KeyCode::Enter);
+        assert!(chosen(&h).contains("src/client.rs:12"), "{}", chosen(&h));
+        assert!(!h.screen(120, 40).contains("type to filter"));
+    }
+
+    #[test]
+    fn outline_80x24() {
+        let mut h = opened_with(rich());
+        h.press(KeyCode::Char('t'));
+        h.press(KeyCode::Down);
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn outline_200x50() {
+        let mut h = opened_with(rich());
+        h.press(KeyCode::Char('t'));
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn outline_ascii_80x24() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(rich())));
+        h.press(KeyCode::Char('t'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// Enter on a thread opens the diff with the thread's line in view,
+    /// also in a later file.
+    #[test]
+    fn enter_opens_the_diff_at_the_threads_line() {
+        let mut h = opened_with(rich());
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Char('n'));
+        assert!(chosen(&h).contains("src/lock.rs:2"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("enter asks for the diff");
+        h.app.update(&Update::Diff {
+            id,
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            current: true,
+        });
+        let screen = h.screen(100, 10);
+        assert!(screen.contains("inner: Mutex<()>,"), "{screen}");
+        assert!(!screen.contains("fn refresh"), "{screen}");
+        // In the diff, Ctrl-p and Ctrl-n move between thread lines.
+        ctrl(&mut h, 'p');
+        let screen = h.screen(100, 10);
+        assert!(screen.contains("let guard = lock.lock();"), "{screen}");
+        assert!(!screen.contains("inner: Mutex<()>,"), "{screen}");
+        ctrl(&mut h, 'n');
+        let screen = h.screen(100, 10);
+        assert!(screen.contains("inner: Mutex<()>,"), "{screen}");
+    }
+
+    #[test]
+    fn the_conversation_shows_hidden_comments_folded_with_their_reason() {
+        let mut h = opened_with(rich());
+        let screen = h.screen(120, 80);
+        assert!(screen.contains("Conversation 3 comments"), "{screen}");
+        assert!(
+            screen.contains("mkoenig · 2h ago: Ready for review.  ⋯ +1 line"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("spam-bot · 30m ago: hidden (off topic)"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Buy now"), "{screen}");
+        // `b` shows every text, the hidden one with its reason.
+        h.press(KeyCode::Char('b'));
+        let mut seen = String::new();
+        for _ in 0..80 {
+            seen.push_str(&h.screen(120, 40));
+            h.press(KeyCode::Char('j'));
+        }
+        assert!(seen.contains("hidden (off topic) · Buy now"), "{seen}");
+        assert!(seen.contains("Please look at the lock."), "{seen}");
+    }
+
+    #[test]
+    fn the_description_is_folded_above_the_threads() {
+        let mut h = opened_with(rich());
+        let screen = h.screen(120, 80);
+        assert!(
+            screen.contains("Description · 2 of 4 tasks done"),
+            "{screen}"
+        );
+        assert!(screen.contains("▸ hidden comment (2 lines)"), "{screen}");
+        assert!(screen.contains("b shows all"), "{screen}");
+        assert!(!screen.contains("Thanks for the PR."), "{screen}");
+        // Folded after 12 rows: the rest is counted, not shown.
+        assert!(screen.contains("+10 lines · b shows all"), "{screen}");
+        assert!(
+            !screen.contains("And the last line of the description."),
+            "{screen}"
+        );
+        let description = screen.find("Description").unwrap();
+        assert!(description < screen.find("Threads").unwrap(), "{screen}");
+        h.press(KeyCode::Char('b'));
+        let screen = h.screen(120, 80);
+        for text in [
+            "▾ hidden comment",
+            "Thanks for the PR.",
+            "▾ Logs",
+            "panic at session.rs:84",
+            "[image: screen shot] https://example.com/shot.png",
+            "And the last line of the description.",
+        ] {
+            assert!(screen.contains(text), "{text}: {screen}");
+        }
+        assert!(!screen.contains("b shows all"), "{screen}");
+    }
+
+    #[test]
+    fn folded_body_80x24() {
+        insta::assert_snapshot!(opened_with(rich()).screen(80, 24));
+    }
+
+    #[test]
+    fn folded_body_200x50() {
+        insta::assert_snapshot!(opened_with(rich()).screen(200, 50));
+    }
+
+    #[test]
+    fn folded_body_ascii_80x24() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(rich())));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn unfolded_body_80x24() {
+        let mut h = opened_with(rich());
+        h.press(KeyCode::Char('b'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn unfolded_body_200x50() {
+        let mut h = opened_with(rich());
+        h.press(KeyCode::Char('b'));
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn unfolded_body_ascii_80x24() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(rich())));
+        h.press(KeyCode::Char('b'));
+        insta::assert_snapshot!(h.screen(80, 24));
     }
 }

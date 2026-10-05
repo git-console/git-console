@@ -731,6 +731,23 @@ and the records say `"unknown"`. The next detail fetch fills them.
       0). The diff shows marks only when they are for its own head.
     - The diff reads them after it shows (user lane), and on `r`.
 
+35. Conversation and hidden comments (schema step 35, NEX-161). The
+    detail reads the PR's last 50 conversation comments
+    (`comments(last: 50)`) and, for each comment, `isMinimized` and
+    `minimizedReason`. The detail query stays at 1 point (dry run,
+    2026-10-05) and took 0.1 to 0.2 s longer (median of 8 interleaved
+    runs: nodejs/node#65794 1.63 to 1.82 s, rust-lang/rust#146369 1.86
+    to 1.94 s).
+    - `pr_detail_state.conversation_json`: the comments (ID, author,
+      bot, body, time, hidden and why) oldest first, and the host's
+      count. One detail read replaces it. NULL: not asked (a snapshot
+      from before this step), which is not "no comments".
+    - `review_comments.is_minimized` and `minimized_reason`: NULL when
+      stored before this step (not known). A reason only on a hidden
+      comment.
+    - A hidden comment keeps its text. The PR view says why it is
+      hidden and shows the text only with `b`.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

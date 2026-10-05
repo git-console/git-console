@@ -131,7 +131,7 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
 - Do not add a dependency without an ADR. Approved crates, versions and features
-  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022, 0023, 0025); add an entry to `[workspace.dependencies]`
+  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022, 0023, 0025, 0027); add an entry to `[workspace.dependencies]`
   only in the PR that first uses it. cargo-shear fails on unused entries.
 - Docs are part of the product. When behaviour, contracts, setup or scope change,
   update the canonical doc in the same change. One canonical doc per topic; merge
@@ -764,6 +764,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   their `head_oid` is the diff's head. ngt may not set marks to record a
   fixture (read-only): the VIEWED and DISMISSED cases change values of
   a real answer in the test.
+- PR descriptions (NEX-161): the cache read parses the body into
+  `PrView::doc` (`ngt_core::markdown`, off the UI loop). A test that
+  changes `PrView::body` must set `doc` too, or the view shows the old
+  text. Hidden text (HTML comments, `<details>`) stays in the doc as
+  folds; never drop it.
+- GitHub hides ("minimizes") comments often: bots minimize their old
+  comments (rust-lang/rust, nodejs/node), maintainers mark spam.
+  `minimizedReason` comes in either case (`OUTDATED`, `outdated`,
+  `spam`): compare without case. A hidden comment keeps its text.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

@@ -5,7 +5,15 @@ fragment Detail on PullRequest {
   author { login __typename }
   repository { databaseId id nameWithOwner isPrivate }
   labels(first: 100) { nodes { name color } }
-  comments { totalCount }
+  # The conversation (NEX-161): its last 50 comments. A minimized comment
+  # keeps its text; the view folds it with GitHub's reason.
+  comments(last: 50) {
+    totalCount
+    nodes {
+      databaseId author { login __typename } body createdAt
+      isMinimized minimizedReason
+    }
+  }
   reviewDecision
   viewerLatestReview { submittedAt commit { oid } }
   baseRefName
@@ -64,7 +72,7 @@ fragment Detail on PullRequest {
         totalCount
         nodes {
           databaseId author { login __typename } body createdAt diffHunk
-          authorAssociation state
+          authorAssociation state isMinimized minimizedReason
         }
       }
     }

@@ -121,6 +121,16 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_zephyr_105183.json"],
             replay: by_number("zephyrproject-rtos", "zephyr", 105_183),
         },
+        // NEX-161: the conversation, with comments GitHub hid, and a
+        // hidden review comment.
+        Case {
+            fixtures: &["pr_detail_node_65794_conversation.json"],
+            replay: by_number("nodejs", "node", 65794),
+        },
+        Case {
+            fixtures: &["pr_detail_node_66524_minimized_thread.json"],
+            replay: by_number("nodejs", "node", 66524),
+        },
         Case {
             fixtures: &["merge_behind_servo_48468.json"],
             replay: by_number("servo", "servo", 48468),

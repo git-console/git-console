@@ -2160,6 +2160,7 @@ mod golden {
         let view = PrView {
             summary: summary(8, false),
             body: String::new(),
+            doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
             node_id: "PR_8".into(),
             detail: None,
             since_review: None,
@@ -2432,6 +2433,8 @@ mod golden {
                     diff_hunk: "@@ -1 +1 @@\n+fn a() {}".into(),
                     author_association: None,
                     state: None,
+                    minimized: None,
+                    minimized_reason: None,
                 }],
                 comments_total: 3,
                 viewer_can_resolve: None,

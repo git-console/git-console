@@ -660,6 +660,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
         ngt_core::cache::PrView {
             summary: queue::pr(0),
             body: body.join("\n"),
+            doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body.join("\n"))),
             node_id: "PR_0".into(),
             detail: None,
             since_review: None,
@@ -780,6 +781,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     let view = PrView {
         summary: queue::pr(0),
         body: String::new(),
+        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
         node_id: "PR_0".into(),
         since_review: None,
         landing: None,
@@ -800,6 +802,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
             threads_total: 0,
             merge_oid: None,
             opinions: None,
+            conversation: None,
         }),
     };
     let mut arrivals: Vec<Duration> = (0..20)
@@ -999,6 +1002,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         threads_total: 0,
         merge_oid: None,
         opinions: None,
+        conversation: None,
     };
     let board = CiBoard {
         section: "Review queue".into(),
@@ -1101,6 +1105,7 @@ fn job_log_budget(text: String) {
         ngt_core::cache::PrView {
             summary: queue::pr(0),
             body: String::new(),
+            doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
             node_id: "PR_0".into(),
             since_review: None,
             landing: None,
@@ -1121,6 +1126,7 @@ fn job_log_budget(text: String) {
                 threads_total: 0,
                 merge_oid: None,
                 opinions: None,
+                conversation: None,
             }),
         },
     )));
@@ -1292,6 +1298,84 @@ fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
     let arrival = arrivals[arrivals.len() / 2];
     eprintln!("doctor: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// NEX-161: the PR view at its limit with GitHub's longest description
+/// (65,536 characters of template markdown: comments, details, tasks,
+/// code, one 8 KB line) and 50 conversation comments. The first frame,
+/// `n`, scrolling, `b` (which wraps the whole description) and the
+/// outline fit the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
+    use ngt_core::cache::{Conversation, ConversationComment};
+    let _serial = serial();
+    let mut body = String::new();
+    let mut i = 0;
+    while body.len() < 60_000 {
+        body.push_str(&format!(
+            "<!--\nTemplate note {i}: describe the change.\n-->\n## Part {i}\n\n- [x] tests {i}\n- [ ] docs {i}\n\n<details>\n<summary>Logs {i}</summary>\n\n```\nerror[E0308]: mismatched types at src/lib.rs:{i}:5\n```\n\n</details>\n\nThe refresh path **races** when [two requests](https://example.com/{i}) expire at once.\n\n"
+        ));
+        i += 1;
+    }
+    body.push_str(&"word ".repeat(1_600));
+    body.truncate(65_536);
+    let conversation = Conversation {
+        comments: (0..50)
+            .map(|c| ConversationComment {
+                db_id: 1_000 + c,
+                author_login: Some(format!("user{c}")),
+                author_is_bot: c % 4 == 0,
+                body: format!("Comment {c} on the PR.\nWith a second line."),
+                created_at_ms: queue::NOW - (c as i64) * 60_000,
+                minimized: c % 5 == 0,
+                minimized_reason: (c % 5 == 0).then(|| "OUTDATED".into()),
+            })
+            .collect(),
+        total: 80,
+    };
+    // The session's worker parses it; timed here for ADR 0027.
+    let start = Instant::now();
+    let doc = ngt_core::markdown::Doc::parse(&body);
+    eprintln!(
+        "64 KB description parsed in {:?} ({} lines)",
+        start.elapsed(),
+        doc.lines.len()
+    );
+    let (mut app, mut term) = queue::app_with_every_thread_and(&body, Some(conversation));
+    let start = Instant::now();
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let first = start.elapsed();
+    let keys = [
+        KeyCode::Char('n'),
+        KeyCode::Char('j'),
+        KeyCode::Char('b'),
+        KeyCode::PageDown,
+        KeyCode::Char('N'),
+        KeyCode::Char('G'),
+        KeyCode::Char('b'),
+        KeyCode::Char('g'),
+        KeyCode::Char('t'),
+        KeyCode::Esc,
+    ];
+    let mut times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let max = times[times.len() - 1];
+    eprintln!(
+        "pr view with a long description: first frame {first:?}; key to frame: median {median:?}, p99 {p99:?}, max {max:?}"
+    );
+    assert!(first < BUDGET, "first frame {first:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }

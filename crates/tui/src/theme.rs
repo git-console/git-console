@@ -58,6 +58,9 @@ pub struct Icons {
     /// A file marked viewed on GitHub, and one changed since (NEX-156).
     pub viewed: &'static str,
     pub changed: &'static str,
+    /// Before a fold that hides lines, and one that shows them (NEX-161).
+    pub folded: &'static str,
+    pub unfolded: &'static str,
 }
 
 impl Icons {
@@ -82,6 +85,8 @@ impl Icons {
             pre: "ᵖ",
             viewed: "✓",
             changed: "↻",
+            folded: "▸",
+            unfolded: "▾",
         };
         match set {
             IconSet::Unicode => unicode,
@@ -110,6 +115,8 @@ impl Icons {
                 pre: "+pre",
                 viewed: "v",
                 changed: "c",
+                folded: ">",
+                unfolded: "v",
             },
         }
     }
@@ -306,6 +313,8 @@ mod tests {
                 i.ellipsis,
                 i.viewed,
                 i.changed,
+                i.folded,
+                i.unfolded,
             ] {
                 assert_eq!(Span::raw(g).width(), 1, "{set:?} {g:?}");
             }
@@ -535,6 +544,8 @@ mod tests {
                 i.pre,
                 i.viewed,
                 i.changed,
+                i.folded,
+                i.unfolded,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }

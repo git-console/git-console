@@ -126,6 +126,13 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 5,
     },
+    // NEX-161: as in the PR view, where they visit every thread.
+    Entry {
+        keys: &[Key::ctrl('n'), Key::ctrl('p')],
+        hint: "ctrl-n/ctrl-p",
+        label: "next/previous thread",
+        priority: HELP_ONLY,
+    },
     crate::keys::COPY,
 ];
 
@@ -141,6 +148,7 @@ const ENDS: usize = 8;
 const SIDEWAYS: usize = 9;
 const SYNC: usize = 10;
 const BROWSE: usize = 11;
+const THREAD: usize = 12;
 
 /// Columns `h` and `l` move.
 const SIDE_STEP: usize = 8;
@@ -221,6 +229,9 @@ pub struct DiffView {
     colour_error: Option<String>,
     /// What the last key did (`o`, NEX-70), until the next key.
     said: Option<(String, bool)>,
+    /// Where to open, once the diff arrives: a path, the side (right:
+    /// `true`) and a line; no line, the file (NEX-161).
+    goal: Option<(String, bool, Option<u64>)>,
 }
 
 impl DiffView {
@@ -253,7 +264,53 @@ impl DiffView {
             coloured: HashSet::new(),
             colour_error: None,
             said: None,
+            goal: None,
         }
+    }
+
+    /// Open at `line` of `path` on one side (a review thread's place,
+    /// NEX-161), or at the file when the line is gone (`None`).
+    pub fn at_line(mut self, path: &str, right: bool, line: Option<u64>) -> Self {
+        self.goal = Some((path.to_owned(), right, line));
+        self
+    }
+
+    /// Put the goal's line on the third row, under its file's header.
+    fn go_to_goal(&mut self) {
+        let Some((path, right, line)) = self.goal.take() else {
+            return;
+        };
+        let Some(d) = self.diff.clone() else {
+            return;
+        };
+        let Some(i) = d.files().iter().position(|f| f.path == path) else {
+            self.note("the thread's file is not in this diff");
+            return;
+        };
+        let start = d.file_rows[i];
+        let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+        let row = line.and_then(|n| {
+            (start..end).find(|&r| match &d.rows[r] {
+                Row::Line(l) => {
+                    let at = if right { l.new } else { l.old };
+                    at.is_some_and(|a| u64::from(a) == n)
+                }
+                _ => false,
+            })
+        });
+        // A generated file's lines are folded: open them to show the line.
+        if row.is_some_and(|r| self.layout().rows.binary_search(&r).is_err()) {
+            self.open_generated = true;
+        }
+        let header = self.layout().files.get(i).copied().unwrap_or(0);
+        match row.and_then(|r| self.layout().rows.binary_search(&r).ok()) {
+            Some(at) => self.top = at.saturating_sub(2).max(header),
+            None => {
+                self.top = header;
+                self.note("the thread's line is not in this diff (outdated)");
+            }
+        }
+        self.top = self.top.min(self.max_top());
     }
 
     fn id(&self) -> &PrId {
@@ -289,6 +346,7 @@ impl DiffView {
             .and_then(|i| self.layout().files.get(i).copied())
             .unwrap_or(0)
             .min(self.max_top());
+        self.go_to_goal();
     }
 
     /// The rows of `diff` with a review thread on their line, and the
@@ -441,6 +499,24 @@ impl DiffView {
             Some(h) => self.top = h.saturating_sub(1),
             None if forward => self.note("this is the last hunk"),
             None => self.note("this is the first hunk"),
+        }
+    }
+
+    /// Ctrl-n and Ctrl-p (NEX-161): the next or the previous line with a
+    /// review thread shows on the third row, as after Enter on a thread.
+    fn jump_thread(&mut self, forward: bool) {
+        let here = self.top + 2;
+        let rows = &self.layout().rows;
+        let marked = |p: &usize| self.threads.contains(&rows[*p]);
+        let target = if forward {
+            (here + 1..rows.len()).find(marked)
+        } else {
+            (0..here.min(rows.len())).rev().find(marked)
+        };
+        match target {
+            Some(p) => self.top = p.saturating_sub(2).min(self.max_top()),
+            None if forward => self.note("no thread below"),
+            None => self.note("no thread above"),
         }
     }
 
@@ -1020,6 +1096,7 @@ impl Component for DiffView {
             FILE | PICK | TREE => !self.files().is_empty(),
             UNVIEWED => self.viewed_known(),
             FOLD => self.has_generated(),
+            THREAD => !self.threads.is_empty(),
             _ => true,
         }
     }
@@ -1076,6 +1153,8 @@ impl Component for DiffView {
             (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
             (SIDEWAYS, _) => self.left = 0,
             (SYNC, _) => return Action::Send(Command::OpenDiff(self.id().clone())),
+            (THREAD, KeyCode::Char('p')) => self.jump_thread(false),
+            (THREAD, _) => self.jump_thread(true),
             // Line comments belong in the browser (founder, 2026-09-25).
             (BROWSE, _) => {
                 return Action::Send(Command::Browse(Page::Pr {

@@ -10,6 +10,7 @@ pub mod ci;
 pub mod ci_board;
 pub mod command_bar;
 pub mod diff;
+mod doc;
 pub mod doctor;
 pub mod input;
 pub mod landed;

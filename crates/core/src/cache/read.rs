@@ -204,6 +204,8 @@ pub struct SectionView {
 pub struct PrView {
     pub summary: PrSummary,
     pub body: String,
+    /// `body` as lines for a terminal (NEX-161).
+    pub doc: std::sync::Arc<crate::markdown::Doc>,
     /// The host's node ID, for fetching this PR's detail.
     pub node_id: String,
     /// Checks, reviews and threads from the last detail fetch. `None`: never
@@ -254,6 +256,9 @@ pub struct PrDetailView {
     /// The layers of the PR's stack, as this fetch got them (NEX-39).
     /// `None`: not asked, or not in a stack.
     pub stack_layers: Option<crate::stack::Layers>,
+    /// The conversation's last comments (NEX-161). `None`: not asked (a
+    /// snapshot from before NEX-161), which is not "no comments".
+    pub conversation: Option<super::write::Conversation>,
 }
 
 const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
@@ -910,9 +915,12 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
             } else {
                 None
             };
+            // Parsed here, off the UI loop (NEX-161).
+            let doc = std::sync::Arc::new(crate::markdown::Doc::parse(&body));
             Ok(Some(PrView {
                 summary,
                 body,
+                doc,
                 node_id,
                 detail,
                 since_review,
@@ -1748,13 +1756,13 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let Some((
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
-        (events_known, merge_json, pr_updated_at_ms, stack_json, opinions_json),
+        (events_known, merge_json, pr_updated_at_ms, stack_json, opinions_json, conversation_json),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
                     coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
-                    pr_updated_at_ms, stack_json, opinions_json
+                    pr_updated_at_ms, stack_json, opinions_json, conversation_json
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -1779,6 +1787,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, Option<i64>>(12)?,
                         r.get::<_, Option<String>>(13)?,
                         r.get::<_, Option<String>>(14)?,
+                        r.get::<_, Option<String>>(15)?,
                     ),
                 ))
             },
@@ -1810,6 +1819,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
             })
         })
         .transpose()?;
+    let conversation = conversation_json.map(|j| conversation(&j)).transpose()?;
 
     let mut stmt = conn
         .prepare(
@@ -1868,7 +1878,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let mut comments = conn
         .prepare(
             "SELECT comment_db_id, author_login, author_is_bot, body, created_at_ms, diff_hunk,
-                    author_association, state
+                    author_association, state, is_minimized, minimized_reason
              FROM review_comments WHERE thread_node_id = ?1
              ORDER BY created_at_ms, comment_db_id",
         )
@@ -1890,6 +1900,8 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                     diff_hunk: r.get(5)?,
                     author_association: r.get(6)?,
                     state: r.get(7)?,
+                    minimized: r.get(8)?,
+                    minimized_reason: r.get(9)?,
                 })
             })
             .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
@@ -1927,7 +1939,34 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         threads_total: count(threads_total)?,
         merge_oid: merge_known.then_some(merge_oid),
         stack_layers: stack_json.map(|j| layers(&j)).transpose()?,
+        conversation,
     }))
+}
+
+/// A conversation as `conversation_json` stores it.
+fn conversation(j: &str) -> Result<super::write::Conversation> {
+    let bad = |what: &str| corrupt("conversation", what);
+    let v: serde_json::Value = serde_json::from_str(j).map_err(|_| bad("JSON"))?;
+    let comments = v["comments"]
+        .as_array()
+        .ok_or_else(|| bad("comments"))?
+        .iter()
+        .map(|c| {
+            Ok(super::write::ConversationComment {
+                db_id: c["id"].as_u64().ok_or_else(|| bad("id"))?,
+                author_login: c["author"].as_str().map(str::to_owned),
+                author_is_bot: c["bot"].as_bool().ok_or_else(|| bad("bot"))?,
+                body: c["body"].as_str().ok_or_else(|| bad("body"))?.to_owned(),
+                created_at_ms: c["at"].as_i64().ok_or_else(|| bad("at"))?,
+                minimized: c["minimized"].as_bool().ok_or_else(|| bad("minimized"))?,
+                minimized_reason: c["reason"].as_str().map(str::to_owned),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(super::write::Conversation {
+        comments,
+        total: v["total"].as_u64().ok_or_else(|| bad("total"))?,
+    })
 }
 
 /// Reviews as `reviews_json` and `opinions_json` store them.

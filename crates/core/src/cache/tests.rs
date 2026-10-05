@@ -1510,6 +1510,8 @@ fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
                 diff_hunk: "@@ -1,3 +1,4 @@\n fn a() {}\n+fn b() {}".into(),
                 author_association: None,
                 state: None,
+                minimized: None,
+                minimized_reason: None,
             })
             .collect(),
         comments_total: comment_ids.len() as u64,
@@ -1539,6 +1541,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
         commits: None,
         threads,
         opinions: None,
+        conversation: None,
     }
 }
 
@@ -2098,10 +2101,13 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 34 to 3, as a cache from an older release would be.
+    // Undo steps 35 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE pr_viewed_files; DROP TABLE pr_viewed;
+        "ALTER TABLE pr_detail_state DROP COLUMN conversation_json;
+         ALTER TABLE review_comments DROP COLUMN minimized_reason;
+         ALTER TABLE review_comments DROP COLUMN is_minimized;
+         DROP TABLE pr_viewed_files; DROP TABLE pr_viewed;
          ALTER TABLE pull_requests DROP COLUMN mergeable_at_ms;
          ALTER TABLE pull_requests DROP COLUMN mergeable_head;
          ALTER TABLE pull_requests DROP COLUMN mergeable;

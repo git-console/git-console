@@ -134,6 +134,36 @@ pub fn activity_since(
     (new_threads, new_replies)
 }
 
+/// Whether an open thread waits on the viewer's reply (NEX-161): another
+/// person wrote its last sent comment, and the viewer wrote in it before
+/// or opened the PR (`author`). A pending comment (the viewer's unsent
+/// review) is not sent. `None` when ngt cannot tell: the viewer is not
+/// known, or the host cut the thread, so its last comment may be missing.
+pub fn waits_on_me(
+    th: &crate::cache::ThreadRecord,
+    me: Option<&str>,
+    author: Option<&str>,
+) -> Option<bool> {
+    let me = me?;
+    if th.is_resolved {
+        return Some(false);
+    }
+    if th.comments_total > th.comments.len() as u64 {
+        return None;
+    }
+    let sent: Vec<&crate::cache::CommentRecord> = th
+        .comments
+        .iter()
+        .filter(|c| c.state.as_deref() != Some("PENDING"))
+        .collect();
+    let Some(last) = sent.last() else {
+        return Some(false);
+    };
+    let mine = |c: &crate::cache::CommentRecord| c.author_login.as_deref() == Some(me);
+    let involved = author == Some(me) || sent.iter().any(|c| mine(c));
+    Some(involved && !mine(last))
+}
+
 /// What to write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WriteKind {
@@ -426,6 +456,8 @@ mod tests {
             diff_hunk: String::new(),
             author_association: None,
             state: None,
+            minimized: None,
+            minimized_reason: None,
         };
         let th = |comments: Vec<CommentRecord>| ThreadRecord {
             node_id: "T".into(),
@@ -448,6 +480,25 @@ mod tests {
         ];
         assert_eq!(activity_since(&threads, 100, Some("me")), (1, 1));
         assert_eq!(activity_since(&threads, 100, None), (2, 2));
+
+        // NEX-161: a thread waits on me when another person wrote last
+        // and I took part, or the PR is mine.
+        let waits = |t: &ThreadRecord, author: Option<&str>| waits_on_me(t, Some("me"), author);
+        assert_eq!(waits(&threads[0], None), Some(true));
+        assert_eq!(waits(&threads[1], None), Some(false));
+        assert_eq!(waits(&threads[1], Some("me")), Some(true));
+        assert_eq!(waits(&threads[2], Some("me")), Some(false));
+        // My unsent reply does not answer; a resolved thread waits on no one.
+        let mut pending = th(vec![c("me", 10), c("lena", 20), c("me", 30)]);
+        pending.comments[2].state = Some("PENDING".into());
+        assert_eq!(waits(&pending, None), Some(true));
+        pending.is_resolved = true;
+        assert_eq!(waits(&pending, None), Some(false));
+        // A cut thread or an unknown viewer: not known.
+        let mut cut = th(vec![c("me", 10), c("lena", 20)]);
+        cut.comments_total = 60;
+        assert_eq!(waits(&cut, None), None);
+        assert_eq!(waits_on_me(&threads[0], None, None), None);
     }
 
     #[test]

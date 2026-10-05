@@ -799,6 +799,20 @@ CREATE TABLE pr_viewed_files (
   PRIMARY KEY (pr_pk, path)
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 35 (NEX-161): comments GitHub hid ("minimized") and why, and
+    // the PR's conversation with the other details. `is_minimized` NULL:
+    // stored before this step, not known. `conversation_json`: the last
+    // comments as the last detail read got them, with the host's count;
+    // NULL when not asked, which is not "no comments".
+    r#"
+ALTER TABLE review_comments ADD COLUMN is_minimized INTEGER
+  CHECK (is_minimized IN (0, 1));
+ALTER TABLE review_comments ADD COLUMN minimized_reason TEXT
+  CHECK (minimized_reason IS NULL OR is_minimized = 1);
+ALTER TABLE pr_detail_state ADD COLUMN conversation_json TEXT
+  CHECK (conversation_json IS NULL
+         OR (json_valid(conversation_json) AND json_type(conversation_json) = 'object'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

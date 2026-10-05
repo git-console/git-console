@@ -1,0 +1,203 @@
+use super::*;
+
+/// The lines as plain text: a fold's header as `[fold …]`; an inline
+/// comment as `[comment: …]`. `folded`: without the lines folds hide.
+fn plain(doc: &Doc, folded: bool) -> Vec<String> {
+    doc.lines
+        .iter()
+        .filter(|l| !folded || l.hidden_by.is_none())
+        .map(|l| {
+            let text: String = match l.kind {
+                Kind::Fold(n) => {
+                    let f = &doc.folds[n];
+                    format!(
+                        "[fold {:?} {:?} open={} lines={}]",
+                        f.kind, f.summary, f.open, f.lines
+                    )
+                }
+                Kind::Rule => "---".into(),
+                _ => l
+                    .spans
+                    .iter()
+                    .map(|s| match s.mark {
+                        Mark::Comment => format!("[comment: {}]", s.text),
+                        _ => s.text.clone(),
+                    })
+                    .collect(),
+            };
+            format!("{}{text}", l.lead)
+        })
+        .collect()
+}
+
+#[test]
+fn an_html_comment_is_a_closed_fold_that_keeps_its_text() {
+    let doc =
+        Doc::parse("<!--\nThank you for your PR.\nFill in the form.\n-->\n\n## Summary\nIt works.");
+    assert_eq!(
+        plain(&doc, true),
+        [
+            "[fold Comment \"\" open=false lines=2]",
+            "",
+            "Summary",
+            "",
+            "It works.",
+        ]
+    );
+    // Nothing is dropped: the comment's text is in the fold.
+    assert_eq!(
+        plain(&doc, false)[1..3],
+        ["  Thank you for your PR.", "  Fill in the form."]
+    );
+    assert_eq!(doc.lines[1].hidden_by, Some(0));
+    assert!(doc.has_folds());
+    let heading = doc
+        .lines
+        .iter()
+        .find(|l| l.spans.iter().any(|s| s.text == "Summary"));
+    assert_eq!(heading.unwrap().spans[0].mark, Mark::Heading);
+}
+
+#[test]
+fn a_comment_inside_a_line_is_marked_where_it_was() {
+    let doc = Doc::parse("Fixes #12 <!-- the issue --> today.");
+    assert_eq!(
+        plain(&doc, false),
+        ["Fixes #12 [comment: the issue] today."]
+    );
+    assert!(doc.has_folds());
+}
+
+#[test]
+fn details_fold_to_their_summary_and_open_stays_open() {
+    let body = "<details>\n<summary>Logs <b>here</b></summary>\n\n```\nline 1\nline 2\n```\n\n</details>\n\n<details open><summary>Shown</summary>\n\nVisible.\n\n</details>\nAfter.";
+    let doc = Doc::parse(body);
+    assert_eq!(
+        plain(&doc, true),
+        [
+            "[fold Details \"Logs here\" open=false lines=2]",
+            "",
+            "[fold Details \"Shown\" open=true lines=1]",
+            "  Visible.",
+            "",
+            "After.",
+        ]
+    );
+    let code: Vec<&Line> = doc.lines.iter().filter(|l| l.kind == Kind::Code).collect();
+    assert_eq!(code.len(), 2);
+    assert!(code.iter().all(|l| l.hidden_by == Some(0)));
+}
+
+#[test]
+fn task_lists_are_counted_and_shown_as_boxes() {
+    let doc = Doc::parse("- [x] tests\n- [ ] docs\n- [x] changelog\n  - [ ] nested\n- plain");
+    assert_eq!(doc.tasks, Some(Tasks { done: 2, total: 4 }));
+    assert_eq!(
+        plain(&doc, false),
+        [
+            "- [x] tests",
+            "- [ ] docs",
+            "- [x] changelog",
+            "  - [ ] nested",
+            "- plain"
+        ]
+    );
+    assert_eq!(Doc::parse("no tasks").tasks, None);
+    // A task in a comment is no task.
+    assert_eq!(Doc::parse("<!--\n- [ ] hidden\n-->").tasks, None);
+}
+
+#[test]
+fn images_show_their_alt_text_and_their_address() {
+    let doc = Doc::parse(
+        "![screen shot](https://example.com/a.png)\n\n<img width=\"300\" alt=\"after\" src=\"https://example.com/b.png\">",
+    );
+    assert_eq!(
+        plain(&doc, false),
+        [
+            "[image: screen shot] https://example.com/a.png",
+            "",
+            "[image: after] https://example.com/b.png",
+        ]
+    );
+}
+
+#[test]
+fn code_blocks_keep_their_indent_and_are_marked_as_code() {
+    let doc = Doc::parse("```rust\nfn main() {\n\tlet x = 1;\n}\n```");
+    assert!(doc.lines.iter().all(|l| l.kind == Kind::Code));
+    assert_eq!(plain(&doc, false), ["fn main() {", "    let x = 1;", "}"]);
+}
+
+#[test]
+fn escape_sequences_and_bidi_characters_never_reach_the_lines() {
+    let doc = Doc::parse(
+        "# Title\u{1b}[31m red\n\nText \u{202e}evil\u{2066} and \u{200b}more\u{7}\n\n```\ncode\u{1b}]8;;x\u{7}\n```\n<!-- \u{1b}[2J hidden -->",
+    );
+    for l in &doc.lines {
+        for s in &l.spans {
+            assert!(
+                !s.text.chars().any(|c| c.is_control()
+                    || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}')),
+                "{:?}",
+                s.text
+            );
+        }
+    }
+    let shown = plain(&doc, false).join("\n");
+    assert!(
+        shown.contains("evil") && shown.contains("hidden"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn tables_alerts_and_quotes_read_as_plain_rows() {
+    let doc = Doc::parse(
+        "| a | b |\n|---|---|\n| 1 | 2 |\n\n> [!WARNING]\n> Careful.\n\n> quoted\n\n---",
+    );
+    assert_eq!(
+        plain(&doc, false),
+        [
+            "a | b",
+            "1 | 2",
+            "",
+            "> Warning",
+            "> Careful.",
+            "",
+            "> quoted",
+            "",
+            "---"
+        ]
+    );
+    assert_eq!(doc.lines[0].spans[0].mark, Mark::Strong);
+}
+
+#[test]
+fn line_breaks_stay_and_links_show_their_text() {
+    let doc = Doc::parse("one\ntwo [docs](https://example.com) **bold**");
+    assert_eq!(plain(&doc, false), ["one", "two docs bold"]);
+    let marks: Vec<Mark> = doc.lines[1].spans.iter().map(|s| s.mark).collect();
+    assert_eq!(marks, [Mark::Plain, Mark::Link, Mark::Plain, Mark::Strong]);
+}
+
+#[test]
+fn an_unclosed_comment_or_details_keeps_the_rest_in_a_fold() {
+    let doc = Doc::parse("Before.\n\n<!-- never closed\nsecret");
+    assert_eq!(
+        plain(&doc, true),
+        ["Before.", "", "[fold Comment \"\" open=false lines=2]"]
+    );
+    assert!(plain(&doc, false).iter().any(|l| l == "  secret"));
+    let doc = Doc::parse("<details><summary>S</summary>\n\nInside.");
+    assert_eq!(
+        plain(&doc, true),
+        ["[fold Details \"S\" open=false lines=1]"]
+    );
+}
+
+#[test]
+fn an_empty_body_has_no_lines() {
+    assert_eq!(Doc::parse(""), Doc::default());
+    assert_eq!(Doc::parse("  \n\n"), Doc::default());
+}

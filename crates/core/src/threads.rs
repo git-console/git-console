@@ -218,6 +218,8 @@ mod tests {
                 .join("\n"),
             author_association: Some("MEMBER".into()),
             state: state.map(Into::into),
+            minimized: None,
+            minimized_reason: None,
         }
     }
 

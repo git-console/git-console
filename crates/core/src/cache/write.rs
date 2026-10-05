@@ -162,6 +162,33 @@ pub struct CommentRecord {
     /// `SUBMITTED` or `PENDING` (the viewer's own unsent review),
     /// verbatim; `None`: stored before NEX-81.
     pub state: Option<String>,
+    /// GitHub hid ("minimized") the comment (NEX-161); `None`: not asked.
+    pub minimized: Option<bool>,
+    /// Why, as GitHub words it (`OUTDATED`, `spam`, …); only when hidden.
+    pub minimized_reason: Option<String>,
+}
+
+/// One comment of a PR's conversation, not on a line (NEX-161).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationComment {
+    pub db_id: u64,
+    /// `None`: the author's account was deleted.
+    pub author_login: Option<String>,
+    pub author_is_bot: bool,
+    pub body: String,
+    pub created_at_ms: i64,
+    /// GitHub hid ("minimized") it; the text stays.
+    pub minimized: bool,
+    /// Why, as GitHub words it; only when hidden.
+    pub minimized_reason: Option<String>,
+}
+
+/// A PR's last conversation comments, oldest first, and the host's count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    pub comments: Vec<ConversationComment>,
+    /// More than `comments.len()` when the list was cut.
+    pub total: u64,
 }
 
 /// One review thread on a file line.
@@ -238,6 +265,8 @@ pub struct PrDetailRecord {
     /// The layers of the PR's stack (NEX-39). `None`: not asked, or not in
     /// a stack.
     pub stack_layers: Option<crate::stack::Layers>,
+    /// The conversation's last comments (NEX-161). `None`: not asked.
+    pub conversation: Option<Conversation>,
 }
 
 /// The messages of a PR's commits: the first 100, and how many it has.
@@ -667,17 +696,20 @@ pub(super) fn record_pr_detail(
         })
         .to_string()
     });
+    let conversation = d.conversation.as_ref().map(conversation_json);
     tx.execute(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
                                       requested_total, requested_json, reviews_json, head_oid,
                                       merge_known, merge_oid, checks_at_ms, events_known,
-                                      merge_json, pr_updated_at_ms, stack_json, opinions_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14)
+                                      merge_json, pr_updated_at_ms, stack_json, opinions_json,
+                                      conversation_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            pr_updated_at_ms = excluded.pr_updated_at_ms,
            stack_json = excluded.stack_json,
            opinions_json = excluded.opinions_json,
+           conversation_json = excluded.conversation_json,
            checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
                                ELSE excluded.checks_at_ms END,
@@ -705,6 +737,7 @@ pub(super) fn record_pr_detail(
             d.pr.updated_at_ms,
             d.stack_layers.as_ref().map(layers_json),
             opinions,
+            conversation,
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;
@@ -778,8 +811,9 @@ pub(super) fn record_pr_detail(
             tx.execute(
                 "INSERT INTO review_comments (comment_db_id, thread_node_id, author_login,
                                               author_is_bot, body, created_at_ms, diff_hunk,
-                                              author_association, state)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                              author_association, state, is_minimized,
+                                              minimized_reason)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     to_i64(c.db_id, "comment ID")?,
                     t.node_id,
@@ -790,6 +824,10 @@ pub(super) fn record_pr_detail(
                     c.diff_hunk,
                     c.author_association,
                     c.state,
+                    c.minimized,
+                    c.minimized_reason
+                        .as_ref()
+                        .filter(|_| c.minimized == Some(true)),
                 ],
             )
             .map_err(|e| Error::cache("store comment", e))?;
@@ -1111,6 +1149,22 @@ fn review_json(r: &ReviewRecord) -> serde_json::Value {
         v["body"] = body.as_str().into();
     }
     v
+}
+
+/// A conversation as `pr_detail_state.conversation_json` stores it.
+fn conversation_json(c: &Conversation) -> String {
+    let comments: Vec<serde_json::Value> = c
+        .comments
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "id": c.db_id, "author": c.author_login, "bot": c.author_is_bot,
+                "body": c.body, "at": c.created_at_ms, "minimized": c.minimized,
+                "reason": c.minimized_reason,
+            })
+        })
+        .collect();
+    serde_json::json!({ "total": c.total, "comments": comments }).to_string()
 }
 
 /// A stack's layers as `pr_detail_state.stack_json` stores them.

@@ -8,7 +8,10 @@
 //! the fetch, and nothing reaches the cache. Check status and conclusion are
 //! kept verbatim; the view decides what it knows.
 
-use ngt_core::cache::{CommentRecord, Opinionated, PrDetailRecord, ReviewRecord, ThreadRecord};
+use ngt_core::cache::{
+    CommentRecord, Conversation, ConversationComment, Opinionated, PrDetailRecord, ReviewRecord,
+    ThreadRecord,
+};
 use ngt_core::{Error, Result};
 use ngt_proto::{Host, PrState};
 use serde::Deserialize;
@@ -101,6 +104,52 @@ struct Extra {
     review_threads: Option<Page<GqlThread>>,
     all_commits: Option<Page<GqlCommitNode>>,
     stack: Option<GqlStack>,
+    /// NEX-161. Without `nodes`: not asked (an answer shape from before).
+    comments: Option<ConversationPage>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConversationPage {
+    total_count: u64,
+    nodes: Option<Vec<Option<GqlConversationComment>>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlConversationComment {
+    database_id: Option<u64>,
+    author: Option<Author>,
+    body: String,
+    created_at: String,
+    is_minimized: bool,
+    minimized_reason: Option<String>,
+}
+
+/// The conversation's comments, oldest first. `None`: not asked.
+fn conversation(page: ConversationPage) -> Result<Option<Conversation>, &'static str> {
+    let Some(nodes) = page.nodes else {
+        return Ok(None);
+    };
+    let comments = nodes
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            Ok(ConversationComment {
+                db_id: c.database_id.filter(|v| *v > 0).ok_or("comment ID")?,
+                author_is_bot: c.author.as_ref().is_some_and(|a| a.typename == "Bot"),
+                author_login: c.author.map(|a| a.login),
+                body: c.body,
+                created_at_ms: parse_ms(&c.created_at).ok_or("comment time")?,
+                minimized: c.is_minimized,
+                minimized_reason: c.minimized_reason.filter(|_| c.is_minimized),
+            })
+        })
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    Ok(Some(Conversation {
+        comments,
+        total: page.total_count,
+    }))
 }
 
 /// A stack's layers (NEX-39).
@@ -479,6 +528,9 @@ struct GqlComment {
     diff_hunk: Option<String>,
     author_association: Option<String>,
     state: Option<String>,
+    /// NEX-161. Missing (not asked): `None`, never `false`.
+    is_minimized: Option<bool>,
+    minimized_reason: Option<String>,
 }
 
 /// Convert the answer for one PR. The checks hold the first page; `Read`
@@ -562,9 +614,16 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
                 layers,
             })
         });
+    let conversation = extra
+        .comments
+        .map(conversation)
+        .transpose()
+        .map_err(&bad)?
+        .flatten();
     let record = PrDetailRecord {
         pr,
         stack_layers,
+        conversation,
         merge_oid,
         checks: std::mem::take(&mut read.checks),
         checks_total: read.total,
@@ -652,6 +711,8 @@ fn thread(t: GqlThread) -> Result<ThreadRecord, String> {
                 diff_hunk: c.diff_hunk.unwrap_or_default(),
                 author_association: c.author_association,
                 state: c.state,
+                minimized_reason: c.minimized_reason.filter(|_| c.is_minimized == Some(true)),
+                minimized: c.is_minimized,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -1404,5 +1465,134 @@ mod opinion_tests {
         let d = to_record(&Host::github_com(), data.into()).unwrap().0;
         assert_eq!(d.opinions, None);
         assert_eq!(opinions(&d), None);
+    }
+}
+
+/// NEX-161: the conversation and comments GitHub hid, from real answers
+/// (nodejs/node, public, saved 2026-10-05).
+#[cfg(test)]
+mod conversation_tests {
+    use super::*;
+
+    fn record(text: &str) -> PrDetailRecord {
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        to_record(&Host::github_com(), data.into()).unwrap().0
+    }
+
+    fn conversation() -> PrDetailRecord {
+        record(include_str!(
+            "../tests/fixtures/pr_detail_node_65794_conversation.json"
+        ))
+    }
+
+    fn minimized_thread() -> PrDetailRecord {
+        record(include_str!(
+            "../tests/fixtures/pr_detail_node_66524_minimized_thread.json"
+        ))
+    }
+
+    /// Store `d` in a scratch cache and read it back as the view does.
+    async fn stored(name: &str, d: PrDetailRecord) -> ngt_core::cache::PrView {
+        use ngt_core::cache::{Cache, Owner};
+        let dir = std::env::temp_dir().join(format!("ngt-github-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "reader".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        let (repo, number) = (d.pr.repo.full_name.clone(), d.pr.number);
+        cache.record_pr_detail(1_000, d).await.unwrap();
+        let id = cache.find_pr(repo, number).await.unwrap().unwrap();
+        let view = cache.get_pr(id).await.unwrap().unwrap();
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+        view
+    }
+
+    #[test]
+    fn the_conversation_keeps_hidden_comments_with_their_reason() {
+        let d = conversation();
+        let c = d.conversation.as_ref().expect("asked");
+        assert_eq!((c.comments.len(), c.total), (21, 21));
+        let hidden: Vec<&str> = c
+            .comments
+            .iter()
+            .filter(|c| c.minimized)
+            .map(|c| c.minimized_reason.as_deref().unwrap())
+            .collect();
+        assert_eq!(hidden, ["RESOLVED", "OUTDATED", "OFF_TOPIC", "OFF_TOPIC"]);
+        // Hidden comments keep their text; the oldest comes first.
+        assert!(c.comments.iter().all(|c| !c.body.is_empty()));
+        assert!(
+            c.comments
+                .windows(2)
+                .all(|w| w[0].created_at_ms <= w[1].created_at_ms)
+        );
+        assert!(
+            c.comments
+                .iter()
+                .all(|c| c.minimized_reason.is_none() || c.minimized)
+        );
+    }
+
+    #[test]
+    fn a_hidden_review_comment_says_why() {
+        let d = minimized_thread();
+        let hidden: Vec<(Option<bool>, Option<&str>)> = d
+            .threads
+            .iter()
+            .flat_map(|t| &t.comments)
+            .filter(|c| c.minimized == Some(true))
+            .map(|c| (c.minimized, c.minimized_reason.as_deref()))
+            .collect();
+        assert_eq!(hidden, [(Some(true), Some("RESOLVED"))]);
+        assert!(
+            d.threads
+                .iter()
+                .flat_map(|t| &t.comments)
+                .all(|c| c.minimized.is_some())
+        );
+    }
+
+    /// An answer shape from before NEX-161: not asked, not "none".
+    #[test]
+    fn an_answer_without_them_says_not_asked() {
+        let d = record(include_str!("../tests/fixtures/pr_detail_cli_14474.json"));
+        assert_eq!(d.conversation, None);
+        assert!(
+            d.threads
+                .iter()
+                .flat_map(|t| &t.comments)
+                .all(|c| c.minimized.is_none() && c.minimized_reason.is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn the_cache_gives_back_what_the_answer_said() {
+        let d = conversation();
+        let want = d.conversation.clone();
+        assert!(want.is_some());
+        let view = stored("conversation", d).await;
+        assert_eq!(view.detail.unwrap().conversation, want);
+
+        let d = minimized_thread();
+        let mut want: Vec<_> = d.threads.iter().flat_map(|t| t.comments.clone()).collect();
+        let view = stored("minimized-thread", d).await;
+        let mut got: Vec<_> = view
+            .detail
+            .unwrap()
+            .threads
+            .into_iter()
+            .flat_map(|t| t.comments)
+            .collect();
+        got.sort_by_key(|c| c.db_id);
+        want.sort_by_key(|c| c.db_id);
+        assert_eq!(got, want);
     }
 }

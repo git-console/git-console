@@ -18,9 +18,9 @@ pub use read::{
     SyncStatus,
 };
 pub use write::{
-    CheckKind, CheckRecord, CommentRecord, CommitMessage, FetchResult, Label, Opinionated,
-    PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord, ReviewRecord, SectionFetch, Size,
-    ThreadRecord,
+    CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
+    FetchResult, Label, Opinionated, PrCommits, PrDetailRecord, PrDetails, PrRecord, RepoRecord,
+    ReviewRecord, SectionFetch, Size, ThreadRecord,
 };
 
 use std::path::{Path, PathBuf};
