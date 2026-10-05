@@ -8,17 +8,20 @@ additive-only after 1.0.
 
 - Human text on a terminal. JSON when `--json` is given or stdout is not a
   terminal. An output flag without a command is a usage error. `--ndjson` (`activity`, `landed`, `search`, `next`, `pr status`, `pr threads`, `ci rerun`, `ci failures`, `sync`): one JSON record per line.
-- **Agent mode** (NEX-82): when a variable that only AI coding agents set
-  is present (`AI_AGENT` with a name of letters, digits, `-` and `_`;
-  `AGENT=amp`; `CODEX_SANDBOX`, `CODEX_CI`, `CODEX_THREAD_ID`;
-  `GEMINI_CLI`; `COPILOT_CLI`; `OPENCODE`; `ANTIGRAVITY_AGENT`;
-  `AUGMENT_AGENT`; `CLAUDE_CODE_IS_COWORK`; `CLAUDECODE`; `CLAUDE_CODE`;
+- **Agent mode** (NEX-82, NEX-164): when a variable that only AI coding
+  agents set is present (`AI_AGENT` or `AGENT` with a name of letters,
+  digits, `-` and `_`; `CODEX_SANDBOX`, `CODEX_CI`, `CODEX_THREAD_ID`;
+  `GEMINI_CLI`; `COPILOT_CLI`, `COPILOT_AGENT_SESSION_ID`; `OPENCODE`;
+  `ANTIGRAVITY_AGENT`; `AUGMENT_AGENT`; `CLAUDE_CODE_IS_COWORK`;
+  `CLAUDECODE`; `CLAUDE_CODE`; `CLAUDE_CODE_CHILD_SESSION=1`;
   `CURSOR_AGENT`; `CURSOR_EXTENSION_HOST_ROLE=agent-exec`), output is JSON
   also on a terminal, `ngt` without a command is a usage error instead of
   the TUI, and a usage error's `remediation` holds the full help of the
   command. Variables that terminals people use by hand also set
   (`REPL_ID`, `CURSOR_TRACE_ID`, `TERM_PROGRAM=kiro`, `GOOSE_PROVIDER`)
   do not count. Only the output changes: nothing is recorded or sent.
+  Sources: gh (`internal/agents/detect.go`), Vercel's
+  `@vercel/detect-agent`, the `is-ai-agent` crate.
 - `ngt` without a command starts the TUI. It is a usage error (2) when
   stdin or stdout is not a terminal, and when `TERM` is unset or `dumb`
   (`docs/specs/terminals.md`).
@@ -26,7 +29,9 @@ additive-only after 1.0.
   (`ngt doctor | head -3`) is not an error.
 - An error is one JSON object on stderr:
   `{"error":{"code":"auth","message":"…","remediation":"…"}}`.
-  `remediation` is absent when there is no fix to suggest.
+  Every error has a `remediation` that names the next step (NEX-164; a
+  test walks every error kind). For an agent's usage error it holds the
+  command's full help.
 - Nothing prints a token. Host text (titles, bodies) is untrusted and has its
   control characters removed in human output.
 - The log file gets each error's code and its own text, never the host's
@@ -44,7 +49,7 @@ additive-only after 1.0.
 | 3 | `auth` | No token, or the host refused it |
 | 4 | `not_found` | |
 | 5 | `rate_limited` | |
-| 6 | `refused_write` | A write without `--confirm`: a dry run. Its records name the `plan_id` that `--confirm` needs (NEX-45) |
+| 6 | `refused_write` | A write without `--confirm`: a dry run. Its records name the `plan_id` that `--confirm` needs (NEX-45). Also `skill install` over a file that changed since ngt wrote it, without `--force`: nothing was written (NEX-164) |
 | 7 | `cursor_gone` | An `--after` cursor from another cache, or older than the retention: list again without it |
 | 8 | `read_only` | A write in read-only mode (`NGT_READ_ONLY` or `[safety] read_only`, NEX-82): nothing was sent |
 | 9 | `watch_ended` | `watch`: the PR closed or merged before the `--until` state came (NEX-81); not an error, the `end` record says it |
@@ -72,7 +77,7 @@ Help and usage errors (NEX-153):
 - A missing argument names the argument and gives a one-line usage:
   `missing argument: <PR>; usage: ngt pr show <PR>` (in the TUI without
   `ngt`).
-- The `:` bar does not offer `schema` and `watch`: they run in a shell.
+- The `:` bar does not offer `schema`, `watch` and `skill`: they run in a shell.
   Typed, they say so. It does not offer `--confirm` and `--body-file`
   either. `doctor` runs in the TUI too (see below).
 - The bar's one-line help for `pr`, `ci rerun`, `ci failures` and
@@ -322,6 +327,47 @@ A command that does not parse shows the error under the bar, with clap's
 suggestion when it has one; the text stays. Lines that ran are the bar's
 history: per account, in `<state dir>/history/<host>-<user id>` (0600),
 newest 500, no duplicates.
+
+## `ngt skill install [--agent all|claude|codex|copilot] [--scope user|project] [--force]`
+
+Writes the agent skill built into this ngt (`skills/ngt`: `SKILL.md` and
+`references/`) where coding agents read skills (NEX-164). Defaults:
+`--agent all`, `--scope user`. It needs no account, token, cache or
+config, and makes no network call.
+
+| Agent | `--scope user` | `--scope project` | Source |
+|---|---|---|---|
+| Claude Code | `~/.claude/skills/ngt` | `.claude/skills/ngt` | code.claude.com/docs/en/skills |
+| Codex | `~/.agents/skills/ngt` | `.agents/skills/ngt` | learn.chatgpt.com/docs/build-skills |
+| GitHub Copilot | `~/.agents/skills/ngt` | `.agents/skills/ngt` | docs.github.com/en/copilot/concepts/agents/about-agent-skills |
+
+Codex and Copilot share `.agents/skills`, so one copy serves both.
+Project scope writes under the nearest directory at or above the current
+one that holds `.git`, else under the current directory.
+
+- Each copy gets `.ngt-install.json`: the hash (FNV-1a 64) of each file
+  this ngt wrote. Run the command again after an ngt update: a file that
+  still has its hash is replaced (`update`).
+- A file that differs from both the skill and its hash changed after ngt
+  wrote it (or ngt never wrote it). Then nothing is written at all, and
+  the command exits 6 (`refused_write`). `--force` replaces such files.
+- It never writes through a symbolic link at the skill directory, at
+  `references/` or at a file: that is an `io` error and nothing is
+  written there. Files are written 0644 (minus the umask) through a
+  temporary file and a rename. It edits no other file and no agent's
+  config.
+- Output (JSON when piped or with `--json`): `{skill, scope, outcome,
+  files, mcp}`. `outcome` is `installed` or `refused`. Each of `files` has
+  `agents` (the agents that read this copy), `path` and `action`:
+  `create`, `update`, `unchanged`, `replace` (`--force` over a changed
+  file) or `refuse` (a changed file, kept). With `outcome: refused` the
+  actions are the plan; nothing was carried out. `mcp` is
+  `{available: false, note}` until ngt has `ngt mcp` (NEX-174); then it is
+  `{available: true, setup: [{client, command}]}`, one line each for
+  Claude Code, Codex, VS Code and Cursor. ngt does not run them.
+- People see one line per file, then the MCP note.
+- `--ndjson`, `--after`, `--fields`, `--limit` and `--sync` are usage
+  errors.
 
 ## `ngt doctor [--online] [--full] [--verify]`
 

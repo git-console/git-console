@@ -1,0 +1,60 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: golden(&out)
+---
+{
+  "files": [
+    {
+      "action": "refuse",
+      "agents": [
+        "claude"
+      ],
+      "path": "<root>/.claude/skills/ngt/SKILL.md"
+    },
+    {
+      "action": "unchanged",
+      "agents": [
+        "claude"
+      ],
+      "path": "<root>/.claude/skills/ngt/references/babysit.md"
+    },
+    {
+      "action": "unchanged",
+      "agents": [
+        "claude"
+      ],
+      "path": "<root>/.claude/skills/ngt/references/records.md"
+    },
+    {
+      "action": "create",
+      "agents": [
+        "codex",
+        "copilot"
+      ],
+      "path": "<root>/.agents/skills/ngt/SKILL.md"
+    },
+    {
+      "action": "create",
+      "agents": [
+        "codex",
+        "copilot"
+      ],
+      "path": "<root>/.agents/skills/ngt/references/babysit.md"
+    },
+    {
+      "action": "create",
+      "agents": [
+        "codex",
+        "copilot"
+      ],
+      "path": "<root>/.agents/skills/ngt/references/records.md"
+    }
+  ],
+  "mcp": {
+    "available": false,
+    "note": "ngt has no MCP server yet; agents run the ngt commands that the skill names."
+  },
+  "outcome": "refused",
+  "scope": "user",
+  "skill": "ngt"
+}

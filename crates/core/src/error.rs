@@ -308,7 +308,26 @@ impl Error {
                  the config."
                     .into(),
             ),
-            Self::Io { .. } | Self::Host { .. } | Self::NotFound { .. } | Self::Internal(_) => None,
+            Self::Io { .. } => Some(
+                "Check the path in the message: it must be a plain file or directory you can \
+                 write, on a disk with room. Then run the command again."
+                    .into(),
+            ),
+            Self::Host { .. } => Some(
+                "Run the command again later. If the error stays, check \
+                 https://www.githubstatus.com, then `ngt doctor --online`."
+                    .into(),
+            ),
+            Self::NotFound { .. } => Some(
+                "If the message names a next step, take it. Else check the repository and \
+                 number, and that the token can see them (`ngt doctor --online`)."
+                    .into(),
+            ),
+            Self::Internal(_) => Some(
+                "This is a bug in ngt. Report it with the log; `ngt doctor` names the log \
+                 directory."
+                    .into(),
+            ),
         }
     }
 
@@ -372,6 +391,98 @@ mod tests {
             assert_eq!(code.exit_status(), status, "{name}");
         }
         assert_eq!(ErrorCode::ALL.len(), table.len(), "ALL lists every code");
+    }
+
+    /// One error of each kind. The match has no wildcard: a new kind
+    /// does not compile until it is listed here.
+    fn every_kind() -> Vec<Error> {
+        let sqlite = |code| {
+            rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some("x".into()))
+        };
+        let all = vec![
+            Error::Usage("bad flag".into()),
+            Error::Config {
+                path: "/c/config.toml".into(),
+                message: "bad".into(),
+            },
+            Error::io("cannot write /x", std::io::Error::other("full")),
+            Error::cache("open", sqlite(rusqlite::ffi::SQLITE_CORRUPT)),
+            Error::cache("open", sqlite(rusqlite::ffi::SQLITE_FULL)),
+            Error::Auth {
+                message: "no token".into(),
+                remediation: "Run `gh auth login`, or set GH_TOKEN.".into(),
+            },
+            Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 30,
+            },
+            Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            },
+            Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 500".into(),
+            },
+            Error::NotFound {
+                what: "o/r#1".into(),
+            },
+            Error::NotImplemented("pr list"),
+            Error::Internal("a bug".into()),
+            Error::CursorGone("old".into()),
+            Error::ReadOnly,
+            Error::PlanStale("moved".into()),
+            Error::CacheReplaced,
+        ];
+        for e in &all {
+            match e {
+                Error::Usage(_)
+                | Error::Config { .. }
+                | Error::Io { .. }
+                | Error::Cache { .. }
+                | Error::Auth { .. }
+                | Error::RateLimited { .. }
+                | Error::Network { .. }
+                | Error::Host { .. }
+                | Error::NotFound { .. }
+                | Error::NotImplemented(_)
+                | Error::Internal(_)
+                | Error::CursorGone(_)
+                | Error::ReadOnly
+                | Error::PlanStale(_)
+                | Error::CacheReplaced => {}
+            }
+        }
+        all
+    }
+
+    /// NEX-164: every error an agent can get says what to do next.
+    #[test]
+    fn every_error_names_a_next_step() {
+        let kinds = every_kind();
+        let codes: std::collections::BTreeSet<&str> =
+            kinds.iter().map(|e| e.code().as_str()).collect();
+        // The codes without an error kind are exit statuses of records,
+        // not error lines: a dry run (6), `watch`'s end (9, 10), and the
+        // reserved 130.
+        let printed: std::collections::BTreeSet<&str> = ErrorCode::ALL
+            .iter()
+            .filter(|c| {
+                !matches!(
+                    c,
+                    ErrorCode::RefusedWrite
+                        | ErrorCode::WatchEnded
+                        | ErrorCode::WatchTimeout
+                        | ErrorCode::Interrupted
+                )
+            })
+            .map(|c| c.as_str())
+            .collect();
+        assert_eq!(codes, printed);
+        for e in &kinds {
+            let hint = e.remediation().unwrap_or_default();
+            assert!(hint.len() > 20, "{e:?}: {hint:?}");
+        }
     }
 }
 

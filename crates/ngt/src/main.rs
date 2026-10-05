@@ -86,6 +86,15 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
     debug_panic_switch();
     debug_host_error()?;
 
+    // The skill needs no account, cache or config (NEX-164).
+    if let Some(grammar::Command::Skill(grammar::SkillCommand::Install(args))) = &cli.command {
+        let cwd = std::env::current_dir()
+            .map_err(|e| Error::io("cannot read the current directory", e))?;
+        let printed = ngt_cli::skill::install(cli, args, out, home().as_deref(), &cwd)?;
+        // A closed pipe is not an error.
+        let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
+        return Ok(printed.status);
+    }
     let loaded = config::load(&dirs.config_file());
     // Doctor reports a broken config instead of stopping at it.
     if let Some(grammar::Command::Doctor(args)) = &cli.command {

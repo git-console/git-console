@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt skill install [--agent all|claude|codex|copilot] [--scope
+  user|project] [--force]` writes the agent skill where Claude Code
+  (`.claude/skills/ngt`), Codex and GitHub Copilot (`.agents/skills/ngt`)
+  read it, and prints each file. Run it again after an update. A file
+  you changed stays: nothing is written and it exits 6, unless
+  `--force`. It never writes through a symbolic link, and edits no
+  agent's config (NEX-164).
+- Agent mode also sees `AGENT=<name>`, `COPILOT_AGENT_SESSION_ID` and
+  `CLAUDE_CODE_CHILD_SESSION=1` (NEX-164).
+- Every JSON error has a `remediation` with the next step; `io`, `host`,
+  `not_found` and `internal` errors had none (NEX-164).
 - The list filter (`/`) takes `org:`, `ci:fail|pass|pending|none|unknown`,
   `review:approved|changes|required|unknown` and `is:conflict`, and `|`
   for OR inside a term (`repo:api|web`). A value ngt does not know

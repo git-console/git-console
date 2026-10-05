@@ -13,29 +13,37 @@ pub enum OutputMode {
     Ndjson,
 }
 
-/// Whether an AI coding agent runs ngt (NEX-82), from the variables only
-/// agents set. gh's list (`internal/agents/detect.go`), without the ones
-/// that terminals people use by hand also set (`REPL_ID`,
+/// Whether an AI coding agent runs ngt (NEX-82, NEX-164), from the
+/// variables only agents set. Sources: gh's list
+/// (`internal/agents/detect.go`), Vercel's `@vercel/detect-agent`
+/// (`AI_AGENT=<name>`) and the `is-ai-agent` crate (`AGENT=<name>`,
+/// `COPILOT_AGENT_SESSION_ID`, `CLAUDE_CODE_CHILD_SESSION=1`). Without the
+/// ones that terminals people use by hand also set (`REPL_ID`,
 /// `CURSOR_TRACE_ID`, `TERM_PROGRAM=kiro`, a `.pi/agent` PATH,
 /// `GOOSE_PROVIDER`; founder, 2026-09-30). It changes only the output:
 /// nothing is recorded or sent.
 pub fn agent(env: impl Fn(&str) -> Option<String>) -> bool {
     let set = |k: &str| env(k).is_some_and(|v| !v.is_empty());
-    // gh accepts `AI_AGENT` only as a name: letters, digits, `-`, `_`.
-    let named = env("AI_AGENT").is_some_and(|v| {
-        !v.is_empty()
-            && v.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    });
-    named
-        || env("AGENT").as_deref() == Some("amp")
+    // `AI_AGENT` and `AGENT` count only as a name: letters, digits, `-`,
+    // `_` (gh's rule for `AI_AGENT`).
+    let named = |k: &str| {
+        env(k).is_some_and(|v| {
+            !v.is_empty()
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+    };
+    named("AI_AGENT")
+        || named("AGENT")
         || env("CURSOR_EXTENSION_HOST_ROLE").as_deref() == Some("agent-exec")
+        || env("CLAUDE_CODE_CHILD_SESSION").as_deref() == Some("1")
         || [
             "CODEX_SANDBOX",
             "CODEX_CI",
             "CODEX_THREAD_ID",
             "GEMINI_CLI",
             "COPILOT_CLI",
+            "COPILOT_AGENT_SESSION_ID",
             "OPENCODE",
             "ANTIGRAVITY_AGENT",
             "AUGMENT_AGENT",
@@ -154,15 +162,21 @@ mod tests {
             &[("CURSOR_AGENT", "1")],
             &[("CURSOR_EXTENSION_HOST_ROLE", "agent-exec")],
             &[("AGENT", "amp")],
+            &[("AGENT", "goose")],
             &[("AI_AGENT", "my-agent_2")],
+            &[("COPILOT_AGENT_SESSION_ID", "s-1")],
+            &[("CLAUDE_CODE_CHILD_SESSION", "1")],
         ] {
             assert!(agent(with(found)), "{found:?}");
         }
         for not in [
             &[][..],
             &[("CLAUDECODE", "")],
-            &[("AGENT", "smith")],
+            &[("AGENT", "")],
+            &[("AGENT", "not a name")],
             &[("AI_AGENT", "not a name")],
+            &[("COPILOT_AGENT_SESSION_ID", "")],
+            &[("CLAUDE_CODE_CHILD_SESSION", "0")],
             &[("REPL_ID", "x")],
             &[("CURSOR_TRACE_ID", "x")],
             &[("TERM_PROGRAM", "kiro")],
@@ -182,14 +196,6 @@ mod tests {
         assert_eq!(v["error"]["code"], "usage");
         assert_eq!(v["error"]["message"], "no command");
         assert!(v["error"]["remediation"].is_string());
-
-        let v: serde_json::Value = serde_json::from_str(&render_error(
-            &Error::Internal("x".into()),
-            OutputMode::Json,
-            None,
-        ))
-        .unwrap();
-        assert!(v["error"].get("remediation").is_none());
     }
 
     #[test]

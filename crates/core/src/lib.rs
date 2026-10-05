@@ -35,6 +35,7 @@ pub mod rerun;
 pub mod review;
 pub mod search;
 pub mod session;
+pub mod skill;
 pub mod stack;
 pub mod syntax;
 pub mod text;

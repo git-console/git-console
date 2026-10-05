@@ -38,6 +38,56 @@ pub enum Command {
     /// Wait for a state and print each change (for agents' monitors).
     #[command(subcommand)]
     Watch(WatchCommand),
+    /// The agent skill that teaches coding agents to use ngt.
+    #[command(subcommand)]
+    Skill(SkillCommand),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum SkillCommand {
+    /// Write the agent skill where coding agents read it.
+    #[command(long_about = SKILL_INSTALL_HELP)]
+    Install(SkillInstallArgs),
+}
+
+const SKILL_INSTALL_HELP: &str = "Write the agent skill where coding agents read it.
+
+Writes the skill built into this ngt (SKILL.md and its references) into each agent's skill directory, and prints each file it wrote. User scope: ~/.claude/skills/ngt (Claude Code) and ~/.agents/skills/ngt (Codex, GitHub Copilot). Project scope: the same directories under the root of the git repository that holds the current directory (else the current directory). It edits no other file, and no agent's config.
+
+Run it again after an update of ngt: it replaces the files that ngt wrote before. A file that changed since ngt wrote it stays as it is: then nothing is written, and it exits 6. Add --force to replace such files. It never writes through a symbolic link.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct SkillInstallArgs {
+    /// The agent to install for.
+    #[arg(long, value_enum, default_value_t = SkillAgent::All)]
+    pub agent: SkillAgent,
+    /// user: for all your projects; project: for this repository only.
+    #[arg(long, value_enum, default_value_t = SkillScope::User)]
+    pub scope: SkillScope,
+    /// Replace files that changed since ngt wrote them.
+    #[arg(long)]
+    pub force: bool,
+}
+
+/// The coding agents `skill install` knows (NEX-164).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SkillAgent {
+    /// Claude Code, Codex and GitHub Copilot.
+    All,
+    /// Claude Code.
+    Claude,
+    /// OpenAI Codex.
+    Codex,
+    /// GitHub Copilot (CLI, cloud agent, VS Code and JetBrains).
+    Copilot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SkillScope {
+    /// Your home directory: every project.
+    User,
+    /// The current git repository.
+    Project,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
@@ -548,7 +598,7 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
 
 /// Commands that run only in a shell. The bar says so when one is run, and
 /// does not offer them (NEX-153).
-pub const SHELL_ONLY: &[&str] = &["schema", "watch"];
+pub const SHELL_ONLY: &[&str] = &["schema", "watch", "skill"];
 
 /// The bar's one-line help where the shell's does not fit the TUI, and
 /// whether the command writes (NEX-153): `(parent, name, help, write)`.

@@ -616,6 +616,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   command with an optional argument (`ci [PR]`) parses a wrong
   subcommand as that argument. `gh skill publish --dry-run` validates
   the spec locally (its only warning: no `license`, NEX-8).
+- `ngt skill install` (NEX-164) writes the files of `ngt_core::skill::FILES`,
+  built in with `include_str!`. A new file in `skills/ngt` goes there too
+  (`the_bundle_holds_every_file_of_the_skill`). Claude Code does not read
+  `.agents/skills`; Codex and Copilot share it. An error kind needs a
+  `remediation` (`every_error_names_a_next_step`).
 - Agent mode (NEX-82) refuses the TUI when `CLAUDECODE` or another agent
   variable is set, and tmux passes the session's environment on. A live
   check of the TUI from an agent session starts ngt with

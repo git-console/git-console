@@ -6,6 +6,7 @@
 pub mod doctor;
 pub mod feeds;
 pub mod output;
+pub mod skill;
 
 use clap::Parser;
 use ngt_core::grammar::{Command, PrCommand};
@@ -23,7 +24,8 @@ Exit status:
   3    auth: no token, or the host refused it
   4    not_found
   5    rate_limited
-  6    refused_write: a write without --confirm (a dry run)
+  6    refused_write: a write without --confirm (a dry run), or skill
+       install over a changed file without --force; nothing was written
   7    cursor_gone: list again without --after
   8    read_only: a write in read-only mode; nothing was sent
   9    watch_ended: the PR closed or merged before the watched state
@@ -41,7 +43,7 @@ Environment:
   NGT_LOG          log level, for example debug
   NGT_READ_ONLY    1: refuse every write (also [safety] read_only)
   NO_COLOR         set and not empty: no colour
-  CLAUDECODE, CODEX_SANDBOX, AI_AGENT and other agent variables:
+  CLAUDECODE, CODEX_THREAD_ID, AI_AGENT, AGENT and other agent variables:
                    JSON output, no TUI, full help on a usage error
   GH_TOKEN, GITHUB_TOKEN  a token instead of the gh CLI's
                    (GH_ENTERPRISE_TOKEN for GitHub Enterprise Server)";
@@ -492,6 +494,9 @@ where
         }
         // `watch` streams its lines: the binary runs it (`watch_flags`).
         Command::Watch(_) => Err(Error::Internal("watch runs before this point".into())),
+        // It needs no account, cache or config: the binary runs it
+        // first (`skill::install`).
+        Command::Skill(_) => Err(Error::Internal("skill runs before this point".into())),
         // Doctor must run even when the config is broken, so the binary
         // runs it before loading the config (`crates/ngt/src/doctor.rs`).
         Command::Doctor(_) => Err(Error::Internal("doctor runs before this point".into())),

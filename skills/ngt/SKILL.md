@@ -132,10 +132,16 @@ ngt next      --ndjson [--sync]
   outside the user's own tools (a public issue, a comment on a public
   repo, a web request); `unknown` counts as private.
 - **Agent mode.** ngt sees most agents from their environment
-  (`CLAUDECODE`, `CODEX_SANDBOX`, …; set `AI_AGENT=<name>` otherwise).
+  (`CLAUDECODE`, `CODEX_THREAD_ID`, `AGENT`, …; set `AI_AGENT=<name>`
+  otherwise).
   Then it prints JSON also on a terminal, never starts the TUI, and a
   usage error's `remediation` holds the command's full help: read it
   before you try again.
+- **This skill.** `ngt skill install` writes it for Claude Code, Codex
+  and GitHub Copilot in the user's home (`--scope project`: the current
+  repo). Run it again after ngt is updated. Exit 6: a file changed since
+  ngt wrote it, and nothing was written; add `--force` only when the user
+  agrees.
 - **Unknown is `"unknown"`,** never a guess. `null` means "none", for
   example no PR author.
 - **Exit statuses:** 0 success; 2 usage (a bad flag or a malformed cursor);
@@ -148,7 +154,8 @@ ngt next      --ndjson [--sync]
   9 and 10: a `watch` ended without its state (see its `end` record);
   11 `plan_stale`: the write changed since its dry run, nothing was
   sent. Errors are one JSON object on stderr, with `code`,
-  `message` and often `remediation`.
+  `message` and `remediation`: the next step. Take it before you try
+  another way.
 
 Record fields: [references/records.md](references/records.md). The
 machine form: `ngt schema [COMMAND]` prints the JSON Schema of each

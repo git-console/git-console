@@ -1,0 +1,221 @@
+//! `ngt skill install` (NEX-164): write the skill, say what was written,
+//! and how to add the MCP server once ngt has one.
+
+use std::path::Path;
+
+use clap::CommandFactory;
+use ngt_core::grammar::SkillInstallArgs;
+use ngt_core::skill::{self, Action, Report};
+use ngt_core::{Error, Result};
+
+use crate::output::OutputMode;
+use crate::{Cli, Printed};
+
+/// One line per MCP client to add `ngt mcp` (NEX-174). Each client
+/// stores the server in its own config; ngt never edits those files.
+/// Sources: code.claude.com/docs/en/mcp, Codex `codex mcp add`,
+/// code.visualstudio.com (`code --add-mcp`), docs.cursor.com/deeplinks
+/// (the config is base64 of `{"command":"ngt","args":["mcp"]}`).
+pub const MCP_SETUP: &[(&str, &str)] = &[
+    (
+        "Claude Code",
+        "claude mcp add --transport stdio --scope user ngt -- ngt mcp",
+    ),
+    ("Codex", "codex mcp add ngt -- ngt mcp"),
+    (
+        "VS Code",
+        r#"code --add-mcp '{"name":"ngt","command":"ngt","args":["mcp"]}'"#,
+    ),
+    (
+        "Cursor",
+        "open 'cursor://anysphere.cursor-deeplink/mcp/install?name=ngt&config=eyJjb21tYW5kIjoibmd0IiwiYXJncyI6WyJtY3AiXX0='",
+    ),
+];
+
+/// Said while ngt has no `mcp` command.
+const NO_MCP: &str = "ngt has no MCP server yet; agents run the ngt commands that the skill names.";
+
+/// Whether this ngt has `ngt mcp`: the setup lines name it.
+pub fn has_mcp() -> bool {
+    Cli::command().find_subcommand("mcp").is_some()
+}
+
+/// Run `skill install` for the user's `home` or the project at `cwd`.
+pub fn install(
+    cli: &Cli,
+    args: &SkillInstallArgs,
+    out: OutputMode,
+    home: Option<&Path>,
+    cwd: &Path,
+) -> Result<Printed> {
+    if cli.feed_flags() {
+        return Err(Error::Usage(
+            "`skill install` takes --json, and none of --ndjson, --after, --fields, --limit \
+             or --sync"
+                .into(),
+        ));
+    }
+    let base = skill::base(args.scope, home, cwd)?;
+    let report = skill::install(args.agent, args.scope, &base, args.force)?;
+    Ok(Printed {
+        text: render(&report, out, has_mcp()),
+        status: report.exit_status(),
+    })
+}
+
+fn agent_name(agent: &str) -> &str {
+    match agent {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "copilot" => "GitHub Copilot",
+        other => other,
+    }
+}
+
+/// The report as JSON or as lines for people. The MCP part follows a
+/// complete install only.
+pub fn render(report: &Report, out: OutputMode, mcp: bool) -> String {
+    let installed = report.outcome == "installed";
+    match out {
+        OutputMode::Json | OutputMode::Ndjson => {
+            let mut doc = serde_json::to_value(report).unwrap_or_default();
+            doc["mcp"] = if mcp {
+                let setup: Vec<serde_json::Value> = MCP_SETUP
+                    .iter()
+                    .map(|(client, command)| {
+                        serde_json::json!({ "client": client, "command": command })
+                    })
+                    .collect();
+                serde_json::json!({ "available": true, "setup": setup })
+            } else {
+                serde_json::json!({ "available": false, "note": NO_MCP })
+            };
+            doc.to_string()
+        }
+        OutputMode::Human if !installed => {
+            let mut lines =
+                vec!["Nothing was written. These files changed since ngt wrote them:".to_owned()];
+            for f in report.files.iter().filter(|f| f.action == Action::Refuse) {
+                lines.push(format!("  {}", f.path));
+            }
+            lines.push(
+                "To replace them with this ngt's skill, run the command again with --force.".into(),
+            );
+            lines.join("\n")
+        }
+        OutputMode::Human => {
+            let mut lines = vec![format!("The ngt skill ({} scope):", report.scope)];
+            for f in &report.files {
+                let verb = match f.action {
+                    Action::Create => "created",
+                    Action::Update => "updated",
+                    Action::Unchanged => "unchanged",
+                    Action::Replace => "replaced",
+                    Action::Refuse => "kept",
+                };
+                let agents: Vec<&str> = f.agents.iter().map(|a| agent_name(a)).collect();
+                lines.push(format!("  {verb:<9}  {}  ({})", f.path, agents.join(", ")));
+            }
+            lines.push(String::new());
+            if mcp {
+                lines.push("To add the MCP server, run the line for your client:".into());
+                for (client, command) in MCP_SETUP {
+                    lines.push(format!("  {client}: {command}"));
+                }
+            } else {
+                lines.push(NO_MCP.into());
+            }
+            lines.join("\n")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ngt_core::skill::FileReport;
+
+    fn report(outcome: &'static str, action: Action) -> Report {
+        Report {
+            skill: "ngt",
+            scope: "user",
+            outcome,
+            files: vec![FileReport {
+                agents: vec!["codex", "copilot"],
+                path: "/home/me/.agents/skills/ngt/SKILL.md".into(),
+                action,
+            }],
+        }
+    }
+
+    /// The MCP lines wait for `ngt mcp` (NEX-174); the code is ready.
+    #[test]
+    fn mcp_setup_shows_only_when_ngt_has_mcp() {
+        assert!(!has_mcp(), "ngt mcp exists: check the one-liners and docs");
+        let r = report("installed", Action::Create);
+        let human = render(&r, OutputMode::Human, false);
+        assert!(human.contains("no MCP server yet"), "{human}");
+        assert!(!human.contains("claude mcp add"), "{human}");
+        let human = render(&r, OutputMode::Human, true);
+        for (client, command) in MCP_SETUP {
+            assert!(human.contains(&format!("{client}: {command}")), "{human}");
+        }
+        let json: serde_json::Value =
+            serde_json::from_str(&render(&r, OutputMode::Json, true)).unwrap();
+        assert_eq!(
+            json["mcp"]["setup"][1]["command"],
+            "codex mcp add ngt -- ngt mcp"
+        );
+    }
+
+    /// The Cursor link's config is the server's JSON, base64.
+    #[test]
+    fn the_cursor_link_holds_the_server_config() {
+        let link = MCP_SETUP[3].1;
+        let b64 = link.split("config=").nth(1).unwrap().trim_end_matches('\'');
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut bits = 0u32;
+        let mut n = 0;
+        let mut bytes = Vec::new();
+        for c in b64.bytes().filter(|c| *c != b'=') {
+            bits = (bits << 6) | alphabet.iter().position(|a| *a == c).unwrap() as u32;
+            n += 6;
+            if n >= 8 {
+                n -= 8;
+                bytes.push((bits >> n) as u8);
+                bits &= (1 << n) - 1;
+            }
+        }
+        assert_eq!(
+            String::from_utf8(bytes).unwrap(),
+            r#"{"command":"ngt","args":["mcp"]}"#
+        );
+    }
+
+    #[test]
+    fn a_refused_install_names_the_changed_files_and_force() {
+        let text = render(&report("refused", Action::Refuse), OutputMode::Human, true);
+        assert!(text.starts_with("Nothing was written."), "{text}");
+        assert!(
+            text.contains("/home/me/.agents/skills/ngt/SKILL.md"),
+            "{text}"
+        );
+        assert!(text.contains("--force"), "{text}");
+        assert!(!text.contains("mcp"), "{text}");
+    }
+
+    #[test]
+    fn people_see_each_file_and_its_agents() {
+        let text = render(
+            &report("installed", Action::Update),
+            OutputMode::Human,
+            false,
+        );
+        assert!(
+            text.contains(
+                "  updated    /home/me/.agents/skills/ngt/SKILL.md  (Codex, GitHub Copilot)"
+            ),
+            "{text}"
+        );
+    }
+}

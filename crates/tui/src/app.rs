@@ -886,6 +886,9 @@ impl App {
             grammar::Command::Watch(_) => {
                 return Err("watch runs in a shell: ngt watch pr <PR> --until <state>".into());
             }
+            grammar::Command::Skill(_) => {
+                return Err("skill runs in a shell: ngt skill install".into());
+            }
             grammar::Command::Next => {
                 self.bar = None;
                 // Opened, the view asks for the queue (`reopen`).

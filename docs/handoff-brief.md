@@ -33,7 +33,8 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Language and UI stack | Locked | Rust, ratatui, crossterm, tokio | Precedent: Codex CLI; avoids the Ink flicker class of bugs |
 | Local storage | Locked | rusqlite, SQLite WAL, FTS5 | Cache is the source of truth for rendering; network only updates the cache |
 | First host | Locked | GitHub, via existing `gh` auth | GitLab second through the provider protocol; Azure DevOps, GHE, Gitea later |
-| Human-first, agent-usable | Locked | TUI, CLI and MCP share one core and one command grammar | The CLI comes after the TUI is open-sourced; the core keeps one grammar so it can be added without rework |
+| Human-first, agent-usable | Locked | TUI, CLI and MCP share one core and one command grammar | The CLI is built. `ngt skill install` writes the agent skill for Claude Code, Codex and Copilot (NEX-164) |
+| MCP server | Decided 2026-10-05 | Not deferred: a small MCP server over the same core follows soon after the CLI work (NEX-174) | Founder, NEX-164. rmcp, stdio only, read-only by default, writes through the plan and `--confirm` rule. `ngt skill install` prints the client setup lines; it never edits other tools' config |
 | Name | Open | Working title "next-gen tui" | Needs: short, lowercase, non-host-specific; crates.io, GitHub org and domain free together |
 | Licence | Open | Undecided | Report 3 proposes MIT OR Apache-2.0 with DCO; needs its own research before launch |
 | Multi-host as core wedge vs later delighter | Open | Design for it, ship GitHub only | Validate demand before investing in a second provider |
@@ -186,7 +187,7 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 
 **Launch.** The first public release.
 
-**P1.** The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; MCP server and skill file; `:next`, what waits on me: a derived action queue with a reason per PR and snooze until the PR changes, not a notifications inbox (NEX-64, doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
+**P1.** The matching MCP tools first, then "what broke main" and a watch mode on the event store; headless CLI (pr list/show/diff/comments, ci failures/log, search, agent-context, stable IDs, --fields, JSON errors); GitLab provider via the stdio protocol; the skill file and `ngt skill install` (NEX-164), then the MCP server soon after, not deferred (NEX-174, founder 2026-10-05); `:next`, what waits on me: a derived action queue with a reason per PR and snooze until the PR changes, not a notifications inbox (NEX-64, doc 20); `:pulse`; `w` watch mode with notifications; themes and skins; tmux, zellij and OSC 52 polish; untrusted-text tagging in `agent-context`; "changes since I last looked" per PR.
 
 **P2.** `:fleet` bulk operations with dry-run, per-repo results and undo where the API allows; deployments in the change flow (many teams do not use GitHub Deployments); worktree-per-PR and "send thread to local agent"; Azure DevOps, GitHub Enterprise, Gitea and Forgejo providers; a stack map with review and CI per layer (read-only stack position moved to P1 and shipped: NEX-39).
 

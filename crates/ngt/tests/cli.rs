@@ -20,8 +20,14 @@ impl Sandbox {
     }
 
     fn run(&self, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
+        self.run_in(&self.root, args, extra_env)
+    }
+
+    /// Run in `dir` as the current directory.
+    fn run_in(&self, dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Output {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ngt"));
-        cmd.args(args)
+        cmd.current_dir(dir)
+            .args(args)
             .env_clear()
             .env("HOME", &self.root)
             .env("NGT_CONFIG_DIR", self.root.join("config"))
@@ -1415,6 +1421,10 @@ fn the_agent_skill_is_valid_and_names_real_commands() {
         "{}",
         description.len()
     );
+    // Claude's skill rules: no XML tags in either field, and no reserved
+    // word in the name (platform.claude.com, Agent Skills overview).
+    assert!(!front.contains('<') && !front.contains('>'), "{front}");
+    assert!(!name.contains("claude") && !name.contains("anthropic"));
     assert!(skill.lines().count() < 500, "keep SKILL.md under 500 lines");
 
     let mut texts = vec![skill.clone()];
@@ -1477,5 +1487,84 @@ fn the_agent_skill_is_valid_and_names_real_commands() {
                 .find_subcommand(word)
                 .unwrap_or_else(|| panic!("`ngt {command}`: `{word}` is not a command"));
         }
+    }
+}
+
+/// NEX-164: `skill install` writes the skill where each agent reads it, in
+/// a temporary home and project, says what it wrote, keeps a file the
+/// user changed (exit 6, nothing written) and replaces it with --force.
+#[test]
+fn skill_install_writes_where_agents_read_and_keeps_changed_files() {
+    let sb = Sandbox::new("skill-install");
+    let skill = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/ngt/SKILL.md"),
+    )
+    .unwrap();
+    let project = sb.root.join("project");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    let real = std::fs::canonicalize(&sb.root).unwrap();
+    let golden = |out: &Output| -> serde_json::Value {
+        let text = String::from_utf8(out.stdout.clone()).unwrap();
+        let text = text
+            .replace(real.to_str().unwrap(), "<root>")
+            .replace(sb.root.to_str().unwrap(), "<root>");
+        serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+
+    // Project scope from a subdirectory: the repo root gets the files.
+    let out = sb.run_in(
+        &project.join("src"),
+        &["skill", "install", "--scope", "project"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    insta::assert_json_snapshot!("skill_install_project", golden(&out));
+    for dir in [".claude/skills/ngt", ".agents/skills/ngt"] {
+        let text = std::fs::read_to_string(project.join(dir).join("SKILL.md")).unwrap();
+        assert_eq!(text, skill, "{dir}");
+        assert!(project.join(dir).join("references/records.md").is_file());
+    }
+    assert!(!project.join("src/.claude").exists());
+
+    // User scope (the default) writes into HOME only.
+    let out = sb.run(&["skill", "install", "--agent", "claude"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let home_skill = sb.root.join(".claude/skills/ngt/SKILL.md");
+    assert_eq!(std::fs::read_to_string(&home_skill).unwrap(), skill);
+    assert!(!sb.root.join(".agents").exists(), "only Claude Code's");
+
+    // Again: nothing to do.
+    let out = sb.run(&["skill", "install", "--agent", "claude"], &[]);
+    assert_eq!(golden(&out)["files"][0]["action"], "unchanged");
+
+    // A file the user changed stays; nothing is written; exit 6.
+    std::fs::write(&home_skill, "my notes").unwrap();
+    let out = sb.run(&["skill", "install"], &[]);
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    insta::assert_json_snapshot!("skill_install_refused", golden(&out));
+    assert_eq!(std::fs::read_to_string(&home_skill).unwrap(), "my notes");
+    assert!(
+        !sb.root.join(".agents").exists(),
+        "a refused install writes nothing"
+    );
+
+    let out = sb.run(&["skill", "install", "--force"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(std::fs::read_to_string(&home_skill).unwrap(), skill);
+    assert_eq!(
+        std::fs::read_to_string(sb.root.join(".agents/skills/ngt/SKILL.md")).unwrap(),
+        skill
+    );
+
+    // Record flags and unknown agents are usage errors.
+    for args in [
+        &["skill", "install", "--ndjson"][..],
+        &["skill", "install", "--sync"],
+        &["skill", "install", "--agent", "vim"],
+    ] {
+        let out = sb.run(args, &[]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert_eq!(json_error(&out)["error"]["code"], "usage", "{args:?}");
     }
 }
