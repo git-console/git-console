@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Changed
+- The diff reads syntax colour for the file you land on first, then for
+  the next two files in the background, so it is often there before you
+  arrive (NEX-156).
 - `:doctor` runs in the TUI (NEX-153): a top-level view, as `:next`,
   shows each check, the
   accounts with the age of each section, the paths and the last run. `r`
@@ -85,6 +88,19 @@ tool copies the matching section into the GitHub release notes.
   bare `--confirm` is now a usage error (NEX-45).
 
 ### Added
+- Diff navigation (NEX-156). The file in view keeps its header on the
+  first line, with its place ("file 3/8"). `]` and `[` go to the next and
+  the previous hunk; `}` and `{` go to the next and the previous file,
+  also from inside a file. At the last or the first one nothing moves and
+  the header says so. In the diff, `[` and `]` no longer go back and
+  forward; `esc` still goes back.
+- `t` in the diff shows the file tree: folders first, with line and
+  thread counts, and GitHub's Viewed marks (✓ viewed, ↻ changed since
+  viewed, ? not known). The diff header says "12/40 viewed"; `n` goes to
+  the next file not viewed. ngt reads the marks and never sets them.
+- Generated files (lock files and other names GitHub Linguist marks
+  generated) are folded in the diff, with a line that counts them. `z`
+  shows or folds them.
 - `d` in the PR list opens the chosen PR's diff. Thread marks show when
   the PR's detail arrives, also after the diff (NEX-158).
 - Size and conflicts (NEX-160). The PR view shows "+120 −30 in 8 files"

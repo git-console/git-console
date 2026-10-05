@@ -2,10 +2,10 @@
 source: crates/tui/tests/render.rs
 expression: "painted(&h, 200, 50)"
 ---
- ngt · torben@github.com · Needs ⋯ diff   <j/k> scroll  <:> command  <}/{> next/previous file  <A> activity  <L> landed  <f> files  <r> sync  <h/l/0> scroll sideways  <esc> back  <?> help +1  <q> quit
+ ngt · torben@github.com · Nee⋯ff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <A> activity  <L> landed  <f> files  <t> file tree  <esc> back  <?> help +3  <q> quit
  org/api-gateway#4812 · 1 file · +3 -2 · on 3f7d57f · fetched 2m ago
 .................................gg.rr
-─ M pkg/browse.go  +3 -2 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+─ M pkg/browse.go  +3 -2 · file 1/1 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  @@ -7,8 +7,9 @@ import (
 ccccccccccccccccccccccccc
   7  7

@@ -522,6 +522,26 @@ impl Cache {
             .await
     }
 
+    /// Store the viewer's Viewed marks on a PR's files, replacing the old
+    /// set (NEX-156). `started_ms` orders the writes.
+    pub async fn record_pr_viewed(
+        &self,
+        id: PrId,
+        started_ms: i64,
+        viewed: crate::diff::ViewedFiles,
+    ) -> Result<()> {
+        let host = self.account.host.clone();
+        self.call(move |conn| write::record_pr_viewed(conn, &host, &id, started_ms, &viewed))
+            .await
+    }
+
+    /// A PR's stored Viewed marks, or `None` if never read (NEX-156).
+    pub async fn get_pr_viewed(&self, id: PrId) -> Result<Option<crate::diff::ViewedFiles>> {
+        let host = self.account.host.clone();
+        self.call(move |conn| read::get_pr_viewed(conn, &host, &id))
+            .await
+    }
+
     /// Store blobs read for syntax colour (NEX-72).
     pub async fn record_blobs(
         &self,

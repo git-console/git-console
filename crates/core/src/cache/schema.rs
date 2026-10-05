@@ -778,6 +778,27 @@ ALTER TABLE pull_requests ADD COLUMN mergeable_head TEXT;
 ALTER TABLE pull_requests ADD COLUMN mergeable_at_ms INTEGER
   CHECK (mergeable IS NULL OR mergeable_at_ms IS NOT NULL);
 "#,
+    // Step 34 (NEX-156): the viewer's Viewed marks on a PR's files, as
+    // GitHub gave them for `head_oid`, ordered by their own fetch start.
+    // One read replaces the set. A path with no row is unknown, never
+    // "unviewed"; `complete` is 0 when the read listed fewer files than
+    // GitHub counts, or a mark ngt could not read.
+    r#"
+CREATE TABLE pr_viewed (
+  pr_pk         INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  head_oid      TEXT NOT NULL
+                CHECK (length(head_oid) IN (40, 64) AND head_oid NOT GLOB '*[^0-9a-f]*'),
+  complete      INTEGER NOT NULL CHECK (complete IN (0, 1)),
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE pr_viewed_files (
+  pr_pk INTEGER NOT NULL REFERENCES pr_viewed (pr_pk) ON DELETE CASCADE,
+  path  TEXT NOT NULL CHECK (path <> ''),
+  state TEXT NOT NULL CHECK (state IN ('viewed', 'unviewed', 'dismissed')),
+  PRIMARY KEY (pr_pk, path)
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

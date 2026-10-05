@@ -1467,6 +1467,64 @@ pub(super) fn record_pr_diff(
     tx.commit().map_err(|e| Error::cache("commit diff", e))
 }
 
+/// Store the viewer's Viewed marks on a PR's files (NEX-156): the whole
+/// set replaces the old one in one transaction. A read that started
+/// before the stored one changes nothing, unless the clock stepped back.
+pub(super) fn record_pr_viewed(
+    conn: &mut Connection,
+    host: &Host,
+    id: &PrId,
+    started_ms: i64,
+    v: &crate::diff::ViewedFiles,
+) -> Result<()> {
+    if &id.host != host {
+        return Err(Error::Internal("viewed marks for another host".into()));
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let pk: Option<i64> = tx
+        .query_row(
+            "SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("look up PR for viewed marks", e))?;
+    let Some(pk) = pk else {
+        return Err(Error::Internal(format!("no cached PR {id} for its marks")));
+    };
+    let changed = tx
+        .execute(
+            "INSERT INTO pr_viewed (pr_pk, head_oid, complete, fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               head_oid = excluded.head_oid, complete = excluded.complete,
+               fetched_at_ms = excluded.fetched_at_ms
+             WHERE excluded.fetched_at_ms >= pr_viewed.fetched_at_ms
+                OR pr_viewed.fetched_at_ms > excluded.fetched_at_ms + ?5",
+            params![pk, v.head_oid, v.complete, started_ms, CLOCK_STEP_MS],
+        )
+        .map_err(|e| Error::cache("store viewed marks", e))?;
+    if changed == 1 {
+        tx.execute("DELETE FROM pr_viewed_files WHERE pr_pk = ?1", [pk])
+            .map_err(|e| Error::cache("replace viewed marks", e))?;
+        let mut insert = tx
+            .prepare_cached("INSERT INTO pr_viewed_files (pr_pk, path, state) VALUES (?1, ?2, ?3)")
+            .map_err(|e| Error::cache("prepare viewed marks", e))?;
+        for (path, state) in &v.files {
+            insert
+                .execute(params![pk, path, state.as_str()])
+                .map_err(|e| Error::cache("store a viewed mark", e))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit viewed marks", e))
+}
+
 /// Store blobs read for syntax colour (NEX-72), those a stored diff still
 /// names; a blob another fetch removed meanwhile is not kept. A stored
 /// blob never changes.

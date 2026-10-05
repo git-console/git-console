@@ -75,6 +75,20 @@ green or cyan, changed words are reversed in the line's colour, unequal
 blocks pair by likeness, and a file is coloured on every line or on none.
 Details in the notes of ADR 0021 and ADR 0022.
 
+Note, 2026-10-05 (NEX-156): navigation. The file in view keeps its
+header on the first line with "file i/N"; `]`/`[` hunks and `}`/`{`
+files (as hunk and tuicr, doc 26 section 6); a file tree (`t`) with
+GitHub's Viewed marks, read with `PullRequest.files` (1 point per 100
+files, cache schema rule 34); `n` next unviewed. Generated files fold
+by their names only (Linguist's `generated.rb` name rules plus common
+lock files, `diff/generated.rs`); `linguist-generated` in
+`.gitattributes` is not read yet: it needs a blob read and a
+gitattributes pattern matcher. Core builds the tree and both layouts
+(folded and open) with the rows, off the UI loop. Colour is asked for
+the files in view in the user lane, and for the next two files in the
+background lane. A split view, wrap and ignore-whitespace toggles wait
+for a decision.
+
 Stage 2, later: full-file context (blobs by SHA, cached for ever) for
 correct multi-line colours; optional truecolor backgrounds with
 terminal-colorsaurus; a blue/orange colour-blind palette. Not tree-sitter:

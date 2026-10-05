@@ -17,6 +17,7 @@ pub mod search;
 pub mod since;
 pub mod states;
 mod time;
+pub mod viewed;
 pub mod write;
 
 use ngt_core::provider::{Provider, SearchResult, Viewer};
@@ -185,6 +186,15 @@ impl Provider for GitHub {
         started_ms: i64,
     ) -> Result<ngt_core::diff::PrDiff> {
         files::pr_diff(&self.client, full_name, number, started_ms).await
+    }
+
+    async fn viewed_files(
+        &self,
+        full_name: &str,
+        number: u64,
+        started_ms: i64,
+    ) -> Result<ngt_core::diff::ViewedFiles> {
+        viewed::viewed_files(&self.client, full_name, number, started_ms).await
     }
 
     async fn since_review(

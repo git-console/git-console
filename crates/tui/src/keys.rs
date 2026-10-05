@@ -90,6 +90,15 @@ pub fn available<C: Component + ?Sized>(view: &C, i: usize) -> bool {
     }
 }
 
+/// A key of global entry `e` runs one of the view's own entries now, so
+/// the global action does not run there (the diff's `[`/`]` are hunks,
+/// NEX-156). The help leaves such an entry out.
+pub fn shadowed<C: Component + ?Sized>(view: &C, e: &Entry) -> bool {
+    e.keys.iter().any(|k| {
+        find(view.keymap(), &KeyEvent::new(k.code, k.mods)).is_some_and(|i| available(view, i))
+    })
+}
+
 /// Run a key through a view's table: the only way a view key does anything.
 pub fn dispatch<C: Component + ?Sized>(view: &mut C, key: KeyEvent) -> Action {
     let entries = view.keymap();

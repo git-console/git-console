@@ -204,6 +204,14 @@ fn cases() -> Vec<Case> {
                 json!({ "id": CLI_REPO, "after": null }),
             ),
         },
+        // NEX-156: the viewer's Viewed marks of a PR's files.
+        Case {
+            fixtures: &["viewed_cli_14578.json"],
+            replay: Replay::Graphql(
+                crate::viewed::QUERY.into(),
+                json!({ "owner": "cli", "name": "cli", "number": 14578, "after": null }),
+            ),
+        },
         Case {
             fixtures: &["blobs_cli.json"],
             replay: Replay::Graphql(blob_query, blob_vars),

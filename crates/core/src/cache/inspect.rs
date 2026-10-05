@@ -72,6 +72,7 @@ const OWN_TIMES: &[(&str, &str)] = &[
     ("pr_detail_state", "fetched_at_ms"),
     ("review_changes", "fetched_at_ms"),
     ("pr_diffs", "fetched_at_ms"),
+    ("pr_viewed", "fetched_at_ms"),
     ("events", "fetched_at_ms"),
     ("event_sync", "last_attempt_ms"),
     ("event_sync", "last_success_ms"),

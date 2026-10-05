@@ -713,6 +713,24 @@ and the records say `"unknown"`. The next detail fetch fills them.
       read is `?`, and "no conflicts" gets no mark. The PR view says "no
       conflicts with <base>" only from GitHub's `MERGEABLE` for the head.
 
+34. Viewed marks (schema step 34, NEX-156). GitHub's "Viewed" checkbox
+    per file, for the viewer: `PullRequest.files(first: 100)
+    { nodes { path viewerViewedState } }` with the PR's `headRefOid`,
+    1 point per page (dry run, 2026-10-05), at most 30 pages. ngt reads
+    the marks and never sets them (`markFileAsViewed` is never sent).
+    - `pr_viewed`: the head the marks are for, `complete`, and the read's
+      start time; `pr_viewed_files`: one row per path, `viewed`,
+      `unviewed` or `dismissed` (changed since viewed). The schema refuses
+      any other state.
+    - One read replaces the set in one transaction; an older read changes
+      nothing, unless the clock stepped back. A failed read changes
+      nothing. A head that moves between pages fails the read. The marks
+      have their own fetch time: storing a diff keeps them.
+    - A path with no row is unknown, never "unviewed": not read yet, a
+      list cut at 3,000 files, or a state new to ngt (then `complete` is
+      0). The diff shows marks only when they are for its own head.
+    - The diff reads them after it shows (user lane), and on `r`.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

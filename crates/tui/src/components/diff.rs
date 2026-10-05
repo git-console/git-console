@@ -4,15 +4,20 @@
 //!
 //! Core builds the rows off the UI loop (NEX-109); the view swaps them in,
 //! and a frame draws only the visible rows.
+//!
+//! NEX-156: the file in view keeps its header on the first line, with its
+//! place ("file 3/8"); `]`/`[` move between hunks and `}`/`{` between
+//! files; `t` shows the file tree with GitHub's Viewed marks; generated
+//! files are folded until `z`.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, ThreadRecord};
-use ngt_core::diff::rows::{DiffRows, LineRow, Row};
-use ngt_core::diff::{FileDiff, LineKind};
+use ngt_core::diff::rows::{DiffRows, Layout as Rows, LineRow, Row, TreeNode};
+use ngt_core::diff::{FileDiff, LineKind, Viewed, ViewedFiles};
 use ngt_core::session::{Command, Update};
 use ngt_core::syntax::{LineColours, Run};
 use ngt_core::web::Page;
@@ -24,7 +29,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::popup::{Filter, Look, Step};
-use super::text::{clean, clean_code_from, width};
+use super::text::{clean, clean_code_from, fit, fit_middle, width};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -44,6 +49,12 @@ const KEYS: &[Entry] = &[
         priority: 1,
     },
     Entry {
+        keys: &[Key::char(']'), Key::char('[')],
+        hint: "]/[",
+        label: "next/previous hunk",
+        priority: 2,
+    },
+    Entry {
         keys: &[Key::char('}'), Key::char('{')],
         hint: "}/{",
         label: "next/previous file",
@@ -54,6 +65,24 @@ const KEYS: &[Entry] = &[
         hint: "f",
         label: "files",
         priority: 3,
+    },
+    Entry {
+        keys: &[Key::char('t')],
+        hint: "t",
+        label: "file tree",
+        priority: 3,
+    },
+    Entry {
+        keys: &[Key::char('n')],
+        hint: "n",
+        label: "next unviewed file",
+        priority: 4,
+    },
+    Entry {
+        keys: &[Key::char('z')],
+        hint: "z",
+        label: "show/fold generated files",
+        priority: 4,
     },
     Entry {
         keys: &[
@@ -101,16 +130,34 @@ const KEYS: &[Entry] = &[
 ];
 
 const SCROLL: usize = 0;
-const FILE: usize = 1;
-const PICK: usize = 2;
-const PAGE: usize = 3;
-const ENDS: usize = 4;
-const SIDEWAYS: usize = 5;
-const SYNC: usize = 6;
-const BROWSE: usize = 7;
+const HUNK: usize = 1;
+const FILE: usize = 2;
+const PICK: usize = 3;
+const TREE: usize = 4;
+const UNVIEWED: usize = 5;
+const FOLD: usize = 6;
+const PAGE: usize = 7;
+const ENDS: usize = 8;
+const SIDEWAYS: usize = 9;
+const SYNC: usize = 10;
+const BROWSE: usize = 11;
 
 /// Columns `h` and `l` move.
 const SIDE_STEP: usize = 8;
+
+/// Files read ahead for syntax colour, after the ones in view (NEX-156).
+const AHEAD: usize = 2;
+
+/// From this width the file tree shows beside the diff; narrower, it
+/// takes the whole body.
+const TREE_BESIDE: u16 = 100;
+
+/// No diff yet: no rows.
+static NO_ROWS: Rows = Rows {
+    rows: Vec::new(),
+    files: Vec::new(),
+    hunks: Vec::new(),
+};
 
 /// Where review threads sit: path, side (`LEFT`/`RIGHT`) and line.
 type ThreadMarks = Vec<(String, bool, u64)>;
@@ -132,23 +179,44 @@ pub struct DiffView {
     /// The diff is for the PR's latest known head.
     current: bool,
     error: Option<String>,
-    /// Rows with a review thread on their line.
+    /// Rows (indices into the diff's rows) with a review thread on their
+    /// line.
     threads: HashSet<usize>,
     /// Threads per file, by index.
     file_threads: Vec<usize>,
+    /// Threads per tree row; a folder counts those of all its files.
+    tree_threads: Vec<usize>,
+    /// The tree row of each file.
+    tree_rows: Vec<usize>,
     /// Syntax colour per row (NEX-72): `(start, end, colour)` over the
     /// chars of the line's text. `None` until it arrives, or when the line
     /// stays plain.
     paint: Vec<Option<Vec<(usize, usize, u8)>>>,
     marks: ThreadMarks,
+    /// Generated files show their lines (`z`, NEX-156).
+    open_generated: bool,
+    /// The place, in the shown rows, of the first row on screen.
     top: usize,
     left: usize,
     /// Rows the last frame showed, for paging.
     page: Cell<usize>,
     /// The `f` file picker: a filter over the files.
     picker: Option<Filter>,
-    /// Files asked for syntax colour, for this diff (NEX-72).
+    /// The file tree is open (`t`, NEX-156).
+    tree: bool,
+    /// GitHub's Viewed marks, as the session last sent them (NEX-156).
+    viewed: Option<Arc<ViewedFiles>>,
+    /// Each file's mark, when the marks are for this diff's head; `None`
+    /// is unknown, never "unviewed".
+    file_viewed: Vec<Option<Viewed>>,
+    /// Reading the marks failed: why.
+    viewed_error: Option<String>,
+    /// Files asked for syntax colour for this diff, while in view
+    /// (NEX-72), and read ahead (NEX-156).
     asked: HashSet<String>,
+    ahead: HashSet<String>,
+    /// Files whose colours arrived.
+    coloured: HashSet<String>,
     /// Reading the files for syntax colour failed: why.
     colour_error: Option<String>,
     /// What the last key did (`o`, NEX-70), until the next key.
@@ -167,13 +235,22 @@ impl DiffView {
             error: None,
             threads: HashSet::new(),
             file_threads: Vec::new(),
+            tree_threads: Vec::new(),
+            tree_rows: Vec::new(),
             paint: Vec::new(),
             marks,
+            open_generated: false,
             top: 0,
             left: 0,
             page: Cell::new(20),
             picker: None,
+            tree: false,
+            viewed: None,
+            file_viewed: Vec::new(),
+            viewed_error: None,
             asked: HashSet::new(),
+            ahead: HashSet::new(),
+            coloured: HashSet::new(),
             colour_error: None,
             said: None,
         }
@@ -189,19 +266,33 @@ impl DiffView {
     fn set_diff(&mut self, diff: Arc<DiffRows>, current: bool) {
         let keep = self.file_at(self.top).map(|i| self.files()[i].path.clone());
         self.mark_rows(&diff);
+        self.tree_rows = vec![0; diff.files().len()];
+        for (k, t) in diff.tree.iter().enumerate() {
+            if let TreeNode::File { index, .. } = t.node
+                && let Some(slot) = self.tree_rows.get_mut(index)
+            {
+                *slot = k;
+            }
+        }
         self.paint = vec![None; diff.rows.len()];
         self.diff = Some(diff);
         self.current = current;
         self.error = None;
+        self.map_viewed();
         // New rows have no colour yet: ask again as files come into view.
         self.asked.clear();
+        self.ahead.clear();
+        self.coloured.clear();
         self.colour_error = None;
         let at = keep.and_then(|p| self.files().iter().position(|f| f.path == p));
-        self.top = at.map_or(0, |i| self.file_rows()[i]).min(self.max_top());
+        self.top = at
+            .and_then(|i| self.layout().files.get(i).copied())
+            .unwrap_or(0)
+            .min(self.max_top());
     }
 
-    /// The rows of `diff` that have a review thread on their line, and
-    /// each file's count.
+    /// The rows of `diff` with a review thread on their line, and the
+    /// count per file and per tree row.
     fn mark_rows(&mut self, diff: &DiffRows) {
         self.threads.clear();
         self.file_threads = vec![0; diff.file_rows.len()];
@@ -232,24 +323,72 @@ impl DiffView {
                 }
             }
         }
+        // A folder counts the threads of every file in it.
+        self.tree_threads = vec![0; diff.tree.len()];
+        let mut open: Vec<(usize, usize)> = Vec::new();
+        for (k, t) in diff.tree.iter().enumerate() {
+            while open.last().is_some_and(|(_, end)| *end <= k) {
+                open.pop();
+            }
+            match &t.node {
+                TreeNode::Folder { end, .. } => open.push((k, *end)),
+                TreeNode::File { index, .. } => {
+                    let n = self.file_threads.get(*index).copied().unwrap_or(0);
+                    self.tree_threads[k] = n;
+                    for (f, _) in &open {
+                        self.tree_threads[*f] += n;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Each file's Viewed mark, when the marks are for this diff's head:
+    /// GitHub's marks are for the files at the head it read.
+    fn map_viewed(&mut self) {
+        let mut marks = vec![None; self.files().len()];
+        if let (Some(d), Some(v)) = (&self.diff, &self.viewed)
+            && v.head_oid == d.diff.head_oid
+        {
+            let by_path: HashMap<&str, Viewed> =
+                v.files.iter().map(|(p, s)| (p.as_str(), *s)).collect();
+            for (slot, f) in marks.iter_mut().zip(d.files()) {
+                *slot = by_path.get(f.path.as_str()).copied();
+            }
+        }
+        self.file_viewed = marks;
+    }
+
+    /// The marks are for this diff's head.
+    fn viewed_known(&self) -> bool {
+        match (&self.diff, &self.viewed) {
+            (Some(d), Some(v)) => v.head_oid == d.diff.head_oid,
+            _ => false,
+        }
     }
 
     fn files(&self) -> &[FileDiff] {
         self.diff.as_ref().map_or(&[], |d| d.files())
     }
 
-    fn rows(&self) -> &[Row] {
-        self.diff.as_ref().map_or(&[], |d| d.rows.as_slice())
+    /// The rows shown now: generated files open or folded (NEX-156).
+    fn layout(&self) -> &Rows {
+        match &self.diff {
+            None => &NO_ROWS,
+            Some(d) if self.open_generated => &d.open,
+            Some(d) => &d.folded,
+        }
     }
 
-    /// Row index of each file's header.
-    fn file_rows(&self) -> &[usize] {
-        self.diff.as_ref().map_or(&[], |d| d.file_rows.as_slice())
+    /// The row at place `at` of the shown rows.
+    fn row(&self, at: usize) -> Option<&Row> {
+        let d = self.diff.as_ref()?;
+        self.layout().rows.get(at).map(|&r| &d.rows[r])
     }
 
-    /// The file whose rows include `row`.
-    fn file_at(&self, row: usize) -> Option<usize> {
-        match self.file_rows().binary_search(&row) {
+    /// The file whose rows include place `at`.
+    fn file_at(&self, at: usize) -> Option<usize> {
+        match self.layout().files.binary_search(&at) {
             Ok(i) => Some(i),
             Err(0) => None,
             Err(i) => Some(i - 1),
@@ -257,23 +396,90 @@ impl DiffView {
     }
 
     fn max_top(&self) -> usize {
-        self.rows().len().saturating_sub(1)
+        self.layout().rows.len().saturating_sub(1)
     }
 
+    fn has_generated(&self) -> bool {
+        self.diff
+            .as_ref()
+            .is_some_and(|d| d.generated.contains(&true))
+    }
+
+    fn note(&mut self, text: &str) {
+        self.said = Some((text.to_owned(), false));
+    }
+
+    /// `}` and `{` (NEX-156): to the next or the previous file's header,
+    /// also from inside a file. At the last or first file nothing moves,
+    /// and the header says so.
     fn jump_file(&mut self, forward: bool) {
-        let here = self.file_at(self.top);
-        let target = match (here, forward) {
-            (None, true) => Some(0),
-            (Some(i), true) => Some(i + 1),
-            // On a file's header, `{` goes to the file before; inside a
-            // file, to its own header.
-            (Some(i), false) if self.file_rows()[i] == self.top => i.checked_sub(1),
-            (Some(i), false) => Some(i),
-            (None, false) => None,
+        let target = if forward {
+            self.layout().files.iter().copied().find(|&f| f > self.top)
+        } else {
+            self.file_at(self.top)
+                .and_then(|i| i.checked_sub(1))
+                .and_then(|i| self.layout().files.get(i).copied())
         };
-        if let Some(&row) = target.and_then(|i| self.file_rows().get(i)) {
-            self.top = row;
+        match target {
+            Some(at) => self.top = at,
+            None if forward => self.note("this is the last file"),
+            None => self.note("this is the first file"),
         }
+    }
+
+    /// `]` and `[` (NEX-156): the next or the previous hunk shows on the
+    /// second line, under the file's header. The first line is the
+    /// header, so a hunk shows from the place before it.
+    fn jump_hunk(&mut self, forward: bool) {
+        let hunks = &self.layout().hunks;
+        let target = if forward {
+            hunks.iter().copied().find(|&h| h > self.top + 1)
+        } else {
+            hunks.iter().rev().copied().find(|&h| h <= self.top)
+        };
+        match target {
+            Some(h) => self.top = h.saturating_sub(1),
+            None if forward => self.note("this is the last hunk"),
+            None => self.note("this is the first hunk"),
+        }
+    }
+
+    /// `n` (NEX-156): the next file not marked viewed on GitHub, or
+    /// changed since; after the last file, from the first.
+    fn next_unviewed(&mut self) {
+        let n = self.file_viewed.len();
+        let start = self.file_at(self.top).map_or(0, |i| i + 1);
+        let found = (0..n).map(|k| (start + k) % n).find(|&i| {
+            matches!(
+                self.file_viewed[i],
+                Some(Viewed::Unviewed | Viewed::Changed)
+            )
+        });
+        match found.and_then(|i| self.layout().files.get(i).copied()) {
+            Some(at) => self.top = at,
+            None => {
+                let unknown = self.file_viewed.iter().filter(|v| v.is_none()).count();
+                let text = if unknown > 0 {
+                    format!("no unviewed file; {unknown} not known")
+                } else {
+                    "no unviewed file".to_owned()
+                };
+                self.note(&text);
+            }
+        }
+    }
+
+    /// `z` (NEX-156): show or fold the lines of generated files. The row
+    /// on top stays, or its file's header when it folds away.
+    fn toggle_generated(&mut self) {
+        let row = self.layout().rows.get(self.top).copied();
+        let file = self.file_at(self.top);
+        self.open_generated = !self.open_generated;
+        let kept = row.and_then(|r| self.layout().rows.binary_search(&r).ok());
+        self.top = kept
+            .or_else(|| file.and_then(|i| self.layout().files.get(i).copied()))
+            .unwrap_or(0)
+            .min(self.max_top());
     }
 
     /// Files matching the picker's text, as indices.
@@ -295,8 +501,11 @@ impl DiffView {
             Step::Open => self.picker = Some(p),
             Step::Closed => {}
             Step::Chosen(row) => {
-                if let Some(i) = row.and_then(|r| self.picked(p.query()).get(r).copied()) {
-                    self.top = self.file_rows()[i];
+                if let Some(at) = row
+                    .and_then(|r| self.picked(p.query()).get(r).copied())
+                    .and_then(|i| self.layout().files.get(i).copied())
+                {
+                    self.top = at;
                 }
             }
         }
@@ -313,6 +522,7 @@ impl DiffView {
         let Some(i) = d.files().iter().position(|f| f.path == path) else {
             return;
         };
+        self.coloured.insert(path.to_owned());
         let start = d.file_rows[i];
         let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
         let rows = d.rows[start..end]
@@ -389,6 +599,28 @@ impl DiffView {
                 t.warn,
             ));
         }
+        // GitHub's Viewed marks (NEX-156): only when they are for this
+        // head. A file without a mark is not known, never "unviewed".
+        if self.viewed_known() {
+            let seen = self
+                .file_viewed
+                .iter()
+                .filter(|v| **v == Some(Viewed::Viewed))
+                .count();
+            let unknown = self.file_viewed.iter().filter(|v| v.is_none()).count();
+            let mut text = format!(" · {seen}/{} viewed", self.file_viewed.len());
+            if unknown > 0 {
+                text.push_str(&format!(", {unknown} not known"));
+            }
+            // Before the head and the age: a narrow header keeps it.
+            spans.insert(5, Span::raw(text));
+        }
+        if let Some(e) = &self.viewed_error {
+            spans.push(Span::styled(
+                format!(" · viewed marks not read: {}", clean(e)),
+                t.warn,
+            ));
+        }
         if let Some((text, bad)) = &self.said {
             let style = if *bad { t.alert } else { t.dim };
             spans.push(Span::styled(format!(" · {}", clean(text)), style));
@@ -427,29 +659,23 @@ impl DiffView {
     ) -> Line<'static> {
         let t = ctx.theme;
         match row {
-            Row::File(i) => {
-                let f = &self.files()[*i];
-                let name = match &f.previous_path {
-                    Some(old) if *old != f.path => {
-                        format!("{} {} {}", clean(old), t.icons.crumb, clean(&f.path))
-                    }
-                    _ => clean(&f.path),
+            Row::File(i) => self.file_line(*i, ctx, cols),
+            Row::Generated(n) => {
+                let files = if *n == 1 { "file" } else { "files" };
+                let text = if self.open_generated {
+                    format!(
+                        "   {n} generated {files} shown · {} folds them",
+                        KEYS[FOLD].hint
+                    )
+                } else {
+                    format!(
+                        "   {n} generated {files} folded · {} shows them",
+                        KEYS[FOLD].hint
+                    )
                 };
-                let threads = match self.file_threads.get(*i) {
-                    Some(0) | None => String::new(),
-                    Some(1) => " · 1 thread".into(),
-                    Some(n) => format!(" · {n} threads"),
-                };
-                let head = format!(
-                    "{} {} {name}  +{} -{}{threads} ",
-                    t.icons.rule,
-                    f.status.letter(),
-                    f.additions,
-                    f.deletions
-                );
-                let fill = cols.saturating_sub(width(&head));
-                Line::styled(format!("{head}{}", t.icons.rule.repeat(fill)), t.title)
+                Line::styled(text, t.dim)
             }
+            Row::Folded => Line::styled("   generated file, folded", t.dim),
             Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.dim),
             Row::Hunk(h) => Line::styled(format!(" {}", clean(h)), t.hunk),
             Row::Line(LineRow {
@@ -537,6 +763,163 @@ impl DiffView {
                 }
                 Line::from(spans)
             }
+        }
+    }
+
+    /// File `i`'s header: its path (a rename as old › new), its counts,
+    /// threads, marks and place, "file 3/8" (NEX-156). The path is cut in
+    /// the middle so the rest always shows.
+    fn file_line(&self, i: usize, ctx: &Ctx<'_>, cols: usize) -> Line<'static> {
+        let t = ctx.theme;
+        let Some(f) = self.files().get(i) else {
+            return Line::default();
+        };
+        let name = match &f.previous_path {
+            Some(old) if *old != f.path => {
+                format!("{} {} {}", clean(old), t.icons.crumb, clean(&f.path))
+            }
+            _ => clean(&f.path),
+        };
+        let mut tail = format!("  +{} -{}", f.additions, f.deletions);
+        match self.file_threads.get(i) {
+            Some(0) | None => {}
+            Some(1) => tail.push_str(" · 1 thread"),
+            Some(n) => tail.push_str(&format!(" · {n} threads")),
+        }
+        if self.diff.as_ref().is_some_and(|d| d.generated[i]) {
+            tail.push_str(" · generated");
+        }
+        match self.file_viewed.get(i).copied().flatten() {
+            Some(Viewed::Viewed) => tail.push_str(" · viewed"),
+            Some(Viewed::Changed) => tail.push_str(" · changed since viewed"),
+            Some(Viewed::Unviewed) | None => {}
+        }
+        tail.push_str(&format!(" · file {}/{} ", i + 1, self.files().len()));
+        let lead = format!("{} {} ", t.icons.rule, f.status.letter());
+        // Two rule cells stay at the end.
+        let room = cols.saturating_sub(width(&lead) + width(&tail) + 2);
+        let name = fit_middle(&name, room.max(8), t.icons.ellipsis);
+        let head = format!("{lead}{name}{tail}");
+        let fill = cols.saturating_sub(width(&head));
+        Line::styled(format!("{head}{}", t.icons.rule.repeat(fill)), t.title)
+    }
+
+    /// The rows from `top`. When the first row is inside a file, that
+    /// file's header takes the first line, so the file in view is always
+    /// named (NEX-156).
+    fn render_rows(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        let Some(d) = self.diff.as_ref() else {
+            return;
+        };
+        if d.files().is_empty() {
+            frame.render_widget(Line::styled("   No changed files.", ctx.theme.dim), area);
+            return;
+        }
+        // Line numbers as wide as the largest in the diff.
+        let num_w = d.number_width;
+        let cols = usize::from(area.width);
+        let mut lines: Vec<Line> = self
+            .layout()
+            .rows
+            .iter()
+            .skip(self.top)
+            .take(usize::from(area.height))
+            .map(|&r| self.row_line(r, &d.rows[r], ctx, num_w, cols))
+            .collect();
+        if !matches!(self.row(self.top), Some(Row::File(_)))
+            && let (Some(first), Some(i)) = (lines.first_mut(), self.file_at(self.top))
+        {
+            *first = self.file_line(i, ctx, cols);
+        }
+        frame.render_widget(Paragraph::new(lines), area);
+    }
+
+    /// The file tree (NEX-156): folders first, then files, each with its
+    /// line counts and threads; a file shows its Viewed mark (unknown
+    /// when not read). The file in view is selected and kept on screen.
+    fn render_tree(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        let t = ctx.theme;
+        let Some(d) = self.diff.as_ref() else {
+            return;
+        };
+        let height = usize::from(area.height);
+        let cols = usize::from(area.width);
+        let here = self
+            .file_at(self.top)
+            .and_then(|i| self.tree_rows.get(i).copied());
+        let start = here
+            .map_or(0, |h| h.saturating_sub(height / 2))
+            .min(d.tree.len().saturating_sub(height));
+        let lines: Vec<Line> = d
+            .tree
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(height)
+            .map(|(k, row)| {
+                let indent = "  ".repeat(row.depth);
+                let (left, adds, dels, style) = match &row.node {
+                    TreeNode::Folder {
+                        name,
+                        additions,
+                        deletions,
+                        ..
+                    } => (
+                        format!(" {indent}{}/", clean(name)),
+                        *additions,
+                        *deletions,
+                        t.title,
+                    ),
+                    TreeNode::File { index, name } => {
+                        let mark = match self.file_viewed.get(*index).copied().flatten() {
+                            Some(Viewed::Viewed) => t.icons.viewed,
+                            Some(Viewed::Changed) => t.icons.changed,
+                            Some(Viewed::Unviewed) => " ",
+                            None => t.icons.unknown,
+                        };
+                        let style = if d.generated.get(*index).copied().unwrap_or(false) {
+                            t.dim
+                        } else {
+                            Style::new()
+                        };
+                        let f = &d.files()[*index];
+                        (
+                            format!(" {indent}{mark} {}", clean(name)),
+                            f.additions,
+                            f.deletions,
+                            style,
+                        )
+                    }
+                };
+                let threads = self.tree_threads.get(k).copied().unwrap_or(0);
+                let mut right = vec![
+                    Span::styled(format!(" +{adds}"), t.added),
+                    Span::styled(format!(" -{dels}"), t.removed),
+                ];
+                if threads > 0 {
+                    right.push(Span::styled(
+                        format!(" {}{threads}", t.icons.pending),
+                        t.warn,
+                    ));
+                }
+                right.push(Span::raw(" "));
+                let used: usize = right.iter().map(|s| width(&s.content)).sum();
+                let mut spans = vec![Span::styled(
+                    fit(&left, cols.saturating_sub(used), t.icons.ellipsis),
+                    style,
+                )];
+                spans.extend(right);
+                let line = Line::from(spans);
+                if Some(k) == here {
+                    line.style(t.selected)
+                } else {
+                    line
+                }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), area);
+        if let Some(h) = here.filter(|h| *h >= start) {
+            ctx.select_row(area, h - start);
         }
     }
 
@@ -633,7 +1016,10 @@ impl Component for DiffView {
 
     fn available(&self, index: usize) -> bool {
         match index {
-            FILE | PICK => !self.file_rows().is_empty(),
+            HUNK => !self.layout().hunks.is_empty(),
+            FILE | PICK | TREE => !self.files().is_empty(),
+            UNVIEWED => self.viewed_known(),
+            FOLD => self.has_generated(),
             _ => true,
         }
     }
@@ -663,17 +1049,29 @@ impl Component for DiffView {
         match (index, key.code) {
             (SCROLL, KeyCode::Char('k') | KeyCode::Up) => self.top = self.top.saturating_sub(1),
             (SCROLL, _) => self.top = (self.top + 1).min(self.max_top()),
+            (HUNK, KeyCode::Char('[')) => self.jump_hunk(false),
+            (HUNK, _) => self.jump_hunk(true),
             (FILE, KeyCode::Char('{')) => self.jump_file(false),
             (FILE, _) => self.jump_file(true),
             (PICK, _) => {
                 self.picker = Some(Filter::default());
             }
+            (TREE, _) => self.tree = !self.tree,
+            (UNVIEWED, _) => self.next_unviewed(),
+            (FOLD, _) => self.toggle_generated(),
             (PAGE, KeyCode::PageUp) => self.top = self.top.saturating_sub(page),
             (PAGE, KeyCode::Char('u')) if ctrl => self.top = self.top.saturating_sub(half),
             (PAGE, KeyCode::Char('d')) if ctrl => self.top = (self.top + half).min(self.max_top()),
             (PAGE, _) => self.top = (self.top + page).min(self.max_top()),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
-            (ENDS, _) => self.top = self.rows().len().saturating_sub(page).min(self.max_top()),
+            (ENDS, _) => {
+                self.top = self
+                    .layout()
+                    .rows
+                    .len()
+                    .saturating_sub(page)
+                    .min(self.max_top());
+            }
             (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
             (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
             (SIDEWAYS, _) => self.left = 0,
@@ -728,31 +1126,53 @@ impl Component for DiffView {
             Update::ColoursFailed { id, message } if id == self.id() => {
                 self.colour_error = Some(message.clone());
             }
+            Update::Viewed { id, viewed } if id == self.id() => {
+                self.viewed = Some(Arc::clone(viewed));
+                self.viewed_error = None;
+                self.map_viewed();
+            }
+            Update::ViewedFailed { id, message } if id == self.id() => {
+                self.viewed_error = Some(message.clone());
+            }
             _ => {}
         }
     }
 
+    /// The files in view and on the next page, in the user lane; the next
+    /// files after them, read ahead in the background lane (NEX-156). A
+    /// folded file shows no lines and is not asked for.
     fn wants_colour(&mut self) -> Option<Command> {
-        let d = self.diff.as_ref()?;
-        // The files on screen and on the next page.
+        let d = self.diff.clone()?;
+        let files = d.files();
         let first = self.file_at(self.top).unwrap_or(0);
         let last = self
             .file_at(self.top + 2 * self.page.get())
             .unwrap_or(first);
-        let paths: Vec<String> = d
-            .files()
-            .get(first..=last)?
-            .iter()
-            .filter(|f| f.patch.is_some() && !self.asked.contains(&f.path))
+        let shown = |i: &usize| self.open_generated || !d.generated[*i];
+        let wanted = |f: &FileDiff| f.patch.is_some() && !self.coloured.contains(&f.path);
+        let paths: Vec<String> = (first..=last.min(files.len().saturating_sub(1)))
+            .filter(shown)
+            .map(|i| &files[i])
+            .filter(|f| wanted(f) && !self.asked.contains(&f.path))
             .map(|f| f.path.clone())
             .collect();
-        if paths.is_empty() {
+        let ahead: Vec<String> = (last + 1..files.len())
+            .filter(shown)
+            .map(|i| &files[i])
+            .filter(|f| f.patch.is_some())
+            .take(AHEAD)
+            .filter(|f| wanted(f) && !self.asked.contains(&f.path) && !self.ahead.contains(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
+        if paths.is_empty() && ahead.is_empty() {
             return None;
         }
         self.asked.extend(paths.iter().cloned());
+        self.ahead.extend(ahead.iter().cloned());
         Some(Command::Colour {
             id: self.id().clone(),
             paths,
+            ahead,
         })
     }
 
@@ -762,21 +1182,30 @@ impl Component for DiffView {
         frame.render_widget(self.header_line(ctx), head);
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
-        if self.diff.as_ref().is_some_and(|d| d.files().is_empty()) {
-            frame.render_widget(Line::styled("   No changed files.", ctx.theme.dim), body);
+        // The tree beside the diff when there is room; else in its place.
+        let diff_area = match (self.tree, body.width >= TREE_BESIDE) {
+            (false, _) => Some(body),
+            (true, false) => {
+                self.render_tree(frame, body, ctx);
+                None
+            }
+            (true, true) => {
+                let side = (body.width / 3).clamp(24, 48);
+                let [tree, gap, rest] = Layout::horizontal([
+                    Constraint::Length(side),
+                    Constraint::Length(1),
+                    Constraint::Fill(1),
+                ])
+                .areas(body);
+                self.render_tree(frame, tree, ctx);
+                let bar = vec![Line::raw(ctx.theme.icons.border.vertical_left); height];
+                frame.render_widget(Paragraph::new(bar).style(ctx.theme.dim), gap);
+                Some(rest)
+            }
+        };
+        if let Some(area) = diff_area {
+            self.render_rows(frame, area, ctx);
         }
-        // Line numbers as wide as the largest in the diff.
-        let num_w = self.diff.as_ref().map_or(1, |d| d.number_width);
-        let cols = usize::from(body.width);
-        let lines: Vec<Line> = self
-            .rows()
-            .iter()
-            .enumerate()
-            .skip(self.top)
-            .take(height)
-            .map(|(at, r)| self.row_line(at, r, ctx, num_w, cols))
-            .collect();
-        frame.render_widget(Paragraph::new(lines), body);
         if let Some(p) = &self.picker {
             self.render_picker(frame, body, ctx, p);
         }
@@ -858,20 +1287,111 @@ mod tests {
         v.handle_key(KeyEvent::from(code));
     }
 
+    fn said(v: &DiffView) -> Option<&str> {
+        v.said.as_ref().map(|(s, _)| s.as_str())
+    }
+
+    /// NEX-156: `}` and `{` always go to the next or the previous file's
+    /// header, also from inside a file. At the last or the first file
+    /// nothing moves and the header says so.
     #[test]
     fn braces_jump_between_files() {
         let mut v = view();
-        assert_eq!(v.file_rows(), [0, 5, 9]);
+        assert_eq!(v.layout().files, [0, 5, 9]);
         press(&mut v, KeyCode::Char('}'));
         assert_eq!(v.top, 5);
         press(&mut v, KeyCode::Char('}'));
+        assert_eq!((v.top, said(&v)), (9, None));
         press(&mut v, KeyCode::Char('}'));
-        assert_eq!(v.top, 9, "stays on the last file");
+        assert_eq!((v.top, said(&v)), (9, Some("this is the last file")));
         press(&mut v, KeyCode::Char('j'));
         press(&mut v, KeyCode::Char('{'));
-        assert_eq!(v.top, 9, "inside a file: to its own header");
+        assert_eq!(v.top, 5, "inside a file: to the file before");
         press(&mut v, KeyCode::Char('{'));
+        assert_eq!(v.top, 0);
+        press(&mut v, KeyCode::Char('j'));
+        press(&mut v, KeyCode::Char('{'));
+        assert_eq!((v.top, said(&v)), (1, Some("this is the first file")));
+    }
+
+    /// NEX-156: `]` and `[` move between hunks, across files; the hunk
+    /// shows on the second line, under the file's header. From inside a
+    /// file they go to the next or the previous hunk of the scroll; at the
+    /// ends nothing moves and the header says so.
+    #[test]
+    fn brackets_jump_between_hunks() {
+        let mut v = view();
+        assert_eq!(v.layout().hunks, [1, 6, 10]);
+        press(&mut v, KeyCode::Char(']'));
         assert_eq!(v.top, 5);
+        press(&mut v, KeyCode::Char(']'));
+        assert_eq!(v.top, 9);
+        press(&mut v, KeyCode::Char(']'));
+        assert_eq!((v.top, said(&v)), (9, Some("this is the last hunk")));
+        press(&mut v, KeyCode::Char('['));
+        assert_eq!(v.top, 5);
+        press(&mut v, KeyCode::Char('['));
+        assert_eq!(v.top, 0);
+        press(&mut v, KeyCode::Char('['));
+        assert_eq!((v.top, said(&v)), (0, Some("this is the first hunk")));
+
+        // Two hunks in one file: from inside the first, to the second.
+        let mut v = DiffView::new(pr(), &[]);
+        v.set_diff(
+            rows(PrDiff {
+                files: vec![file("a.rs", "@@ -1 +1 @@\n-a\n+b\n@@ -10 +10 @@\n-c\n+d")],
+                files_total: 1,
+                ..view().diff.unwrap().diff.clone()
+            }),
+            true,
+        );
+        press(&mut v, KeyCode::Char('j'));
+        press(&mut v, KeyCode::Char('j'));
+        press(&mut v, KeyCode::Char(']'));
+        assert_eq!(v.top, 3, "hunk 2 shows under the header");
+        assert!(matches!(v.row(v.top + 1), Some(Row::Hunk(_))));
+        press(&mut v, KeyCode::Char('['));
+        assert_eq!(v.top, 0);
+    }
+
+    /// The first line names the file in view, with its place, once its
+    /// header has scrolled away (NEX-156).
+    #[test]
+    fn the_file_in_view_keeps_its_header() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let screen = |v: &DiffView| {
+            let mut term = Terminal::new(TestBackend::new(60, 5)).unwrap();
+            let links = crate::components::Links::default();
+            let selection = Cell::new(None);
+            let ctx = Ctx {
+                theme: &theme,
+                now_ms: 0,
+                account: None,
+                links: &links,
+                selection: &selection,
+            };
+            term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
+            let buf = term.backend().buffer().clone();
+            (0..5)
+                .map(|y| {
+                    (0..60)
+                        .map(|x| buf[(x, y)].symbol().to_owned())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut v = view();
+        press(&mut v, KeyCode::Char('}'));
+        press(&mut v, KeyCode::Char('j'));
+        press(&mut v, KeyCode::Char('j'));
+        let rows = screen(&v);
+        assert!(
+            rows[1].starts_with("─ M b.rs  +1 -1 · file 2/3 ──"),
+            "{rows:?}"
+        );
+        assert!(rows[2].contains("+ q"), "{rows:?}");
     }
 
     #[test]
@@ -921,7 +1441,10 @@ mod tests {
             let mut v = DiffView::new(pr(), threads);
             v.set_diff(view().diff.unwrap(), true);
             let lines: Vec<(LineKind, bool)> = v
-                .rows()
+                .diff
+                .as_ref()
+                .unwrap()
+                .rows
                 .iter()
                 .enumerate()
                 .filter_map(|(at, r)| match r {
@@ -980,7 +1503,10 @@ mod tests {
             true,
         );
         let changed: Vec<(LineKind, Vec<(usize, usize)>)> = v
-            .rows()
+            .diff
+            .as_ref()
+            .unwrap()
+            .rows
             .iter()
             .filter_map(|r| match r {
                 Row::Line(l) => {
@@ -997,5 +1523,146 @@ mod tests {
                 (LineKind::Added, vec![(6, 9)]),
             ]
         );
+    }
+
+    fn marks_for(head: &str, files: &[(&str, Viewed)]) -> Update {
+        Update::Viewed {
+            id: pr().id,
+            viewed: Arc::new(ViewedFiles {
+                head_oid: head.into(),
+                files: files.iter().map(|(p, v)| ((*p).to_owned(), *v)).collect(),
+                complete: true,
+                fetched_at_ms: 0,
+            }),
+        }
+    }
+
+    /// NEX-156: without marks, or with marks for another head, every file
+    /// is unknown and `n` does nothing. With marks, `n` goes to the next
+    /// file not viewed or changed since, after the last from the first; a
+    /// file GitHub gave no mark stays unknown.
+    #[test]
+    fn viewed_marks_are_unknown_until_read_for_this_head() {
+        use Viewed::{Changed, Viewed as Seen};
+        let mut v = view();
+        assert_eq!(v.file_viewed, [None, None, None]);
+        assert!(!v.available(UNVIEWED));
+        v.update(&marks_for(&"9".repeat(40), &[("a.rs", Seen)]));
+        assert_eq!(v.file_viewed, [None, None, None], "another head");
+        assert!(!v.available(UNVIEWED));
+        v.update(&marks_for(
+            &"a".repeat(40),
+            &[("a.rs", Seen), ("c.rs", Changed)],
+        ));
+        assert_eq!(v.file_viewed, [Some(Seen), None, Some(Changed)]);
+        press(&mut v, KeyCode::Char('n'));
+        assert_eq!(v.top, 9, "changed since viewed counts as unviewed");
+        press(&mut v, KeyCode::Char('n'));
+        assert_eq!((v.top, said(&v)), (9, None), "the only one, again");
+        v.update(&marks_for(
+            &"a".repeat(40),
+            &[("a.rs", Seen), ("c.rs", Seen)],
+        ));
+        press(&mut v, KeyCode::Char('n'));
+        assert_eq!(said(&v), Some("no unviewed file; 1 not known"));
+        // A new diff for the same head keeps the marks.
+        v.set_diff(view().diff.unwrap(), true);
+        assert_eq!(v.file_viewed, [Some(Seen), None, Some(Seen)]);
+    }
+
+    /// NEX-156: generated files are folded; `z` shows them and keeps the
+    /// row on top, or the header of a file that folds away.
+    #[test]
+    fn z_shows_and_folds_generated_files() {
+        let mut v = DiffView::new(pr(), &[]);
+        v.set_diff(
+            rows(PrDiff {
+                files: vec![
+                    file("Cargo.lock", "@@ -1 +1 @@\n-a\n+b"),
+                    file("src/a.rs", "@@ -1 +1 @@\n-m\n+n"),
+                ],
+                files_total: 2,
+                ..view().diff.unwrap().diff.clone()
+            }),
+            true,
+        );
+        assert!(v.available(FOLD));
+        assert!(!view().available(FOLD));
+        // Folded: count, Cargo.lock, folded, src/a.rs, hunk, m, n.
+        assert_eq!(v.layout().files, [1, 3]);
+        press(&mut v, KeyCode::Char('}'));
+        press(&mut v, KeyCode::Char('}'));
+        press(&mut v, KeyCode::Char('j'));
+        let row = v.layout().rows[v.top];
+        press(&mut v, KeyCode::Char('z'));
+        assert!(v.open_generated);
+        assert_eq!(v.layout().rows[v.top], row, "the same row on top");
+        press(&mut v, KeyCode::Char('{'));
+        press(&mut v, KeyCode::Char('j'));
+        press(&mut v, KeyCode::Char('z'));
+        assert_eq!(v.top, 1, "a folded line: its file's header");
+    }
+
+    /// NEX-156: colour is asked for the files in view in the user lane,
+    /// and for the next two files ahead; a file asked ahead is asked
+    /// again in view only if its colour has not come.
+    #[test]
+    fn colour_is_asked_for_the_view_and_two_files_ahead() {
+        let mut v = DiffView::new(pr(), &[]);
+        v.set_diff(
+            rows(PrDiff {
+                files: (0..6)
+                    .map(|i| file(&format!("{i}.rs"), "@@ -1 +1 @@\n-a\n+b"))
+                    .collect(),
+                files_total: 6,
+                ..view().diff.unwrap().diff.clone()
+            }),
+            true,
+        );
+        v.page.set(1);
+        let asked = |v: &mut DiffView| match v.wants_colour() {
+            Some(Command::Colour { paths, ahead, .. }) => (paths, ahead),
+            other => panic!("{other:?}"),
+        };
+        let names = |n: &[&str]| n.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(asked(&mut v), (names(&["0.rs"]), names(&["1.rs", "2.rs"])));
+        assert!(v.wants_colour().is_none());
+        v.set_colours("1.rs", &[None, None]);
+        press(&mut v, KeyCode::Char('}'));
+        press(&mut v, KeyCode::Char('}'));
+        // 1.rs came; 2.rs did not: asked again, in view; then two ahead.
+        assert_eq!(asked(&mut v), (names(&["2.rs"]), names(&["3.rs", "4.rs"])));
+    }
+
+    /// NEX-156: a folder counts the threads of all its files.
+    #[test]
+    fn the_tree_counts_threads_per_folder() {
+        let thread = |path: &str| ThreadRecord {
+            node_id: "T".into(),
+            path: path.into(),
+            line: Some(1),
+            original_line: None,
+            start_line: None,
+            diff_side: Some("RIGHT".into()),
+            is_resolved: false,
+            is_outdated: false,
+            comments: vec![],
+            comments_total: 0,
+            viewer_can_resolve: None,
+        };
+        let mut v = DiffView::new(pr(), &[thread("src/a/x.rs"), thread("src/b.rs")]);
+        v.set_diff(
+            rows(PrDiff {
+                files: ["src/a/x.rs", "src/b.rs", "z.rs"]
+                    .map(|p| file(p, "@@ -1 +1 @@\n-a\n+b"))
+                    .to_vec(),
+                files_total: 3,
+                ..view().diff.unwrap().diff.clone()
+            }),
+            true,
+        );
+        // src/, a/, x.rs, b.rs, z.rs
+        assert_eq!(v.tree_threads, [2, 1, 1, 1, 0]);
+        assert_eq!(v.tree_rows, [2, 3, 4]);
     }
 }

@@ -216,6 +216,9 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         ),
         // NEX-160: never a mark for "no conflicts".
         (i.conflict.into(), "conflicts with the base branch"),
+        // NEX-156: GitHub's Viewed marks, in the diff's file tree.
+        (i.viewed.into(), "viewed on GitHub (diff file tree)"),
+        (i.changed.into(), "changed since you viewed it"),
         ("C R M".into(), "list columns: CI, Review, conflicts"),
         (format!("+12 {}3", i.minus), "lines added and removed"),
         ("[draft]".into(), "a draft PR"),
@@ -1220,7 +1223,9 @@ impl App {
         let global = GLOBAL
             .iter()
             .enumerate()
-            .filter(|(i, e)| self.global_available(*i) && *i != HELP && hit(e))
+            .filter(|(i, e)| {
+                self.global_available(*i) && *i != HELP && hit(e) && !keys::shadowed(top, e)
+            })
             .map(|(i, _)| Row::Global(i));
         let symbols = symbols(&self.theme)
             .into_iter()

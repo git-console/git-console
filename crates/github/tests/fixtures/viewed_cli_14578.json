@@ -1,0 +1,50 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "headRefOid": "e15e40d099bb09c62c4bc549a0d58397917efb45",
+    "files": {
+     "totalCount": 8,
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": "OA"
+     },
+     "nodes": [
+      {
+       "path": "go.mod",
+       "viewerViewedState": "UNVIEWED"
+      },
+      {
+       "path": "go.sum",
+       "viewerViewedState": "UNVIEWED"
+      },
+      {
+       "path": "internal/build/build.go",
+       "viewerViewedState": "UNVIEWED"
+      },
+      {
+       "path": "pkg/cmd/extension/browse/browse.go",
+       "viewerViewedState": "UNVIEWED"
+      },
+      {
+       "path": "pkg/cmd/extension/browse/browse_test.go",
+       "viewerViewedState": "UNVIEWED"
+      },
+      {
+       "path": "pkg/cmd/extension/browse/model.go",
+       "viewerViewedState": "UNVIEWED"
+      },
+      {
+       "path": "pkg/cmd/extension/browse/model_test.go",
+       "viewerViewedState": "UNVIEWED"
+      },
+      {
+       "path": "pkg/cmd/extension/command.go",
+       "viewerViewedState": "UNVIEWED"
+      }
+     ]
+    }
+   }
+  }
+ }
+}

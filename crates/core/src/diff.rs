@@ -61,7 +61,64 @@ impl FileStatus {
     }
 }
 
+pub mod generated;
 pub mod rows;
+
+/// GitHub's "Viewed" mark of a file, for the viewer (NEX-156): the
+/// browser's checkbox in "Files changed". ngt reads it and never sets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Viewed {
+    Viewed,
+    Unviewed,
+    /// Marked viewed, and the file changed since (GitHub's `DISMISSED`).
+    Changed,
+}
+
+impl Viewed {
+    /// GitHub's `FileViewedState`. A value ngt does not know is `None`:
+    /// unknown, never "unviewed".
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "VIEWED" => Some(Self::Viewed),
+            "UNVIEWED" => Some(Self::Unviewed),
+            "DISMISSED" => Some(Self::Changed),
+            _ => None,
+        }
+    }
+
+    /// The value the cache stores.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Viewed => "viewed",
+            Self::Unviewed => "unviewed",
+            Self::Changed => "dismissed",
+        }
+    }
+
+    pub fn from_stored(s: &str) -> Option<Self> {
+        match s {
+            "viewed" => Some(Self::Viewed),
+            "unviewed" => Some(Self::Unviewed),
+            "dismissed" => Some(Self::Changed),
+            _ => None,
+        }
+    }
+}
+
+/// The Viewed marks of a PR's files, as one read got them (NEX-156).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewedFiles {
+    /// The PR's head when they were read: GitHub's marks are for the
+    /// files at this head.
+    pub head_oid: String,
+    /// Per path, in the host's order. A path not here is unknown.
+    pub files: Vec<(String, Viewed)>,
+    /// Every file the host lists was read. A cut list leaves the rest
+    /// unknown.
+    pub complete: bool,
+    /// When the read started.
+    pub fetched_at_ms: i64,
+}
 
 /// One file of a PR's diff.
 #[derive(Debug, Clone, PartialEq, Eq)]

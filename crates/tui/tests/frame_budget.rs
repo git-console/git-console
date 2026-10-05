@@ -300,6 +300,97 @@ fn a_big_diff_arrives_and_a_key_repaints_within_budget() {
     assert!(max < BUDGET, "max {max:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-156: the file tree at GitHub's limit, 3,000 files in nested
+/// folders, some generated, with the Viewed marks of every file. The
+/// diff and the marks arrive, then `}` and `n` move through the tree:
+/// each fits one frame.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_file_tree_at_its_limit_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::rows::DiffRows;
+    use ngt_core::diff::{FileDiff, FileStatus, PrDiff, Viewed, ViewedFiles};
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    let path = |i: usize| match i % 10 {
+        0 => format!("crates/c{}/Cargo.lock", i / 10),
+        _ => format!("crates/c{}/src/m{}/f{i}.rs", i / 100, i / 10),
+    };
+    let files: Vec<FileDiff> = (0..3_000)
+        .map(|i| FileDiff {
+            path: path(i),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 3,
+            deletions: 1,
+            patch: Some("@@ -1,2 +1,4 @@\n a\n-b\n+c\n+d\n+e".into()),
+            blob_oid: None,
+        })
+        .collect();
+    let head = "e".repeat(40);
+    let diff = PrDiff {
+        head_oid: head.clone(),
+        base_oid: "b".repeat(40),
+        base_ref: None,
+        files_total: 3_000,
+        files,
+        fetched_at_ms: 0,
+        blob_oids_known: true,
+    };
+    let viewed = ViewedFiles {
+        head_oid: head,
+        files: (0..3_000)
+            .map(|i| {
+                let v = if i % 7 == 0 {
+                    Viewed::Unviewed
+                } else {
+                    Viewed::Viewed
+                };
+                (path(i), v)
+            })
+            .collect(),
+        complete: true,
+        fetched_at_ms: 0,
+    };
+    let start = Instant::now();
+    let rows = std::sync::Arc::new(DiffRows::new(diff));
+    eprintln!("tree: built by the worker in {:?}", start.elapsed());
+    let id = queue::pr(0).id;
+    let start = Instant::now();
+    app.update(&ngt_core::session::Update::Diff {
+        id: id.clone(),
+        diff: rows,
+        current: true,
+    });
+    app.update(&ngt_core::session::Update::Viewed {
+        id,
+        viewed: std::sync::Arc::new(viewed),
+    });
+    app.handle_key(KeyEvent::from(KeyCode::Char('t')));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let arrival = start.elapsed();
+    eprintln!("tree: diff and marks arrive, t, frame: {arrival:?}");
+    assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+    let mut times = Vec::new();
+    for i in 0..200 {
+        let key = if i % 2 == 0 { '}' } else { 'n' };
+        let start = Instant::now();
+        app.handle_key(KeyEvent::from(KeyCode::Char(key)));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+    }
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(screen.contains("2571/3000 viewed"), "{screen}");
+    assert!(screen.contains("Cargo.lock"), "{screen}");
+    times.sort();
+    let (median, max) = (times[times.len() / 2], times[times.len() - 1]);
+    eprintln!("tree key to frame: median {median:?}, max {max:?}");
+    assert!(max < BUDGET, "max {max:?} ≥ {BUDGET:?}");
+}
+
 /// NEX-49: the feed at its limit (2,000 rows over 90 days): building the
 /// rows on arrival and every keystroke fit the frame budget.
 #[test]

@@ -2098,10 +2098,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 33 to 3, as a cache from an older release would be.
+    // Undo steps 34 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pull_requests DROP COLUMN mergeable_at_ms;
+        "DROP TABLE pr_viewed_files; DROP TABLE pr_viewed;
+         ALTER TABLE pull_requests DROP COLUMN mergeable_at_ms;
          ALTER TABLE pull_requests DROP COLUMN mergeable_head;
          ALTER TABLE pull_requests DROP COLUMN mergeable;
          ALTER TABLE pull_requests DROP COLUMN size_at_ms;
@@ -2532,6 +2533,71 @@ mod diffs {
             .unwrap();
         let stored = cache.get_pr_diff(id(1, 1)).await.unwrap().unwrap();
         assert_eq!(stored, diff("c", 9 * day, &["y.rs"]));
+    }
+
+    /// NEX-156: Viewed marks are their own read: never read is `None`,
+    /// not "unviewed"; a newer read replaces the whole set (a path it does
+    /// not list is unknown again); an older read changes nothing; storing
+    /// a diff keeps them; the database refuses a state it does not know.
+    #[tokio::test]
+    async fn viewed_marks_are_stored_whole_and_only_by_a_newer_read() {
+        use crate::diff::{Viewed, ViewedFiles};
+        let dir = Dir::new("viewed-store");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        assert_eq!(cache.get_pr_viewed(id(1, 1)).await.unwrap(), None);
+        let marks = |at: i64, files: &[(&str, Viewed)], complete| ViewedFiles {
+            head_oid: "e15e40d099bb09c62c4bc549a0d58397917efb45".into(),
+            files: files.iter().map(|(p, v)| ((*p).to_owned(), *v)).collect(),
+            complete,
+            fetched_at_ms: at,
+        };
+        let first = marks(
+            200,
+            &[("a.rs", Viewed::Viewed), ("b.rs", Viewed::Changed)],
+            true,
+        );
+        cache
+            .record_pr_viewed(id(1, 1), 200, first.clone())
+            .await
+            .unwrap();
+        assert_eq!(cache.get_pr_viewed(id(1, 1)).await.unwrap(), Some(first));
+        let newer = marks(300, &[("a.rs", Viewed::Unviewed)], false);
+        cache
+            .record_pr_viewed(id(1, 1), 300, newer.clone())
+            .await
+            .unwrap();
+        let older = marks(250, &[("c.rs", Viewed::Viewed)], true);
+        cache.record_pr_viewed(id(1, 1), 250, older).await.unwrap();
+        cache
+            .record_pr_diff(id(1, 1), 400, diff("d", 400, &["a.rs"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            cache.get_pr_viewed(id(1, 1)).await.unwrap(),
+            Some(newer.clone())
+        );
+        assert!(
+            cache.record_pr_viewed(id(9, 9), 500, newer).await.is_err(),
+            "marks for a PR the cache does not hold"
+        );
+        let conn = Connection::open(cache.path()).unwrap();
+        let insert = |state: &str| {
+            conn.execute(
+                "INSERT INTO pr_viewed_files (pr_pk, path, state)
+                 SELECT pr_pk, 'x.rs', ?1 FROM pr_viewed",
+                [state],
+            )
+        };
+        let bad = insert("maybe").unwrap_err().to_string();
+        assert!(
+            bad.contains("CHECK"),
+            "a state the schema does not know: {bad}"
+        );
+        assert_eq!(insert("viewed").unwrap(), 1);
     }
 
     /// NEX-107: pruning a PR removes the text of its diff's blobs too;

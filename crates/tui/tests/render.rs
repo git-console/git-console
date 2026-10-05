@@ -3183,7 +3183,8 @@ mod diff_view {
         assert!(screen.contains("let [_guard] = lock.lock();"), "{screen}");
         assert!(screen.contains("let [guard] = lock.lock();"), "{screen}");
         assert!(screen.contains("        drop(guard);"), "{screen}");
-        assert_eq!(screen.matches('[').count(), 2, "{screen}");
+        let body: String = screen.lines().skip(1).collect();
+        assert_eq!(body.matches('[').count(), 2, "{screen}");
     }
 
     /// The screen with a row of colour letters under each row: one per
@@ -3238,7 +3239,7 @@ mod diff_view {
         commands_of(h)
             .into_iter()
             .filter_map(|c| match c {
-                Command::Colour { id, paths } => Some((id, paths)),
+                Command::Colour { id, paths, .. } => Some((id, paths)),
                 _ => None,
             })
             .collect()
@@ -3571,6 +3572,157 @@ mod diff_view {
     #[test]
     fn diff_ascii_80x24() {
         insta::assert_snapshot!(diff_open(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-156: scrolled into a file, its header stays on the first line,
+    /// with its place.
+    fn scrolled_in(icons: IconSet) -> Harness {
+        let mut h = diff_open(icons);
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        h
+    }
+
+    #[test]
+    fn diff_sticky_header_80x24() {
+        let shot = scrolled_in(IconSet::Unicode).screen(80, 24);
+        assert!(
+            shot.lines().nth(2).is_some_and(|l| l.contains("file 1/5")),
+            "{shot}"
+        );
+        insta::assert_snapshot!(shot);
+    }
+
+    #[test]
+    fn diff_sticky_header_200x50() {
+        insta::assert_snapshot!(scrolled_in(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_sticky_header_ascii_80x24() {
+        insta::assert_snapshot!(scrolled_in(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The sample with two generated files and GitHub's Viewed marks:
+    /// one viewed, one changed since, one with no mark.
+    fn with_generated(icons: IconSet) -> Harness {
+        let mut d = sample();
+        d.files.insert(
+            1,
+            file(
+                "Cargo.lock",
+                "modified",
+                4,
+                4,
+                Some("@@ -1 +1 @@\n-version = 1\n+version = 2"),
+            ),
+        );
+        d.files
+            .push(file("web/package-lock.json", "modified", 900, 12, None));
+        d.files_total = 7;
+        let mut h = open_with(icons, false, d.clone());
+        let id = queue()[0].id.clone();
+        use ngt_core::diff::{Viewed, ViewedFiles};
+        h.app.update(&Update::Viewed {
+            id,
+            viewed: std::sync::Arc::new(ViewedFiles {
+                head_oid: d.head_oid.clone(),
+                files: vec![
+                    ("src/session.rs".into(), Viewed::Viewed),
+                    ("src/lock.rs".into(), Viewed::Changed),
+                    ("Cargo.lock".into(), Viewed::Unviewed),
+                    ("docs/SESSION.md".into(), Viewed::Unviewed),
+                    ("fixtures/big.json".into(), Viewed::Viewed),
+                    ("assets/logo.png".into(), Viewed::Unviewed),
+                ],
+                complete: false,
+                fetched_at_ms: NOW,
+            }),
+        });
+        h
+    }
+
+    #[test]
+    fn diff_folded_80x24() {
+        let h = with_generated(IconSet::Unicode);
+        let wide = h.screen(200, 24);
+        assert!(wide.contains("2/7 viewed, 1 not known"), "{wide}");
+        let shot = h.screen(80, 24);
+        assert!(shot.contains("2 generated files folded"), "{shot}");
+        insta::assert_snapshot!(shot);
+    }
+
+    #[test]
+    fn diff_folded_200x50() {
+        insta::assert_snapshot!(with_generated(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_folded_ascii_80x24() {
+        insta::assert_snapshot!(with_generated(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// `z` shows the generated files' lines; nothing was dropped.
+    #[test]
+    fn z_shows_generated_files() {
+        let mut h = with_generated(IconSet::Unicode);
+        assert!(!h.screen(120, 40).contains("version = 2"));
+        h.press(KeyCode::Char('z'));
+        let shot = h.screen(120, 40);
+        assert!(shot.contains("version = 2"), "{shot}");
+        assert!(shot.contains("2 generated files shown"), "{shot}");
+    }
+
+    /// NEX-156: in the diff `[` and `]` move between hunks, so the help
+    /// does not offer them as back and forward there; elsewhere it does.
+    #[test]
+    fn the_help_drops_global_keys_the_diff_takes() {
+        let mut h = diff_open(IconSet::Unicode);
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "forward");
+        assert!(
+            !h.screen(120, 40).contains("]          forward"),
+            "{}",
+            h.screen(120, 40)
+        );
+        let mut h = diff_open(IconSet::Unicode);
+        h.press(KeyCode::Char(']'));
+        let shot = h.screen(120, 40);
+        assert!(
+            shot.lines().nth(2).is_some_and(|l| l.contains("file 2/5")),
+            "] moved to the next hunk: {shot}"
+        );
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "forward");
+        assert!(
+            h.screen(120, 40).contains("]          forward"),
+            "{}",
+            h.screen(120, 40)
+        );
+    }
+
+    pub(super) fn with_tree(icons: IconSet) -> Harness {
+        let mut h = with_generated(icons);
+        h.press(KeyCode::Char('t'));
+        h.press(KeyCode::Char('}'));
+        h
+    }
+
+    #[test]
+    fn diff_tree_80x24() {
+        insta::assert_snapshot!(with_tree(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_tree_200x50() {
+        insta::assert_snapshot!(with_tree(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_tree_ascii_80x24() {
+        insta::assert_snapshot!(with_tree(IconSet::Ascii).screen(80, 24));
     }
 
     #[test]
@@ -4608,6 +4760,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ),
         ("pr view", opened_with(with_detail(MIN))),
         ("diff", diff_view::diff_open(IconSet::Unicode)),
+        ("diff tree", diff_view::with_tree(IconSet::Unicode)),
         (
             "file picker",
             with_keys(

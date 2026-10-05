@@ -86,6 +86,9 @@ struct State {
     /// Answers for `pr_diff`, and how many calls came.
     diffs: Mutex<VecDeque<Result<crate::diff::PrDiff>>>,
     diff_calls: AtomicU32,
+    /// Answers for `viewed_files` (NEX-156), and how many calls came.
+    viewed: Mutex<VecDeque<Result<crate::diff::ViewedFiles>>>,
+    viewed_calls: AtomicU32,
     /// Answers for `blobs` (NEX-72), and the oids each call asked for.
     blobs: Mutex<VecDeque<Result<BlobAnswer>>>,
     blob_calls: Mutex<Vec<Vec<String>>>,
@@ -290,6 +293,18 @@ impl Provider for Fake {
         self.0.diff_calls.fetch_add(1, Ordering::SeqCst);
         let next = self.0.diffs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no diff answer".into())))
+    }
+
+    async fn viewed_files(
+        &self,
+        _full_name: &str,
+        _number: u64,
+        _started_ms: i64,
+    ) -> Result<crate::diff::ViewedFiles> {
+        self.0.request("viewed_files").await;
+        self.0.viewed_calls.fetch_add(1, Ordering::SeqCst);
+        let next = self.0.viewed.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no viewed answer".into())))
     }
 
     async fn blobs(
@@ -3357,6 +3372,7 @@ mod diffs {
             run.send(Command::Colour {
                 id: pr_id(1),
                 paths: paths.clone(),
+                ahead: vec![],
             })
             .await;
             let u = run
@@ -3370,6 +3386,159 @@ mod diffs {
             );
         }
         assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
+    }
+
+    /// NEX-156: the file the user lands on is coloured first, in the user
+    /// lane; the files read ahead after it, in the background lane.
+    #[tokio::test(start_paused = true)]
+    async fn colour_ahead_goes_after_the_screen_in_the_background_lane() {
+        use crate::diff::Blob;
+        use crate::provider::Lane::{Background, User};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("colour-ahead").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let other = "abcdef0123456789abcdef0123456789abcdef01";
+        let mut d = named_diff();
+        d.files.push(FileDiff {
+            path: "c.rs".into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 1,
+            deletions: 1,
+            patch: Some("@@ -2 +2 @@\n-y\n+z".into()),
+            blob_oid: Some(other.into()),
+        });
+        cache.record_pr_diff(pr_id(1), clock(), d).await.unwrap();
+        state.blobs.lock().unwrap().extend([
+            Ok(vec![(
+                OID.into(),
+                Some(Blob::Text("fn a() {}\nlet x = 2;\n".into())),
+            )]),
+            Ok(vec![(other.into(), Some(Blob::Text("q\nz\n".into())))]),
+        ]);
+        run.send(Command::Colour {
+            id: pr_id(1),
+            paths: vec!["a.rs".into()],
+            ahead: vec!["c.rs".into()],
+        })
+        .await;
+        for want in ["a.rs", "c.rs"] {
+            let u = run
+                .until(|u| colours(u).is_some() || matches!(u, Update::ColoursFailed { .. }))
+                .await;
+            assert_eq!(colours(&u), Some(vec![(want.into(), 2)]), "{u:?}");
+        }
+        assert_eq!(
+            *state.blob_calls.lock().unwrap(),
+            [vec![OID.to_owned()], vec![other.to_owned()]]
+        );
+        assert_eq!(state.lanes_of("blobs"), [User, Background]);
+    }
+
+    fn marks(at: i64, files: &[(&str, crate::diff::Viewed)]) -> crate::diff::ViewedFiles {
+        crate::diff::ViewedFiles {
+            head_oid: HEAD.into(),
+            files: files.iter().map(|(p, v)| ((*p).to_owned(), *v)).collect(),
+            complete: true,
+            fetched_at_ms: at,
+        }
+    }
+
+    fn viewed_files(u: &Update) -> Option<Vec<(String, crate::diff::Viewed)>> {
+        match u {
+            Update::Viewed { viewed, .. } => Some(viewed.files.clone()),
+            _ => None,
+        }
+    }
+
+    /// NEX-156: a diff that needs no fetch sends the stored Viewed marks,
+    /// then reads them in the user lane and stores them. A failed read
+    /// says so and keeps the stored marks. Without stored marks, a failed
+    /// read stores nothing: unknown, never "unviewed".
+    #[tokio::test(start_paused = true)]
+    async fn the_diff_reads_viewed_marks_and_a_failure_keeps_them() {
+        use crate::diff::Viewed;
+        use crate::provider::Lane::User;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("viewed-read").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(pr_id(1), clock(), diff(HEAD))
+            .await
+            .unwrap();
+        state
+            .viewed
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 60,
+            }));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| matches!(u, Update::ViewedFailed { .. }))
+            .await;
+        assert_eq!(cache.get_pr_viewed(pr_id(1)).await.unwrap(), None);
+        assert!(!run.seen.iter().any(|u| viewed_files(u).is_some()));
+
+        let old = marks(clock() - 1_000, &[("a.rs", Viewed::Viewed)]);
+        cache
+            .record_pr_viewed(pr_id(1), clock() - 1_000, old.clone())
+            .await
+            .unwrap();
+        let fresh = marks(clock(), &[("a.rs", Viewed::Changed)]);
+        state.viewed.lock().unwrap().push_back(Ok(fresh.clone()));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let first = run.until(|u| viewed_files(u).is_some()).await;
+        assert_eq!(viewed_files(&first), Some(old.files));
+        let second = run.until(|u| viewed_files(u).is_some()).await;
+        assert_eq!(viewed_files(&second), Some(fresh.files.clone()));
+        let stored = cache.get_pr_viewed(pr_id(1)).await.unwrap().unwrap();
+        assert_eq!(stored.files, fresh.files);
+
+        state
+            .viewed
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Internal("boom".into())));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| matches!(u, Update::ViewedFailed { .. }))
+            .await;
+        assert_eq!(cache.get_pr_viewed(pr_id(1)).await.unwrap(), Some(stored));
+        assert_eq!(state.lanes_of("viewed_files"), [User, User, User]);
+    }
+
+    /// NEX-156: a fetched diff is followed by a read of its Viewed marks.
+    #[tokio::test(start_paused = true)]
+    async fn a_fetched_diff_reads_its_viewed_marks_after_it() {
+        use crate::diff::Viewed;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("viewed-after").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        let fresh = marks(clock(), &[("a.rs", Viewed::Viewed)]);
+        state.viewed.lock().unwrap().push_back(Ok(fresh.clone()));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let u = run.until(|u| viewed_files(u).is_some()).await;
+        assert_eq!(viewed_files(&u), Some(fresh.files));
+        let kinds: Vec<&str> = run
+            .seen
+            .iter()
+            .filter(|u| matches!(u, Update::Diff { .. } | Update::Viewed { .. }))
+            .map(Update::kind)
+            .collect();
+        assert_eq!(kinds, ["Diff", "Viewed"], "the diff first");
     }
 
     /// NEX-72: a refused, missing or rate-limited blob read says so; the
@@ -3406,6 +3575,7 @@ mod diffs {
             run.send(Command::Colour {
                 id: pr_id(1),
                 paths: vec!["a.rs".into()],
+                ahead: vec![],
             })
             .await;
             let u = run

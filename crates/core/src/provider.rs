@@ -159,6 +159,15 @@ pub trait Provider {
         started_ms: i64,
     ) -> impl Future<Output = Result<crate::diff::PrDiff>> + Send;
 
+    /// The viewer's Viewed marks on a PR's files, as one snapshot of its
+    /// head (NEX-156). Read only. `started_ms` is when the read started.
+    fn viewed_files(
+        &self,
+        full_name: &str,
+        number: u64,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::diff::ViewedFiles>> + Send;
+
     /// What changed between the viewer's review and the PR's head: new
     /// commits, force pushes and the paths that differ (NEX-38).
     fn since_review(
@@ -372,6 +381,15 @@ impl<P: Provider> Provider for Guarded<P> {
         started_ms: i64,
     ) -> impl Future<Output = Result<crate::diff::PrDiff>> + Send {
         self.inner.pr_diff(full_name, number, started_ms)
+    }
+
+    fn viewed_files(
+        &self,
+        full_name: &str,
+        number: u64,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::diff::ViewedFiles>> + Send {
+        self.inner.viewed_files(full_name, number, started_ms)
     }
 
     fn since_review(

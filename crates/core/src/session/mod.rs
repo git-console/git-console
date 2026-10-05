@@ -231,6 +231,17 @@ pub enum Update {
         id: PrId,
         message: String,
     },
+    /// The viewer's Viewed marks on a PR's files (NEX-156): the stored
+    /// ones when the diff opens, then a fresh read.
+    Viewed {
+        id: PrId,
+        viewed: std::sync::Arc<crate::diff::ViewedFiles>,
+    },
+    /// Reading the Viewed marks failed; stored ones, if any, stay.
+    ViewedFailed {
+        id: PrId,
+        message: String,
+    },
     /// A finished job's log, laid out as rows off the UI loop (NEX-31).
     JobLog {
         job_id: u64,
@@ -377,6 +388,8 @@ impl Update {
             Self::EventsChanged => "EventsChanged",
             Self::Diff { .. } => "Diff",
             Self::DiffFailed { .. } => "DiffFailed",
+            Self::Viewed { .. } => "Viewed",
+            Self::ViewedFailed { .. } => "ViewedFailed",
             Self::JobLog { .. } => "JobLog",
             Self::Searched { .. } => "Searched",
             Self::SearchFailed { .. } => "SearchFailed",
@@ -505,8 +518,14 @@ pub enum Command {
     Search { seq: u64, query: String },
     /// Colour these files of the PR's stored diff (NEX-72): read their
     /// text (stored, else from the host), then colour it in a worker.
-    /// Answered with `Colours` or `ColoursFailed`.
-    Colour { id: PrId, paths: Vec<String> },
+    /// Answered with `Colours` or `ColoursFailed`. `paths` are on screen:
+    /// the user waits, so they go first, in the user lane. `ahead` are the
+    /// next files, read in the background lane after them (NEX-156).
+    Colour {
+        id: PrId,
+        paths: Vec<String>,
+        ahead: Vec<String>,
+    },
     /// Open a page of the account's host in the browser (NEX-70).
     /// Answered with `Browsing`, then `BrowseFailed` if it did not open.
     Browse(crate::web::Page),
@@ -884,6 +903,8 @@ enum Done<P> {
     Diffed(PrId, PathBuf, Result<(crate::diff::rows::DiffRows, bool)>),
     /// Syntax colour, and the cache of the account it read.
     Coloured(PrId, PathBuf, Result<Coloured>),
+    /// A read of Viewed marks, and the cache of the account it wrote to.
+    ViewedRead(PrId, PathBuf, Result<crate::diff::ViewedFiles>),
     /// A job's log, laid out as rows.
     Logged(u64, Result<crate::ci_log::LogRows>),
     /// A search, and the cache of the account it read.
@@ -2462,16 +2483,17 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// Colour files of the stored diff (NEX-72). Runs as one job; the loop
-    /// queues the next request until it ends.
-    fn colour<'a>(&self, id: PrId, paths: Vec<String>) -> Pending<'a, P>
+    /// queues the next request until it ends. `user`: the files are on
+    /// screen and the user waits (NEX-154); else they are read ahead, in
+    /// the background lane (NEX-156).
+    fn colour<'a>(&self, id: PrId, paths: Vec<String>, user: bool) -> Pending<'a, P>
     where
         P: 'a,
     {
         let shown = self.shown.clone();
         let provider = self.provider.clone();
         let clock = self.clock;
-        // The files on screen and the next page: the user waits (NEX-154).
-        Box::pin(as_user(async move {
+        let job = async move {
             let Some((cache, _)) = shown else {
                 return Done::Coloured(
                     id,
@@ -2481,7 +2503,96 @@ impl<P: Provider + Send + Sync> Session<P> {
             };
             let result = colour_files(provider, &cache, &id, paths, clock).await;
             Done::Coloured(id, cache.path().to_owned(), result)
-        }))
+        };
+        if user {
+            Box::pin(as_user(job))
+        } else {
+            Box::pin(job)
+        }
+    }
+
+    /// Send a PR's stored Viewed marks, if any (NEX-156).
+    async fn stored_viewed(&self, id: &PrId) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return true;
+        };
+        match cache.get_pr_viewed(id.clone()).await {
+            Ok(Some(v)) => {
+                self.send(Update::Viewed {
+                    id: id.clone(),
+                    viewed: std::sync::Arc::new(v),
+                })
+                .await
+            }
+            Ok(None) => true,
+            Err(e) => {
+                self.send(Update::ViewedFailed {
+                    id: id.clone(),
+                    message: e.to_string(),
+                })
+                .await
+            }
+        }
+    }
+
+    /// Read the viewer's Viewed marks from the host and store them
+    /// (NEX-156). The diff shows them, so the user lane. `None` without
+    /// an account or a host.
+    fn read_viewed<'a>(&self, id: PrId) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let (cache, _) = self.shown.clone()?;
+        let provider = self.provider.clone()?;
+        let clock = self.clock;
+        Some(Box::pin(as_user(async move {
+            let result = async {
+                let pr = cache
+                    .get_pr(id.clone())
+                    .await?
+                    .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
+                let started = clock();
+                let viewed = provider
+                    .viewed_files(&pr.summary.pr_ref.full_name, id.number, started)
+                    .await?;
+                cache.record_pr_viewed(id.clone(), started, viewed).await?;
+                cache
+                    .get_pr_viewed(id.clone())
+                    .await?
+                    .ok_or_else(|| Error::Internal("the stored marks are gone".into()))
+            }
+            .await;
+            Done::ViewedRead(id, cache.path().to_owned(), result)
+        })))
+    }
+
+    async fn viewed_read(
+        &self,
+        id: PrId,
+        cache: PathBuf,
+        result: Result<crate::diff::ViewedFiles>,
+    ) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
+        }
+        let u = match result {
+            Ok(viewed) => Update::Viewed {
+                id,
+                viewed: std::sync::Arc::new(viewed),
+            },
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "reading viewed marks failed: {}",
+                    e.log_text()
+                );
+                Update::ViewedFailed {
+                    id,
+                    message: e.to_string(),
+                }
+            }
+        };
+        self.send(u).await
     }
 
     async fn coloured(&self, id: PrId, cache: PathBuf, result: Result<Coloured>) -> bool {
@@ -3050,10 +3161,14 @@ pub async fn run<P, C, F>(
     let mut search_pending: Option<Pending<'_, P>> = None;
     // One `:next` sync at a time (NEX-64).
     let mut next_pending: Option<Pending<'_, P>> = None;
-    // One colour job at a time; later requests wait in order (NEX-72).
+    // One colour job at a time (NEX-72). Files on screen wait at the
+    // front, the newest first; files read ahead at the back (NEX-156).
     let mut colour_pending: Option<Pending<'_, P>> = None;
-    let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>)> =
+    let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>, bool)> =
         std::collections::VecDeque::new();
+    // The Viewed marks of the diff on screen; a newer read replaces one
+    // still running (NEX-156).
+    let mut viewed_pending: Option<Pending<'_, P>> = None;
     let mut events_pending: Option<Pending<'_, P>> = None;
     let mut due_ms: Option<i64> = None;
     loop {
@@ -3258,22 +3373,31 @@ pub async fn run<P, C, F>(
                     }
                 },
                 Some(Command::OpenDiff(id)) => {
-                    let (alive, fetch) = s.open_diff(id).await;
+                    let (alive, fetch) = s.open_diff(id.clone()).await;
                     if fetch.is_some() {
-                        // A newer request replaces one still running.
+                        // A newer request replaces one still running. The
+                        // Viewed marks are read after it (NEX-156).
                         diff_pending = fetch;
+                    } else if alive {
+                        viewed_pending = s.read_viewed(id.clone());
                     }
-                    alive && s.activity(None).await
+                    alive && s.stored_viewed(&id).await && s.activity(None).await
                 }
                 Some(Command::Browse(page)) => s.browse(page).await,
                 Some(Command::Copy { page, what }) => s.copy(page, what).await,
                 Some(Command::CopyText(text)) => s.copy_text(text),
                 Some(Command::Doctor(args)) => s.doctor(args).await,
-                Some(Command::Colour { id, paths }) => {
+                Some(Command::Colour { id, paths, ahead }) => {
+                    if !paths.is_empty() {
+                        colour_queue.push_front((id.clone(), paths, true));
+                    }
+                    if !ahead.is_empty() {
+                        colour_queue.push_back((id, ahead, false));
+                    }
                     if colour_pending.is_none() {
-                        colour_pending = Some(s.colour(id, paths));
-                    } else {
-                        colour_queue.push_back((id, paths));
+                        colour_pending = colour_queue
+                            .pop_front()
+                            .map(|(id, paths, user)| s.colour(id, paths, user));
                     }
                     true
                 }
@@ -3342,6 +3466,7 @@ pub async fn run<P, C, F>(
                     | Done::Written(..)
                     | Done::Diffed(..)
                     | Done::Coloured(..)
+                    | Done::ViewedRead(..)
                     | Done::Logged(..)
                     | Done::Searched(..)
                     | Done::NextSynced(..)
@@ -3426,12 +3551,26 @@ pub async fn run<P, C, F>(
             done = async { diff_pending.as_mut().expect("guarded").await }, if diff_pending.is_some() => {
                 diff_pending = None;
                 match done {
-                    Done::Diffed(id, cache, result) => s.diffed(id, cache, result).await,
+                    Done::Diffed(id, cache, result) => {
+                        if result.is_ok() {
+                            viewed_pending = s.read_viewed(id.clone());
+                        }
+                        s.diffed(id, cache, result).await
+                    }
                     _ => unreachable!("only diffs run here"),
                 }
             },
+            done = async { viewed_pending.as_mut().expect("guarded").await }, if viewed_pending.is_some() => {
+                viewed_pending = None;
+                match done {
+                    Done::ViewedRead(id, cache, result) => s.viewed_read(id, cache, result).await,
+                    _ => unreachable!("only viewed reads run here"),
+                }
+            },
             done = async { colour_pending.as_mut().expect("guarded").await }, if colour_pending.is_some() => {
-                colour_pending = colour_queue.pop_front().map(|(id, paths)| s.colour(id, paths));
+                colour_pending = colour_queue
+                    .pop_front()
+                    .map(|(id, paths, user)| s.colour(id, paths, user));
                 match done {
                     Done::Coloured(id, cache, result) => s.coloured(id, cache, result).await,
                     _ => unreachable!("only colours run here"),

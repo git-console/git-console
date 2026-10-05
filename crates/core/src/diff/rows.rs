@@ -2,15 +2,28 @@
 //! per file, then its note or its hunks and lines. Built once per diff, on
 //! a blocking thread when the session reads the diff, so the UI loop only
 //! swaps the rows in and a frame reads only the rows it shows.
+//!
+//! NEX-156 adds two ways to show the rows (generated files open or
+//! folded) and the file tree. Both grow with the diff, so they are built
+//! here too.
 
+use std::collections::BTreeMap;
+
+use super::generated::generated;
 use super::{Changed, FileDiff, LineKind, PrDiff, pairs, parse_patch};
 use crate::text::shown_code;
 
 /// One row of the scroll.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
+    /// The diff has this many generated files (NEX-156): the first row,
+    /// when there are any.
+    Generated(usize),
     /// A file's header; the index into the diff's files.
     File(usize),
+    /// A generated file's lines are folded (NEX-156). Only the folded
+    /// layout shows it.
+    Folded,
     /// Why a file shows no lines. Our text or the parser's; clean it to
     /// show it.
     Note(String),
@@ -34,6 +47,44 @@ pub struct LineRow {
     pub raw: String,
 }
 
+/// The rows one way of showing the diff draws, in order (NEX-156).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Layout {
+    /// Indices into `DiffRows::rows`.
+    pub rows: Vec<usize>,
+    /// The place in `rows` of each file's header, by file index.
+    pub files: Vec<usize>,
+    /// The places in `rows` of the hunk headers, in order.
+    pub hunks: Vec<usize>,
+}
+
+/// One row of the file tree (NEX-156): folders first, then files, each
+/// by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeRow {
+    /// How many folders it is in.
+    pub depth: usize,
+    pub node: TreeNode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeNode {
+    /// A folder. A chain of folders that hold only one folder each shows
+    /// as one row (`src/core`), as GitHub's tree does.
+    Folder {
+        name: String,
+        additions: u64,
+        deletions: u64,
+        /// Files in it, at any depth.
+        files: usize,
+        /// The tree row after its last file.
+        end: usize,
+    },
+    /// A file, by its index into the diff's files, and its name in its
+    /// folder.
+    File { index: usize, name: String },
+}
+
 /// A diff and its rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffRows {
@@ -43,6 +94,21 @@ pub struct DiffRows {
     pub file_rows: Vec<usize>,
     /// Digits of the largest line number, at least 1.
     pub number_width: usize,
+    /// Per file: a tool writes it (`generated::generated`, NEX-156).
+    pub generated: Vec<bool>,
+    /// Every file with its lines.
+    pub open: Layout,
+    /// Generated files folded to their header and one line.
+    pub folded: Layout,
+    pub tree: Vec<TreeRow>,
+}
+
+/// Which layouts show a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum In {
+    Both,
+    Open,
+    Folded,
 }
 
 impl DiffRows {
@@ -50,12 +116,28 @@ impl DiffRows {
     /// Slow for a big diff (about 20 ms for 20,000 lines): never on the UI
     /// loop.
     pub fn new(diff: PrDiff) -> Self {
+        let generated: Vec<bool> = diff.files.iter().map(|f| generated(&f.path)).collect();
         let mut rows = Vec::new();
+        let mut shown = Vec::new();
+        let count = generated.iter().filter(|g| **g).count();
+        if count > 0 {
+            rows.push(Row::Generated(count));
+            shown.push(In::Both);
+        }
         let mut file_rows = Vec::with_capacity(diff.files.len());
         for (i, f) in diff.files.iter().enumerate() {
             file_rows.push(rows.len());
             rows.push(Row::File(i));
+            shown.push(In::Both);
+            let content = if generated[i] {
+                rows.push(Row::Folded);
+                shown.push(In::Folded);
+                In::Open
+            } else {
+                In::Both
+            };
             push_file(&mut rows, f);
+            shown.resize(rows.len(), content);
         }
         let number_width = rows
             .iter()
@@ -65,11 +147,33 @@ impl DiffRows {
             })
             .max()
             .unwrap_or(1);
+        let layout = |skip: In| {
+            let mut l = Layout::default();
+            for (at, (row, how)) in rows.iter().zip(&shown).enumerate() {
+                if *how == skip {
+                    continue;
+                }
+                match row {
+                    Row::File(_) => l.files.push(l.rows.len()),
+                    Row::Hunk(_) => l.hunks.push(l.rows.len()),
+                    _ => {}
+                }
+                l.rows.push(at);
+            }
+            l
+        };
+        let open = layout(In::Folded);
+        let folded = layout(In::Open);
+        let tree = tree(&diff.files);
         Self {
             diff,
             rows,
             file_rows,
             number_width,
+            generated,
+            open,
+            folded,
+            tree,
         }
     }
 
@@ -111,6 +215,90 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
             }
         }
     }
+}
+
+/// A folder of the tree while it is built.
+#[derive(Default)]
+struct Dir<'a> {
+    dirs: BTreeMap<&'a str, Dir<'a>>,
+    files: Vec<(&'a str, usize)>,
+}
+
+/// The file tree of `files` (NEX-156).
+fn tree(files: &[FileDiff]) -> Vec<TreeRow> {
+    let mut root = Dir::default();
+    for (i, f) in files.iter().enumerate() {
+        let (folders, name) = f.path.rsplit_once('/').unwrap_or(("", &f.path));
+        let mut dir = &mut root;
+        for part in folders.split('/').filter(|p| !p.is_empty()) {
+            dir = dir.dirs.entry(part).or_default();
+        }
+        dir.files.push((name, i));
+    }
+    let mut out = Vec::with_capacity(files.len());
+    put(&root, 0, files, &mut out);
+    out
+}
+
+/// Put the rows of `dir` at `depth` into `out`. Returns its added and
+/// removed lines and its file count.
+fn put(
+    dir: &Dir<'_>,
+    depth: usize,
+    files: &[FileDiff],
+    out: &mut Vec<TreeRow>,
+) -> (u64, u64, usize) {
+    let mut sum = (0, 0, 0);
+    for (name, first) in &dir.dirs {
+        let mut name = (*name).to_owned();
+        let mut sub = first;
+        while sub.files.is_empty()
+            && sub.dirs.len() == 1
+            && let Some((next, inner)) = sub.dirs.iter().next()
+        {
+            name.push('/');
+            name.push_str(next);
+            sub = inner;
+        }
+        let at = out.len();
+        out.push(TreeRow {
+            depth,
+            node: TreeNode::Folder {
+                name,
+                additions: 0,
+                deletions: 0,
+                files: 0,
+                end: 0,
+            },
+        });
+        let (a, d, n) = put(sub, depth + 1, files, out);
+        let after = out.len();
+        if let TreeNode::Folder {
+            additions,
+            deletions,
+            files,
+            end,
+            ..
+        } = &mut out[at].node
+        {
+            (*additions, *deletions, *files, *end) = (a, d, n, after);
+        }
+        sum = (sum.0 + a, sum.1 + d, sum.2 + n);
+    }
+    let mut own = dir.files.clone();
+    own.sort_unstable();
+    for (name, index) in own {
+        let f = &files[index];
+        sum = (sum.0 + f.additions, sum.1 + f.deletions, sum.2 + 1);
+        out.push(TreeRow {
+            depth,
+            node: TreeNode::File {
+                index,
+                name: name.to_owned(),
+            },
+        });
+    }
+    sum
 }
 
 #[cfg(test)]
@@ -157,7 +345,9 @@ mod tests {
             .rows
             .iter()
             .map(|r| match r {
+                Row::Generated(n) => format!("generated {n}"),
                 Row::File(i) => format!("file {i}"),
+                Row::Folded => "folded".into(),
                 Row::Note(n) => format!("note {n}"),
                 Row::Hunk(h) => format!("hunk {h}"),
                 Row::Line(l) => format!("{:?} {:?}", l.kind, l.text),
@@ -188,5 +378,122 @@ mod tests {
         assert_eq!(added.raw, "\ty 👋🏽", "raw text kept for syntax colour");
         let changed: Vec<(usize, usize)> = added.changed.iter().map(|r| (r.start, r.end)).collect();
         assert_eq!(changed, [(5, 7)], "the added word, on the shown text");
+        // Without generated files both layouts show every row.
+        assert_eq!(d.open, d.folded);
+        assert_eq!(d.open.rows, (0..d.rows.len()).collect::<Vec<_>>());
+        assert_eq!(d.open.files, [0, 5, 7]);
+        assert_eq!(d.open.hunks, [1, 8, 11]);
+    }
+
+    /// NEX-156: generated files are counted at the top and folded to their
+    /// header and one line; open, they show every line. Nothing is
+    /// dropped: both layouts have every file.
+    #[test]
+    fn generated_files_fold_and_are_counted() {
+        let d = rows(vec![
+            file("Cargo.lock", Some("@@ -1 +1 @@\n-a\n+b")),
+            file("src/a.rs", Some("@@ -1 +1 @@\n-m\n+n")),
+            file("web/package-lock.json", None),
+        ]);
+        assert_eq!(d.generated, [true, false, true]);
+        assert_eq!(d.rows[0], Row::Generated(2));
+        let shown = |l: &Layout| -> Vec<String> {
+            l.rows
+                .iter()
+                .map(|&r| match &d.rows[r] {
+                    Row::Generated(n) => format!("{n} generated"),
+                    Row::File(i) => d.files()[*i].path.clone(),
+                    Row::Folded => "folded".into(),
+                    Row::Note(_) => "note".into(),
+                    Row::Hunk(_) => "hunk".into(),
+                    Row::Line(l) => l.text.clone(),
+                })
+                .collect()
+        };
+        assert_eq!(
+            shown(&d.folded),
+            [
+                "2 generated",
+                "Cargo.lock",
+                "folded",
+                "src/a.rs",
+                "hunk",
+                "m",
+                "n",
+                "web/package-lock.json",
+                "folded",
+            ]
+        );
+        assert_eq!(
+            shown(&d.open),
+            [
+                "2 generated",
+                "Cargo.lock",
+                "hunk",
+                "a",
+                "b",
+                "src/a.rs",
+                "hunk",
+                "m",
+                "n",
+                "web/package-lock.json",
+                "note",
+            ]
+        );
+        assert_eq!(d.folded.files, [1, 3, 7]);
+        assert_eq!(d.folded.hunks, [4]);
+        assert_eq!(d.open.files, [1, 5, 9]);
+        assert_eq!(d.open.hunks, [2, 6]);
+    }
+
+    /// NEX-156: the tree lists folders first, then files, each by name;
+    /// a folder that holds only one folder joins it; each folder counts
+    /// its lines and files at any depth.
+    #[test]
+    fn the_tree_puts_folders_first_with_their_counts() {
+        let mut files = vec![
+            file("README.md", None),
+            file("src/b.rs", None),
+            file("src/core/a.rs", None),
+            file("src/a.rs", None),
+            file("docs/specs/x/y.md", None),
+            file("Cargo.lock", None),
+        ];
+        for (i, f) in files.iter_mut().enumerate() {
+            f.additions = 10 * i as u64;
+            f.deletions = i as u64;
+        }
+        let d = rows(files);
+        let tree: Vec<String> = d
+            .tree
+            .iter()
+            .map(|t| {
+                let pad = "  ".repeat(t.depth);
+                match &t.node {
+                    TreeNode::Folder {
+                        name,
+                        additions,
+                        deletions,
+                        files,
+                        end,
+                    } => format!("{pad}{name}/ +{additions} -{deletions} {files} files, to {end}"),
+                    TreeNode::File { index, name } => format!("{pad}{name} #{index}"),
+                }
+            })
+            .collect();
+        assert_eq!(
+            tree,
+            [
+                "docs/specs/x/ +40 -4 1 files, to 2",
+                "  y.md #4",
+                "src/ +60 -6 3 files, to 7",
+                "  core/ +20 -2 1 files, to 5",
+                "    a.rs #2",
+                "  a.rs #3",
+                "  b.rs #1",
+                "Cargo.lock #5",
+                "README.md #0",
+            ]
+        );
     }
 }

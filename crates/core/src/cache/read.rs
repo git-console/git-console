@@ -1099,6 +1099,66 @@ pub(super) fn get_pr_diff(
     }))
 }
 
+/// A PR's stored Viewed marks (NEX-156), or `None` if never read.
+pub(super) fn get_pr_viewed(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<Option<crate::diff::ViewedFiles>> {
+    use crate::diff::{Viewed, ViewedFiles};
+    if &id.host != host {
+        return Ok(None);
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let head = tx
+        .query_row(
+            "SELECT v.pr_pk, v.head_oid, v.complete, v.fetched_at_ms
+             FROM pr_viewed v JOIN pull_requests p ON p.pk = v.pr_pk
+             WHERE p.repo_db_id = ?1 AND p.number = ?2",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read viewed marks", e))?;
+    let Some((pk, head_oid, complete, fetched_at_ms)) = head else {
+        return Ok(None);
+    };
+    let mut stmt = tx
+        .prepare_cached("SELECT path, state FROM pr_viewed_files WHERE pr_pk = ?1 ORDER BY path")
+        .map_err(|e| Error::cache("prepare viewed marks", e))?;
+    let rows = stmt
+        .query_map([pk], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| Error::cache("read viewed marks", e))?;
+    let mut files = Vec::new();
+    for row in rows {
+        let (path, state) = row.map_err(|e| Error::cache("read a viewed mark", e))?;
+        let state = Viewed::from_stored(&state).ok_or_else(|| corrupt("viewed state", &state))?;
+        files.push((path, state));
+    }
+    drop(stmt);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Some(ViewedFiles {
+        head_oid,
+        files,
+        complete,
+        fetched_at_ms,
+    }))
+}
+
 /// Stored blobs among `oids` (NEX-72); an oid not stored is left out.
 pub(super) fn get_blobs(
     conn: &Connection,

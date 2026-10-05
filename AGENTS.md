@@ -739,6 +739,18 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   stored state never goes back, and a list older than the stored runs
   changes nothing (`write::old_copy`). Old copies cannot be fetched on
   demand: test with a real list cut for an earlier date range.
+- Diff positions (NEX-156): the view scrolls a `diff::rows::Layout`
+  (generated files folded or open), not `DiffRows::rows`. `top` is a
+  place in `layout().rows`; threads and syntax colour stay keyed by the
+  row index. The first line is the file's header when the top row is
+  inside a file, so a jump to a hunk puts `top` one place before it.
+- A view key wins over a `GLOBAL` key: the diff's `[`/`]` are hunks, not
+  back and forward. The help leaves out a global entry the top view
+  takes (`keys::shadowed`).
+- `viewerViewedState` is per viewer and per head: show marks only when
+  their `head_oid` is the diff's head. ngt may not set marks to record a
+  fixture (read-only): the VIEWED and DISMISSED cases change values of
+  a real answer in the test.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

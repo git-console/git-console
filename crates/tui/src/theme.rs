@@ -55,6 +55,9 @@ pub struct Icons {
     pub crumb: &'static str,
     /// After a pre-release's tag name (NEX-65). Not one cell in ascii.
     pub pre: &'static str,
+    /// A file marked viewed on GitHub, and one changed since (NEX-156).
+    pub viewed: &'static str,
+    pub changed: &'static str,
 }
 
 impl Icons {
@@ -77,6 +80,8 @@ impl Icons {
             ellipsis: "⋯",
             crumb: "›",
             pre: "ᵖ",
+            viewed: "✓",
+            changed: "↻",
         };
         match set {
             IconSet::Unicode => unicode,
@@ -103,6 +108,8 @@ impl Icons {
                 ellipsis: "~",
                 crumb: ">",
                 pre: "+pre",
+                viewed: "v",
+                changed: "c",
             },
         }
     }
@@ -297,6 +304,8 @@ mod tests {
                 i.unknown,
                 i.sort_desc,
                 i.ellipsis,
+                i.viewed,
+                i.changed,
             ] {
                 assert_eq!(Span::raw(g).width(), 1, "{set:?} {g:?}");
             }
@@ -524,6 +533,8 @@ mod tests {
                 i.ellipsis,
                 i.crumb,
                 i.pre,
+                i.viewed,
+                i.changed,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }
