@@ -34,7 +34,7 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Local storage | Locked | rusqlite, SQLite WAL, FTS5 | Cache is the source of truth for rendering; network only updates the cache |
 | First host | Locked | GitHub, via existing `gh` auth | GitLab second through the provider protocol; Azure DevOps, GHE, Gitea later |
 | Human-first, agent-usable | Locked | TUI, CLI and MCP share one core and one command grammar | The CLI is built. `ngt skill install` writes the agent skill for Claude Code, Codex and Copilot (NEX-164) |
-| MCP server | Decided 2026-10-05 | Not deferred: a small MCP server over the same core follows soon after the CLI work (NEX-174) | Founder, NEX-164. rmcp, stdio only, read-only by default, writes through the plan and `--confirm` rule. `ngt skill install` prints the client setup lines; it never edits other tools' config |
+| MCP server | Decided 2026-10-05 | Not deferred: a small MCP server over the same core follows soon after the CLI work (NEX-174) | Founder, NEX-164. rmcp, stdio only, read-only by default, writes through the plan and `--confirm` rule. `ngt skill install` prints the client setup lines; it never edits other tools' config. Phase 1 built (ADR 0028): `ngt mcp` with seven read tools and `pr_write_plan`; `--allow-writes` with `pr_write_send` is phase 2 |
 | Name | Open | Working title "next-gen tui" | Needs: short, lowercase, non-host-specific; crates.io, GitHub org and domain free together |
 | Licence | Open | Undecided | Report 3 proposes MIT OR Apache-2.0 with DCO; needs its own research before launch |
 | Multi-host as core wedge vs later delighter | Open | Design for it, ship GitHub only | Validate demand before investing in a second provider |
@@ -118,24 +118,25 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:pr` / `:pr --needs-review` | `tool pr list --needs-review --json --fields id,repo,title,ci,threads` | `pr_list` | read |
 | Enter on a PR | `tool pr show <id> --json` | `pr_show` | read |
 | `d` in list or PR view | `tool pr diff <id> [--file <path>]` | `pr_diff` | read |
-| `t` in PR view | `tool pr comments <id> --unresolved --json` | `pr_comments` | read |
+| `t` in PR view | `tool pr threads <id> --unresolved --json` (built, NEX-81) | `pr_threads` (built, NEX-174) | read |
+| Merge line in PR view | `tool pr status <id> --json` (built, NEX-101) | `pr_status` (built, NEX-174) | read |
 | `C` in list or PR view / `:ci <pr>` (built, NEX-31) | not in the CLI yet | — | read |
-| `:ci` (built for the section on screen, NEX-31) / `:ci --failed --since 24h` | `tool ci failures --since 24h --json` | `ci_failures` | read |
+| `:ci` (built for the section on screen, NEX-31) / `:ci --failed --since 24h` | `tool ci failures <id> --json` (built for one PR, NEX-81) | `ci_failures` (built, NEX-174) | read |
 | `l` on a job | `tool ci log <run-id> --tail` (NDJSON stream) | `ci_log` | stream |
-| `:search <q>` (built, NEX-32; `/` stays the list filter) | `tool search <q> --json` (built) | `search` | read, local FTS5 |
+| `:search <q>` (built, NEX-32; `/` stays the list filter) | `tool search <q> --json` (built) | `search` (built, NEX-174) | read, local FTS5 |
 | `:xray pr <id>` | `tool pr tree <id> --json` | `pr_tree` | read |
-| `:next` (view: NEX-64 part 2) | `tool next --json` (built, NEX-64) | `next` | read |
+| `:next` (view: NEX-64 part 2) | `tool next --json` (built, NEX-64) | `next` (built, NEX-174) | read |
 | `:pulse` | `tool pulse --json` | `pulse` | read |
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
-| `v` on a PR (ADR 0019) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_approve` | write, confirmed |
-| `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_resolve` | write, confirmed |
-| `:activity` (`A`) | `tool activity --ndjson [--after <cursor>]` | later | read, built (NEX-49, NEX-62) |
-| `:landed` (`L`) | `tool landed --ndjson` | later | read, built (NEX-50, NEX-62) |
+| `v` on a PR (ADR 0019) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` (dry run, built, NEX-174); `pr_write_send` later | write, confirmed |
+| `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` (dry run, built, NEX-174); `pr_write_send` later | write, confirmed |
+| `:activity` (`A`) | `tool activity --ndjson [--after <cursor>]` | `activity` (built, NEX-174) | read, built (NEX-49, NEX-62) |
+| `:landed` (`L`) | `tool landed --ndjson` | `landed` (built, NEX-174) | read, built (NEX-50, NEX-62) |
 | `:fleet <filter>` | `tool fleet merge --filter "author:bot ci:pass" --dry-run` | `fleet_preview` | bulk, dry-run first |
 | none | `tool agent-context <id> --format md` | `agent_context` | read, untrusted text tagged |
 | `w` on a PR | `tool watch pr <id>` (NDJSON events) | none | stream |
 
-Merge (`m`) is dropped (NEX-30): the browser does it better. Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`); Ctrl and a letter switches something on or off (Ctrl-D drafts; founder, 2026-10-05, NEX-159). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`.
+Merge (`m`) is dropped (NEX-30): the browser does it better. Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`); Ctrl and a letter switches something on or off (Ctrl-D drafts; founder, 2026-10-05, NEX-159). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`. Each MCP tool runs its CLI command and returns its `--json` object (`docs/specs/cli.md`, "ngt mcp").
 
 Output rules for the CLI: human text on a TTY, JSON when piped; `--json` everywhere, `--ndjson` and `--fields` on the record commands; `NO_COLOR` turns colour off; errors as JSON on stderr with `code` and `remediation`; exit statuses in `docs/specs/cli.md`. The MCP tool list stays small and lazy-loaded; a short skill file and `AGENTS.md` teach agents the entry point and progressive `--help` discovery.
 

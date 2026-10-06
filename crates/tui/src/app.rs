@@ -949,6 +949,9 @@ impl App {
             grammar::Command::Skill(_) => {
                 return Err("skill runs in a shell: ngt skill install".into());
             }
+            grammar::Command::Mcp(_) => {
+                return Err("mcp runs in a shell: an MCP client starts ngt mcp".into());
+            }
             grammar::Command::Next => {
                 self.bar = None;
                 // Opened, the view asks for the queue (`reopen`).

@@ -1,0 +1,122 @@
+# 0028. rmcp for the MCP server (`ngt mcp`)
+
+Date: 2026-10-06
+Status: Accepted 2026-10-06. The founder chose rmcp, stdio only, no
+macros, read-only by default, in NEX-174 (2026-10-05); this ADR records
+the vetting.
+
+## Context
+NEX-164 (2026-10-05) decided that a small MCP server over the same core
+follows the CLI work soon. Agents in Claude Code, Codex, Copilot and
+Cursor then read ngt's records without a shell. The server must:
+
+- speak MCP over stdio only (no HTTP: DNS rebinding, CVE-2025-49596);
+- keep stdout for JSON-RPC alone, and logs in ngt's log file;
+- run the code the CLI runs, one tool per command, with no second
+  implementation;
+- follow the protocol as it changes: three revisions in 2025 and the
+  stateless revision 2026-07-28, which drops the `initialize` handshake.
+
+## Decision
+Depend on `rmcp` 3.5.0 in `crates/mcp`, with
+`default-features = false, features = ["server", "transport-io"]`. No
+`macros` (no `#[tool]` proc macros, no `pastey`), no HTTP transport, no
+client, no auth.
+
+- `crates/mcp` implements `ServerHandler` by hand: `get_info`,
+  `list_tools`, `call_tool`. The tool list is a static table
+  (`TOOLS`): names, one- or two-sentence descriptions, input schemas
+  that mirror the CLI flags, and output schemas trimmed from
+  `records::json_schema` (founder decision: the top-level shape and key
+  fields; the full schema is `ngt schema`).
+- A tool call builds the CLI's command line (`--flag=value`, values
+  after `--`), parses it with the CLI's own `Cli`, and runs it through
+  `ngt_cli::run` with `--json`. No argument can become `--confirm` or
+  `--body-file`; a parsed line that holds either is refused before it
+  runs.
+- `serverInfo` is `ngt` and ngt's version, not rmcp's default (the
+  crate name `rmcp`).
+- The binary caps the `rmcp` log target at `info`, whatever `NGT_LOG`
+  says: rmcp logs every request and whole tool results at `debug`, and
+  results hold host text (ADR 0008: host text never reaches the log).
+
+What it adds to `Cargo.lock`:
+
+| Crate | Version | Licence | Why |
+|---|---|---|---|
+| rmcp | 3.5.0 | see below | the SDK |
+| chrono | 0.4.45 | MIT OR Apache-2.0 | rmcp's model types (`now`, `serde`) |
+| uuid | 1.27.0 | Apache-2.0 OR MIT | `server` feature (task IDs) |
+| tracing-attributes | 0.1.31 | MIT | rmcp turns on tracing's default features |
+| iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | chrono's `now` (built on every target) |
+| iana-time-zone-haiku | 0.1.2 | MIT OR Apache-2.0 | Haiku only |
+| android_system_properties | 0.1.6 | MIT OR Apache-2.0 | Android only |
+| windows-core, -implement, -interface | 0.62.2, 0.60.2, 0.59.3 | MIT OR Apache-2.0 | Windows only |
+
+`schemars`, `serde`, `serde_json`, `thiserror`, `tokio`, `tokio-util`,
+`futures`, `pin-project-lite` and `tracing` were already in the lock.
+rmcp's `server` feature turns on schemars' `chrono04` feature.
+cargo-deny passes (advisories, bans, licences, sources); cargo-shear
+finds no unused dependency.
+
+**Licence.** crates.io says Apache-2.0. The crate package holds no
+licence file. The repository's `LICENSE` (tag `rmcp-v3.5.0`) says the
+project moves from MIT to Apache-2.0: new contributions are Apache-2.0;
+contributions of authors who did not agree to relicense stay MIT. It
+holds both texts. So the code is under Apache-2.0 and MIT in parts. Both
+are on the cargo-deny allow list; a release must ship both notices.
+
+**MSRV.** rmcp 3.5.0 declares 1.88; uuid 1.27.0 declares 1.89. ngt pins
+1.98.1.
+
+**tracing.** rmcp asks for tracing with default features, which adds
+`attributes` (`tracing-attributes`, the `#[instrument]` macro) to the
+`std` that ngt already had. Checked with `cargo tree -e features -i
+tracing`: no `log` feature, and rmcp installs no subscriber. ngt's only
+subscriber writes to the log file, so the TUI still prints nothing to
+stderr. The end-to-end test `mcp::a_client_lists_and_calls_the_tools`
+checks that stderr stays empty and that stdout holds only JSON-RPC
+lines.
+
+**Build script.** rmcp has a `build.rs` that runs `git config
+core.hooksPath .githooks` when the directory two levels above the crate
+holds `.githooks` and `.git`. In the cargo registry that is
+`~/.cargo/registry/src`, which holds neither; vendored at
+`vendor/rmcp`, it would be our repository root, which has no
+`.githooks`. It does nothing for us; vendor it with this in mind.
+
+## Why
+- rmcp is the official Rust SDK, in Tier 1 of the MCP SDK tiers (67 of
+  67 server conformance tests). It supports the `initialize` handshake
+  and the stateless revision 2026-07-28 in one server: clients of both
+  kinds work without code in ngt.
+- Without `macros` the tools stay plain data: the size gate, the golden
+  `tools/list` and the additive-only gate read the same table that the
+  server sends.
+
+Alternatives:
+- **Our own JSON-RPC over stdio.** About 700 lines for the handshake,
+  version negotiation, `tools/list`, `tools/call`, cancellation and
+  errors, and then every protocol revision by hand (four since
+  2024-11-05, the last one stateless). The protocol code would be more
+  of ngt than the tools.
+- **rust-mcp-sdk, pmcp, turbomcp.** None of them is the official SDK,
+  which the MCP project keeps in step with each spec revision and tests
+  for conformance. Each puts a second party between the spec and ngt,
+  for the same three requests.
+
+## Consequences
+- **Churn.** rmcp shipped three majors in 2026 (1.0.0 on 2026-03-03,
+  2.0.0 on 2026-06-29, 3.0.0 on 2026-07-28) and 37 releases in the
+  year. Expect a major upgrade each time the spec changes. Our surface is
+  small (`ServerHandler`, `Tool`, `CallToolResult`, `serve`, `stdio`),
+  and the end-to-end tests drive the real binary with raw JSON-RPC, so
+  an upgrade shows its breaks in tests, not in clients.
+- A tool's input or output may only grow: the golden `tools/list`
+  (`crates/mcp/src/snapshots/ngt_mcp__tests__tools_list.snap`) and its
+  gate refuse a removed tool, argument, field, type or value, and a new
+  required argument. `tools/list` must stay under 12 KB (10,260 bytes
+  with the eight tools of phase 1).
+- Writes (`pr_write_send`, `--allow-writes`) are phase 2 of NEX-174.
+  Read-only mode and `provider::Guarded` stay in force under the server,
+  as under the CLI.

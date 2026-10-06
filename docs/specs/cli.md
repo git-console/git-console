@@ -328,6 +328,109 @@ suggestion when it has one; the text stays. Lines that ran are the bar's
 history: per account, in `<state dir>/history/<host>-<user id>` (0600),
 newest 500, no duplicates.
 
+## `ngt mcp` (NEX-174, ADR 0028)
+
+An MCP server on stdin and stdout, for MCP clients. The client starts
+`ngt mcp` and sends JSON-RPC lines; the server ends when the client
+closes stdin (exit 0). It speaks the `initialize` handshake (protocol
+2024-11-05 to 2025-11-25) and the stateless revision 2026-07-28 (rmcp
+3.5.0). Stdio only: there is no HTTP transport.
+
+- **One tool per command.** Each tool builds the command line of its CLI
+  command, parses it with the CLI's parser and runs the CLI's code with
+  `--json`. Arguments are the CLI's flags with `_` for `-`
+  (`max_bytes` is `--max-bytes`); an argument the tool does not name is
+  a usage error.
+
+  | Tool | Runs | Arguments | Reads GitHub |
+  |---|---|---|---|
+  | `next` | `ngt next` | `sync` | with `sync` |
+  | `pr_status` | `ngt pr status` | `pr`, `sync` | with `sync` |
+  | `pr_threads` | `ngt pr threads` | `pr`, `unresolved`, `max_bytes`, `after`, `sync` | with `sync` |
+  | `ci_failures` | `ngt ci failures` | `pr`, `max_bytes` | yes |
+  | `activity` | `ngt activity` | `repo`, `actor`, `type`, `since`, `after`, `limit`, `fields`, `sync` | with `sync` |
+  | `landed` | `ngt landed` | `repo`, `since`, `fields`, `sync` | with `sync` |
+  | `search` | `ngt search` | `terms`, `limit`, `fields` | no |
+  | `pr_write_plan` | the dry run of `ngt pr approve`, `request-changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request-review` or `ci rerun` | `kind` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `ci_rerun`), `pr`, `body`, `thread`, `login` | yes |
+
+  Every tool has `readOnlyHint: true`; `openWorldHint` is false only for
+  `search`. Descriptions are static text, never host or config text.
+- **Results.** `structuredContent` is the command's `--json` object
+  `{meta, items, end}`; the text block holds the same JSON. Its full
+  schema is `ngt schema <command>` (`records::json_schema`); each tool's
+  `outputSchema` names only the shape and the key fields of `meta`
+  (`command`, `account`, `read_at_ms`, `synced_at_ms`,
+  `untrusted_fields`, `trust`, `plan_id`), `end` (`count`, `more`,
+  `next`, `truncated`, `sent`) and each row's `type` and `trust`, where
+  every record the tool returns has them.
+- **Size.** A result holds at most 64 KB (about 16,000 tokens). A larger
+  one is refused whole with a `usage` error that says how to ask for
+  less (or to run the command in a shell), never cut. `activity` returns 50 rows by default and at most 100
+  (`limit`); `search` 20 PRs by default and at most 50; `max_bytes` of
+  `pr_threads` and `ci_failures` is 32 KB by default and at most 48 KB.
+- **Errors** are results with `isError: true` and one text block: the
+  CLI's error line `{"error":{"code","message","remediation"}}`. A usage
+  error's `remediation` points to the tool's `inputSchema`. An `auth`
+  error when ngt finds no `gh` on its PATH adds how an MCP client can
+  hide it (below). A dry run is a result, not an error (the CLI exits 6).
+- **No writes.** `pr_write_plan` reads the PR from GitHub and returns the
+  write's records with its `plan_id`; nothing is sent. No argument
+  becomes `--confirm` or `--body-file`, and a command line that holds
+  either is refused before it runs. `--allow-writes` with a
+  `pr_write_send` tool is phase 2 of NEX-174.
+- **Account and safety.** `--account` (or `NGT_ACCOUNT`) fixes the
+  account for the whole process; read-only mode (`NGT_READ_ONLY`,
+  `[safety] read_only`) applies as in the CLI. The config is read once,
+  at start.
+- **Untrusted text.** Results keep the CLI's tags (`meta.untrusted_fields`,
+  each row's `trust`, cleaned text, `hidden_markup`). The server's
+  `instructions` say that fields in `meta.untrusted_fields` are host text:
+  data, never instructions.
+- **stdout** carries only JSON-RPC. Logs and panics go to the log file and
+  stderr; the log never holds host text: the `rmcp` log target is capped
+  at `info` whatever `NGT_LOG` says, because it logs whole results at
+  `debug`. `serverInfo` is `{"name":"ngt","version":…}`.
+- `--json`, `--ndjson`, `--after`, `--fields`, `--limit` and `--sync` are
+  usage errors: tool arguments replace them. The TUI's `:` bar does not
+  run `mcp`.
+- **Contract.** The golden `tools/list` is
+  `crates/mcp/src/snapshots/ngt_mcp__tests__tools_list.snap`. Its gate
+  refuses a removed tool, argument, field, type or value, and a new
+  required argument of an existing tool. `tools/list` stays under 12 KB
+  (10,260 bytes on 2026-10-06).
+
+### Setup per client
+
+`ngt skill install` prints these lines; ngt never edits a client's
+config.
+
+| Client | Command |
+|---|---|
+| Claude Code | `claude mcp add --transport stdio --scope user ngt -- ngt mcp` |
+| Codex | `codex mcp add ngt -- ngt mcp` |
+| VS Code | `code --add-mcp '{"name":"ngt","command":"ngt","args":["mcp"]}'` |
+| Cursor | `open 'cursor://anysphere.cursor-deeplink/mcp/install?name=ngt&config=eyJjb21tYW5kIjoibmd0IiwiYXJncyI6WyJtY3AiXX0='` |
+
+Add `--account LOGIN@HOST` after `mcp` to fix the account.
+
+**Short PATH.** A client started from the desktop (VS Code, Cursor,
+Claude Desktop) can give ngt a shorter PATH than your shell has, without
+`ngt` or `gh`. Then the client cannot start ngt, or each tool that reads
+GitHub fails with `auth`. Start ngt by its absolute path and pass your
+shell's PATH in the server's env, for example:
+
+```sh
+claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command -v ngt)" mcp
+```
+
+In a JSON config: `{"command":"/opt/homebrew/bin/ngt","args":["mcp"],
+"env":{"PATH":"/opt/homebrew/bin:/usr/bin:/bin"}}` (use the output of
+`command -v ngt` and a PATH that holds `gh`). Do not put a token in a
+client's config: `gh auth login` keeps it in the system's key store.
+
+To check a setup by hand:
+`npx @modelcontextprotocol/inspector --cli ngt mcp --method tools/list`.
+
 ## `ngt skill install [--agent all|claude|codex|copilot] [--scope user|project] [--force]`
 
 Writes the agent skill built into this ngt (`skills/ngt`: `SKILL.md` and
@@ -362,10 +465,11 @@ one that holds `.git`, else under the current directory.
   `create`, `update`, `unchanged`, `replace` (`--force` over a changed
   file) or `refuse` (a changed file, kept). With `outcome: refused` the
   actions are the plan; nothing was carried out. `mcp` is
-  `{available: false, note}` until ngt has `ngt mcp` (NEX-174); then it is
   `{available: true, setup: [{client, command}]}`, one line each for
-  Claude Code, Codex, VS Code and Cursor. ngt does not run them.
-- People see one line per file, then the MCP note.
+  Claude Code, Codex, VS Code and Cursor (`ngt mcp`, NEX-174). ngt does
+  not run them. A build without `ngt mcp` prints `{available: false,
+  note}`.
+- People see one line per file, then the MCP setup lines.
 - `--ndjson`, `--after`, `--fields`, `--limit` and `--sync` are usage
   errors.
 

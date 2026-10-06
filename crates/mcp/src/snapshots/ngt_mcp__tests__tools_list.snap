@@ -1,0 +1,843 @@
+---
+source: crates/mcp/src/tests.rs
+expression: now
+---
+{
+  "tools": [
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "What waits on me"
+      },
+      "description": "The pull requests that wait on the user, each with its reason codes, others' PRs first.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "sync": {
+            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "next",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "pr"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "What waits on me"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Why a PR waits"
+      },
+      "description": "Whether a pull request can merge, and what blocks it, in the order to act on.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "pr": {
+            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pr"
+        ],
+        "type": "object"
+      },
+      "name": "pr_status",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "pr_status"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Why a PR waits"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Review threads"
+      },
+      "description": "A pull request's review threads with file, line, diff end, comments and the ID to reply to or resolve each.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "description": "The `end.next` of an earlier call: only threads with a comment since then.",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 32768,
+            "description": "The budget for all text, in bytes.",
+            "maximum": 49152,
+            "minimum": 8192,
+            "type": "integer"
+          },
+          "pr": {
+            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "type": "boolean"
+          },
+          "unresolved": {
+            "description": "Only threads that are not resolved.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pr"
+        ],
+        "type": "object"
+      },
+      "name": "pr_threads",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "thread"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Review threads"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Why CI failed"
+      },
+      "description": "Why a pull request's CI failed: each failed check with its annotations and the log lines around each error. Reads GitHub.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "max_bytes": {
+            "default": 32768,
+            "description": "The budget for all text, in bytes.",
+            "maximum": 49152,
+            "minimum": 1024,
+            "type": "integer"
+          },
+          "pr": {
+            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pr"
+        ],
+        "type": "object"
+      },
+      "name": "ci_failures",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "annotation",
+                    "job"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Why CI failed"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Activity"
+      },
+      "description": "Pushes, force pushes and merges in the user's repos, in the order ngt stored them; pass `end.next` as `after` to go on without gaps.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "description": "Only this person (login).",
+            "type": "string"
+          },
+          "after": {
+            "description": "The `end.next` of an earlier call.",
+            "type": "string"
+          },
+          "fields": {
+            "description": "Only these row fields (`ngt schema` names them).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "default": 50,
+            "description": "Rows per call.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "repo": {
+            "description": "Only this repo (owner/name).",
+            "type": "string"
+          },
+          "since": {
+            "description": "How far back: 30m, 12h or 7d. Default: 7d.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "type": "boolean"
+          },
+          "type": {
+            "description": "Only these kinds. Branch events show only when asked.",
+            "items": {
+              "enum": [
+                "push",
+                "force-push",
+                "merge",
+                "branch"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "activity",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "event"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Activity"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Landed"
+      },
+      "description": "What landed on the default branches of the user's repos, each commit with its PR, CI and first release.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "description": "Only these row fields (`ngt schema` names them).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "repo": {
+            "description": "Only this repo (owner/name).",
+            "type": "string"
+          },
+          "since": {
+            "description": "How far back: 30m, 12h or 7d, at most 30d. Default: 1d.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "landed",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "landed",
+                    "branch"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Landed"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Search"
+      },
+      "description": "Cached pull requests (title, body, comments, commits) and landed commits that hold every term, best first. The cache only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "description": "Only these row fields (`ngt schema` names them).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "default": 20,
+            "description": "At most this many PRs.",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "terms": {
+            "description": "The terms; a PR must hold them all.",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "terms"
+        ],
+        "type": "object"
+      },
+      "name": "search",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "pr",
+                    "commit"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Search"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
+        "title": "Plan a write"
+      },
+      "description": "What a review write or a CI re-run would send, with its plan_id. A dry run: it reads GitHub and sends nothing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "approve, request_changes, comment, reply: the text.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "The write.",
+            "enum": [
+              "approve",
+              "request_changes",
+              "comment",
+              "reply",
+              "resolve",
+              "unresolve",
+              "ready",
+              "draft",
+              "request_review",
+              "ci_rerun"
+            ],
+            "type": "string"
+          },
+          "login": {
+            "description": "request_review: the login of a user who reviewed the PR.",
+            "type": "string"
+          },
+          "pr": {
+            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "type": "string"
+          },
+          "thread": {
+            "description": "reply, resolve, unresolve: the thread ID (PRRT_…) from pr_threads.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "pr"
+        ],
+        "type": "object"
+      },
+      "name": "pr_write_plan",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "sent": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "write",
+                    "rerun"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "plan_id": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Plan a write"
+    }
+  ]
+}

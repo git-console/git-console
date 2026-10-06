@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt mcp`: an MCP server on stdin and stdout. Its tools `next`,
+  `pr_status`, `pr_threads`, `ci_failures`, `activity`, `landed` and
+  `search` run the CLI commands and return their `--json` object;
+  `pr_write_plan` shows what a review write or a CI re-run would send,
+  and sends nothing. `--account` fixes the account; read-only mode
+  holds. `ngt skill install` now prints the setup line for Claude Code,
+  Codex, VS Code and Cursor (NEX-174, ADR 0028).
 - `ngt skill install [--agent all|claude|codex|copilot] [--scope
   user|project] [--force]` writes the agent skill where Claude Code
   (`.claude/skills/ngt`), Codex and GitHub Copilot (`.agents/skills/ngt`)

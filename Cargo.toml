@@ -27,6 +27,7 @@ ngt-proto = { path = "crates/proto" }
 ngt-github = { path = "crates/github" }
 ngt-cli = { path = "crates/cli" }
 ngt-tui = { path = "crates/tui" }
+ngt-mcp = { path = "crates/mcp" }
 
 clap = { version = "4.6.7", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 shlex = "2.0.1"
@@ -57,6 +58,8 @@ syntect = { version = "5.3.0", default-features = false, features = ["parsing", 
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
 # ADR 0027: PR descriptions. No default features: no HTML writer, no getopts.
 pulldown-cmark = { version = "0.13.4", default-features = false }
+# ADR 0028: `ngt mcp`. The server over stdio only; no macros, no HTTP.
+rmcp = { version = "3.5.0", default-features = false, features = ["server", "transport-io"] }
 
 # Tests only
 insta = { version = "1.48.0", features = ["json"] }

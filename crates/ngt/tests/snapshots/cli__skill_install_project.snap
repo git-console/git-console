@@ -51,8 +51,25 @@ expression: golden(&out)
     }
   ],
   "mcp": {
-    "available": false,
-    "note": "ngt has no MCP server yet; agents run the ngt commands that the skill names."
+    "available": true,
+    "setup": [
+      {
+        "client": "Claude Code",
+        "command": "claude mcp add --transport stdio --scope user ngt -- ngt mcp"
+      },
+      {
+        "client": "Codex",
+        "command": "codex mcp add ngt -- ngt mcp"
+      },
+      {
+        "client": "VS Code",
+        "command": "code --add-mcp '{\"name\":\"ngt\",\"command\":\"ngt\",\"args\":[\"mcp\"]}'"
+      },
+      {
+        "client": "Cursor",
+        "command": "open 'cursor://anysphere.cursor-deeplink/mcp/install?name=ngt&config=eyJjb21tYW5kIjoibmd0IiwiYXJncyI6WyJtY3AiXX0='"
+      }
+    ]
   },
   "outcome": "installed",
   "scope": "project",

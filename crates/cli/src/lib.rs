@@ -497,6 +497,8 @@ where
         // It needs no account, cache or config: the binary runs it
         // first (`skill::install`).
         Command::Skill(_) => Err(Error::Internal("skill runs before this point".into())),
+        // It serves until stdin closes: the binary runs it (`ngt_mcp`).
+        Command::Mcp(_) => Err(Error::Internal("mcp runs before this point".into())),
         // Doctor must run even when the config is broken, so the binary
         // runs it before loading the config (`crates/ngt/src/doctor.rs`).
         Command::Doctor(_) => Err(Error::Internal("doctor runs before this point".into())),

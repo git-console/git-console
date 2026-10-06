@@ -1154,6 +1154,38 @@ pub fn document(command: Option<&str>) -> crate::Result<serde_json::Value> {
     }))
 }
 
+/// The JSON Schema of what `ngt <command> --json` prints: one object
+/// `{meta, items, end}`, with the `meta` record, the row records and the
+/// `end` record of [`schema_of`]. `ngt mcp` returns this object
+/// (NEX-174). `None` for a command without records or without `--json`
+/// (`watch pr` prints one record per line).
+pub fn json_schema(command: &str) -> Option<serde_json::Value> {
+    use serde_json::{Value, json};
+    if command == "watch pr" {
+        return None;
+    }
+    let root = schema_of(command)?.to_value();
+    let (mut meta, mut end, mut rows) = (None, None, Vec::new());
+    for record in root["oneOf"].as_array()? {
+        match record["properties"]["type"]["const"].as_str()? {
+            "meta" => meta = Some(record.clone()),
+            "end" => end = Some(record.clone()),
+            _ => rows.push(record.clone()),
+        }
+    }
+    Some(json!({
+        "$schema": root["$schema"],
+        "type": "object",
+        "required": ["meta", "items", "end"],
+        "properties": {
+            "meta": meta?,
+            "items": { "type": "array", "items": { "oneOf": rows } },
+            "end": end?,
+        },
+        "$defs": root.get("$defs").cloned().unwrap_or(Value::Null),
+    }))
+}
+
 /// The contract of a schema document as `path: type` and `path = value`
 /// lines, one per field type and fixed value, `$ref`s resolved. A line
 /// that disappears is a removed or renamed field, a narrowed type, or a
@@ -1161,59 +1193,6 @@ pub fn document(command: Option<&str>) -> crate::Result<serde_json::Value> {
 pub fn contract(document: &serde_json::Value) -> std::collections::BTreeSet<String> {
     use serde_json::Value;
     let mut out = std::collections::BTreeSet::new();
-    fn walk(
-        node: &Value,
-        path: &str,
-        root: &Value,
-        out: &mut std::collections::BTreeSet<String>,
-        depth: usize,
-    ) {
-        // Records nest a few levels; a cycle would be a bug in the types.
-        assert!(depth < 32, "the schema nests too deep at {path}");
-        let Value::Object(map) = node else {
-            return;
-        };
-        if let Some(Value::String(r)) = map.get("$ref") {
-            let name = r.trim_start_matches("#/$defs/");
-            if let Some(def) = root.get("$defs").and_then(|d| d.get(name)) {
-                walk(def, path, root, out, depth + 1);
-            }
-        }
-        for key in ["anyOf", "oneOf", "allOf"] {
-            if let Some(Value::Array(branches)) = map.get(key) {
-                for b in branches {
-                    walk(b, path, root, out, depth + 1);
-                }
-            }
-        }
-        match map.get("type") {
-            Some(Value::String(t)) => {
-                out.insert(format!("{path}: {t}"));
-            }
-            Some(Value::Array(ts)) => {
-                for t in ts.iter().filter_map(Value::as_str) {
-                    out.insert(format!("{path}: {t}"));
-                }
-            }
-            _ => {}
-        }
-        if let Some(c) = map.get("const") {
-            out.insert(format!("{path} = {c}"));
-        }
-        if let Some(Value::Array(values)) = map.get("enum") {
-            for v in values {
-                out.insert(format!("{path} = {v}"));
-            }
-        }
-        if let Some(Value::Object(props)) = map.get("properties") {
-            for (k, sub) in props {
-                walk(sub, &format!("{path}.{k}"), root, out, depth + 1);
-            }
-        }
-        if let Some(items) = map.get("items") {
-            walk(items, &format!("{path}[]"), root, out, depth + 1);
-        }
-    }
     // Each command's root is a `oneOf` of its records, each named by the
     // constant of its `type`: paths name the record, so a field two
     // records share is checked in each.
@@ -1223,12 +1202,12 @@ pub fn contract(document: &serde_json::Value) -> std::collections::BTreeSet<Stri
                 let kind = record["properties"]["type"]["const"]
                     .as_str()
                     .unwrap_or("?");
-                walk(record, &format!("{name}.{kind}"), root, &mut out, 0);
+                schema_lines(record, &format!("{name}.{kind}"), root, &mut out);
             }
         }
     }
     if let Some(error) = document.get("error") {
-        walk(error, "error", error, &mut out, 0);
+        schema_lines(error, "error", error, &mut out);
     }
     if let Some(Value::Object(codes)) = document.get("exit_statuses") {
         for (code, status) in codes {
@@ -1236,6 +1215,74 @@ pub fn contract(document: &serde_json::Value) -> std::collections::BTreeSet<Stri
         }
     }
     out
+}
+
+/// The `path: type` and `path = value` lines of one JSON Schema `node`
+/// under `path`; `$ref`s resolve in `root`'s `$defs`. The drift gates
+/// compare these lines: of the records here, and of the MCP tools in
+/// `ngt-mcp` (NEX-174).
+pub fn schema_lines(
+    node: &serde_json::Value,
+    path: &str,
+    root: &serde_json::Value,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    walk(node, path, root, out, 0);
+}
+
+fn walk(
+    node: &serde_json::Value,
+    path: &str,
+    root: &serde_json::Value,
+    out: &mut std::collections::BTreeSet<String>,
+    depth: usize,
+) {
+    use serde_json::Value;
+    // Records nest a few levels; a cycle would be a bug in the types.
+    assert!(depth < 32, "the schema nests too deep at {path}");
+    let Value::Object(map) = node else {
+        return;
+    };
+    if let Some(Value::String(r)) = map.get("$ref") {
+        let name = r.trim_start_matches("#/$defs/");
+        if let Some(def) = root.get("$defs").and_then(|d| d.get(name)) {
+            walk(def, path, root, out, depth + 1);
+        }
+    }
+    for key in ["anyOf", "oneOf", "allOf"] {
+        if let Some(Value::Array(branches)) = map.get(key) {
+            for b in branches {
+                walk(b, path, root, out, depth + 1);
+            }
+        }
+    }
+    match map.get("type") {
+        Some(Value::String(t)) => {
+            out.insert(format!("{path}: {t}"));
+        }
+        Some(Value::Array(ts)) => {
+            for t in ts.iter().filter_map(Value::as_str) {
+                out.insert(format!("{path}: {t}"));
+            }
+        }
+        _ => {}
+    }
+    if let Some(c) = map.get("const") {
+        out.insert(format!("{path} = {c}"));
+    }
+    if let Some(Value::Array(values)) = map.get("enum") {
+        for v in values {
+            out.insert(format!("{path} = {v}"));
+        }
+    }
+    if let Some(Value::Object(props)) = map.get("properties") {
+        for (k, sub) in props {
+            walk(sub, &format!("{path}.{k}"), root, out, depth + 1);
+        }
+    }
+    if let Some(items) = map.get("items") {
+        walk(items, &format!("{path}[]"), root, out, depth + 1);
+    }
 }
 
 #[cfg(test)]
@@ -1382,6 +1429,35 @@ mod tests {
             (vis.of_name("o/r"), vis.of_name("o/renamed")),
             (Private, Unknown)
         );
+    }
+
+    /// NEX-174: `--json` prints `{meta, items, end}`; its schema holds
+    /// every field of the records, each in its place.
+    #[test]
+    fn the_json_shape_holds_every_record_in_its_place() {
+        for command in COMMANDS.iter().filter(|c| **c != "watch pr") {
+            let shape = json_schema(command).unwrap();
+            let mut lines = std::collections::BTreeSet::new();
+            schema_lines(&shape, "", &shape, &mut lines);
+            let mut records = std::collections::BTreeSet::new();
+            let root = schema_of(command).unwrap().to_value();
+            for record in root["oneOf"].as_array().unwrap() {
+                let kind = record["properties"]["type"]["const"].as_str().unwrap();
+                let place = match kind {
+                    "meta" => ".meta",
+                    "end" => ".end",
+                    _ => ".items[]",
+                };
+                schema_lines(record, place, &root, &mut records);
+            }
+            let gone: Vec<_> = records.difference(&lines).collect();
+            assert!(gone.is_empty(), "{command}: {gone:#?}");
+            assert!(lines.contains(".meta.type = \"meta\""), "{command}");
+            assert!(lines.contains(".end.type = \"end\""), "{command}");
+            assert!(lines.contains(".items: array"), "{command}");
+        }
+        assert!(json_schema("watch pr").is_none());
+        assert!(json_schema("doctor").is_none());
     }
 
     /// Unknown commands are usage errors that name the choices.

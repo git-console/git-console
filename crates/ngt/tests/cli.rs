@@ -1568,3 +1568,324 @@ fn skill_install_writes_where_agents_read_and_keeps_changed_files() {
         assert_eq!(json_error(&out)["error"]["code"], "usage", "{args:?}");
     }
 }
+
+mod mcp {
+    //! `ngt mcp` (NEX-174), run as an MCP client runs it: raw JSON-RPC
+    //! lines on stdin, one answer per line on stdout.
+
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// A running `ngt mcp`. Every stdout line is kept: the test checks
+    /// that each one is a JSON-RPC message.
+    struct Client {
+        child: std::process::Child,
+        stdin: Option<std::process::ChildStdin>,
+        lines: mpsc::Receiver<String>,
+        seen: Vec<String>,
+        next_id: u64,
+    }
+
+    impl Client {
+        fn start(sb: &Sandbox, args: &[&str], extra_env: &[(&str, &str)]) -> Self {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_ngt"));
+            cmd.current_dir(&sb.root)
+                .arg("mcp")
+                .args(args)
+                .env_clear()
+                .env("HOME", &sb.root)
+                .env("NGT_CONFIG_DIR", sb.root.join("config"))
+                .env("NGT_CACHE_DIR", sb.root.join("cache"))
+                .env("NGT_STATE_DIR", sb.root.join("state"))
+                .env("PATH", sb.root.join("empty-bin"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            for (k, v) in extra_env {
+                cmd.env(k, v);
+            }
+            let mut child = cmd.spawn().unwrap();
+            let stdin = child.stdin.take();
+            let stdout = child.stdout.take().unwrap();
+            let (tx, lines) = mpsc::channel();
+            std::thread::spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            Self {
+                child,
+                stdin,
+                lines,
+                seen: Vec::new(),
+                next_id: 1,
+            }
+        }
+
+        fn send(&mut self, message: serde_json::Value) {
+            let stdin = self.stdin.as_mut().unwrap();
+            writeln!(stdin, "{message}").unwrap();
+            stdin.flush().unwrap();
+        }
+
+        /// Send a request and wait for its answer.
+        fn request(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.send(serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": method, "params": params
+            }));
+            loop {
+                let line = self
+                    .lines
+                    .recv_timeout(Duration::from_secs(30))
+                    .unwrap_or_else(|e| panic!("no answer to {method}: {e}"));
+                self.seen.push(line.clone());
+                let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_else(|e| {
+                    panic!("stdout holds a line that is not JSON ({e}): {line}")
+                });
+                if v["id"] == id {
+                    return v;
+                }
+            }
+        }
+
+        fn initialize(&mut self) -> serde_json::Value {
+            let answer = self.request(
+                "initialize",
+                serde_json::json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": { "name": "ngt-test", "version": "0" }
+                }),
+            );
+            self.send(
+                serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            );
+            answer
+        }
+
+        fn call(&mut self, tool: &str, args: serde_json::Value) -> serde_json::Value {
+            let answer = self.request(
+                "tools/call",
+                serde_json::json!({ "name": tool, "arguments": args }),
+            );
+            answer["result"].clone()
+        }
+
+        /// Close stdin; the server ends. Returns the exit status, every
+        /// stdout line, and stderr.
+        fn finish(mut self) -> (Option<i32>, Vec<String>, String) {
+            drop(self.stdin.take());
+            let end = std::time::Instant::now() + Duration::from_secs(30);
+            let status = loop {
+                if let Some(s) = self.child.try_wait().unwrap() {
+                    break s;
+                }
+                assert!(std::time::Instant::now() < end, "ngt mcp did not end");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            while let Ok(line) = self.lines.recv_timeout(Duration::from_millis(200)) {
+                self.seen.push(line);
+            }
+            let mut err = String::new();
+            if let Some(mut e) = self.child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut e, &mut err);
+            }
+            (status.code(), self.seen, err)
+        }
+    }
+
+    fn error_line(result: &serde_json::Value) -> serde_json::Value {
+        assert_eq!(result["isError"], true, "{result}");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    }
+
+    /// The whole session: handshake, the tool list, a cache-only tool
+    /// that returns what the CLI prints, and failures as error results.
+    /// stdout holds only JSON-RPC messages, and nothing is sent.
+    #[test]
+    fn a_client_lists_and_calls_the_tools() {
+        let sb = Sandbox::new("mcp-session");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 12);
+        let mut c = Client::start(&sb, &[], &[]);
+
+        let init = c.initialize();
+        assert_eq!(init["result"]["serverInfo"]["name"], "ngt");
+        assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+        assert!(
+            init["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("meta.untrusted_fields")
+        );
+
+        // The list is the golden one of `ngt-mcp`.
+        let list = c.request("tools/list", serde_json::json!({}));
+        let snap = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../mcp/src/snapshots/ngt_mcp__tests__tools_list.snap"),
+        )
+        .unwrap();
+        let golden: serde_json::Value =
+            serde_json::from_str(snap.splitn(3, "---\n").nth(2).unwrap()).unwrap();
+        assert_eq!(list["result"]["tools"], golden["tools"]);
+
+        // `search` returns what `ngt search … --json` prints.
+        let result = c.call(
+            "search",
+            serde_json::json!({ "terms": ["token", "refresh"], "limit": 2 }),
+        );
+        assert_eq!(result["isError"], false, "{result}");
+        let mut got = result["structuredContent"].clone();
+        let text: serde_json::Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text, got, "the text block carries the same JSON");
+        let out = sb.run(
+            &["search", "token", "refresh", "--json", "--limit", "2"],
+            &[],
+        );
+        let mut want: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for v in [&mut got, &mut want] {
+            v["meta"]["read_at_ms"] = "[time]".into();
+        }
+        assert_eq!(got, want);
+        assert_eq!(got["items"].as_array().unwrap().len(), 2);
+
+        let next = c.call("next", serde_json::json!({}));
+        assert_eq!(next["isError"], false, "{next}");
+        assert_eq!(next["structuredContent"]["meta"]["command"], "next");
+
+        // No token and no gh: GitHub is never reached; auth errors say
+        // what to do, also that a client may hide gh.
+        for (tool, args) in [
+            (
+                "pr_status",
+                serde_json::json!({ "pr": "example-org/service-01#10001", "sync": true }),
+            ),
+            (
+                "pr_write_plan",
+                serde_json::json!({ "kind": "approve", "pr": "example-org/service-01#10001" }),
+            ),
+            (
+                "pr_write_plan",
+                serde_json::json!({ "kind": "ci_rerun", "pr": "example-org/service-01#10001" }),
+            ),
+            (
+                "ci_failures",
+                serde_json::json!({ "pr": "example-org/service-01#10001" }),
+            ),
+        ] {
+            let e = error_line(&c.call(tool, args));
+            assert_eq!(e["error"]["code"], "auth", "{tool}: {e}");
+            let fix = e["error"]["remediation"].as_str().unwrap();
+            assert!(
+                fix.contains("gh auth login") && fix.contains("absolute path"),
+                "{fix}"
+            );
+        }
+        // Bad arguments are usage errors that point to the schema.
+        let e = error_line(&c.call("activity", serde_json::json!({ "limit": 1000 })));
+        assert_eq!(e["error"]["code"], "usage");
+        assert!(
+            e["error"]["remediation"]
+                .as_str()
+                .unwrap()
+                .contains("inputSchema")
+        );
+        let e = error_line(&c.call("pr_status", serde_json::json!({ "pr": "not a pr" })));
+        assert_eq!(e["error"]["code"], "usage", "{e}");
+
+        let (status, lines, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+        assert!(stderr.is_empty(), "{stderr}");
+        assert_eq!(lines.len(), 10, "one answer per request: {lines:#?}");
+        for line in &lines {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(v["jsonrpc"], "2.0", "{line}");
+        }
+        let log = sb.log_text();
+        assert!(log.contains("MCP server started"), "{log}");
+        assert!(
+            !log.contains("Refactor the session"),
+            "host text in the log"
+        );
+    }
+
+    /// Debug logging is where rmcp writes whole results; host text must
+    /// still stay out of the log (ADR 0008).
+    #[test]
+    fn debug_logs_hold_no_host_text() {
+        let sb = Sandbox::new("mcp-debug-log");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+        let mut c = Client::start(&sb, &[], &[("NGT_LOG", "debug")]);
+        c.initialize();
+        let result = c.call("search", serde_json::json!({ "terms": ["token"] }));
+        assert_eq!(result["isError"], false, "{result}");
+        let title = result["structuredContent"]["items"][0]["title"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+        let log = sb.log_text();
+        assert!(log.contains("tool call done"), "{log}");
+        assert!(!log.contains(&title), "host text in the log:\n{log}");
+    }
+
+    /// The stateless revision (2026-07-28): no handshake; each request
+    /// carries its protocol version and the client's capabilities.
+    #[test]
+    fn the_stateless_revision_needs_no_handshake() {
+        let sb = Sandbox::new("mcp-stateless");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+        let mut c = Client::start(&sb, &[], &[]);
+        let meta = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {}
+        });
+        let list = c.request("tools/list", serde_json::json!({ "_meta": meta }));
+        assert_eq!(
+            list["result"]["tools"].as_array().unwrap().len(),
+            8,
+            "{list}"
+        );
+        let found = c.request(
+            "tools/call",
+            serde_json::json!({ "_meta": meta, "name": "search", "arguments": { "terms": ["token"] } }),
+        );
+        assert_eq!(found["result"]["isError"], false, "{found}");
+        assert_eq!(found["result"]["resultType"], "complete", "{found}");
+        assert_eq!(
+            found["result"]["structuredContent"]["meta"]["command"],
+            "search"
+        );
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+    }
+
+    /// `mcp` takes no output flags, and the TUI's bar does not run it.
+    #[test]
+    fn mcp_refuses_output_flags() {
+        let sb = Sandbox::new("mcp-flags");
+        for args in [
+            &["mcp", "--json"][..],
+            &["mcp", "--sync"],
+            &["mcp", "--limit", "3"],
+        ] {
+            let out = sb.run(args, &[]);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+            assert_eq!(json_error(&out)["error"]["code"], "usage");
+            assert!(out.stdout.is_empty(), "{args:?}");
+        }
+        let help = sb.run(&["mcp", "--help"], &[]);
+        let text = String::from_utf8(help.stdout).unwrap();
+        assert!(text.contains("absolute path"), "{text}");
+    }
+}

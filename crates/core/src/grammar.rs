@@ -41,7 +41,19 @@ pub enum Command {
     /// The agent skill that teaches coding agents to use ngt.
     #[command(subcommand)]
     Skill(SkillCommand),
+    /// Serve the agent commands as MCP tools on stdin and stdout.
+    #[command(long_about = MCP_HELP)]
+    Mcp(McpArgs),
 }
+
+const MCP_HELP: &str = "Serve the agent commands as MCP tools on stdin and stdout.
+
+For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, pr_status, pr_threads, ci_failures, activity, landed and search, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. The server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process. To add it to a client, run `ngt skill install`: it prints the line for each client.
+
+A client started from the desktop can give ngt a shorter PATH than your shell has, without gh: then each tool that reads GitHub fails with an auth error. Start ngt by its absolute path (`command -v ngt`) and set PATH in the server's env to a list that holds gh, for example: claude mcp add --scope user -e PATH=\"$PATH\" ngt -- /opt/homebrew/bin/ngt mcp";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct McpArgs {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum SkillCommand {
@@ -598,7 +610,7 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
 
 /// Commands that run only in a shell. The bar says so when one is run, and
 /// does not offer them (NEX-153).
-pub const SHELL_ONLY: &[&str] = &["schema", "watch", "skill"];
+pub const SHELL_ONLY: &[&str] = &["schema", "watch", "skill", "mcp"];
 
 /// The bar's one-line help where the shell's does not fit the TUI, and
 /// whether the command writes (NEX-153): `(parent, name, help, write)`.

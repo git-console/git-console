@@ -34,6 +34,13 @@ ngt next      --ndjson [--sync]
   `meta.synced_at_ms` for its age. Add `--sync` to read GitHub first; it
   costs rate limit and fails without a token (exit 3).
 - A stream without an `end` record was cut. Do not trust it.
+- Without a shell, use the MCP server `ngt mcp` if the user added it
+  (`ngt skill install` prints the line for each client). Its tools
+  `next`, `pr_status`, `pr_threads`, `ci_failures`, `activity`,
+  `landed` and `search` run these commands and return their `--json`
+  object; arguments are the flags (`max_bytes` for `--max-bytes`).
+  `pr_write_plan` is the dry run of a write; the server sends no
+  writes.
 
 ## Answer common questions
 

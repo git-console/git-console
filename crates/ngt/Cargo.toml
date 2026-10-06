@@ -13,6 +13,7 @@ clap.workspace = true
 ngt-cli.workspace = true
 ngt-core.workspace = true
 ngt-github.workspace = true
+ngt-mcp.workspace = true
 ngt-proto.workspace = true
 ngt-tui.workspace = true
 tokio.workspace = true

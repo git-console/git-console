@@ -30,7 +30,7 @@ decisions, the non-negotiables, the architecture and the roadmap.
 - `crates/ngt`    the one binary: picks TUI or CLI, logging, panic hook (ADR 0011)
 - `crates/tui`    ratatui + crossterm front-end (library; never prints)
 - `crates/cli`    JSON / NDJSON front-end (library; same grammar as the TUI `:` bar)
-- `crates/mcp`    small, lazy-loaded tool set over core (library, later)
+- `crates/mcp`    `ngt mcp`: the agent commands as MCP tools over stdio (library, ADR 0028)
 - `docs/adr`      one ADR per architectural decision; add one for any new dependency
 - `docs/research/engineering` research per topic; a number that is missing was a private note
 
@@ -131,7 +131,7 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
 - Do not add a dependency without an ADR. Approved crates, versions and features
-  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022, 0023, 0025, 0027); add an entry to `[workspace.dependencies]`
+  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022, 0023, 0025, 0027, 0028); add an entry to `[workspace.dependencies]`
   only in the PR that first uses it. cargo-shear fails on unused entries.
 - Docs are part of the product. When behaviour, contracts, setup or scope change,
   update the canonical doc in the same change. One canonical doc per topic; merge
@@ -735,6 +735,16 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   stored event took 55 ms on the busy cache; bound such reads by time.
   An update the session sends at connect shows in the sequences of
   `paints_from_cache_then_syncs` and the account-switch test.
+- `ngt mcp` (NEX-174, ADR 0028): a tool builds the CLI command line
+  (`--flag=value`, values after `--`) and runs `ngt_cli::run`; never
+  write a second implementation in `crates/mcp`. A new tool or argument
+  updates the golden `tools/list` snapshot; its gate refuses removals
+  and new required arguments, and `tools/list` stays under 12 KB.
+  rmcp logs whole results at `debug`: the binary caps the `rmcp` log
+  target at `info`. Test with raw JSON-RPC lines (`mod mcp` in
+  `crates/ngt/tests/cli.rs`); the stateless revision needs
+  `io.modelcontextprotocol/protocolVersion` and `…/clientCapabilities`
+  in each request's `_meta`.
 - A secondary read must return a typed `stops_all()` error after storing
   its outcome, so callers stop later sections too: only a rate limit or a
   refused token. A stored cooldown alone does not stop requests already in

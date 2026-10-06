@@ -1,5 +1,5 @@
 //! `ngt skill install` (NEX-164): write the skill, say what was written,
-//! and how to add the MCP server once ngt has one.
+//! and how to add the MCP server (NEX-174).
 
 use std::path::Path;
 
@@ -148,10 +148,10 @@ mod tests {
         }
     }
 
-    /// The MCP lines wait for `ngt mcp` (NEX-174); the code is ready.
+    /// The MCP lines show once ngt has `ngt mcp` (NEX-174), and it has.
     #[test]
     fn mcp_setup_shows_only_when_ngt_has_mcp() {
-        assert!(!has_mcp(), "ngt mcp exists: check the one-liners and docs");
+        assert!(has_mcp(), "the setup lines name `ngt mcp`");
         let r = report("installed", Action::Create);
         let human = render(&r, OutputMode::Human, false);
         assert!(human.contains("no MCP server yet"), "{human}");

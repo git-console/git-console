@@ -18,7 +18,7 @@ use ngt_cli::output::{self, OutputMode};
 use ngt_core::account::Selector;
 use ngt_core::paths::{self, Dirs};
 use ngt_core::{Error, Result, config, grammar};
-use tracing_subscriber::filter::Targets;
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -107,6 +107,32 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             "unknown config key `{key}` in {}",
             dirs.config_file().display()
         );
+    }
+
+    // `ngt mcp` (NEX-174): stdout carries only MCP messages until the
+    // client closes stdin. The account and read-only mode are fixed here
+    // for the whole process.
+    if let Some(grammar::Command::Mcp(_)) = &cli.command {
+        if cli.output_flags() {
+            return Err(Error::Usage(
+                "`mcp` takes only --account: each tool returns JSON, and its arguments \
+                 replace --sync, --after, --fields and --limit"
+                    .into(),
+            ));
+        }
+        let (repos, sections) = (loaded.config.changes.repos.clone(), loaded.sections.clone());
+        tracing::info!(read_only, "MCP server started");
+        runtime(false)?.block_on(ngt_mcp::serve(move |command: Cli| {
+            let (dirs, account) = (dirs.clone(), account.clone());
+            let (sections, repos) = (sections.clone(), repos.clone());
+            async move {
+                ngt_cli::run(&command, OutputMode::Json, |fetch| {
+                    session::source(dirs, account, sections, repos, read_only, fetch)
+                })
+                .await
+            }
+        }))?;
+        return Ok(0);
     }
 
     // The TUI is for a person; an agent would wait on it for ever.
@@ -301,6 +327,16 @@ fn start_logging(dirs: &Dirs) -> Result<()> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or_else(|| Targets::new().with_default(tracing::Level::INFO));
+    // rmcp logs each request and whole tool results at debug: host text,
+    // which must stay out of the log (ADR 0008, ADR 0028). Never below
+    // info for it, whatever NGT_LOG says.
+    let rmcp = filter
+        .iter()
+        .find(|(target, _)| *target == "rmcp")
+        .map(|(_, level)| level)
+        .or(filter.default_level())
+        .unwrap_or(LevelFilter::OFF);
+    let filter = filter.with_target("rmcp", rmcp.min(LevelFilter::INFO));
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
