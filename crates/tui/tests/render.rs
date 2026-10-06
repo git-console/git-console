@@ -4176,6 +4176,7 @@ mod activity_view {
             unsynced: 0,
             synced_at_ms: Some(NOW - 2 * MIN),
             complete_since_ms: Some(NOW - 90 * 24 * HOUR),
+            history: Default::default(),
             since_ms: Some(NOW - 7 * 24 * HOUR),
             last_looked: Some(ngt_core::events::Look {
                 at_ms: NOW - 3 * HOUR,
@@ -4267,6 +4268,33 @@ mod activity_view {
     #[test]
     fn activity_ascii_80x24() {
         insta::assert_snapshot!(opened(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-162: the activity feed names the history progress too, while
+    /// its window starts within what syncs read back; past that it says
+    /// where the history starts.
+    #[test]
+    fn activity_says_how_far_the_history_is_read() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        f.complete_since_ms = Some(NOW - 2 * 24 * HOUR);
+        f.history = ngt_core::events::History {
+            repos: 5,
+            done: 4,
+            behind: Some(("cli/cli".into(), Some(NOW - 2 * 24 * HOUR))),
+            reading: true,
+        };
+        h.app.update(&Update::Activity(Box::new(f.clone())));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("reading history: 4 of 5 repos (cli/cli from 2d ago)"),
+            "{screen}"
+        );
+        f.history.reading = false;
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("complete only from 2d ago"), "{screen}");
+        assert!(!screen.contains("reading history"), "{screen}");
     }
 
     /// Local days: "Today" in UTC+2, then "Yesterday", then a date; the
@@ -4669,6 +4697,7 @@ mod landed_view {
             unsynced: 0,
             synced_at_ms: Some(NOW - 2 * MIN),
             complete_since_ms: Some(NOW - 90 * 24 * HOUR),
+            history: Default::default(),
             pending: 2,
             unreached: 1,
             gone: 1,
@@ -4741,6 +4770,64 @@ mod landed_view {
     #[test]
     fn landed_ascii_80x24() {
         insta::assert_snapshot!(opened(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-162: older events are still being read. The view says how many
+    /// repos reach back to the window's start, and which repo is last.
+    fn reading(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        let mut f = feed();
+        f.complete_since_ms = Some(NOW - 5 * HOUR);
+        f.history = ngt_core::events::History {
+            repos: 4,
+            done: 2,
+            behind: Some(("microsoft/vscode".into(), Some(NOW - 5 * HOUR))),
+            reading: true,
+        };
+        h.app.update(&Update::Landed(Box::new(f)));
+        h
+    }
+
+    #[test]
+    fn landed_reading_history_80x24() {
+        insta::assert_snapshot!(reading(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn landed_reading_history_200x50() {
+        insta::assert_snapshot!(reading(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn landed_reading_history_ascii_80x24() {
+        insta::assert_snapshot!(reading(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-162: the progress replaces "history not complete yet"; a repo
+    /// with no complete history is named as not read yet.
+    #[test]
+    fn the_history_progress_names_the_repo_that_is_last() {
+        let screen = reading(IconSet::Unicode).screen(200, 50);
+        assert!(
+            screen.contains("reading history: 2 of 4 repos (microsoft/vscode from 5h ago)"),
+            "{screen}"
+        );
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        f.complete_since_ms = None;
+        f.history = ngt_core::events::History {
+            repos: 1,
+            done: 0,
+            behind: Some(("cli/cli".into(), None)),
+            reading: true,
+        };
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("reading history: 0 of 1 repo (cli/cli not read yet)"),
+            "{screen}"
+        );
+        assert!(!screen.contains("history not complete yet"), "{screen}");
     }
 
     /// Each state reads as itself: unknown is never shown as passing or

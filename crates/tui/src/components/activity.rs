@@ -115,6 +115,22 @@ pub(crate) fn scope(repo: Option<&str>, repos: u64) -> String {
     }
 }
 
+/// How far the read of older events is (NEX-162), and the repo whose
+/// history reaches back the least far: "reading history: 3 of 7 repos
+/// (org/app from 5d ago)".
+pub(crate) fn reading(h: &ngt_core::events::History, now_ms: i64) -> String {
+    let repos = if h.repos == 1 { "repo" } else { "repos" };
+    let mut text = format!("reading history: {} of {} {repos}", h.done, h.repos);
+    if let Some((name, from)) = &h.behind {
+        let from = match from {
+            Some(at) => format!("from {}", ago(now_ms, *at)),
+            None => "not read yet".to_owned(),
+        };
+        text.push_str(&format!(" ({} {from})", clean(name)));
+    }
+    text
+}
+
 fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
     Timestamp::from_millisecond(ms)
         .ok()
@@ -309,10 +325,13 @@ impl ActivityView {
                 t.warn,
             ));
         }
-        if let Some(from) = f
-            .complete_since_ms
-            .filter(|from| f.since_ms.is_some_and(|since| *from > since))
-        {
+        // Older events are still being read (NEX-162): say how far.
+        let short = f
+            .since_ms
+            .is_some_and(|since| f.complete_since_ms.is_none_or(|from| from > since));
+        if short && f.history.reading {
+            notes.push(Span::styled(reading(&f.history, ctx.now_ms), t.warn));
+        } else if let Some(from) = f.complete_since_ms.filter(|_| short) {
             notes.push(Span::styled(
                 format!("complete only from {}", ago(ctx.now_ms, from)),
                 t.warn,

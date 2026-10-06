@@ -1329,6 +1329,24 @@ pub(super) fn world_repos(conn: &Connection, since_ms: i64) -> Result<Vec<u64>> 
     .collect()
 }
 
+/// Repos of my world (as `world_repos`) that never had an event sync
+/// (NEX-162): they joined since the last one.
+pub(super) fn unsynced_world(conn: &Connection, since_ms: i64) -> Result<u64> {
+    let n: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM (
+               SELECT p.repo_db_id AS id FROM section_members m
+                 JOIN pull_requests p ON p.pk = m.pr_pk
+               UNION
+               SELECT repo_db_id FROM world WHERE last_in_world_ms >= ?1)
+             WHERE id NOT IN (SELECT repo_db_id FROM event_sync)",
+            [since_ms],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("count unsynced world repos", e))?;
+    Ok(n.max(0) as u64)
+}
+
 /// A cached repo's ID by `owner/repo` (any case), fetched last if two
 /// repos carried the name.
 pub(super) fn repo_id(conn: &Connection, full_name: &str) -> Result<Option<u64>> {
@@ -1487,6 +1505,10 @@ pub(super) fn event_feed(
         )
         .map_err(|e| Error::cache("read event cursor", e))?;
     let state = event_sync_state(&tx, &world_json, f.repo.as_deref())?;
+    let history = match w.since_ms {
+        Some(since) => history(&tx, &world_json, f.repo.as_deref(), since)?,
+        None => crate::events::History::default(),
+    };
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(Feed {
         rows: out,
@@ -1497,6 +1519,7 @@ pub(super) fn event_feed(
         unsynced: state.unsynced,
         synced_at_ms: state.synced_at_ms,
         complete_since_ms: state.complete_since_ms,
+        history,
         since_ms: w.since_ms,
         last_looked: None,
         new_count,
@@ -1504,6 +1527,47 @@ pub(super) fn event_feed(
         cache_id,
         look_lost: false,
         problem: None,
+    })
+}
+
+/// Each repo's event history against `since_ms` (NEX-162), over the
+/// repos synced now (`world_json`), narrowed to `repo`.
+fn history(
+    conn: &Connection,
+    world_json: &str,
+    repo: Option<&str>,
+    since_ms: i64,
+) -> Result<crate::events::History> {
+    let scope = "FROM repos r LEFT JOIN event_sync s ON s.repo_db_id = r.repo_db_id
+         WHERE r.repo_db_id IN (SELECT value FROM json_each(?1))
+           AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)";
+    let (repos, done): (i64, i64) = conn
+        .query_row(
+            &format!("SELECT count(*), count(*) FILTER (WHERE s.complete_since_ms <= ?3) {scope}"),
+            params![world_json, repo, since_ms],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| Error::cache("read event history", e))?;
+    // No complete history first, then the one that starts last.
+    let behind = conn
+        .query_row(
+            &format!(
+                "SELECT r.full_name, s.complete_since_ms {scope}
+                   AND (s.complete_since_ms IS NULL OR s.complete_since_ms > ?3)
+                 ORDER BY s.complete_since_ms IS NOT NULL, s.complete_since_ms DESC,
+                          r.full_name
+                 LIMIT 1"
+            ),
+            params![world_json, repo, since_ms],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read event history", e))?;
+    Ok(crate::events::History {
+        repos: repos.max(0) as u64,
+        done: done.max(0) as u64,
+        behind,
+        reading: false,
     })
 }
 
@@ -1696,7 +1760,8 @@ mod erased {
 pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::events::EventState> {
     conn.query_row(
         "SELECT etag, newest_key, complete_since_ms, last_success_ms,
-                (SELECT max(occurred_at_ms) FROM events WHERE repo_db_id = ?1)
+                (SELECT max(occurred_at_ms) FROM events WHERE repo_db_id = ?1),
+                older_cursor
          FROM event_sync WHERE repo_db_id = ?1",
         [to_i64(repo_db_id, "repo ID")?],
         |r| {
@@ -1706,6 +1771,7 @@ pub(super) fn event_state(conn: &Connection, repo_db_id: u64) -> Result<crate::e
                 complete_since_ms: r.get(2)?,
                 last_success_ms: r.get(3)?,
                 newest_at_ms: r.get(4)?,
+                older_cursor: r.get(5)?,
             })
         },
     )
@@ -2957,6 +3023,7 @@ pub(super) fn landed_feed(
             },
         )
         .map_err(|e| Error::cache("read landed sync state", e))?;
+    let history = history(&tx, &world_json, f.repo.as_deref(), since_ms)?;
     let n = |v: i64| v.max(0) as u64;
     Ok(Feed {
         rows,
@@ -2972,6 +3039,7 @@ pub(super) fn landed_feed(
             synced
         },
         complete_since_ms: if complete_never > 0 { None } else { complete },
+        history,
         pending: n(pending),
         unreached: n(unreached),
         gone: n(gone),

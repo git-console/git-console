@@ -1151,6 +1151,14 @@ struct Session<P> {
     events_problem: Option<String>,
     /// Another process held the world sync at the last tick (NEX-144).
     events_elsewhere: bool,
+    /// When this process's last event-sync claim ends: the next world sync
+    /// is due then, unless it moves that claim (NEX-162).
+    events_until: Option<i64>,
+    /// A rate limit holds the world sync until then.
+    events_hold_ms: Option<i64>,
+    /// Told after each repo a world sync stored, so open feeds show it
+    /// before the run ends (NEX-162).
+    events_progress: Arc<tokio::sync::Notify>,
     /// The reads the front-end was last told about (NEX-157).
     reading: Reading,
     /// Why `:next`'s last sync stopped (NEX-64).
@@ -1400,6 +1408,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         if self.events_next_ms.is_none() || !same {
             self.events_next_ms = Some((self.clock)() + ms(EVENTS_AFTER_CONNECT));
+        }
+        if !same {
+            // The old cache's claim and the old token's rate limit.
+            self.events_until = None;
+            self.events_hold_ms = None;
         }
         // Alerts read `:next`'s searches on their own: the first read is
         // the baseline, after the section the user looks at.
@@ -2061,11 +2074,16 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(w) => w,
             Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
         };
+        // Syncs read older events only back to `HISTORY` (NEX-162).
+        let reading = window
+            .since_ms
+            .is_some_and(|s| s >= now - ms(crate::events::HISTORY));
         let feed = match cache.event_feed(filter, window, world).await {
             Ok(mut feed) => {
                 feed.last_looked = last;
                 feed.look_lost = look_lost;
                 feed.problem = self.events_problem.clone();
+                feed.history.reading = reading;
                 feed
             }
             Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
@@ -2119,6 +2137,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         match cache.landed_feed(filter, since, world).await {
             Ok(mut feed) => {
                 feed.problem = self.events_problem.clone();
+                feed.history.reading = since >= now - ms(crate::events::HISTORY);
                 self.send(Update::Landed(Box::new(feed))).await
             }
             Err(e) => self.send(Update::LandedFailed(e.to_string())).await,
@@ -2192,17 +2211,68 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         }
         let (extra, clock) = (self.world_repos.clone(), self.clock);
+        let progress = self.events_progress.clone();
         Some(Box::pin(async move {
-            let result = crate::events::sync_world(&*provider, &cache, &extra, clock).await;
+            let told = || progress.notify_one();
+            let result =
+                crate::events::sync_world_with(&*provider, &cache, &extra, clock, &told).await;
             Done::Events(cache.path().to_owned(), result)
         }))
+    }
+
+    /// Bring the next world sync forward when it has work (NEX-162): at
+    /// once for a repo of my world that never synced, and after
+    /// `HISTORY_GAP` while older events are still to be read.
+    async fn events_followup(&mut self, history_left: bool) {
+        let Some((cache, _)) = self.shown.clone() else {
+            return;
+        };
+        let now = (self.clock)();
+        let unsynced = match cache.unsynced_world(now - ms(crate::events::STAY)).await {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::warn!("cannot count the unsynced repos: {}", e.log_text());
+                return;
+            }
+        };
+        let at = if unsynced > 0 {
+            now
+        } else if history_left {
+            now + ms(crate::events::HISTORY_GAP)
+        } else {
+            return;
+        };
+        // A rate limit, or a sync due sooner, stays.
+        if self.events_hold_ms.is_some_and(|h| h > at)
+            || self.events_next_ms.is_some_and(|n| n <= at)
+        {
+            return;
+        }
+        // The claim this process made is the shared schedule: move it, so
+        // the next claim succeeds. A claim another process took since
+        // stays; that process syncs.
+        if let Some(until) = self.events_until {
+            match cache.move_events_claim(until, at).await {
+                Ok(true) => self.events_until = Some(at),
+                Ok(false) => return,
+                Err(e) => {
+                    tracing::warn!("cannot move the event claim: {}", e.log_text());
+                    return;
+                }
+            }
+        }
+        self.events_next_ms = Some(at);
     }
 
     /// Store a world sync's outcome. An open feed reads again after every
     /// one (NEX-144): a quiet 304 moves its sync age, and a failure or a
     /// recovery changes its failing repos, with no new rows.
-    fn events_done(&mut self, result: Result<crate::events::WorldSync>) {
-        self.events_claim = None;
+    /// Returns whether repos have older events left to read (NEX-162).
+    fn events_done(&mut self, result: Result<crate::events::WorldSync>) -> bool {
+        // The claim stays as the shared schedule of the next world sync.
+        if let Some((_, until)) = self.events_claim.take() {
+            self.events_until = Some(until);
+        }
         match result {
             Ok(w) => {
                 tracing::info!(
@@ -2210,6 +2280,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     new = w.new_events,
                     landed = w.landed,
                     failed = w.failed.len(),
+                    history_left = w.history_left,
                     "events synced"
                 );
                 self.events_problem = (!w.unknown_config.is_empty()).then(|| {
@@ -2220,6 +2291,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                         names.join(", ")
                     )
                 });
+                w.history_left > 0
             }
             Err(e) => {
                 tracing::warn!(
@@ -2234,7 +2306,9 @@ impl<P: Provider + Send + Sync> Session<P> {
                 {
                     let until = (self.clock)().saturating_add(wait_ms(*retry_after_secs));
                     self.events_next_ms = Some(self.events_next_ms.unwrap_or(until).max(until));
+                    self.events_hold_ms = Some(until);
                 }
+                false
             }
         }
     }
@@ -3217,6 +3291,9 @@ pub async fn run<P, C, F>(
         events_next_ms: None,
         events_problem: None,
         events_elsewhere: false,
+        events_until: None,
+        events_hold_ms: None,
+        events_progress: Arc::new(tokio::sync::Notify::new()),
         reading: Reading::default(),
         next_problem: None,
         snooze_problem: None,
@@ -3293,6 +3370,7 @@ pub async fn run<P, C, F>(
     // still running (NEX-156).
     let mut viewed_pending: Option<Pending<'_, P>> = None;
     let mut events_pending: Option<Pending<'_, P>> = None;
+    let events_progress = s.events_progress.clone();
     let mut due_ms: Option<i64> = None;
     loop {
         // Another ngt rebuilt the cache for other token scopes: this
@@ -3603,7 +3681,15 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::Connected(Ok(c)) => s.connected(c).await,
                     Done::Connected(Err(err)) => s.connect_failed(&err).await,
-                    Done::Synced(result) => s.synced(result).await,
+                    Done::Synced(result) => {
+                        let ok = result.is_ok();
+                        let alive = s.synced(result).await;
+                        // A section can bring a new repo into my world.
+                        if ok && events_pending.is_none() {
+                            s.events_followup(false).await;
+                        }
+                        alive
+                    }
                     Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
                     Done::Found(..)
                     | Done::Prepared(..)
@@ -3633,6 +3719,9 @@ pub async fn run<P, C, F>(
                     _ => unreachable!("only writes run here"),
                 }
             },
+            // A world sync stored a repo: open feeds read again now, not
+            // only after the last repo (NEX-162).
+            () = events_progress.notified() => s.send(Update::EventsChanged).await,
             done = async { events_pending.as_mut().expect("guarded").await }, if events_pending.is_some() => {
                 events_pending = None;
                 match done {
@@ -3640,15 +3729,16 @@ pub async fn run<P, C, F>(
                         // A result for an account no longer on screen changes nothing.
                         let ours = s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
                         let ok = result.is_ok();
-                        let alive = if ours {
-                            s.events_done(result);
+                        let (alive, history_left) = if ours {
+                            let left = s.events_done(result);
                             // New actors for the bar's values (NEX-159).
-                            s.send(Update::EventsChanged).await && s.send_values().await
+                            (s.send(Update::EventsChanged).await && s.send_values().await, left)
                         } else {
-                            true
+                            (true, false)
                         };
                         if ours && ok {
                             s.check_red().await;
+                            s.events_followup(history_left).await;
                         }
                         alive
                     }
@@ -3659,7 +3749,12 @@ pub async fn run<P, C, F>(
                 next_pending = None;
                 match done {
                     Done::NextSynced(cache, result) => {
+                        let ok = result.is_ok();
                         let alive = s.next_synced(cache, result).await;
+                        // `:next` can bring a new repo into my world.
+                        if ok && events_pending.is_none() {
+                            s.events_followup(false).await;
+                        }
                         if std::mem::take(&mut s.next_full_wanted) {
                             next_pending = s.start_next_sync(true);
                             s.send_next(next_pending.is_some(), false).await;

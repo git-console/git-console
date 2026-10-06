@@ -164,6 +164,7 @@ impl Events {
                     etag: None,
                     complete_since_ms: Some(0),
                     not_modified: false,
+                    older_cursor: None,
                 },
                 now_ms,
                 now_ms,

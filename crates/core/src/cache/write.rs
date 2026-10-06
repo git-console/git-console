@@ -908,6 +908,24 @@ pub(super) fn release_scope(conn: &Connection, scope: &str, until_ms: i64) -> Re
     Ok(())
 }
 
+/// Move a claim this process made until `until_ms` to `at_ms` (NEX-162),
+/// only if it is still the one it wrote. Returns whether it moved.
+pub(super) fn move_scope(
+    conn: &Connection,
+    scope: &str,
+    until_ms: i64,
+    at_ms: i64,
+) -> Result<bool> {
+    let changed = conn
+        .execute(
+            "UPDATE sync_state SET next_due_at_ms = ?3
+             WHERE scope = ?1 AND next_due_at_ms = ?2",
+            params![scope, until_ms, at_ms],
+        )
+        .map_err(|e| Error::cache("move the sync claim", e))?;
+    Ok(changed > 0)
+}
+
 pub(super) fn section_scope(section_key: &str) -> String {
     format!("section:{section_key}")
 }
@@ -1627,72 +1645,28 @@ pub(super) fn record_repo_events(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
     let repo = to_i64(r.repo_db_id, "repo ID")?;
-    let mut added = 0;
-    // The last sequence number given out: it only grows, also when events
-    // are deleted (NEX-66).
-    let mut seq: i64 = tx
-        .query_row(
-            "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'event_seq'",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| Error::cache("read the event sequence", e))?;
-    {
-        let mut insert = tx
-            .prepare_cached(
-                "INSERT INTO events (event_key, repo_db_id, kind, git_ref, before_oid, after_oid,
-                   actor_login, actor_db_id, occurred_at, occurred_at_ms, fetched_at_ms, seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-                 ON CONFLICT (event_key) DO NOTHING",
-            )
-            .map_err(|e| Error::cache("prepare events", e))?;
-        for e in &r.events {
-            if e.repo_db_id != r.repo_db_id {
-                return Err(Error::Internal("an event of another repo".into()));
-            }
-            let stored = insert
-                .execute(params![
-                    e.key,
-                    repo,
-                    e.kind,
-                    e.git_ref,
-                    e.before_oid,
-                    e.after_oid,
-                    e.actor_login,
-                    e.actor_db_id.map(|id| to_i64(id, "actor ID")).transpose()?,
-                    e.occurred_at,
-                    e.occurred_at_ms,
-                    started_ms,
-                    seq + 1,
-                ])
-                .map_err(|err| Error::cache(format!("store event {}", e.key), err))?;
-            seq += stored as i64;
-            added += stored;
-        }
-    }
-    tx.execute(
-        "UPDATE meta SET value = CAST(?1 AS TEXT) WHERE key = 'event_seq'",
-        [seq],
-    )
-    .map_err(|e| Error::cache("store the event sequence", e))?;
+    let added = insert_events(&tx, r.repo_db_id, &r.events, started_ms)?;
     let newest = r.events.first().map(|e| e.key.as_str());
     tx.execute(
         "INSERT INTO event_sync (repo_db_id, etag, newest_key, complete_since_ms,
-           last_attempt_ms, last_success_ms, last_error)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL)
+           last_attempt_ms, last_success_ms, last_error, older_cursor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL, ?8)
          ON CONFLICT (repo_db_id) DO UPDATE SET
            etag = CASE WHEN ?6 THEN event_sync.etag ELSE excluded.etag END,
            newest_key = coalesce(excluded.newest_key, event_sync.newest_key),
            complete_since_ms = coalesce(excluded.complete_since_ms, event_sync.complete_since_ms),
            last_attempt_ms = max(event_sync.last_attempt_ms, excluded.last_attempt_ms),
-           last_success_ms = excluded.last_success_ms, last_error = NULL",
+           last_success_ms = excluded.last_success_ms, last_error = NULL,
+           older_cursor = CASE WHEN ?7 THEN excluded.older_cursor ELSE event_sync.older_cursor END",
         params![
             repo,
             r.etag,
             newest,
             r.complete_since_ms,
             started_ms,
-            r.not_modified
+            r.not_modified,
+            r.older_cursor.is_some(),
+            r.older_cursor.clone().flatten(),
         ],
     )
     .map_err(|e| Error::cache("store event sync", e))?;
@@ -1720,6 +1694,98 @@ pub(super) fn record_repo_events(
     // The WAL still holds the removed rows' old pages (NEX-83).
     after_prune(conn, removed);
     Ok(added)
+}
+
+/// Store events once each, keyed on the host's ID, with the next
+/// insertion numbers. Returns how many were new.
+fn insert_events(
+    tx: &rusqlite::Transaction<'_>,
+    repo_db_id: u64,
+    events: &[crate::events::EventRecord],
+    started_ms: i64,
+) -> Result<usize> {
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let mut added = 0;
+    // The last sequence number given out: it only grows, also when events
+    // are deleted (NEX-66).
+    let mut seq: i64 = tx
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'event_seq'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read the event sequence", e))?;
+    {
+        let mut insert = tx
+            .prepare_cached(
+                "INSERT INTO events (event_key, repo_db_id, kind, git_ref, before_oid, after_oid,
+                   actor_login, actor_db_id, occurred_at, occurred_at_ms, fetched_at_ms, seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT (event_key) DO NOTHING",
+            )
+            .map_err(|e| Error::cache("prepare events", e))?;
+        for e in events {
+            if e.repo_db_id != repo_db_id {
+                return Err(Error::Internal("an event of another repo".into()));
+            }
+            let stored = insert
+                .execute(params![
+                    e.key,
+                    repo,
+                    e.kind,
+                    e.git_ref,
+                    e.before_oid,
+                    e.after_oid,
+                    e.actor_login,
+                    e.actor_db_id.map(|id| to_i64(id, "actor ID")).transpose()?,
+                    e.occurred_at,
+                    e.occurred_at_ms,
+                    started_ms,
+                    seq + 1,
+                ])
+                .map_err(|err| Error::cache(format!("store event {}", e.key), err))?;
+            seq += stored as i64;
+            added += stored;
+        }
+    }
+    tx.execute(
+        "UPDATE meta SET value = CAST(?1 AS TEXT) WHERE key = 'event_seq'",
+        [seq],
+    )
+    .map_err(|e| Error::cache("store the event sequence", e))?;
+    Ok(added)
+}
+
+/// Store a read of one repo's older events in one transaction (NEX-162):
+/// the events, then how far the history reaches and where the next read
+/// goes on. The state moves only if it is still the one the read started
+/// from; else another sync changed it, and its own state stays. Returns
+/// whether the state moved.
+pub(super) fn record_older_events(
+    conn: &mut Connection,
+    o: &crate::events::OlderEvents,
+    started_ms: i64,
+) -> Result<bool> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    insert_events(&tx, o.repo_db_id, &o.events, started_ms)?;
+    let moved = tx
+        .execute(
+            "UPDATE event_sync SET
+               complete_since_ms = min(complete_since_ms, ?2), older_cursor = ?3
+             WHERE repo_db_id = ?1 AND complete_since_ms = ?4 AND older_cursor IS ?5",
+            params![
+                to_i64(o.repo_db_id, "repo ID")?,
+                o.complete_since_ms,
+                o.cursor,
+                o.from_complete_ms,
+                o.from_cursor
+            ],
+        )
+        .map_err(|e| Error::cache("store the event history", e))?;
+    tx.commit().map_err(|e| Error::cache("commit events", e))?;
+    Ok(moved > 0)
 }
 
 /// Record that these repos are in my world now.

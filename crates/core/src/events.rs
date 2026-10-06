@@ -10,6 +10,14 @@
 //! - A sync reads pages until it reaches an event it already holds. If it
 //!   stops at the page cap first, the store says where its history is
 //!   complete from, instead of pretending to be complete.
+//! - The pages past the cap are read in later syncs, from the stored
+//!   cursor of the next older page, until the history reaches `HISTORY`
+//!   (NEX-162). The cursor holds a time and an event ID, so it stays valid
+//!   (checked 2026-10-05). Filters were checked too: `ref=<branch>` gives
+//!   the same events as the full list on that ref, and microsoft/vscode's
+//!   30 days of `main` take 17 pages against about 107 for every ref. The
+//!   full list is read all the same: the activity feed shows every ref,
+//!   and one history serves both feeds.
 //! - Events older than `RETENTION` are removed (founder: 90 days).
 
 use std::time::Duration;
@@ -27,6 +35,17 @@ pub const STAY: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// Pages read in one sync of one repo, at most (100 events each).
 pub const MAX_PAGES: usize = 10;
+
+/// Each repo's history is read back this far (NEX-162): what `:landed`
+/// shows at most.
+pub const HISTORY: Duration = crate::landed::REACH;
+
+/// Older pages read for one repo in one sync, at most (NEX-162).
+pub const HISTORY_PAGES: usize = 20;
+
+/// While a repo's history is still being read, the next sync of my world
+/// comes after this, not after the usual interval (NEX-162).
+pub const HISTORY_GAP: Duration = Duration::from_secs(60);
 
 /// One event, as the host reported it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +94,26 @@ pub struct RepoEvents {
     /// `None`: unchanged (a 304, or no events at all).
     pub complete_since_ms: Option<i64>,
     pub not_modified: bool,
+    /// The cursor of the page after the oldest event read, where a later
+    /// sync goes on reading older events (NEX-162). `None`: unchanged;
+    /// `Some(None)`: nothing older is to be read.
+    pub older_cursor: Option<Option<String>>,
+}
+
+/// What one read of a repo's older events got (NEX-162).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OlderEvents {
+    pub repo_db_id: u64,
+    /// Newest first.
+    pub events: Vec<EventRecord>,
+    /// The store holds every event from this time on, with these events.
+    pub complete_since_ms: i64,
+    /// Where the next read goes on; `None` when the history is complete.
+    pub cursor: Option<String>,
+    /// The stored state this read started from: it is stored only if the
+    /// state is still the same.
+    pub from_cursor: Option<String>,
+    pub from_complete_ms: i64,
 }
 
 /// Where a repo's stored events stand.
@@ -86,6 +125,8 @@ pub struct EventState {
     pub newest_at_ms: Option<i64>,
     pub complete_since_ms: Option<i64>,
     pub last_success_ms: Option<i64>,
+    /// Where the read of older events goes on (NEX-162).
+    pub older_cursor: Option<String>,
 }
 
 /// Read one repo's new events: stop at the first event already stored,
@@ -118,6 +159,7 @@ where
                     etag: state.etag.clone(),
                     complete_since_ms: None,
                     not_modified: true,
+                    older_cursor: None,
                 });
             }
             ActivityPage::NotModified => {
@@ -163,11 +205,15 @@ where
                 etag: first_etag,
                 complete_since_ms: complete_since_ms.or(Some(oldest_kept)),
                 not_modified: false,
+                // The known part goes on where it stood.
+                older_cursor: (!reached_known).then_some(None),
             });
         }
         cursor = next;
     }
     // The page cap came first: complete only from the oldest event read.
+    // A later sync reads on from the next page (NEX-162); after a gap in
+    // a known history, that page is the gap's newest end.
     let since = events.last().map(|e| e.occurred_at_ms);
     Ok(RepoEvents {
         repo_db_id,
@@ -175,7 +221,84 @@ where
         etag: first_etag,
         complete_since_ms: since,
         not_modified: false,
+        // No cursor once the history reaches `HISTORY`: nothing older is read.
+        older_cursor: Some(
+            since
+                .filter(|s| *s > now_ms - HISTORY.as_millis() as i64)
+                .and(cursor),
+        ),
     })
+}
+
+/// Whether a repo's stored history ends after `HISTORY` (NEX-162). A repo
+/// that never synced has no history to go on from.
+pub fn history_due(state: &EventState, now_ms: i64) -> bool {
+    state
+        .complete_since_ms
+        .is_some_and(|c| c > now_ms - HISTORY.as_millis() as i64)
+}
+
+/// Read a repo's older events (NEX-162): from the stored cursor, at most
+/// `HISTORY_PAGES` pages, until the history reaches `HISTORY`. `None`
+/// when there is nothing to read (see `history_due`). A store with no
+/// cursor (written before NEX-162) reads from the newest page: the
+/// events it holds are skipped.
+pub async fn read_older<F, Fut>(
+    repo_db_id: u64,
+    state: &EventState,
+    now_ms: i64,
+    mut page: F,
+) -> crate::Result<Option<OlderEvents>>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = crate::Result<ActivityPage>>,
+{
+    let (true, Some(complete)) = (history_due(state, now_ms), state.complete_since_ms) else {
+        return Ok(None);
+    };
+    let reach = now_ms - HISTORY.as_millis() as i64;
+    let oldest_kept = now_ms - RETENTION.as_millis() as i64;
+    let mut events = Vec::new();
+    let mut since = complete;
+    let mut cursor = state.older_cursor.clone();
+    for _ in 0..HISTORY_PAGES {
+        let (batch, next) = match page(cursor.take()).await? {
+            ActivityPage::Page { events, next, .. } => (events, next),
+            ActivityPage::NotModified => {
+                return Err(crate::Error::Internal(
+                    "an older activity page answered 304".into(),
+                ));
+            }
+        };
+        let mut reached = false;
+        for e in batch {
+            // Every event after this one is read now.
+            since = since.min(e.occurred_at_ms.max(oldest_kept));
+            if e.occurred_at_ms < reach {
+                reached = true;
+            }
+            if e.occurred_at_ms >= oldest_kept {
+                events.push(e);
+            }
+        }
+        match next {
+            // The start of the repo's history: complete to the retention.
+            None => {
+                since = oldest_kept;
+                break;
+            }
+            Some(_) if reached => break,
+            Some(n) => cursor = Some(n),
+        }
+    }
+    Ok(Some(OlderEvents {
+        repo_db_id,
+        events,
+        complete_since_ms: since,
+        cursor: cursor.filter(|_| since > reach),
+        from_cursor: state.older_cursor.clone(),
+        from_complete_ms: complete,
+    }))
 }
 
 /// How often my world's events are read, by presence (ADR 0015): every
@@ -202,17 +325,33 @@ pub struct WorldSync {
     /// `[changes] repos` that could not be looked up, with the error
     /// (NEX-52). Nothing of them is read.
     pub unknown_config: Vec<(String, String)>,
+    /// Repos whose older events a later sync goes on reading (NEX-162).
+    pub history_left: usize,
 }
 
 /// Read new events for every repo of my world: the repos of my sections
-/// and `extra` (`owner/name` from the config, looked up once). A failure
-/// of one repo is recorded and the others go on; a rate limit or a refused
-/// token stops the run, since every next request would fail too.
+/// and `extra` (`owner/name` from the config, looked up once). Then read
+/// older events of the repos whose history does not reach `HISTORY` yet
+/// (NEX-162). A failure of one repo is recorded and the others go on; a
+/// rate limit or a refused token stops the run, since every next request
+/// would fail too.
 pub async fn sync_world<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     extra: &[String],
     clock: crate::session::Clock,
+) -> crate::Result<WorldSync> {
+    sync_world_with(provider, cache, extra, clock, &|| {}).await
+}
+
+/// `sync_world`, and `progress` is called after each repo that stored
+/// something, so open feeds can show it before the run ends (NEX-162).
+pub async fn sync_world_with<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    extra: &[String],
+    clock: crate::session::Clock,
+    progress: &(dyn Fn() + Sync),
 ) -> crate::Result<WorldSync> {
     let now = clock();
     let mut repos = cache.world_repos(now - STAY.as_millis() as i64).await?;
@@ -252,54 +391,64 @@ pub async fn sync_world<P: crate::provider::Provider>(
         unknown_config,
         ..WorldSync::default()
     };
+    // Something is stored that the feeds were not told yet. They are told
+    // before the next repo's read, so a run of one repo tells only once,
+    // when it ends.
+    let mut untold = false;
+    let tell = |untold: &mut bool| {
+        if std::mem::take(untold) {
+            progress();
+        }
+    };
+    let mut read = Vec::new();
     for repo in repos {
         let state = cache.event_state(repo).await?;
+        tell(&mut untold);
         let started = clock();
-        let read = read_new(repo, &state, started, |after, etag| {
+        let got = read_new(repo, &state, started, |after, etag| {
             provider.repo_activity(repo, after, etag)
         })
         .await;
-        match read {
+        match got {
             Ok(r) => {
-                out.new_events += cache.record_repo_events(r, started, clock()).await?;
-                // What landed on the default branch (NEX-50), from the events
-                // just stored.
-                let started = clock();
-                match crate::landed::sync_repo(provider, cache, repo, started).await {
-                    Ok(l) => {
-                        out.landed += cache.record_landed(l, started, clock()).await?;
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            code = e.code().as_str(),
-                            "landed of repo {repo}: {}",
-                            e.log_text()
-                        );
-                        cache
-                            .record_landed_failure(repo, started, e.to_string())
-                            .await?;
-                        if e.stops_all() {
-                            return Err(e);
-                        }
-                        out.failed.push((repo, e.to_string()));
-                    }
-                }
+                let quiet = r.not_modified;
+                let added = cache.record_repo_events(r, started, clock()).await?;
+                out.new_events += added;
+                let landed = landed_of(provider, cache, repo, clock, &mut out).await?;
+                // A first sync changes the feeds' counts, rows or not.
+                untold |= !quiet || added > 0 || landed > 0 || state.last_success_ms.is_none();
+                read.push(repo);
             }
             Err(e) => {
-                tracing::warn!(
-                    code = e.code().as_str(),
-                    "events of repo {repo}: {}",
-                    e.log_text()
-                );
-                cache
-                    .record_events_failure(repo, started, e.to_string())
-                    .await?;
-                if e.stops_all() {
-                    return Err(e);
-                }
-                out.failed.push((repo, e.to_string()));
+                events_failed(cache, repo, started, e, &mut out).await?;
+                untold = true;
             }
         }
+    }
+    // Older events, once every repo has its new ones (NEX-162).
+    for repo in read {
+        let state = cache.event_state(repo).await?;
+        let started = clock();
+        if !history_due(&state, started) {
+            continue;
+        }
+        tell(&mut untold);
+        let got = read_older(repo, &state, started, |after| {
+            provider.repo_activity(repo, after, None)
+        })
+        .await;
+        match got {
+            Ok(None) => continue,
+            Ok(Some(older)) => {
+                let left = older.cursor.is_some();
+                if cache.record_older_events(older, started).await? && left {
+                    out.history_left += 1;
+                }
+                landed_of(provider, cache, repo, clock, &mut out).await?;
+            }
+            Err(e) => events_failed(cache, repo, started, e, &mut out).await?,
+        }
+        untold = true;
     }
     // How long each repo keeps CI history (NEX-75): once a day per repo,
     // a few repos per run. A failure leaves it for a later run.
@@ -320,6 +469,65 @@ pub async fn sync_world<P: crate::provider::Provider>(
     Ok(out)
 }
 
+/// Map what landed on a repo's default branch (NEX-50), from the events
+/// stored. Returns the rows written; a failure is recorded, and stops the
+/// run only if every next request would fail too.
+async fn landed_of<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    repo: u64,
+    clock: crate::session::Clock,
+    out: &mut WorldSync,
+) -> crate::Result<usize> {
+    let started = clock();
+    match crate::landed::sync_repo(provider, cache, repo, started).await {
+        Ok(l) => {
+            let written = cache.record_landed(l, started, clock()).await?;
+            out.landed += written;
+            Ok(written)
+        }
+        Err(e) => {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "landed of repo {repo}: {}",
+                e.log_text()
+            );
+            cache
+                .record_landed_failure(repo, started, e.to_string())
+                .await?;
+            if e.stops_all() {
+                return Err(e);
+            }
+            out.failed.push((repo, e.to_string()));
+            Ok(0)
+        }
+    }
+}
+
+/// Record a failed event read of a repo: its stored events and history
+/// stay. Stops the run only if every next request would fail too.
+async fn events_failed(
+    cache: &crate::cache::Cache,
+    repo: u64,
+    started: i64,
+    e: crate::Error,
+    out: &mut WorldSync,
+) -> crate::Result<()> {
+    tracing::warn!(
+        code = e.code().as_str(),
+        "events of repo {repo}: {}",
+        e.log_text()
+    );
+    cache
+        .record_events_failure(repo, started, e.to_string())
+        .await?;
+    if e.stops_all() {
+        return Err(e);
+    }
+    out.failed.push((repo, e.to_string()));
+    Ok(())
+}
+
 /// What one repo's resync stored (NEX-92).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resynced {
@@ -331,8 +539,8 @@ pub struct Resynced {
 /// Read one repo's events and landings again, as a first sync would, into
 /// a scratch cache beside the account's cache; then swap them in, in one
 /// transaction (NEX-92). Readers see the old rows until the swap. Events
-/// reach back as far as a sync reads (`MAX_PAGES`); older ones are gone.
-/// A failure changes nothing in the cache.
+/// reach back as far as a first sync reads (`MAX_PAGES`); later syncs read
+/// the older ones again (NEX-162). A failure changes nothing in the cache.
 pub async fn resync_repo<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -548,6 +756,7 @@ mod tests {
             newest_at_ms: Some(NOW - 20 * min),
             complete_since_ms: Some(NOW - 50),
             last_success_ms: None,
+            older_cursor: None,
         };
         let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();
         let keys: Vec<&str> = got.events.iter().map(|e| e.key.as_str()).collect();
@@ -572,6 +781,7 @@ mod tests {
             newest_at_ms: Some(NOW - 3),
             complete_since_ms: Some(NOW - 50),
             last_success_ms: None,
+            older_cursor: None,
         };
         let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();
         assert!(got.not_modified && got.events.is_empty());
@@ -596,6 +806,103 @@ mod tests {
         let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();
         assert_eq!(got.events.len(), MAX_PAGES);
         assert_eq!(got.complete_since_ms, Some(NOW - MAX_PAGES as i64 * 1000));
+        // NEX-162: a later sync reads on from the page after the cap.
+        assert_eq!(got.older_cursor, Some(Some("more".into())));
+        // A cap past 30 days (a quiet repo, cli/cli: 75 days) leaves
+        // nothing to read on.
+        let day = 24 * 3600 * 1000;
+        let pages = (0..MAX_PAGES)
+            .map(|p| page(&[(500 - p as u64, (p as i64 + 1) * 8 * day)], Some("more")))
+            .collect();
+        let feed = Feed::new(pages);
+        let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();
+        assert_eq!(got.older_cursor, Some(None));
+    }
+
+    const DAY: i64 = 24 * 3600 * 1000;
+
+    /// Pages of one event each, `step` apart, from `first` on; the cursor
+    /// of page `n` is `c<n>`.
+    fn older_pages(first: usize, n: usize, step: i64) -> Vec<ActivityPage> {
+        (first..first + n)
+            .map(|p| {
+                let next = format!("c{}", p + 1);
+                page(&[(100_000 - p as u64, p as i64 * step)], Some(&next))
+            })
+            .collect()
+    }
+
+    /// NEX-162: older pages are read from the stored cursor, at most
+    /// `HISTORY_PAGES` at a time. The history is complete only from the
+    /// oldest event read until it reaches `HISTORY`; then the cursor goes.
+    #[test]
+    fn older_pages_fill_the_history_up_to_the_reach() {
+        let step = DAY / 2;
+        let mut state = EventState {
+            newest_key: Some("activity:1".into()),
+            complete_since_ms: Some(NOW - 10 * step),
+            older_cursor: Some("c11".into()),
+            ..EventState::default()
+        };
+        let feed = Feed::new(older_pages(11, HISTORY_PAGES, step));
+        let got = block_on(read_older(1, &state, NOW, |a| feed.page(a, None)))
+            .unwrap()
+            .expect("the history is short");
+        assert_eq!(got.events.len(), HISTORY_PAGES);
+        assert_eq!(got.complete_since_ms, NOW - 30 * step, "15 days");
+        assert_eq!(got.cursor.as_deref(), Some("c31"));
+        assert_eq!(feed.asked.borrow()[0], (Some("c11".into()), None));
+        state.complete_since_ms = Some(got.complete_since_ms);
+        state.older_cursor = got.cursor;
+        // Day 30 is on page 60, day 30.5 on page 61: the read stops there.
+        let feed = Feed::new(older_pages(31, 40, step));
+        let got = block_on(read_older(1, &state, NOW, |a| feed.page(a, None)))
+            .unwrap()
+            .expect("still short");
+        assert_eq!(got.cursor.as_deref(), Some("c51"), "not complete yet");
+        assert!(got.complete_since_ms > NOW - HISTORY.as_millis() as i64);
+        state.complete_since_ms = Some(got.complete_since_ms);
+        state.older_cursor = got.cursor;
+        let feed = Feed::new(older_pages(51, 20, step));
+        let got = block_on(read_older(1, &state, NOW, |a| feed.page(a, None)))
+            .unwrap()
+            .expect("still short");
+        assert_eq!(feed.asked.borrow().len(), 11, "pages 51 to 61");
+        assert_eq!(got.cursor, None, "complete");
+        assert_eq!(got.complete_since_ms, NOW - 61 * step);
+        state.complete_since_ms = Some(got.complete_since_ms);
+        state.older_cursor = None;
+        let feed = Feed::new(vec![]);
+        let got = block_on(read_older(1, &state, NOW, |a| feed.page(a, None))).unwrap();
+        assert_eq!(got, None, "nothing more to read");
+        assert!(feed.asked.borrow().is_empty());
+    }
+
+    /// NEX-162: the start of a repo's history completes it to the
+    /// retention; a repo that never synced has nothing to read on from.
+    #[test]
+    fn the_end_of_the_list_completes_the_history() {
+        let state = EventState {
+            complete_since_ms: Some(NOW - DAY),
+            older_cursor: Some("c1".into()),
+            ..EventState::default()
+        };
+        let feed = Feed::new(vec![page(&[(5, 2 * DAY)], None)]);
+        let got = block_on(read_older(1, &state, NOW, |a| feed.page(a, None)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            got.complete_since_ms,
+            NOW - RETENTION.as_millis() as i64,
+            "every event is read"
+        );
+        assert_eq!(got.cursor, None);
+        let feed = Feed::new(vec![]);
+        let never = block_on(read_older(1, &EventState::default(), NOW, |a| {
+            feed.page(a, None)
+        }))
+        .unwrap();
+        assert_eq!(never, None);
     }
 }
 
@@ -696,6 +1003,22 @@ pub struct Look {
     pub cache_id: String,
 }
 
+/// How far back each repo's stored events reach, for a feed's window
+/// (NEX-162).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct History {
+    /// The repos the feed covers, and those whose events reach back to
+    /// the window's start.
+    pub repos: u64,
+    pub done: u64,
+    /// The repo whose events reach back the least far, and from when.
+    /// `None` as the time: it has no complete history yet.
+    pub behind: Option<(String, Option<i64>)>,
+    /// The window starts within `HISTORY`, so syncs read the missing
+    /// part. Set by the session, not the cache.
+    pub reading: bool,
+}
+
 /// A feed and how far it can be trusted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Feed {
@@ -714,6 +1037,9 @@ pub struct Feed {
     pub synced_at_ms: Option<i64>,
     /// Every repo's history is complete from here on.
     pub complete_since_ms: Option<i64>,
+    /// Each repo's history against the window's start (NEX-162); empty
+    /// for "since I last looked".
+    pub history: History,
     /// The window's start by host time; `None` when the window is "since
     /// I last looked" (by insertion).
     pub since_ms: Option<i64>,

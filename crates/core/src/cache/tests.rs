@@ -2101,10 +2101,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 35 to 3, as a cache from an older release would be.
+    // Undo steps 36 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pr_detail_state DROP COLUMN conversation_json;
+        "ALTER TABLE event_sync DROP COLUMN older_cursor;
+         ALTER TABLE pr_detail_state DROP COLUMN conversation_json;
          ALTER TABLE review_comments DROP COLUMN minimized_reason;
          ALTER TABLE review_comments DROP COLUMN is_minimized;
          DROP TABLE pr_viewed_files; DROP TABLE pr_viewed;
@@ -2729,7 +2730,7 @@ mod diffs {
 
 mod events {
     use super::*;
-    use crate::events::{EventRecord, RETENTION, RepoEvents};
+    use crate::events::{EventRecord, OlderEvents, RETENTION, RepoEvents};
 
     const NOW: i64 = 1_800_000_000_000;
 
@@ -2755,6 +2756,7 @@ mod events {
             etag: Some(etag.into()),
             complete_since_ms: since,
             not_modified: false,
+            older_cursor: None,
         }
     }
 
@@ -2918,6 +2920,63 @@ mod events {
         assert!(cache.swap_repo_history(broken, 1).await.is_err());
         assert_eq!(rows(&reader), new);
         assert_eq!(cache.cache_id().await.unwrap(), new_id);
+    }
+
+    /// NEX-162: older events move the history back only from the state
+    /// they were read from. A read that started before another sync moved
+    /// the state stores its events (each once) but not its state. The
+    /// schema refuses a cursor without a history to go on from.
+    #[tokio::test]
+    async fn older_events_move_the_history_only_from_their_own_start() {
+        let dir = Dir::new("events-older");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let mut capped = run(vec![ev(1, NOW - 50)], "E1", Some(NOW - 50));
+        capped.older_cursor = Some(Some("c2".into()));
+        cache.record_repo_events(capped, 50, NOW).await.unwrap();
+        let older = |from: Option<&str>, at: i64, cursor: Option<&str>| OlderEvents {
+            repo_db_id: 1,
+            events: vec![ev(2, at)],
+            complete_since_ms: at,
+            cursor: cursor.map(str::to_owned),
+            from_cursor: from.map(str::to_owned),
+            from_complete_ms: NOW - 50,
+        };
+        assert!(
+            cache
+                .record_older_events(older(Some("c2"), NOW - 80, Some("c3")), 60)
+                .await
+                .unwrap()
+        );
+        let state = cache.event_state(1).await.unwrap();
+        assert_eq!(
+            (state.complete_since_ms, state.older_cursor.as_deref()),
+            (Some(NOW - 80), Some("c3"))
+        );
+        // A read from the old state: its event is new, its state is not.
+        let mut stale = older(Some("c2"), NOW - 99, None);
+        stale.events = vec![ev(3, NOW - 99)];
+        assert!(!cache.record_older_events(stale, 70).await.unwrap());
+        assert_eq!(cache.event_state(1).await.unwrap(), state);
+        assert_eq!(
+            keys(&cache).await,
+            ["activity:1", "activity:2", "activity:3"]
+        );
+        // A first sync that stops at the cap with no events has no
+        // history: no cursor either.
+        let path = cache.path().to_owned();
+        let refused = tokio::task::spawn_blocking(move || {
+            Connection::open(path).unwrap().execute(
+                "UPDATE event_sync SET complete_since_ms = NULL WHERE repo_db_id = 1",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+        assert!(refused.is_err(), "a cursor needs a history");
     }
 
     /// NEX-59: a batch that fails part way (an event of another repo)
@@ -4488,6 +4547,7 @@ mod search_more {
                     etag: None,
                     complete_since_ms: None,
                     not_modified: false,
+                    older_cursor: None,
                 },
                 now,
                 now,
@@ -4728,6 +4788,7 @@ mod search_more {
                     etag: None,
                     complete_since_ms: None,
                     not_modified: false,
+                    older_cursor: None,
                 },
                 later,
                 later,
@@ -5379,6 +5440,7 @@ async fn an_old_busy_cache_reads_fast() {
                     etag: None,
                     complete_since_ms: Some(NOW - 90 * DAY),
                     not_modified: false,
+                    older_cursor: None,
                 },
                 NOW,
                 NOW,

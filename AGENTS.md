@@ -624,8 +624,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Agent mode (NEX-82) refuses the TUI when `CLAUDECODE` or another agent
   variable is set, and tmux passes the session's environment on. A live
   check of the TUI from an agent session starts ngt with
-  `env -u CLAUDECODE -u CLAUDE_CODE -u AI_AGENT …`; the log says "an agent
-  runs ngt with a command" when this was missed.
+  `env -u CLAUDECODE -u CLAUDE_CODE -u AI_AGENT -u CLAUDE_CODE_CHILD_SESSION …`
+  (NEX-164 added the last one; a Claude Code subagent sets it); the log
+  says "an agent runs ngt with a command" when this was missed.
 - Native stacks (NEX-39): `PullRequest.stack` and `stackEntry` need no
   preview header; position 1 is next to the base; merged and closed
   layers stay and count in `size`. Adding a PR to a stack does not move
@@ -803,6 +804,19 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   comments (rust-lang/rust, nodejs/node), maintainers mark spam.
   `minimizedReason` comes in either case (`OUTDATED`, `outdated`,
   `spam`): compare without case. A hidden comment keeps its text.
+- Activity history (NEX-162, measured 2026-10-05): the `after` cursor
+  is base64 of `cursor:v2:` and a time and an event ID, so a stored
+  cursor gives the same older page later. `ref=<branch>` gives the same
+  events (IDs and fields) as the full list on that ref. 30 days of
+  microsoft/vscode: about 107 pages for every ref (60 pages reached 16.9
+  days), 17 pages for `main` alone; cli/cli: 3 pages. `time_period=month`
+  ends the list at 30 days. ngt reads the full list: the activity feed
+  shows every ref. Older events get new insertion numbers, so they count
+  as new since my last look when in the window.
+- The world sync's claim (`sync_state` scope `events`) is the shared
+  schedule. To sync sooner, move this process's own claim
+  (`Cache::move_events_claim`, only if it is still the one it wrote);
+  setting `events_next_ms` alone meets the held claim and syncs nothing.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

@@ -388,8 +388,9 @@ and the records say `"unknown"`. The next detail fetch fills them.
     also removes events older than 90 days (founder). A sync reads 10
     minutes past the newest event it holds, because the host can list an
     event late (NEX-60); stored events are skipped. If it stops at 10 pages
-    first, the store is complete only from the oldest event it read. A
-    failure keeps everything. "My world" is the repos of the PRs in my
+    first, the store is complete only from the oldest event it read;
+    later syncs read the older pages (rule 36). A failure keeps
+    everything. "My world" is the repos of the PRs in my
     sections, the repos in `world` (schema step 7: in the world within the
     last 14 days, so a PR that leaves a section does not drop its repo at
     once), and `[changes] repos`. Each world sync renews the `world` time
@@ -747,6 +748,21 @@ and the records say `"unknown"`. The next detail fetch fills them.
       comment.
     - A hidden comment keeps its text. The PR view says why it is
       hidden and shows the text only with `b`.
+
+36. Older events (schema step 36, NEX-162). A sync that stops at 10
+    pages keeps `event_sync.older_cursor`: the cursor of the page after
+    the oldest event it read. Later syncs read on from there, at most 20
+    pages per repo per sync, until the history reaches 30 days (what
+    `:landed` shows). Each read is one transaction: the events, then
+    `complete_since_ms` (only lower) and the new cursor (NULL when the 30
+    days are complete or the repo's history ends). It changes the state
+    only if the state is still the one it started from. A failed read
+    keeps the events, `complete_since_ms` and the cursor; it records the
+    error as any failed sync does. A sync that stops at 10 pages again
+    (a gap after a busy time) moves the cursor to its own end: the read
+    goes on below the gap. NULL with `complete_since_ms` newer than 30
+    days: stored before this step; the read starts at the newest page.
+    The cursor holds a time and an event ID, so it stays valid.
 
 ## Tests the implementation must have
 

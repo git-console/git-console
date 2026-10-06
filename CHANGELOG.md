@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed and activity history fills sooner (NEX-162). A busy repo whose
+  first sync stopped at 10 pages reads its older events in later syncs,
+  20 pages at a time, a minute apart, until 30 days are complete. A
+  repo that joins my world syncs at once, not at the next 5-minute
+  sync, and open feeds read again after each repo. The feeds say how
+  far it is: "reading history: 3 of 7 repos (org/app from 5d ago)".
 - `ngt mcp`: an MCP server on stdin and stdout. Its tools `next`,
   `pr_status`, `pr_threads`, `ci_failures`, `activity`, `landed` and
   `search` run the CLI commands and return their `--json` object;

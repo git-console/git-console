@@ -2165,6 +2165,11 @@ async fn opening_b_during_a_fetch_starts_b_at_once() {
 async fn an_open_says_its_fetch_runs_before_the_stored_pr() {
     fresh_clock();
     let (mut run, state, _dir) = prefetch_session("reading-open", 1).await;
+    // The first world sync starts once the section brings its repo
+    // (NEX-162); its own "reading" comes and goes before the open.
+    run.until(|u| matches!(u, Update::EventsChanged)).await;
+    run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+        .await;
     let (release, gate) = oneshot::channel();
     *state.detail_gate.lock().unwrap() = Some(gate);
     run.drain();
@@ -4377,6 +4382,265 @@ mod events {
                 .is_none()
         );
     }
+
+    const DAY: i64 = 24 * 3600 * 1000;
+
+    /// A branch event of `repo`, `age` old: no landing, so landed reads
+    /// nothing for it.
+    fn branch_event(repo: u64, id: u64, age: i64) -> EventRecord {
+        EventRecord {
+            key: format!("activity:{id}"),
+            repo_db_id: repo,
+            kind: "branch_creation".into(),
+            git_ref: format!("refs/heads/topic-{id}"),
+            before_oid: None,
+            after_oid: None,
+            actor_login: Some("lena".into()),
+            actor_db_id: Some(3),
+            occurred_at: "2026-09-26T10:00:00Z".into(),
+            occurred_at_ms: clock() - age,
+        }
+    }
+
+    /// Pages `from..to` of `repo`'s activity, one event each, half a day
+    /// apart; page `n` points on to cursor `c<n+1>`.
+    fn half_days(repo: u64, from: u64, to: u64) -> Vec<Result<ActivityPage>> {
+        (from..to)
+            .map(|p| {
+                Ok(ActivityPage::Page {
+                    events: vec![branch_event(repo, repo * 1000 + p, p as i64 * DAY / 2)],
+                    next: Some(format!("c{}", p + 1)),
+                    etag: Some("E".into()),
+                })
+            })
+            .collect()
+    }
+
+    /// A PR of repo `repo`.
+    fn pr_in(repo: u64, number: u64) -> PrRecord {
+        let mut p = pr(number);
+        p.repo.db_id = repo;
+        p.repo.node_id = format!("R_{repo}");
+        p.repo.full_name = format!("org/repo{repo}");
+        p
+    }
+
+    /// NEX-162: a repo that joins my world (here through the section) is
+    /// read at once, not at the next world sync 5 minutes later.
+    #[tokio::test(start_paused = true)]
+    async fn a_repo_that_joins_my_world_syncs_at_once() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-join").await;
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![ev(1)],
+                next: None,
+                etag: Some("E".into()),
+            }),
+            Ok(ActivityPage::NotModified),
+            Ok(ActivityPage::Page {
+                events: vec![branch_event(8, 81, MIN.as_millis() as i64)],
+                next: None,
+                etag: Some("E8".into()),
+            }),
+        ]);
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        assert_eq!(state.activity_calls.lock().unwrap().len(), 1);
+        // The next section sync brings repo 8.
+        *state.fallback.lock().unwrap() = Some(vec![pr(1), pr_in(8, 2)]);
+        loop {
+            run.send(Command::Active).await;
+            run.sync_done().await;
+            if last_section(&run.seen).prs.len() == 2 {
+                break;
+            }
+        }
+        let joined = clock();
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        let repos: Vec<u64> = state
+            .activity_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(repos, [7, 7, 8]);
+        assert!(
+            clock() - joined < ms_of(MIN),
+            "read {} ms after it joined",
+            clock() - joined
+        );
+    }
+
+    /// The landed feed over the whole reach, as the TUI asks for it.
+    async fn landed_reach(run: &mut Run) -> crate::landed::Feed {
+        run.send(Command::Landed(crate::landed::Filter {
+            repo: None,
+            since: crate::landed::REACH,
+        }))
+        .await;
+        let Update::Landed(feed) = run.until(|u| matches!(u, Update::Landed(_))).await else {
+            unreachable!()
+        };
+        *feed
+    }
+
+    /// NEX-162: a busy repo whose first sync stops at the page cap reads
+    /// its older pages in the next syncs, a minute apart, until 30 days
+    /// are complete. Until then the feeds say how far it is, and never
+    /// that the history is complete.
+    #[tokio::test(start_paused = true)]
+    async fn a_capped_repo_fills_its_history_over_later_syncs() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("events-history").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let reach = |at: i64| at - ms_of(crate::events::HISTORY);
+        // Run 1: 10 pages to the cap (5 days), then 20 older ones (15
+        // days). Run 2: a 304, then 20 more (25 days). Run 3: a 304, then
+        // pages 51 to 61, where day 30 is passed.
+        {
+            let mut queue = state.activity.lock().unwrap();
+            queue.extend(half_days(7, 1, 31));
+            queue.push_back(Ok(ActivityPage::NotModified));
+            queue.extend(half_days(7, 31, 51));
+            queue.push_back(Ok(ActivityPage::NotModified));
+            queue.extend(half_days(7, 51, 62));
+        }
+        let mut ends = Vec::new();
+        for want in [Some("c31"), Some("c51"), None] {
+            // Each run stores its older pages in one write, at its end.
+            let stored = loop {
+                run.send(Command::Active).await;
+                run.until(|u| matches!(u, Update::EventsChanged)).await;
+                let stored = cache.event_state(7).await.unwrap();
+                let done = stored
+                    .complete_since_ms
+                    .is_some_and(|c| c <= reach(clock()));
+                if stored.older_cursor.as_deref() == want && (want.is_some() || done) {
+                    break stored;
+                }
+                assert!(!done, "complete before the reach was read: {stored:?}");
+            };
+            ends.push(clock());
+            let feed = landed_reach(&mut run).await;
+            if want.is_some() {
+                assert!(
+                    stored.complete_since_ms.unwrap() > reach(clock()),
+                    "not complete at {want:?}"
+                );
+                assert_eq!(feed.history.done, 0, "{want:?}: {:?}", feed.history);
+                let (name, from) = feed.history.behind.clone().expect("named");
+                assert_eq!(name, "org/app");
+                assert_eq!(from, stored.complete_since_ms);
+                assert!(feed.history.reading);
+            } else {
+                assert_eq!((feed.history.done, feed.history.repos), (1, 1));
+                assert_eq!(feed.history.behind, None);
+            }
+        }
+        // Older pages start from the stored cursor, and go out with no
+        // ETag.
+        let asked = state.activity_calls.lock().unwrap().clone();
+        assert_eq!(asked[10], (7, Some("c11".into()), None));
+        assert_eq!(asked[31], (7, Some("c31".into()), None));
+        for pair in ends.windows(2) {
+            assert!(
+                pair[1] - pair[0] < 2 * ms_of(MIN),
+                "the next read came {} ms later",
+                pair[1] - pair[0]
+            );
+        }
+    }
+
+    /// NEX-162: a failed older page keeps every stored event and where
+    /// the history stands; the failure is recorded. A rate limit stops
+    /// the run: the next repo's older page is not asked for.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_older_page_keeps_the_history_and_a_rate_limit_stops() {
+        fresh_clock();
+        let dir = Dir::new("events-older-failed");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1), pr_in(8, 2)], MIN).await;
+        let state = Arc::new(State::default());
+        {
+            let mut queue = state.activity.lock().unwrap();
+            queue.extend(half_days(7, 1, 11));
+            queue.extend(half_days(8, 1, 11));
+            queue.push_back(Err(Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 502".into(),
+            }));
+            queue.push_back(Err(Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 502".into(),
+            }));
+        }
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(w.failed.len(), 2, "{w:?}");
+        assert_eq!(w.history_left, 0);
+        let all = crate::events::Filter {
+            repo: None,
+            actor: None,
+            kinds: vec!["branch_creation".into()],
+            since: crate::events::Since::Ago(crate::events::RETENTION),
+        };
+        // The stored events, each repo's history state, and the repos
+        // whose last try failed.
+        let stored = |cache: Cache, all: crate::events::Filter| async move {
+            let since = clock() - ms_of(crate::events::RETENTION);
+            let feed = cache
+                .event_feed(
+                    all,
+                    crate::cache::Window {
+                        since_ms: Some(since),
+                        after: None,
+                        mark_after: None,
+                    },
+                    vec![7, 8],
+                )
+                .await
+                .unwrap();
+            let s7 = cache.event_state(7).await.unwrap();
+            let s8 = cache.event_state(8).await.unwrap();
+            let keep = |s: crate::events::EventState| (s.complete_since_ms, s.older_cursor);
+            ((feed.total, keep(s7), keep(s8)), feed.failing)
+        };
+        let (before, failing) = stored(cache.clone(), all.clone()).await;
+        assert_eq!(before.0, 20);
+        assert_eq!(before.1.1.as_deref(), Some("c11"));
+        assert_eq!(before.2.1.as_deref(), Some("c11"));
+        assert_eq!(failing, 2, "the failures are recorded");
+        // Run 2: both 304, then one older page of repo 7 and a rate limit
+        // on the next: the page read before the limit is not stored.
+        {
+            let mut queue = state.activity.lock().unwrap();
+            queue.push_back(Ok(ActivityPage::NotModified));
+            queue.push_back(Ok(ActivityPage::NotModified));
+            queue.extend(half_days(7, 11, 12));
+            queue.push_back(rate_limited(30).map(|_| ActivityPage::NotModified));
+        }
+        state.activity_calls.lock().unwrap().clear();
+        let err = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::RateLimited);
+        let asked: Vec<u64> = state
+            .activity_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(asked, [7, 8, 7, 7], "repo 8's older page is not asked for");
+        assert_eq!(
+            stored(cache.clone(), all).await.0,
+            before,
+            "nothing changed"
+        );
+    }
 }
 
 mod activity {
@@ -4426,6 +4690,7 @@ mod activity {
                     etag: None,
                     complete_since_ms: None,
                     not_modified: false,
+                    older_cursor: None,
                 },
                 clock(),
                 clock(),

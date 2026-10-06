@@ -952,6 +952,7 @@ mod tests {
                 landed: 2,
                 failed: vec![(7, "HTTP 502".into())],
                 unknown_config: vec![],
+                history_left: 0,
             }),
             resync: vec![
                 ngt_core::agent::RepoResynced {

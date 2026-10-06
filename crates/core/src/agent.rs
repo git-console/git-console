@@ -2205,6 +2205,7 @@ mod golden {
                     landed: 1,
                     failed: vec![(1, "x".into())],
                     unknown_config: vec![("o/gone".into(), "not found".into())],
+                    history_left: 0,
                 }),
                 resync: vec![
                     RepoResynced {

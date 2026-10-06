@@ -277,6 +277,12 @@ impl Cache {
             .await
     }
 
+    /// Repos of my world that never had an event sync (NEX-162).
+    pub async fn unsynced_world(&self, since_ms: i64) -> Result<u64> {
+        self.call(move |conn| read::unsynced_world(conn, since_ms))
+            .await
+    }
+
     /// The repos with a PR in a section (NEX-106).
     pub async fn section_repos(&self) -> Result<Vec<u64>> {
         self.call(|conn| read::section_repos(conn)).await
@@ -419,6 +425,26 @@ impl Cache {
         now_ms: i64,
     ) -> Result<usize> {
         self.call(move |conn| write::record_repo_events(conn, &events, started_ms, now_ms))
+            .await
+    }
+
+    /// Store a read of one repo's older events (NEX-162). Returns false,
+    /// and keeps the stored history state, when that state changed since
+    /// the read started.
+    pub async fn record_older_events(
+        &self,
+        older: crate::events::OlderEvents,
+        started_ms: i64,
+    ) -> Result<bool> {
+        self.call(move |conn| write::record_older_events(conn, &older, started_ms))
+            .await
+    }
+
+    /// Move this process's event-sync claim made until `until_ms` to
+    /// `at_ms`, if it is still that one (NEX-162). Returns whether it
+    /// moved.
+    pub async fn move_events_claim(&self, until_ms: i64, at_ms: i64) -> Result<bool> {
+        self.call(move |conn| write::move_scope(conn, "events", until_ms, at_ms))
             .await
     }
 

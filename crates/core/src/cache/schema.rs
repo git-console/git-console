@@ -813,6 +813,14 @@ ALTER TABLE pr_detail_state ADD COLUMN conversation_json TEXT
   CHECK (conversation_json IS NULL
          OR (json_valid(conversation_json) AND json_type(conversation_json) = 'object'));
 "#,
+    // Step 36 (NEX-162): where the read of a repo's older events goes on:
+    // the cursor of the page after the oldest event of its complete
+    // history. NULL: nothing older is to be read, or the history was
+    // stored before this step (read from the newest page then).
+    r#"
+ALTER TABLE event_sync ADD COLUMN older_cursor TEXT
+  CHECK (older_cursor IS NULL OR (older_cursor <> '' AND complete_since_ms IS NOT NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

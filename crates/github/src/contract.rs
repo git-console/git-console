@@ -230,6 +230,14 @@ fn cases() -> Vec<Case> {
             fixtures: &["activity_cli_3.json"],
             replay: Replay::Rest("/repositories/212613049/activity?per_page=3"),
         },
+        // NEX-162: an older page, read with a stored cursor. The cursor
+        // holds a time and an event ID, so it gives the same page later.
+        Case {
+            fixtures: &["activity_cli_3_older.json"],
+            replay: Replay::Rest(
+                "/repositories/212613049/activity?per_page=3&after=Y3Vyc29yOnYyOpK7MjAyNi0xMC0wMlQxNjoxNjowMi4wMDAwMDBazwAAAAqKUGv8",
+            ),
+        },
         // NEX-152: the runs list, now and as it stood on 2026-09-20.
         Case {
             fixtures: &["runs_cli_trunk.json"],

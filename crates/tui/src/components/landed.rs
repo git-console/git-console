@@ -352,6 +352,8 @@ impl LandedView {
         if f.complete_since_ms.is_none_or(|from| from > f.since_ms) {
             notes.push(Span::styled(
                 match f.complete_since_ms {
+                    // Older events are still being read (NEX-162).
+                    _ if f.history.reading => super::activity::reading(&f.history, ctx.now_ms),
                     Some(from) => format!("complete only from {}", ago(ctx.now_ms, from)),
                     None => "history not complete yet".into(),
                 },

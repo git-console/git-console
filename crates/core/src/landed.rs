@@ -502,6 +502,8 @@ pub struct Feed {
     pub synced_at_ms: Option<i64>,
     /// The event store is complete from here on, over the same repos.
     pub complete_since_ms: Option<i64>,
+    /// Each repo's event history against the window's start (NEX-162).
+    pub history: crate::events::History,
     /// Landing events in the window not mapped yet, too deep to map, or
     /// whose commits left the branch.
     pub pending: u64,

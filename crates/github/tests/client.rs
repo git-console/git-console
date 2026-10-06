@@ -1857,6 +1857,54 @@ mod activity {
         assert_eq!(etag.as_deref(), Some("W/\"abc\""));
     }
 
+    /// NEX-162: an older page is read with a cursor as GitHub gave it in
+    /// the Link header, sent back verbatim, and gives the next one. Real
+    /// answers and headers (cli/cli, 2026-10-05).
+    #[tokio::test]
+    async fn an_older_page_is_read_with_a_stored_cursor() {
+        const CURSOR: &str = "Y3Vyc29yOnYyOpK7MjAyNi0xMC0wMlQxNjoxNjowMi4wMDAwMDBazwAAAAqKUGv8";
+        const NEXT: &str = "Y3Vyc29yOnYyOpK7MjAyNi0xMC0wMlQxNTowNToyMy4wMDAwMDBazwAAAAqJ87pT";
+        let (server, gh) = setup().await;
+        let body: Value =
+            serde_json::from_str(include_str!("fixtures/activity_cli_3_older.json")).unwrap();
+        Mock::given(method("GET"))
+            .and(path(PATH))
+            .and(wiremock::matchers::query_param("after", CURSOR))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "link",
+                        format!(
+                            "<https://api.github.com/repositories/212613049/activity?per_page=3&after={NEXT}>; rel=\"next\", \
+                             <https://api.github.com/repositories/212613049/activity?per_page=3&before=Y3Vyc29yOnYyOpK7MjAyNi0xMC0wMlQxNjowNToxMC4wMDAwMDBazwAAAAqKQpuK>; rel=\"prev\""
+                        ),
+                    )
+                    .set_body_json(body),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let ActivityPage::Page { events, next, .. } = gh
+            .repo_activity(212_613_049, Some(CURSOR.into()), None)
+            .await
+            .unwrap()
+        else {
+            panic!("expected a page");
+        };
+        let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["branch_deletion", "pr_merge", "branch_creation"]);
+        assert!(
+            events
+                .windows(2)
+                .all(|w| w[0].occurred_at_ms >= w[1].occurred_at_ms)
+        );
+        assert_eq!(
+            next.as_deref(),
+            Some(NEXT),
+            "the next page, not the previous"
+        );
+    }
+
     /// The stored ETag goes out; a 304 is "not modified", not an error.
     #[tokio::test]
     async fn an_unchanged_feed_is_a_304() {
