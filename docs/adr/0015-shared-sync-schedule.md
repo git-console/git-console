@@ -12,6 +12,11 @@ process's newer claim stays), and quitting waits up to 500 ms for that
 after the terminal is back. Before, the next start waited for the claim
 to run out: 51 s in a live check, 5 s after the fix. A crash still
 leaves the claim to run out.
+Amended 2026-10-06 (NEX-149): a section or world sync that runs longer
+than its claim renews it (compare-and-set, 20 s before it runs out), and
+sets it back to its first end when it ends, so the schedule stays as it
+was. A 705-PR section took 134 s against a claim of 54 to 60 s, so a
+second process walked it again.
 
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,

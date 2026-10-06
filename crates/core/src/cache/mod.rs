@@ -518,6 +518,21 @@ impl Cache {
             .await
     }
 
+    /// Move this process's claim of a section's sync, made until `held_ms`,
+    /// to `until_ms`, if it is still that one (NEX-149): renewed while the
+    /// sync runs, set back when it ends. Returns whether it moved.
+    pub async fn move_sync_claim(
+        &self,
+        section_key: String,
+        held_ms: i64,
+        until_ms: i64,
+    ) -> Result<bool> {
+        self.call(move |conn| {
+            write::move_scope(conn, &write::section_scope(&section_key), held_ms, until_ms)
+        })
+        .await
+    }
+
     /// Give back a section's sync claim made until `until_ms`, if it is
     /// still that one (NEX-96).
     pub async fn release_sync(&self, section_key: String, until_ms: i64) -> Result<()> {

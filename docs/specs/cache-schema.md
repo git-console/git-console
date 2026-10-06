@@ -316,6 +316,12 @@ and the records say `"unknown"`. The next detail fetch fills them.
 12. The sync schedule is shared through `sync_state` (ADR 0015).
     `next_due_at_ms`: the slot is claimed until then; a process claims it
     only if the old value is in the past, in one statement (`claim_sync`).
+    While its sync runs, the holder moves its own claim on 20 s before it
+    runs out (`move_sync_claim`, `move_events_claim`: compare-and-set on
+    the value it wrote), so a walk longer than its claim (54 to 60 s for a
+    section) is not started again by another process. When the sync ends,
+    a renewed claim goes back to its first end, so the next sync is due as
+    before (NEX-149).
     `next_allowed_at_ms`: no try before then (backoff or the host's rate
     limit); set with a failure, cleared by the next success. A rate limit
     on any fetch holds every section (`hold_sections`, NEX-52), the

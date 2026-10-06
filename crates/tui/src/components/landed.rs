@@ -642,7 +642,8 @@ impl Component for LandedView {
 
     fn update(&mut self, event: &AppEvent) {
         match event {
-            Update::Landed(feed) => {
+            // Only the answer to this view's own request (NEX-149).
+            Update::Landed(feed) if feed.filter == self.filter => {
                 let keep = self
                     .focus
                     .take()
@@ -651,7 +652,9 @@ impl Component for LandedView {
                 self.error = None;
                 self.build(keep);
             }
-            Update::LandedFailed(e) => self.error = Some(e.clone()),
+            Update::LandedFailed { filter, message } if *filter == self.filter => {
+                self.error = Some(message.clone());
+            }
             Update::Reading(r) => self.reading = r.feeds,
             Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
                 self.finding = None;

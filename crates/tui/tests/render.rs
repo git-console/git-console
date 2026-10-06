@@ -4116,6 +4116,7 @@ mod activity_view {
 
     pub(super) fn feed() -> Feed {
         Feed {
+            filter: Default::default(),
             rows: vec![
                 row(
                     9,
@@ -4455,7 +4456,13 @@ mod activity_view {
                 .iter()
                 .any(|c| matches!(c, Command::Looked { .. }))
         );
-        h.app.update(&Update::Activity(Box::new(feed())));
+        h.app.update(&Update::Activity(Box::new(Feed {
+            filter: Filter {
+                repo: Some("cli/cli".into()),
+                ..Filter::default()
+            },
+            ..feed()
+        })));
         h.press(KeyCode::Esc);
         assert!(
             commands_of(&mut h).contains(&Command::Looked {
@@ -4473,6 +4480,39 @@ mod activity_view {
                 .iter()
                 .any(|c| matches!(c, Command::Looked { .. }))
         );
+    }
+
+    /// NEX-149: `:activity --repo org/a` is replaced by `--repo org/b`
+    /// before its answer comes. b's view drops a's late answer and a's
+    /// failure, and shows its own.
+    #[test]
+    fn a_replaced_views_late_answer_is_not_shown() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let only = |repo: &str| Filter {
+            repo: Some(repo.into()),
+            ..Filter::default()
+        };
+        for repo in ["org/a", "org/b"] {
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, &format!("activity --repo {repo}"));
+            h.press(KeyCode::Enter);
+        }
+        h.app.update(&Update::Activity(Box::new(Feed {
+            filter: only("org/a"),
+            ..feed()
+        })));
+        h.app.update(&Update::ActivityFailed {
+            filter: only("org/a"),
+            message: "the cache is busy".into(),
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Loading the activity"), "{screen}");
+        assert!(!screen.contains("busy"), "{screen}");
+        h.app.update(&Update::Activity(Box::new(Feed {
+            filter: only("org/b"),
+            ..feed()
+        })));
+        assert!(!h.screen(200, 50).contains("Loading the activity"));
     }
 
     /// NEX-158: the header says what the feed covers: all of my world's
@@ -4494,7 +4534,13 @@ mod activity_view {
         h.press(KeyCode::Char(':'));
         type_text(&mut h, "activity --repo cli/cli");
         h.press(KeyCode::Enter);
-        h.app.update(&Update::Activity(Box::new(feed())));
+        h.app.update(&Update::Activity(Box::new(Feed {
+            filter: Filter {
+                repo: Some("cli/cli".into()),
+                ..Filter::default()
+            },
+            ..feed()
+        })));
         let head = h
             .screen(200, 50)
             .lines()
@@ -4638,6 +4684,7 @@ mod landed_view {
 
     fn base_feed() -> Feed {
         Feed {
+            filter: Default::default(),
             rows: vec![
                 row(
                     "cli/cli",
@@ -4728,6 +4775,42 @@ mod landed_view {
         );
         h.app.update(&Update::Landed(Box::new(feed())));
         h
+    }
+
+    /// NEX-149: `:landed --repo a` is replaced by `:landed --repo b`
+    /// before its answer comes. b's view drops a's late answer and a's
+    /// failure, and shows its own.
+    #[test]
+    fn a_replaced_views_late_answer_is_not_shown() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let open = |h: &mut Harness, repo: &str| {
+            h.press(KeyCode::Char(':'));
+            type_text(h, &format!("landed --repo {repo}"));
+            h.press(KeyCode::Enter);
+        };
+        let only = |repo: &str| Filter {
+            repo: Some(repo.into()),
+            ..Filter::default()
+        };
+        open(&mut h, "org/a");
+        open(&mut h, "org/b");
+        let _ = commands_of(&mut h);
+        h.app.update(&Update::Landed(Box::new(Feed {
+            filter: only("org/a"),
+            ..feed()
+        })));
+        h.app.update(&Update::LandedFailed {
+            filter: only("org/a"),
+            message: "the cache is busy".into(),
+        });
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("Fix the lock in refresh"), "{screen}");
+        assert!(!screen.contains("busy"), "{screen}");
+        h.app.update(&Update::Landed(Box::new(Feed {
+            filter: only("org/b"),
+            ..feed()
+        })));
+        assert!(h.screen(200, 50).contains("Fix the lock in refresh"));
     }
 
     /// NEX-70: `o` opens the commit's PR, or the commit when it has none.
@@ -6731,6 +6814,33 @@ mod search_view {
         insta::assert_snapshot!(h.screen(80, 24));
     }
 
+    /// NEX-149: `:search foo` is replaced by `:search bar` before its
+    /// answer comes. Query numbers are unique in the App, so the bar view
+    /// drops foo's late answer and its failure.
+    #[test]
+    fn a_replaced_views_late_answer_is_not_shown() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        search_for(&mut h, "foo");
+        let foo = searches(&mut h);
+        // Out of the input, then the bar.
+        h.press(KeyCode::Esc);
+        search_for(&mut h, "bar");
+        let bar = searches(&mut h);
+        assert_eq!(foo.len(), 1, "{foo:?}");
+        assert_eq!(bar.len(), 1, "{bar:?}");
+        assert_ne!(foo[0].0, bar[0].0, "one number per query in the App");
+        answered(&mut h, foo[0].0, found());
+        h.app.update(&Update::SearchFailed {
+            seq: foo[0].0,
+            message: "the cache is busy".into(),
+        });
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("Searching"), "{screen}");
+        assert!(!screen.contains("busy"), "{screen}");
+        answered(&mut h, bar[0].0, found());
+        assert!(!h.screen(80, 24).contains("Searching"));
+    }
+
     /// Each change of the input asks again with the next number; an
     /// answer to an older query never shows.
     #[test]
@@ -6847,7 +6957,10 @@ mod search_view {
         );
         h.press(KeyCode::Enter);
         let asked = commands_of(&mut h);
-        let Some(Command::Landed(filter)) = asked.iter().find(|c| matches!(c, Command::Landed(_)))
+        let Some(Command::Landed(filter)) = asked
+            .iter()
+            .find(|c| matches!(c, Command::Landed(_)))
+            .cloned()
         else {
             panic!("no landed feed asked: {asked:?}");
         };
@@ -6881,6 +6994,7 @@ mod search_view {
                 row(&oid, PrLink::Pr(4790), 3 * DAY + HOUR),
             ],
             total: 2,
+            filter,
             ..Feed::default()
         })));
         h.press(KeyCode::Enter);

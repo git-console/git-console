@@ -308,6 +308,16 @@ pub struct Filter {
     pub since: Duration,
 }
 
+/// What `L` opens: every repo of my world, the default window.
+impl Default for Filter {
+    fn default() -> Self {
+        Self {
+            repo: None,
+            since: DEFAULT_SINCE,
+        }
+    }
+}
+
 impl Filter {
     /// From the grammar's arguments.
     pub fn from_args(a: &crate::grammar::LandedArgs) -> Result<Self, String> {
@@ -485,6 +495,8 @@ pub struct PrLanding {
 /// What `:landed` shows, and how far to trust it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Feed {
+    /// The request this answers: a view takes only its own (NEX-149).
+    pub filter: Filter,
     /// Newest landing first, then by place in the landing.
     pub rows: Vec<LandedRow>,
     /// Landed commits that match, which can exceed `rows.len()`.

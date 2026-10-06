@@ -513,6 +513,14 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A search, activity or landed view that replaced another no longer
+  shows the late answer to the other view's request, or its error: each
+  answer carries its request (NEX-149).
+- Leaving a PR drops its queued diff colours, so the next PR's colours
+  do not wait behind them or read blobs nobody looks at (NEX-149).
+- A section or world sync that takes longer than its claim (about a
+  minute for a section) keeps it, so a second ngt on the same account
+  does not walk it again (NEX-149).
 - Activity and landed show each sync of my world, also one with no new
   rows: a repo that starts to fail, a recovery, and a quiet poll's newer
   "synced" time. At its next poll they also show what another ngt synced

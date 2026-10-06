@@ -753,6 +753,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   read node batches through `graphql_partial`, or one hidden PR stops the
   whole sync (NEX-143). Such a stop sets `Failure::listed` when the list
   was stored first, so `ngt sync` keeps the list's facts.
+- An answer names its request (NEX-149): `Searched` its query number
+  (one counter per App, `App::queries`), `Activity`/`Landed` and their
+  failures their filter. A view takes only answers for its own query or
+  filter; a late answer for a replaced view with another filter is
+  dropped (one with the same filter is the same data, a moment older).
+  A new request/answer pair names its request too.
+- A claim renewed while a long sync runs goes back to its first end when
+  the sync ends (`sync_claim_first`): else the schedule moves with the
+  last renewal and the section syncs less often (NEX-149 review).
 - Read a PR's review through `review_now()`, never `review()` alone:
   GitHub's `null` decision also comes where a ruleset asks for an
   approval (hol-guard#3537). Say "none" only when the base's rules, read

@@ -521,7 +521,9 @@ impl Component for ActivityView {
 
     fn update(&mut self, event: &AppEvent) {
         match event {
-            Update::Activity(feed) => {
+            // Only the answer to this view's own request (NEX-149): a late
+            // answer for a view that was replaced has another filter.
+            Update::Activity(feed) if feed.filter == self.filter => {
                 if self.pinned.is_none() {
                     self.pinned = Some(feed.last_looked.clone());
                 }
@@ -529,7 +531,9 @@ impl Component for ActivityView {
                 self.error = None;
                 self.build();
             }
-            Update::ActivityFailed(e) => self.error = Some(e.clone()),
+            Update::ActivityFailed { filter, message } if *filter == self.filter => {
+                self.error = Some(message.clone());
+            }
             Update::Reading(r) => self.reading = r.feeds,
             _ => {}
         }

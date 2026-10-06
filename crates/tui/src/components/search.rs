@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use jiff::tz::TimeZone;
@@ -87,6 +88,8 @@ pub struct SearchView {
     editing: bool,
     /// The number of the last query sent; answers to older ones are late.
     sent: Cell<u64>,
+    /// The App's query counter: numbers are unique across search views.
+    queries: Arc<AtomicU64>,
     /// The query the results are for.
     shown: String,
     found: Option<Arc<Found>>,
@@ -114,11 +117,13 @@ enum Chosen {
 impl SearchView {
     /// The view for `query`, with the input focused. Pushed, it asks for
     /// the query through `reopen`.
-    pub fn new(query: &str, tz: TimeZone) -> Self {
+    /// `queries`: the App's query counter, shared by every search view.
+    pub fn new(query: &str, tz: TimeZone, queries: Arc<AtomicU64>) -> Self {
         Self {
             input: LineInput::with_value(query),
             editing: true,
             sent: Cell::new(0),
+            queries,
             shown: String::new(),
             found: None,
             error: None,
@@ -135,7 +140,10 @@ impl SearchView {
         if query.is_empty() {
             return None;
         }
-        self.sent.set(self.sent.get() + 1);
+        // One counter for every search view of the App: a view never takes
+        // the late answer to a query of a view it replaced (NEX-149).
+        self.sent
+            .set(self.queries.fetch_add(1, Ordering::Relaxed) + 1);
         Some(Command::Search {
             seq: self.sent.get(),
             query,

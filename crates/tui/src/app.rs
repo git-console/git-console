@@ -304,6 +304,8 @@ pub struct App {
     drafts: HashMap<DraftKey, String>,
     /// Local times in views (ADR 0020); UTC until `set_time_zone`.
     tz: jiff::tz::TimeZone,
+    /// Search query numbers, unique across search views (NEX-149).
+    queries: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Writes are off (NEX-82). The provider refuses them too; this says
     /// so before a dialog opens.
     read_only: bool,
@@ -352,6 +354,7 @@ impl App {
             alerts: std::collections::VecDeque::new(),
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
+            queries: Default::default(),
             read_only: false,
             message: None,
         }
@@ -1067,7 +1070,11 @@ impl App {
                 self.bar = None;
                 // Opened, the view asks for its query (`reopen`).
                 self.handle_action(Action::Top(Box::new(
-                    crate::components::search::SearchView::new(&args.query(), self.tz.clone()),
+                    crate::components::search::SearchView::new(
+                        &args.query(),
+                        self.tz.clone(),
+                        self.queries.clone(),
+                    ),
                 )));
                 return Ok(());
             }
@@ -1145,6 +1152,7 @@ impl App {
             showed_pr |= [
                 crate::components::pr_detail::NAME,
                 crate::components::ci::NAME,
+                crate::components::diff::NAME,
             ]
             .contains(&view.name());
             if staying != Some(view.name())
@@ -1154,12 +1162,18 @@ impl App {
             }
             self.forward.push(view);
         }
-        // Back on the list, or out of a PR or its checks to a view that
-        // shows no PR: stop the PR's refresh.
-        let shows_pr = self.top().name() == crate::components::pr_detail::NAME;
+        // Back on the list, or out of a PR, its checks or its diff to a
+        // view that shows no PR: stop the PR's refresh. A diff shows a PR
+        // too: its colours must not be dropped (NEX-149).
+        let shows_pr = [
+            crate::components::pr_detail::NAME,
+            crate::components::diff::NAME,
+        ]
+        .contains(&self.top().name());
         if self.stack.len() == 1 || (showed_pr && !shows_pr) {
             self.send(Command::Close);
         }
+        self.top_mut().came_back();
         // The cache may have changed while the view was hidden: its
         // section, or the feed's events and sync state (NEX-144).
         let mut read = false;
@@ -2516,6 +2530,7 @@ mod tests {
                     let mut view = crate::components::search::SearchView::new(
                         "token",
                         jiff::tz::TimeZone::UTC,
+                        Default::default(),
                     );
                     let _ = view.reopen();
                     view.update(&Update::Searched {

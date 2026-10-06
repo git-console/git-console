@@ -170,6 +170,8 @@ static NO_ROWS: Rows = Rows {
 /// Where review threads sit: path, side (`LEFT`/`RIGHT`) and line.
 type ThreadMarks = Vec<(String, bool, u64)>;
 
+pub const NAME: &str = "Diff";
+
 fn marks(threads: &[ThreadRecord]) -> ThreadMarks {
     threads
         .iter()
@@ -1045,7 +1047,16 @@ fn paint_of(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, u8
 
 impl Component for DiffView {
     fn name(&self) -> &'static str {
-        "Diff"
+        NAME
+    }
+
+    /// Requests that got no answer may have been dropped while the view
+    /// was hidden (the session drops the colours of a PR the user left,
+    /// NEX-149): ask for them again at the next frame.
+    fn came_back(&mut self) {
+        let coloured = &self.coloured;
+        self.asked.retain(|p| coloured.contains(p));
+        self.ahead.retain(|p| coloured.contains(p));
     }
 
     fn take_message(&mut self) -> Option<Message> {
@@ -1719,6 +1730,33 @@ mod tests {
         press(&mut v, KeyCode::Char('}'));
         // 1.rs came; 2.rs did not: asked again, in view; then two ahead.
         assert_eq!(asked(&mut v), (names(&["2.rs"]), names(&["3.rs", "4.rs"])));
+    }
+
+    /// NEX-149: back on top, the view asks again for colours that never
+    /// came (the session may have dropped them); not for those that did.
+    #[test]
+    fn colours_that_never_came_are_asked_again_on_return() {
+        let mut v = DiffView::new(pr(), &[]);
+        v.set_diff(
+            rows(PrDiff {
+                files: (0..3)
+                    .map(|i| file(&format!("{i}.rs"), "@@ -1 +1 @@\n-a\n+b"))
+                    .collect(),
+                files_total: 3,
+                ..view().diff.unwrap().diff.clone()
+            }),
+            true,
+        );
+        v.page.set(1);
+        let asked = |v: &mut DiffView| match v.wants_colour() {
+            Some(Command::Colour { paths, ahead, .. }) => (paths, ahead),
+            other => panic!("{other:?}"),
+        };
+        let names = |n: &[&str]| n.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(asked(&mut v), (names(&["0.rs"]), names(&["1.rs", "2.rs"])));
+        v.set_colours("1.rs", &[None, None]);
+        v.came_back();
+        assert_eq!(asked(&mut v), (names(&["0.rs"]), names(&["2.rs"])));
     }
 
     /// NEX-156: a folder counts the threads of all its files.

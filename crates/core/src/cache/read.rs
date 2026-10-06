@@ -1532,6 +1532,7 @@ pub(super) fn event_feed(
     };
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(Feed {
+        filter: f.clone(),
         rows: out,
         total,
         hidden: hidden_n,
@@ -3066,6 +3067,7 @@ pub(super) fn landed_feed(
     let history = history(&tx, &world_json, f.repo.as_deref(), since_ms)?;
     let n = |v: i64| v.max(0) as u64;
     Ok(Feed {
+        filter: f.clone(),
         rows,
         total: n(total),
         since_ms,

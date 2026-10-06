@@ -957,6 +957,18 @@ pub struct Filter {
     pub since: Since,
 }
 
+/// What `A` opens: every kind but branch events, the default window.
+impl Default for Filter {
+    fn default() -> Self {
+        Self {
+            repo: None,
+            actor: None,
+            kinds: Vec::new(),
+            since: Since::Ago(DEFAULT_SINCE),
+        }
+    }
+}
+
 impl Filter {
     /// From the grammar's arguments.
     pub fn from_args(a: &crate::grammar::ActivityArgs) -> Result<Self, String> {
@@ -1022,6 +1034,8 @@ pub struct History {
 /// A feed and how far it can be trusted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Feed {
+    /// The request this answers: a view takes only its own (NEX-149).
+    pub filter: Filter,
     /// Newest first, at most `FEED_LIMIT`.
     pub rows: Vec<FeedRow>,
     /// Events that match, which can exceed `rows.len()`.

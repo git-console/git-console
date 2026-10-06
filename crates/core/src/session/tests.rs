@@ -1507,6 +1507,58 @@ async fn a_network_failure_at_connect_retries_by_itself() {
     .await;
 }
 
+/// NEX-149: a section sync that runs longer than its claim (54 to 60 s)
+/// renews it, so a second ngt on the same cache does not start the same
+/// walk (a 705-PR section took 134 s, and its cost doubled). When the
+/// walk ends, the claim goes back to its first end.
+#[tokio::test(start_paused = true)]
+async fn a_long_sync_keeps_its_claim() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("long-sync-claim");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let a_state = Arc::new(State::default());
+        *a_state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (gate, held) = oneshot::channel();
+        *a_state.gate.lock().unwrap() = Some(held);
+        let (connect, _) = connects(vec![ok(&a_state, &cache, "me@github.com")]);
+        let mut a = Run::start(None, connect);
+        a.until(|u| matches!(u, Update::Syncing(true))).await;
+        // B starts while A's search is held, for three minutes.
+        let b_state = Arc::new(State::default());
+        *b_state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, _) = connects(vec![ok(&b_state, &cache, "me@github.com")]);
+        let b = Run::start(None, connect);
+        for _ in 0..18 {
+            b.send(Command::Active).await;
+            a.send(Command::Active).await;
+            tokio::time::sleep(10 * SEC).await;
+        }
+        assert_eq!(
+            b_state.calls.lock().unwrap().len(),
+            0,
+            "B waited for A's walk"
+        );
+        gate.send(()).unwrap();
+        a.sync_done().await;
+        // The walk ended: the claim is back at its first end, so the next
+        // sync is due as before, not 60 s after the last renewal.
+        let started = a_state.calls.lock().unwrap()[0];
+        let due = cache
+            .schedule_state(Section::review_queue().key)
+            .await
+            .unwrap()
+            .next_due_at_ms
+            .unwrap();
+        assert!(
+            due <= started + ms_of(crate::session::schedule::FOCUSED),
+            "due {} s after the start",
+            (due - started) / 1000
+        );
+    })
+    .await;
+}
+
 /// Presses of `r` during a sync add one sync, not one each; `r` runs at
 /// most once per 5 s.
 #[tokio::test(start_paused = true)]
@@ -3512,6 +3564,55 @@ mod diffs {
                 "{u:?}"
             );
         }
+        assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
+    }
+
+    /// NEX-149: colour jobs read ahead for a PR the user left are
+    /// dropped: `Close` (back to the list) empties the queue, so the
+    /// queued file's blob is never read.
+    #[tokio::test(start_paused = true)]
+    async fn leaving_a_pr_drops_its_queued_colour_jobs() {
+        use crate::diff::Blob;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("colour-left").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let other = "abcdef0123456789abcdef0123456789abcdef01";
+        let mut d = named_diff();
+        d.files.push(FileDiff {
+            path: "c.rs".into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 1,
+            deletions: 1,
+            patch: Some("@@ -2 +2 @@\n-y\n+z".into()),
+            blob_oid: Some(other.into()),
+        });
+        cache.record_pr_diff(pr_id(1), clock(), d).await.unwrap();
+        state.blobs.lock().unwrap().extend([
+            Ok(vec![(
+                OID.into(),
+                Some(Blob::Text("fn a() {}\nlet x = 2;\n".into())),
+            )]),
+            Ok(vec![(other.into(), Some(Blob::Text("q\nz\n".into())))]),
+        ]);
+        run.send(Command::Colour {
+            id: pr_id(1),
+            paths: vec!["a.rs".into()],
+            ahead: vec!["c.rs".into()],
+        })
+        .await;
+        run.send(Command::Close).await;
+        let u = run
+            .until(|u| colours(u).is_some() || matches!(u, Update::ColoursFailed { .. }))
+            .await;
+        assert_eq!(colours(&u), Some(vec![("a.rs".into(), 2)]), "{u:?}");
+        // Give the session time to start a next job, if it had one.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        run.drain();
         assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
     }
 

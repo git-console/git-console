@@ -176,6 +176,10 @@ pub trait Component {
         None
     }
 
+    /// The view is on top again after Back: drop what it waits for that
+    /// may never come (the diff's colours, NEX-149).
+    fn came_back(&mut self) {}
+
     /// What a top-level view shows, for example `landed` and its filter
     /// (NEX-158). Opening a view with the same key goes back to this one
     /// and reads it again, so no view is open twice.

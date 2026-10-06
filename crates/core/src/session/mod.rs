@@ -226,12 +226,18 @@ pub enum Update {
     },
     /// My world's activity (NEX-49), with when I last looked before now.
     Activity(Box<crate::events::Feed>),
-    /// Reading the activity failed.
-    ActivityFailed(String),
+    /// Reading the activity failed; `filter` names the request (NEX-149).
+    ActivityFailed {
+        filter: crate::events::Filter,
+        message: String,
+    },
     /// What landed in my world (NEX-50).
     Landed(Box<crate::landed::Feed>),
-    /// Reading what landed failed.
-    LandedFailed(String),
+    /// Reading what landed failed; `filter` names the request (NEX-149).
+    LandedFailed {
+        filter: crate::landed::Filter,
+        message: String,
+    },
     /// `:ci` alone: the section's failing and running PRs (NEX-31).
     CiBoard(std::sync::Arc<crate::ci::CiBoard>),
     CiBoardFailed(String),
@@ -411,9 +417,9 @@ impl Update {
             Self::Found { .. } => "Found",
             Self::FindFailed { .. } => "FindFailed",
             Self::Activity(_) => "Activity",
-            Self::ActivityFailed(_) => "ActivityFailed",
+            Self::ActivityFailed { .. } => "ActivityFailed",
             Self::Landed(_) => "Landed",
-            Self::LandedFailed(_) => "LandedFailed",
+            Self::LandedFailed { .. } => "LandedFailed",
             Self::CiBoard(_) => "CiBoard",
             Self::CiBoardFailed(_) => "CiBoardFailed",
             Self::Overlap(_) => "Overlap",
@@ -846,6 +852,11 @@ async fn hold_on_rate_limit(cache: &Cache, section_key: &str, e: &Error, clock: 
     }
 }
 
+/// A sync claim is renewed this long before it runs out, while the sync
+/// still runs (NEX-149). A 705-PR section took 134 s; a section's claim
+/// is 54 to 60 s.
+const RENEW_BEFORE_MS: i64 = 20_000;
+
 /// Unseen members one incomplete sync reads at most (NEX-100): 2 points.
 const UNSEEN_MAX: usize = 200;
 
@@ -1235,6 +1246,11 @@ struct Session<P> {
     /// end (NEX-96).
     sync_claim: Option<(Cache, String, i64)>,
     events_claim: Option<(Cache, i64)>,
+    /// The first end of each claim: a claim renewed while its sync ran
+    /// goes back to it when the sync ends, so the schedule stays as it
+    /// was (NEX-149).
+    sync_claim_first: Option<i64>,
+    events_claim_first: Option<i64>,
     /// Where history files live; `None` keeps no history (tests).
     state_dir: Option<PathBuf>,
     /// The last write prepared, for the account whose cache this is.
@@ -1398,7 +1414,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             .claim_sync(self.section().key.clone(), now, until, manual)
             .await
         {
-            Ok(true) => self.sync_claim = Some((cache.clone(), self.section().key.clone(), until)),
+            Ok(true) => {
+                self.sync_claim = Some((cache.clone(), self.section().key.clone(), until));
+                self.sync_claim_first = Some(until);
+            }
             // Another process holds the slot; the loop shows its data.
             Ok(false) => return None,
             Err(e) => {
@@ -1442,8 +1461,15 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// A finished sync: update the schedule, then show the section as
     /// stored, success or failure.
     async fn synced(&mut self, result: std::result::Result<(), Failure>) -> bool {
-        // The sync ended: its claim is the schedule now.
-        self.sync_claim = None;
+        // The sync ended: its claim is the schedule now, at its first end
+        // if it was renewed (NEX-149).
+        if let (Some((cache, key, until)), Some(first)) =
+            (self.sync_claim.take(), self.sync_claim_first.take())
+            && until != first
+            && let Err(e) = cache.move_sync_claim(key, until, first).await
+        {
+            tracing::warn!("cannot set the sync claim back: {}", e.log_text());
+        }
         match result {
             Ok(()) => {
                 self.failures = 0;
@@ -2141,10 +2167,15 @@ impl<P: Provider + Send + Sync> Session<P> {
     ) -> bool {
         use crate::cache::Window;
         use crate::events::{DEFAULT_SINCE, STAY, Since, looked};
+        // A failure names its request, so only the view that asked shows
+        // it (NEX-149).
+        let asked = filter.clone();
+        let failed = |message: String| Update::ActivityFailed {
+            filter: asked.clone(),
+            message,
+        };
         let Some((cache, _)) = self.shown.clone() else {
-            return self
-                .send(Update::ActivityFailed("no account yet".into()))
-                .await;
+            return self.send(failed("no account yet".into())).await;
         };
         let now = (self.clock)();
         let loaded = match (pinned, self.looked_file()) {
@@ -2158,7 +2189,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         // (NEX-66): after a rebuild it would hide every new event.
         let cache_id = match cache.cache_id().await {
             Ok(id) => id,
-            Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
+            Err(e) => return self.send(failed(e.to_string())).await,
         };
         let look_lost = loaded.as_ref().is_some_and(|l| l.cache_id != cache_id);
         let last = loaded.filter(|_| !look_lost);
@@ -2181,7 +2212,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let world = match cache.world_repos(now - ms(STAY)).await {
             Ok(w) => w,
-            Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
+            Err(e) => return self.send(failed(e.to_string())).await,
         };
         // Syncs read older events only back to `HISTORY` (NEX-162).
         let reading = window
@@ -2195,7 +2226,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 feed.history.reading = reading;
                 feed
             }
-            Err(e) => return self.send(Update::ActivityFailed(e.to_string())).await,
+            Err(e) => return self.send(failed(e.to_string())).await,
         };
         self.send(Update::Activity(Box::new(feed))).await
     }
@@ -2232,16 +2263,20 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// What landed in my world, over the window the filter asks for.
     async fn landed_feed(&self, filter: crate::landed::Filter) -> bool {
+        // A failure names its request (NEX-149).
+        let asked = filter.clone();
+        let failed = |message: String| Update::LandedFailed {
+            filter: asked.clone(),
+            message,
+        };
         let Some((cache, _)) = self.shown.clone() else {
-            return self
-                .send(Update::LandedFailed("no account yet".into()))
-                .await;
+            return self.send(failed("no account yet".into())).await;
         };
         let now = (self.clock)();
         let since = now - ms(filter.since);
         let world = match cache.world_repos(now - ms(crate::events::STAY)).await {
             Ok(w) => w,
-            Err(e) => return self.send(Update::LandedFailed(e.to_string())).await,
+            Err(e) => return self.send(failed(e.to_string())).await,
         };
         match cache.landed_feed(filter, since, world).await {
             Ok(mut feed) => {
@@ -2249,7 +2284,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 feed.history.reading = since >= now - ms(crate::events::HISTORY);
                 self.send(Update::Landed(Box::new(feed))).await
             }
-            Err(e) => self.send(Update::LandedFailed(e.to_string())).await,
+            Err(e) => self.send(failed(e.to_string())).await,
         }
     }
 
@@ -2330,7 +2365,10 @@ impl<P: Provider + Send + Sync> Session<P> {
         let provider = self.provider.clone()?;
         let (cache, _) = self.shown.clone()?;
         match cache.claim_events(now, now + ms(every)).await {
-            Ok(true) => self.events_claim = Some((cache.clone(), now + ms(every))),
+            Ok(true) => {
+                self.events_claim = Some((cache.clone(), now + ms(every)));
+                self.events_claim_first = Some(now + ms(every));
+            }
             Ok(false) => {
                 self.events_elsewhere = true;
                 return None;
@@ -3312,7 +3350,75 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
-    /// A finished detail fetch: show the PR as stored, or say what failed.
+    /// When a claim of a sync that still runs must be renewed (NEX-149).
+    fn claim_renew_ms(&self, syncing: bool, eventing: bool) -> Option<i64> {
+        let sync = self
+            .sync_claim
+            .as_ref()
+            .filter(|_| syncing)
+            .map(|(_, _, until)| until - RENEW_BEFORE_MS);
+        let events = self
+            .events_claim
+            .as_ref()
+            .filter(|_| eventing)
+            .map(|(_, until)| until - RENEW_BEFORE_MS);
+        match (sync, events) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Renew the claims of syncs that still run and end soon, so another
+    /// process does not start the same walk half way (NEX-149). A claim
+    /// that is no longer ours (an `r` elsewhere took it) or a cache error
+    /// stops the renewal; the sync itself goes on.
+    async fn renew_claims(&mut self, syncing: bool, eventing: bool) {
+        let now = (self.clock)();
+        if syncing
+            && let Some((cache, key, until)) = self.sync_claim.clone()
+            && until - RENEW_BEFORE_MS <= now
+        {
+            let next = now + ms(schedule::FOCUSED);
+            self.sync_claim = match cache.move_sync_claim(key.clone(), until, next).await {
+                Ok(true) => Some((cache, key, next)),
+                Ok(false) => None,
+                Err(e) => {
+                    tracing::warn!("cannot renew the sync claim: {}", e.log_text());
+                    None
+                }
+            };
+        }
+        if eventing
+            && let Some((cache, until)) = self.events_claim.clone()
+            && until - RENEW_BEFORE_MS <= now
+        {
+            let next = now + ms(schedule::FOCUSED);
+            self.events_claim = match cache.move_events_claim(until, next).await {
+                Ok(true) => Some((cache, next)),
+                Ok(false) => None,
+                Err(e) => {
+                    tracing::warn!("cannot renew the event claim: {}", e.log_text());
+                    None
+                }
+            };
+        }
+    }
+
+    /// A world sync ended: set a claim renewed while it ran back to its
+    /// first end, so the next world sync is due as before (NEX-149).
+    async fn restore_events_claim(&mut self) {
+        let first = self.events_claim_first.take();
+        if let (Some((cache, until)), Some(first)) = (self.events_claim.clone(), first)
+            && until != first
+        {
+            match cache.move_events_claim(until, first).await {
+                Ok(true) => self.events_claim = Some((cache, first)),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("cannot set the event claim back: {}", e.log_text()),
+            }
+        }
+    }
+
     /// Quitting: give back the claims of syncs that did not end, so the
     /// next start syncs at once (NEX-96). A crash keeps them; they run out.
     /// A claim another process took since stays (`release_sync`).
@@ -3329,6 +3435,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// A finished detail fetch: show the PR as stored, or say what failed.
     async fn detail_done(
         &mut self,
         id: PrId,
@@ -3495,6 +3602,8 @@ pub async fn run<P, C, F>(
         prefetch_starts: std::collections::VecDeque::new(),
         sync_claim: None,
         events_claim: None,
+        sync_claim_first: None,
+        events_claim_first: None,
         state_dir,
         prepared: None,
         rerun_prepared: None,
@@ -3606,9 +3715,10 @@ pub async fn run<P, C, F>(
         } else {
             None
         };
+        let claim_wake = s.claim_renew_ms(pending.is_some(), events_pending.is_some());
         let wake_ms = earliest(
             earliest(earliest(section_wake, detail_wake), events_wake),
-            earliest(prefetch_wake, next_wake),
+            earliest(earliest(prefetch_wake, next_wake), claim_wake),
         );
         let sleep = Duration::from_millis(wake_ms.map_or(0, |w| (w - now).max(0)) as u64);
         let alive = tokio::select! {
@@ -3657,6 +3767,9 @@ pub async fn run<P, C, F>(
                     true
                 }
                 Some(Command::Close) => {
+                    // Colours of a PR the user left wait for nobody, and may
+                    // read blobs from the host (NEX-149).
+                    colour_queue.clear();
                     s.open_pr = None;
                     s.detail_next_ms = None;
                     s.detail_user = false;
@@ -3788,6 +3901,9 @@ pub async fn run<P, C, F>(
                 Some(Command::CopyText(text)) => s.copy_text(text),
                 Some(Command::Doctor(args)) => s.doctor(args).await,
                 Some(Command::Colour { id, paths, ahead }) => {
+                    // The user moved to this PR's diff: jobs queued for
+                    // another PR wait for nobody (NEX-149).
+                    colour_queue.retain(|(queued, ..)| *queued == id);
                     if !paths.is_empty() {
                         colour_queue.push_front((id.clone(), paths, true));
                     }
@@ -3909,6 +4025,7 @@ pub async fn run<P, C, F>(
                         let ours = s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
                         let ok = result.is_ok();
                         let (alive, history_left) = if ours {
+                            s.restore_events_claim().await;
                             let left = s.events_done(result);
                             // New actors for the bar's values (NEX-159).
                             (s.send(Update::EventsChanged).await && s.send_values().await, left)
@@ -4056,6 +4173,9 @@ pub async fn run<P, C, F>(
             },
             _ = tokio::time::sleep(sleep), if wake_ms.is_some() => {
                 let now = clock();
+                if claim_wake.is_some_and(|w| w <= now) {
+                    s.renew_claims(pending.is_some(), events_pending.is_some()).await;
+                }
                 if detail_wake.is_some_and(|w| w <= now) {
                     detail_for_user = s.detail_user;
                     detail_pending = s.start_detail();
