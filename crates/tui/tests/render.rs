@@ -954,6 +954,10 @@ mod merged_pr {
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
             retention: ngt_core::ci::Retention::default(),
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
         }
     }
 
@@ -4108,6 +4112,8 @@ mod activity_view {
             },
             repo: repo.into(),
             seq: id as i64,
+            pr: None,
+            commits: None,
             // Stored after my last look: the newest ones, and event 3,
             // which GitHub timed earlier but ngt stored late.
             new: id >= 7 || id == 3,
@@ -4115,7 +4121,7 @@ mod activity_view {
     }
 
     pub(super) fn feed() -> Feed {
-        Feed {
+        let mut f = Feed {
             filter: Default::default(),
             rows: vec![
                 row(
@@ -4195,7 +4201,29 @@ mod activity_view {
             cache_id: "c1".into(),
             look_lost: false,
             problem: None,
-        }
+        };
+        // NEX-162: a landing with its PR and commits, a force push on a
+        // PR's branch, and a branch push linked by its head.
+        (f.rows[1].pr, f.rows[1].commits) = (Some(14437), Some(3));
+        f.rows[2].pr = Some(4812);
+        f.rows[3].pr = Some(4790);
+        f
+    }
+
+    /// NEX-162: an event names its PR and how many commits it landed.
+    #[test]
+    fn events_link_to_their_pr_and_count_commits() {
+        let screen = opened(IconSet::Unicode).screen(120, 24);
+        let line = |who: &str, what: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(who) && l.contains(what))
+                .unwrap_or_else(|| panic!("no {what} in\n{screen}"))
+                .to_owned()
+        };
+        assert!(line("BagToad", "merged").contains("#14437 · 3 commits"));
+        assert!(line("lena-s", "force-push").contains("#4812"));
+        assert!(!line("BagToad", "push ").contains('#'), "not linked");
     }
 
     /// NEX-70 (founder, 2026-09-27): `o` opens what a push changed, the
@@ -4611,6 +4639,10 @@ mod landed_view {
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
             retention: ngt_core::ci::Retention::default(),
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
         }
     }
 
@@ -4638,6 +4670,7 @@ mod landed_view {
                 changes_total: 2,
                 green_again: Some(sha('a')),
                 still_red: false,
+                first_red_at_ms: None,
             },
             RedWorkflow {
                 name: "Tests".into(),
@@ -4653,6 +4686,7 @@ mod landed_view {
                 changes_total: 9,
                 green_again: None,
                 still_red: true,
+                first_red_at_ms: None,
             },
             RedWorkflow {
                 name: "Deploy".into(),
@@ -4663,6 +4697,7 @@ mod landed_view {
                 changes_total: 0,
                 green_again: None,
                 still_red: false,
+                first_red_at_ms: None,
             },
         ]
     }
@@ -4671,6 +4706,27 @@ mod landed_view {
     /// third (a direct push, so it names the commit).
     fn feed() -> Feed {
         let mut f = base_feed();
+        // NEX-162: the merge commit's headline, the PR's own title and
+        // author, its size, a re-run that passed, and how long CI took.
+        f.rows[0].headline = "Merge pull request #14437 from lena-s/lock".into();
+        f.rows[0].pr_facts = Some(ngt_core::landed::PrFacts {
+            title: "Fix the lock in refresh".into(),
+            author_login: Some("sam-k".into()),
+        });
+        f.rows[0].size = Some(ngt_core::cache::Size {
+            additions: 120,
+            deletions: 30,
+            changed_files: 4,
+        });
+        f.rows[0].passed_on_retry = vec!["Tests".into()];
+        f.rows[0].timing = ngt_core::landed::CiTiming {
+            took_ms: Some(12 * MIN),
+            queued_ms: Some(2 * MIN),
+        };
+        f.rows[1].pr_facts = Some(ngt_core::landed::PrFacts {
+            title: "Bump the TLS crate to 0.24".into(),
+            author_login: None,
+        });
         f.rows[0].reverted_by = ngt_core::landed::RevertLink::Commit {
             oid: "f".repeat(40),
             pr: PrLink::Pr(14462),
@@ -4851,6 +4907,38 @@ mod landed_view {
         insta::assert_snapshot!(opened(IconSet::Unicode).screen(80, 24));
     }
 
+    /// NEX-162: a landing shows its PR's title, not the merge commit's
+    /// headline; wide, its author, size and CI time. A direct push and a
+    /// force push say "no PR"; a re-run that ngt saw fail and pass says
+    /// "passed on retry", never "flaky".
+    #[test]
+    fn rows_show_the_pr_title_and_mark_changes_without_a_pr() {
+        let h = opened(IconSet::Unicode);
+        let wide = h.screen(200, 50);
+        let line = |screen: &str, oid: char| {
+            screen
+                .lines()
+                .find(|l| l.contains(&oid.to_string().repeat(7)))
+                .unwrap_or_else(|| panic!("no {oid} in\n{screen}"))
+                .to_owned()
+        };
+        let a = line(&wide, 'a');
+        assert!(a.contains("Fix the lock in refresh"), "{a}");
+        assert!(!a.contains("Merge pull request"), "{a}");
+        assert!(a.contains("sam-k"), "the PR's author: {a}");
+        assert!(a.contains("+120 -30"), "{a}");
+        assert!(a.contains("passed on retry (Tests)"), "{a}");
+        assert!(a.contains("CI took 12m, waited 2m to start"), "{a}");
+        assert!(!wide.contains("flaky"));
+        assert!(line(&wide, 'c').contains("no PR"), "a direct push");
+        assert!(line(&wide, 'e').contains("no PR"), "a force push");
+        assert!(!line(&wide, 'b').contains("no PR"));
+        // Narrow: the title stays; the author column goes.
+        let narrow = line(&h.screen(100, 24), 'a');
+        assert!(narrow.contains("Fix the lock"), "{narrow}");
+        assert!(!narrow.contains("sam-k"), "{narrow}");
+    }
+
     #[test]
     fn landed_200x50() {
         insta::assert_snapshot!(opened(IconSet::Unicode).screen(200, 50));
@@ -4934,7 +5022,7 @@ mod landed_view {
         assert!(line("Fix the lock").contains("✓ pass"));
         assert!(line("TLS crate").contains("✗ fail"));
         assert!(line("TLS crate").contains("(Lint, Tests)"));
-        assert!(line("Hotfix").contains("direct"));
+        assert!(line("Hotfix").contains("no PR"));
         assert!(line("Prepare the hotfix").contains("? PR"));
         assert!(line("Prepare the hotfix").contains("? unknown"));
         assert!(line("deploy script").contains("no runs"));
@@ -5089,7 +5177,7 @@ mod landed_view {
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Enter);
         assert!(
-            notes(&h).contains("a direct push: this commit has no PR"),
+            notes(&h).contains("no PR: this commit was pushed to the branch directly"),
             "{}",
             notes(&h)
         );
@@ -5099,7 +5187,7 @@ mod landed_view {
         // Past the day header to the force push, then back up to #4812.
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Enter);
-        assert!(notes(&h).contains("a direct push"));
+        assert!(notes(&h).contains("no PR: this commit was pushed"));
         for _ in 0..3 {
             h.press(KeyCode::Char('k'));
         }
@@ -6378,14 +6466,54 @@ mod ci_view {
     }
 }
 
-/// NEX-31: `:ci` alone, the section's PRs whose CI fails or runs.
+/// NEX-31, NEX-162: `:ci` alone, what is red in my work: my PRs, my
+/// world's default branches, my PRs in a merge queue.
 mod ci_board {
     use super::*;
-    use ngt_core::ci::{BoardRow, CiBoard};
+    use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+    use ngt_core::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
 
-    /// Two failing PRs (one with its checks read), one running PR whose
-    /// stored checks are for an older commit, one whose workflows wait for
-    /// approval; two PRs with unknown CI.
+    fn tip(repo: &str, oid: char, title: &str, ci: Ci, ago: i64) -> LandedRow {
+        LandedRow {
+            repo: repo.into(),
+            oid: oid.to_string().repeat(40),
+            headline: format!("Merge pull request from {oid}"),
+            author_login: Some("lena-s".into()),
+            landed_at_ms: NOW - ago,
+            kind: "pr_merge".into(),
+            actor_login: Some("lena-s".into()),
+            position: 0,
+            pr: PrLink::Pr(1),
+            ci,
+            failed: if ci == Ci::Fail {
+                vec!["Lint".into(), "Tests".into()]
+            } else {
+                vec![]
+            },
+            release: Release::Unknown,
+            red: vec![],
+            reverts: RevertLink::None,
+            reverted_by: RevertLink::None,
+            retention: ngt_core::ci::Retention::default(),
+            pr_facts: Some(ngt_core::landed::PrFacts {
+                title: title.into(),
+                author_login: Some("sam-k".into()),
+            }),
+            size: None,
+            passed_on_retry: if ci == Ci::Pass {
+                vec!["Tests".into()]
+            } else {
+                vec![]
+            },
+            timing: Default::default(),
+        }
+    }
+
+    /// My PRs: two failing (one with its checks read), one running whose
+    /// stored checks are for an older commit, one whose workflows wait
+    /// for approval; two with unknown CI. Two red default branches (one
+    /// red since an older commit, one with no green run stored), one that
+    /// passed on a retry, one not known. One PR in a merge queue.
     fn board() -> CiBoard {
         let q = queue();
         let mut older = with_detail(MIN).detail.unwrap();
@@ -6393,9 +6521,7 @@ mod ci_board {
         let mut waits = q[3].clone();
         waits.details.as_mut().unwrap().waiting = Some(2);
         CiBoard {
-            section: "Review queue".into(),
-            sync: Some(synced(MIN, None)),
-            rows: vec![
+            mine: vec![
                 BoardRow {
                     pr: q[0].clone(),
                     ci: CiState::Failure,
@@ -6417,8 +6543,59 @@ mod ci_board {
                     detail: None,
                 },
             ],
-            total: q.len(),
-            unknown: 2,
+            mine_sync: Some(synced(MIN, None)),
+            mine_total: q.len(),
+            mine_unknown: 2,
+            red: vec![
+                BranchRow {
+                    tip: tip(
+                        "org/infra",
+                        'e',
+                        "Rewrite the deploy script",
+                        Ci::Fail,
+                        16 * HOUR,
+                    ),
+                    newer: 0,
+                    red_since: RedSince::NoGreenSince(Some(NOW - 30 * DAY)),
+                },
+                BranchRow {
+                    tip: tip(
+                        "org/api-gateway",
+                        'b',
+                        "Bump the TLS crate",
+                        Ci::Fail,
+                        2 * HOUR,
+                    ),
+                    newer: 1,
+                    red_since: RedSince::Commit {
+                        oid: "7".repeat(40),
+                        at_ms: Some(NOW - 3 * HOUR),
+                    },
+                },
+            ],
+            retried: vec![BranchRow {
+                tip: tip(
+                    "cli/cli",
+                    'a',
+                    "Fix the lock in refresh",
+                    Ci::Pass,
+                    20 * MIN,
+                ),
+                newer: 0,
+                red_since: RedSince::Unknown,
+            }],
+            branches: 5,
+            branches_unknown: 1,
+            landed_synced_at_ms: Some(NOW - 2 * MIN),
+            queue: vec![QueueRow {
+                pr: q[2].clone(),
+                entry: ngt_core::merge::QueueEntry {
+                    position: 2,
+                    state: "AWAITING_CHECKS".into(),
+                    eta_secs: Some(600),
+                },
+                read_at_ms: NOW - 3 * MIN,
+            }],
         }
     }
 
@@ -6462,15 +6639,42 @@ mod ci_board {
         insta::assert_snapshot!(asked(IconSet::Unicode).screen(80, 24));
     }
 
+    /// Nothing red: each part says so; my PRs not read yet say how they
+    /// will be.
     #[test]
     fn ci_board_with_nothing_failing() {
         let mut h = asked(IconSet::Unicode);
         h.app.update(&Update::CiBoard(std::sync::Arc::new(CiBoard {
-            rows: Vec::new(),
-            unknown: 0,
-            ..board()
+            branches: 3,
+            ..CiBoard::default()
         })));
         insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-162: the board does not depend on the section on screen: the
+    /// parts and their counts come from the board, and a section's title
+    /// is nowhere on it. Unknown CI is counted, never green.
+    #[test]
+    fn the_board_shows_my_prs_red_branches_and_the_queue() {
+        let screen = shown(IconSet::Unicode).screen(200, 50);
+        for want in [
+            "2 of 5 branches red, 1 not known",
+            "my PRs: 2 failing, 1 running, 1 waiting, 2 unknown",
+            "1 in a merge queue",
+            " My PRs",
+            " Default branches",
+            " Merge queue",
+            "org/api-gateway  bbbbbbb  red since 3h ago at 7777777  Bump the TLS crate",
+            "1 landing after it, CI not settled yet",
+            "failing: Lint, Tests",
+            "org/infra  eeeeeee  no green run stored since 4w ago",
+            "cli/cli  aaaaaaa  passed on retry: Tests",
+            "#2 in queue · awaiting checks · about 10m",
+        ] {
+            assert!(screen.contains(want), "{want:?} not in\n{screen}");
+        }
+        assert!(!screen.contains("Review queue"), "{screen}");
+        assert!(!screen.contains("flaky"), "{screen}");
     }
 
     /// A failed read says so; the board it had stays.
@@ -6495,21 +6699,49 @@ mod ci_board {
         assert_eq!(h.opened_id(), Some(queue()[4].id.clone()));
         let screen = h.screen(80, 24);
         assert!(screen.contains("org/billing#1204"), "{screen}");
-        assert!(!screen.contains("Review queue"), "left the board: {screen}");
+        assert!(!screen.contains("My PRs"), "left the board: {screen}");
     }
 
-    /// A sync or a stored detail changes the section: the board reads
-    /// itself again.
+    /// Enter on a red branch opens `:landed` at its red commit, whose
+    /// footer says what changed since each workflow was green.
     #[test]
-    fn a_changed_section_reads_the_board_again() {
+    fn enter_on_a_red_branch_opens_its_commit_in_landed() {
+        let mut h = shown(IconSet::Unicode);
+        for _ in 0..5 {
+            h.press(KeyCode::Char('j'));
+        }
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.iter().any(|c| matches!(
+                c,
+                Command::Landed(f) if f.repo.as_deref() == Some("org/api-gateway")
+            )),
+            "{asked:?}"
+        );
+    }
+
+    /// A sync or a stored detail, `:next`'s searches, or new landings:
+    /// the board reads itself again.
+    #[test]
+    fn new_data_reads_the_board_again() {
         let mut h = shown(IconSet::Unicode);
         let _ = commands_of(&mut h);
         h.app.update(&Update::Section(normal()));
         assert_eq!(commands_of(&mut h), [Command::CiBoard]);
+        h.app.update(&Update::EventsChanged);
+        assert_eq!(commands_of(&mut h), [Command::CiBoard]);
+        h.app.update(&Update::Next {
+            shown: Default::default(),
+            syncing: false,
+            problem: None,
+        });
+        assert_eq!(commands_of(&mut h), [Command::CiBoard]);
     }
 
     /// Back from a PR's checks stops the PR's refresh and reads the board
-    /// again: the checks were read meanwhile.
+    /// again, once: the checks were read meanwhile.
     #[test]
     fn back_from_the_checks_closes_the_pr_and_reads_the_board_again() {
         let mut h = shown(IconSet::Unicode);
@@ -6525,8 +6757,8 @@ mod ci_board {
         let mut h = shown(IconSet::Unicode);
         h.press(KeyCode::Char('j'));
         let mut b = board();
-        b.rows.rotate_right(1);
-        assert_eq!(b.rows[2].pr.id, queue()[4].id, "the chosen PR moved");
+        b.mine.rotate_right(1);
+        assert_eq!(b.mine[2].pr.id, queue()[4].id, "the chosen PR moved");
         h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
         h.press(KeyCode::Enter);
         assert_eq!(h.opened_id(), Some(queue()[4].id.clone()));
@@ -6538,7 +6770,7 @@ mod ci_board_scroll {
     use ngt_core::ci::{BoardRow, CiBoard};
 
     /// 30 failing PRs of 2 lines each: moving down scrolls one PR at a
-    /// time, and `G` shows the last PR.
+    /// time, and `G` shows the last item.
     #[test]
     fn the_chosen_pr_stays_on_screen_and_scrolls_by_one() {
         let rows: Vec<BoardRow> = (1..=30)
@@ -6553,13 +6785,12 @@ mod ci_board_scroll {
         type_text(&mut h, "ci");
         h.press(KeyCode::Enter);
         h.app.update(&Update::CiBoard(std::sync::Arc::new(CiBoard {
-            section: "Review queue".into(),
-            sync: None,
-            total: 30,
-            unknown: 0,
-            rows,
+            mine_total: 30,
+            mine: rows,
+            ..CiBoard::default()
         })));
-        // 24 rows: the header, its gap, then 10 PRs of 2 lines each.
+        // 24 rows: the header, its gap, the part's heading, then PRs of 2
+        // lines each.
         assert_eq!(numbers_on(&h.screen(80, 24)).first(), Some(&1));
         for _ in 0..10 {
             h.press(KeyCode::Char('j'));
@@ -6570,7 +6801,12 @@ mod ci_board_scroll {
         assert_eq!(shown.first(), Some(&2), "{screen}");
         assert_eq!(shown.last(), Some(&12), "{screen}");
         h.press(KeyCode::Char('G'));
-        assert_eq!(numbers_on(&h.screen(80, 24)).last(), Some(&30));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("none known to be in a merge queue"),
+            "{screen}"
+        );
+        assert_eq!(numbers_on(&screen).last(), Some(&30), "{screen}");
     }
 }
 
@@ -6987,6 +7223,10 @@ mod search_view {
             reverts: RevertLink::None,
             reverted_by: RevertLink::None,
             retention: ngt_core::ci::Retention::default(),
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
         };
         h.app.update(&Update::Landed(Box::new(Feed {
             rows: vec![

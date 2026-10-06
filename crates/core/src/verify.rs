@@ -267,7 +267,12 @@ pub async fn check<P: Provider>(
     }
     for ((repo, branch), rows) in by_repo {
         let oids: Vec<String> = rows.iter().map(|r| r.oid.clone()).collect();
-        let live = provider.commit_prs(repo, branch, &oids).await?;
+        let live: Vec<(String, PrLink)> = provider
+            .commit_prs(repo, branch, &oids)
+            .await?
+            .into_iter()
+            .map(|c| (c.oid, c.link))
+            .collect();
         let stored: Vec<LandedSample> = rows.into_iter().cloned().collect();
         let part = compare_landed(&stored, &live);
         landed.checked += part.checked;

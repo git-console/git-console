@@ -2288,8 +2288,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
-    /// The section's PRs whose CI fails or runs, with their stored checks.
-    /// Only the cache: a sync keeps them fresh.
+    /// What is red in my work (NEX-162): my PRs, my world's default
+    /// branches, my PRs in a merge queue. Only the cache: `:next`'s
+    /// searches and my world's sync keep it fresh in the background.
     async fn ci_board(&self) -> bool {
         let Some((cache, _)) = self.shown.clone() else {
             return self
@@ -2297,11 +2298,12 @@ impl<P: Provider + Send + Sync> Session<P> {
                 .await;
         };
         let now = (self.clock)();
-        let section = self.section().clone();
-        match cache
-            .ci_board(section.key, section.title, LIST_LIMIT, now)
-            .await
-        {
+        let board = async {
+            let world = cache.world_repos(now - ms(crate::events::STAY)).await?;
+            cache.ci_board(world, LIST_LIMIT, now).await
+        }
+        .await;
+        match board {
             Ok(board) => self.send(Update::CiBoard(std::sync::Arc::new(board))).await,
             Err(e) => {
                 tracing::warn!(

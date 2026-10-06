@@ -165,6 +165,13 @@ pub struct Event {
     /// The host's time, verbatim: display only.
     pub at: String,
     pub at_ms: i64,
+    /// Its PR (NEX-162): for a landing on a default branch, the PR of its
+    /// tip; for another push, the one PR whose stored head or commits hold
+    /// `after`. `null`: no PR is known (none, or not in the cache).
+    pub pr: Option<u64>,
+    /// The commits a landing put on its default branch, once mapped.
+    /// `null` for other events and for force pushes.
+    pub commits: Option<u64>,
     pub trust: Trust,
 }
 
@@ -183,7 +190,7 @@ pub struct ActivityEnd {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LandedRecord {
     Meta(LandedMeta),
-    Landed(Landed),
+    Landed(Box<Landed>),
     Branch(Branch),
     End(SnapshotEnd),
 }
@@ -269,6 +276,24 @@ pub struct Landed {
     /// stored before ngt read commit messages.
     pub reverts: Option<OrUnknown<CommitLink>>,
     pub reverted_by: Option<OrUnknown<CommitLink>>,
+    /// Its PR's title and author as the host gave them (NEX-162). `null`:
+    /// no PR, or not read (a row stored before ngt read them).
+    pub pr_title: Option<String>,
+    pub pr_author: Option<String>,
+    /// Its PR's size, when the cache holds the PR (NEX-160); else `null`.
+    pub size: Option<Size>,
+    /// It reached the branch without a PR: a direct push the host links to
+    /// no PR, or a force push (NEX-162).
+    pub no_pr: bool,
+    /// Workflows whose newest run passed after ngt saw an earlier attempt
+    /// of the same run on this commit fail (NEX-162). Never "flaky".
+    pub passed_on_retry: Vec<String>,
+    /// From the first run's creation to the last run's end, over the
+    /// newest run of each workflow; `null` while one runs or a time is
+    /// missing (NEX-162).
+    pub ci_took_ms: Option<i64>,
+    /// The longest a first attempt waited to start; `null`: not known.
+    pub ci_queued_ms: Option<i64>,
     pub trust: Trust,
 }
 
@@ -286,6 +311,9 @@ pub struct Red {
     pub changes_total: u64,
     pub green_again: Option<String>,
     pub still_red: bool,
+    /// When the first red commit of the streak landed (NEX-162); `null`
+    /// when no green run is stored, or its landing is not.
+    pub red_since_ms: Option<i64>,
 }
 
 /// Per repo: the newest landed commit and the CI on it.

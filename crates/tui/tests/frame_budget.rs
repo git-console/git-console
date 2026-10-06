@@ -500,6 +500,8 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
             },
             repo: format!("org/repo-{}", i % 23),
             seq: i as i64,
+            pr: None,
+            commits: None,
             new: i % 5 == 0,
         })
         .collect();
@@ -586,6 +588,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
                         changes_total: 12,
                         green_again: Some(format!("{:040x}", i.saturating_sub(1))),
                         still_red: false,
+                        first_red_at_ms: None,
                     })
                     .collect()
             } else {
@@ -603,6 +606,10 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
             retention: ngt_core::ci::Retention::default(),
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
         })
         .collect();
     let feed = Feed {
@@ -961,14 +968,15 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
-/// NEX-31: the `:ci` board at the list limit: 1,000 failing or running
-/// PRs, each with a detail of 60 checks. Its arrival and every key fit
-/// the budget.
+/// NEX-31, NEX-162: the `:ci` board at its limit: 1,000 failing PRs
+/// (the list limit of the author search), each with a detail of 60
+/// checks, 200 red default branches and 1,000 PRs in a merge queue. Its
+/// arrival and every key fit the budget.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView};
-    use ngt_core::ci::{BoardRow, CiBoard};
+    use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Char(':')));
@@ -1008,18 +1016,63 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         opinions: None,
         conversation: None,
     };
+    let tip = |i: usize| ngt_core::landed::LandedRow {
+        repo: format!("org/repo-{i}"),
+        oid: format!("{i:040x}"),
+        headline: "Merge pull request #1 from org/branch".into(),
+        author_login: Some("lena".into()),
+        landed_at_ms: queue::NOW - i as i64 * 60_000,
+        kind: "pr_merge".into(),
+        actor_login: None,
+        position: 0,
+        pr: ngt_core::landed::PrLink::Pr(1),
+        ci: ngt_core::landed::Ci::Fail,
+        failed: (0..8).map(|w| format!("Workflow {w}")).collect(),
+        release: ngt_core::landed::Release::Unknown,
+        red: vec![],
+        reverts: ngt_core::landed::RevertLink::None,
+        reverted_by: ngt_core::landed::RevertLink::None,
+        retention: ngt_core::ci::Retention::default(),
+        pr_facts: Some(ngt_core::landed::PrFacts {
+            title: "Rewrite the session cache to keep tokens per account".into(),
+            author_login: Some("sam".into()),
+        }),
+        size: None,
+        passed_on_retry: vec![],
+        timing: Default::default(),
+    };
     let board = CiBoard {
-        section: "Review queue".into(),
-        sync: None,
-        rows: (0..ngt_core::session::LIST_LIMIT as u64)
+        mine: (0..ngt_core::session::LIST_LIMIT as u64)
             .map(|i| BoardRow {
                 pr: queue::pr(i),
                 ci: ngt_proto::CiState::Failure,
                 detail: Some(detail.clone()),
             })
             .collect(),
-        total: ngt_core::session::LIST_LIMIT,
-        unknown: 0,
+        mine_total: ngt_core::session::LIST_LIMIT,
+        red: (0..200)
+            .map(|i| BranchRow {
+                tip: tip(i),
+                newer: 3,
+                red_since: RedSince::Commit {
+                    oid: "7".repeat(40),
+                    at_ms: Some(queue::NOW - 3_600_000),
+                },
+            })
+            .collect(),
+        branches: 200,
+        queue: (0..ngt_core::session::LIST_LIMIT as u64)
+            .map(|i| QueueRow {
+                pr: queue::pr(i),
+                entry: ngt_core::merge::QueueEntry {
+                    position: i as u32 + 1,
+                    state: "QUEUED".into(),
+                    eta_secs: Some(600),
+                },
+                read_at_ms: queue::NOW,
+            })
+            .collect(),
+        ..CiBoard::default()
     };
     // The session builds each board off the UI loop. The view drops the
     // one before on it, so that is timed.

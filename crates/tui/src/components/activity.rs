@@ -413,6 +413,19 @@ impl ActivityView {
             .actor_login
             .as_deref()
             .map_or("a deleted user".into(), clean);
+        // Its PR and how many commits it landed, when known (NEX-162).
+        let mut links = Vec::new();
+        if let Some(n) = r.pr {
+            links.push(format!("#{n}"));
+        }
+        if let Some(n) = r.commits {
+            links.push(count(n, "commit", "commits"));
+        }
+        let links = if links.is_empty() {
+            String::new()
+        } else {
+            format!("  {}", links.join(" · "))
+        };
         Line::from(vec![
             // New since my last look: stored after it, wherever its time.
             if r.new {
@@ -429,6 +442,7 @@ impl ActivityView {
             Span::raw(" "),
             Span::raw(fit(&who, 16, t.icons.ellipsis)),
             Span::styled(format!(" {shas}"), t.dim),
+            Span::raw(links),
         ])
     }
 }

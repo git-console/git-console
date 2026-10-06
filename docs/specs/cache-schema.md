@@ -769,7 +769,6 @@ and the records say `"unknown"`. The next detail fetch fills them.
     goes on below the gap. NULL with `complete_since_ms` newer than 30
     days: stored before this step; the read starts at the newest page.
     The cursor holds a time and an event ID, so it stays valid.
-
 37. Changed files, change areas and overlap (schema step 37, NEX-173).
     Each open PR's changed files, for change areas and the overlap map.
     - Read in a query of its own, never in the section search:
@@ -819,6 +818,20 @@ and the records say `"unknown"`. The next detail fetch fills them.
     - Numbers (release, 1,000 open PRs of 100 files, 400 groups,
       `overlap_of_a_thousand_prs_reads_fast`): the map read 26 ms, one
       PR view 26 ms, the section list 5 ms; storing 1,000 lists 290 ms.
+38. Richer flow rows (schema step 38, NEX-162). `landed_commits.pr_title`
+    and `pr_author`: what the merged-PR read (or the commit's associated
+    PR) said, stored with the PR link; the schema refuses a title without
+    a PR (`pr_state = 'pr'`) and an author without a title. NULL: stored
+    before this step, or no PR; the read then takes the title and author
+    of the cached PR, if any. They go with their commit when it is pruned.
+    `workflow_runs.started_at_ms` and `updated_at_ms`: the runs list's
+    `run_started_at` and `updated_at`, verbatim times. `failed_attempt`:
+    the attempt ngt had stored as failed (`failure`, `timed_out`,
+    `startup_failure`) when the same run came back with a higher attempt;
+    it must be below `attempt`, and a later re-run keeps it. It is the
+    only evidence for "passed on retry": the runs list shows only the
+    newest attempt. Indexes `pr_commits (oid)` and `pull_requests
+    (repo_db_id, head_sha)` link an event to its PR by the pushed commit.
 
 ## Tests the implementation must have
 

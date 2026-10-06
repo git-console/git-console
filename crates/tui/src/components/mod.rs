@@ -214,6 +214,12 @@ pub trait Component {
         None
     }
 
+    /// What to ask the session when `:next`'s built-in searches were read
+    /// again, if this view reads them but is not `:next` (the CI board).
+    fn on_next_changed(&self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
     /// Show section `index`: the `:pr list --section` command. Only the
     /// list has sections.
     fn show_section(&mut self, _index: usize) -> Action {

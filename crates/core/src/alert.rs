@@ -323,6 +323,10 @@ mod tests {
             reverts: RevertLink::None,
             reverted_by: RevertLink::None,
             retention: crate::ci::Retention::default(),
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
         };
         // Newest first: o/a runs, then failed; o/b passed, then failed.
         let rows = [

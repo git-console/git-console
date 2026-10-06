@@ -82,11 +82,30 @@ pub struct MainHistory {
     pub next: Option<String>,
 }
 
+/// What the host says about a landed commit's PR, read with its link at
+/// no extra cost (NEX-162). Host text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrFacts {
+    pub title: String,
+    /// `None`: a deleted account.
+    pub author_login: Option<String>,
+}
+
 /// A merged PR and the commit its merge put on the base branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedPr {
     pub number: u64,
     pub merge_oid: String,
+    pub facts: PrFacts,
+}
+
+/// A commit's PR as the host associates it, with what it says about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitPr {
+    pub oid: String,
+    pub link: PrLink,
+    /// Only with a PR link.
+    pub facts: Option<PrFacts>,
 }
 
 /// Merged PRs into the default branch, newest updated first.
@@ -120,6 +139,10 @@ pub struct WorkflowRun {
     pub conclusion: Option<String>,
     pub attempt: u32,
     pub created_at_ms: i64,
+    /// When its newest attempt started, and its last change: for a
+    /// finished run, when it ended (NEX-162). `None`: the host did not say.
+    pub started_at_ms: Option<i64>,
+    pub updated_at_ms: Option<i64>,
 }
 
 /// One page of the runs list.
@@ -163,13 +186,7 @@ impl Ci {
 /// The state of a commit from its runs. Each workflow counts once, by its
 /// newest run; `complete`: the runs list reaches back to the landing.
 pub fn ci_of(runs: &[&WorkflowRun], complete: bool) -> Ci {
-    let mut newest: HashMap<u64, &WorkflowRun> = HashMap::new();
-    for r in runs {
-        let e = newest.entry(r.workflow_id).or_insert(r);
-        if (r.created_at_ms, r.run_id, r.attempt) > (e.created_at_ms, e.run_id, e.attempt) {
-            *e = r;
-        }
-    }
+    let newest = newest_runs(runs);
     if newest.is_empty() {
         return if complete { Ci::NoRuns } else { Ci::Unknown };
     }
@@ -179,7 +196,7 @@ pub fn ci_of(runs: &[&WorkflowRun], complete: bool) -> Ci {
             Some("failure" | "timed_out" | "startup_failure")
         )
     };
-    let runs: Vec<&WorkflowRun> = newest.into_values().collect();
+    let runs = newest;
     if runs.iter().any(failed) {
         Ci::Fail
     } else if runs.iter().any(|r| r.status != "completed") {
@@ -369,9 +386,81 @@ pub struct LandedRow {
     pub reverted_by: RevertLink,
     /// How long its repo keeps CI history (NEX-75).
     pub retention: crate::ci::Retention,
+    /// Its PR's title and author: from the landed sync, or from the PR
+    /// when the cache holds it (NEX-162). `None`: no PR, or not read.
+    pub pr_facts: Option<PrFacts>,
+    /// Its PR's size, when the cache holds it for the PR's head (NEX-160).
+    pub size: Option<crate::cache::Size>,
+    /// Workflows whose newest run passed after ngt saw an earlier attempt
+    /// of the same run fail: "passed on retry" (NEX-162). The only
+    /// evidence is that failed attempt; ngt never says "flaky".
+    pub passed_on_retry: Vec<String>,
+    /// How long its CI took and waited to start (NEX-162).
+    pub timing: CiTiming,
+}
+
+/// How long a landed commit's CI took, over the newest run of each
+/// workflow (NEX-162).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CiTiming {
+    /// From the first run's creation to the last run's end. `None` while a
+    /// run goes on, or when the host did not give a time.
+    pub took_ms: Option<i64>,
+    /// The longest a first attempt waited from its creation to its start.
+    /// A re-run's start is its new attempt's: it is not counted.
+    pub queued_ms: Option<i64>,
+}
+
+impl CiTiming {
+    /// From the runs on one commit.
+    pub fn of(runs: &[&WorkflowRun]) -> Self {
+        let newest = newest_runs(runs);
+        let took_ms = (!newest.is_empty() && newest.iter().all(|r| r.status == "completed"))
+            .then(|| {
+                let start = newest.iter().map(|r| r.created_at_ms).min()?;
+                let end = newest
+                    .iter()
+                    .map(|r| r.updated_at_ms)
+                    .collect::<Option<Vec<_>>>()?
+                    .into_iter()
+                    .max()?;
+                (end >= start).then_some(end - start)
+            })
+            .flatten();
+        let queued_ms = newest
+            .iter()
+            .filter(|r| r.attempt == 1)
+            .filter_map(|r| {
+                let waited = r.started_at_ms? - r.created_at_ms;
+                (waited >= 0).then_some(waited)
+            })
+            .max();
+        Self { took_ms, queued_ms }
+    }
+}
+
+/// The newest run of each workflow, by name.
+pub fn newest_runs<'a>(runs: &[&'a WorkflowRun]) -> Vec<&'a WorkflowRun> {
+    let mut newest: HashMap<u64, &WorkflowRun> = HashMap::new();
+    for r in runs {
+        let e = newest.entry(r.workflow_id).or_insert(r);
+        if (r.created_at_ms, r.run_id, r.attempt) > (e.created_at_ms, e.run_id, e.attempt) {
+            *e = r;
+        }
+    }
+    let mut out: Vec<&WorkflowRun> = newest.into_values().collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name).then(a.workflow_id.cmp(&b.workflow_id)));
+    out
 }
 
 impl LandedRow {
+    /// It reached the branch without a PR (NEX-162): a direct push the
+    /// host links to no PR, or a force push. Such a change skipped review;
+    /// a supply-chain attack was once found only so (community #197873).
+    pub fn no_pr(&self) -> bool {
+        self.pr == PrLink::None || self.kind == "force_push"
+    }
+
     /// Its CI as of `now_ms`: "no runs" on a commit older than its repo
     /// keeps CI history is unknown (NEX-75). Show this, not `ci`.
     pub fn ci_at(&self, now_ms: i64) -> Ci {
@@ -478,6 +567,10 @@ pub struct RedWorkflow {
     pub changes_total: u64,
     pub green_again: Option<String>,
     pub still_red: bool,
+    /// When the first red commit of the streak landed (NEX-162): this
+    /// commit's landing when it turned red here. `None` when the stored
+    /// runs reach no green one, or its landing is not stored.
+    pub first_red_at_ms: Option<i64>,
 }
 
 /// Where a merged PR went on its repo's default branch (NEX-51).
@@ -538,6 +631,8 @@ pub struct LandedCommit {
     pub headline: String,
     pub author_login: Option<String>,
     pub pr: PrLink,
+    /// What the host said about its PR with the link (NEX-162).
+    pub pr_facts: Option<PrFacts>,
     /// The commit it reverts, if its message names one (NEX-69).
     pub reverts: Option<String>,
 }
@@ -967,13 +1062,18 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         };
         for l in landed {
             let c = by[l.oid.as_str()];
+            let (pr, pr_facts) = prs
+                .get(l.oid.as_str())
+                .cloned()
+                .unwrap_or((PrLink::Unknown, None));
             out.commits.push(LandedCommit {
                 oid: l.oid.clone(),
                 event_key: l.event_key.clone(),
                 position: l.position,
                 headline: c.headline.clone(),
                 author_login: c.author_login.clone(),
-                pr: prs.get(l.oid.as_str()).copied().unwrap_or(PrLink::Unknown),
+                pr,
+                pr_facts,
                 reverts: c.reverts.clone(),
             });
         }
@@ -1180,26 +1280,28 @@ async fn pr_links<P: crate::provider::Provider>(
     branch: &str,
     since_ms: i64,
     landed: &[&Landing],
-) -> crate::Result<HashMap<String, PrLink>> {
+) -> crate::Result<HashMap<String, (PrLink, Option<PrFacts>)>> {
     let merged = provider.merged_prs(node_id, branch, since_ms).await?;
-    let by_merge: HashMap<&str, u64> = merged
+    let by_merge: HashMap<&str, &MergedPr> = merged
         .prs
         .iter()
-        .map(|p| (p.merge_oid.as_str(), p.number))
+        .map(|p| (p.merge_oid.as_str(), p))
         .collect();
     let mut links = HashMap::new();
     let mut rest = Vec::new();
     for l in landed {
         match by_merge.get(l.oid.as_str()) {
-            Some(n) => {
-                links.insert(l.oid.clone(), PrLink::Pr(*n));
+            Some(p) => {
+                links.insert(l.oid.clone(), (PrLink::Pr(p.number), Some(p.facts.clone())));
             }
             None => rest.push(l.oid.clone()),
         }
     }
     if !rest.is_empty() {
-        for (oid, link) in provider.commit_prs(node_id, branch, &rest).await? {
-            links.insert(oid, link);
+        for c in provider.commit_prs(node_id, branch, &rest).await? {
+            // Facts only go with a PR: the store refuses a title without one.
+            let facts = c.facts.filter(|_| matches!(c.link, PrLink::Pr(_)));
+            links.insert(c.oid, (c.link, facts));
         }
     }
     Ok(links)
@@ -1460,6 +1562,8 @@ mod tests {
             status: status.into(),
             conclusion: conclusion.map(str::to_owned),
             attempt: 1,
+            started_at_ms: None,
+            updated_at_ms: None,
             created_at_ms: id as i64,
         }
     }

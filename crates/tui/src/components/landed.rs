@@ -84,6 +84,13 @@ const KEYS: &[Entry] = &[
 /// Cells of the release column.
 const RELEASE_W: usize = 12;
 
+/// From this width on, rows show the author, the PR's size and how long
+/// CI took (NEX-162).
+const WIDE: usize = 120;
+
+/// Cells of the author column.
+const AUTHOR_W: usize = 14;
+
 /// Red workflows the footer explains at most (NEX-68).
 const RED_SHOWN: usize = 3;
 
@@ -478,7 +485,13 @@ impl LandedView {
         }
     }
 
-    fn commit_line(r: &LandedRow, ctx: &Ctx<'_>, tz: &TimeZone, repo_w: usize) -> Line<'static> {
+    fn commit_line(
+        r: &LandedRow,
+        ctx: &Ctx<'_>,
+        tz: &TimeZone,
+        repo_w: usize,
+        cols: usize,
+    ) -> Line<'static> {
         let t = ctx.theme;
         // Later commits of one landing share its time.
         let time = if r.position == 0 {
@@ -487,10 +500,13 @@ impl LandedView {
         } else {
             "     ".into()
         };
-        let pr = match r.pr {
-            PrLink::Pr(n) => format!("#{n}"),
-            PrLink::None => "direct".into(),
-            PrLink::Unknown => format!("{} PR", t.icons.unknown),
+        // A change that reached the branch without a PR skipped review
+        // (NEX-162): marked, as GitHub's activity view does not.
+        let (pr, pr_style) = match r.pr {
+            _ if r.no_pr() => ("no PR".to_owned(), t.warn),
+            PrLink::Pr(n) => (format!("#{n}"), Style::new()),
+            PrLink::None => ("no PR".to_owned(), t.warn),
+            PrLink::Unknown => (format!("{} PR", t.icons.unknown), Style::new()),
         };
         let (ci, style) = ci_label(r.ci_at(ctx.now_ms), t);
         let (release, release_style) = release_label(&r.release, RELEASE_W, t);
@@ -499,20 +515,61 @@ impl LandedView {
             Span::styled(format!("   {time}  "), t.dim),
             Span::raw(fit(&r.repo, repo_w, t.icons.ellipsis)),
             Span::raw("  "),
-            Span::raw(fit(&pr, 8, t.icons.ellipsis)),
+            Span::styled(fit(&pr, 8, t.icons.ellipsis), pr_style),
             Span::raw(" "),
             Span::styled(fit(&ci, 11, t.icons.ellipsis), style),
             Span::raw(" "),
             Span::styled(fit(&release, RELEASE_W, t.icons.ellipsis), release_style),
             Span::styled(format!(" {oid} "), t.dim),
-            Span::raw(clean(&r.headline)),
         ];
+        // Wide: who wrote it, the PR's author when known (NEX-162).
+        if cols >= WIDE {
+            let who = r
+                .pr_facts
+                .as_ref()
+                .map_or(r.author_login.as_deref(), |f| f.author_login.as_deref())
+                .map_or_else(|| "-".to_owned(), clean);
+            spans.push(Span::styled(
+                format!("{} ", fit(&who, AUTHOR_W, t.icons.ellipsis)),
+                t.dim,
+            ));
+        }
+        // The PR's title on the landing's tip, not "Merge pull request
+        // #n from …"; later commits of a rebase keep their own headline.
+        let text = match &r.pr_facts {
+            Some(f) if r.position == 0 => &f.title,
+            _ => &r.headline,
+        };
+        spans.push(Span::raw(clean(text)));
+        if let Some(s) = r.size.filter(|_| cols >= WIDE) {
+            spans.push(Span::styled(
+                format!("  +{} -{}", s.additions, s.deletions),
+                t.dim,
+            ));
+        }
+        if !r.passed_on_retry.is_empty() {
+            let names: Vec<String> = r.passed_on_retry.iter().map(|n| clean(n)).collect();
+            spans.push(Span::styled(
+                format!("  passed on retry ({})", names.join(", ")),
+                t.warn,
+            ));
+        }
         if !r.failed.is_empty() {
             let names: Vec<String> = r.failed.iter().map(|n| clean(n)).collect();
             spans.push(Span::styled(format!("  ({})", names.join(", ")), t.alert));
         }
         if r.kind == "force_push" {
-            spans.push(Span::styled("  force push", t.notable));
+            spans.push(Span::styled("  force push", t.warn));
+        }
+        if let Some(took) = r.timing.took_ms.filter(|_| cols >= WIDE) {
+            let mut text = format!("  CI took {}", ngt_core::time::age(took, 0));
+            if let Some(waited) = r.timing.queued_ms.filter(|w| *w >= 60_000) {
+                text.push_str(&format!(
+                    ", waited {} to start",
+                    ngt_core::time::age(waited, 0)
+                ));
+            }
+            spans.push(Span::styled(text, t.dim));
         }
         for words in [
             revert_words("reverts", &r.reverts),
@@ -609,7 +666,9 @@ impl Component for LandedView {
                         return Action::Find(target);
                     }
                     PrLink::None => {
-                        self.note = Some(Message::info("a direct push: this commit has no PR"));
+                        self.note = Some(Message::info(
+                            "no PR: this commit was pushed to the branch directly",
+                        ));
                     }
                     PrLink::Unknown => {
                         self.note = Some(Message::info("this commit's PR is not known"));
@@ -744,9 +803,9 @@ impl Component for LandedView {
                 }
                 Row::Commit(i) if at == self.sel => {
                     ctx.select_row(body, at - top);
-                    Self::commit_line(&feed.rows[*i], ctx, &self.tz, repo_w).style(t.selected)
+                    Self::commit_line(&feed.rows[*i], ctx, &self.tz, repo_w, cols).style(t.selected)
                 }
-                Row::Commit(i) => Self::commit_line(&feed.rows[*i], ctx, &self.tz, repo_w),
+                Row::Commit(i) => Self::commit_line(&feed.rows[*i], ctx, &self.tz, repo_w, cols),
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);

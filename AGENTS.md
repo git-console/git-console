@@ -746,6 +746,19 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `crates/ngt/tests/cli.rs`); the stateless revision needs
   `io.modelcontextprotocol/protocolVersion` and `…/clientCapabilities`
   in each request's `_meta`.
+- Merged-PR `title` and `author` cost no point and no time; `additions`,
+  `deletions` and `changedFiles` cost no point but 0.1 to 2 s per page
+  of 50 (cli/cli, NEX-162). Time a field with real queries, not only a
+  `dryRun`.
+- The runs list gives only a run's newest attempt. "Passed on retry"
+  needs the failed attempt ngt stored before the re-run
+  (`workflow_runs.failed_attempt`); never infer it from `run_attempt >
+  1` alone (NEX-162).
+- A view that reads on both `on_section_changed` and `on_events_changed`
+  (the CI board) gets one read on Back: the app drops the same command
+  twice. `:next`'s syncs reach other views through `on_next_changed`;
+  never route `Update::Next` to `on_section_changed` (`:next` would ask
+  again and again).
 - A secondary read must return a typed `stops_all()` error after storing
   its outcome, so callers stop later sections too: only a rate limit or a
   refused token. A stored cooldown alone does not stop requests already in

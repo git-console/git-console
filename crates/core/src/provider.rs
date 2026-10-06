@@ -218,7 +218,7 @@ pub trait Provider {
         repo_node_id: &str,
         branch: &str,
         oids: &[String],
-    ) -> impl Future<Output = Result<Vec<(String, crate::landed::PrLink)>>> + Send;
+    ) -> impl Future<Output = Result<Vec<crate::landed::CommitPr>>> + Send;
 
     /// One page (from 1) of a repo's Actions runs of `event` created from
     /// `from_day` (`YYYY-MM-DD`, UTC) on; `push` runs of `branch` only.
@@ -457,7 +457,7 @@ impl<P: Provider> Provider for Guarded<P> {
         repo_node_id: &str,
         branch: &str,
         oids: &[String],
-    ) -> impl Future<Output = Result<Vec<(String, crate::landed::PrLink)>>> + Send {
+    ) -> impl Future<Output = Result<Vec<crate::landed::CommitPr>>> + Send {
         self.inner.commit_prs(repo_node_id, branch, oids)
     }
 

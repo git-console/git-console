@@ -2102,10 +2102,16 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 37 to 3, as a cache from an older release would be.
+    // Undo steps 38 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE sync_state DROP COLUMN files_error;
+        "DROP INDEX pr_head; DROP INDEX pr_commits_oid;
+         ALTER TABLE workflow_runs DROP COLUMN failed_attempt;
+         ALTER TABLE workflow_runs DROP COLUMN updated_at_ms;
+         ALTER TABLE workflow_runs DROP COLUMN started_at_ms;
+         ALTER TABLE landed_commits DROP COLUMN pr_author;
+         ALTER TABLE landed_commits DROP COLUMN pr_title;
+         ALTER TABLE sync_state DROP COLUMN files_error;
          DROP TABLE pr_file_list_files; DROP TABLE pr_file_lists;
          ALTER TABLE event_sync DROP COLUMN older_cursor;
          ALTER TABLE pr_detail_state DROP COLUMN conversation_json;
@@ -3719,6 +3725,8 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
             conclusion: None,
             attempt,
             created_at_ms: 1,
+            started_at_ms: None,
+            updated_at_ms: None,
         }],
         push: None,
         queue: None,
@@ -3770,6 +3778,8 @@ fn one_run(status: &str, conclusion: Option<&str>, attempt: u32) -> crate::lande
         conclusion: conclusion.map(str::to_owned),
         attempt,
         created_at_ms: 5_000,
+        started_at_ms: None,
+        updated_at_ms: None,
     }
 }
 
@@ -4256,17 +4266,21 @@ async fn the_wal_shrinks_after_a_reader_held_it() {
     );
 }
 
-/// NEX-31: the `:ci` board holds the section's failing PRs first, then
-/// the running ones, each group in the section's order; it counts PRs
-/// whose CI is not known and brings each PR's stored checks.
+/// NEX-31, NEX-162: the `:ci` board holds my PRs from `:next`'s author
+/// search, whatever section is on screen: failing first, then running,
+/// each group in the search's order, with each PR's stored checks; it
+/// counts PRs whose CI is not known. A configured section's PRs are not
+/// on it. Its branch part reads the landed rows of my world's repos.
 #[tokio::test]
-async fn the_ci_board_ranks_failing_first_and_counts_unknown_ci() {
+async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
+    use crate::landed::{EventState, LandedCommit, PrLink, RepoLanded, WorkflowRun};
     let dir = Dir::new("ci-board");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     cache
         .record_pr_detail(50, detail(vec![check("run:1", "FAILURE")], vec![]))
         .await
         .unwrap();
+    let mine = crate::next::Source::Mine.section().key;
     let prs = vec![
         with_ci(pr(1, 1, "a", 100), Some(CiState::Failure), None),
         with_ci(pr(1, 2, "b", 500), Some(CiState::Pending), None),
@@ -4275,15 +4289,90 @@ async fn the_ci_board_ranks_failing_first_and_counts_unknown_ci() {
         with_ci(pr(1, 5, "e", 300), Some(CiState::Error), None),
     ];
     cache
-        .record_section_fetch(fetch("s", 100, true, prs))
+        .record_section_fetch(fetch(&mine, 100, true, prs))
         .await
         .unwrap();
-    let board = cache
-        .ci_board("s".into(), "Review queue".into(), 100, 200)
+    // Another section's failing PR is not mine.
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            100,
+            true,
+            vec![with_ci(pr(1, 9, "z", 900), Some(CiState::Failure), None)],
+        ))
         .await
         .unwrap();
+    // Repo 1's default branch: one landed commit whose CI failed.
+    let at = 1_000_000;
+    cache
+        .record_repo_events(
+            crate::events::RepoEvents {
+                repo_db_id: 1,
+                events: vec![crate::events::EventRecord {
+                    key: "activity:1".into(),
+                    repo_db_id: 1,
+                    kind: "push".into(),
+                    git_ref: "refs/heads/main".into(),
+                    before_oid: Some("0".repeat(40)),
+                    after_oid: Some("b".repeat(40)),
+                    actor_login: None,
+                    actor_db_id: None,
+                    occurred_at: "2026-01-01T00:00:00Z".into(),
+                    occurred_at_ms: at,
+                }],
+                etag: None,
+                complete_since_ms: Some(0),
+                not_modified: false,
+                older_cursor: None,
+            },
+            at,
+            at,
+        )
+        .await
+        .unwrap();
+    cache
+        .record_landed(
+            RepoLanded {
+                repo_db_id: 1,
+                branch: Some("main".into()),
+                commits: vec![LandedCommit {
+                    oid: "b".repeat(40),
+                    event_key: "activity:1".into(),
+                    position: 0,
+                    headline: "Land".into(),
+                    author_login: None,
+                    pr: PrLink::None,
+                    pr_facts: None,
+                    reverts: None,
+                }],
+                events: vec![("activity:1".into(), EventState::Done)],
+                runs: vec![WorkflowRun {
+                    run_id: 7,
+                    workflow_id: 1,
+                    name: "ci".into(),
+                    event: "push".into(),
+                    head_sha: "b".repeat(40),
+                    status: "completed".into(),
+                    conclusion: Some("failure".into()),
+                    attempt: 1,
+                    created_at_ms: at + 1,
+                    started_at_ms: None,
+                    updated_at_ms: None,
+                }],
+                push: None,
+                queue: None,
+                runs_full: false,
+                chain: None,
+                releases: None,
+            },
+            at + 10,
+            at + 10,
+        )
+        .await
+        .unwrap();
+    let board = cache.ci_board(vec![1, 2], 100, at + 20).await.unwrap();
     let rows: Vec<(u64, CiState, bool)> = board
-        .rows
+        .mine
         .iter()
         .map(|r| (r.pr.id.number, r.ci, r.detail.is_some()))
         .collect();
@@ -4295,11 +4384,15 @@ async fn the_ci_board_ranks_failing_first_and_counts_unknown_ci() {
             (2, CiState::Pending, false),
         ]
     );
-    assert_eq!((board.total, board.unknown), (5, 1));
-    assert_eq!(board.section, "Review queue");
-    assert_eq!(board.sync.unwrap().last_synced_at_ms, Some(100));
-    let checks = &board.rows[1].detail.as_ref().unwrap().checks;
+    assert_eq!((board.mine_total, board.mine_unknown), (5, 1));
+    assert_eq!(board.mine_sync.unwrap().last_synced_at_ms, Some(100));
+    let checks = &board.mine[1].detail.as_ref().unwrap().checks;
     assert_eq!(checks[0].conclusion.as_deref(), Some("FAILURE"));
+    // Repo 2 never synced: no age for the branches.
+    assert_eq!(board.branches, 1);
+    assert_eq!(board.landed_synced_at_ms, None);
+    assert_eq!(board.red.len(), 1);
+    assert_eq!(board.red[0].tip.oid, "b".repeat(40));
 }
 
 /// NEX-32: local search over titles and bodies.
@@ -4569,6 +4662,7 @@ mod search_more {
                     headline: (*headline).into(),
                     author_login: Some("lena".into()),
                     pr: pr.map_or(PrLink::None, PrLink::Pr),
+                    pr_facts: None,
                     reverts: None,
                 })
                 .collect(),
@@ -5467,6 +5561,7 @@ async fn an_old_busy_cache_reads_fast() {
                             headline: format!("Land change {i}"),
                             author_login: Some(format!("dev{}", i % 25)),
                             pr: PrLink::Pr(i as u64 + 1),
+                            pr_facts: None,
                             reverts: None,
                         })
                         .collect(),
@@ -5486,6 +5581,8 @@ async fn an_old_busy_cache_reads_fast() {
                                 ),
                                 attempt: 1,
                                 created_at_ms: NOW - i * (DAY / 40) + 60_000,
+                                started_at_ms: None,
+                                updated_at_ms: None,
                             })
                         })
                         .collect(),
@@ -5564,6 +5661,299 @@ async fn an_old_busy_cache_reads_fast() {
     // NEX-159: read after each sync and each event read.
     time!("completion values", cache.completion_values(NOW));
     assert!(slow.is_empty(), "over 100 ms at p95: {slow:?}");
+}
+
+/// NEX-162: richer landed and activity rows, from stored facts only.
+mod flow_rows {
+    use super::*;
+    use crate::events::{EventRecord, RepoEvents};
+    use crate::landed::{EventState, LandedCommit, PrFacts, PrLink, RepoLanded, WorkflowRun};
+
+    const T: i64 = 1_790_000_000_000;
+
+    fn oid(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn ev(id: u64, kind: &str, git_ref: &str, after: char) -> EventRecord {
+        EventRecord {
+            key: format!("activity:{id}"),
+            repo_db_id: 1,
+            kind: kind.into(),
+            git_ref: git_ref.into(),
+            before_oid: Some(oid('0')),
+            after_oid: Some(oid(after)),
+            actor_login: Some("lena".into()),
+            actor_db_id: Some(7),
+            occurred_at: "2026-09-21T10:00:00Z".into(),
+            occurred_at_ms: T - id as i64 * 60_000,
+        }
+    }
+
+    fn commit(id: u64, c: char, position: u32, pr: PrLink, title: Option<&str>) -> LandedCommit {
+        LandedCommit {
+            oid: oid(c),
+            event_key: format!("activity:{id}"),
+            position,
+            headline: format!("Merge pull request from {c}"),
+            author_login: Some("lena".into()),
+            pr,
+            pr_facts: title.map(|t| PrFacts {
+                title: t.into(),
+                author_login: Some("sam".into()),
+            }),
+            reverts: None,
+        }
+    }
+
+    fn run(
+        id: u64,
+        workflow: u64,
+        name: &str,
+        sha: char,
+        conclusion: &str,
+        attempt: u32,
+    ) -> WorkflowRun {
+        WorkflowRun {
+            run_id: id,
+            workflow_id: workflow,
+            name: name.into(),
+            event: "push".into(),
+            head_sha: oid(sha),
+            status: "completed".into(),
+            conclusion: Some(conclusion.into()),
+            attempt,
+            created_at_ms: T - 50 * 60_000,
+            started_at_ms: Some(T - 49 * 60_000),
+            updated_at_ms: Some(T - 40 * 60_000),
+        }
+    }
+
+    fn landed(commits: Vec<LandedCommit>, events: &[u64], runs: Vec<WorkflowRun>) -> RepoLanded {
+        RepoLanded {
+            repo_db_id: 1,
+            branch: Some("main".into()),
+            commits,
+            events: events
+                .iter()
+                .map(|id| (format!("activity:{id}"), EventState::Done))
+                .collect(),
+            runs,
+            push: None,
+            queue: None,
+            runs_full: false,
+            chain: None,
+            releases: None,
+        }
+    }
+
+    /// Repo 1 with PR #5 (head `a`, a commit `c`) and PR #43 (stored with
+    /// its size), and these events.
+    async fn setup(name: &str, events: Vec<EventRecord>) -> (Dir, Cache) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let five = with_ci(pr(1, 5, "Five", 10), Some(CiState::Success), None);
+        let mut stored = with_shape(
+            with_ci(pr(1, 43, "Stored title", 10), Some(CiState::Success), None),
+            Some(Some(SIZE)),
+            None,
+        );
+        stored.details.as_mut().unwrap().head_sha = Some(oid('7'));
+        cache
+            .record_section_fetch(fetch("s", T - 1, true, vec![five, stored]))
+            .await
+            .unwrap();
+        let mut d = detail(vec![], vec![]);
+        d.pr = with_ci(pr(1, 5, "Five", 10), Some(CiState::Success), None);
+        d.commits = Some(PrCommits {
+            messages: vec![CommitMessage {
+                oid: oid('c'),
+                message: "Work".into(),
+            }],
+            total: 1,
+        });
+        cache.record_pr_detail(T - 1, d).await.unwrap();
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: 1,
+                    events,
+                    etag: None,
+                    complete_since_ms: Some(T - 30 * 86_400_000),
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        (dir, cache)
+    }
+
+    /// A landed row names its PR by the merged read's title and author,
+    /// or by the stored PR (with its size); a direct push and a force
+    /// push say "no PR"; a run that ngt saw fail and then pass on the
+    /// same commit passed on retry; CI time comes from the runs.
+    #[tokio::test]
+    async fn a_landed_row_names_its_pr_and_how_its_ci_went() {
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "flow-landed",
+            vec![
+                ev(1, "pr_merge", main, 'd'),
+                ev(2, "push", main, 'e'),
+                ev(3, "force_push", main, 'f'),
+                ev(4, "pr_merge", main, 'b'),
+            ],
+        )
+        .await;
+        let commits = vec![
+            commit(1, 'd', 0, PrLink::Pr(42), Some("Fix the race")),
+            commit(2, 'e', 0, PrLink::None, None),
+            commit(3, 'f', 0, PrLink::Pr(44), Some("Forced")),
+            commit(4, 'b', 0, PrLink::Pr(43), None),
+        ];
+        // First read: attempt 1 of "Tests" failed; "Lint" is a re-run
+        // whose failed attempt ngt never saw.
+        let first = vec![
+            run(9, 1, "Tests", 'd', "failure", 1),
+            run(10, 2, "Lint", 'd', "success", 2),
+        ];
+        cache
+            .record_landed(landed(commits, &[1, 2, 3, 4], first), T, T)
+            .await
+            .unwrap();
+        let rows = |cache: Cache| async move {
+            let filter = crate::landed::Filter {
+                repo: None,
+                since: crate::landed::REACH,
+            };
+            cache
+                .landed_feed(filter, T - 86_400_000, vec![1])
+                .await
+                .unwrap()
+                .rows
+        };
+        let before = rows(cache.clone()).await;
+        let first = before.iter().find(|r| r.oid == oid('d')).unwrap();
+        assert!(first.passed_on_retry.is_empty(), "no retry seen yet");
+        assert_eq!(first.timing.queued_ms, Some(60_000), "attempt 1 waited");
+        // The re-run of "Tests" passes on the same commit.
+        cache
+            .record_landed(
+                landed(vec![], &[], vec![run(9, 1, "Tests", 'd', "success", 2)]),
+                T + 1,
+                T + 1,
+            )
+            .await
+            .unwrap();
+        let got = rows(cache.clone()).await;
+        let by = |c: char| got.iter().find(|r| r.oid == oid(c)).unwrap();
+        let merged = by('d');
+        assert_eq!(
+            merged.pr_facts,
+            Some(PrFacts {
+                title: "Fix the race".into(),
+                author_login: Some("sam".into()),
+            })
+        );
+        assert_eq!(
+            merged.passed_on_retry,
+            ["Tests"],
+            "only with a failed attempt seen"
+        );
+        assert_eq!(merged.ci, crate::landed::Ci::Pass);
+        assert_eq!(merged.timing.took_ms, Some(10 * 60_000));
+        assert_eq!(
+            merged.timing.queued_ms, None,
+            "a re-run's start is not a wait"
+        );
+        assert!(!merged.no_pr());
+        // A row stored without facts takes the stored PR's title and size.
+        let stored = by('b');
+        assert_eq!(
+            stored.pr_facts.as_ref().map(|f| f.title.as_str()),
+            Some("Stored title")
+        );
+        assert_eq!(stored.size, Some(SIZE));
+        assert_eq!(merged.size, None, "PR #42 is not in the cache");
+        assert!(by('e').no_pr(), "a direct push");
+        assert_eq!(by('e').pr_facts, None);
+        assert!(by('f').no_pr(), "a force push");
+    }
+
+    /// An event links to its PR: a landing by the landed sync's PR, with
+    /// its commit count; a branch push by the one PR whose head or
+    /// commits hold its `after`. A direct push the host links to no PR is
+    /// never linked by commit, and a force push has no count.
+    #[tokio::test]
+    async fn an_event_links_to_its_pr() {
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "flow-activity",
+            vec![
+                ev(1, "pr_merge", main, 'd'),
+                ev(2, "push", main, 'a'),
+                ev(3, "force_push", main, 'f'),
+                ev(4, "push", "refs/heads/feature", 'a'),
+                ev(5, "push", "refs/heads/feature", 'c'),
+                ev(6, "push", "refs/heads/other", '9'),
+            ],
+        )
+        .await;
+        let commits = vec![
+            commit(1, 'd', 0, PrLink::Pr(42), Some("Fix the race")),
+            commit(1, '8', 1, PrLink::Pr(42), Some("Fix the race")),
+            commit(2, 'a', 0, PrLink::None, None),
+            commit(3, 'f', 0, PrLink::Pr(44), Some("Forced")),
+        ];
+        cache
+            .record_landed(landed(commits, &[1, 2, 3], vec![]), T, T)
+            .await
+            .unwrap();
+        let filter = crate::events::Filter {
+            repo: None,
+            actor: None,
+            kinds: vec![],
+            since: crate::events::Since::Ago(crate::landed::REACH),
+        };
+        let window = read::Window {
+            since_ms: Some(T - 86_400_000),
+            after: None,
+            mark_after: None,
+        };
+        let feed = cache
+            .event_feed(filter.clone(), window, vec![1])
+            .await
+            .unwrap();
+        let links: Vec<(String, Option<u64>, Option<u64>)> = feed
+            .rows
+            .iter()
+            .map(|r| (r.event.key.clone(), r.pr, r.commits))
+            .collect();
+        let want = vec![
+            ("activity:1".to_owned(), Some(42), Some(2)),
+            ("activity:2".to_owned(), None, Some(1)),
+            ("activity:3".to_owned(), Some(44), None),
+            ("activity:4".to_owned(), Some(5), None),
+            ("activity:5".to_owned(), Some(5), None),
+            ("activity:6".to_owned(), None, None),
+        ];
+        assert_eq!(links, want);
+        // The agent page reads the same links.
+        let page = cache
+            .event_page(filter, None, None, vec![1], 50)
+            .await
+            .unwrap();
+        let mut paged: Vec<_> = page
+            .rows
+            .iter()
+            .map(|r| (r.event.key.clone(), r.pr, r.commits))
+            .collect();
+        paged.sort();
+        assert_eq!(paged, want);
+    }
 }
 
 // NEX-173: each open PR's changed files, change areas and the overlap map.

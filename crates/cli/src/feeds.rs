@@ -894,27 +894,48 @@ fn human(r: &Value) -> String {
     };
     let short = |k: &str| s(k).chars().take(7).collect::<String>();
     match r["type"].as_str() {
-        Some("event") => format!(
-            "{}  {}  {}  {}  {}",
-            s("at"),
-            s("repo"),
-            s("kind"),
-            s("ref"),
-            s("actor")
-        ),
+        Some("event") => {
+            let mut line = format!(
+                "{}  {}  {}  {}  {}",
+                s("at"),
+                s("repo"),
+                s("kind"),
+                s("ref"),
+                s("actor")
+            );
+            // Its PR and commit count, when known (NEX-162).
+            if let Some(n) = r["pr"].as_u64() {
+                line.push_str(&format!("  #{n}"));
+            }
+            if let Some(n) = r["commits"].as_u64() {
+                line.push_str(&format!("  {n} commits"));
+            }
+            line
+        }
         Some("landed") => {
             let release = match &r["release"] {
                 Value::Object(t) => t["tag"].as_str().unwrap_or_default().to_owned(),
                 other => other.as_str().unwrap_or_default().to_owned(),
             };
+            // The PR's title when known, not the merge commit's
+            // headline; "no PR" for a change that skipped review (NEX-162).
+            let text = match &r["pr_title"] {
+                Value::String(t) if r["position"].as_u64() == Some(0) => t.clone(),
+                _ => s("headline"),
+            };
+            let pr = if r["no_pr"].as_bool() == Some(true) {
+                "no PR".to_owned()
+            } else {
+                s("pr")
+            };
             format!(
                 "{}  {}  {}  {}  {}  {}",
                 s("repo"),
                 short("oid"),
-                s("pr"),
+                pr,
                 s("ci"),
                 release,
-                s("headline")
+                text
             )
         }
         Some("branch") => format!("{}  tip {}  {}", s("repo"), short("tip"), s("ci")),

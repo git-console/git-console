@@ -454,10 +454,26 @@ impl Provider for Fake {
         _repo_node_id: &str,
         _branch: &str,
         oids: &[String],
-    ) -> Result<Vec<(String, crate::landed::PrLink)>> {
+    ) -> Result<Vec<crate::landed::CommitPr>> {
         self.0.commit_pr_calls.lock().unwrap().push(oids.to_vec());
         let next = self.0.commit_prs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no commit PR answer".into())))
+            .map(|links| {
+                links
+                    .into_iter()
+                    .map(|(oid, link)| crate::landed::CommitPr {
+                        facts: match link {
+                            crate::landed::PrLink::Pr(n) => Some(crate::landed::PrFacts {
+                                title: format!("PR {n}"),
+                                author_login: Some("author".into()),
+                            }),
+                            _ => None,
+                        },
+                        oid,
+                        link,
+                    })
+                    .collect()
+            })
     }
 
     async fn workflow_runs(
@@ -5073,6 +5089,8 @@ mod landed {
             status: "completed".into(),
             conclusion: Some(conclusion.into()),
             attempt: 1,
+            started_at_ms: None,
+            updated_at_ms: None,
             created_at_ms: clock() - ms_of(ago),
         }
     }
@@ -5129,6 +5147,10 @@ mod landed {
             prs: vec![MergedPr {
                 number: 42,
                 merge_oid: o('c'),
+                facts: crate::landed::PrFacts {
+                    title: "Fix the race".into(),
+                    author_login: Some("lena".into()),
+                },
             }],
             complete: true,
         }));
@@ -6138,6 +6160,8 @@ mod landed {
                 changes_total: 2,
                 green_again: Some(o('e')),
                 still_red: false,
+                // NEX-162: it turned red here, so it is red since d landed.
+                first_red_at_ms: Some(d.landed_at_ms),
             }]
         );
         assert!(d.red[0].runs_from_ms.is_some());

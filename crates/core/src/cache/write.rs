@@ -2194,13 +2194,15 @@ pub(super) fn record_landed(
         let mut commit = tx
             .prepare_cached(
                 "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
-                   author_login, pr_state, pr_number, reverts_known, reverts_oid)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
+                   author_login, pr_state, pr_number, reverts_known, reverts_oid, pr_title,
+                   pr_author)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11)
                  ON CONFLICT (repo_db_id, oid) DO UPDATE SET
                    event_key = excluded.event_key, position = excluded.position,
                    headline = excluded.headline, author_login = excluded.author_login,
                    pr_state = excluded.pr_state, pr_number = excluded.pr_number,
-                   reverts_known = 1, reverts_oid = excluded.reverts_oid",
+                   reverts_known = 1, reverts_oid = excluded.reverts_oid,
+                   pr_title = excluded.pr_title, pr_author = excluded.pr_author",
             )
             .map_err(|e| Error::cache("prepare landed commits", e))?;
         for c in &l.commits {
@@ -2209,6 +2211,8 @@ pub(super) fn record_landed(
                 PrLink::None => ("none", None),
                 PrLink::Unknown => ("unknown", None),
             };
+            // Facts go only with a PR (the schema refuses others).
+            let facts = c.pr_facts.as_ref().filter(|_| number.is_some());
             added += commit
                 .execute(params![
                     repo,
@@ -2219,7 +2223,9 @@ pub(super) fn record_landed(
                     c.author_login,
                     state,
                     number,
-                    c.reverts
+                    c.reverts,
+                    facts.map(|f| f.title.as_str()),
+                    facts.and_then(|f| f.author_login.as_deref())
                 ])
                 .map_err(|e| Error::cache(format!("store landed commit {}", c.oid), e))?;
         }
@@ -2237,15 +2243,26 @@ pub(super) fn record_landed(
         // A run's state never goes back (NEX-152): GitHub's runs list
         // can answer from an old copy. An older attempt is old news, and
         // an ended attempt ends only once; a re-run counts up the attempt.
+        // A re-run of an attempt stored as failed keeps that attempt: the
+        // evidence for "passed on retry" (NEX-162).
         let mut run = tx
             .prepare_cached(
                 "INSERT INTO workflow_runs (run_id, repo_db_id, workflow_id, name, event, head_sha,
-                   status, conclusion, attempt, created_at_ms, fetched_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                   status, conclusion, attempt, created_at_ms, fetched_at_ms, started_at_ms,
+                   updated_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13, ?14)
                  ON CONFLICT (run_id) DO UPDATE SET
                    status = excluded.status, conclusion = excluded.conclusion,
                    attempt = excluded.attempt, name = excluded.name,
-                   fetched_at_ms = excluded.fetched_at_ms
+                   fetched_at_ms = excluded.fetched_at_ms,
+                   started_at_ms = excluded.started_at_ms,
+                   updated_at_ms = excluded.updated_at_ms,
+                   failed_attempt = CASE
+                     WHEN excluded.attempt > workflow_runs.attempt
+                          AND workflow_runs.status = 'completed'
+                          AND workflow_runs.conclusion IN ('failure', 'timed_out', 'startup_failure')
+                     THEN workflow_runs.attempt
+                     ELSE workflow_runs.failed_attempt END
                  WHERE (excluded.fetched_at_ms >= workflow_runs.fetched_at_ms
                         OR workflow_runs.fetched_at_ms > excluded.fetched_at_ms + ?12)
                    AND (excluded.attempt > workflow_runs.attempt
@@ -2272,7 +2289,9 @@ pub(super) fn record_landed(
                     i64::from(r.attempt),
                     r.created_at_ms,
                     started_ms,
-                    CLOCK_STEP_MS
+                    CLOCK_STEP_MS,
+                    r.started_at_ms,
+                    r.updated_at_ms
                 ])
                 .map_err(|e| Error::cache(format!("store run {}", r.run_id), e))?;
         }

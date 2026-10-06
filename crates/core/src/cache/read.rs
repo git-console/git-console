@@ -310,47 +310,82 @@ pub(super) fn section(
     Ok(view)
 }
 
-/// The `:ci` board (NEX-31): the section's PRs whose CI fails or runs
-/// at `now_ms`, failing first, each with its stored detail. One read
-/// transaction, so the list and the details are one moment's.
+/// The `:ci` board (NEX-31, NEX-162): my open PRs from `:next`'s author
+/// search, with their stored details, and the default branches of
+/// `world` from their newest landed commits. One read transaction, so
+/// every part is one moment's.
 pub(super) fn ci_board(
     conn: &Connection,
     host: &Host,
-    section_key: &str,
-    title: String,
+    world: &[u64],
     limit: usize,
     now_ms: i64,
 ) -> Result<crate::ci::CiBoard> {
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let sync = sync_status(&tx, section_key)?;
-    let prs = list_section(&tx, host, section_key, limit)?;
-    let total = prs.len();
-    let mut unknown = 0;
-    let mut ranked = Vec::new();
-    for pr in prs {
-        let ci = pr.details.as_ref().map(|d| d.ci(now_ms));
-        match ci.and_then(crate::ci::board_rank) {
-            Some((rank, state)) => ranked.push((rank, state, pr)),
-            None if matches!(ci, None | Some(crate::ci::CiNow::Unknown(_))) => unknown += 1,
-            None => {}
+    let key = crate::next::Source::Mine.section().key;
+    let mine_sync = sync_status(&tx, &key)?;
+    let prs = list_section(&tx, host, &key, limit)?;
+    let mine_total = prs.len();
+    let mut details = std::collections::HashMap::new();
+    for pr in &prs {
+        if let Some(d) = get_pr_in(&tx, host, &pr.id)?.and_then(|v| v.detail) {
+            details.insert(pr.id.clone(), d);
         }
     }
-    // Stable: within a rank the section's order (newest update first).
-    ranked.sort_by_key(|r| r.0);
-    let mut rows = Vec::with_capacity(ranked.len());
-    for (_, ci, pr) in ranked {
-        let detail = get_pr_in(&tx, host, &pr.id)?.and_then(|v| v.detail);
-        rows.push(crate::ci::BoardRow { pr, ci, detail });
+    let (mine, mine_unknown, queue) = crate::ci::mine(prs, &details, now_ms);
+    // Each synced repo of my world: its newest landings in reach.
+    let from = now_ms - crate::landed::REACH.as_millis() as i64;
+    let mut synced = Vec::new();
+    let mut never = false;
+    let mut oldest: Option<i64> = None;
+    {
+        let mut stmt = tx
+            .prepare_cached("SELECT last_success_ms FROM landed_sync WHERE repo_db_id = ?1")
+            .map_err(|e| Error::cache("prepare landed state", e))?;
+        for id in world {
+            let repo = to_i64(*id, "repo ID")?;
+            let state: Option<Option<i64>> = stmt
+                .query_row([repo], |r| r.get(0))
+                .optional()
+                .map_err(|e| Error::cache("read landed state", e))?;
+            match state {
+                Some(Some(at)) => {
+                    synced.push(repo);
+                    oldest = Some(oldest.map_or(at, |o| o.min(at)));
+                }
+                Some(None) => {
+                    synced.push(repo);
+                    never = true;
+                }
+                None => never = true,
+            }
+        }
+    }
+    let mut repos = Vec::with_capacity(synced.len());
+    for repo in &synced {
+        repos.push(landed_rows(
+            &tx,
+            "WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2",
+            "LIMIT ?3",
+            params![repo, from, crate::ci::BRANCH_ROWS as i64],
+        )?);
     }
     tx.commit().map_err(|e| Error::cache("end read", e))?;
+    let branches = repos.len();
+    let (red, retried, branches_unknown) = crate::ci::branches(repos, now_ms);
     Ok(crate::ci::CiBoard {
-        section: title,
-        sync,
-        rows,
-        total,
-        unknown,
+        mine,
+        mine_sync,
+        mine_total,
+        mine_unknown,
+        red,
+        retried,
+        branches,
+        branches_unknown,
+        landed_synced_at_ms: if never { None } else { oldest },
+        queue,
     })
 }
 
@@ -1489,9 +1524,12 @@ pub(super) fn event_feed(
             repo: name,
             seq,
             new: w.mark_after.is_some_and(|m| seq > m),
+            pr: None,
+            commits: None,
         });
     }
     drop(stmt);
+    link_events(&tx, &mut out)?;
     let count = |cond: &str| -> Result<u64> {
         let n: i64 = tx
             .query_row(
@@ -1722,6 +1760,8 @@ pub(super) fn event_page(
                     repo: r.get(10)?,
                     seq: r.get(11)?,
                     new: false,
+                    pr: None,
+                    commits: None,
                 })
             },
         )
@@ -1731,6 +1771,7 @@ pub(super) fn event_page(
     drop(stmt);
     let more = rows.len() > limit;
     rows.truncate(limit);
+    link_events(&tx, &mut rows)?;
     let meta = |key: &str| -> Result<Option<String>> {
         tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
             .optional()
@@ -1763,6 +1804,80 @@ pub(super) fn event_page(
         synced_at_ms: state.synced_at_ms,
         complete_since_ms: state.complete_since_ms,
     })
+}
+
+/// What each event links to (NEX-162). A landing on a default branch: the
+/// PR of its tip as the landed sync stored it, and how many commits it
+/// put there. Another push: the one PR whose stored head or commits hold
+/// the event's `after`. Two PRs with that commit (a stack) link none, and
+/// a landing the host said has no PR is never linked by commit.
+fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result<()> {
+    let mut landed = conn
+        .prepare_cached(
+            "SELECT count(*), max(CASE WHEN c.position = 0 THEN c.pr_state END),
+                    max(CASE WHEN c.position = 0 THEN c.pr_number END)
+             FROM landed_commits c JOIN landed_events l ON l.event_key = c.event_key
+             WHERE c.event_key = ?1 AND l.state = 'done'",
+        )
+        .map_err(|e| Error::cache("prepare event landings", e))?;
+    let mut by_head = conn
+        .prepare_cached(
+            "SELECT DISTINCT number FROM pull_requests
+             WHERE repo_db_id = ?1 AND head_sha = ?2 LIMIT 2",
+        )
+        .map_err(|e| Error::cache("prepare event heads", e))?;
+    let mut by_commit = conn
+        .prepare_cached(
+            "SELECT DISTINCT p.number FROM pr_commits c JOIN pull_requests p ON p.pk = c.pr_pk
+             WHERE p.repo_db_id = ?1 AND c.oid = ?2 LIMIT 2",
+        )
+        .map_err(|e| Error::cache("prepare event commits", e))?;
+    let only =
+        |stmt: &mut rusqlite::CachedStatement<'_>, repo: i64, oid: &str| -> Result<Option<u64>> {
+            let found: Vec<i64> = stmt
+                .query_map(params![repo, oid], |r| r.get(0))
+                .and_then(|rows| rows.collect())
+                .map_err(|e| Error::cache("read event PR", e))?;
+            match found.as_slice() {
+                [n] => positive(*n, "PR number").map(Some),
+                _ => Ok(None),
+            }
+        };
+    for row in rows {
+        let Some(after) = row
+            .event
+            .after_oid
+            .clone()
+            .filter(|o| !o.bytes().all(|b| b == b'0'))
+        else {
+            continue;
+        };
+        let (count, state, number): (i64, Option<String>, Option<i64>) = landed
+            .query_row([&row.event.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|e| Error::cache("read event landings", e))?;
+        if count > 0 {
+            // A force push maps only its tip: how many commits it brought
+            // is not known.
+            if row.event.kind != "force_push" {
+                row.commits = Some(count as u64);
+            }
+            match (state.as_deref(), number) {
+                (Some("pr"), Some(n)) => {
+                    row.pr = Some(positive(n, "PR number")?);
+                    continue;
+                }
+                // The host said: no PR.
+                (Some("none"), _) => continue,
+                _ => {}
+            }
+        }
+        let repo = to_i64(row.event.repo_db_id, "repo ID")?;
+        row.pr = match only(&mut by_head, repo, &after)? {
+            Some(n) => Some(n),
+            None => only(&mut by_commit, repo, &after)?,
+        };
+    }
+    Ok(())
 }
 
 /// JSON text for SQL `json_each`, from any serializable list.
@@ -2211,6 +2326,11 @@ fn corrupt(what: &str, value: &str) -> Error {
     Error::Internal(format!("cache holds an invalid {what}: `{value}`"))
 }
 
+/// One count of a PR's size (NEX-160).
+fn size_part(v: i64) -> Result<u64> {
+    u64::try_from(v).map_err(|_| corrupt("PR size", &v.to_string()))
+}
+
 /// A file list's stored areas with its counts and time (NEX-173), as
 /// `COLUMNS` reads them.
 fn stored_areas(json: &str) -> Result<crate::files::Areas> {
@@ -2530,12 +2650,18 @@ fn landed_rows<P: rusqlite::Params>(
         .prepare(&format!(
             "SELECT r.full_name, c.oid, c.headline, c.author_login, e.occurred_at_ms, e.kind,
                     e.actor_login, c.position, c.pr_state, c.pr_number, c.repo_db_id,
-                    s.push_since_ms, s.queue_since_ms, mc.seq, r.ci_retention_days
+                    s.push_since_ms, s.queue_since_ms, mc.seq, r.ci_retention_days,
+                    coalesce(c.pr_title, p.title),
+                    CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author ELSE p.author_login END,
+                    CASE WHEN p.size_head = p.head_sha THEN p.additions END,
+                    CASE WHEN p.size_head = p.head_sha THEN p.deletions END,
+                    CASE WHEN p.size_head = p.head_sha THEN p.changed_files END
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
              LEFT JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
              LEFT JOIN main_chain mc ON mc.repo_db_id = c.repo_db_id AND mc.oid = c.oid
+             LEFT JOIN pull_requests p ON p.repo_db_id = c.repo_db_id AND p.number = c.pr_number
              {filter}
              ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
                       c.position ASC
@@ -2545,7 +2671,7 @@ fn landed_rows<P: rusqlite::Params>(
     let mut runs_of = conn
         .prepare_cached(
             "SELECT run_id, workflow_id, name, event, head_sha, status, conclusion, attempt,
-                    created_at_ms
+                    created_at_ms, started_at_ms, updated_at_ms, failed_attempt
              FROM workflow_runs WHERE repo_db_id = ?1 AND head_sha = ?2",
         )
         .map_err(|e| Error::cache("prepare landed runs", e))?;
@@ -2594,6 +2720,15 @@ fn landed_rows<P: rusqlite::Params>(
             Option<i64>,
         ),
         Option<i64>,
+        PrPart,
+    );
+    // The PR's title, author and size (NEX-162).
+    type PrPart = (
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
     );
     let raw: Vec<Raw> = stmt
         .query_map(values, |r| {
@@ -2617,6 +2752,7 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(13)?,
                 ),
                 r.get(14)?,
+                (r.get(15)?, r.get(16)?, r.get(17)?, r.get(18)?, r.get(19)?),
             ))
         })
         .map_err(|e| Error::cache("read landed feed", e))?
@@ -2632,30 +2768,51 @@ fn landed_rows<P: rusqlite::Params>(
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
         retention_days,
+        (pr_title, pr_author, additions, deletions, changed_files),
     ) in raw
     {
-        let runs: Vec<WorkflowRun> = runs_of
+        // Each run, and whether ngt saw an earlier attempt of it fail.
+        let stored: Vec<(WorkflowRun, bool)> = runs_of
             .query_map(params![repo_id, oid], |r| {
-                Ok(WorkflowRun {
-                    run_id: r.get::<_, i64>(0)? as u64,
-                    workflow_id: r.get::<_, i64>(1)? as u64,
-                    name: r.get(2)?,
-                    event: r.get(3)?,
-                    head_sha: r.get(4)?,
-                    status: r.get(5)?,
-                    conclusion: r.get(6)?,
-                    attempt: r.get::<_, i64>(7)? as u32,
-                    created_at_ms: r.get(8)?,
-                })
+                Ok((
+                    WorkflowRun {
+                        run_id: r.get::<_, i64>(0)? as u64,
+                        workflow_id: r.get::<_, i64>(1)? as u64,
+                        name: r.get(2)?,
+                        event: r.get(3)?,
+                        head_sha: r.get(4)?,
+                        status: r.get(5)?,
+                        conclusion: r.get(6)?,
+                        attempt: r.get::<_, i64>(7)? as u32,
+                        created_at_ms: r.get(8)?,
+                        started_at_ms: r.get(9)?,
+                        updated_at_ms: r.get(10)?,
+                    },
+                    r.get::<_, Option<i64>>(11)?.is_some(),
+                ))
             })
             .map_err(|e| Error::cache("read landed runs", e))?
             .collect::<rusqlite::Result<_>>()
             .map_err(|e| Error::cache("read landed run", e))?;
+        let retried: std::collections::HashSet<u64> = stored
+            .iter()
+            .filter(|(_, failed)| *failed)
+            .map(|(r, _)| r.run_id)
+            .collect();
+        let runs: Vec<WorkflowRun> = stored.into_iter().map(|(r, _)| r).collect();
         // Runs are created after the landing: a list complete from before
         // it holds them all.
         let complete = matches!((push, queue), (Some(p), Some(q)) if at >= p.max(q));
         let refs: Vec<&WorkflowRun> = runs.iter().collect();
         let ci = ci_of(&refs, complete);
+        // Passed on retry (NEX-162): the newest run passed, and ngt stored
+        // an earlier attempt of the same run, on this commit, as failed.
+        let passed_on_retry: Vec<String> = crate::landed::newest_runs(&refs)
+            .into_iter()
+            .filter(|r| r.conclusion.as_deref() == Some("success") && retried.contains(&r.run_id))
+            .map(|r| r.name.clone())
+            .collect();
+        let timing = crate::landed::CiTiming::of(&refs);
         let mut failed: Vec<String> = Vec::new();
         let mut red = Vec::new();
         if ci == Ci::Fail {
@@ -2776,6 +2933,23 @@ fn landed_rows<P: rusqlite::Params>(
             ci,
             failed,
             red,
+            pr_facts: match (number, pr_title) {
+                (Some(_), Some(title)) => Some(crate::landed::PrFacts {
+                    title,
+                    author_login: pr_author,
+                }),
+                _ => None,
+            },
+            size: match (number, additions, deletions, changed_files) {
+                (Some(_), Some(a), Some(d), Some(f)) => Some(super::write::Size {
+                    additions: size_part(a)?,
+                    deletions: size_part(d)?,
+                    changed_files: size_part(f)?,
+                }),
+                _ => None,
+            },
+            passed_on_retry,
+            timing,
             release: {
                 let (tags, state) = match releases.entry(repo_id) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
@@ -2901,7 +3075,24 @@ fn red_workflow(
             (changes, total.max(0) as u64)
         }
     };
+    // When the streak's first red commit landed (NEX-162): known only
+    // when a green run before it is stored.
+    let first_red_at_ms = match s.last_green {
+        None => None,
+        Some(_) => conn
+            .query_row(
+                "SELECT e.occurred_at_ms FROM main_chain m
+                 JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                 JOIN events e ON e.event_key = c.event_key
+                 WHERE m.repo_db_id = ?1 AND m.seq = ?2",
+                params![repo, s.first_red],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| Error::cache("read first red landing", e))?,
+    };
     Ok(RedWorkflow {
+        first_red_at_ms,
         name: name.to_owned(),
         red_since: if s.first_red < at && s.last_green.is_some() {
             Some(oid_at(s.first_red)?)

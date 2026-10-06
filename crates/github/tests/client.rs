@@ -2039,8 +2039,8 @@ mod landed {
             .and(body_partial_json(json!({ "variables": { "after": null, "branch": "trunk" } })))
             .respond_with(ResponseTemplate::new(200).set_body_json(page(
                 json!([
-                    { "number": 14337, "updatedAt": "2026-09-25T08:18:47Z", "mergeCommit": { "oid": "45437bc7eeeb3359bbfddd1742f79de7652fd3e2" } },
-                    { "number": 14400, "updatedAt": "2026-09-25T08:00:00Z", "mergeCommit": null }
+                    { "number": 14337, "updatedAt": "2026-09-25T08:18:47Z", "mergeCommit": { "oid": "45437bc7eeeb3359bbfddd1742f79de7652fd3e2" }, "title": "Add a flag", "author": { "login": "lena" } },
+                    { "number": 14400, "updatedAt": "2026-09-25T08:00:00Z", "mergeCommit": null, "title": "t", "author": null }
                 ]),
                 true,
             )))
@@ -2051,8 +2051,8 @@ mod landed {
             .and(body_partial_json(json!({ "variables": { "after": "C1" } })))
             .respond_with(ResponseTemplate::new(200).set_body_json(page(
                 json!([
-                    { "number": 14516, "updatedAt": "2026-09-25T07:51:37Z", "mergeCommit": { "oid": TIP } },
-                    { "number": 14000, "updatedAt": "2026-09-24T07:00:00Z", "mergeCommit": { "oid": GRAND } }
+                    { "number": 14516, "updatedAt": "2026-09-25T07:51:37Z", "mergeCommit": { "oid": TIP }, "title": "Fix the pager", "author": null },
+                    { "number": 14000, "updatedAt": "2026-09-24T07:00:00Z", "mergeCommit": { "oid": GRAND }, "title": "t", "author": null }
                 ]),
                 true,
             )))
@@ -2067,6 +2067,69 @@ mod landed {
         let numbers: Vec<u64> = got.prs.iter().map(|p| p.number).collect();
         assert_eq!(numbers, [14337, 14516]);
         assert!(got.complete);
+        // NEX-162: each PR's title and author, as the host said them.
+        assert_eq!(got.prs[0].facts.title, "Add a flag");
+        assert_eq!(got.prs[0].facts.author_login.as_deref(), Some("lena"));
+        assert_eq!(got.prs[1].facts.author_login, None, "a deleted account");
+    }
+
+    /// NEX-162: a real merged-PR page (cli/cli, 2026-10-06) gives each
+    /// PR's title and author with its merge commit, at no extra point.
+    #[tokio::test]
+    async fn merged_prs_carry_their_title_and_author() {
+        let (server, gh) = setup().await;
+        let answer: Value =
+            serde_json::from_str(include_str!("fixtures/merged_cli_trunk.json")).unwrap();
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // 2026-09-29T17:30:00Z: the fifth PR is older, so one page.
+        let got = gh
+            .merged_prs("R_1", "trunk", 1_790_703_000_000)
+            .await
+            .unwrap();
+        assert_eq!(got.prs.len(), 4);
+        assert_eq!(got.prs[0].number, 14592);
+        assert_eq!(
+            got.prs[0].facts.title,
+            "docs: recommend nix-shell and declarative config for Nix/NixOS"
+        );
+        assert_eq!(
+            got.prs[0].facts.author_login.as_deref(),
+            Some("reginaldalfret")
+        );
+    }
+
+    /// NEX-162: a run's start and last change come with the runs list
+    /// (cli/cli, 2026-10-04): what landed rows time CI with.
+    #[tokio::test]
+    async fn runs_carry_their_start_and_end() {
+        let (server, gh) = setup().await;
+        let body: Value =
+            serde_json::from_str(include_str!("fixtures/runs_cli_trunk.json")).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/repositories/212613049/actions/runs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let page = gh
+            .workflow_runs(212_613_049, "push", "trunk", "2026-09-04", 1, None)
+            .await
+            .unwrap();
+        let ngt_core::landed::RunsPage::Page { runs, .. } = page else {
+            panic!("a page");
+        };
+        let r = &runs[0];
+        assert_eq!(r.run_id, 37_031_499_987);
+        // 2026-10-02T16:05:13Z to 16:13:09Z.
+        assert_eq!(r.started_at_ms, Some(r.created_at_ms));
+        assert_eq!(
+            r.updated_at_ms.zip(r.started_at_ms).map(|(e, s)| e - s),
+            Some(476_000)
+        );
     }
 
     /// A merged PR into the branch links; none, or only PRs into other
@@ -2079,12 +2142,15 @@ mod landed {
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
                 "c0": { "associatedPullRequests": { "nodes": [
-                    { "number": 7, "merged": false, "baseRefName": "trunk" },
-                    { "number": 14516, "merged": true, "baseRefName": "trunk" } ] } },
+                    { "number": 7, "merged": false, "baseRefName": "trunk",
+                      "title": "Draft idea", "author": { "login": "bob" } },
+                    { "number": 14516, "merged": true, "baseRefName": "trunk",
+                      "title": "Fix the pager", "author": { "login": "lena" } } ] } },
                 "c1": { "associatedPullRequests": { "nodes": [] } },
                 "c2": null,
                 "c3": { "associatedPullRequests": { "nodes": [
-                    { "number": 9, "merged": true, "baseRefName": "release" } ] } }
+                    { "number": 9, "merged": true, "baseRefName": "release",
+                      "title": "Backport", "author": null } ] } }
             } } })),
             )
             .expect(1)
@@ -2095,7 +2161,16 @@ mod landed {
             .map(|c| c.to_string().repeat(40))
             .collect();
         let got = gh.commit_prs("R_1", "trunk", &oids).await.unwrap();
-        let links: Vec<PrLink> = got.into_iter().map(|(_, l)| l).collect();
+        // NEX-162: the merged PR's title and author come with its link.
+        assert_eq!(
+            got[0].facts,
+            Some(ngt_core::landed::PrFacts {
+                title: "Fix the pager".into(),
+                author_login: Some("lena".into()),
+            })
+        );
+        assert!(got[1..].iter().all(|c| c.facts.is_none()));
+        let links: Vec<PrLink> = got.into_iter().map(|c| c.link).collect();
         assert_eq!(
             links,
             [

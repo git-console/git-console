@@ -1090,7 +1090,7 @@ impl App {
                     (None, None) => {
                         self.bar = None;
                         self.handle_action(Action::Top(Box::new(
-                            crate::components::ci_board::CiBoardView::new(),
+                            crate::components::ci_board::CiBoardView::new(self.tz.clone()),
                         )));
                         return Ok(());
                     }
@@ -1176,14 +1176,15 @@ impl App {
         self.top_mut().came_back();
         // The cache may have changed while the view was hidden: its
         // section, or the feed's events and sync state (NEX-144).
-        let mut read = false;
-        if let Some(cmd) = self.top().on_section_changed() {
+        // A view that reads both (the CI board) asks once.
+        let section = self.top().on_section_changed();
+        let events = self
+            .top()
+            .on_events_changed()
+            .filter(|e| Some(e) != section.as_ref());
+        let read = section.is_some() || events.is_some();
+        for cmd in section.into_iter().chain(events) {
             self.send(cmd);
-            read = true;
-        }
-        if let Some(cmd) = self.top().on_events_changed() {
-            self.send(cmd);
-            read = true;
         }
         read
     }
@@ -1568,6 +1569,11 @@ impl App {
         }
         if matches!(event, Update::Section(_))
             && let Some(cmd) = self.top().on_section_changed()
+        {
+            self.send(cmd);
+        }
+        if matches!(event, Update::Next { .. })
+            && let Some(cmd) = self.top().on_next_changed()
         {
             self.send(cmd);
         }
@@ -2589,24 +2595,25 @@ mod tests {
             (
                 "ci board, reading",
                 Box::new(|| {
-                    Box::new(crate::components::ci_board::CiBoardView::new()) as Box<dyn Component>
+                    Box::new(crate::components::ci_board::CiBoardView::new(
+                        jiff::tz::TimeZone::UTC,
+                    )) as Box<dyn Component>
                 }),
             ),
             (
                 "ci board, loaded",
                 Box::new(|| {
-                    let mut view = crate::components::ci_board::CiBoardView::new();
+                    let mut view =
+                        crate::components::ci_board::CiBoardView::new(jiff::tz::TimeZone::UTC);
                     view.update(&Update::CiBoard(std::sync::Arc::new(
                         ngt_core::ci::CiBoard {
-                            section: "Review queue".into(),
-                            sync: None,
-                            rows: vec![ngt_core::ci::BoardRow {
+                            mine: vec![ngt_core::ci::BoardRow {
                                 pr: fixture_pr(),
                                 ci: ngt_proto::CiState::Failure,
                                 detail: None,
                             }],
-                            total: 1,
-                            unknown: 0,
+                            mine_total: 1,
+                            ..Default::default()
                         },
                     )));
                     Box::new(view) as Box<dyn Component>
@@ -2846,6 +2853,10 @@ mod tests {
             reverts: ngt_core::landed::RevertLink::None,
             reverted_by: ngt_core::landed::RevertLink::None,
             retention: ngt_core::ci::Retention::default(),
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
         };
         view.update(&Update::Landed(Box::new(Feed {
             rows: vec![row('a', PrLink::Pr(1)), row('b', PrLink::None)],

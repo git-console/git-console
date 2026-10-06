@@ -99,19 +99,36 @@ pub struct JobLog {
     pub start: u64,
 }
 
-/// `:ci` alone (NEX-31): the PRs of the section on screen whose CI fails
-/// or runs, from the cache. Each with its stored checks, if its detail was
-/// read; the rest says it was not.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `:ci` alone (NEX-31, NEX-162): what is red in my work, from the cache,
+/// whatever section is on screen (founder, NEX-87: "it depends on where
+/// I open it from"). Three parts: my open PRs whose CI fails, runs or
+/// waits for approval (`:next`'s author search); the default branches of
+/// my world that are red now (`:landed`); my PRs in a merge queue. What
+/// is not known is counted, never shown as passing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CiBoard {
-    /// The section's title.
-    pub section: String,
-    pub sync: Option<crate::cache::SyncStatus>,
-    /// Failing first, then running or waiting; newest update first.
-    pub rows: Vec<BoardRow>,
-    /// PRs in the section, and those whose CI is not known.
-    pub total: usize,
-    pub unknown: usize,
+    /// My PRs: failing, then running, then waiting for approval; within
+    /// each, the newest update first.
+    pub mine: Vec<BoardRow>,
+    /// The author search's last sync; `None`: never synced.
+    pub mine_sync: Option<crate::cache::SyncStatus>,
+    /// My open PRs in it, and those whose CI is not known.
+    pub mine_total: usize,
+    pub mine_unknown: usize,
+    /// Default branches whose newest settled CI fails, red the longest
+    /// first.
+    pub red: Vec<BranchRow>,
+    /// Default branches whose newest settled CI passed only on a retry
+    /// that ngt saw: green now, with evidence of a failure first.
+    pub retried: Vec<BranchRow>,
+    /// Repos of my world with a landed sync, and those whose default
+    /// branch has no settled CI in its newest landings.
+    pub branches: usize,
+    pub branches_unknown: usize,
+    /// The stalest landed sync of my world; `None` if a repo never synced.
+    pub landed_synced_at_ms: Option<i64>,
+    /// My PRs in a merge queue, by repo and position.
+    pub queue: Vec<QueueRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,13 +139,429 @@ pub struct BoardRow {
     pub detail: Option<crate::cache::PrDetailView>,
 }
 
-/// Whether a PR's CI belongs on the board, and how bad it is: failing
-/// before running or waiting.
+/// A default branch on the board: its newest landed commit with settled
+/// CI, and since when it is red.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchRow {
+    pub tip: crate::landed::LandedRow,
+    /// Newer landings whose CI runs or is not known yet.
+    pub newer: usize,
+    pub red_since: RedSince,
+}
+
+/// Since when a default branch is red, as far as the stored runs show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RedSince {
+    /// The first red commit after the last green run, and when it landed
+    /// (`None`: its landing is not stored).
+    Commit { oid: String, at_ms: Option<i64> },
+    /// A red workflow has no green run stored since this time.
+    NoGreenSince(Option<i64>),
+    /// The commit is not on the stored history: not known.
+    Unknown,
+}
+
+impl RedSince {
+    /// Red the longest first; not known last.
+    fn order(&self) -> (u8, i64) {
+        match self {
+            Self::NoGreenSince(at) => (0, at.unwrap_or(i64::MIN)),
+            Self::Commit { at_ms, .. } => (1, at_ms.unwrap_or(i64::MAX)),
+            Self::Unknown => (2, 0),
+        }
+    }
+}
+
+/// One of my PRs in a merge queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueRow {
+    pub pr: crate::cache::PrSummary,
+    pub entry: crate::merge::QueueEntry,
+    /// When the detail that read it was fetched.
+    pub read_at_ms: i64,
+}
+
+/// Whether a PR's CI belongs on the board, and its group: failing, then
+/// running, then waiting for approval.
 pub fn board_rank(ci: CiNow) -> Option<(u8, ngt_proto::CiState)> {
     use ngt_proto::CiState::{Error, Expected, Failure, Pending};
     match ci {
         CiNow::Known(Some(s @ (Failure | Error))) => Some((0, s)),
-        CiNow::Known(Some(s @ (Pending | Expected))) => Some((1, s)),
+        CiNow::Known(Some(s @ Pending)) => Some((1, s)),
+        CiNow::Known(Some(s @ Expected)) => Some((2, s)),
         _ => None,
+    }
+}
+
+/// Landed commits the board reads per repo, newest first.
+pub const BRANCH_ROWS: usize = 20;
+
+/// The board's PR parts from my open PRs (in the search's order, newest
+/// update first) and their stored details.
+pub fn mine(
+    prs: Vec<crate::cache::PrSummary>,
+    details: &std::collections::HashMap<ngt_proto::PrId, crate::cache::PrDetailView>,
+    now_ms: i64,
+) -> (Vec<BoardRow>, usize, Vec<QueueRow>) {
+    let mut unknown = 0;
+    let mut ranked = Vec::new();
+    let mut queue = Vec::new();
+    for pr in prs {
+        let detail = details.get(&pr.id);
+        if let (crate::merge::Verdict::InQueue(entry), _) = crate::merge::of(&pr, detail) {
+            queue.push(QueueRow {
+                pr: pr.clone(),
+                entry,
+                read_at_ms: detail.map_or(0, |d| d.fetched_at_ms),
+            });
+        }
+        let ci = pr.details.as_ref().map(|d| d.ci(now_ms));
+        match ci.and_then(board_rank) {
+            Some((rank, state)) => ranked.push((rank, state, pr)),
+            None if matches!(ci, None | Some(CiNow::Unknown(_))) => unknown += 1,
+            None => {}
+        }
+    }
+    // Stable: within a group the search's order.
+    ranked.sort_by_key(|r| r.0);
+    let rows = ranked
+        .into_iter()
+        .map(|(_, ci, pr)| BoardRow {
+            detail: details.get(&pr.id).cloned(),
+            pr,
+            ci,
+        })
+        .collect();
+    queue.sort_by(|a, b| {
+        a.pr.pr_ref
+            .full_name
+            .cmp(&b.pr.pr_ref.full_name)
+            .then(a.entry.position.cmp(&b.entry.position))
+    });
+    (rows, unknown, queue)
+}
+
+/// A default branch's state from its newest landed commits (newest
+/// first): its newest commit whose CI settled, as `:landed` and alerts
+/// read it (`LandedRow::ci_at`). `None`: no settled CI, so not known.
+/// Running, cancelled and "no runs" settle nothing: a commit without a
+/// run is not green.
+pub fn branch(rows: &[crate::landed::LandedRow], now_ms: i64) -> Option<BranchRow> {
+    use crate::landed::Ci;
+    let at = rows
+        .iter()
+        .position(|r| matches!(r.ci_at(now_ms), Ci::Pass | Ci::Fail))?;
+    let tip = rows[at].clone();
+    let red_since = if tip.red.iter().any(|w| w.last_green.is_none()) {
+        RedSince::NoGreenSince(tip.red.iter().filter_map(|w| w.runs_from_ms).min())
+    } else {
+        // The workflow red the longest decides.
+        tip.red
+            .iter()
+            .map(|w| {
+                (
+                    w.first_red_at_ms.unwrap_or(i64::MAX),
+                    w.red_since.clone().unwrap_or_else(|| tip.oid.clone()),
+                    w.first_red_at_ms,
+                )
+            })
+            .min()
+            .map_or(RedSince::Unknown, |(_, oid, at_ms)| RedSince::Commit {
+                oid,
+                at_ms,
+            })
+    };
+    Some(BranchRow {
+        tip,
+        newer: at,
+        red_since,
+    })
+}
+
+/// The board's branch parts: red branches, branches that passed on a
+/// retry, and how many repos had no settled CI.
+pub fn branches(
+    repos: Vec<Vec<crate::landed::LandedRow>>,
+    now_ms: i64,
+) -> (Vec<BranchRow>, Vec<BranchRow>, usize) {
+    use crate::landed::Ci;
+    let mut red = Vec::new();
+    let mut retried = Vec::new();
+    let mut unknown = 0;
+    for rows in repos {
+        match branch(&rows, now_ms) {
+            None => unknown += 1,
+            Some(b) if b.tip.ci_at(now_ms) == Ci::Fail => red.push(b),
+            Some(b) if !b.tip.passed_on_retry.is_empty() => retried.push(b),
+            Some(_) => {}
+        }
+    }
+    red.sort_by(|a, b| {
+        a.red_since
+            .order()
+            .cmp(&b.red_since.order())
+            .then(a.tip.repo.cmp(&b.tip.repo))
+    });
+    retried.sort_by(|a, b| a.tip.repo.cmp(&b.tip.repo));
+    (red, retried, unknown)
+}
+
+/// NEX-162: the `:ci` board's parts, from stored facts only.
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+    use crate::cache::{PrDetailView, PrDetailsView, PrSummary};
+    use crate::landed::{Ci, LandedRow, PrLink, RedWorkflow, Release, RevertLink};
+    use ngt_proto::{CiState, Host, PrId, PrRef, PrState};
+    use std::collections::HashMap;
+
+    const NOW: i64 = 1_790_000_000_000;
+    const HOUR: i64 = 3_600_000;
+
+    fn pr(repo: &str, number: u64, ci: Option<CiState>, known: bool) -> PrSummary {
+        PrSummary {
+            id: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number,
+            },
+            pr_ref: PrRef {
+                host: Host::github_com(),
+                full_name: repo.into(),
+                number,
+            },
+            title: format!("PR {number}"),
+            author_login: Some("me".into()),
+            author_is_bot: false,
+            state: PrState::Open,
+            is_draft: false,
+            labels: vec![],
+            comments_count: 0,
+            created_at_ms: 1,
+            updated_at_ms: NOW - number as i64,
+            fetched_at_ms: NOW,
+            details: Some(PrDetailsView {
+                stack: None,
+                read_by_viewer: None,
+                base_ref: None,
+                my_review: None,
+                review_decision: None,
+                ci_state: ci,
+                head_sha: Some(format!("{number:040}")),
+                fetched_at_ms: NOW,
+                ci_known: known,
+                ci_at_ms: NOW,
+                waiting: None,
+                checking_waiting: false,
+                head_at_ms: Some(NOW),
+                retention: Retention::default(),
+                review_known: true,
+                opinions: None,
+                size: None,
+                mergeable: None,
+                areas: None,
+            }),
+            seen_ms: None,
+        }
+    }
+
+    fn queued(head: &str, position: u32) -> PrDetailView {
+        PrDetailView {
+            fetched_at_ms: NOW - 5,
+            pr_updated_at_ms: None,
+            checks_at_ms: NOW - 5,
+            head_sha: Some(head.into()),
+            checks: vec![],
+            checks_total: 0,
+            events_known: true,
+            merge: Some(crate::merge::MergeFacts {
+                state: Some("UNKNOWN".into()),
+                mergeable: None,
+                queue: Some(crate::merge::QueueEntry {
+                    position,
+                    state: "AWAITING_CHECKS".into(),
+                    eta_secs: Some(600),
+                }),
+                rules: None,
+                below: None,
+            }),
+            reviews: vec![],
+            opinions: None,
+            requested_reviewers: vec![],
+            requested_total: 0,
+            threads: vec![],
+            threads_total: 0,
+            merge_oid: None,
+            stack_layers: None,
+            conversation: None,
+        }
+    }
+
+    /// My PRs: failing, then running, then waiting for approval, each in
+    /// the search's order. Unknown CI is counted, never listed, never
+    /// green; passing CI is not on the board.
+    #[test]
+    fn my_prs_group_failing_running_waiting_and_count_unknown() {
+        let mut expired = pr("o/a", 5, None, true);
+        expired.details.as_mut().unwrap().head_at_ms = Some(NOW - 10 * DAY_MS);
+        let mut bare = pr("o/a", 7, None, true);
+        bare.details = None;
+        // The search's order: a waiting PR before a running one.
+        let prs = vec![
+            pr("o/a", 3, Some(CiState::Expected), true),
+            pr("o/a", 1, Some(CiState::Pending), true),
+            pr("o/a", 2, Some(CiState::Failure), true),
+            pr("o/a", 4, Some(CiState::Success), true),
+            expired,
+            pr("o/a", 6, Some(CiState::Error), true),
+            bare,
+            pr("o/a", 8, Some(CiState::Failure), false),
+        ];
+        let (rows, unknown, queue) = mine(prs, &HashMap::new(), NOW);
+        let got: Vec<(u64, CiState)> = rows.iter().map(|r| (r.pr.id.number, r.ci)).collect();
+        assert_eq!(
+            got,
+            [
+                (2, CiState::Failure),
+                (6, CiState::Error),
+                (1, CiState::Pending),
+                (3, CiState::Expected),
+            ]
+        );
+        assert_eq!(unknown, 3, "expired history, no details, not read");
+        assert!(queue.is_empty());
+    }
+
+    /// A PR in a merge queue shows its position, by repo and position.
+    /// A queue entry read for an older head is not this head's.
+    #[test]
+    fn my_queued_prs_show_their_position() {
+        let a = pr("o/b", 1, Some(CiState::Success), true);
+        let b = pr("o/a", 2, Some(CiState::Success), true);
+        let c = pr("o/a", 3, Some(CiState::Success), true);
+        let old = pr("o/a", 4, Some(CiState::Success), true);
+        let details: HashMap<_, _> = [
+            (a.id.clone(), queued(&format!("{:040}", 1), 1)),
+            (b.id.clone(), queued(&format!("{:040}", 2), 4)),
+            (c.id.clone(), queued(&format!("{:040}", 3), 2)),
+            (old.id.clone(), queued(&"f".repeat(40), 1)),
+        ]
+        .into();
+        let (_, _, queue) = mine(vec![a, b, c, old], &details, NOW);
+        let got: Vec<(String, u64, u32)> = queue
+            .iter()
+            .map(|q| {
+                (
+                    q.pr.pr_ref.full_name.clone(),
+                    q.pr.id.number,
+                    q.entry.position,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("o/a".to_owned(), 3, 2),
+                ("o/a".to_owned(), 2, 4),
+                ("o/b".to_owned(), 1, 1)
+            ]
+        );
+        assert_eq!(queue[0].read_at_ms, NOW - 5);
+    }
+
+    fn landed(repo: &str, oid: char, at: i64, ci: Ci) -> LandedRow {
+        LandedRow {
+            repo: repo.into(),
+            oid: oid.to_string().repeat(40),
+            headline: "h".into(),
+            author_login: None,
+            landed_at_ms: at,
+            kind: "pr_merge".into(),
+            actor_login: None,
+            position: 0,
+            pr: PrLink::Pr(1),
+            ci,
+            failed: vec![],
+            release: Release::Unknown,
+            red: vec![],
+            reverts: RevertLink::None,
+            reverted_by: RevertLink::None,
+            retention: Retention { days: Some(90) },
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
+        }
+    }
+
+    fn red(name: &str, since: Option<char>, green: bool, at: Option<i64>) -> RedWorkflow {
+        RedWorkflow {
+            name: name.into(),
+            red_since: since.map(|c| c.to_string().repeat(40)),
+            last_green: green.then(|| "0".repeat(40)),
+            runs_from_ms: Some(NOW - 30 * DAY_MS),
+            changes: vec![],
+            changes_total: 0,
+            green_again: None,
+            still_red: false,
+            first_red_at_ms: at,
+        }
+    }
+
+    /// A branch is red when its newest settled CI fails, red since the
+    /// first red commit of the workflow red the longest; with no green
+    /// run stored, since at least the runs' reach. Running and unknown CI
+    /// settle nothing; a branch with none settled is not known, never
+    /// green. A green tip that passed on a retry ngt saw is apart.
+    #[test]
+    fn red_branches_say_since_when_and_unknown_is_never_green() {
+        let mut tip = landed("o/app", 'b', NOW - HOUR, Ci::Fail);
+        tip.red = vec![
+            red("Lint", None, true, Some(NOW - HOUR)),
+            red("Tests", Some('a'), true, Some(NOW - 3 * HOUR)),
+        ];
+        let app = vec![landed("o/app", 'c', NOW, Ci::Running), tip];
+        let mut lost = landed("o/lib", 'd', NOW - 2 * HOUR, Ci::Fail);
+        lost.red = vec![red("Build", None, false, None)];
+        let mut retried = landed("o/web", 'e', NOW - HOUR, Ci::Pass);
+        retried.passed_on_retry = vec!["Tests".into()];
+        let green = vec![landed("o/api", 'f', NOW, Ci::Pass)];
+        // Old commits without runs: deleted history, not green.
+        let unknown = vec![
+            landed("o/old", '1', NOW - 100 * DAY_MS, Ci::NoRuns),
+            landed("o/old", '2', NOW - 101 * DAY_MS, Ci::Unknown),
+        ];
+        let off_chain = vec![landed("o/zed", '3', NOW, Ci::Fail)];
+        let (reds, retries, not_known) = branches(
+            vec![app, vec![lost], vec![retried], green, unknown, off_chain],
+            NOW,
+        );
+        let got: Vec<(&str, usize, &RedSince)> = reds
+            .iter()
+            .map(|b| (b.tip.repo.as_str(), b.newer, &b.red_since))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("o/lib", 0, &RedSince::NoGreenSince(Some(NOW - 30 * DAY_MS))),
+                (
+                    "o/app",
+                    1,
+                    &RedSince::Commit {
+                        oid: "a".repeat(40),
+                        at_ms: Some(NOW - 3 * HOUR)
+                    }
+                ),
+                ("o/zed", 0, &RedSince::Unknown),
+            ]
+        );
+        assert_eq!(
+            retries
+                .iter()
+                .map(|b| b.tip.repo.as_str())
+                .collect::<Vec<_>>(),
+            ["o/web"]
+        );
+        assert_eq!(not_known, 1, "o/old has no settled CI");
     }
 }

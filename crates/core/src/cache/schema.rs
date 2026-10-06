@@ -854,6 +854,24 @@ CREATE INDEX pr_file_list_files_path ON pr_file_list_files (path);
 
 ALTER TABLE sync_state ADD COLUMN files_error TEXT CHECK (files_error <> '');
 "#,
+    // Step 38 (NEX-162): a landed commit's PR title and author, read with
+    // its link at no extra cost; NULL: stored before this step, or no PR.
+    // A run's start and last change (the runs list gives both), and the
+    // attempt ngt saw fail before a re-run: the only evidence for "passed
+    // on retry". NULL: ngt saw no failed attempt. Indexes to link a push
+    // to its PR by commit.
+    r#"
+ALTER TABLE landed_commits ADD COLUMN pr_title TEXT
+  CHECK (pr_title IS NULL OR pr_state = 'pr');
+ALTER TABLE landed_commits ADD COLUMN pr_author TEXT
+  CHECK (pr_author IS NULL OR pr_title IS NOT NULL);
+ALTER TABLE workflow_runs ADD COLUMN started_at_ms INTEGER;
+ALTER TABLE workflow_runs ADD COLUMN updated_at_ms INTEGER;
+ALTER TABLE workflow_runs ADD COLUMN failed_attempt INTEGER
+  CHECK (failed_attempt IS NULL OR (failed_attempt >= 1 AND failed_attempt < attempt));
+CREATE INDEX pr_commits_oid ON pr_commits (oid);
+CREATE INDEX pr_head ON pull_requests (repo_db_id, head_sha);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

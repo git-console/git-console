@@ -14,8 +14,8 @@
 //! change since the tag (835 KB on cli/cli against 10 KB).
 
 use ngt_core::landed::{
-    MainCommit, MainHistory, MergedPr, MergedPrs, PrLink, RunsPage, Tag, TagList, TagSource,
-    WorkflowRun, reverted_oid,
+    CommitPr, MainCommit, MainHistory, MergedPr, MergedPrs, PrFacts, PrLink, RunsPage, Tag,
+    TagList, TagSource, WorkflowRun, reverted_oid,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
@@ -50,7 +50,9 @@ pub const HISTORY: &str = "query ($id: ID!, $after: String) {
   }
 }";
 
-/// 1 point per page.
+/// 1 point per page. Title and author cost no point and no time
+/// (NEX-162, cli/cli, 2026-10-06); the size fields cost no point but up
+/// to 2 s a page, so landed rows take a size only from a stored PR.
 pub const MERGED: &str = "query ($id: ID!, $branch: String!, $after: String) {
   node(id: $id) {
     __typename
@@ -58,7 +60,7 @@ pub const MERGED: &str = "query ($id: ID!, $branch: String!, $after: String) {
       pullRequests(states: MERGED, baseRefName: $branch, first: 50, after: $after,
                    orderBy: { field: UPDATED_AT, direction: DESC }) {
         pageInfo { hasNextPage endCursor }
-        nodes { number updatedAt mergeCommit { oid } }
+        nodes { number updatedAt mergeCommit { oid } title author { login } }
       }
     }
   }
@@ -273,6 +275,8 @@ struct PrNode {
     number: u64,
     updated_at: String,
     merge_commit: Option<Oid>,
+    title: String,
+    author: Option<Login>,
 }
 
 /// Merged PRs, newest updated first, until one was last updated before
@@ -309,6 +313,10 @@ pub async fn merged(
                 prs.push(MergedPr {
                     number: pr.number,
                     merge_oid: m.oid,
+                    facts: PrFacts {
+                        title: pr.title,
+                        author_login: pr.author.map(|a| a.login),
+                    },
                 });
             }
         }
@@ -342,17 +350,19 @@ struct AssocPr {
     number: u64,
     merged: bool,
     base_ref_name: String,
+    title: String,
+    author: Option<Login>,
 }
 
-/// The merged PR into `branch` of each commit. A commit with no merged
-/// PR into the branch was pushed directly; a commit the host does not
-/// find is unknown.
+/// The merged PR into `branch` of each commit, with its title and author.
+/// A commit with no merged PR into the branch was pushed directly; a
+/// commit the host does not find is unknown.
 pub async fn commit_prs(
     client: &Client,
     repo_node_id: &str,
     branch: &str,
     oids: &[String],
-) -> Result<Vec<(String, PrLink)>> {
+) -> Result<Vec<CommitPr>> {
     let mut out = Vec::new();
     for chunk in oids.chunks(COMMITS_PER_QUERY) {
         let mut vars = vec!["$id: ID!".to_owned()];
@@ -367,7 +377,7 @@ pub async fn commit_prs(
             }
             vars.push(format!("$o{i}: GitObjectID!"));
             fields.push_str(&format!(
-                "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName }} }} }} }}\n"
+                "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName title author {{ login }} }} }} }} }}\n"
             ));
             values.insert(format!("o{i}"), oid.as_str().into());
         }
@@ -383,8 +393,8 @@ pub async fn commit_prs(
             .await?;
         let repo = answer.data.node.ok_or_else(gone)?;
         for (i, oid) in chunk.iter().enumerate() {
-            let link = match repo.get(&format!("c{i}")) {
-                Some(serde_json::Value::Null) | None => PrLink::Unknown,
+            let (link, facts) = match repo.get(&format!("c{i}")) {
+                Some(serde_json::Value::Null) | None => (PrLink::Unknown, None),
                 Some(v) => {
                     let a: Associated =
                         serde_json::from_value(v.clone()).map_err(|_| bad(client, "commit PRs"))?;
@@ -395,10 +405,22 @@ pub async fn commit_prs(
                         .into_iter()
                         .flatten()
                         .find(|p| p.merged && p.base_ref_name == branch)
-                        .map_or(PrLink::None, |p| PrLink::Pr(p.number))
+                        .map_or((PrLink::None, None), |p| {
+                            (
+                                PrLink::Pr(p.number),
+                                Some(PrFacts {
+                                    title: p.title,
+                                    author_login: p.author.map(|a| a.login),
+                                }),
+                            )
+                        })
                 }
             };
-            out.push((oid.clone(), link));
+            out.push(CommitPr {
+                oid: oid.clone(),
+                link,
+                facts,
+            });
         }
     }
     Ok(out)
@@ -421,6 +443,8 @@ struct Run {
     conclusion: Option<String>,
     run_attempt: Option<u32>,
     created_at: String,
+    run_started_at: Option<String>,
+    updated_at: Option<String>,
 }
 
 /// Percent-encode a query value: only unreserved characters pass.
@@ -486,8 +510,14 @@ pub async fn runs(
             if !is_oid(&r.head_sha) || r.id == 0 || r.workflow_id == 0 {
                 return Err(bad(client, "workflow run"));
             }
+            let time = |t: Option<&str>| {
+                t.map(|t| parse_ms(t).ok_or_else(|| bad(client, "run time")))
+                    .transpose()
+            };
             Ok(WorkflowRun {
                 created_at_ms: parse_ms(&r.created_at).ok_or_else(|| bad(client, "run time"))?,
+                started_at_ms: time(r.run_started_at.as_deref())?,
+                updated_at_ms: time(r.updated_at.as_deref())?,
                 run_id: r.id,
                 workflow_id: r.workflow_id,
                 name: r.name.unwrap_or_default(),

@@ -140,6 +140,15 @@
                 "null"
               ]
             },
+            "commits": {
+              "description": "The commits a landing put on its default branch, once mapped.\n`null` for other events and for force pushes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "id": {
               "description": "Stable: `activity:<n>`.",
               "type": "string"
@@ -147,6 +156,15 @@
             "kind": {
               "description": "`push`, `force_push`, `pr_merge`, `merge_queue_merge`,\n`branch_creation` or `branch_deletion`.",
               "type": "string"
+            },
+            "pr": {
+              "description": "Its PR (NEX-162): for a landing on a default branch, the PR of its\ntip; for another push, the one PR whose stored head or commits hold\n`after`. `null`: no PR is known (none, or not in the cache).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "ref": {
               "type": "string"
@@ -174,6 +192,8 @@
             "actor",
             "at",
             "at_ms",
+            "pr",
+            "commits",
             "trust"
           ],
           "type": "object"
@@ -965,6 +985,22 @@
               "description": "`pass`, `fail`, `running`, `cancelled`, `no_runs` or `unknown`.",
               "type": "string"
             },
+            "ci_queued_ms": {
+              "description": "The longest a first attempt waited to start; `null`: not known.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci_took_ms": {
+              "description": "From the first run's creation to the last run's end, over the\nnewest run of each workflow; `null` while one runs or a time is\nmissing (NEX-162).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "failed": {
               "description": "Red workflow names.",
               "items": {
@@ -982,8 +1018,19 @@
               "format": "int64",
               "type": "integer"
             },
+            "no_pr": {
+              "description": "It reached the branch without a PR: a direct push the host links to\nno PR, or a force push (NEX-162).",
+              "type": "boolean"
+            },
             "oid": {
               "type": "string"
+            },
+            "passed_on_retry": {
+              "description": "Workflows whose newest run passed after ngt saw an earlier attempt\nof the same run on this commit fail (NEX-162). Never \"flaky\".",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "position": {
               "description": "0: the tip the push or merge put there.",
@@ -993,6 +1040,19 @@
             },
             "pr": {
               "$ref": "#/$defs/PrLink"
+            },
+            "pr_author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pr_title": {
+              "description": "Its PR's title and author as the host gave them (NEX-162). `null`:\nno PR, or not read (a row stored before ngt read them).",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "red": {
               "items": {
@@ -1027,6 +1087,17 @@
               ],
               "description": "The commit this one reverts: `null` for none, `\"unknown\"` for a row\nstored before ngt read commit messages."
             },
+            "size": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Size"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Its PR's size, when the cache holds the PR (NEX-160); else `null`."
+            },
             "trust": {
               "$ref": "#/$defs/Trust"
             }
@@ -1047,6 +1118,13 @@
             "red",
             "reverts",
             "reverted_by",
+            "pr_title",
+            "pr_author",
+            "size",
+            "no_pr",
+            "passed_on_retry",
+            "ci_took_ms",
+            "ci_queued_ms",
             "trust"
           ],
           "type": "object"
@@ -1217,6 +1295,14 @@
                 "null"
               ]
             },
+            "red_since_ms": {
+              "description": "When the first red commit of the streak landed (NEX-162); `null`\nwhen no green run is stored, or its landing is not.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "runs_from_ms": {
               "format": "int64",
               "type": [
@@ -1239,7 +1325,8 @@
             "changes",
             "changes_total",
             "green_again",
-            "still_red"
+            "still_red",
+            "red_since_ms"
           ],
           "type": "object"
         },
@@ -1273,6 +1360,32 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "Size": {
+          "description": "A PR's size as GitHub counts it, against the merge base (NEX-160).",
+          "properties": {
+            "additions": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "changed_files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "deletions": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "additions",
+            "deletions",
+            "changed_files"
+          ],
+          "type": "object"
         },
         "SnapshotEnd": {
           "description": "The end of a snapshot: no cursor.",

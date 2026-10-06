@@ -214,6 +214,14 @@ fn cases() -> Vec<Case> {
                 json!({ "id": CLI_REPO, "after": null }),
             ),
         },
+        // NEX-162: merged PRs with their title and author, cut to 5.
+        Case {
+            fixtures: &["merged_cli_trunk.json"],
+            replay: Replay::Graphql(
+                crate::landed::MERGED.into(),
+                json!({ "id": CLI_REPO, "branch": "trunk", "after": null }),
+            ),
+        },
         // NEX-156: the viewer's Viewed marks of a PR's files.
         Case {
             fixtures: &["viewed_cli_14578.json"],

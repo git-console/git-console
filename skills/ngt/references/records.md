@@ -13,7 +13,7 @@ from the types that build the records; this page explains the values.
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command`, `account`, `read_at_ms`, `repos` (repos with an event sync), `failing_repos`, `unsynced_repos` (repos of my world that never synced, as in `landed`), `synced_at_ms` (the stalest repo's last sync; `null` if one never synced), `complete_since_ms` (the history is complete from here on), `untrusted_fields` |
-| `event` | `id` (stable, `activity:<n>`), `seq` (insertion order), `repo`, `kind` (`push`, `force_push`, `pr_merge`, `merge_queue_merge`, `branch_creation`, `branch_deletion`), `ref`, `before`, `after`, `actor`, `at` (host time, verbatim: display only), `at_ms` |
+| `event` | `id` (stable, `activity:<n>`), `seq` (insertion order), `repo`, `kind` (`push`, `force_push`, `pr_merge`, `merge_queue_merge`, `branch_creation`, `branch_deletion`), `ref`, `before`, `after`, `actor`, `at` (host time, verbatim: display only), `at_ms`, `pr` (its PR: a landing's, or the one cached PR whose head or commits hold `after`; `null`: none known), `commits` (commits a landing put on its default branch; `null` otherwise) |
 | `end` | `count`, `more` (more rows match: call again), `next` (the cursor for `--after`) |
 
 ## `ngt pr status <PR>` (NEX-101)
@@ -35,8 +35,8 @@ stored detail is `not_found` (exit 4).
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command`, `account`, `read_at_ms`, `since_ms`, `repos`, `failing_repos`, `releases_failing_repos`, `unsynced_repos`, `synced_at_ms`, `complete_since_ms`, `landings_pending`, `landings_unreached`, `landings_gone`, `untrusted_fields` |
-| `landed` | `repo`, `oid`, `headline`, `author`, `landed_at_ms`, `kind`, `actor`, `position` (0: the tip the push or merge put there), `pr` (number, `"direct"` or `"unknown"`), `ci` (`pass`, `fail`, `running`, `cancelled`, `no_runs`, `unknown`), `failed` (red workflow names), `release` (`{tag, prerelease}`, `"unreleased"`, `"no_releases"` or `"unknown"`), `red` |
-| `red[]` | `workflow`, `red_since` (the first red commit, when older than this one), `last_green` (`null`: no green run stored), `runs_from_ms`, `changes` (`[{oid, pr}]`, newest first, at most 5), `changes_total`, `green_again`, `still_red` |
+| `landed` | `repo`, `oid`, `headline`, `author`, `landed_at_ms`, `kind`, `actor`, `position` (0: the tip the push or merge put there), `pr` (number, `"direct"` or `"unknown"`), `ci` (`pass`, `fail`, `running`, `cancelled`, `no_runs`, `unknown`), `failed` (red workflow names), `release` (`{tag, prerelease}`, `"unreleased"`, `"no_releases"` or `"unknown"`), `red`, `pr_title` and `pr_author` (`null`: no PR, or not read), `size` (`{additions, deletions, changed_files}`, only when the PR is cached, else `null`), `no_pr` (a direct push without a PR, or a force push: it skipped review), `passed_on_retry` (workflows that passed after ngt saw an earlier attempt fail; never "flaky"), `ci_took_ms` and `ci_queued_ms` (`null`: not known) |
+| `red[]` | `workflow`, `red_since` (the first red commit, when older than this one), `red_since_ms` (when that commit landed; `null`: no green run stored), `last_green` (`null`: no green run stored), `runs_from_ms`, `changes` (`[{oid, pr}]`, newest first, at most 5), `changes_total`, `green_again`, `still_red` |
 | `branch` | per repo: `repo`, `tip` (newest landed commit), `landed_at_ms`, `ci`, `failed` |
 | `end` | `count`, `total` (can exceed `count`), `more` (true: at most 500 rows are printed; narrow with `--repo` or `--since`), `next` (`null`: a snapshot has no cursor) |
 

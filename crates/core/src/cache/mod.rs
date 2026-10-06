@@ -730,16 +730,16 @@ impl Cache {
             .await
     }
 
-    /// The `:ci` board of a section. See [`read::ci_board`].
+    /// The `:ci` board of my PRs and of `world`'s default branches. See
+    /// [`read::ci_board`].
     pub async fn ci_board(
         &self,
-        section_key: String,
-        title: String,
+        world: Vec<u64>,
         limit: usize,
         now_ms: i64,
     ) -> Result<crate::ci::CiBoard> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::ci_board(conn, &host, &section_key, title, limit, now_ms))
+        self.call(move |conn| read::ci_board(conn, &host, &world, limit, now_ms))
             .await
     }
 

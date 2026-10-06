@@ -1,14 +1,21 @@
-//! `:ci` alone (NEX-31, founder's choice): the PRs of the section on
-//! screen whose CI fails or runs, failing first, each with the checks
-//! that fail or run as its last detail read them. Only the cache: the
-//! header says how old it is. Enter or `C` opens a PR's checks.
+//! `:ci` alone (NEX-31, NEX-162): what is red in my work, whatever
+//! section is on screen. Three parts: my open PRs whose CI fails, runs or
+//! waits for approval (failing first), each with the checks that fail or
+//! run as its last detail read them; the default branches of my world
+//! that are red now, with since when; my PRs in a merge queue, with their
+//! place. One fixed board, no section filter (NEX-162: the founder left
+//! it open; a filter brought back the "depends on where I open it"
+//! confusion). Only the cache: `r` reads it again, and `:next`'s searches
+//! and my world's sync keep it fresh in the background. Enter opens a
+//! PR's checks, or a branch's red commit in `:landed`.
 
 use std::cell::Cell;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
+use jiff::tz::TimeZone;
 use ngt_core::checks::Outcome;
-use ngt_core::ci::{BoardRow, CiBoard};
+use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_proto::CiState;
@@ -43,7 +50,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::plain(KeyCode::Enter), Key::char('C')],
         hint: "enter",
-        label: "checks",
+        label: "checks / landed",
         priority: 1,
     },
     Entry {
@@ -60,7 +67,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
-        label: "read again",
+        label: "read the cache again",
         priority: 2,
     },
     Entry {
@@ -81,39 +88,186 @@ const BROWSE: usize = 4;
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
 
-pub struct CiBoardView {
-    board: Option<Arc<CiBoard>>,
-    error: Option<String>,
-    /// The section syncs now (NEX-157).
-    syncing: bool,
-    /// The first PR drawn, and the chosen PR (indices into the rows).
-    top: Cell<usize>,
-    sel: usize,
+/// One row of the board: a part's heading, what a part says when it has
+/// nothing, or an item the cursor can be on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Heading(Part),
+    Empty(Part),
+    Mine(usize),
+    Red(usize),
+    Retried(usize),
+    Queue(usize),
 }
 
-impl Default for CiBoardView {
-    fn default() -> Self {
-        Self::new()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Mine,
+    Branches,
+    Queue,
+}
+
+impl Row {
+    fn item(self) -> bool {
+        !matches!(self, Row::Heading(_) | Row::Empty(_))
     }
+}
+
+/// The item the cursor is on, to keep it there when the board changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kept {
+    Pr(ngt_proto::PrId, bool),
+    Branch(String),
+}
+
+pub struct CiBoardView {
+    board: Option<Arc<CiBoard>>,
+    rows: Vec<Row>,
+    error: Option<String>,
+    /// `:next`'s searches or my world's sync run now (NEX-157).
+    next_syncing: bool,
+    feeds_reading: bool,
+    /// The first row drawn, and the chosen row (indices into `rows`).
+    top: Cell<usize>,
+    sel: usize,
+    /// The time of the last frame, for the landed view Enter opens.
+    now_ms: Cell<i64>,
+    tz: TimeZone,
 }
 
 impl CiBoardView {
-    pub fn new() -> Self {
+    pub fn new(tz: TimeZone) -> Self {
         Self {
             board: None,
+            rows: Vec::new(),
             error: None,
-            syncing: false,
+            next_syncing: false,
+            feeds_reading: false,
             top: Cell::new(0),
             sel: 0,
+            now_ms: Cell::new(0),
+            tz,
         }
     }
 
-    fn chosen(&self) -> Option<&BoardRow> {
-        self.board.as_ref()?.rows.get(self.sel)
+    fn chosen(&self) -> Option<Row> {
+        self.rows.get(self.sel).copied().filter(|r| r.item())
     }
 
-    fn len(&self) -> usize {
-        self.board.as_ref().map_or(0, |b| b.rows.len())
+    fn pr_of(&self, row: Row) -> Option<&ngt_core::cache::PrSummary> {
+        let b = self.board.as_ref()?;
+        match row {
+            Row::Mine(i) => b.mine.get(i).map(|r| &r.pr),
+            Row::Queue(i) => b.queue.get(i).map(|r| &r.pr),
+            _ => None,
+        }
+    }
+
+    fn branch_of(&self, row: Row) -> Option<&BranchRow> {
+        let b = self.board.as_ref()?;
+        match row {
+            Row::Red(i) => b.red.get(i),
+            Row::Retried(i) => b.retried.get(i),
+            _ => None,
+        }
+    }
+
+    fn key_of(&self, row: Row) -> Option<Kept> {
+        match row {
+            Row::Mine(_) | Row::Queue(_) => self
+                .pr_of(row)
+                .map(|p| Kept::Pr(p.id.clone(), matches!(row, Row::Queue(_)))),
+            Row::Red(_) | Row::Retried(_) => self
+                .branch_of(row)
+                .map(|b| Kept::Branch(b.tip.repo.clone())),
+            _ => None,
+        }
+    }
+
+    /// The parts, each with a heading; a part with nothing says so. The
+    /// cursor stays on the item it was on (`before`), wherever it moved.
+    fn build(&mut self, before: Option<Kept>) {
+        let Some(b) = &self.board else {
+            return;
+        };
+        let mut rows = vec![Row::Heading(Part::Mine)];
+        if b.mine.is_empty() {
+            rows.push(Row::Empty(Part::Mine));
+        }
+        rows.extend((0..b.mine.len()).map(Row::Mine));
+        rows.push(Row::Heading(Part::Branches));
+        if b.red.is_empty() && b.retried.is_empty() {
+            rows.push(Row::Empty(Part::Branches));
+        }
+        rows.extend((0..b.red.len()).map(Row::Red));
+        rows.extend((0..b.retried.len()).map(Row::Retried));
+        rows.push(Row::Heading(Part::Queue));
+        if b.queue.is_empty() {
+            rows.push(Row::Empty(Part::Queue));
+        }
+        rows.extend((0..b.queue.len()).map(Row::Queue));
+        self.rows = rows;
+        let at = before.and_then(|k| {
+            (0..self.rows.len()).find(|i| self.key_of(self.rows[*i]).as_ref() == Some(&k))
+        });
+        self.sel = at.unwrap_or(0);
+        self.select(self.sel, true);
+    }
+
+    /// Move the cursor to the item nearest `to`, looking in the direction
+    /// of `down` first.
+    fn select(&mut self, to: usize, down: bool) {
+        let last = self.rows.len().saturating_sub(1);
+        let to = to.min(last);
+        let item = |i: &usize| self.rows.get(*i).is_some_and(|r| r.item());
+        let near = if down {
+            (to..=last).find(item).or_else(|| (0..to).rev().find(item))
+        } else {
+            (0..=to).rev().find(item).or_else(|| (to..=last).find(item))
+        };
+        self.sel = near.unwrap_or(0);
+    }
+
+    /// The lines of one row: an item's own line and its notes.
+    fn lines(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let Some(b) = &self.board else {
+            return Vec::new();
+        };
+        match row {
+            Row::Heading(part) => vec![Line::styled(
+                match part {
+                    Part::Mine => " My PRs",
+                    Part::Branches => " Default branches",
+                    Part::Queue => " Merge queue",
+                },
+                t.title,
+            )],
+            Row::Empty(part) => vec![Line::styled(
+                format!(
+                    "   {}",
+                    match part {
+                        Part::Mine if b.mine_sync.is_none() =>
+                            "not read yet: ngt reads your open PRs with the searches of :next",
+                        Part::Mine => "none failing, running or waiting",
+                        Part::Branches if b.branches == 0 =>
+                            "none read yet: ngt reads the repos of your sections and of :next",
+                        Part::Branches => "none red",
+                        Part::Queue => "none known to be in a merge queue",
+                    }
+                ),
+                t.dim,
+            )],
+            Row::Mine(i) => {
+                let r = &b.mine[i];
+                let mut out = vec![Self::pr_line(r, cols, ctx)];
+                out.extend(Self::notes(r, ctx));
+                out
+            }
+            Row::Red(i) => Self::branch_lines(&b.red[i], true, cols, ctx),
+            Row::Retried(i) => Self::branch_lines(&b.retried[i], false, cols, ctx),
+            Row::Queue(i) => vec![Self::queue_line(&b.queue[i], cols, ctx)],
+        }
     }
 
     /// The lines under a PR: what fails or runs, workflows that wait for
@@ -189,54 +343,6 @@ impl CiBoardView {
         }
     }
 
-    /// A new board keeps the cursor on the same PR if it is still there.
-    fn keep(&mut self, before: Option<ngt_proto::PrId>) {
-        self.sel = before
-            .and_then(|id| {
-                self.board
-                    .as_ref()
-                    .and_then(|b| b.rows.iter().position(|r| r.pr.id == id))
-            })
-            .unwrap_or(0);
-    }
-
-    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
-        let t = ctx.theme;
-        let Some(b) = &self.board else {
-            return vec![match &self.error {
-                Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
-                None => Line::styled(format!(" Reading{}", t.icons.ellipsis), t.dim),
-            }];
-        };
-        let count = |f: fn(&CiState) -> bool| b.rows.iter().filter(|r| f(&r.ci)).count();
-        let failing = count(|s| matches!(s, CiState::Failure | CiState::Error));
-        let waiting = count(|s| *s == CiState::Expected);
-        let running = b.rows.len() - failing - waiting;
-        let mut counts = format!(
-            "{}: {failing} failing, {running} running",
-            plural(b.total as u64, "PR", "PRs")
-        );
-        if waiting > 0 {
-            counts.push_str(&format!(", {waiting} waiting"));
-        }
-        if b.unknown > 0 {
-            counts.push_str(&format!(", {} unknown", b.unknown));
-        }
-        let spans = vec![
-            Span::styled(format!(" {} · ", clean(&b.section)), t.title),
-            Span::raw(counts),
-        ];
-        let mut out = vec![Line::from(spans)];
-        // The header says it failed; here is why.
-        if let Some(e) = &self.error {
-            out.push(Line::styled(
-                format!(" {} {}", t.icons.bad, clean(e)),
-                t.alert,
-            ));
-        }
-        out
-    }
-
     fn pr_line(row: &BoardRow, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let (mark, style, word) = match row.ci {
@@ -259,6 +365,183 @@ impl CiBoardView {
             Span::styled(format!("  {age}"), t.dim),
         ])
     }
+
+    /// Since when a branch is red, in words.
+    fn red_since(b: &BranchRow, now_ms: i64) -> String {
+        let short = |s: &str| s.chars().take(7).collect::<String>();
+        match &b.red_since {
+            RedSince::Commit { oid, at_ms } => {
+                let first = if *oid == b.tip.oid {
+                    String::new()
+                } else {
+                    format!(" at {}", short(oid))
+                };
+                match at_ms {
+                    Some(at) => format!("red since {}{first}", ago(now_ms, *at)),
+                    None => format!("red since {}", short(oid)),
+                }
+            }
+            RedSince::NoGreenSince(Some(at)) => {
+                format!("no green run stored since {}", ago(now_ms, *at))
+            }
+            RedSince::NoGreenSince(None) => "no green run stored".into(),
+            RedSince::Unknown => "red since: not known".into(),
+        }
+    }
+
+    /// A default branch: its repo and the commit whose CI settled, then
+    /// since when it is red (or that it passed on a retry), its PR title
+    /// or headline; under it, what fails and newer landings that are not
+    /// settled yet.
+    fn branch_lines(b: &BranchRow, red: bool, cols: usize, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let tip = &b.tip;
+        let (mark, style, state) = if red {
+            (t.icons.bad, t.alert, Self::red_since(b, ctx.now_ms))
+        } else {
+            (
+                t.icons.ok,
+                t.warn,
+                format!(
+                    "passed on retry: {}",
+                    tip.passed_on_retry
+                        .iter()
+                        .map(|n| clean(n))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        };
+        let oid: String = tip.oid.chars().take(7).collect();
+        let what = tip
+            .pr_facts
+            .as_ref()
+            .map_or_else(|| tip.headline.clone(), |f| f.title.clone());
+        let state = clean(&state);
+        let used = 3 + tip.repo.chars().count() + 2 + 7 + 2 + super::text::width(&state) + 2;
+        let mut line = vec![
+            Span::raw(" "),
+            Span::styled(mark, style),
+            Span::raw(" "),
+            Span::styled(clean(&tip.repo), t.title),
+            Span::styled(format!("  {oid}  "), t.dim),
+            Span::styled(state, style),
+        ];
+        let room = cols.saturating_sub(used);
+        if room > 8 {
+            line.push(Span::raw("  "));
+            line.push(Span::raw(fit(&clean(&what), room, t.icons.ellipsis)));
+        }
+        let mut out = vec![Line::from(line)];
+        if red && !tip.failed.is_empty() {
+            let names: Vec<String> = tip.failed.iter().map(|n| clean(n)).collect();
+            out.push(Line::styled(
+                format!("      failing: {}", names.join(", ")),
+                t.alert,
+            ));
+        }
+        if b.newer > 0 {
+            out.push(Line::styled(
+                format!(
+                    "      {} after it, CI not settled yet",
+                    plural(b.newer as u64, "landing", "landings")
+                ),
+                t.dim,
+            ));
+        }
+        out
+    }
+
+    /// A PR in a merge queue: its place, the queue's state for it, and
+    /// GitHub's estimate.
+    fn queue_line(q: &QueueRow, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let pr_ref = q.pr.pr_ref.to_string();
+        let mut state = format!(
+            "#{} in queue · {}",
+            q.entry.position,
+            clean(&q.entry.state.to_ascii_lowercase().replace('_', " "))
+        );
+        if let Some(eta) = q.entry.eta_secs {
+            state.push_str(&format!(
+                " · about {}",
+                ngt_core::time::age(eta.saturating_mul(1000) as i64, 0)
+            ));
+        }
+        let age = format!("read {}", ago(ctx.now_ms, q.read_at_ms));
+        let title_w = cols
+            .saturating_sub(4 + pr_ref.len() + 2 + super::text::width(&state) + 2 + age.len() + 1);
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled(t.icons.pending, t.warn),
+            Span::raw(" "),
+            Span::styled(pr_ref, t.title),
+            Span::raw("  "),
+            Span::raw(fit(&q.pr.title, title_w, t.icons.ellipsis)),
+            Span::raw("  "),
+            Span::styled(state, t.warn),
+            Span::styled(format!("  {age}"), t.dim),
+        ])
+    }
+
+    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let Some(b) = &self.board else {
+            return vec![match &self.error {
+                Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
+                None => Line::styled(format!(" Reading{}", t.icons.ellipsis), t.dim),
+            }];
+        };
+        let count = |f: fn(&CiState) -> bool| b.mine.iter().filter(|r| f(&r.ci)).count();
+        let failing = count(|s| matches!(s, CiState::Failure | CiState::Error));
+        let waiting = count(|s| *s == CiState::Expected);
+        let running = b.mine.len() - failing - waiting;
+        let mut mine = format!(
+            "my {}: {failing} failing, {running} running",
+            if b.mine_total == 1 { "PR" } else { "PRs" }
+        );
+        if waiting > 0 {
+            mine.push_str(&format!(", {waiting} waiting"));
+        }
+        if b.mine_unknown > 0 {
+            mine.push_str(&format!(", {} unknown", b.mine_unknown));
+        }
+        if b.mine_sync.is_none() {
+            mine = "my PRs not read yet".into();
+        }
+        let mut branches = if b.branches == 0 {
+            "no default branch read yet".to_owned()
+        } else {
+            format!(
+                "{} of {} red",
+                b.red.len(),
+                plural(b.branches as u64, "branch", "branches")
+            )
+        };
+        if b.branches_unknown > 0 {
+            branches.push_str(&format!(", {} not known", b.branches_unknown));
+        }
+        let mut spans = vec![Span::styled(" CI · ", t.title)];
+        // Red first, so a narrow terminal cuts the rest, not this.
+        if !b.red.is_empty() {
+            spans.push(Span::styled(branches, t.alert));
+        } else {
+            spans.push(Span::raw(branches));
+        }
+        spans.push(Span::raw(format!(" · {mine}")));
+        if !b.queue.is_empty() {
+            spans.push(Span::raw(format!(" · {} in a merge queue", b.queue.len())));
+        }
+        let mut out = vec![Line::from(spans)];
+        // The header says it failed; here is why.
+        if let Some(e) = &self.error {
+            out.push(Line::styled(
+                format!(" {} {}", t.icons.bad, clean(e)),
+                t.alert,
+            ));
+        }
+        out
+    }
 }
 
 impl Component for CiBoardView {
@@ -275,14 +558,25 @@ impl Component for CiBoardView {
     }
 
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
-        self.chosen().map(|r| &r.pr)
+        self.chosen().and_then(|r| self.pr_of(r))
     }
 
     fn reopen(&self) -> Option<Command> {
         Some(Command::CiBoard)
     }
 
+    /// A stored detail or a sync of my PRs (NEX-31).
     fn on_section_changed(&self) -> Option<Command> {
+        Some(Command::CiBoard)
+    }
+
+    /// `:next`'s searches synced: my PRs may have changed (NEX-162).
+    fn on_next_changed(&self) -> Option<Command> {
+        Some(Command::CiBoard)
+    }
+
+    /// New landings or runs: a default branch may have changed.
+    fn on_events_changed(&self) -> Option<Command> {
         Some(Command::CiBoard)
     }
 
@@ -294,48 +588,80 @@ impl Component for CiBoardView {
         index == READ || self.chosen().is_some()
     }
 
-    /// The section's sync, as the list shows it (NEX-157). A failed read
-    /// of the board says why.
+    /// The stalest of its two sources: my PRs' search and my world's
+    /// landed sync (NEX-157). A failed read of the board says why.
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
-        let sync = self.board.as_ref().and_then(|b| b.sync.as_ref());
-        // Short: the board says why a read failed, the list why a sync did.
+        let b = self.board.as_ref();
+        let mine = b.and_then(|b| b.mine_sync.as_ref());
         let failed = if self.error.is_some() {
             Some("read failed")
         } else {
-            sync.and_then(|s| s.last_error.as_ref())
+            mine.and_then(|s| s.last_error.as_ref())
                 .map(|_| "sync failed")
         };
+        let at_ms = match (
+            mine.and_then(|s| s.last_synced_at_ms),
+            b.and_then(|b| b.landed_synced_at_ms),
+        ) {
+            (Some(a), Some(l)) => Some(a.min(l)),
+            _ => None,
+        };
         Fresh {
-            at_ms: sync.and_then(|s| s.last_synced_at_ms),
-            reading: self.syncing,
+            at_ms,
+            reading: self.next_syncing || self.feeds_reading,
             failed,
             stale_after_ms: super::pr_list::STALE_AFTER_MS,
-            ended_ms: sync.and_then(|s| s.last_synced_end_ms),
-            no_age: None,
+            ended_ms: None,
+            no_age: b.map(|_| "not all synced yet"),
         }
         .line(ctx)
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
-            (MOVE, _) => self.sel = (self.sel + 1).min(self.len().saturating_sub(1)),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
-            (ENDS, _) => self.sel = self.len().saturating_sub(1),
+            (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
+                self.select(self.sel.saturating_sub(1), false);
+            }
+            (MOVE, _) => self.select(self.sel + 1, true),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
+            (ENDS, _) => self.select(usize::MAX, false),
             (OPEN, _) => {
-                return self
-                    .chosen()
-                    .map_or(Action::Consumed, |r| Action::Ci(Box::new(r.pr.clone())));
+                let Some(row) = self.chosen() else {
+                    return Action::Consumed;
+                };
+                if let Some(pr) = self.pr_of(row) {
+                    return Action::Ci(Box::new(pr.clone()));
+                }
+                // The commit whose CI settled, in `:landed`: its footer
+                // says what changed since each workflow was green.
+                if let Some(b) = self.branch_of(row) {
+                    return Action::Push(Box::new(super::landed::LandedView::at(
+                        &b.tip.repo,
+                        &b.tip.oid,
+                        b.tip.landed_at_ms,
+                        self.now_ms.get(),
+                        self.tz.clone(),
+                    )));
+                }
             }
             (READ, _) => return Action::Send(Command::CiBoard),
             (BROWSE, _) => {
-                return self.chosen().map_or(Action::Consumed, |r| {
-                    Action::Send(Command::Browse(Page::Checks {
-                        repo: r.pr.pr_ref.full_name.clone(),
-                        number: r.pr.pr_ref.number,
+                let Some(row) = self.chosen() else {
+                    return Action::Consumed;
+                };
+                if let Some(pr) = self.pr_of(row) {
+                    return Action::Send(Command::Browse(Page::Checks {
+                        repo: pr.pr_ref.full_name.clone(),
+                        number: pr.pr_ref.number,
                         check_run: None,
-                    }))
-                });
+                    }));
+                }
+                if let Some(b) = self.branch_of(row) {
+                    return Action::Send(Command::Browse(Page::Commit {
+                        repo: b.tip.repo.clone(),
+                        oid: b.tip.oid.clone(),
+                    }));
+                }
             }
             _ => return Action::None,
         }
@@ -345,18 +671,20 @@ impl Component for CiBoardView {
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::CiBoard(board) => {
-                let before = self.chosen().map(|r| r.pr.id.clone());
+                let before = self.chosen().and_then(|r| self.key_of(r));
                 self.board = Some(Arc::clone(board));
                 self.error = None;
-                self.keep(before);
+                self.build(before);
             }
             Update::CiBoardFailed(e) => self.error = Some(e.clone()),
-            Update::Syncing(on) => self.syncing = *on,
+            Update::Next { syncing, .. } => self.next_syncing = *syncing,
+            Update::Reading(r) => self.feeds_reading = r.feeds,
             _ => {}
         }
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        self.now_ms.set(ctx.now_ms);
         let cols = usize::from(area.width.max(1));
         let head: Vec<Line<'static>> = self
             .header(ctx)
@@ -368,50 +696,62 @@ impl Component for CiBoardView {
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
         let height = usize::from(body.height);
-        let Some(b) = &self.board else {
-            return;
-        };
-        let t = ctx.theme;
-        if b.rows.is_empty() {
-            frame.render_widget(
-                Line::styled("   No PR in this section has failing or running CI.", t.dim),
-                body,
-            );
+        if self.board.is_none() || height == 0 {
             return;
         }
-        // Each PR with its lines, from the first PR drawn; the chosen PR
-        // and its lines stay on screen. Only rows on screen are built.
-        // The lines, whether the chosen PR fits, and its line (NEX-85).
+        let t = ctx.theme;
+        // Each row with its lines, from the first row drawn; the chosen
+        // item and its lines stay on screen. Only rows on screen are
+        // built. The lines, whether the chosen item fits, and its line
+        // (NEX-85).
         let lines_from = |top: usize| -> (Vec<Line<'static>>, bool, Option<usize>) {
             let mut lines: Vec<Line<'static>> = Vec::new();
             let mut shown = false;
             let mut chosen = None;
-            for (i, r) in b.rows.iter().enumerate().skip(top) {
+            for (i, r) in self.rows.iter().enumerate().skip(top) {
                 if lines.len() >= height {
                     break;
                 }
-                let line = Self::pr_line(r, cols, ctx);
-                if i == self.sel {
+                let mut own = self.lines(*r, cols, ctx).into_iter();
+                if i == self.sel && r.item() {
                     chosen = Some(lines.len());
-                    lines.push(line.style(t.selected));
-                } else {
-                    lines.push(line);
+                    if let Some(first) = own.next() {
+                        lines.push(first.style(t.selected));
+                    }
                 }
-                lines.extend(Self::notes(r, ctx));
+                lines.extend(own);
                 shown |= i == self.sel && lines.len() <= height;
             }
             lines.truncate(height);
             (lines, shown, chosen)
         };
         let mut top = self.top.get().min(self.sel);
+        // On the last item, the parts after it (their headings and "none"
+        // lines) come into view too, when they fit with it.
+        if !self.rows.iter().skip(self.sel + 1).any(|r| r.item()) {
+            let mut used = 0;
+            let mut from = self.rows.len();
+            while from > 0 {
+                let need = self.lines(self.rows[from - 1], cols, ctx).len();
+                if used + need > height {
+                    break;
+                }
+                used += need;
+                from -= 1;
+            }
+            if from <= self.sel {
+                top = top.max(from);
+            }
+        }
         let (mut lines, shown, mut chosen) = lines_from(top);
-        if !shown {
-            // Scroll by as little as it takes: the chosen PR and its lines
-            // end at the bottom, or start at the top if they do not fit.
+        if !shown && self.sel < self.rows.len() {
+            // Scroll by as little as it takes: the chosen item and its
+            // lines end at the bottom, or start at the top if they do not
+            // fit.
             top = self.sel;
-            let mut used = 1 + Self::notes(&b.rows[top], ctx).len();
+            let mut used = self.lines(self.rows[top], cols, ctx).len();
             while top > 0 {
-                let above = 1 + Self::notes(&b.rows[top - 1], ctx).len();
+                let above = self.lines(self.rows[top - 1], cols, ctx).len();
                 if used + above > height {
                     break;
                 }

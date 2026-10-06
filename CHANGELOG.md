@@ -7,6 +7,21 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:ci` is one board, whatever section is on screen (NEX-162): my open
+  PRs whose CI fails, runs or waits for approval (failing first); the
+  default branches of my world that are red now, with since when; and my
+  PRs in a merge queue, with their place. A branch that is green only
+  after a re-run ngt saw fail says "passed on retry". CI that is not
+  known is counted, never shown as green. `r` reads the cache again;
+  Enter on a branch opens its red commit in `:landed`.
+- Landed rows show the PR's title instead of "Merge pull request #n
+  from …", and from 120 columns the author, the PR's size (when cached)
+  and how long CI took. A direct push and a force push say "no PR": such
+  a change skipped review. Activity rows name a push's PR and how many
+  commits a landing brought. `ngt landed` records gain `pr_title`,
+  `pr_author`, `size`, `no_pr`, `passed_on_retry`, `ci_took_ms` and
+  `ci_queued_ms`; `red[]` gains `red_since_ms`; `ngt activity` events
+  gain `pr` and `commits` (NEX-162).
 - Change areas and the overlap map (NEX-173). ngt stores each open PR's
   changed files for its head and base: a sync reads them for PRs with a
   new head (1 point for 50 PRs), and opening a PR reads all its files.

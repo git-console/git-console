@@ -1003,6 +1003,14 @@ pub struct FeedRow {
     /// Stored after my last look (NEX-60: by insertion, not by the host's
     /// time, so a late event still counts as new).
     pub new: bool,
+    /// Its PR (NEX-162): for a landing on a default branch, the PR of its
+    /// tip as the landed sync stored it; for another push, the one PR
+    /// whose stored head or commits hold its `after`. `None`: not known.
+    pub pr: Option<u64>,
+    /// The commits a landing put on its default branch, once mapped.
+    /// `None` for other events, and for a force push: only its tip is
+    /// mapped.
+    pub commits: Option<u64>,
 }
 
 /// One look at the feed: when, and the store's insertion cursor then.

@@ -256,7 +256,7 @@ impl Provider for GitHub {
         repo_node_id: &str,
         branch: &str,
         oids: &[String],
-    ) -> Result<Vec<(String, ngt_core::landed::PrLink)>> {
+    ) -> Result<Vec<ngt_core::landed::CommitPr>> {
         landed::commit_prs(&self.client, repo_node_id, branch, oids).await
     }
 

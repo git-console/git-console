@@ -29,7 +29,17 @@ pub const MAX_LIMIT: usize = crate::events::FEED_LIMIT;
 /// Fields that hold host text, per command.
 pub const UNTRUSTED_ACTIVITY: &[&str] = &["repo", "ref", "actor"];
 pub const UNTRUSTED_LANDED: &[&str] = &[
-    "repo", "headline", "author", "actor", "release", "failed", "red", "branch",
+    "repo",
+    "headline",
+    "author",
+    "actor",
+    "release",
+    "failed",
+    "red",
+    "branch",
+    "pr_title",
+    "pr_author",
+    "passed_on_retry",
 ];
 
 /// Where an agent stopped reading the event store: the cache that gave the
@@ -108,7 +118,8 @@ pub fn project(record: Value, fields: Option<&[String]>) -> Value {
 pub fn row_fields(command: &str) -> &'static [&'static str] {
     match command {
         "activity" => &[
-            "id", "seq", "repo", "kind", "ref", "before", "after", "actor", "at", "at_ms", "trust",
+            "id", "seq", "repo", "kind", "ref", "before", "after", "actor", "at", "at_ms", "pr",
+            "commits", "trust",
         ],
         "search" => &[
             "id",
@@ -147,6 +158,13 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "red",
             "reverts",
             "reverted_by",
+            "pr_title",
+            "pr_author",
+            "size",
+            "no_pr",
+            "passed_on_retry",
+            "ci_took_ms",
+            "ci_queued_ms",
             "trust",
         ],
     }
@@ -206,6 +224,8 @@ pub fn event(row: &FeedRow, vis: &Visibility) -> Value {
         actor: opt(e.actor_login.as_deref()),
         at: e.occurred_at.clone(),
         at_ms: e.occurred_at_ms,
+        pr: row.pr,
+        commits: row.commits,
         trust: Trust::host_text(vis.of_id(e.repo_db_id)),
     }))
 }
@@ -295,6 +315,7 @@ fn red(w: &RedWorkflow) -> r::Red {
         changes_total: w.changes_total,
         green_again: w.green_again.clone(),
         still_red: w.still_red,
+        red_since_ms: w.first_red_at_ms,
     }
 }
 
@@ -303,7 +324,7 @@ fn red(w: &RedWorkflow) -> r::Red {
 /// `now_ms`: "no runs" on a commit older than its repo keeps CI history is
 /// "unknown" (NEX-75).
 pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
-    value(LandedRecord::Landed(r::Landed {
+    value(LandedRecord::Landed(Box::new(r::Landed {
         repo: clean(&row.repo),
         oid: row.oid.clone(),
         headline: clean(&row.headline),
@@ -319,8 +340,23 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         red: row.red.iter().map(red).collect(),
         reverts: revert(&row.reverts),
         reverted_by: revert(&row.reverted_by),
+        pr_title: row.pr_facts.as_ref().map(|f| clean(&f.title)),
+        pr_author: row
+            .pr_facts
+            .as_ref()
+            .and_then(|f| f.author_login.as_deref())
+            .map(clean),
+        size: row.size.map(|s| r::Size {
+            additions: s.additions,
+            deletions: s.deletions,
+            changed_files: s.changed_files,
+        }),
+        no_pr: row.no_pr(),
+        passed_on_retry: row.passed_on_retry.iter().map(|n| clean(n)).collect(),
+        ci_took_ms: row.timing.took_ms,
+        ci_queued_ms: row.timing.queued_ms,
         trust: Trust::host_text(vis.of_name(&row.repo)),
-    }))
+    })))
 }
 
 /// A revert link (NEX-69): the commit and its PR, `null` for none, or
@@ -1124,6 +1160,7 @@ mod tests {
                 changes_total: 1,
                 green_again: None,
                 still_red: true,
+                first_red_at_ms: None,
             }],
             reverts: crate::landed::RevertLink::Commit {
                 oid: "b".repeat(40),
@@ -1131,6 +1168,20 @@ mod tests {
             },
             reverted_by: crate::landed::RevertLink::Unknown,
             retention: crate::ci::Retention::default(),
+            pr_facts: Some(crate::landed::PrFacts {
+                title: "Fix\u{202e} the race".into(),
+                author_login: Some("sam".into()),
+            }),
+            size: Some(crate::cache::Size {
+                additions: 10,
+                deletions: 2,
+                changed_files: 3,
+            }),
+            passed_on_retry: vec!["Tests".into()],
+            timing: crate::landed::CiTiming {
+                took_ms: Some(600_000),
+                queued_ms: Some(5_000),
+            },
         };
         let vis = Visibility {
             by_name: [("org/app".to_owned(), true)].into(),
@@ -1148,20 +1199,36 @@ mod tests {
                     "runs_from_ms": 1,
                     "changes": [{ "oid": "c".repeat(40), "pr": "unknown" }],
                     "changes_total": 1, "green_again": null, "still_red": true,
+                    "red_since_ms": null,
                 }],
                 "reverts": { "oid": "b".repeat(40), "pr": 41 }, "reverted_by": "unknown",
+                "pr_title": "Fix  the race", "pr_author": "sam",
+                "size": { "additions": 10, "deletions": 2, "changed_files": 3 },
+                "no_pr": false, "passed_on_retry": ["Tests"],
+                "ci_took_ms": 600_000, "ci_queued_ms": 5_000,
                 "trust": { "integrity": "untrusted", "confidentiality": "private" },
             })
         );
         let mut direct = row.clone();
         direct.pr = PrLink::None;
+        direct.pr_facts = None;
         direct.ci = Ci::NoRuns;
         direct.release = Release::Unknown;
         let v = landed(&direct, 5, &vis);
         assert_eq!(
-            (&v["pr"], &v["ci"], &v["release"]),
-            (&json!("direct"), &json!("no_runs"), &json!("unknown"))
+            (&v["pr"], &v["ci"], &v["release"], &v["no_pr"]),
+            (
+                &json!("direct"),
+                &json!("no_runs"),
+                &json!("unknown"),
+                &json!(true)
+            )
         );
+        // NEX-162: a force push skipped review even when its commit has a
+        // PR.
+        let mut forced = row.clone();
+        forced.kind = "force_push".into();
+        assert_eq!(landed(&forced, 5, &vis)["no_pr"], json!(true));
         // NEX-75: past the repo's CI retention, "no runs" may be deleted
         // history: unknown.
         let later = 5 + 90 * crate::ci::DAY_MS;
@@ -2149,6 +2216,10 @@ mod golden {
             reverts,
             reverted_by: crate::landed::RevertLink::None,
             retention: crate::ci::Retention::default(),
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
         }
     }
 
