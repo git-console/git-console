@@ -463,6 +463,8 @@ pub struct PrStatus {
     pub mergeable: OrUnknown<String>,
     /// Lines added and removed, and files changed, for `head` (NEX-160).
     pub size: OrUnknown<Size>,
+    /// Where the PR changes, from its file list for `head` (NEX-173).
+    pub areas: OrUnknown<Areas>,
     pub queue: OrUnknown<Option<Queue>>,
     pub required_checks: OrUnknown<Vec<String>>,
     /// `null`: no rule.
@@ -604,6 +606,119 @@ pub struct NextPr {
     pub mergeable: OrUnknown<String>,
     /// Lines added and removed, and files changed, for the head (NEX-160).
     pub size: OrUnknown<Size>,
+    /// Where the PR changes, from its file list for the head (NEX-173).
+    pub areas: OrUnknown<Areas>,
+    pub trust: Trust,
+}
+
+/// Where a PR changes (NEX-173): its files per area, from its file list
+/// for its head and base.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Areas {
+    /// Files per area, the most first.
+    pub areas: Vec<AreaCount>,
+    /// Files the list holds. Fewer than `total`: the list is cut, and
+    /// the areas count only the files it holds.
+    pub listed: u64,
+    /// Files GitHub counts for the head.
+    pub total: u64,
+    pub complete: bool,
+    /// When the file list was read.
+    pub read_at_ms: i64,
+}
+
+/// One area and its files.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct AreaCount {
+    /// `dir`; or a bucket: `tests`, `docs`, `generated` (lock and
+    /// generated files) or `ci` (GitHub Actions workflows).
+    pub kind: &'static str,
+    /// For `dir`: the folder, at most two levels deep; `""` for files at
+    /// the top of the repo. `null` for a bucket.
+    pub path: Option<String>,
+    pub files: u64,
+}
+
+// `ngt pr overlap` (NEX-173)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OverlapRecord {
+    Meta(OverlapMeta),
+    Group(OverlapGroup),
+    NotKnown(OverlapNotKnown),
+    End(OneEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct OverlapMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `owner/name` with --repo; `null`: every repo of my world.
+    pub repo: Option<String>,
+    /// Open PRs in my sections that were looked at, and their repos.
+    pub prs: usize,
+    pub repos: usize,
+    /// PRs in at least one group.
+    pub overlapping: usize,
+    /// PRs whose files are not known: each has a `not_known` record.
+    /// They may overlap; ngt cannot tell.
+    pub not_known: usize,
+    /// The oldest file list among the PRs whose files are known.
+    pub files_read_at_ms: Option<i64>,
+    /// Why the last file-list read of a section failed: lists there may
+    /// be older than their PRs' heads, and are then not known.
+    pub problems: Vec<String>,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// Open PRs on one repo and base branch that change the same files.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct OverlapGroup {
+    pub repo: String,
+    /// The base branch every PR of the group targets.
+    pub base: String,
+    /// The newest update first.
+    pub prs: Vec<OverlapPr>,
+    /// The files every PR of the group changes.
+    pub paths: Vec<String>,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct OverlapPr {
+    pub id: String,
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    pub draft: bool,
+    /// GitHub's `mergeable` for the PR's head against its base, verbatim:
+    /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN` (GitHub is still checking).
+    /// It says nothing about the other PRs of the group.
+    pub mergeable: OrUnknown<String>,
+    pub updated_at_ms: i64,
+    /// When its file list was read.
+    pub files_read_at_ms: i64,
+}
+
+/// An open PR whose files are not known: it may overlap.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct OverlapNotKnown {
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    /// `null`: not known.
+    pub base: Option<String>,
+    /// `not_read`: no file list read for its head and base yet; `cut`:
+    /// it has more files than ngt read (`listed` of `total`); `no_base`:
+    /// its head or base branch is not known.
+    pub why: &'static str,
+    pub listed: Option<u64>,
+    pub total: Option<u64>,
     pub trust: Trust,
 }
 
@@ -1054,6 +1169,7 @@ pub const COMMANDS: &[&str] = &[
     "search",
     "next",
     "pr status",
+    "pr overlap",
     "pr threads",
     "ci rerun",
     "ci failures",
@@ -1106,6 +1222,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "search" => generator().into_root_schema_for::<SearchRecord>(),
         "next" => generator().into_root_schema_for::<NextRecord>(),
         "pr status" => generator().into_root_schema_for::<PrStatusRecord>(),
+        "pr overlap" => generator().into_root_schema_for::<OverlapRecord>(),
         "pr threads" => generator().into_root_schema_for::<ThreadsRecord>(),
         "ci rerun" => generator().into_root_schema_for::<RerunRecord>(),
         "ci failures" => generator().into_root_schema_for::<FailuresRecord>(),

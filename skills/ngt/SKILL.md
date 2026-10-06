@@ -21,6 +21,7 @@ ngt pr status OWNER/NAME#N --ndjson [--sync]
 ngt ci rerun  OWNER/NAME#N --ndjson [--confirm PLAN_ID]
 ngt ci failures OWNER/NAME#N --ndjson [--max-bytes N]
 ngt pr threads OWNER/NAME#N --ndjson [--sync] [--unresolved] [--after CURSOR]
+ngt pr overlap --ndjson [--repo OWNER/NAME]
 ngt pr reply  OWNER/NAME#N THREAD --ndjson --body TEXT [--confirm PLAN_ID]
 ngt pr resolve OWNER/NAME#N THREAD --ndjson [--confirm PLAN_ID]
 ngt watch pr  OWNER/NAME#N --until checks|failure|ready|merged|review
@@ -36,7 +37,7 @@ ngt next      --ndjson [--sync]
 - A stream without an `end` record was cut. Do not trust it.
 - Without a shell, use the MCP server `ngt mcp` if the user added it
   (`ngt skill install` prints the line for each client). Its tools
-  `next`, `pr_status`, `pr_threads`, `ci_failures`, `activity`,
+  `next`, `pr_status`, `pr_threads`, `pr_overlap`, `ci_failures`, `activity`,
   `landed` and `search` run these commands and return their `--json`
   object; arguments are the flags (`max_bytes` for `--max-bytes`).
   `pr_write_plan` is the dry run of a write; the server sends no

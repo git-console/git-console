@@ -3,6 +3,8 @@
   "repository": {
    "pullRequest": {
     "headRefOid": "e15e40d099bb09c62c4bc549a0d58397917efb45",
+    "baseRefName": "trunk",
+    "changedFiles": 8,
     "files": {
      "totalCount": 8,
      "pageInfo": {
@@ -12,35 +14,59 @@
      "nodes": [
       {
        "path": "go.mod",
-       "viewerViewedState": "UNVIEWED"
+       "viewerViewedState": "UNVIEWED",
+       "additions": 1,
+       "deletions": 4,
+       "changeType": "MODIFIED"
       },
       {
        "path": "go.sum",
-       "viewerViewedState": "UNVIEWED"
+       "viewerViewedState": "UNVIEWED",
+       "additions": 0,
+       "deletions": 14,
+       "changeType": "MODIFIED"
       },
       {
        "path": "internal/build/build.go",
-       "viewerViewedState": "UNVIEWED"
+       "viewerViewedState": "UNVIEWED",
+       "additions": 0,
+       "deletions": 8,
+       "changeType": "MODIFIED"
       },
       {
        "path": "pkg/cmd/extension/browse/browse.go",
-       "viewerViewedState": "UNVIEWED"
+       "viewerViewedState": "UNVIEWED",
+       "additions": 20,
+       "deletions": 517,
+       "changeType": "MODIFIED"
       },
       {
        "path": "pkg/cmd/extension/browse/browse_test.go",
-       "viewerViewedState": "UNVIEWED"
+       "viewerViewedState": "UNVIEWED",
+       "additions": 106,
+       "deletions": 323,
+       "changeType": "MODIFIED"
       },
       {
        "path": "pkg/cmd/extension/browse/model.go",
-       "viewerViewedState": "UNVIEWED"
+       "viewerViewedState": "UNVIEWED",
+       "additions": 586,
+       "deletions": 0,
+       "changeType": "ADDED"
       },
       {
        "path": "pkg/cmd/extension/browse/model_test.go",
-       "viewerViewedState": "UNVIEWED"
+       "viewerViewedState": "UNVIEWED",
+       "additions": 617,
+       "deletions": 0,
+       "changeType": "ADDED"
       },
       {
        "path": "pkg/cmd/extension/command.go",
-       "viewerViewedState": "UNVIEWED"
+       "viewerViewedState": "UNVIEWED",
+       "additions": 2,
+       "deletions": 1,
+       "changeType": "MODIFIED"
       }
      ]
     }

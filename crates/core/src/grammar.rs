@@ -48,7 +48,7 @@ pub enum Command {
 
 const MCP_HELP: &str = "Serve the agent commands as MCP tools on stdin and stdout.
 
-For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, pr_status, pr_threads, ci_failures, activity, landed and search, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. The server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process. To add it to a client, run `ngt skill install`: it prints the line for each client.
+For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, pr_status, pr_threads, pr_overlap, ci_failures, activity, landed and search, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. The server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process. To add it to a client, run `ngt skill install`: it prints the line for each client.
 
 A client started from the desktop can give ngt a shorter PATH than your shell has, without gh: then each tool that reads GitHub fails with an auth error. Start ngt by its absolute path (`command -v ngt`) and set PATH in the server's env to a list that holds gh, for example: claude mcp add --scope user -e PATH=\"$PATH\" ngt -- /opt/homebrew/bin/ngt mcp";
 
@@ -331,6 +331,9 @@ pub enum PrCommand {
     /// A pull request's review threads, with the ID to resolve each.
     #[command(long_about = THREADS_HELP)]
     Threads(PrThreadsArgs),
+    /// Open pull requests that change the same files.
+    #[command(long_about = OVERLAP_HELP)]
+    Overlap(PrOverlapArgs),
     /// Approve the pull request, for its head commit. A write.
     #[command(after_long_help = WRITE_HELP)]
     Approve(PrTextWriteArgs),
@@ -359,6 +362,10 @@ pub enum PrCommand {
     #[command(after_long_help = WRITE_HELP)]
     RequestReview(PrReviewerArgs),
 }
+
+const OVERLAP_HELP: &str = "Open pull requests that change the same files.
+
+Reads only the cache: the open PRs in your sections and `ngt next`'s searches, grouped by the files they share. Only PRs on the same repo and base branch can overlap. A group is a set of PRs and the files every one of them changes; a PR can be in several groups. Each PR shows GitHub's mergeable for its own head against the base: it says nothing about the other PRs. A sync reads each open PR's first 100 changed files when its head moves (1 point for 50 PRs); a PR with more files, or whose files were not read yet, is listed as not known: it may overlap, ngt cannot tell. Opening such a PR in the TUI reads all its files. Run `ngt sync` first for fresh data.";
 
 const WRITE_HELP: &str = "Without --confirm nothing is sent: it reads the PR from GitHub, prints what it would send and a plan_id, and exits with status 6 (refused_write). With --confirm <plan_id> it sends the write once, if it is still the one that plan named: same head commit, same text, same thread or reviewer (else exit 11, plan_stale, and nothing is sent). In the TUI's : bar the command opens the confirmation dialog instead.";
 
@@ -453,7 +460,11 @@ impl PrCommand {
                 confirm: confirm.clone(),
             };
         Some(match self {
-            Self::List(_) | Self::Show(_) | Self::Status(_) | Self::Threads(_) => return None,
+            Self::List(_)
+            | Self::Show(_)
+            | Self::Status(_)
+            | Self::Threads(_)
+            | Self::Overlap(_) => return None,
             Self::Approve(a) => call(&a.pr, K::Approve, Some(&a.text), &a.confirm),
             Self::RequestChanges(a) => call(&a.pr, K::RequestChanges, Some(&a.text), &a.confirm),
             Self::Comment(a) => call(&a.pr, K::Comment, Some(&a.text), &a.confirm),
@@ -503,6 +514,13 @@ pub struct PrListArgs {
     /// The saved section with this title (case is ignored).
     #[arg(long, value_name = "TITLE", conflicts_with = "needs_review")]
     pub section: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
+pub struct PrOverlapArgs {
+    /// Only this repo (owner/name).
+    #[arg(long, value_name = "OWNER/NAME")]
+    pub repo: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
@@ -639,6 +657,12 @@ const BAR_ABOUT: &[(&str, &str, &str, bool)] = &[
         "pr",
         "threads",
         "Open a pull request with its review threads",
+        false,
+    ),
+    (
+        "pr",
+        "overlap",
+        "Show the open PRs that change the same files",
         false,
     ),
     (
@@ -1198,7 +1222,7 @@ mod tests {
     fn missing_subcommand_names_the_choices() {
         assert_eq!(
             missing_subcommand(&Bar::command(), &["pr"]),
-            "`pr` needs a subcommand: list, show, status, threads, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review"
+            "`pr` needs a subcommand: list, show, status, threads, overlap, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review"
         );
         assert_eq!(parse_bar("pr").unwrap(), BarOutcome::Choose("pr ".into()));
         assert_eq!(parse_bar(" pr ").unwrap(), BarOutcome::Choose("pr ".into()));

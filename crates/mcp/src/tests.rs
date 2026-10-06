@@ -164,6 +164,7 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
             "next",
             "pr_status",
             "pr_threads",
+            "pr_overlap",
             "ci_failures",
             "activity",
             "landed",
@@ -230,6 +231,11 @@ fn arguments_become_the_command_line() {
         ok("pr_threads", json!({ "pr": "o/r#1", "unresolved": true })),
         "ngt --json pr threads --unresolved --max-bytes=32768 -- o/r#1"
     );
+    assert_eq!(
+        ok("pr_overlap", json!({ "repo": "o/r" })),
+        "ngt --json pr overlap --repo=o/r"
+    );
+    assert_eq!(ok("pr_overlap", json!({})), "ngt --json pr overlap");
     assert_eq!(
         ok("ci_failures", json!({ "pr": "o/r#1", "max_bytes": 2048 })),
         "ngt --json ci failures --max-bytes=2048 -- o/r#1"

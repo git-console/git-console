@@ -1597,6 +1597,101 @@ pub(super) fn record_pr_viewed(
         .map_err(|e| Error::cache("commit viewed marks", e))
 }
 
+/// Store PRs' changed files (NEX-173), by node ID, in one transaction.
+/// Each list replaces the PR's stored one, unless that one was read
+/// later (and the clock did not step back), or it is a longer list for
+/// the same head and base: a cut list never replaces a whole one. A PR
+/// the cache does not hold is left out. Returns how many were stored.
+pub(super) fn record_pr_files(
+    conn: &mut Connection,
+    lists: &[(String, crate::files::FileList)],
+) -> Result<usize> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let mut stored = 0;
+    for (node_id, list) in lists {
+        let pk: Option<i64> = tx
+            .query_row(
+                "SELECT pk FROM pull_requests WHERE node_id = ?1",
+                [node_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| Error::cache("look up PR for its files", e))?;
+        let Some(pk) = pk else {
+            continue;
+        };
+        let changed = tx
+            .execute(
+                "INSERT INTO pr_file_lists
+                   (pr_pk, head_oid, base_ref, listed, total, areas_json, fetched_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (pr_pk) DO UPDATE SET
+                   head_oid = excluded.head_oid, base_ref = excluded.base_ref,
+                   listed = excluded.listed, total = excluded.total,
+                   areas_json = excluded.areas_json, fetched_at_ms = excluded.fetched_at_ms
+                 WHERE (excluded.fetched_at_ms >= pr_file_lists.fetched_at_ms
+                        OR pr_file_lists.fetched_at_ms > excluded.fetched_at_ms + ?8)
+                   AND NOT (excluded.head_oid = pr_file_lists.head_oid
+                            AND excluded.base_ref = pr_file_lists.base_ref
+                            AND excluded.listed < pr_file_lists.listed)",
+                params![
+                    pk,
+                    list.head_oid,
+                    list.base_ref,
+                    to_i64(list.files.len() as u64, "file count")?,
+                    to_i64(list.total, "file total")?,
+                    crate::files::Areas::to_json(&crate::files::areas(&list.files)),
+                    list.fetched_at_ms,
+                    CLOCK_STEP_MS
+                ],
+            )
+            .map_err(|e| Error::cache("store a file list", e))?;
+        if changed == 0 {
+            continue;
+        }
+        tx.execute("DELETE FROM pr_file_list_files WHERE pr_pk = ?1", [pk])
+            .map_err(|e| Error::cache("replace a file list", e))?;
+        let mut insert = tx
+            .prepare_cached(
+                "INSERT INTO pr_file_list_files (pr_pk, path, additions, deletions, change_type)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .map_err(|e| Error::cache("prepare a file list", e))?;
+        for f in &list.files {
+            insert
+                .execute(params![
+                    pk,
+                    f.path,
+                    to_i64(f.additions, "additions")?,
+                    to_i64(f.deletions, "deletions")?,
+                    f.change.map(crate::files::ChangeType::as_str)
+                ])
+                .map_err(|e| Error::cache("store a changed file", e))?;
+        }
+        stored += 1;
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit file lists", e))?;
+    Ok(stored)
+}
+
+/// The outcome of a section's file-list read (NEX-173): why it failed,
+/// or `None` after a good read. Stored lists stay either way.
+pub(super) fn record_files_error(
+    conn: &Connection,
+    section_key: &str,
+    error: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE sync_state SET files_error = ?2 WHERE scope = ?1",
+        params![section_scope(section_key), error],
+    )
+    .map_err(|e| Error::cache("store the file-list error", e))?;
+    Ok(())
+}
+
 /// Store blobs read for syntax colour (NEX-72), those a stored diff still
 /// names; a blob another fetch removed meanwhile is not kept. A stored
 /// blob never changes.

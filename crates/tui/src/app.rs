@@ -374,11 +374,16 @@ impl App {
 
     /// `[aliases]` from the config, checked there.
     /// The config's aliases, over the built-in `resync` (`sync --full`,
-    /// NEX-92): a user's alias of that name wins.
+    /// NEX-92) and `overlap` (`pr overlap`, NEX-173): a user's alias of
+    /// that name wins.
     pub fn set_aliases(&mut self, mut aliases: BTreeMap<String, String>) {
         aliases
             .entry("resync".into())
             .or_insert_with(|| "sync --full".into());
+        // `:overlap` (NEX-173): the map is a top-level view.
+        aliases
+            .entry("overlap".into())
+            .or_insert_with(|| "pr overlap".into());
         self.aliases = aliases;
     }
 
@@ -1030,6 +1035,14 @@ impl App {
                     let action = self.stack[0].show_section(i);
                     self.handle_action(action);
                 }
+            }
+            grammar::Command::Pr(PrCommand::Overlap(args)) => {
+                self.bar = None;
+                // Opened, the view asks for the map (`reopen`).
+                self.handle_action(Action::Top(Box::new(
+                    crate::components::overlap::OverlapView::new(args.repo),
+                )));
+                return Ok(());
             }
             // `pr status` in the TUI is the PR view: its Merge line says
             // why the PR waits (NEX-101).
@@ -2750,6 +2763,8 @@ mod tests {
                     opinions: None,
                     conversation: None,
                 }),
+                files: None,
+                overlap: None,
             })));
         }
         view

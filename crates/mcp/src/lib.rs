@@ -233,6 +233,15 @@ const TOOLS: &[ToolDef] = &[
         open_world: true,
     },
     ToolDef {
+        name: "pr_overlap",
+        title: "PRs that change the same files",
+        description: "Open pull requests in the user's sections that change the same files, by repo and base branch, with GitHub's mergeable; PRs whose files are not known come apart. The cache only.",
+        command: &["pr", "overlap"],
+        params: &[REPO],
+        records: &["pr overlap"],
+        open_world: false,
+    },
+    ToolDef {
         name: "ci_failures",
         title: "Why CI failed",
         description: "Why a pull request's CI failed: each failed check with its annotations and the log lines around each error. Reads GitHub.",

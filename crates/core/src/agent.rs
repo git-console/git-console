@@ -469,7 +469,8 @@ pub fn search_end(found: &crate::search::Found) -> Value {
 // `ngt pr status` (NEX-101): why one PR waits, as one record.
 
 /// Fields of a `pr_status` record that hold host text.
-pub const UNTRUSTED_PR_STATUS: &[&str] = &["repo", "summary", "blockers", "required_checks"];
+pub const UNTRUSTED_PR_STATUS: &[&str] =
+    &["repo", "summary", "blockers", "required_checks", "areas"];
 
 /// The PR a target names in this cache; `None` when an `owner/repo#n` is
 /// not in it. A target on another host is a usage error: the account's
@@ -657,7 +658,14 @@ fn blocker_record(b: &crate::merge::Blocker) -> r::Blocker {
 // `ngt next` (NEX-64): the PRs that wait on me, with a reason each.
 
 /// Fields of a `next` record that hold host text.
-pub const UNTRUSTED_NEXT: &[&str] = &["repo", "title", "author", "blockers", "waiting_error"];
+pub const UNTRUSTED_NEXT: &[&str] = &[
+    "repo",
+    "title",
+    "author",
+    "blockers",
+    "waiting_error",
+    "areas",
+];
 
 /// The `meta` record of `next`: each built-in search's freshness, and
 /// what ngt could not tell.
@@ -766,7 +774,127 @@ pub fn next_row(
         read_by_viewer: pr.details.as_ref().and_then(|d| d.read_by_viewer),
         mergeable: mergeable_record(crate::merge::mergeable(pr, None)),
         size: size_record(pr.details.as_ref()),
+        areas: areas_record(pr.details.as_ref()),
         trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
+    }))
+}
+
+/// Where the PR changes, from its file list for the head (NEX-173).
+fn areas_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<r::Areas> {
+    use crate::files::Area;
+    let Some(a) = d.and_then(|d| d.areas.as_ref()) else {
+        return OrUnknown::UNKNOWN;
+    };
+    OrUnknown::Known(r::Areas {
+        areas: a
+            .areas
+            .iter()
+            .map(|(area, n)| r::AreaCount {
+                kind: area.kind(),
+                path: match area {
+                    Area::Dir(d) => Some(clean(d)),
+                    _ => None,
+                },
+                files: *n,
+            })
+            .collect(),
+        listed: a.listed,
+        total: a.total,
+        complete: a.complete(),
+        read_at_ms: a.fetched_at_ms,
+    })
+}
+
+// `ngt pr overlap` (NEX-173): open PRs that change the same files.
+
+/// Fields of a `pr overlap` record that hold host text.
+pub const UNTRUSTED_OVERLAP: &[&str] = &["repo", "base", "prs", "paths", "title", "problems"];
+
+/// The `meta` record of `pr overlap`.
+pub fn overlap_meta(
+    account: &str,
+    repo: Option<&str>,
+    map: &crate::overlap::Map,
+    vis: &Visibility,
+) -> Value {
+    let trust = Trust::strictest(
+        map.groups
+            .iter()
+            .flat_map(|g| g.prs.iter().map(|m| m.pr.id.repo_db_id))
+            .chain(map.not_known.iter().map(|n| n.pr.id.repo_db_id))
+            .map(|id| Trust::host_text(vis.of_id(id))),
+    );
+    value(r::OverlapRecord::Meta(r::OverlapMeta {
+        schema: SCHEMA,
+        command: "pr overlap",
+        account: account.to_owned(),
+        read_at_ms: map.read_at_ms,
+        repo: repo.map(clean),
+        prs: map.prs,
+        repos: map.repos,
+        overlapping: map.overlapping(),
+        not_known: map.not_known.len(),
+        files_read_at_ms: map.oldest_files_ms,
+        problems: map.problems.iter().map(|p| clean(p)).collect(),
+        untrusted_fields: UNTRUSTED_OVERLAP,
+        trust,
+    }))
+}
+
+/// The rows of `pr overlap`: each group, then each PR not known.
+pub fn overlap_rows(map: &crate::overlap::Map, vis: &Visibility) -> Vec<Value> {
+    let groups = map.groups.iter().map(|g| {
+        value(r::OverlapRecord::Group(r::OverlapGroup {
+            repo: clean(&g.repo),
+            base: clean(&g.base),
+            prs: g
+                .prs
+                .iter()
+                .map(|m| r::OverlapPr {
+                    id: m.pr.id.to_string(),
+                    number: m.pr.id.number,
+                    title: clean(&m.pr.title),
+                    author: m.pr.author_login.as_deref().map(clean),
+                    draft: m.pr.is_draft,
+                    mergeable: mergeable_record(crate::merge::mergeable(&m.pr, None)),
+                    updated_at_ms: m.pr.updated_at_ms,
+                    files_read_at_ms: m.files_at_ms,
+                })
+                .collect(),
+            paths: g.paths.iter().map(|p| clean(p)).collect(),
+            trust: Trust::host_text(
+                g.prs
+                    .first()
+                    .map_or(Confidentiality::Unknown, |m| vis.of_id(m.pr.id.repo_db_id)),
+            ),
+        }))
+    });
+    let not_known = map.not_known.iter().map(|n| {
+        let (listed, total) = match n.why {
+            crate::overlap::Why::Cut { listed, total } => (Some(listed), Some(total)),
+            _ => (None, None),
+        };
+        value(r::OverlapRecord::NotKnown(r::OverlapNotKnown {
+            id: n.pr.id.to_string(),
+            repo: clean(&n.pr.pr_ref.full_name),
+            number: n.pr.id.number,
+            title: clean(&n.pr.title),
+            base: n.base.as_deref().map(clean),
+            why: n.why.code(),
+            listed,
+            total,
+            trust: Trust::host_text(vis.of_id(n.pr.id.repo_db_id)),
+        }))
+    });
+    groups.chain(not_known).collect()
+}
+
+/// The `end` record of `pr overlap`: every row, no cursor.
+pub fn overlap_end(rows: usize) -> Value {
+    value(r::OverlapRecord::End(r::OneEnd {
+        count: rows,
+        more: false,
+        next: None,
     }))
 }
 
@@ -848,6 +976,7 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Va
         merge_state: known(facts.and_then(|f| f.state.as_ref())),
         mergeable: mergeable_record(merge::mergeable(s, pr.detail.as_ref())),
         size: size_record(row),
+        areas: areas_record(row),
         queue: facts.map_or(OrUnknown::UNKNOWN, |f| {
             OrUnknown::Known(f.queue.as_ref().map(|q| r::Queue {
                 position: q.position,
@@ -1986,6 +2115,17 @@ mod golden {
                     changed_files: 8,
                 }),
                 mergeable: Some((ngt_proto::Mergeable::Conflicting, 3)),
+                // NEX-173: the shape of known areas, from a cut list.
+                areas: Some(crate::files::Areas {
+                    areas: vec![
+                        (crate::files::Area::Dir("src/api".into()), 3),
+                        (crate::files::Area::Tests, 2),
+                        (crate::files::Area::Dir(String::new()), 1),
+                    ],
+                    listed: 6,
+                    total: 9,
+                    fetched_at_ms: 4,
+                }),
             }),
             seen_ms: None,
         }
@@ -2165,6 +2305,8 @@ mod golden {
             detail: None,
             since_review: None,
             landing: None,
+            files: None,
+            overlap: None,
         };
         out.push(pr_status_meta("me@github.com", &view, 10, &vis));
         out.push(pr_status(&view, 10, &vis));

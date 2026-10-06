@@ -817,6 +817,18 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   schedule. To sync sooner, move this process's own claim
   (`Cache::move_events_claim`, only if it is still the one it wrote);
   setting `events_next_ms` alone meets the held claim and syncs nothing.
+- File lists (NEX-173): `files(first: 100)` on 50 PRs in `nodes(ids:)`
+  costs 1 point. In the section search it cost no time we could measure,
+  but the search reads every PR at each sync; a query of its own reads
+  only PRs with a new head or base. A list holds for its head and its
+  base (a retarget moves the merge base). A cut list never replaces a
+  longer one for the same head and base. Areas are stored with the list
+  (`areas_json`), so the list reads no files.
+- Two PRs open at once can take the same schema step: the one that
+  merges second renumbers its step after `git merge origin/main`, in
+  `schema.rs`, the upgrade test and `cache-schema.md`.
+- `serde_json::Value`'s `v["key"]` on a missing key inserts `null`: a
+  golden test that masks fields must use `get_mut`.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

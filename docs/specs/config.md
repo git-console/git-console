@@ -117,8 +117,9 @@ rr = "pr list --needs-review"
 ```
 
 `:mine` runs `pr list --section 'My PRs'`; `:rr --help` shows the help of
-`pr list`. One alias is built in: `resync` runs `sync --full` (NEX-92); an
-alias of your own with that name replaces it. Rules, each a config error
+`pr list`. Two aliases are built in: `resync` runs `sync --full` (NEX-92),
+and `overlap` runs `pr overlap` (NEX-173); an alias of your own with
+either name replaces it. Rules, each a config error
 when broken:
 
 - A name uses lower-case letters, digits, `-` and `_`.

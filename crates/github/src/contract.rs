@@ -222,6 +222,19 @@ fn cases() -> Vec<Case> {
                 json!({ "owner": "cli", "name": "cli", "number": 14578, "after": null }),
             ),
         },
+        // NEX-173: the first page of files of open PRs: one cut at 100
+        // of 195 files, two whole.
+        Case {
+            fixtures: &["file_lists_cli.json"],
+            replay: Replay::Graphql(
+                crate::file_lists::QUERY.into(),
+                json!({ "ids": [
+                    "PR_kwDODKw3uc7M9TOv",
+                    "PR_kwDODKw3uc8AAAABGI1NyQ",
+                    "PR_kwDODKw3uc6k7B-q",
+                ] }),
+            ),
+        },
         Case {
             fixtures: &["blobs_cli.json"],
             replay: Replay::Graphql(blob_query, blob_vars),

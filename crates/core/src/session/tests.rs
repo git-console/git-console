@@ -89,6 +89,13 @@ struct State {
     /// Answers for `viewed_files` (NEX-156), and how many calls came.
     viewed: Mutex<VecDeque<Result<crate::diff::ViewedFiles>>>,
     viewed_calls: AtomicU32,
+    /// The file list each `viewed_files` answer brings (NEX-173); with
+    /// none queued, none.
+    viewed_lists: Mutex<VecDeque<Option<crate::files::FileList>>>,
+    /// Answers for `pr_files` (NEX-173), and the PRs each asked for;
+    /// with none queued, the host returns no PR.
+    files: Mutex<VecDeque<Result<FileLists>>>,
+    file_calls: Mutex<Vec<Vec<String>>>,
     /// Answers for `blobs` (NEX-72), and the oids each call asked for.
     blobs: Mutex<VecDeque<Result<BlobAnswer>>>,
     blob_calls: Mutex<Vec<Vec<String>>>,
@@ -183,6 +190,9 @@ impl State {
             .collect()
     }
 }
+
+/// A `pr_files` answer (NEX-173).
+type FileLists = Vec<(String, crate::files::FileList)>;
 
 /// A `pr_states` answer.
 type States = Vec<(String, Option<PrState>)>;
@@ -300,11 +310,24 @@ impl Provider for Fake {
         _full_name: &str,
         _number: u64,
         _started_ms: i64,
-    ) -> Result<crate::diff::ViewedFiles> {
+    ) -> Result<(crate::diff::ViewedFiles, Option<crate::files::FileList>)> {
         self.0.request("viewed_files").await;
         self.0.viewed_calls.fetch_add(1, Ordering::SeqCst);
         let next = self.0.viewed.lock().unwrap().pop_front();
+        let list = self.0.viewed_lists.lock().unwrap().pop_front().flatten();
         next.unwrap_or_else(|| Err(Error::Internal("no viewed answer".into())))
+            .map(|v| (v, list))
+    }
+
+    async fn pr_files(
+        &self,
+        node_ids: &[String],
+        _started_ms: i64,
+    ) -> Result<Vec<(String, crate::files::FileList)>> {
+        self.0.request("pr_files").await;
+        self.0.file_calls.lock().unwrap().push(node_ids.to_vec());
+        let next = self.0.files.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Ok(Vec::new()))
     }
 
     async fn blobs(
@@ -7811,4 +7834,183 @@ async fn next_reads_details_after_alert_rounds() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+// NEX-173: each open PR's changed files.
+
+/// An open PR on `main` at `head`: its files are due until read.
+fn filed_pr(number: u64, head: char) -> PrRecord {
+    let mut p = waiting_pr(number);
+    let d = p.details.as_mut().unwrap();
+    d.head_sha = Some(head.to_string().repeat(40));
+    d.base_ref = Some("main".into());
+    p
+}
+
+fn file_list(head: char, paths: &[&str], total: u64) -> crate::files::FileList {
+    crate::files::FileList {
+        head_oid: head.to_string().repeat(40),
+        base_ref: "main".into(),
+        files: paths
+            .iter()
+            .map(|p| crate::files::ChangedFile {
+                path: (*p).into(),
+                additions: 1,
+                deletions: 1,
+                change: Some(crate::files::ChangeType::Modified),
+            })
+            .collect(),
+        total,
+        fetched_at_ms: 0,
+    }
+}
+
+/// A sync reads the files of the section's open PRs whose head has no
+/// list, in the background lane, newest first; the next sync with the
+/// same heads reads none. A failed read keeps every stored list and
+/// says why; the sync itself stands.
+#[tokio::test(start_paused = true)]
+async fn a_sync_reads_the_files_of_prs_with_a_new_head() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("file-lists-sync");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        {
+            let mut answers = state.answers.lock().unwrap();
+            answers.push_back(found(vec![filed_pr(1, 'a'), filed_pr(2, 'b')]));
+            answers.push_back(found(vec![filed_pr(1, 'a'), filed_pr(2, 'b')]));
+            answers.push_back(found(vec![filed_pr(1, 'c'), filed_pr(2, 'b')]));
+        }
+        {
+            let mut files = state.files.lock().unwrap();
+            files.push_back(Ok(vec![
+                ("PR_2".into(), file_list('b', &["src/a.rs"], 1)),
+                ("PR_1".into(), file_list('a', &["src/a.rs", "README.md"], 2)),
+            ]));
+            files.push_back(Err(Error::Internal("the files read failed".into())));
+        }
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(None, connect);
+        run.sync_done().await;
+        assert_eq!(
+            *state.file_calls.lock().unwrap(),
+            [vec!["PR_2".to_owned(), "PR_1".to_owned()]]
+        );
+        assert_eq!(
+            state.lanes_of("pr_files"),
+            [crate::provider::Lane::Background]
+        );
+        let one = cache.get_pr(pr_id(1)).await.unwrap().unwrap();
+        assert_eq!(one.files.as_ref().unwrap().files.len(), 2);
+        let overlap = one.overlap.unwrap();
+        assert_eq!(overlap.with.len(), 1, "both change src/a.rs");
+
+        // Same heads: nothing to read.
+        run.send(Command::Refresh).await;
+        run.until(|u| matches!(u, Update::Syncing(true))).await;
+        run.sync_done().await;
+        assert_eq!(state.file_calls.lock().unwrap().len(), 1);
+
+        // A new head on #1: its read fails; #2's list stays, #1's is not
+        // known for its new head, and the map says why.
+        tokio::time::sleep(schedule::MANUAL_GAP).await;
+        run.send(Command::Refresh).await;
+        run.until(|u| matches!(u, Update::Syncing(true))).await;
+        run.sync_done().await;
+        assert_eq!(
+            state.file_calls.lock().unwrap().last().unwrap(),
+            &vec!["PR_1".to_owned()]
+        );
+        assert!(
+            cache
+                .get_pr(pr_id(1))
+                .await
+                .unwrap()
+                .unwrap()
+                .files
+                .is_none()
+        );
+        assert!(
+            cache
+                .get_pr(pr_id(2))
+                .await
+                .unwrap()
+                .unwrap()
+                .files
+                .is_some()
+        );
+        let map = cache.overlap(None, clock()).await.unwrap();
+        assert_eq!(map.problems.len(), 1);
+        assert!(map.problems[0].contains("the files read failed"));
+        let last = last_section(&run.seen);
+        assert!(last.sync.as_ref().unwrap().last_error.is_none());
+        run.quit().await;
+    })
+    .await;
+}
+
+/// Opening a PR whose file list is not stored reads it whole in the
+/// background lane, through the Viewed reader, then shows the PR with
+/// it. A failed read says so.
+#[tokio::test(start_paused = true)]
+async fn opening_a_pr_reads_its_whole_file_list() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("file-lists-open");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![filed_pr(1, 'a'), filed_pr(2, 'b')], SEC).await;
+        let state = Arc::new(State::default());
+        state.answers.lock().unwrap().push_back(found(vec![]));
+        state.auto_details.store(true, Ordering::SeqCst);
+        state
+            .viewed
+            .lock()
+            .unwrap()
+            .push_back(Ok(crate::diff::ViewedFiles {
+                head_oid: "a".repeat(40),
+                files: vec![],
+                complete: false,
+                fetched_at_ms: 0,
+            }));
+        state
+            .viewed_lists
+            .lock()
+            .unwrap()
+            .push_back(Some(file_list('a', &["x.rs"], 1)));
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.sync_done().await;
+        run.send(Command::Open(pr_id(1))).await;
+        let shown = run
+            .until(|u| matches!(u, Update::Pr(p) if p.files.is_some()))
+            .await;
+        let Update::Pr(shown) = shown else {
+            unreachable!()
+        };
+        assert_eq!(shown.files.as_ref().unwrap().files[0].path, "x.rs");
+        assert_eq!(
+            state.lanes_of("viewed_files"),
+            [crate::provider::Lane::Background]
+        );
+        // Stored now: opening it again reads nothing.
+        run.send(Command::Open(pr_id(1))).await;
+        run.until(|u| matches!(u, Update::Pr(_))).await;
+        // #2 has no list; its read fails (no answer queued).
+        run.send(Command::Open(pr_id(2))).await;
+        let failed = run.until(|u| matches!(u, Update::FilesFailed { .. })).await;
+        assert!(matches!(failed, Update::FilesFailed { id, .. } if id == pr_id(2)));
+        assert_eq!(state.viewed_calls.load(Ordering::SeqCst), 2);
+        assert!(
+            cache
+                .get_pr(pr_id(2))
+                .await
+                .unwrap()
+                .unwrap()
+                .files
+                .is_none()
+        );
+        run.quit().await;
+    })
+    .await;
 }

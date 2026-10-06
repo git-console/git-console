@@ -1867,6 +1867,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         opinions: None,
         size: None,
         mergeable: None,
+        areas: None,
     };
     // Unread: a public repo may keep CI for only 1 day (NEX-104).
     let unread = Retention::default();
@@ -2101,10 +2102,12 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 36 to 3, as a cache from an older release would be.
+    // Undo steps 37 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE event_sync DROP COLUMN older_cursor;
+        "ALTER TABLE sync_state DROP COLUMN files_error;
+         DROP TABLE pr_file_list_files; DROP TABLE pr_file_lists;
+         ALTER TABLE event_sync DROP COLUMN older_cursor;
          ALTER TABLE pr_detail_state DROP COLUMN conversation_json;
          ALTER TABLE review_comments DROP COLUMN minimized_reason;
          ALTER TABLE review_comments DROP COLUMN is_minimized;
@@ -5561,4 +5564,349 @@ async fn an_old_busy_cache_reads_fast() {
     // NEX-159: read after each sync and each event read.
     time!("completion values", cache.completion_values(NOW));
     assert!(slow.is_empty(), "over 100 ms at p95: {slow:?}");
+}
+
+// NEX-173: each open PR's changed files, change areas and the overlap map.
+
+const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// An open PR with a known head and base.
+fn on_base(repo: u64, number: u64, head: &str, base: &str, updated: i64) -> PrRecord {
+    let mut p = with_ci(pr(repo, number, "t", updated), Some(CiState::Success), None);
+    let d = p.details.as_mut().unwrap();
+    d.head_sha = Some(head.into());
+    d.base_ref = Some(base.into());
+    p
+}
+
+fn file_list(
+    head: &str,
+    base: &str,
+    paths: &[&str],
+    total: u64,
+    at: i64,
+) -> crate::files::FileList {
+    crate::files::FileList {
+        head_oid: head.into(),
+        base_ref: base.into(),
+        files: paths
+            .iter()
+            .map(|p| crate::files::ChangedFile {
+                path: (*p).into(),
+                additions: 2,
+                deletions: 1,
+                change: Some(crate::files::ChangeType::Modified),
+            })
+            .collect(),
+        total,
+        fetched_at_ms: at,
+    }
+}
+
+fn paths_of(v: &PrView) -> Option<Vec<String>> {
+    v.files
+        .as_ref()
+        .map(|l| l.files.iter().map(|f| f.path.clone()).collect())
+}
+
+/// A file list holds only for the head and base it was read for; an
+/// older read and a cut read for the same head change nothing; a newer
+/// whole read replaces it, in one piece. The list's areas reach the
+/// row without its files.
+#[tokio::test]
+async fn file_lists_hold_for_their_head_and_never_get_shorter() {
+    let dir = Dir::new("file-lists");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            100,
+            true,
+            vec![on_base(1, 1, HEAD_A, "main", 10)],
+        ))
+        .await
+        .unwrap();
+    assert!(
+        cache
+            .get_pr(id(1, 1))
+            .await
+            .unwrap()
+            .unwrap()
+            .files
+            .is_none()
+    );
+    assert_eq!(cache.files_due("s".into(), 10).await.unwrap(), ["PR_1_1"]);
+
+    let whole = file_list(
+        HEAD_A,
+        "main",
+        &["src/api/a.rs", "tests/a.rs", "Cargo.lock"],
+        3,
+        200,
+    );
+    let stored = cache
+        .record_pr_files(vec![
+            ("PR_1_1".into(), whole.clone()),
+            ("PR_not_cached".into(), whole.clone()),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(stored, 1, "a PR the cache does not hold is left out");
+    let v = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert_eq!(
+        paths_of(&v).unwrap(),
+        ["Cargo.lock", "src/api/a.rs", "tests/a.rs"]
+    );
+    assert!(cache.files_due("s".into(), 10).await.unwrap().is_empty());
+    let areas = v.summary.details.as_ref().unwrap().areas.clone().unwrap();
+    assert_eq!(
+        crate::files::areas_line(&areas.areas, 5),
+        "generated 1 · src/api/ 1 · tests 1"
+    );
+    assert_eq!(
+        (areas.listed, areas.total, areas.fetched_at_ms),
+        (3, 3, 200)
+    );
+    let listed = cache.section("s".into(), 10).await.unwrap().prs;
+    assert_eq!(listed[0].details.as_ref().unwrap().areas, Some(areas));
+
+    // An older read changes nothing; nor does a cut one for the same head.
+    // Older, though longer: still nothing.
+    let older = file_list(HEAD_A, "main", &["w.rs", "x.rs", "y.rs", "z.rs"], 4, 150);
+    let cut = file_list(HEAD_A, "main", &["src/api/a.rs"], 3, 300);
+    cache
+        .record_pr_files(vec![("PR_1_1".into(), older), ("PR_1_1".into(), cut)])
+        .await
+        .unwrap();
+    let v = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert_eq!(paths_of(&v).unwrap().len(), 3);
+    assert_eq!(v.files.as_ref().unwrap().fetched_at_ms, 200);
+
+    // A new head: the stored list is not known for it, and is due.
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            400,
+            true,
+            vec![on_base(1, 1, HEAD_B, "main", 20)],
+        ))
+        .await
+        .unwrap();
+    let v = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert!(v.files.is_none(), "a list for another head is unknown");
+    assert_eq!(v.summary.details.as_ref().unwrap().areas, None);
+    assert_eq!(cache.files_due("s".into(), 10).await.unwrap(), ["PR_1_1"]);
+    // A cut list for the new head replaces the old head's whole list,
+    // and stays cut.
+    cache
+        .record_pr_files(vec![(
+            "PR_1_1".into(),
+            file_list(HEAD_B, "main", &["b.rs"], 250, 500),
+        )])
+        .await
+        .unwrap();
+    let v = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    let l = v.files.as_ref().unwrap();
+    assert_eq!((l.files.len(), l.total, l.complete()), (1, 250, false));
+    assert!(cache.files_due("s".into(), 10).await.unwrap().is_empty());
+
+    // A retargeted PR: unknown again.
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            600,
+            true,
+            vec![on_base(1, 1, HEAD_B, "release", 30)],
+        ))
+        .await
+        .unwrap();
+    assert!(
+        cache
+            .get_pr(id(1, 1))
+            .await
+            .unwrap()
+            .unwrap()
+            .files
+            .is_none()
+    );
+
+    // The schema refuses a list longer than its count.
+    let conn = Connection::open(cache.path()).unwrap();
+    assert!(
+        conn.execute("UPDATE pr_file_lists SET listed = total + 1", [],)
+            .is_err()
+    );
+    assert!(
+        conn.execute("UPDATE pr_file_list_files SET change_type = 'MODIFIED'", [],)
+            .is_err()
+    );
+}
+
+/// The overlap map: open PRs in my world on one repo and base, grouped
+/// by the files they share; cut and unread lists are not known; closed
+/// PRs and other bases stay out. The PR view says the same for one PR.
+#[tokio::test]
+async fn open_prs_overlap_on_their_repo_and_base() {
+    let dir = Dir::new("overlap");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut closed = on_base(1, 6, HEAD_A, "main", 60);
+    closed.state = PrState::Closed;
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            100,
+            true,
+            vec![
+                on_base(1, 1, HEAD_A, "main", 10),
+                on_base(1, 2, HEAD_A, "main", 20),
+                on_base(1, 3, HEAD_A, "main", 30),
+                on_base(1, 4, HEAD_A, "release", 40),
+                on_base(1, 5, HEAD_A, "main", 50),
+                closed,
+                on_base(1, 7, HEAD_A, "main", 70),
+                on_base(2, 8, HEAD_A, "main", 80),
+            ],
+        ))
+        .await
+        .unwrap();
+    let l = |paths: &[&str]| file_list(HEAD_A, "main", paths, paths.len() as u64, 200);
+    cache
+        .record_pr_files(vec![
+            ("PR_1_1".into(), l(&["a.rs", "b.rs"])),
+            ("PR_1_2".into(), l(&["a.rs", "b.rs", "c.rs"])),
+            ("PR_1_3".into(), l(&["c.rs"])),
+            (
+                "PR_1_4".into(),
+                file_list(HEAD_A, "release", &["a.rs"], 1, 200),
+            ),
+            (
+                "PR_1_5".into(),
+                file_list(HEAD_A, "main", &["a.rs"], 300, 200),
+            ),
+            ("PR_1_6".into(), l(&["a.rs"])),
+            ("PR_2_8".into(), l(&["a.rs"])),
+        ])
+        .await
+        .unwrap();
+    let map = cache.overlap(None, 900).await.unwrap();
+    let groups: Vec<(Vec<u64>, Vec<String>)> = map
+        .groups
+        .iter()
+        .map(|g| {
+            (
+                g.prs.iter().map(|m| m.pr.id.number).collect(),
+                g.paths.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            (vec![2, 1], vec!["a.rs".to_owned(), "b.rs".to_owned()]),
+            (vec![3, 2], vec!["c.rs".to_owned()]),
+        ]
+    );
+    assert_eq!(map.groups[0].base, "main");
+    assert_eq!(map.groups[0].repo, "org/repo1");
+    let not_known: Vec<(u64, &str)> = map
+        .not_known
+        .iter()
+        .map(|n| (n.pr.id.number, n.why.code()))
+        .collect();
+    assert_eq!(not_known, [(7, "not_read"), (5, "cut")]);
+    assert_eq!((map.prs, map.repos), (7, 2), "the closed PR is out");
+    assert_eq!(cache.overlap(Some(2), 900).await.unwrap().prs, 1);
+
+    let v = cache.get_pr(id(1, 2)).await.unwrap().unwrap();
+    let o = v.overlap.unwrap();
+    let with: Vec<(u64, Vec<String>)> = o
+        .with
+        .iter()
+        .map(|(p, paths)| (p.id.number, paths.clone()))
+        .collect();
+    assert_eq!(
+        with,
+        [
+            (1, vec!["a.rs".to_owned(), "b.rs".to_owned()]),
+            (3, vec!["c.rs".to_owned()])
+        ]
+    );
+    // #1 and #3 known; #5 (cut) and #7 (not read) not known; #4 is on
+    // another base, #6 closed, #8 in another repo.
+    assert_eq!((o.compared, o.not_known, o.complete), (2, 2, true));
+    assert!(!o.none());
+    // A PR with nothing shared, but others not known: never "none".
+    let v = cache.get_pr(id(1, 4)).await.unwrap().unwrap();
+    let o = v.overlap.unwrap();
+    assert!(o.with.is_empty() && o.compared == 0 && o.none());
+    // No overlap for a PR whose own list is not known, or that is closed.
+    assert!(
+        cache
+            .get_pr(id(1, 7))
+            .await
+            .unwrap()
+            .unwrap()
+            .overlap
+            .is_none()
+    );
+    assert!(
+        cache
+            .get_pr(id(1, 6))
+            .await
+            .unwrap()
+            .unwrap()
+            .overlap
+            .is_none()
+    );
+}
+
+/// NEX-173: the overlap map and a PR view read at the limit: 1,000 open
+/// PRs with 100 files each. Ignored: run by hand in release for the
+/// numbers (`--ignored --nocapture`).
+#[tokio::test]
+#[ignore = "timing; run by hand"]
+async fn overlap_of_a_thousand_prs_reads_fast() {
+    let dir = Dir::new("overlap-timing");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let prs: Vec<PrRecord> = (1..=1_000)
+        .map(|n| on_base(1, n, HEAD_A, "main", n as i64))
+        .collect();
+    cache
+        .record_section_fetch(fetch("s", 100, true, prs))
+        .await
+        .unwrap();
+    let lists: Vec<(String, crate::files::FileList)> = (1..=1_000u64)
+        .map(|n| {
+            let paths: Vec<String> = (0..90)
+                .map(|k| format!("crates/pr{n}/src/m{k}.rs"))
+                .chain((0..10).map(|k| format!("shared/a{}/mod.rs", (n * 7 + k) % 400)))
+                .collect();
+            let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+            (
+                format!("PR_1_{n}"),
+                file_list(HEAD_A, "main", &refs, 100, 200),
+            )
+        })
+        .collect();
+    let start = Instant::now();
+    for chunk in lists.chunks(50) {
+        cache.record_pr_files(chunk.to_vec()).await.unwrap();
+    }
+    let write = start.elapsed();
+    let start = Instant::now();
+    let map = cache.overlap(None, 300).await.unwrap();
+    let read = start.elapsed();
+    let start = Instant::now();
+    let v = cache.get_pr(id(1, 500)).await.unwrap().unwrap();
+    let pr = start.elapsed();
+    let start = Instant::now();
+    cache.section("s".into(), 1_000).await.unwrap();
+    let list = start.elapsed();
+    eprintln!(
+        "write 1,000 lists {write:?}; map {read:?} ({} groups); PR view {pr:?} ({} sharing); \
+         list {list:?}",
+        map.groups.len(),
+        v.overlap.unwrap().with.len()
+    );
 }

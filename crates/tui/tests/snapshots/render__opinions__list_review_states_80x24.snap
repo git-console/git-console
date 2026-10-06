@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt   <enter> open  <:> command  <?> help +10  <q> quit          synced 1m ago "
+" ngt   <enter> open  <:> command  <?> help +11  <q> quit          synced 1m ago "
 " [1 Needs my review (5)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
 " C R      # TITLE in org/api-gateway                            AUTHOR      UPD "
 " ✓ ✓     #1 GitHub says approved                                mkoenig      1h "

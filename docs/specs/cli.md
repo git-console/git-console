@@ -7,7 +7,7 @@ additive-only after 1.0.
 ## Output
 
 - Human text on a terminal. JSON when `--json` is given or stdout is not a
-  terminal. An output flag without a command is a usage error. `--ndjson` (`activity`, `landed`, `search`, `next`, `pr status`, `pr threads`, `ci rerun`, `ci failures`, `sync`): one JSON record per line.
+  terminal. An output flag without a command is a usage error. `--ndjson` (`activity`, `landed`, `search`, `next`, `pr status`, `pr threads`, `pr overlap`, `ci rerun`, `ci failures`, `sync`): one JSON record per line.
 - **Agent mode** (NEX-82, NEX-164): when a variable that only AI coding
   agents set is present (`AI_AGENT` or `AGENT` with a name of letters,
   digits, `-` and `_`; `CODEX_SANDBOX`, `CODEX_CI`, `CODEX_THREAD_ID`;
@@ -164,7 +164,7 @@ comes back after a restart. A file that cannot be read gives the
 default: drafts show.
 
 Views (NEX-158, as in k9s): `activity`, `landed`, `next`, `ci` (the
-board) and `search` open top-level views. A top-level view replaces
+board), `overlap` and `search` open top-level views. A top-level view replaces
 every view above the PR list, so the breadcrumb starts with it, and Esc
 goes back to the list. When the same view (with the same filter) is
 open already, ngt goes back to it and reads it again: no view is open
@@ -173,7 +173,7 @@ they open on top of the view they come from. `[` and Esc go back, `]`
 goes forward again, `-` switches between the last two views; opening a
 view drops what `]` would show. The keys follow one rule: a lowercase
 letter acts on the chosen item, Shift and a letter opens a view (`A`
-activity, `L` landed, `C` checks), and Ctrl and a letter switches
+activity, `L` landed, `C` checks, `O` overlap in the list), and Ctrl and a letter switches
 something on or off (Ctrl-D drafts; founder, 2026-10-05, as in k9s).
 
 | Command | TUI `:` bar | CLI |
@@ -189,6 +189,7 @@ something on or off (Ctrl-D drafts; founder, 2026-10-05, as in k9s).
 | `ci failures <PR> [--max-bytes N]` | Opens the PR's checks, as `ci <PR>`: `l` opens a failed job's log | Records (NEX-81): why the PR's CI failed. Reads the PR's detail from GitHub once (1 point), then for each failed check (the newest run of each, as GitHub's merge box counts) its annotations (REST, one call each) and, for a GitHub Actions job, its log (REST; a big log is read from its end, at most 4 MB). At most 10 failed jobs are read; the rest are listed with `log: not_read`. `annotation` records: only failures and warnings on a file and line (the runner's own notes on `.github`, and notices, are dropped). `job` records: the lines around each error line, in log order, then the failing step's last lines, all inside `--max-bytes` (default 32768, at least 1024) shared out evenly, errors first; the runner's closing "exit code" line reaches up 20 lines, where the cause is; the runner's cleanup after it is never printed. `truncated` says what did not fit. A log that cannot be read (gone after the retention, or the job still runs) is told on its job; a rate limit or a refused token stops the command. `--after`, `--fields`, `--limit` and `--sync` are usage errors (it always reads GitHub); records in `skills/ngt/references/records.md` |
 | `watch pr <PR> --until checks\|failure\|ready\|merged\|review [--interval SECS] [--timeout SECS]` | Says to run it in a shell | A stream of records (NEX-81), one per line whatever `--json` says, flushed as they come. Reads the PR's detail from GitHub every `--interval` (default 30 s, at least 10; 1 point each) and prints `meta`, then a `state` record each time the PR's state, head, check counts (the newest check of each kind, as the merge box counts), failed check names (at most 10), `pr status` verdict, newest review time or newest review comment change (the first read always prints one; nothing else prints, no heartbeat), then `end` (`outcome`, `polls`, `elapsed_ms`). It stops when the state comes (exit 0): `checks` every check finished (a PR with no checks yet has not), `failure` a check failed, `ready` the verdict is ready, `merged`, `review` a new review or review comment since the first read. A PR that closes or merges first ends it (exit 9, `watch_ended`); `--timeout` (default 1500 s) ends it (exit 10, `watch_timeout`). A network or host failure is ridden out up to 3 times in a row; a rate limit or a refused token stops it with that error and no `end` record. With `--until failure`, checks that all pass do not end the watch: a new push may still fail. `--after`, `--fields`, `--limit` and `--sync` are usage errors. Human output: one line per record |
 | `pr approve\|request-changes\|comment <PR> [--body TEXT \| --body-file PATH] [--confirm <PLAN_ID>]`, `pr reply <PR> <THREAD> (--body TEXT \| --body-file PATH) [--confirm <PLAN_ID>]`, `pr resolve\|unresolve <PR> <THREAD> [--confirm <PLAN_ID>]`, `pr ready\|draft <PR> [--confirm <PLAN_ID>]`, `pr request-review <PR> <LOGIN> [--confirm <PLAN_ID>]` | Finds and opens the PR, then the same dialog as its key (ADR 0019): `--body` fills in the text (else the editor opens), `<LOGIN>` the reviewer; only `y` sends. `<THREAD>` must be one of the PR's threads. `--body-file` and `--confirm` are usage errors here; read-only mode refuses at once | Review writes (NEX-45, ADR 0019). Each reads the PR from GitHub (1 point), then what the write depends on (its head, draft state, the viewer's pending review, past reviewers; 1 point). Without `--confirm`: records of what it would send with a `plan_id`, exit 6. `--confirm <plan_id>` sends it once, when head, text, thread, reviewer and pending review are still those of the dry run (else exit 11, `plan_stale`, nothing sent); then reads the PR again so the cache shows the result. `request-changes`, `comment` and `reply` need a text; `--body-file -` reads stdin (at most GitHub's 65,536 characters, UTF-8). `<THREAD>` is a `PRRT_…` ID from `pr threads`; a thread the PR does not hold is `not_found`. A write the PR does not allow is `usage` (2). A lost answer is `outcome: "unknown"` (exit 1): read the PR before you try again. `--after`, `--fields`, `--limit` and `--sync` are usage errors; in read-only mode `--confirm` exits 8 before it reads anything; records in `skills/ngt/references/records.md` |
+| `pr overlap [--repo OWNER/NAME]` (also `:overlap`, a built-in alias, and `O` in the list) | Opens the overlap view (NEX-173): one block per group, its repo, base branch and how many files its PRs change in common; under it each PR with its conflict mark (`↯` GitHub says it conflicts with the base, `?` GitHub still checks or ngt did not read it, blank: no conflict with the base), number, title, author and age; then the shared files (as many as fit, and how many more). Last, "Not known": each PR whose files are not known, and why (`not read yet`, `100 of 412 files read`, `base not known`). The header counts groups, PRs that overlap and PRs not known, and says why the last file read of a section failed. Only the cache: it reads itself again after each sync, on Back to it, and on `r`; its age is that of the oldest PR row it groups. Enter opens the chosen PR (which reads all its files when they are not known), `o` its files on GitHub | Records (NEX-173): open PRs in my sections (and `next`'s searches) that change the same files, from the cache. Only PRs of one repo and base branch overlap. A `group` is a set of PRs and the paths every one of them changes (`repo`, `base`, `prs` newest first, each with `mergeable` for its own head against the base, `paths`); a PR can be in several groups. A PR whose file list is not read for its head and base, is cut (more files than ngt read: `listed` of `total`), or whose base is not known gets a `not_known` record (`why`: `not_read`, `cut`, `no_base`): it may overlap, ngt cannot tell. `meta` counts `prs`, `repos`, `overlapping` and `not_known`, gives the oldest list's time (`files_read_at_ms`) and `problems` (why a section's last file read failed). `--repo` keeps one repo: a name that is not `owner/name` is `usage` (2), a repo not in the cache `not_found` (4). `--sync`, `--after`, `--fields` and `--limit` are usage errors: run `ngt sync` first. Human output: one line per group, then the PRs not known and a footer |
 | `pr status <PR> [--sync]` | Opens the PR; its Merge line says why it waits (NEX-79) | Records: why the PR waits, from the stored detail (`--sync` reads it from the host first); see "Agents" below |
 | `pr threads <PR> [--unresolved] [--after CURSOR] [--max-bytes N] [--sync]` | Opens the PR, whose view lists its threads | Records (NEX-81): the PR's review threads from the cache; `--sync` reads the PR's detail from GitHub first, once (1 point). Each `thread`: its ID (`PRRT_…`, what resolving it needs), path and lines, `resolved`, `outdated`, `viewer_can_resolve`, the last 8 lines of its diff (`hunk`), and its comments with author, `author_kind`, `association` (the author's tie to the repo, verbatim), time and body. Pending comments (the viewer's unsent review) are left out. Bodies are host text: cleaned line by line, cut at 4 KB (`body_truncated`), and `hidden_markup: true` when they hold an HTML comment or `<details>`. Threads come in the order their newest comment came, inside `--max-bytes` (default 32768, at least 8192); `end.more` and `end.next` page on with `--after`, and a later call with the last `next` gives only threads with a newer comment. A thread bigger than the budget still prints, with its newest comments (`comments_left_out`). Without a stored detail: `not_found` (4) with the hint to pass `--sync`. `--fields` and `--limit` are usage errors; records in `skills/ngt/references/records.md` |
 | `sync [--full [--repo R]]` | Syncs the section on screen now, like `r`; `--full` (or `:resync`) resyncs my world, and the activity and landed views say when it failed | Syncs every section, then my world, once; `--full` also resyncs; records per part (NEX-92); see "Agents" below. A rate limit (5) or a refused token (3) stops the run: what was not tried says `not synced: …` with that code. A rate limit holds every section in the cache, also for the TUI and other runs; while it holds, `sync` sends nothing for a held section and exits 5. A backoff after another failure does not hold a command (NEX-128) |
@@ -267,6 +268,13 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   lazily, so while it says UNKNOWN the command reads again after 5 s, at
   most 3 more times. Without a stored detail it is
   `not_found` (4). `--after`, `--fields` and `--limit` are refused (2).
+  `areas` (NEX-173, also in `next`) says where the PR changes:
+  `{areas: [{kind, path, files}], listed, total, complete, read_at_ms}`
+  from its file list for the head, or `"unknown"`. `kind` is `dir`
+  (`path`: the folder, two levels deep; `""` at the top) or a bucket:
+  `tests`, `docs`, `generated` (lock and generated files), `ci`
+  (`.github/workflows`). `complete: false`: the list is cut, and the
+  areas count only its first `listed` files.
 - `--fields a,b` keeps only those row fields (`type` stays); an unknown
   name is `usage`.
 - **`sync`** (NEX-92) reads the host: each configured section, then my
@@ -351,6 +359,7 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
   | `next` | `ngt next` | `sync` | with `sync` |
   | `pr_status` | `ngt pr status` | `pr`, `sync` | with `sync` |
   | `pr_threads` | `ngt pr threads` | `pr`, `unresolved`, `max_bytes`, `after`, `sync` | with `sync` |
+  | `pr_overlap` | `ngt pr overlap` | `repo` | no |
   | `ci_failures` | `ngt ci failures` | `pr`, `max_bytes` | yes |
   | `activity` | `ngt activity` | `repo`, `actor`, `type`, `since`, `after`, `limit`, `fields`, `sync` | with `sync` |
   | `landed` | `ngt landed` | `repo`, `since`, `fields`, `sync` | with `sync` |
@@ -358,7 +367,7 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
   | `pr_write_plan` | the dry run of `ngt pr approve`, `request-changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request-review` or `ci rerun` | `kind` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `ci_rerun`), `pr`, `body`, `thread`, `login` | yes |
 
   Every tool has `readOnlyHint: true`; `openWorldHint` is false only for
-  `search`. Descriptions are static text, never host or config text.
+  `search` and `pr_overlap`. Descriptions are static text, never host or config text.
 - **Results.** `structuredContent` is the command's `--json` object
   `{meta, items, end}`; the text block holds the same JSON. Its full
   schema is `ngt schema <command>` (`records::json_schema`); each tool's

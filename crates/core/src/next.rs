@@ -623,6 +623,7 @@ mod tests {
                 opinions: None,
                 size: None,
                 mergeable: None,
+                areas: None,
             }),
             seen_ms: None,
         }

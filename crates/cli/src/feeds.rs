@@ -439,6 +439,84 @@ pub async fn pr_status(
     })
 }
 
+/// Open PRs that change the same files (NEX-173), from the cache: the
+/// groups, then the PRs whose files are not known.
+pub async fn overlap(
+    args: &ngt_core::grammar::PrOverlapArgs,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    use ngt_core::text::clean;
+    let map = ngt_core::overlap::read(&src.cache, args.repo.as_deref(), src.now_ms).await?;
+    if out == OutputMode::Human {
+        let mut lines = Vec::new();
+        for g in &map.groups {
+            let prs: Vec<String> = g
+                .prs
+                .iter()
+                .map(|m| {
+                    let conflict = match ngt_core::merge::mergeable(&m.pr, None) {
+                        Some((m, _)) if m.as_str() == "conflicting" => " (conflicts with base)",
+                        _ => "",
+                    };
+                    format!("#{}{conflict}", m.pr.id.number)
+                })
+                .collect();
+            let shown: Vec<String> = g.paths.iter().take(5).map(|p| clean(p)).collect();
+            let more = g.paths.len().saturating_sub(shown.len());
+            lines.push(format!(
+                "{} → {}  {}  ·  {} {}: {}{}",
+                clean(&g.repo),
+                clean(&g.base),
+                prs.join(", "),
+                g.paths.len(),
+                if g.paths.len() == 1 { "file" } else { "files" },
+                shown.join(", "),
+                if more > 0 {
+                    format!(" and {more} more")
+                } else {
+                    String::new()
+                }
+            ));
+        }
+        if !map.not_known.is_empty() {
+            let cut = map
+                .not_known
+                .iter()
+                .filter(|n| matches!(n.why, ngt_core::overlap::Why::Cut { .. }))
+                .count();
+            lines.push(format!(
+                "{} open PRs not known ({cut} with more than 100 files): they may overlap",
+                map.not_known.len()
+            ));
+        }
+        for p in &map.problems {
+            lines.push(format!("the last file read failed: {}", clean(p)));
+        }
+        let read = map.oldest_files_ms.map_or(String::new(), |at| {
+            format!(" · files read {}", ngt_core::time::ago(src.now_ms, at))
+        });
+        lines.push(format!(
+            "{} groups · {} of {} open PRs overlap{read} · from the cache · {}",
+            map.groups.len(),
+            map.overlapping(),
+            map.prs,
+            src.account
+        ));
+        return Ok(lines.join("\n"));
+    }
+    let vis = src.cache.visibility().await?;
+    let rows = agent::overlap_rows(&map, &vis);
+    let end = agent::overlap_end(rows.len());
+    Ok(render(
+        out,
+        agent::overlap_meta(&src.account, args.repo.as_deref(), &map, &vis),
+        rows,
+        end,
+        None,
+    ))
+}
+
 /// `ngt ci failures` (NEX-81): the records, or per failed check its
 /// annotations and log lines in human output.
 pub fn failures(

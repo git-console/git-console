@@ -568,6 +568,42 @@ impl Cache {
             .await
     }
 
+    /// Store PRs' changed files by node ID, each replacing the PR's
+    /// stored list unless that one is newer or longer for the same head
+    /// (NEX-173). Returns how many were stored.
+    pub async fn record_pr_files(
+        &self,
+        lists: Vec<(String, crate::files::FileList)>,
+    ) -> Result<usize> {
+        self.call(move |conn| write::record_pr_files(conn, &lists))
+            .await
+    }
+
+    /// Why a section's last file-list read failed; `None` after a good
+    /// read (NEX-173).
+    pub async fn record_files_error(
+        &self,
+        section_key: String,
+        error: Option<String>,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_files_error(conn, &section_key, error.as_deref()))
+            .await
+    }
+
+    /// Open PRs of a section whose file list is due, at most `limit`, by
+    /// node ID (NEX-173).
+    pub async fn files_due(&self, section_key: String, limit: usize) -> Result<Vec<String>> {
+        self.call(move |conn| read::files_due(conn, &section_key, limit))
+            .await
+    }
+
+    /// The overlap map of my world's open PRs, or of one repo's (NEX-173).
+    pub async fn overlap(&self, repo: Option<u64>, now_ms: i64) -> Result<crate::overlap::Map> {
+        let host = self.account.host.clone();
+        self.call(move |conn| read::overlap_map(conn, &host, repo, now_ms))
+            .await
+    }
+
     /// Store blobs read for syntax colour (NEX-72).
     pub async fn record_blobs(
         &self,

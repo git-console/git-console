@@ -1,0 +1,9 @@
+query ($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    __typename
+    ... on PullRequest {
+      id headRefOid baseRefName changedFiles
+      files(first: 100) { totalCount nodes { path additions deletions changeType } }
+    }
+  }
+}

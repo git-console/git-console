@@ -665,6 +665,8 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
             detail: None,
             since_review: None,
             landing: None,
+            files: None,
+            overlap: None,
         },
     )));
     let keys = [
@@ -804,6 +806,8 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
             opinions: None,
             conversation: None,
         }),
+        files: None,
+        overlap: None,
     };
     let mut arrivals: Vec<Duration> = (0..20)
         .map(|_| {
@@ -1128,6 +1132,8 @@ fn job_log_budget(text: String) {
                 opinions: None,
                 conversation: None,
             }),
+            files: None,
+            overlap: None,
         },
     )));
     app.handle_key(KeyEvent::from(KeyCode::Char('l')));
@@ -1376,6 +1382,88 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
         "pr view with a long description: first frame {first:?}; key to frame: median {median:?}, p99 {p99:?}, max {max:?}"
     );
     assert!(first < BUDGET, "first frame {first:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// NEX-173: the overlap map at its limit: 1,000 open PRs with 100 files
+/// each, on one base, ten of each PR's files shared with others, and 50
+/// PRs not known. Its arrival (rows laid out on the UI loop) and every key
+/// fit the budget. The grouping runs on the cache thread; its time is
+/// printed.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
+    use ngt_core::overlap::{Files, Input, Why};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Char('O')));
+    let n = ngt_core::session::LIST_LIMIT as u64;
+    let inputs: Vec<Input> = (0..n + 50)
+        .map(|i| {
+            let mut pr = queue::pr(i);
+            pr.id.repo_db_id = 1;
+            let files = if i >= n {
+                Err(Why::Cut {
+                    listed: 100,
+                    total: 300,
+                })
+            } else {
+                let mut paths: Vec<String> = (0..90)
+                    .map(|k| format!("crates/pr{i}/src/module_{k}/file.rs"))
+                    .chain((0..10).map(|k| format!("shared/area_{}/mod.rs", (i * 7 + k) % 400)))
+                    .collect();
+                paths.sort();
+                Ok(Files {
+                    paths,
+                    fetched_at_ms: 1,
+                })
+            };
+            Input {
+                pr,
+                base: Some("main".into()),
+                files,
+            }
+        })
+        .collect();
+    let start = Instant::now();
+    let map = ngt_core::overlap::map(inputs, 2, vec![]);
+    let grouping = start.elapsed();
+    assert!(map.groups.len() > 100, "{} groups", map.groups.len());
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let update = ngt_core::session::Update::Overlap(std::sync::Arc::new(map.clone()));
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!(
+        "overlap: {} groups grouped in {grouping:?}; arrival median {arrival:?}; key to frame: \
+         median {median:?}, p99 {p99:?}",
+        map.groups.len()
+    );
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }

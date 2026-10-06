@@ -247,6 +247,16 @@ where
         Command::Activity(_) | Command::Landed(_) | Command::Sync(_)
     );
     let status = matches!(command, Command::Pr(PrCommand::Status(_)));
+    let overlap = matches!(command, Command::Pr(PrCommand::Overlap(_)));
+    let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
+    if overlap && (paging || cli.sync) {
+        return Err(Error::Usage(
+            "`pr overlap` reads only the cache and prints every group: it takes --json or \
+             --ndjson, and none of --after, --fields, --limit or --sync; run `ngt sync` first \
+             for fresh data"
+                .into(),
+        ));
+    }
     let threads = matches!(command, Command::Pr(PrCommand::Threads(_)));
     if threads && (cli.fields.is_some() || cli.limit.is_some()) {
         return Err(Error::Usage(
@@ -265,7 +275,6 @@ where
             ..
         })
     );
-    let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
     // Review writes (NEX-45) print records and always read GitHub.
     let write = match command {
         Command::Pr(p) => p.write(),
@@ -330,11 +339,11 @@ where
                 .into(),
         ));
     }
-    if !feed && !status && !threads && !rerun && !search && !next && cli.feed_flags() {
+    if !feed && !status && !threads && !rerun && !search && !next && !overlap && cli.feed_flags() {
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
              print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr threads`, \
-             `ci rerun`, `ci failures`, `sync` and the review writes"
+             `pr overlap`, `ci rerun`, `ci failures`, `sync` and the review writes"
                 .into(),
         ));
     }
@@ -417,6 +426,10 @@ where
             feeds::threads(&target, args, after, out, &src)
                 .await
                 .map(Printed::from)
+        }
+        Command::Pr(PrCommand::Overlap(args)) => {
+            let src = source(Fetch::Nothing).await?;
+            feeds::overlap(args, out, &src).await.map(Printed::from)
         }
         Command::Pr(PrCommand::Status(args)) => {
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;

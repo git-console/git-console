@@ -59,6 +59,9 @@ pub struct PrDetailsView {
     /// fetch that read it. `None`: not read for this head, or a value new
     /// to ngt. `Mergeable::Unknown` is GitHub's: it is still checking.
     pub mergeable: Option<(Mergeable, i64)>,
+    /// Where the PR changes (NEX-173), from its file list for `head_sha`
+    /// and `base_ref`. `None`: not read for them.
+    pub areas: Option<crate::files::Areas>,
 }
 
 impl PrDetailsView {
@@ -218,6 +221,13 @@ pub struct PrView {
     /// For a merged PR: its commits on the default branch, with CI and
     /// release (NEX-51). `None` for a PR that is not merged.
     pub landing: Option<crate::landed::PrLanding>,
+    /// Its changed files for the head and base the row holds (NEX-173).
+    /// `None`: not read for them.
+    pub files: Option<std::sync::Arc<crate::files::FileList>>,
+    /// The open PRs on its repo and base that change the same files
+    /// (NEX-173). `None`: the PR is not open, or its files or base are
+    /// not known.
+    pub overlap: Option<crate::overlap::ForPr>,
 }
 
 /// What the last detail fetch stored (NEX-26).
@@ -274,9 +284,11 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     CASE WHEN p.size_head = p.head_sha THEN p.deletions END,
     CASE WHEN p.size_head = p.head_sha THEN p.changed_files END,
     CASE WHEN p.mergeable_head = p.head_sha THEN p.mergeable END,
-    CASE WHEN p.mergeable_head = p.head_sha THEN p.mergeable_at_ms END";
+    CASE WHEN p.mergeable_head = p.head_sha THEN p.mergeable_at_ms END,
+    (SELECT json_array(l.areas_json, l.listed, l.total, l.fetched_at_ms) FROM pr_file_lists l
+      WHERE l.pr_pk = p.pk AND l.head_oid = p.head_sha AND l.base_ref = p.base_ref)";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 41;
+const COLUMN_COUNT: usize = 42;
 
 pub(super) fn section(
     conn: &Connection,
@@ -917,6 +929,13 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
             };
             // Parsed here, off the UI loop (NEX-161).
             let doc = std::sync::Arc::new(crate::markdown::Doc::parse(&body));
+            let files = file_list(conn, pk)?;
+            let overlap = match &files {
+                Some(own) if summary.state == PrState::Open => {
+                    Some(pr_overlap(conn, host, pk, &summary, own)?)
+                }
+                _ => None,
+            };
             Ok(Some(PrView {
                 summary,
                 body,
@@ -925,6 +944,8 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 detail,
                 since_review,
                 landing,
+                files: files.map(std::sync::Arc::new),
+                overlap,
             }))
         }
     }
@@ -2132,6 +2153,9 @@ struct Raw {
     changed_files: Option<i64>,
     mergeable: Option<String>,
     mergeable_at_ms: Option<i64>,
+    /// NEX-173: `[areas_json, listed, total, fetched_at_ms]` of the file
+    /// list for the row's head and base; NULL otherwise.
+    areas: Option<String>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -2178,11 +2202,26 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         changed_files: row.get(38).map_err(e)?,
         mergeable: row.get(39).map_err(e)?,
         mergeable_at_ms: row.get(40).map_err(e)?,
+        areas: row.get(41).map_err(e)?,
     })
 }
 
 fn corrupt(what: &str, value: &str) -> Error {
     Error::Internal(format!("cache holds an invalid {what}: `{value}`"))
+}
+
+/// A file list's stored areas with its counts and time (NEX-173), as
+/// `COLUMNS` reads them.
+fn stored_areas(json: &str) -> Result<crate::files::Areas> {
+    let bad = || corrupt("change areas", json);
+    let (areas, listed, total, fetched_at_ms): (String, u64, u64, i64) =
+        serde_json::from_str(json).map_err(|_| bad())?;
+    Ok(crate::files::Areas {
+        areas: crate::files::Areas::from_json(&areas).ok_or_else(bad)?,
+        listed,
+        total,
+        fetched_at_ms,
+    })
 }
 
 fn positive(v: i64, what: &str) -> Result<u64> {
@@ -2280,6 +2319,7 @@ impl Raw {
                     )),
                     _ => None,
                 },
+                areas: self.areas.as_deref().map(stored_areas).transpose()?,
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(
                         |(commit_oid, submitted_at_ms)| crate::review::ReviewedAt {
@@ -3075,4 +3115,266 @@ pub(super) fn retention_due(
         Ok((positive(id, "repo ID")?, name))
     })
     .collect()
+}
+
+/// Open PRs of a section whose file list is due (NEX-173): none stored
+/// for the head and base the row holds. Node IDs, newest update first.
+pub(super) fn files_due(conn: &Connection, section_key: &str, limit: usize) -> Result<Vec<String>> {
+    conn.prepare_cached(
+        "SELECT p.node_id FROM section_members m
+         JOIN pull_requests p ON p.pk = m.pr_pk
+         LEFT JOIN pr_file_lists l ON l.pr_pk = p.pk
+         WHERE m.section_key = ?1 AND p.state = 'open'
+           AND p.head_sha IS NOT NULL AND p.base_ref IS NOT NULL
+           AND (l.pr_pk IS NULL OR l.head_oid IS NOT p.head_sha OR l.base_ref IS NOT p.base_ref)
+         ORDER BY p.updated_at_ms DESC, p.pk
+         LIMIT ?2",
+    )
+    .and_then(|mut s| {
+        s.query_map(
+            params![section_key, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| r.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<String>>>()
+    })
+    .map_err(|e| Error::cache("read PRs whose files are due", e))
+}
+
+/// A PR's stored file list, only for the head and base its row holds
+/// now (NEX-173); paths sorted.
+fn file_list(conn: &Connection, pk: i64) -> Result<Option<crate::files::FileList>> {
+    use crate::files::{ChangeType, ChangedFile, FileList};
+    let head = conn
+        .prepare_cached(
+            "SELECT l.head_oid, l.base_ref, l.total, l.fetched_at_ms
+             FROM pr_file_lists l JOIN pull_requests p ON p.pk = l.pr_pk
+             WHERE l.pr_pk = ?1 AND l.head_oid = p.head_sha AND l.base_ref = p.base_ref",
+        )
+        .and_then(|mut s| {
+            s.query_row([pk], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })
+            .optional()
+        })
+        .map_err(|e| Error::cache("read a file list", e))?;
+    let Some((head_oid, base_ref, total, fetched_at_ms)) = head else {
+        return Ok(None);
+    };
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT path, additions, deletions, change_type FROM pr_file_list_files
+             WHERE pr_pk = ?1 ORDER BY path",
+        )
+        .map_err(|e| Error::cache("prepare a file list", e))?;
+    let rows = stmt
+        .query_map([pk], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read a file list", e))?;
+    let count = |v: i64, what: &str| u64::try_from(v).map_err(|_| corrupt(what, &v.to_string()));
+    let mut files = Vec::new();
+    for row in rows {
+        let (path, additions, deletions, change) =
+            row.map_err(|e| Error::cache("read a changed file", e))?;
+        let change = change
+            .map(|c| ChangeType::from_stored(&c).ok_or_else(|| corrupt("change type", &c)))
+            .transpose()?;
+        files.push(ChangedFile {
+            path,
+            additions: count(additions, "additions")?,
+            deletions: count(deletions, "deletions")?,
+            change,
+        });
+    }
+    Ok(Some(FileList {
+        head_oid,
+        base_ref,
+        files,
+        total: count(total, "file total")?,
+        fetched_at_ms,
+    }))
+}
+
+/// "Open PRs in my world" (NEX-173): open PRs in a section. `o` is the
+/// PR.
+const IN_WORLD: &str = "o.state = 'open'
+    AND EXISTS (SELECT 1 FROM section_members m WHERE m.pr_pk = o.pk)";
+/// The stored file list `l` of the PR `o` holds for its head and base,
+/// and is whole.
+const LIST_HOLDS: &str = "l.head_oid = o.head_sha AND l.base_ref = o.base_ref
+    AND l.listed = l.total";
+
+/// One open PR's overlap with the other open PRs in my world on its repo
+/// and base (NEX-173), from its own list `own`.
+fn pr_overlap(
+    conn: &Connection,
+    host: &Host,
+    pk: i64,
+    pr: &PrSummary,
+    own: &crate::files::FileList,
+) -> Result<crate::overlap::ForPr> {
+    let repo = to_i64(pr.id.repo_db_id, "repo ID")?;
+    let base = own.base_ref.as_str();
+    let (others, known): (i64, i64) = conn
+        .prepare_cached(&format!(
+            "SELECT count(*), coalesce(sum(l.pr_pk IS NOT NULL AND {LIST_HOLDS}), 0)
+             FROM pull_requests o LEFT JOIN pr_file_lists l ON l.pr_pk = o.pk
+             WHERE o.repo_db_id = ?1 AND o.base_ref = ?2 AND o.pk <> ?3 AND {IN_WORLD}"
+        ))
+        .and_then(|mut s| s.query_row(params![repo, base, pk], |r| Ok((r.get(0)?, r.get(1)?))))
+        .map_err(|e| Error::cache("count the open PRs on a base", e))?;
+    let mut stmt = conn
+        .prepare_cached(&format!(
+            "SELECT o.pk, f2.path FROM pr_file_list_files f1
+             JOIN pr_file_list_files f2 ON f2.path = f1.path AND f2.pr_pk <> f1.pr_pk
+             JOIN pr_file_lists l ON l.pr_pk = f2.pr_pk
+             JOIN pull_requests o ON o.pk = f2.pr_pk
+             WHERE f1.pr_pk = ?1 AND o.repo_db_id = ?2 AND o.base_ref = ?3
+               AND {LIST_HOLDS} AND {IN_WORLD}
+             ORDER BY o.pk, f2.path"
+        ))
+        .map_err(|e| Error::cache("prepare shared files", e))?;
+    let rows = stmt
+        .query_map(params![pk, repo, base], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| Error::cache("read shared files", e))?;
+    let mut shared: Vec<(i64, Vec<String>)> = Vec::new();
+    for row in rows {
+        let (other, path) = row.map_err(|e| Error::cache("read a shared file", e))?;
+        match shared.last_mut() {
+            Some((o, paths)) if *o == other => paths.push(path),
+            _ => shared.push((other, vec![path])),
+        }
+    }
+    drop(stmt);
+    let sql = format!(
+        "SELECT {COLUMNS} FROM pull_requests p
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         WHERE p.pk = ?1"
+    );
+    let mut with = Vec::with_capacity(shared.len());
+    for (other, paths) in shared {
+        let raw = conn
+            .prepare_cached(&sql)
+            .and_then(|mut s| s.query_row([other], |row| Ok(raw(row))))
+            .map_err(|e| Error::cache("read an overlapping PR", e))?;
+        with.push((raw?.into_summary(host)?.0, paths));
+    }
+    with.sort_by(|a, b| {
+        b.1.len()
+            .cmp(&a.1.len())
+            .then(b.0.updated_at_ms.cmp(&a.0.updated_at_ms))
+            .then(a.0.id.number.cmp(&b.0.id.number))
+    });
+    let others = usize::try_from(others).unwrap_or(0);
+    let known = usize::try_from(known).unwrap_or(0);
+    Ok(crate::overlap::ForPr {
+        base: base.to_owned(),
+        with,
+        compared: known,
+        not_known: others.saturating_sub(known),
+        complete: own.complete(),
+    })
+}
+
+/// The overlap map (NEX-173): open PRs in my world, of one repo or all,
+/// grouped by the files they share. One read transaction.
+pub(super) fn overlap_map(
+    conn: &Connection,
+    host: &Host,
+    repo: Option<u64>,
+    now_ms: i64,
+) -> Result<crate::overlap::Map> {
+    use crate::overlap::{Files, Input, Why};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let repo = repo.map(|r| to_i64(r, "repo ID")).transpose()?;
+    let sql = format!(
+        "SELECT {COLUMNS}, o.pk,
+                l.pr_pk IS NOT NULL AND l.head_oid = o.head_sha AND l.base_ref = o.base_ref,
+                l.listed, l.total, l.fetched_at_ms
+         FROM pull_requests o
+         JOIN pull_requests p ON p.pk = o.pk
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         LEFT JOIN pr_file_lists l ON l.pr_pk = o.pk
+         WHERE {IN_WORLD} AND (?1 IS NULL OR o.repo_db_id = ?1)
+         ORDER BY o.updated_at_ms DESC, o.pk DESC"
+    );
+    let mut stmt = tx
+        .prepare_cached(&sql)
+        .map_err(|e| Error::cache("prepare the overlap map", e))?;
+    let rows = stmt
+        .query_map(params![repo], |row| {
+            let c = COLUMN_COUNT;
+            Ok((
+                raw(row),
+                row.get::<_, i64>(c)?,
+                row.get::<_, Option<bool>>(c + 1)?,
+                row.get::<_, Option<i64>>(c + 2)?,
+                row.get::<_, Option<i64>>(c + 3)?,
+                row.get::<_, Option<i64>>(c + 4)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read the overlap map", e))?;
+    let mut read = Vec::new();
+    for row in rows {
+        read.push(row.map_err(|e| Error::cache("read an open PR", e))?);
+    }
+    drop(stmt);
+    let mut paths = tx
+        .prepare_cached("SELECT path FROM pr_file_list_files WHERE pr_pk = ?1 ORDER BY path")
+        .map_err(|e| Error::cache("prepare changed files", e))?;
+    let mut inputs = Vec::with_capacity(read.len());
+    for (raw, pk, holds, listed, total, fetched) in read {
+        let pr = raw?.into_summary(host)?.0;
+        let base = pr.details.as_ref().and_then(|d| d.base_ref.clone());
+        let head = pr.details.as_ref().and_then(|d| d.head_sha.as_ref());
+        let files = match (holds, listed, total, fetched) {
+            _ if base.is_none() || head.is_none() => Err(Why::NoBase),
+            (Some(true), Some(listed), Some(total), Some(fetched_at_ms)) => {
+                if listed < total {
+                    Err(Why::Cut {
+                        listed: u64::try_from(listed).unwrap_or(0),
+                        total: u64::try_from(total).unwrap_or(0),
+                    })
+                } else {
+                    let list = paths
+                        .query_map([pk], |r| r.get::<_, String>(0))
+                        .and_then(|rows| rows.collect::<rusqlite::Result<Vec<String>>>())
+                        .map_err(|e| Error::cache("read changed files", e))?;
+                    Ok(Files {
+                        paths: list,
+                        fetched_at_ms,
+                    })
+                }
+            }
+            _ => Err(Why::NotRead),
+        };
+        inputs.push(Input { pr, base, files });
+    }
+    drop(paths);
+    let problems = tx
+        .prepare_cached(
+            "SELECT DISTINCT files_error FROM sync_state
+             WHERE files_error IS NOT NULL AND scope LIKE 'section:%' ORDER BY 1",
+        )
+        .and_then(|mut s| {
+            s.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()
+        })
+        .map_err(|e| Error::cache("read file-list errors", e))?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(crate::overlap::map(inputs, now_ms, problems))
 }

@@ -821,6 +821,39 @@ ALTER TABLE pr_detail_state ADD COLUMN conversation_json TEXT
 ALTER TABLE event_sync ADD COLUMN older_cursor TEXT
   CHECK (older_cursor IS NULL OR (older_cursor <> '' AND complete_since_ms IS NOT NULL));
 "#,
+    // Step 37 (NEX-173): each PR's changed files, for the head and base
+    // they were read for, ordered by their own fetch start. One read
+    // replaces the list. `listed` fewer than `total` (GitHub's count):
+    // the list is cut. A list for another head or base is unknown on
+    // read. `areas_json`: the change areas of the listed files, kept so
+    // the list reads them without the files. `files_error`: why a
+    // section's last file-list read failed.
+    r#"
+CREATE TABLE pr_file_lists (
+  pr_pk         INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  head_oid      TEXT NOT NULL
+                CHECK (length(head_oid) IN (40, 64) AND head_oid NOT GLOB '*[^0-9a-f]*'),
+  base_ref      TEXT NOT NULL CHECK (base_ref <> ''),
+  listed        INTEGER NOT NULL CHECK (listed >= 0),
+  total         INTEGER NOT NULL CHECK (total >= listed),
+  areas_json    TEXT NOT NULL
+                CHECK (json_valid(areas_json) AND json_type(areas_json) = 'array'),
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE pr_file_list_files (
+  pr_pk       INTEGER NOT NULL REFERENCES pr_file_lists (pr_pk) ON DELETE CASCADE,
+  path        TEXT NOT NULL CHECK (path <> ''),
+  additions   INTEGER NOT NULL CHECK (additions >= 0),
+  deletions   INTEGER NOT NULL CHECK (deletions >= 0),
+  change_type TEXT
+              CHECK (change_type IN ('added', 'changed', 'copied', 'deleted', 'modified', 'renamed')),
+  PRIMARY KEY (pr_pk, path)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX pr_file_list_files_path ON pr_file_list_files (path);
+
+ALTER TABLE sync_state ADD COLUMN files_error TEXT CHECK (files_error <> '');
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

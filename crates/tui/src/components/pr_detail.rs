@@ -163,6 +163,11 @@ const DIFF: usize = 14;
 const BROWSE: usize = 15;
 const CI: usize = 16;
 
+/// Areas the Areas line names; the rest are counted (NEX-173).
+const AREAS_SHOWN: usize = 6;
+/// Overlapping PRs the Shared line names (NEX-173).
+const SHARED_SHOWN: usize = 4;
+
 pub struct PrDetailView {
     pr: PrSummary,
     /// `None` until the body loads.
@@ -214,6 +219,10 @@ pub struct PrDetailView {
     full: bool,
     /// `t`: the thread outline, a filter over the threads.
     outline: Option<Filter>,
+    /// The open PRs on its base that change the same files (NEX-173).
+    overlap: Option<ngt_core::overlap::ForPr>,
+    /// Why the last read of its file list failed (NEX-173).
+    files_error: Option<String>,
 }
 
 impl PrDetailView {
@@ -307,6 +316,8 @@ impl PrDetailView {
             doc: None,
             full: false,
             outline: None,
+            overlap: None,
+            files_error: None,
         }
     }
 }
@@ -702,12 +713,14 @@ impl PrDetailView {
                     ))
             )),
             self.size_line(ctx),
+            self.areas_line(ctx),
             Line::raw(""),
         ]);
         // Why it waits (NEX-79): open PRs only.
         if p.state == PrState::Open {
             lines.extend(self.merge_line(ctx, cols));
             lines.push(self.base_line(ctx));
+            lines.extend(self.shared_line(ctx, cols));
         }
         match &p.details {
             None => {
@@ -976,6 +989,132 @@ impl PrDetailView {
                 )),
             ]),
         }
+    }
+
+    /// Where the PR changes (NEX-173): its files per area, from its file
+    /// list for the head. A cut list says how much it counts.
+    fn areas_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let label = Span::raw(" Areas  ");
+        if let Some(e) = &self.files_error {
+            return Line::from(vec![
+                label,
+                Span::styled(
+                    format!("{} files not read: {}", t.icons.bad, clean(e)),
+                    t.alert,
+                ),
+            ]);
+        }
+        let Some(a) = self.pr.details.as_ref().and_then(|d| d.areas.as_ref()) else {
+            return Line::from(vec![
+                label,
+                Span::styled(
+                    format!(
+                        "{} not known (files not read for this head yet)",
+                        t.icons.unknown
+                    ),
+                    t.dim,
+                ),
+            ]);
+        };
+        let mut spans = vec![
+            label,
+            Span::raw(clean(&ngt_core::files::areas_line(&a.areas, AREAS_SHOWN))),
+        ];
+        if !a.complete() {
+            spans.push(Span::styled(
+                format!(" (first {} of {} files)", a.listed, a.total),
+                t.warn,
+            ));
+        }
+        Line::from(spans)
+    }
+
+    /// The open PRs on its base that change the same files (NEX-173).
+    /// "No file in common" only when every list, its own too, is whole.
+    fn shared_line(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        // Wrapped rows start under the text, not under "Shared".
+        const LABEL: &str = " Shared ";
+        let text = Line::from(self.shared_spans(ctx));
+        wrap_line(&text, cols.saturating_sub(LABEL.len()))
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut row)| {
+                let lead = if i == 0 { LABEL } else { "        " };
+                row.spans.insert(0, Span::raw(lead));
+                row
+            })
+            .collect()
+    }
+
+    fn shared_spans(&self, ctx: &Ctx<'_>) -> Vec<Span<'static>> {
+        let t = ctx.theme;
+        let Some(o) = &self.overlap else {
+            return vec![Span::styled(
+                format!(
+                    "{} not known (files not read for this head yet)",
+                    t.icons.unknown
+                ),
+                t.dim,
+            )];
+        };
+        let base = clean(&o.base);
+        let mut spans = Vec::new();
+        // Its own list, when cut: how much of it was compared.
+        let first = self
+            .pr
+            .details
+            .as_ref()
+            .and_then(|d| d.areas.as_ref())
+            .filter(|_| !o.complete)
+            .map(|a| a.listed);
+        if o.with.is_empty() {
+            let others = count(o.compared, "other open PR");
+            spans.push(Span::raw(match first {
+                _ if o.compared == 0 && o.not_known == 0 => {
+                    format!("no other open PR on {base} in your sections")
+                }
+                None => format!("no file in common with {others} on {base}"),
+                Some(n) => format!("none of its first {n} files in common with {others} on {base}"),
+            }));
+        } else {
+            let refs: Vec<String> = o
+                .with
+                .iter()
+                .take(SHARED_SHOWN)
+                .map(|(pr, paths)| {
+                    format!("#{} ({})", pr.pr_ref.number, count(paths.len(), "file"))
+                })
+                .collect();
+            let more = o.with.len().saturating_sub(refs.len());
+            spans.push(Span::styled(
+                format!(
+                    "{} on {base} change the same files: ",
+                    count(o.with.len(), "open PR")
+                ),
+                t.notable,
+            ));
+            spans.push(Span::raw(refs.join(", ")));
+            if more > 0 {
+                spans.push(Span::raw(format!(" and {more} more")));
+            }
+        }
+        if !o.complete && !o.with.is_empty() {
+            spans.push(Span::styled(
+                match first {
+                    Some(n) => format!(" · only its first {n} files compared"),
+                    None => " · only its first files compared".to_owned(),
+                },
+                t.warn,
+            ));
+        }
+        if o.not_known > 0 {
+            spans.push(Span::styled(
+                format!(" · {} not known", count(o.not_known, "open PR")),
+                t.warn,
+            ));
+        }
+        spans
     }
 
     /// Conflicts with the base branch (NEX-160), from GitHub's
@@ -1753,6 +1892,10 @@ impl Component for PrDetailView {
                 self.node_id = Some(view.node_id.clone());
                 self.since_review = view.since_review.clone();
                 self.landing = view.landing.clone();
+                self.overlap = view.overlap.clone();
+                if view.files.is_some() {
+                    self.files_error = None;
+                }
                 if self.body.as_deref() != Some(view.body.as_str()) {
                     self.body_rows.replace([None, None]);
                 }
@@ -1775,6 +1918,9 @@ impl Component for PrDetailView {
                 self.detail_error = Some(message.clone());
             }
             Update::PrMissing(id) if *id == self.pr.id => self.missing = true,
+            Update::FilesFailed { id, message } if *id == self.pr.id => {
+                self.files_error = Some(message.clone());
+            }
             Update::Reading(r) => self.reading = r.pr.as_ref() == Some(&self.pr.id),
             // A fresher list row for this PR replaces the fields (not the body).
             Update::Section(v) => {

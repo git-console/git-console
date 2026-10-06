@@ -17,6 +17,7 @@ pub mod landed;
 pub mod list_view;
 pub mod log;
 pub mod next;
+pub mod overlap;
 pub mod popup;
 pub mod pr_detail;
 pub mod pr_list;

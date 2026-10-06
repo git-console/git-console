@@ -10,6 +10,7 @@ pub mod client;
 #[cfg(test)]
 mod contract;
 pub mod detail;
+pub mod file_lists;
 pub mod files;
 mod gate;
 pub mod landed;
@@ -193,8 +194,19 @@ impl Provider for GitHub {
         full_name: &str,
         number: u64,
         started_ms: i64,
-    ) -> Result<ngt_core::diff::ViewedFiles> {
+    ) -> Result<(
+        ngt_core::diff::ViewedFiles,
+        Option<ngt_core::files::FileList>,
+    )> {
         viewed::viewed_files(&self.client, full_name, number, started_ms).await
+    }
+
+    async fn pr_files(
+        &self,
+        node_ids: &[String],
+        started_ms: i64,
+    ) -> Result<Vec<(String, ngt_core::files::FileList)>> {
+        file_lists::file_lists(&self.client, node_ids, started_ms).await
     }
 
     async fn since_review(

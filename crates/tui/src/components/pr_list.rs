@@ -22,7 +22,7 @@ use std::cell::Cell;
 use super::input::{LineInput, Outcome};
 use super::list_view::{ListCursor, Viewport};
 use super::status::{Fresh, Message};
-use super::text::{clean, fit, right, width};
+use super::text::{clean, fit, fit_middle, right, width};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -116,6 +116,14 @@ const KEYS: &[Entry] = &[
         label: "diff",
         priority: 4,
     },
+    // Shift opens a view (NEX-158): the open PRs that change the same
+    // files (NEX-173).
+    Entry {
+        keys: &[Key::char('O')],
+        hint: "O",
+        label: "overlap",
+        priority: 5,
+    },
     crate::keys::COPY,
     // Ctrl switches (founder, 2026-10-05, NEX-159), as in k9s: lowercase
     // acts on the item, Shift opens a view.
@@ -137,7 +145,8 @@ const SECTION: usize = 6;
 const BROWSE: usize = 7;
 const CI: usize = 8;
 const DIFF: usize = 9;
-const DRAFTS: usize = 11;
+const OVERLAP: usize = 10;
+const DRAFTS: usize = 12;
 
 /// The `/` filter: the text being typed, and the last filter that parsed.
 struct FilterState {
@@ -710,6 +719,8 @@ struct Columns {
     size: usize,
     /// Files changed (NEX-160).
     files: usize,
+    /// Where it changes most (NEX-173).
+    area: usize,
     comments: usize,
     created: usize,
     updated: usize,
@@ -720,6 +731,12 @@ const SIZE_CELLS: usize = 11;
 /// From 200 columns the title stops here, and the labels get the rest
 /// (NEX-160): a longer title row is mostly blank.
 const TITLE_CAP: usize = 80;
+/// From this width the list shows the area with the most changed files
+/// (NEX-173): at 200 columns every cell is taken, and the title keeps its
+/// 80.
+const AREA_FROM: usize = 220;
+/// `src/api/ +2`: the area, and how many more.
+const AREA_CELLS: usize = 18;
 
 impl Columns {
     /// Lead space and the glyphs, each with a space after it.
@@ -737,6 +754,7 @@ impl Columns {
                 self.labels,
                 self.size,
                 self.files,
+                self.area,
                 self.comments,
                 self.created,
                 self.updated,
@@ -771,6 +789,7 @@ fn columns(total: u16, one_repo: bool) -> Columns {
         },
         size: if wide { SIZE_CELLS } else { 0 },
         files: if full { 5 } else { 0 },
+        area: if total >= AREA_FROM { AREA_CELLS } else { 0 },
         comments: if wide { 4 } else { 0 },
         created: if wide { 4 } else { 0 },
         updated: 4,
@@ -909,6 +928,9 @@ impl Component for PrListView {
                 return self
                     .selected()
                     .map_or(Action::Consumed, |p| Action::Diff(Box::new(p.clone())));
+            }
+            OVERLAP => {
+                return Action::Top(Box::new(crate::components::overlap::OverlapView::new(None)));
             }
             DRAFTS => {
                 let keep = self.selected().map(|p| p.id.clone());
@@ -1104,7 +1126,7 @@ impl Component for PrListView {
         };
         header.push_str(&fit(&title, c.title, ell));
         header.push(' ');
-        for (w, name) in [(c.labels, "LABELS"), (c.author, "AUTHOR")] {
+        for (w, name) in [(c.labels, "LABELS"), (c.author, "AUTHOR"), (c.area, "AREA")] {
             if w > 0 {
                 header.push_str(&fit(name, w, ell));
                 header.push(' ');
@@ -1333,6 +1355,24 @@ fn row(
             (Some(a), false) => a.clone(),
         };
         spans.extend(marked(fit(&author, c.author, ell), marks, mark));
+        spans.push(Span::raw(" "));
+    }
+    if c.area > 0 {
+        // NEX-173: the area with the most files, and how many more; dim
+        // when the list is cut, `?` when not read for the head.
+        match pr.details.as_ref().and_then(|d| d.areas.as_ref()) {
+            Some(a) if !a.areas.is_empty() => {
+                let mut text = a.areas[0].0.label();
+                if a.areas.len() > 1 {
+                    text.push_str(&format!(" +{}", a.areas.len() - 1));
+                }
+                let style = if a.complete() { Style::new() } else { t.warn };
+                let text = fit(&fit_middle(&text, c.area, ell), c.area, ell);
+                spans.push(Span::styled(text, style));
+            }
+            Some(_) => spans.push(Span::styled(fit("-", c.area, ell), t.dim)),
+            None => spans.push(Span::styled(fit("?", c.area, ell), t.dim)),
+        }
         spans.push(Span::raw(" "));
     }
     if c.size > 0 {

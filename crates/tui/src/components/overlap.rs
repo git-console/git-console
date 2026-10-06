@@ -1,0 +1,506 @@
+//! `:overlap` (NEX-173): the open PRs in my world that change the same
+//! files, grouped by repo, base and shared files, with GitHub's conflict
+//! state of each PR. Only the cache: the header says how old it is. PRs
+//! whose files are not known come last: they may overlap. Enter opens a
+//! PR; opening one whose files are not known reads them all.
+
+use std::cell::Cell;
+use std::sync::Arc;
+
+use crossterm::event::KeyCode;
+use ngt_core::cache::PrSummary;
+use ngt_core::overlap::{Map, Why};
+use ngt_core::session::{Command, Update};
+use ngt_core::web::Page;
+use ngt_proto::Mergeable;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::status::{Fresh, count as plural};
+use super::text::{clean, fit, fit_middle, width, wrap_line};
+use super::{Component, Ctx};
+use crate::action::Action;
+use crate::event::AppEvent;
+use crate::format::ago;
+use crate::keys::{Entry, HELP_ONLY, Key};
+
+pub const NAME: &str = "overlap";
+
+const KEYS: &[Entry] = &[
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
+        label: "move",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "open",
+        priority: 1,
+    },
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "first/last",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('r')],
+        hint: "r",
+        label: "read again",
+        priority: 2,
+    },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 3,
+    },
+    crate::keys::COPY,
+];
+
+const MOVE: usize = 0;
+const OPEN: usize = 1;
+const ENDS: usize = 2;
+const READ: usize = 3;
+const BROWSE: usize = 4;
+
+/// The author's cells in a PR row.
+const AUTHOR_CELLS: usize = 16;
+
+/// Shared files shown under a group; the rest are counted.
+const PATHS_SHOWN: usize = 3;
+
+/// One row of the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    /// A group's repo, base and how many files it shares.
+    Group(usize),
+    /// A PR of a group: (group, member).
+    Member(usize, usize),
+    /// A group's shared files.
+    Paths(usize),
+    Blank,
+    /// No group: why.
+    NoGroup,
+    /// The heading of the PRs whose files are not known.
+    NotKnownHead,
+    NotKnown(usize),
+}
+
+pub struct OverlapView {
+    /// `--repo`: only this repo.
+    repo: Option<String>,
+    map: Option<Arc<Map>>,
+    error: Option<String>,
+    /// A section syncs now (NEX-157).
+    syncing: bool,
+    /// Every row, built once per map; only the rows on screen are drawn.
+    rows: Vec<Row>,
+    /// The rows that hold a PR, in order: the cursor moves over these.
+    items: Vec<usize>,
+    /// The chosen item, and the first row drawn.
+    sel: usize,
+    top: Cell<usize>,
+}
+
+impl OverlapView {
+    pub fn new(repo: Option<String>) -> Self {
+        Self {
+            repo,
+            map: None,
+            error: None,
+            syncing: false,
+            rows: Vec::new(),
+            items: Vec::new(),
+            sel: 0,
+            top: Cell::new(0),
+        }
+    }
+
+    fn read(&self) -> Command {
+        Command::Overlap(self.repo.clone())
+    }
+
+    fn pr_at(&self, row: usize) -> Option<&PrSummary> {
+        let map = self.map.as_ref()?;
+        match self.rows.get(row)? {
+            Row::Member(g, m) => Some(&map.groups[*g].prs[*m].pr),
+            Row::NotKnown(i) => Some(&map.not_known[*i].pr),
+            _ => None,
+        }
+    }
+
+    fn chosen(&self) -> Option<&PrSummary> {
+        self.items.get(self.sel).and_then(|r| self.pr_at(*r))
+    }
+
+    /// Lay out the rows of a new map; keep the cursor on the same PR.
+    fn build(&mut self) {
+        let before = self.chosen().map(|p| p.id.clone());
+        self.rows.clear();
+        self.items.clear();
+        let Some(map) = self.map.clone() else {
+            return;
+        };
+        if map.groups.is_empty() {
+            self.rows.extend([Row::NoGroup, Row::Blank]);
+        }
+        for (g, group) in map.groups.iter().enumerate() {
+            self.rows.push(Row::Group(g));
+            for m in 0..group.prs.len() {
+                self.items.push(self.rows.len());
+                self.rows.push(Row::Member(g, m));
+            }
+            self.rows.push(Row::Paths(g));
+            self.rows.push(Row::Blank);
+        }
+        if !map.not_known.is_empty() {
+            self.rows.push(Row::NotKnownHead);
+            for i in 0..map.not_known.len() {
+                self.items.push(self.rows.len());
+                self.rows.push(Row::NotKnown(i));
+            }
+        }
+        self.sel = before
+            .and_then(|id| {
+                self.items
+                    .iter()
+                    .position(|r| self.pr_at(*r).is_some_and(|p| p.id == id))
+            })
+            .unwrap_or(0);
+    }
+
+    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let Some(map) = &self.map else {
+            return vec![match &self.error {
+                Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
+                None => Line::styled(format!(" Reading{}", t.icons.ellipsis), t.dim),
+            }];
+        };
+        let scope = match &self.repo {
+            Some(r) => clean(r),
+            None => plural(map.repos as u64, "repo", "repos"),
+        };
+        let mut counts = format!(
+            "{} · {} of {} overlap",
+            plural(map.groups.len() as u64, "group", "groups"),
+            map.overlapping(),
+            plural(map.prs as u64, "open PR", "open PRs"),
+        );
+        if !map.not_known.is_empty() {
+            counts.push_str(&format!(", {} not known", map.not_known.len()));
+        }
+        let mut out = vec![Line::from(vec![
+            Span::styled(format!(" Overlap in {scope} · "), t.title),
+            Span::raw(counts),
+        ])];
+        for p in &map.problems {
+            out.push(Line::styled(
+                format!(" {} the last file read failed: {}", t.icons.bad, clean(p)),
+                t.alert,
+            ));
+        }
+        if let Some(e) = &self.error {
+            out.push(Line::styled(
+                format!(" {} {}", t.icons.bad, clean(e)),
+                t.alert,
+            ));
+        }
+        out
+    }
+
+    /// One PR: its conflict mark, number, title, author and age.
+    fn pr_line(pr: &PrSummary, note: Option<String>, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let (mark, style) = match pr.details.as_ref().and_then(|d| d.mergeable) {
+            Some((Mergeable::Conflicting, _)) => (t.icons.conflict, t.alert),
+            Some((Mergeable::Mergeable, _)) => (" ", t.dim),
+            Some((Mergeable::Unknown, _)) | None => (t.icons.unknown, t.dim),
+        };
+        let number = format!("#{}", pr.pr_ref.number);
+        let draft = if pr.is_draft { "[draft] " } else { "" };
+        let author = pr
+            .author_login
+            .as_deref()
+            .map_or_else(|| "ghost".to_owned(), clean);
+        let age = ago(ctx.now_ms, pr.updated_at_ms);
+        let note = note.unwrap_or_default();
+        // Lead, mark, number and gaps, author (16 cells) and age.
+        let fixed = 3 + 1 + 1 + number.len() + 2 + 2 + AUTHOR_CELLS + 2 + age.len() + 1;
+        let title_w = cols.saturating_sub(fixed + note.len());
+        Line::from(vec![
+            Span::raw("   "),
+            Span::styled(mark, style),
+            Span::raw(" "),
+            Span::styled(number, t.title),
+            Span::raw("  "),
+            Span::raw(fit(
+                &format!("{draft}{}", clean(&pr.title)),
+                title_w,
+                t.icons.ellipsis,
+            )),
+            Span::styled(note, t.warn),
+            Span::raw("  "),
+            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.dim),
+            Span::styled(format!("  {age}"), t.dim),
+        ])
+    }
+
+    fn line(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let Some(map) = &self.map else {
+            return Line::default();
+        };
+        match row {
+            Row::Group(g) => {
+                let group = &map.groups[g];
+                Line::from(vec![
+                    Span::styled(format!(" {}", clean(&group.repo)), t.title),
+                    Span::raw(format!(
+                        " onto {} · {} change the same {}",
+                        clean(&group.base),
+                        plural(group.prs.len() as u64, "PR", "PRs"),
+                        match group.paths.len() {
+                            1 => "file".to_owned(),
+                            n => format!("{n} files"),
+                        },
+                    )),
+                ])
+            }
+            Row::Member(g, m) => Self::pr_line(&map.groups[g].prs[m].pr, None, cols, ctx),
+            Row::Paths(g) => {
+                let group = &map.groups[g];
+                // As many whole paths as fit, then how many more; the
+                // first is cut in the middle when it alone is too long.
+                let lead = 5;
+                let room = cols.saturating_sub(lead);
+                let mut shown: Vec<String> = Vec::new();
+                let mut used = 0;
+                for (i, p) in group.paths.iter().take(PATHS_SHOWN).enumerate() {
+                    let p = clean(p);
+                    let rest = group.paths.len() - i - 1;
+                    let tail = if rest > 0 {
+                        format!(" and {rest} more").len()
+                    } else {
+                        0
+                    };
+                    let sep = if shown.is_empty() { 0 } else { 2 };
+                    if used + sep + width(&p) + tail <= room {
+                        used += sep + width(&p);
+                        shown.push(p);
+                    } else if shown.is_empty() {
+                        shown.push(fit_middle(
+                            &p,
+                            room.saturating_sub(tail).max(8),
+                            t.icons.ellipsis,
+                        ));
+                        break;
+                    } else {
+                        break;
+                    }
+                }
+                let more = group.paths.len() - shown.len();
+                let mut text = format!("{}{}", " ".repeat(lead), shown.join(", "));
+                if more > 0 {
+                    text.push_str(&format!(" and {more} more"));
+                }
+                Line::styled(fit(&text, cols, t.icons.ellipsis), t.dim)
+            }
+            Row::Blank => Line::default(),
+            Row::NoGroup => Line::styled(
+                match (map.prs, map.not_known.len()) {
+                    (0, _) => "   No open PR in your sections.",
+                    (_, 0) => "   No two open PRs on one base change the same file.",
+                    _ => "   No two open PRs whose files are known change the same file.",
+                },
+                t.dim,
+            ),
+            Row::NotKnownHead => Line::styled(
+                format!(
+                    " Not known ({}): files not read, or more than {} · they may overlap",
+                    map.not_known.len(),
+                    ngt_core::files::FIRST_PAGE
+                ),
+                t.warn,
+            ),
+            Row::NotKnown(i) => {
+                let n = &map.not_known[i];
+                let note = match n.why {
+                    Why::NotRead => " · not read yet".to_owned(),
+                    Why::Cut { listed, total } => format!(" · {listed} of {total} files read"),
+                    Why::NoBase => " · base not known".to_owned(),
+                };
+                Self::pr_line(&n.pr, Some(note), cols, ctx)
+            }
+        }
+    }
+}
+
+impl Component for OverlapView {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn crumb(&self) -> Option<String> {
+        Some(match &self.repo {
+            Some(r) => format!("overlap {}", clean(r)),
+            None => "overlap".into(),
+        })
+    }
+
+    fn view_key(&self) -> Option<String> {
+        Some(match &self.repo {
+            Some(r) => format!("overlap {r}"),
+            None => "overlap".into(),
+        })
+    }
+
+    fn chosen_pr(&self) -> Option<&PrSummary> {
+        self.chosen()
+    }
+
+    fn reopen(&self) -> Option<Command> {
+        Some(self.read())
+    }
+
+    fn on_section_changed(&self) -> Option<Command> {
+        Some(self.read())
+    }
+
+    fn keymap(&self) -> &'static [Entry] {
+        KEYS
+    }
+
+    fn available(&self, index: usize) -> bool {
+        index == READ || self.chosen().is_some()
+    }
+
+    /// As old as the oldest PR row it groups (NEX-157): heads and states
+    /// come from the section syncs.
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let failed = if self.error.is_some() {
+            Some("read failed")
+        } else if self.map.as_ref().is_some_and(|m| !m.problems.is_empty()) {
+            Some("file read failed")
+        } else {
+            None
+        };
+        Fresh {
+            at_ms: self.map.as_ref().and_then(|m| m.oldest_row_ms),
+            reading: self.syncing,
+            failed,
+            stale_after_ms: super::pr_list::STALE_AFTER_MS,
+            ended_ms: None,
+            no_age: None,
+        }
+        .line(ctx)
+    }
+
+    fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
+        let last = self.items.len().saturating_sub(1);
+        match (index, key.code) {
+            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
+            (MOVE, _) => self.sel = (self.sel + 1).min(last),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
+            (ENDS, _) => self.sel = last,
+            (OPEN, _) => {
+                return self
+                    .chosen()
+                    .map_or(Action::Consumed, |p| Action::Open(Box::new(p.clone())));
+            }
+            (READ, _) => return Action::Send(self.read()),
+            (BROWSE, _) => {
+                return self.chosen().map_or(Action::Consumed, |p| {
+                    Action::Send(Command::Browse(Page::Pr {
+                        repo: p.pr_ref.full_name.clone(),
+                        number: p.pr_ref.number,
+                        files: true,
+                    }))
+                });
+            }
+            _ => return Action::None,
+        }
+        Action::Consumed
+    }
+
+    fn update(&mut self, event: &AppEvent) {
+        match event {
+            Update::Overlap(map) => {
+                self.map = Some(Arc::clone(map));
+                self.error = None;
+                self.build();
+            }
+            Update::OverlapFailed(e) => self.error = Some(e.clone()),
+            Update::Syncing(on) => self.syncing = *on,
+            _ => {}
+        }
+    }
+
+    fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        let cols = usize::from(area.width.max(1));
+        let head: Vec<Line<'static>> = self
+            .header(ctx)
+            .iter()
+            .flat_map(|l| wrap_line(l, cols))
+            .collect();
+        let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
+        let [top, body] =
+            Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
+        frame.render_widget(Paragraph::new(head), top);
+        if self.map.is_none() {
+            return;
+        }
+        let t = ctx.theme;
+        let height = usize::from(body.height);
+        if height == 0 || self.rows.is_empty() {
+            return;
+        }
+        // Keep the chosen row on screen, with its group's heading when it
+        // is the group's first PR; only the rows on screen are drawn.
+        let chosen = self.items.get(self.sel).copied();
+        let mut top_row = self.top.get().min(self.rows.len() - 1);
+        if let Some(c) = chosen {
+            if c < top_row {
+                top_row = c;
+                if top_row > 0
+                    && matches!(self.rows[top_row - 1], Row::Group(_) | Row::NotKnownHead)
+                {
+                    top_row -= 1;
+                }
+            } else if c >= top_row + height {
+                top_row = c + 1 - height;
+            }
+        }
+        self.top.set(top_row);
+        let end = (top_row + height).min(self.rows.len());
+        let lines: Vec<Line<'static>> = (top_row..end)
+            .map(|i| {
+                let line = self.line(self.rows[i], cols, ctx);
+                if Some(i) == chosen {
+                    line.style(t.selected)
+                } else {
+                    line
+                }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), body);
+        if let Some(c) = chosen {
+            ctx.select_row(body, c - top_row);
+        }
+    }
+}

@@ -3,8 +3,8 @@ source: crates/tui/tests/render.rs
 expression: "h.screen(80, 16)"
 ---
 " ngt                                                              synced 1m ago "
-" help 9-21 of 21 · pgup/pgdn scroll · esc closes ───────────────────────────────"
-"   threads          Open a pull request with its review threads                 "
+" help 10-22 of 22 · pgup/pgdn scroll · esc closes ──────────────────────────────"
+"   overlap          Show the open PRs that change the same files                "
 "   approve          Approve the pull request, for its head commit               "
 "   request-changes  Request changes, with a text                                "
 "   comment          Comment on the pull request, not on a line                  "

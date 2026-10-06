@@ -1,11 +1,11 @@
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      headRefOid
+      headRefOid baseRefName changedFiles
       files(first: 100, after: $after) {
         totalCount
         pageInfo { hasNextPage endCursor }
-        nodes { path viewerViewedState }
+        nodes { path viewerViewedState additions deletions changeType }
       }
     }
   }

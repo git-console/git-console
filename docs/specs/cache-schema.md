@@ -764,6 +764,56 @@ and the records say `"unknown"`. The next detail fetch fills them.
     days: stored before this step; the read starts at the newest page.
     The cursor holds a time and an event ID, so it stays valid.
 
+37. Changed files, change areas and overlap (schema step 37, NEX-173).
+    Each open PR's changed files, for change areas and the overlap map.
+    - Read in a query of its own, never in the section search:
+      `nodes(ids:) { … on PullRequest { id headRefOid baseRefName
+      changedFiles files(first: 100) { totalCount nodes { path additions
+      deletions changeType } } } }`, 50 PRs per query, 1 point (dry run
+      and live, 2026-10-06; 100 zephyr PRs took 2.5 s, median of 4). In
+      the search the same field was within noise (cli/cli 3.48 against
+      3.52 s, zephyr 4.07 against 4.20 s, median of 8 interleaved), but
+      the search reads every PR at every sync, and this read only PRs
+      with a new head or base.
+    - A section sync reads, after the waiting workflows and in the
+      background lane, the lists of its open PRs whose stored list is
+      not for their head and base: at most 200 per sync, newest update
+      first. The PR view reads the whole list of the open PR (up to
+      3,000 files) through the Viewed-marks query (rule 34) when no list
+      is stored for its head, or a cut one; the same pages store both.
+    - `pr_file_lists`: the head and base the list is for, `listed` and
+      `total` (the larger of `files.totalCount` and `changedFiles`;
+      `listed` below `total` is a cut list), `areas_json` (the change
+      areas of the listed files, so the list reads them without the
+      files) and the read's start time. `pr_file_list_files`: one row per
+      path with `additions`, `deletions` and `change_type` (NULL: a kind
+      new to ngt). The schema refuses `listed` above `total` and any
+      other change type.
+    - Each list replaces the PR's stored one in one transaction (a batch
+      is one transaction), unless the stored one was read later (and the
+      clock did not step back), or is longer for the same head and base:
+      a cut list never replaces a whole one. A failed read changes no
+      list; `sync_state.files_error` says why, and the overlap map shows
+      it. A PR the answer leaves out (gone, or kept from the token by an
+      organization) keeps its stored list, which is unknown once its head
+      moves. A `null` file makes the list cut.
+    - A read shows a list only while its head and base are the row's
+      `head_sha` and `base_ref`: a push or a retarget makes it unknown.
+    - Change areas (`crate::files`): per file one area, in this order:
+      `ci` (`.github/workflows/`), `generated` (the list of rule 34's
+      diff, `diff::generated`), `tests` (test folders and test file
+      names), `docs` (doc folders and Markdown, reStructuredText and
+      AsciiDoc files), else its folder, two levels deep.
+    - Overlap (`crate::overlap`): open PRs in a section ("my world"),
+      grouped per repo and base branch; a group is a set of PRs and the
+      paths every one of them changes. A PR whose list is cut, not read
+      for its head and base, or whose head or base is not known, is
+      "not known", never "no overlap". The PR view says "no file in
+      common" only when its own list and every other list are whole.
+    - Numbers (release, 1,000 open PRs of 100 files, 400 groups,
+      `overlap_of_a_thousand_prs_reads_fast`): the map read 26 ms, one
+      PR view 26 ms, the section list 5 ms; storing 1,000 lists 290 ms.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

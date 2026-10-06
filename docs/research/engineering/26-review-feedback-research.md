@@ -137,6 +137,14 @@ Evidence: **H** source, docs, issue or live run; **M** secondary source;
   are reproducible. **M**
 - `files(first:100)` on 50 PRs in one search costs 1 point;
   `codeowners.errors` and deployments cost 1 point each. **H** (NEX-166)
+- Measured for NEX-173 (2026-10-06, 8 runs each, interleaved, median):
+  `files(first: 100) { totalCount nodes { path additions deletions
+  changeType } }` in the 25-PR section search took cli/cli 3.52 s
+  against 3.48 s without, zephyr 4.20 s against 4.07 s: within noise
+  (one run without it hit HTTP 502). Read apart in `nodes(ids:)`: 100
+  zephyr PRs, 761 files, 1 point, 2.5 s (median of 4); `totalCount`
+  equalled `changedFiles` on all 100. ngt reads it apart, only for new
+  heads, 50 PRs per query. **H**
 
 ## 9. Agents
 

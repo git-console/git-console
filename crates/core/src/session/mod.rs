@@ -235,6 +235,9 @@ pub enum Update {
     /// `:ci` alone: the section's failing and running PRs (NEX-31).
     CiBoard(std::sync::Arc<crate::ci::CiBoard>),
     CiBoardFailed(String),
+    /// The overlap map of my world's open PRs (NEX-173).
+    Overlap(std::sync::Arc<crate::overlap::Map>),
+    OverlapFailed(String),
     /// New events, landed commits or runs arrived: an open activity or
     /// landed view may read again.
     EventsChanged,
@@ -258,6 +261,11 @@ pub enum Update {
         viewed: std::sync::Arc<crate::diff::ViewedFiles>,
     },
     /// Reading the Viewed marks failed; stored ones, if any, stay.
+    /// The open PR's file list could not be read (NEX-173).
+    FilesFailed {
+        id: PrId,
+        message: String,
+    },
     ViewedFailed {
         id: PrId,
         message: String,
@@ -408,11 +416,14 @@ impl Update {
             Self::LandedFailed(_) => "LandedFailed",
             Self::CiBoard(_) => "CiBoard",
             Self::CiBoardFailed(_) => "CiBoardFailed",
+            Self::Overlap(_) => "Overlap",
+            Self::OverlapFailed(_) => "OverlapFailed",
             Self::EventsChanged => "EventsChanged",
             Self::Diff { .. } => "Diff",
             Self::DiffFailed { .. } => "DiffFailed",
             Self::Viewed { .. } => "Viewed",
             Self::ViewedFailed { .. } => "ViewedFailed",
+            Self::FilesFailed { .. } => "FilesFailed",
             Self::JobLog { .. } => "JobLog",
             Self::Searched { .. } => "Searched",
             Self::SearchFailed { .. } => "SearchFailed",
@@ -515,6 +526,9 @@ pub enum Command {
     /// Read the board of failing and running PRs of the section on screen
     /// from the cache (NEX-31). Answered with `CiBoard` or `CiBoardFailed`.
     CiBoard,
+    /// The overlap map from the cache, of every repo or one `owner/name`
+    /// (NEX-173). Answered with `Overlap` or `OverlapFailed`.
+    Overlap(Option<String>),
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
@@ -715,6 +729,36 @@ async fn sync_section_showing<P: Provider>(
                     ..fail(error)
                 });
             }
+            // The changed files of PRs with a new head or base (NEX-173),
+            // in the background lane like the sync. A failure keeps the
+            // stored lists; the overlap map says why.
+            let files_error = match read_files(provider, cache, &section.key, clock).await {
+                Ok(()) => None,
+                Err(e) => {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "cannot read changed files: {}",
+                        e.log_text()
+                    );
+                    hold_on_rate_limit(cache, &section.key, &e, clock).await;
+                    Some(e)
+                }
+            };
+            if let Err(e) = cache
+                .record_files_error(
+                    section.key.clone(),
+                    files_error.as_ref().map(Error::to_string),
+                )
+                .await
+            {
+                tracing::warn!("cannot store the file-list outcome: {}", e.log_text());
+            }
+            if let Some(error) = files_error.filter(Error::stops_all) {
+                return Err(Failure {
+                    listed: true,
+                    ..fail(error)
+                });
+            }
             // An incomplete walk prunes nothing (rule 6). In a section of
             // open PRs, the members it did not see are read one by one:
             // a closed, merged or gone PR leaves now (NEX-100). A walk
@@ -836,6 +880,69 @@ async fn drop_unseen<P: Provider>(
         .await
 }
 
+/// File lists one sync reads at most (NEX-173): 4 queries of
+/// `files::BATCH`. A section with more PRs due reads the rest next time.
+const FILES_MAX: usize = 200;
+
+/// Read the changed files of the section's open PRs whose stored list is
+/// not for their head and base (NEX-173). Each batch is stored as it
+/// comes; a failed batch keeps what is stored.
+async fn read_files<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    section_key: &str,
+    clock: Clock,
+) -> Result<()> {
+    let due = cache.files_due(section_key.to_owned(), FILES_MAX).await?;
+    for chunk in due.chunks(crate::files::BATCH) {
+        let started = clock();
+        let lists = provider.pr_files(chunk, started).await?;
+        cache.record_pr_files(lists).await?;
+    }
+    Ok(())
+}
+
+/// Read a PR's Viewed marks and its whole file list, and store both
+/// (NEX-156, NEX-173). A list the pages did not give whole is left as
+/// stored.
+async fn read_viewed_and_files<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    id: &PrId,
+    clock: Clock,
+) -> Result<()> {
+    let pr = cache
+        .get_pr(id.clone())
+        .await?
+        .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
+    let started = clock();
+    let (viewed, files) = provider
+        .viewed_files(&pr.summary.pr_ref.full_name, id.number, started)
+        .await?;
+    cache.record_pr_viewed(id.clone(), started, viewed).await?;
+    if let Some(files) = files {
+        cache.record_pr_files(vec![(pr.node_id, files)]).await?;
+    }
+    Ok(())
+}
+
+/// The open PR wants its whole file list (NEX-173): it is open, its head
+/// and base are known, and no list for them is stored, or a cut one that
+/// a read of every page could make longer.
+fn files_wanted(pr: &PrView) -> bool {
+    let known = pr
+        .summary
+        .details
+        .as_ref()
+        .is_some_and(|d| d.head_sha.is_some() && d.base_ref.is_some());
+    pr.summary.state == ngt_proto::PrState::Open
+        && known
+        && pr
+            .files
+            .as_ref()
+            .is_none_or(|l| !l.complete() && (l.files.len() as u64) < crate::files::MAX_FILES)
+}
+
 /// Heads whose waiting workflows one sync reads at most (NEX-89).
 const WAITING_MAX: usize = 60;
 /// PRs per query. Suites add to the list query what makes it time out
@@ -945,6 +1052,8 @@ enum Done<P> {
     Coloured(PrId, PathBuf, Result<Coloured>),
     /// A read of Viewed marks, and the cache of the account it wrote to.
     ViewedRead(PrId, PathBuf, Result<crate::diff::ViewedFiles>),
+    /// The open PR's whole file list, read for its areas (NEX-173).
+    FilesRead(PrId, PathBuf, Result<()>),
     /// A job's log, laid out as rows.
     Logged(u64, Result<crate::ci_log::LogRows>),
     /// A search, and the cache of the account it read.
@@ -2170,6 +2279,27 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// The overlap map, as stored now (NEX-173).
+    async fn overlap(&self, repo: Option<String>) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return self
+                .send(Update::OverlapFailed("no account yet".into()))
+                .await;
+        };
+        let now = (self.clock)();
+        match crate::overlap::read(&cache, repo.as_deref(), now).await {
+            Ok(map) => self.send(Update::Overlap(std::sync::Arc::new(map))).await,
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "cannot read the overlap map: {}",
+                    e.log_text()
+                );
+                self.send(Update::OverlapFailed(e.to_string())).await
+            }
+        }
+    }
+
     /// When my world's events are due, if the session can read them now.
     fn events_wake_ms(&self) -> Option<i64> {
         if self.provider.is_none() || self.blocked {
@@ -2729,8 +2859,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// Read the viewer's Viewed marks from the host and store them
-    /// (NEX-156). The diff shows them, so the user lane. `None` without
-    /// an account or a host.
+    /// (NEX-156), with the PR's whole file list (NEX-173). The diff shows
+    /// them, so the user lane. `None` without an account or a host.
     fn read_viewed<'a>(&self, id: PrId) -> Option<Pending<'a, P>>
     where
         P: 'a,
@@ -2740,15 +2870,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let clock = self.clock;
         Some(Box::pin(as_user(async move {
             let result = async {
-                let pr = cache
-                    .get_pr(id.clone())
-                    .await?
-                    .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
-                let started = clock();
-                let viewed = provider
-                    .viewed_files(&pr.summary.pr_ref.full_name, id.number, started)
-                    .await?;
-                cache.record_pr_viewed(id.clone(), started, viewed).await?;
+                read_viewed_and_files(&*provider, &cache, &id, clock).await?;
                 cache
                     .get_pr_viewed(id.clone())
                     .await?
@@ -2757,6 +2879,56 @@ impl<P: Provider + Send + Sync> Session<P> {
             .await;
             Done::ViewedRead(id, cache.path().to_owned(), result)
         })))
+    }
+
+    /// Read the open PR's whole file list when it wants one (NEX-173):
+    /// the same read as the diff's Viewed marks, in the background lane.
+    async fn read_open_files<'a>(&self) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let (cache, _) = self.shown.clone()?;
+        let provider = self.provider.clone()?;
+        let (id, _) = self.open_pr.clone()?;
+        match cache.get_pr(id.clone()).await {
+            Ok(Some(pr)) if files_wanted(&pr) => {}
+            Ok(_) => return None,
+            Err(e) => {
+                tracing::warn!("cannot read the open PR's files: {}", e.log_text());
+                return None;
+            }
+        }
+        let clock = self.clock;
+        Some(Box::pin(async move {
+            let result = read_viewed_and_files(&*provider, &cache, &id, clock).await;
+            Done::FilesRead(id, cache.path().to_owned(), result)
+        }))
+    }
+
+    /// The open PR's file list was read (NEX-173): show it, or say why
+    /// it failed.
+    async fn files_read(&self, id: PrId, cache: PathBuf, result: Result<()>) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
+        }
+        match result {
+            Ok(()) if self.open_pr.as_ref().is_some_and(|(o, _)| *o == id) => {
+                self.show_open_pr().await
+            }
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "reading the PR's files failed: {}",
+                    e.log_text()
+                );
+                self.send(Update::FilesFailed {
+                    id,
+                    message: e.to_string(),
+                })
+                .await
+            }
+        }
     }
 
     async fn viewed_read(
@@ -3460,6 +3632,11 @@ pub async fn run<P, C, F>(
                         detail_pending = None;
                         detail_for = None;
                     }
+                    // Its whole file list, for its areas and overlap
+                    // (NEX-173); a diff's read replaces it.
+                    if viewed_pending.is_none() {
+                        viewed_pending = s.read_open_files().await;
+                    }
                     alive
                 }
                 Some(Command::Resync(repo)) => {
@@ -3526,6 +3703,7 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Landed(filter)) => s.landed_feed(filter).await,
                 Some(Command::CiBoard) => s.ci_board().await,
+                Some(Command::Overlap(repo)) => s.overlap(repo).await,
                 Some(Command::SyncEvents) => {
                     if s.provider.is_some() {
                         s.events_next_ms = Some(clock());
@@ -3697,6 +3875,7 @@ pub async fn run<P, C, F>(
                     | Done::Diffed(..)
                     | Done::Coloured(..)
                     | Done::ViewedRead(..)
+                    | Done::FilesRead(..)
                     | Done::Logged(..)
                     | Done::Searched(..)
                     | Done::NextSynced(..)
@@ -3805,6 +3984,7 @@ pub async fn run<P, C, F>(
                 viewed_pending = None;
                 match done {
                     Done::ViewedRead(id, cache, result) => s.viewed_read(id, cache, result).await,
+                    Done::FilesRead(id, cache, result) => s.files_read(id, cache, result).await,
                     _ => unreachable!("only viewed reads run here"),
                 }
             },
@@ -3828,7 +4008,14 @@ pub async fn run<P, C, F>(
                 detail_pending = None;
                 detail_for = None;
                 match done {
-                    Done::Detail(id, cache, result) => s.detail_done(id, cache, result).await,
+                    Done::Detail(id, cache, result) => {
+                        let alive = s.detail_done(id, cache, result).await;
+                        // A new head wants its files (NEX-173).
+                        if viewed_pending.is_none() {
+                            viewed_pending = s.read_open_files().await;
+                        }
+                        alive
+                    }
                     _ => unreachable!("only detail fetches run here"),
                 }
             },

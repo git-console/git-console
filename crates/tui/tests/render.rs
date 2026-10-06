@@ -83,6 +83,7 @@ fn pr(
             }),
             size: None,
             mergeable: None,
+            areas: None,
         }),
         seen_ms: None,
     }
@@ -504,6 +505,8 @@ fn detail_80x24_with_body() {
         since_review: None,
         detail: None,
         landing: None,
+        files: None,
+        overlap: None,
     })));
     insta::assert_snapshot!(h.screen(80, 24));
 }
@@ -914,6 +917,8 @@ fn with_detail(fetched_ago: i64) -> PrView {
             opinions: None,
             conversation: None,
         }),
+        files: None,
+        overlap: None,
     }
 }
 
@@ -3247,6 +3252,7 @@ mod since_review {
                 opinions: None,
                 size: None,
                 mergeable: None,
+                areas: None,
             });
             d.head_sha = Some(HEAD.into());
             d.my_review = Some(Some(ReviewedAt {
@@ -5159,6 +5165,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ),
         ("activity", activity_view::opened(IconSet::Unicode)),
         ("landed", landed_view::opened(IconSet::Unicode)),
+        ("overlap", change_areas::shown(IconSet::Unicode)),
         ("confirm", {
             let mut h = writes::loaded();
             h.press(KeyCode::Char('v'));
@@ -8927,5 +8934,322 @@ mod status_row {
         let screen = h.screen(80, 24);
         let header = screen.lines().next().unwrap_or_default();
         assert!(header.ends_with(" updating · just now \""), "{screen}");
+    }
+}
+
+/// NEX-173: change areas, the overlap map and the PR view's Shared line.
+mod change_areas {
+    use super::*;
+    use ngt_core::files::{Area, Areas};
+    use ngt_core::overlap::{ForPr, Group, Map, Member, NotKnown, Why};
+    use ngt_proto::Mergeable;
+
+    fn on_main(number: u64, title: &str, mergeable: Option<Mergeable>) -> PrSummary {
+        let mut p = pr(
+            "org/api-gateway",
+            number,
+            title,
+            Some("mkoenig"),
+            number as i64 * MIN,
+            Some((Some(CiState::Success), Some(ReviewDecision::ReviewRequired))),
+        );
+        p.id.repo_db_id = 7;
+        let d = p.details.as_mut().unwrap();
+        d.base_ref = Some("main".into());
+        d.mergeable = mergeable.map(|m| (m, NOW - 2 * MIN));
+        p
+    }
+
+    fn member(pr: PrSummary) -> Member {
+        Member {
+            pr,
+            files_at_ms: NOW - 3 * MIN,
+        }
+    }
+
+    /// Two groups: three PRs that change the session code, one of them
+    /// conflicting; two that change the lock file. Two PRs not known: one
+    /// with more files than read, one not read yet. A failed file read.
+    pub(super) fn map() -> Map {
+        let a = on_main(11, "Fix token refresh race", Some(Mergeable::Conflicting));
+        let b = on_main(
+            12,
+            "Move the session store to redis",
+            Some(Mergeable::Mergeable),
+        );
+        let c = on_main(13, "Log session renewals", None);
+        let mut d = on_main(14, "Bump the HTTP client", Some(Mergeable::Unknown));
+        d.is_draft = true;
+        Map {
+            groups: vec![
+                Group {
+                    repo: "org/api-gateway".into(),
+                    base: "main".into(),
+                    prs: vec![member(a.clone()), member(b.clone()), member(c)],
+                    paths: vec![
+                        "src/session/middleware.rs".into(),
+                        "src/session/refresh.rs".into(),
+                        "src/session/store.rs".into(),
+                        "tests/session.rs".into(),
+                    ],
+                },
+                Group {
+                    repo: "org/api-gateway".into(),
+                    base: "main".into(),
+                    prs: vec![member(b), member(d)],
+                    paths: vec!["Cargo.lock".into()],
+                },
+            ],
+            not_known: vec![
+                NotKnown {
+                    pr: on_main(15, "Rename the crate", None),
+                    base: Some("main".into()),
+                    why: Why::Cut {
+                        listed: 100,
+                        total: 412,
+                    },
+                },
+                NotKnown {
+                    pr: on_main(16, "Add a health check", None),
+                    base: Some("main".into()),
+                    why: Why::NotRead,
+                },
+            ],
+            prs: 9,
+            repos: 2,
+            oldest_files_ms: Some(NOW - 3 * MIN),
+            oldest_row_ms: Some(NOW - 2 * MIN),
+            problems: vec!["github.com is rate limited; try again in 5 minutes".into()],
+            read_at_ms: NOW,
+        }
+    }
+
+    /// The list, then `O`: the app asks the session for the map.
+    fn asked(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('O'));
+        assert!(
+            commands_of(&mut h).contains(&Command::Overlap(None)),
+            "asked for the map"
+        );
+        h
+    }
+
+    pub(super) fn shown(icons: IconSet) -> Harness {
+        let mut h = asked(icons);
+        h.app.update(&Update::Overlap(std::sync::Arc::new(map())));
+        h
+    }
+
+    #[test]
+    fn overlap_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn overlap_200x50() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn overlap_ascii_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// `:overlap` (the built-in alias) and `:pr overlap --repo` open the
+    /// view and ask for its map; nothing in groups says so, never "no
+    /// overlap" while PRs are not known.
+    #[test]
+    fn the_bar_opens_the_map_and_an_empty_one_says_why() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        // The binary always sets them, over the built-in ones.
+        h.app.set_aliases(std::collections::BTreeMap::new());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "overlap");
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).contains(&Command::Overlap(None)));
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "pr overlap --repo org/api-gateway");
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).contains(&Command::Overlap(Some("org/api-gateway".into()))));
+        h.app.update(&Update::Overlap(std::sync::Arc::new(Map {
+            groups: vec![],
+            problems: vec![],
+            ..map()
+        })));
+        let screen = h.screen(100, 12);
+        assert!(screen.contains("No two open PRs whose files are known change the same file"));
+        assert!(screen.contains("Not known (2)"), "{screen}");
+    }
+
+    /// Enter opens the chosen PR, a member or one not known; `j` moves
+    /// over PRs only.
+    #[test]
+    fn enter_opens_the_chosen_pr() {
+        let mut h = shown(IconSet::Unicode);
+        let _ = h.screen(80, 24);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id().map(|id| id.number), Some(12));
+        let mut h = shown(IconSet::Unicode);
+        let _ = h.screen(80, 24);
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id().map(|id| id.number), Some(16));
+    }
+
+    fn areas(listed: u64, total: u64) -> Areas {
+        Areas {
+            areas: vec![
+                (Area::Dir("src/session".into()), 3),
+                (Area::Tests, 2),
+                (Area::Generated, 1),
+                (Area::Ci, 1),
+            ],
+            listed,
+            total,
+            fetched_at_ms: NOW - 3 * MIN,
+        }
+    }
+
+    /// The PR view: its areas, and the open PRs on its base that change
+    /// the same files.
+    fn pr_view(areas: Option<Areas>, overlap: Option<ForPr>) -> PrView {
+        let mut v = with_detail(MIN);
+        let d = v.summary.details.as_mut().unwrap();
+        d.base_ref = Some("main".into());
+        d.mergeable = Some((Mergeable::Conflicting, NOW - 2 * MIN));
+        d.areas = areas;
+        v.overlap = overlap;
+        v
+    }
+
+    fn sharing() -> ForPr {
+        ForPr {
+            base: "main".into(),
+            with: vec![
+                (
+                    on_main(12, "Move the session store to redis", None),
+                    vec![
+                        "src/session/refresh.rs".into(),
+                        "src/session/store.rs".into(),
+                    ],
+                ),
+                (
+                    on_main(13, "Log session renewals", None),
+                    vec!["src/session/refresh.rs".into()],
+                ),
+            ],
+            compared: 6,
+            not_known: 2,
+            complete: true,
+        }
+    }
+
+    #[test]
+    fn pr_view_areas_and_shared_80x24() {
+        let h = opened_with(pr_view(Some(areas(7, 7)), Some(sharing())));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// A cut list: the areas say how much they count, and "none in
+    /// common" names only the files compared.
+    #[test]
+    fn pr_view_cut_list_200x50() {
+        let overlap = ForPr {
+            with: vec![],
+            not_known: 0,
+            complete: false,
+            ..sharing()
+        };
+        let h = opened_with(pr_view(Some(areas(100, 412)), Some(overlap)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("(first 100 of 412 files)"), "{screen}");
+        assert!(screen.contains("none of its first 100 files in common with 6 other open PRs"));
+        assert!(!screen.contains("no file in common"));
+        insta::assert_snapshot!(screen);
+    }
+
+    /// Not read for the head: unknown, never "none".
+    #[test]
+    fn pr_view_not_known_ascii() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(pr_view(None, None))));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("Areas  ? not known (files not read for this head yet)"));
+        assert!(screen.contains("Shared ? not known"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    /// Every list whole and nothing in common: said, with how many PRs.
+    /// A failed file read is said in the Areas line.
+    #[test]
+    fn no_overlap_is_said_only_when_known_and_a_failed_read_says_why() {
+        let none = ForPr {
+            with: vec![],
+            not_known: 0,
+            ..sharing()
+        };
+        let mut h = opened_with(pr_view(Some(areas(7, 7)), Some(none)));
+        let screen = h.screen(120, 24);
+        assert!(
+            screen.contains("Shared no file in common with 6 other open PRs on main"),
+            "{screen}"
+        );
+        let alone = ForPr {
+            with: vec![],
+            compared: 0,
+            not_known: 0,
+            ..sharing()
+        };
+        h.app.update(&Update::Pr(Box::new(pr_view(
+            Some(areas(7, 7)),
+            Some(alone),
+        ))));
+        assert!(
+            h.screen(120, 24)
+                .contains("no other open PR on main in your sections")
+        );
+        let unknown = ForPr {
+            with: vec![],
+            compared: 0,
+            not_known: 3,
+            ..sharing()
+        };
+        h.app.update(&Update::Pr(Box::new(pr_view(
+            Some(areas(7, 7)),
+            Some(unknown),
+        ))));
+        let screen = h.screen(120, 24);
+        assert!(
+            screen
+                .contains("no file in common with 0 other open PRs on main · 3 open PRs not known"),
+            "{screen}"
+        );
+        h.app.update(&Update::FilesFailed {
+            id: pr_view(None, None).summary.id,
+            message: "github.com timed out".into(),
+        });
+        assert!(
+            h.screen(120, 24)
+                .contains("files not read: github.com timed out")
+        );
+    }
+
+    /// From 220 columns the list shows the area with the most files.
+    #[test]
+    fn list_area_column_240x16() {
+        let mut rows = normal();
+        rows.prs[0].details.as_mut().unwrap().areas = Some(areas(7, 7));
+        rows.prs[2].details.as_mut().unwrap().areas = Some(areas(100, 412));
+        let h = Harness::new(IconSet::Unicode).with(rows);
+        let screen = h.screen(240, 16);
+        assert!(screen.contains("AREA"));
+        assert!(screen.contains("src/session/ +3"), "{screen}");
+        assert!(!h.screen(219, 16).contains("AREA"));
+        insta::assert_snapshot!(screen);
     }
 }

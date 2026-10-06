@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <enter> open  <:> command  <?> help +7  <q> quit           synced 1m ago "
+" ngt   <enter> open  <:> command  <?> help +8  <q> quit           synced 1m ago "
 " [1 Needs my review (7)]  2  3  4  drafts hidden (7) ── sort: updated ▾ ────────"
 "                                                                                "
 "   No PRs to show.                                                              "

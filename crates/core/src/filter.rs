@@ -440,6 +440,7 @@ mod tests {
             opinions: None,
             size: None,
             mergeable: mergeable.map(|m| (m, NOW - 3_600_000)),
+            areas: None,
         }
     }
 

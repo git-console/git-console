@@ -160,13 +160,25 @@ pub trait Provider {
     ) -> impl Future<Output = Result<crate::diff::PrDiff>> + Send;
 
     /// The viewer's Viewed marks on a PR's files, as one snapshot of its
-    /// head (NEX-156). Read only. `started_ms` is when the read started.
+    /// head (NEX-156), with the files themselves up to the host's cap
+    /// (NEX-173); `None` when a page did not list them. Read only. `started_ms` is when the read
+    /// started.
     fn viewed_files(
         &self,
         full_name: &str,
         number: u64,
         started_ms: i64,
-    ) -> impl Future<Output = Result<crate::diff::ViewedFiles>> + Send;
+    ) -> impl Future<Output = Result<(crate::diff::ViewedFiles, Option<crate::files::FileList>)>> + Send;
+
+    /// The changed files of these PRs (node IDs), at most
+    /// `files::BATCH`, each cut at the host's first page (NEX-173). A PR
+    /// the host does not return, or keeps from the token, is left out.
+    /// `started_ms` is when the read started.
+    fn pr_files(
+        &self,
+        node_ids: &[String],
+        started_ms: i64,
+    ) -> impl Future<Output = Result<Vec<(String, crate::files::FileList)>>> + Send;
 
     /// What changed between the viewer's review and the PR's head: new
     /// commits, force pushes and the paths that differ (NEX-38).
@@ -388,8 +400,17 @@ impl<P: Provider> Provider for Guarded<P> {
         full_name: &str,
         number: u64,
         started_ms: i64,
-    ) -> impl Future<Output = Result<crate::diff::ViewedFiles>> + Send {
+    ) -> impl Future<Output = Result<(crate::diff::ViewedFiles, Option<crate::files::FileList>)>> + Send
+    {
         self.inner.viewed_files(full_name, number, started_ms)
+    }
+
+    fn pr_files(
+        &self,
+        node_ids: &[String],
+        started_ms: i64,
+    ) -> impl Future<Output = Result<Vec<(String, crate::files::FileList)>>> + Send {
+        self.inner.pr_files(node_ids, started_ms)
     }
 
     fn since_review(

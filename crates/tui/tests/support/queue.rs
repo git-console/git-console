@@ -84,6 +84,7 @@ pub fn pr(i: u64) -> PrSummary {
                 ][(i % 3) as usize],
                 NOW,
             )),
+            areas: None,
         }),
         seen_ms: None,
     }
@@ -208,6 +209,8 @@ pub fn app_with_every_review() -> (App, Sink) {
         }),
         since_review: None,
         landing: None,
+        files: None,
+        overlap: None,
     })));
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     (app, term)
@@ -306,6 +309,8 @@ pub fn app_with_every_thread_and(
         }),
         since_review: None,
         landing: None,
+        files: None,
+        overlap: None,
     })));
     (app, term)
 }

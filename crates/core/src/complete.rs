@@ -450,6 +450,7 @@ mod tests {
                 "show",
                 "status",
                 "threads",
+                "overlap",
                 "approve",
                 "request-changes",
                 "comment",
@@ -462,12 +463,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            texts("pr ", &["pr show o/r#1", "pr list"])[..13],
+            texts("pr ", &["pr show o/r#1", "pr list"])[..14],
             [
                 "show",
                 "list",
                 "status",
                 "threads",
+                "overlap",
                 "approve",
                 "request-changes",
                 "comment",
@@ -537,7 +539,7 @@ mod tests {
             "the word first; history each once, not the typed text"
         );
         assert_eq!(
-            texts("pr ", &history)[13..],
+            texts("pr ", &history)[14..],
             ["pr show o/r#2", "pr list", "pr s", "pr show o/r#1"]
         );
         assert_eq!(

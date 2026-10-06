@@ -238,7 +238,7 @@ fn missing_subcommand_names_the_choices() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         json_error(&out)["error"]["message"],
-        "`pr` needs a subcommand: list, show, status, threads, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review"
+        "`pr` needs a subcommand: list, show, status, threads, overlap, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review"
     );
 }
 
@@ -831,6 +831,56 @@ mod agent {
         let types: Vec<&str> = rows.iter().map(|r| r["type"].as_str().unwrap()).collect();
         assert_eq!(types, ["meta", "pr_status", "end"]);
         assert_eq!(rows[1]["verdict"], "blocked");
+    }
+
+    /// NEX-173: open PRs that change the same files, from real file
+    /// lists of cli/cli: one group (#14564 and a made-up #1 that
+    /// conflicts with trunk), #13017 not known (100 of 195 files read).
+    /// The shape is a contract: golden, with times masked. `--repo` names
+    /// one repo; a repo not in the cache is not_found (4); a bad name and
+    /// a paging flag are usage errors (2).
+    #[test]
+    fn pr_overlap_json_is_golden() {
+        let sb = Sandbox::new("agent-pr-overlap");
+        let store = events(&sb);
+        store.store_overlap();
+        let out = sb.run(&["pr", "overlap", "--json"], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["meta"]["read_at_ms"] = "[time]".into();
+        v["meta"]["files_read_at_ms"] = "[time]".into();
+        for item in v["items"].as_array_mut().unwrap() {
+            if let Some(prs) = item.get_mut("prs").and_then(|p| p.as_array_mut()) {
+                for p in prs {
+                    p["updated_at_ms"] = "[time]".into();
+                    p["files_read_at_ms"] = "[time]".into();
+                }
+            }
+        }
+        insta::assert_json_snapshot!(v);
+        let rows = records(&sb.run(&["pr", "overlap", "--repo", "cli/cli", "--ndjson"], &[]));
+        let types: Vec<&str> = rows.iter().map(|r| r["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["meta", "group", "not_known", "end"]);
+        assert_eq!(rows[0]["repo"], "cli/cli");
+        let status = |args: &[&str]| sb.run(args, &[]).status.code();
+        assert_eq!(
+            status(&["pr", "overlap", "--repo", "org/nothing", "--json"]),
+            Some(4)
+        );
+        assert_eq!(
+            status(&["pr", "overlap", "--repo", "nothing", "--json"]),
+            Some(2)
+        );
+        assert_eq!(
+            status(&["pr", "overlap", "--limit", "3", "--json"]),
+            Some(2)
+        );
+        assert_eq!(status(&["pr", "overlap", "--sync", "--json"]), Some(2));
     }
 
     /// NEX-168: hashgraph-online/hol-guard#3537 has an approval, and
@@ -1853,7 +1903,7 @@ mod mcp {
         let list = c.request("tools/list", serde_json::json!({ "_meta": meta }));
         assert_eq!(
             list["result"]["tools"].as_array().unwrap().len(),
-            8,
+            9,
             "{list}"
         );
         let found = c.request(

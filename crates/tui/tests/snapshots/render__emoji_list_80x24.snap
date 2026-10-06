@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "emoji_list().screen(80, 24)"
 ---
-" ngt   <enter> open  <:> command  <?> help +10  <q> quit          synced 1m ago "
+" ngt   <enter> open  <:> command  <?> help +11  <q> quit          synced 1m ago "
 " [1 Needs my review (4)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
 " C R      # TITLE in org/web                                    AUTHOR      UPD "
 " ? ?    #10 👋 Add a greeting for new users of the web app and⋯ lena         1h " Hidden by multi-width symbols: [(13, " ")]

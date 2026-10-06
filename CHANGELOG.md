@@ -7,6 +7,18 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Change areas and the overlap map (NEX-173). ngt stores each open PR's
+  changed files for its head and base: a sync reads them for PRs with a
+  new head (1 point for 50 PRs), and opening a PR reads all its files.
+  The PR view says where the PR changes (`Areas  src/api/ 3 · tests 2 ·
+  generated 1`) and which open PRs on its base change the same files
+  (`Shared`). From 220 columns the list shows the area with the most
+  files. `:overlap` (or `O` in the list) groups the open PRs in my
+  sections by the files they share, with GitHub's conflict mark; PRs
+  whose files are not known (not read, or more than 100) are listed
+  apart, never as "no overlap". `ngt pr overlap [--repo] --json`, the
+  MCP tool `pr_overlap`, and `areas` in `next` and `pr status` records
+  give the same to agents.
 - Landed and activity history fills sooner (NEX-162). A busy repo whose
   first sync stopped at 10 pages reads its older events in later syncs,
   20 pages at a time, a minute apart, until 30 days are complete. A

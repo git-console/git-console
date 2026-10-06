@@ -13,6 +13,7 @@ expression: v
     {
       "approvals": null,
       "approvals_required": 1,
+      "areas": "unknown",
       "blockers": [
         {
           "checks": [
@@ -74,7 +75,8 @@ expression: v
       "repo",
       "summary",
       "blockers",
-      "required_checks"
+      "required_checks",
+      "areas"
     ]
   }
 }

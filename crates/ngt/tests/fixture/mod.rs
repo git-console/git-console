@@ -185,6 +185,91 @@ fn repo() -> RepoRecord {
 
 #[allow(dead_code)]
 impl Events {
+    /// Open PRs on cli/cli's trunk in the review queue, at the heads of a
+    /// real file-list answer (NEX-173), with those lists: #13017 (195
+    /// files, cut at 100), #14564 and #11569. Titles are made up. A made-up
+    /// #1 changes one file of #14564 and one of its own.
+    pub fn store_overlap(&self) {
+        let now = ngt_core::time::now_ms();
+        let mut lists = ngt_github::file_lists::from_answer(
+            include_str!("../../../github/tests/fixtures/file_lists_cli.json"),
+            now,
+        )
+        .unwrap();
+        let shared = lists[1].1.files[0].clone();
+        let mut own = shared.clone();
+        own.path = "docs/attachments.md".into();
+        lists.push((
+            "PR_made_up_1".into(),
+            ngt_core::files::FileList {
+                head_oid: "1".repeat(40),
+                base_ref: "trunk".into(),
+                files: vec![shared, own],
+                total: 2,
+                fetched_at_ms: now,
+            },
+        ));
+        let numbers = [13017, 14564, 11569, 1];
+        let prs = lists
+            .iter()
+            .zip(numbers)
+            .map(|((node, list), number)| PrRecord {
+                repo: RepoRecord {
+                    db_id: 212_613_049,
+                    node_id: "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=".into(),
+                    full_name: "cli/cli".into(),
+                    is_private: false,
+                },
+                number,
+                node_id: node.clone(),
+                title: format!("Change {number}"),
+                body: String::new(),
+                author_login: Some("lena".into()),
+                author_is_bot: false,
+                state: PrState::Open,
+                is_draft: false,
+                labels: vec![],
+                comments_count: 0,
+                created_at_ms: now - 3_600_000,
+                updated_at_ms: now - number as i64,
+                host_updated_at: "2026-10-06T10:00:00Z".into(),
+                details: Some(PrDetails {
+                    stack: None,
+                    read_by_viewer: None,
+                    base_ref: Some("trunk".into()),
+                    my_review: None,
+                    review_decision: None,
+                    ci_state: None,
+                    head_sha: Some(list.head_oid.clone()),
+                    ci_known: false,
+                    head_at_ms: None,
+                    review_known: false,
+                    opinions: None,
+                    size: None,
+                    mergeable: Some(Some(if number == 1 {
+                        ngt_proto::Mergeable::Conflicting
+                    } else {
+                        ngt_proto::Mergeable::Mergeable
+                    })),
+                }),
+            })
+            .collect::<Vec<_>>();
+        let fetch = SectionFetch {
+            section_key: Section::review_queue().key,
+            started_ms: now,
+            finished_ms: now,
+            complete: true,
+            total: prs.len() as u64,
+            prs,
+            hidden: None,
+            read_all: true,
+        };
+        self.rt
+            .block_on(self.cache.record_section_fetch(fetch))
+            .unwrap();
+        self.rt.block_on(self.cache.record_pr_files(lists)).unwrap();
+    }
+
     /// Store a PR detail from a real answer (a `pullRequest` by owner,
     /// name and number, or a `node` by ID), read now (NEX-101).
     pub fn store_detail(&self, answer: &str) {

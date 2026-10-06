@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
 ---
-" ngt   <enter> open  <:> command  <?> help +7  <q> quit           synced 1m ago "
+" ngt   <enter> open  <:> command  <?> help +8  <q> quit           synced 1m ago "
 " [1 Needs my review (0)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
 "                                                                                "
 "   No pull requests in “Needs my review”.                                       "

@@ -388,6 +388,7 @@ mod tests {
             opinions: None,
             size: None,
             mergeable: None,
+            areas: None,
         });
         let mut l = live(1, 10);
         l.details = Some(crate::cache::PrDetails {
