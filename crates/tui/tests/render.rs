@@ -419,8 +419,16 @@ fn list_marks_data_stale_after_two_missed_polls() {
             prs: queue(),
         })
         .screen(80, 6);
-    assert!(old.contains("STALE: data from 2m ago"), "{old}");
-    // Fresh data, but the last attempt failed: stale all the same.
+    // The header's freshness, in short words at 80 columns (NEX-157).
+    assert!(
+        old.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("STALE · 2m ago"),
+        "{old}"
+    );
+    // Fresh data, but the last attempt failed: red in the header, and why
+    // under the list.
     let failed = Harness::new(IconSet::Unicode)
         .with(SectionView {
             key: ngt_core::session::Section::review_queue().key,
@@ -428,7 +436,13 @@ fn list_marks_data_stale_after_two_missed_polls() {
             prs: queue(),
         })
         .screen(80, 6);
-    assert!(failed.contains("STALE: data from 1m ago"), "{failed}");
+    let header = failed.lines().next().unwrap_or_default();
+    assert!(header.contains("✗ failed · 1m ago"), "{failed}");
+    assert!(!header.contains("STALE"), "{failed}");
+    assert!(
+        failed.contains("✗ sync failed 3m ago: timed out"),
+        "{failed}"
+    );
 }
 
 #[test]
@@ -1358,7 +1372,8 @@ fn a_narrow_header_keeps_keys_and_counts_the_rest() {
     let mut h = opened_with(with_detail(MIN));
     let screen = h.screen(80, 24);
     let header = screen.lines().next().unwrap_or_default();
-    for want in ["<j/k> scroll", "<r> sync", "<esc> back", "<q> quit"] {
+    // The freshness keeps its room (NEX-157): `r sync` gives way.
+    for want in ["<j/k> scroll", "<esc> back", "<q> quit", "synced 1m ago"] {
         assert!(header.contains(want), "{want}: {header}");
     }
     assert!(!header.contains("Needs my review"), "{header}");
@@ -1373,7 +1388,7 @@ fn a_narrow_header_keeps_keys_and_counts_the_rest() {
         list.lines()
             .next()
             .unwrap_or_default()
-            .contains("</> filter"),
+            .contains("<enter> open"),
         "{list}"
     );
 
@@ -4044,13 +4059,21 @@ mod diff_view {
             diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
             current: false,
         });
-        assert!(h.screen(200, 50).contains("the PR has moved"));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("the PR has moved"), "{screen}");
+        let header = screen.lines().next().unwrap_or_default();
+        assert!(header.contains("updating · data from 2m ago"), "{screen}");
         h.app.update(&Update::DiffFailed {
             id,
             message: "cannot reach github.com: timed out".into(),
         });
         let screen = h.screen(200, 50);
         assert!(screen.contains("update failed"), "{screen}");
+        let header = screen.lines().next().unwrap_or_default();
+        assert!(
+            header.contains("✗ data from 2m ago · update failed"),
+            "{screen}"
+        );
         assert!(screen.contains("src/session.rs"), "{screen}");
     }
 }
@@ -4085,7 +4108,7 @@ mod activity_view {
         }
     }
 
-    fn feed() -> Feed {
+    pub(super) fn feed() -> Feed {
         Feed {
             rows: vec![
                 row(
@@ -4878,10 +4901,11 @@ mod landed_view {
     fn enter_on_a_commit_without_a_pr_says_why() {
         let mut h = opened(IconSet::Unicode);
         let _ = commands_of(&mut h);
+        // Messages are in the header (NEX-157).
         let notes = |h: &Harness| {
             h.screen(200, 50)
                 .lines()
-                .nth(2)
+                .next()
                 .unwrap_or_default()
                 .to_owned()
         };
@@ -5616,7 +5640,10 @@ fn the_pr_view_says_when_its_data_is_stale() {
     assert!(!fresh.contains("STALE"), "{fresh}");
     let old = opened_with(with_detail(45 * MIN)).screen(80, 24);
     assert!(
-        old.contains("STALE: checks and reviews from 45m ago"),
+        old.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("STALE · 45m ago"),
         "{old}"
     );
     insta::assert_snapshot!(old);
@@ -5627,10 +5654,37 @@ fn the_pr_view_says_when_its_data_is_stale() {
         message: "cannot reach github.com: timed out".into(),
     });
     let failed = h.screen(80, 24);
+    let header = failed.lines().next().unwrap_or_default();
+    assert!(header.contains("✗ failed · 1m ago"), "{failed}");
+    assert!(!header.contains("STALE"), "{failed}");
     assert!(
-        failed.contains("STALE: checks and reviews from 1m ago"),
+        failed.contains("detail sync failed: cannot reach github.com"),
         "{failed}"
     );
+}
+
+/// NEX-157: a PR view whose refresh runs says "updating", not STALE; the
+/// list's rule applies again once the read ended.
+#[test]
+fn the_pr_view_says_updating_while_its_refresh_runs() {
+    let mut h = opened_with(with_detail(45 * MIN));
+    let id = queue()[0].id.clone();
+    h.app.update(&Update::Reading(ngt_core::session::Reading {
+        pr: Some(id),
+        feeds: false,
+    }));
+    for (w, want) in [
+        (80, "updating · 45m ago"),
+        (200, "updating · data from 45m ago"),
+    ] {
+        let screen = h.screen(w, 24);
+        assert!(!screen.contains("STALE"), "{screen}");
+        let header = screen.lines().next().unwrap_or_default();
+        assert!(header.contains(want), "{screen}");
+    }
+    h.app
+        .update(&Update::Reading(ngt_core::session::Reading::default()));
+    assert!(h.screen(200, 24).contains("STALE · data from 45m ago"));
 }
 
 /// NEX-103: a big section's sync takes about 90 s, so its start is
@@ -5653,7 +5707,7 @@ fn a_long_healthy_sync_is_not_stale() {
         "the age is the start: {healthy}"
     );
     let missed = at(150_000);
-    assert!(missed.contains("STALE: data from 3m ago"), "{missed}");
+    assert!(missed.contains("STALE · 3m ago"), "{missed}");
 }
 
 /// NEX-94: after a frame, the list asks the session to prefetch the rows
@@ -5817,7 +5871,7 @@ mod ci_view {
 
     /// A realistic failed job: steps as groups, commands, a failing test
     /// with a panic, and the runner's closing error.
-    fn job_log(start: u64) -> ngt_core::ci::JobLog {
+    pub(super) fn job_log(start: u64) -> ngt_core::ci::JobLog {
         let mut lines = vec![
             "\u{feff}2026-09-24T10:02:00.0000000Z ##[group]Run actions/checkout@v4".to_owned(),
         ];
@@ -5862,7 +5916,7 @@ mod ci_view {
         }
     }
 
-    fn with_log(icons: IconSet, log: ngt_core::ci::JobLog) -> Harness {
+    pub(super) fn with_log(icons: IconSet, log: ngt_core::ci::JobLog) -> Harness {
         let mut h = shown(icons);
         h.press(KeyCode::Char('l'));
         h.app.update(&Update::JobLog {
@@ -7980,7 +8034,7 @@ mod doctor_view {
             .collect()
     }
 
-    fn harness(icons: IconSet) -> Harness {
+    pub(super) fn harness(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.press(KeyCode::Char(':'));
         type_text(&mut h, "doctor --online");
@@ -8040,7 +8094,7 @@ mod doctor_view {
             [Command::Doctor(doctor_fixture::online())],
             "one run at a time"
         );
-        assert!(h.screen(80, 24).contains("running the checks"));
+        assert!(h.screen(80, 24).contains(" running"));
         h.app.update(&Update::Doctor(doctor_fixture::shown(
             doctor_fixture::report(2, NOW),
         )));
@@ -8069,10 +8123,7 @@ mod doctor_view {
         h.app.update(&Update::Doctor(doctor_fixture::shown(
             doctor_fixture::report(1, NOW),
         )));
-        assert!(
-            h.screen(80, 24).contains("running the checks"),
-            "other flags"
-        );
+        assert!(h.screen(80, 24).contains(" running"), "other flags");
         h.app
             .update(&Update::DoctorFailed("the doctor worker stopped".into()));
         let screen = h.screen(80, 24);
@@ -8509,5 +8560,285 @@ mod readable_pr {
         h.app.update(&Update::Pr(Box::new(rich())));
         h.press(KeyCode::Char('b'));
         insta::assert_snapshot!(h.screen(80, 24));
+    }
+}
+
+/// NEX-157: messages and freshness in the header row; no row moves.
+mod status_row {
+    use super::*;
+    use ngt_core::clip::Copied;
+
+    const URL: &str = "https://github.com/org/api-gateway/pull/4812";
+
+    fn copied() -> Update {
+        Update::Copied {
+            text: URL.into(),
+            how: Copied::Tool("pbcopy".into()),
+        }
+    }
+
+    /// Every view with `y`, ready to copy. `true`: `y` opens the menu,
+    /// and Enter copies its first row.
+    fn views() -> Vec<(&'static str, Harness, bool)> {
+        let mut search = search_view::shown(IconSet::Unicode);
+        search.press(KeyCode::Esc);
+        vec![
+            ("list", Harness::new(IconSet::Unicode).with(normal()), true),
+            ("PR view", opened_with(with_detail(MIN)), true),
+            ("checks", ci_view::shown(IconSet::Unicode), true),
+            (
+                "log",
+                ci_view::with_log(IconSet::Unicode, ci_view::job_log(0)),
+                true,
+            ),
+            ("diff", diff_view::diff_open(IconSet::Unicode), true),
+            ("activity", activity_view::opened(IconSet::Unicode), true),
+            ("landed", landed_view::opened(IconSet::Unicode), true),
+            (":next", next_view::with_queue(IconSet::Unicode), true),
+            (":ci", ci_board::shown(IconSet::Unicode), true),
+            ("search", search, true),
+            ("doctor", doctor_view::harness(IconSet::Unicode), false),
+        ]
+    }
+
+    fn copy(h: &mut Harness, menu: bool) {
+        h.press(KeyCode::Char('y'));
+        if menu {
+            h.press(KeyCode::Enter);
+        }
+        h.app.update(&copied());
+    }
+
+    /// The header's parts: the title and breadcrumb before the first key,
+    /// and the freshness after `<q> quit`.
+    fn parts(row: &str) -> (&str, &str) {
+        let keys = row.find(" <").unwrap_or(row.len());
+        let after = row
+            .rfind("<q> quit")
+            .map_or(row.len(), |i| i + "<q> quit".len());
+        (&row[..keys], row[after..].trim())
+    }
+
+    /// `y` says what it copied in the header, where the keys were, in
+    /// every view, at 80 and 200 columns. The breadcrumb and the
+    /// freshness stay where they were, and no other row changes.
+    #[test]
+    fn a_copy_is_said_in_the_header_and_no_row_moves() {
+        for w in [80, 200] {
+            for (name, mut h, menu) in views() {
+                let before = h.screen(w, 24);
+                copy(&mut h, menu);
+                let after = h.screen(w, 24);
+                let b: Vec<&str> = before.lines().collect();
+                let a: Vec<&str> = after.lines().collect();
+                assert_eq!(
+                    a[1..],
+                    b[1..],
+                    "{name} at {w}: a row moved\n{before}\n{after}"
+                );
+                let (title, fresh) = parts(b[0]);
+                assert!(
+                    a[0].starts_with(title),
+                    "{name} at {w}: the breadcrumb moved\n{after}"
+                );
+                assert!(
+                    a[0].trim_end_matches(['"', ' '])
+                        .ends_with(fresh.trim_end_matches(['"', ' '])),
+                    "{name} at {w}: the freshness moved\n{before}\n{after}"
+                );
+                let want = if w == 200 {
+                    format!("✓ copied {URL}")
+                } else {
+                    "✓ copied https://".to_owned()
+                };
+                assert!(a[0].contains(&want), "{name} at {w}: {after}");
+                assert!(
+                    !a[0].contains("<q> quit"),
+                    "{name} at {w}: the keys give way"
+                );
+            }
+        }
+    }
+
+    /// The message goes at the next key, or after 5 s on the app's clock;
+    /// the keys come back.
+    #[test]
+    fn the_message_goes_at_the_next_key_or_after_five_seconds() {
+        for (name, mut h, menu) in views() {
+            let before = h.screen(80, 24);
+            copy(&mut h, menu);
+            // A key that does nothing else.
+            h.press(KeyCode::F(12));
+            assert_eq!(h.screen(80, 24), before, "{name}: the key ends it");
+            copy(&mut h, menu);
+            h.app.set_now(NOW + 4_999);
+            assert!(h.screen(80, 24).contains("copied"), "{name}: still there");
+            assert_eq!(h.app.message_until_ms(), Some(NOW + 5_000), "{name}");
+            h.app.set_now(NOW + 5_000);
+            let late = h.screen(80, 24);
+            assert!(!late.contains("copied"), "{name}: gone after 5 s\n{late}");
+            assert!(
+                late.contains("<q> quit"),
+                "{name}: the keys are back\n{late}"
+            );
+            assert_eq!(h.app.message_until_ms(), None, "{name}");
+            h.app.set_now(NOW);
+        }
+    }
+
+    /// A failure is red and stays until the next key: an error the user
+    /// did not see is a silent failure.
+    #[test]
+    fn a_failure_stays_until_the_next_key() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.update(&Update::CopyFailed {
+            message: "no clipboard tool".into(),
+        });
+        h.app.set_now(NOW + 60_000);
+        let screen = h.screen(80, 24);
+        let header = screen.lines().next().unwrap_or_default();
+        assert!(header.contains(" ✗ no clipboard tool"), "{screen}");
+        assert_eq!(h.app.message_until_ms(), None);
+        h.press(KeyCode::F(12));
+        assert!(!h.screen(80, 24).contains("no clipboard tool"));
+    }
+
+    /// Colour (`painted`): green for a copy, red for a failure; info and
+    /// a healthy freshness line are dim, with no colour.
+    #[test]
+    fn messages_and_freshness_in_colour() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        let row = |h: &Harness| diff_view::painted(h, 80, 1);
+        let healthy = row(&h);
+        h.app.update(&copied());
+        let copied = row(&h);
+        h.app.update(&Update::CopyFailed {
+            message: "no clipboard tool".into(),
+        });
+        let failed = row(&h);
+        h.app.update(&Update::Browsing { url: URL.into() });
+        let info = row(&h);
+        insta::assert_snapshot!(format!(
+            "healthy\n{healthy}copied\n{copied}failed\n{failed}info\n{info}"
+        ));
+    }
+
+    /// Plurals (NEX-157): one repo, one event.
+    #[test]
+    fn counts_of_one_are_singular() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        let mut f = activity_view::feed();
+        f.repos = 1;
+        f.total = 1;
+        f.hidden = 1;
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("· 1 repo · last 7 days · 1 event "),
+            "{screen}"
+        );
+        assert!(screen.contains("1 branch event hidden"), "{screen}");
+    }
+
+    /// Colour (`painted`) of the freshness line: dim while a read runs,
+    /// yellow only when past due with no read, red only for a failure.
+    #[test]
+    fn freshness_in_colour() {
+        let list = |sync: SyncStatus| {
+            Harness::themed(Theme::new(IconSet::Unicode, true)).with(SectionView {
+                key: ngt_core::session::Section::review_queue().key,
+                sync: Some(sync),
+                prs: queue(),
+            })
+        };
+        let head = |h: &Harness| diff_view::painted(h, 200, 1);
+        let mut updating = list(synced(3 * MIN, None));
+        updating.app.update(&Update::Syncing(true));
+        let stale = list(synced(3 * MIN, None));
+        let failed = list(synced(MIN, Some("timed out")));
+        insta::assert_snapshot!(format!(
+            "updating\n{}stale\n{}failed\n{}",
+            head(&updating),
+            head(&stale),
+            head(&failed)
+        ));
+    }
+
+    /// The feeds and the checks say "updating" while their read runs, and
+    /// say it no longer once it ended.
+    #[test]
+    fn feeds_and_checks_say_updating_while_their_read_runs() {
+        let reading = |pr: Option<PrId>, feeds: bool| {
+            Update::Reading(ngt_core::session::Reading { pr, feeds })
+        };
+        let header = |h: &Harness| {
+            h.screen(200, 24)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        for (name, mut h) in [
+            ("activity", activity_view::opened(IconSet::Unicode)),
+            ("landed", landed_view::opened(IconSet::Unicode)),
+        ] {
+            // These feeds have a repo that failed: red until a read works,
+            // also while the next one runs.
+            h.app.update(&reading(None, true));
+            let s = header(&h);
+            assert!(
+                s.contains("✗ data from 2m ago · sync failed"),
+                "{name}: {s}"
+            );
+            assert!(!s.contains("updating"), "{name}: {s}");
+        }
+        let mut h = activity_view::opened(IconSet::Unicode);
+        let mut f = activity_view::feed();
+        f.failing = 0;
+        h.app.update(&Update::Activity(Box::new(f)));
+        h.app.update(&reading(None, true));
+        assert!(
+            header(&h).contains(" updating · data from 2m ago"),
+            "{}",
+            header(&h)
+        );
+        let mut h = ci_view::shown(IconSet::Unicode);
+        h.app.update(&reading(Some(queue()[0].id.clone()), false));
+        assert!(header(&h).contains(" updating · data from 1m ago"));
+        // Another PR's read is not this one's.
+        h.app.update(&reading(Some(queue()[1].id.clone()), false));
+        assert!(header(&h).contains(" synced 1m ago"), "{}", header(&h));
+    }
+
+    /// A feed with a repo that never synced has no age: it says why.
+    #[test]
+    fn a_feed_with_an_unsynced_repo_says_so() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        let mut f = activity_view::feed();
+        f.failing = 0;
+        f.synced_at_ms = None;
+        h.app.update(&Update::Activity(Box::new(f)));
+        for (w, want) in [
+            (200, "not all repos synced yet \""),
+            (80, "not all synced \""),
+        ] {
+            let screen = h.screen(w, 24);
+            let header = screen.lines().next().unwrap_or_default();
+            assert!(header.ends_with(want), "{screen}");
+        }
+    }
+
+    /// The narrow room holds the longest short form whole (NEX-157).
+    #[test]
+    fn the_narrow_room_holds_updating_just_now() {
+        let mut h = Harness::new(IconSet::Unicode).with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(synced(0, None)),
+            prs: queue(),
+        });
+        h.app.update(&Update::Syncing(true));
+        let screen = h.screen(80, 24);
+        let header = screen.lines().next().unwrap_or_default();
+        assert!(header.ends_with(" updating · just now \""), "{screen}");
     }
 }

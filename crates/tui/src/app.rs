@@ -21,6 +21,7 @@ use crate::components::command_bar::{BarEvent, CommandBar};
 use crate::components::popup::{Choice, Filter, Look, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
+use crate::components::status::{MESSAGE_MS, Message, Tone};
 use crate::components::text::{clean, fit, fit_middle, wrap};
 use crate::components::{Component, Ctx};
 use crate::event::AppEvent;
@@ -112,6 +113,13 @@ fn has_letter(e: &Entry) -> bool {
 /// From this width the header has room for the account and the whole
 /// breadcrumb (NEX-55).
 const WIDE_HEADER: u16 = 120;
+/// The freshness line's room at the right end of the header (NEX-157):
+/// enough for `updating · just now` (short words) when narrow, and for
+/// a reason when wide.
+const STATUS_NARROW: usize = 21;
+const STATUS_WIDE: usize = 40;
+/// Less room than this, and the header shows no freshness.
+const STATUS_MIN: usize = 10;
 /// At most this many rows of a write's text in its confirmation (NEX-123).
 const BODY_ROWS: usize = 8;
 
@@ -299,6 +307,9 @@ pub struct App {
     /// Writes are off (NEX-82). The provider refuses them too; this says
     /// so before a dialog opens.
     read_only: bool,
+    /// The header's message and when it goes (NEX-157); a failure
+    /// stays until the next key.
+    message: Option<(Message, Option<i64>)>,
 }
 
 /// A key tells the session "the user is here" at most this often: enough
@@ -342,6 +353,7 @@ impl App {
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
             read_only: false,
+            message: None,
         }
     }
 
@@ -403,6 +415,17 @@ impl App {
             self.active_sent_ms = Some(self.now_ms);
             self.send(Command::Active);
         }
+        // A key ends the message: one message, about the last key. A write
+        // dialog takes every key, and it may say the same: the message
+        // stays under it.
+        if !self.dialog_open() {
+            self.message = None;
+        }
+        self.key(key);
+        self.take_view_messages();
+    }
+
+    fn key(&mut self, key: KeyEvent) {
         // A write dialog is drawn on top, so it takes keys first, also
         // when it opened over the help or the bar (NEX-138).
         if self.dialog_open() {
@@ -502,7 +525,7 @@ impl App {
         };
         let text = match text {
             Ok(text) => text,
-            Err(e) => return self.notify(&w.target.pr, e, true),
+            Err(e) => return self.notify(e, true),
         };
         self.drafts.insert(draft_key(&w), text.clone());
         match review::check_body(&text) {
@@ -510,7 +533,7 @@ impl App {
                 w.body = Some(body);
                 self.flow = Some(Flow::Confirming(w));
             }
-            Err(e) => self.notify(&w.target.pr, e, true),
+            Err(e) => self.notify(e, true),
         }
     }
 
@@ -528,9 +551,55 @@ impl App {
         )
     }
 
-    fn notify(&mut self, pr: &PrId, text: String, bad: bool) {
-        for view in self.stack.iter_mut().chain(self.forward.iter_mut()) {
-            view.notice(pr, text.clone(), bad);
+    /// A message about a write: red when `bad`, else dim. A write that
+    /// went through says so with `say(Message::success(..))`.
+    fn notify(&mut self, text: String, bad: bool) {
+        self.say(if bad {
+            Message::failure(text)
+        } else {
+            Message::info(text)
+        });
+    }
+
+    /// Show `message` in the header (NEX-157), in place of the one
+    /// before. It goes at the next key, or after `MESSAGE_MS` unless it
+    /// reports a failure.
+    fn say(&mut self, message: Message) {
+        let until = (message.tone != Tone::Failure).then_some(self.now_ms + MESSAGE_MS);
+        self.message = Some((message, until));
+    }
+
+    /// The message the header shows now, if any.
+    fn message(&self) -> Option<&Message> {
+        self.message
+            .as_ref()
+            .filter(|(_, until)| until.is_none_or(|u| self.now_ms < u))
+            .map(|(m, _)| m)
+    }
+
+    /// When the message on screen goes: the main loop draws a frame then
+    /// (NEX-157). `None` when none shows or it stays until a key.
+    pub fn message_until_ms(&self) -> Option<i64> {
+        self.message
+            .as_ref()
+            .and_then(|(_, until)| *until)
+            .filter(|u| self.now_ms < *u)
+    }
+
+    /// Move the top view's message to the header. Views below the
+    /// top are not on screen: what they would say is dropped.
+    fn take_view_messages(&mut self) {
+        let top = self.stack.len() - 1;
+        let mut said = None;
+        for (i, view) in self.stack.iter_mut().enumerate() {
+            if let Some(m) = view.take_message()
+                && i == top
+            {
+                said = Some(m);
+            }
+        }
+        if let Some(m) = said {
+            self.say(m);
         }
     }
 
@@ -548,7 +617,6 @@ impl App {
             if !detail.threads.iter().any(|t| t.node_id == *thread) {
                 self.bar_write = None;
                 return self.notify(
-                    &view.summary.id,
                     format!(
                         "no review thread {} on this PR; nothing was sent",
                         clean(thread)
@@ -583,11 +651,10 @@ impl App {
     /// A bar write's context arrived: fill in `--body` and the login,
     /// then ask as the keys do. What the bar did not give, the dialog asks.
     fn bar_advance(&mut self, mut w: Box<Write>, bw: BarWrite) {
-        let pr = w.target.pr.clone();
         if let Some(text) = &bw.body {
             match review::check_body(text) {
                 Ok(body) => w.body = Some(body),
-                Err(why) => return self.notify(&pr, why, true),
+                Err(why) => return self.notify(why, true),
             }
         }
         if let Some(login) = &bw.login {
@@ -600,7 +667,6 @@ impl App {
                 Some(r) => w.reviewer = Some(r.clone()),
                 None => {
                     return self.notify(
-                        &pr,
                         format!(
                             "{} has not reviewed this PR; nothing was sent",
                             clean(login)
@@ -644,11 +710,11 @@ impl App {
                 }
                 KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
                     self.bar_write = None;
-                    self.notify(&target.pr, "cancelled; nothing was sent".into(), false);
+                    self.notify("cancelled; nothing was sent".into(), false);
                 }
                 KeyCode::Char('c') if !plain => {
                     self.bar_write = None;
-                    self.notify(&target.pr, "cancelled; nothing was sent".into(), false);
+                    self.notify("cancelled; nothing was sent".into(), false);
                 }
                 _ => self.flow = Some(Flow::Preparing(target, kind, early)),
             },
@@ -672,44 +738,38 @@ impl App {
                         w.reviewer = choice.of(n).map(|i| w.context.reviewers[i].clone());
                         self.flow = Some(Flow::Confirming(w));
                     }
-                    KeyCode::Esc | KeyCode::Char('q') => self.cancelled(&w),
+                    KeyCode::Esc | KeyCode::Char('q') => self.cancelled(),
                     _ => self.flow = Some(Flow::Picking(w, choice)),
                 }
             }
             Some(Flow::ConfirmingRerun(plan)) => match key.code {
                 KeyCode::Char('y' | 'Y') if plain => {
                     self.notify(
-                        &plan.pr,
                         format!("sending: re-run failed jobs{}", self.theme.icons.ellipsis),
                         false,
                     );
                     self.flow = Some(Flow::SendingRerun(plan.pr.clone()));
-                    let pr = plan.pr.clone();
-                    self.send_write(&pr, Command::Rerun(plan));
+                    self.send_write(Command::Rerun(plan));
                 }
                 KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
-                    self.notify(&plan.pr, "cancelled; nothing was sent".into(), false);
+                    self.notify("cancelled; nothing was sent".into(), false);
                 }
                 KeyCode::Char('c') if !plain => {
-                    self.notify(&plan.pr, "cancelled; nothing was sent".into(), false);
+                    self.notify("cancelled; nothing was sent".into(), false);
                 }
                 _ => self.flow = Some(Flow::ConfirmingRerun(plan)),
             },
             Some(Flow::Confirming(w)) => match key.code {
                 KeyCode::Char('y' | 'Y') if plain => {
                     self.notify(
-                        &w.target.pr,
                         format!("sending: {}{}", w.kind.verb(), self.theme.icons.ellipsis),
                         false,
                     );
-                    let pr = w.target.pr.clone();
                     self.flow = Some(Flow::Sending(w.target.clone(), w.kind));
-                    self.send_write(&pr, Command::Write(w));
+                    self.send_write(Command::Write(w));
                 }
-                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
-                    self.cancelled(&w)
-                }
-                KeyCode::Char('c') if !plain => self.cancelled(&w),
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => self.cancelled(),
+                KeyCode::Char('c') if !plain => self.cancelled(),
                 _ => self.flow = Some(Flow::Confirming(w)),
             },
             other => self.flow = other,
@@ -732,7 +792,7 @@ impl App {
                 short(&context.head_oid)
             );
             self.bar_write = None;
-            self.notify(&target.pr, why.clone(), true);
+            self.notify(why.clone(), true);
             self.flow = Some(Flow::Stopped(target.clone(), kind, why));
             return;
         }
@@ -755,8 +815,8 @@ impl App {
         }
     }
 
-    fn cancelled(&mut self, w: &Write) {
-        self.notify(&w.target.pr, "cancelled; nothing was sent".into(), false);
+    fn cancelled(&mut self) {
+        self.notify("cancelled; nothing was sent".into(), false);
     }
 
     /// Whether the command bar is open.
@@ -1325,9 +1385,7 @@ impl App {
             Action::Top(view) => self.open_top(view),
             Action::CopyMenu(page, title) => match self.copy_menu(*page, title) {
                 Some(menu) => self.copy = Some(menu),
-                None => self
-                    .top_mut()
-                    .say("nothing to copy: the item has no page".into(), true),
+                None => self.say(Message::info("nothing to copy: the item has no page")),
             },
             Action::Push(view) => {
                 self.forward.clear();
@@ -1357,23 +1415,21 @@ impl App {
                 ));
                 self.send(Command::Open(id));
             }
-            Action::Send(Command::Prepare { target, .. }) if self.read_only => {
-                self.notify(&target.pr, ngt_core::Error::ReadOnly.to_string(), true);
+            Action::Send(Command::Prepare { .. }) if self.read_only => {
+                self.notify(ngt_core::Error::ReadOnly.to_string(), true);
             }
-            Action::Send(Command::PrepareRerun { pr, .. }) if self.read_only => {
-                self.notify(&pr, ngt_core::Error::ReadOnly.to_string(), true);
+            Action::Send(Command::PrepareRerun { .. }) if self.read_only => {
+                self.notify(ngt_core::Error::ReadOnly.to_string(), true);
             }
             Action::Send(Command::Prepare { target, kind }) => {
                 if self.flow.is_some() {
                     return self.notify(
-                        &target.pr,
                         "another write is still on its way; nothing was sent".into(),
                         true,
                     );
                 }
-                let pr = target.pr.clone();
                 self.flow = Some(Flow::Preparing(target.clone(), kind, false));
-                self.send_write(&pr, Command::Prepare { target, kind });
+                self.send_write(Command::Prepare { target, kind });
             }
             Action::Ci(pr) => {
                 self.forward.clear();
@@ -1397,7 +1453,6 @@ impl App {
             Action::Send(Command::PrepareRerun { pr, job_id }) => {
                 if self.flow.is_some() {
                     return self.notify(
-                        &pr,
                         "another write is still on its way; nothing was sent".into(),
                         true,
                     );
@@ -1407,7 +1462,7 @@ impl App {
                     pr: pr.clone(),
                     job_id,
                 };
-                self.send_write(&pr, cmd);
+                self.send_write(cmd);
             }
             Action::Find(target) => {
                 self.finding = Some(target.clone());
@@ -1444,10 +1499,10 @@ impl App {
     /// A step of a write that the session must answer (NEX-105). If it
     /// never gets the command, no answer comes: end the flow and say that
     /// nothing was sent, so the next write is not refused.
-    fn send_write(&mut self, pr: &PrId, cmd: Command) {
+    fn send_write(&mut self, cmd: Command) {
         if let Err(why) = self.offer(cmd) {
             self.flow = None;
-            self.notify(pr, format!("{why}; nothing was sent, try again"), true);
+            self.notify(format!("{why}; nothing was sent, try again"), true);
         }
     }
 
@@ -1513,13 +1568,11 @@ impl App {
                     .remove(&(target.pr.clone(), *kind, target.thread.clone()));
                 // "Fresh" only when the PR was fetched again (NEX-105).
                 match refresh_failed {
-                    None => self.notify(
-                        &target.pr,
-                        format!("done: {}; the PR below is fresh", kind.verb()),
-                        false,
-                    ),
+                    None => self.say(Message::success(format!(
+                        "done: {}; the PR below is fresh",
+                        kind.verb()
+                    ))),
                     Some(why) => self.notify(
-                        &target.pr,
                         format!(
                             "done: {}; fetching the PR again failed ({why}): \
                              the PR below is from before the write",
@@ -1553,7 +1606,7 @@ impl App {
                          before you try again"
                     ),
                 };
-                self.notify(&target.pr, text.clone(), true);
+                self.notify(text.clone(), true);
                 if preparing {
                     self.flow = Some(Flow::Stopped(
                         target.clone(),
@@ -1569,7 +1622,7 @@ impl App {
             Update::RerunRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingRerun(p) | Flow::SendingRerun(p)) if p == pr) =>
             {
                 self.flow = None;
-                self.notify(pr, format!("{message}; nothing was sent"), true);
+                self.notify(format!("{message}; nothing was sent"), true);
             }
             Update::Rerun {
                 pr,
@@ -1597,19 +1650,24 @@ impl App {
                         false,
                     ),
                     RerunOutcome::Unknown(why) => (
-                        format!("{why}. Check the run on GitHub before you try again; {checks}"),
+                        // What is known first: a narrow header cuts the end.
+                        format!("{why}; {checks}; check the run on GitHub before you try again"),
                         true,
                     ),
                     RerunOutcome::Failed(why) => (format!("re-run failed: {why}"), true),
                     RerunOutcome::NotSent(why) => (format!("re-run not sent: {why}"), true),
                 };
-                self.notify(pr, text, bad);
+                self.say(if bad {
+                    Message::failure(text)
+                } else {
+                    Message::success(text)
+                });
             }
             Update::History(lines) => self.history.clone_from(lines),
             Update::Values(values) => self.values = values.clone(),
             // What `o` did (NEX-70): the view on top asked.
-            Update::Browsing { url } => self.top_mut().say(format!("opening {url}"), false),
-            Update::BrowseFailed { message } => self.top_mut().say(message.clone(), true),
+            Update::Browsing { url } => self.say(Message::info(format!("opening {url}"))),
+            Update::BrowseFailed { message } => self.say(Message::failure(message.clone())),
             // What `y` and `Y` did (NEX-84). OSC 52 has no answer: say
             // only that the text went to the terminal.
             Update::Copied { text, how } => {
@@ -1627,9 +1685,9 @@ impl App {
                         format!("sent {what} to the terminal's clipboard")
                     }
                 };
-                self.top_mut().say(words, false);
+                self.say(Message::success(words));
             }
-            Update::CopyFailed { message } => self.top_mut().say(message.clone(), true),
+            Update::CopyFailed { message } => self.say(Message::failure(message.clone())),
             // The session sends it only while the user is away (NEX-132).
             Update::Alert { text } => self.alerts.push_back(text.clone()),
             Update::Found { target, pr } => {
@@ -1639,11 +1697,9 @@ impl App {
                     if self.ci_target.take().as_ref() == Some(target) {
                         self.handle_action(Action::Ci(pr.clone()));
                         if std::mem::take(&mut self.ci_rerun_hint) {
-                            self.top_mut().say(
-                                "press R on a failed job to re-run the failed jobs of its run"
-                                    .into(),
-                                false,
-                            );
+                            self.say(Message::info(
+                                "press R on a failed job to re-run the failed jobs of its run",
+                            ));
                         }
                     } else {
                         if let Some(w) = self.bar_write.as_mut().filter(|w| w.target == *target) {
@@ -1680,13 +1736,13 @@ impl App {
         for view in &mut self.stack {
             view.update(event);
         }
+        self.take_view_messages();
         self.ask_colour();
     }
 
     pub fn render(&self, frame: &mut Frame) {
         let [header, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(frame.area());
-        self.render_header(frame, header);
         self.links.take();
         self.selection.set(None);
         let ctx = Ctx {
@@ -1696,9 +1752,13 @@ impl App {
                 .account
                 .as_deref()
                 .filter(|_| frame.area().width < WIDE_HEADER),
+            narrow: frame.area().width < WIDE_HEADER,
             links: &self.links,
             selection: &self.selection,
         };
+        // Messages and freshness are in the header (NEX-157): a message
+        // never moves the view's rows.
+        self.render_header(frame, header, &ctx);
         self.top().render(frame, body, &ctx);
         // An overlay covers the view's refs: no links under it.
         if self.bar.is_some() || self.help.is_some() || self.flow.is_some() || self.copy.is_some() {
@@ -2086,7 +2146,13 @@ impl App {
     /// the account moves to the status line and the breadcrumb shrinks to
     /// its last part, or goes where the view shows its own ref. Hidden
     /// keys are counted on the help hint.
-    fn render_header(&self, frame: &mut Frame, area: Rect) {
+    ///
+    /// NEX-157 (lazygit's bottom line: status, options, information): the
+    /// view's freshness sits at the right end, in a room of fixed width,
+    /// so a change in its words never moves a key. A message takes the
+    /// room of the keys and the free cells after them; the breadcrumb and
+    /// the freshness stay where they are.
+    fn render_header(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         // The bar and the write dialogs take every key and show their own
         // (enter runs, esc closes): the header offers no view key then.
         let overlay = self.bar.is_some() || self.dialog_open() || self.copy.is_some();
@@ -2098,6 +2164,7 @@ impl App {
             .collect();
         let wide = area.width >= WIDE_HEADER;
         let top = self.top();
+        let width = usize::from(area.width);
 
         let mut spans = vec![Span::styled(" ngt ", self.theme.title)];
         // After an account switch the header always says so.
@@ -2110,8 +2177,27 @@ impl App {
             }
         }
         let cells = |e: &&Entry| 2 + e.hint.chars().count() + 3 + e.label.chars().count();
-        let mut room = usize::from(area.width)
+        // The freshness room: fixed per width, whatever the line says. The
+        // title and back, help and quit come first; a terminal too small
+        // for both shows no freshness.
+        let reserve = if wide { STATUS_WIDE } else { STATUS_NARROW }.min(
+            width
+                .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
+                .saturating_sub(fixed.iter().map(cells).sum::<usize>()),
+        );
+        let status = if reserve < STATUS_MIN {
+            Line::default()
+        } else {
+            crate::components::status::fit_line(
+                top.status(ctx),
+                reserve - 1,
+                self.theme.icons.ellipsis,
+            )
+        };
+        let reserve = if status.width() == 0 { 0 } else { reserve };
+        let mut room = width
             .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
+            .saturating_sub(reserve)
             .saturating_sub(fixed.iter().map(cells).sum::<usize>());
         // Where the user is, once a view is open on top of the list. A
         // top-level view starts the breadcrumb: it does not depend on the
@@ -2177,20 +2263,47 @@ impl App {
                 .chars()
                 .count()
                 .saturating_sub(if text == c { 0 } else { 1 });
-            if text == c || kept >= 3 {
+            // Narrow, the crumb is one short part: whole, or not at all
+            // (NEX-157: the freshness room leaves less for it).
+            if text == c || (wide && kept >= 3) {
                 spans.push(Span::styled(format!("· {text} "), self.theme.title));
             }
         }
-        for e in own.into_iter().chain(fixed) {
-            spans.push(Span::raw("  "));
-            spans.push(Span::styled(format!("<{}>", e.hint), self.theme.key));
-            let label = match (e.hint, hidden) {
-                ("?", n) if n > 0 => format!(" {} +{n}", e.label),
-                _ => format!(" {}", e.label),
-            };
-            spans.push(Span::raw(label));
+        match self.message() {
+            // The message takes the keys' room and the free cells up to
+            // the freshness line, never the breadcrumb.
+            Some(m) => {
+                let used = spans.iter().map(|s| s.width()).sum::<usize>();
+                let free = width
+                    .saturating_sub(used)
+                    .saturating_sub(status.width() + 1 + 2);
+                spans.push(Span::raw(" "));
+                spans.push(m.span(ctx, free));
+            }
+            None => {
+                for e in own.into_iter().chain(fixed) {
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled(format!("<{}>", e.hint), self.theme.key));
+                    let label = match (e.hint, hidden) {
+                        ("?", n) if n > 0 => format!(" {} +{n}", e.label),
+                        _ => format!(" {}", e.label),
+                    };
+                    spans.push(Span::raw(label));
+                }
+            }
         }
         frame.render_widget(Line::from(spans), area);
+        // Right-aligned, one cell from the edge.
+        let w = status.width();
+        if w > 0 && w < width {
+            let at = Rect {
+                x: area.x + area.width - (w + 1) as u16,
+                width: w as u16,
+                ..area
+            };
+            frame.render_widget(Clear, at);
+            frame.render_widget(status, at);
+        }
     }
 
     fn top(&self) -> &dyn Component {

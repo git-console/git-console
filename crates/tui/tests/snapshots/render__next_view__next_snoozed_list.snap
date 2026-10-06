@@ -2,9 +2,9 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <j/k> move  <enter> open  <:> command  <esc> back  <?> help +6  <q> quit "
+" ngt · next   <j/k> move  <esc> back  <?> help +8  <q> quit       synced 3m ago "
 " 1 Waiting on me (6)  [2 Snoozed (1)] · each comes back when it changes         "
-" 2 not known · synced 3m ago                                                    "
+" 2 not known                                                                    "
 "                                                                                "
 " review requested          org/dotfiles-shared#57  Document the new zs⋯  4d ago "
 "                                                                                "

@@ -2158,6 +2158,40 @@ async fn opening_b_during_a_fetch_starts_b_at_once() {
     assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_1", "PR_2"]);
 }
 
+/// NEX-157: an open whose detail is old says "updating" before the
+/// stored PR shows, so the view never calls it stale while the fetch
+/// starts. It says so while the fetch runs, and stops after it.
+#[tokio::test(start_paused = true)]
+async fn an_open_says_its_fetch_runs_before_the_stored_pr() {
+    fresh_clock();
+    let (mut run, state, _dir) = prefetch_session("reading-open", 1).await;
+    let (release, gate) = oneshot::channel();
+    *state.detail_gate.lock().unwrap() = Some(gate);
+    run.drain();
+    let before = run.seen.len();
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Pr(_))).await;
+    let reading = |u: &Update| match u {
+        Update::Reading(r) => Some(r.pr.clone()),
+        _ => None,
+    };
+    let said: Vec<_> = run.seen[before..].iter().filter_map(reading).collect();
+    assert_eq!(said, [Some(pr_id(1))], "{:?}", kinds(&run.seen[before..]));
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    run.drain();
+    assert!(
+        !run.seen[before..]
+            .iter()
+            .any(|u| matches!(u, Update::Reading(r) if r.pr.is_none())),
+        "still running"
+    );
+    release.send(()).unwrap();
+    run.until(|u| matches!(u, Update::Pr(p) if p.detail.is_some()))
+        .await;
+    run.until(|u| matches!(u, Update::Reading(r) if r.pr.is_none()))
+        .await;
+}
+
 /// NEX-94: prefetch starts at most `PREFETCH_PER_HOUR` fetches in any hour,
 /// and goes on when the hour has passed.
 #[tokio::test(start_paused = true)]
@@ -4081,6 +4115,25 @@ mod events {
             quiet.synced_at_ms > back.synced_at_ms,
             "a 304 moves the age"
         );
+    }
+
+    /// NEX-157: a world sync says it runs, so the feeds say "updating"
+    /// meanwhile; it says so no longer once it ended.
+    #[tokio::test(start_paused = true)]
+    async fn a_world_sync_says_it_runs() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-reading").await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::Reading(r) if r.feeds))
+            .await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
     }
 
     /// Act as the TUI with the feed open, for `until` of paused time:

@@ -445,10 +445,6 @@ impl Component for SearchView {
         }
     }
 
-    fn say(&mut self, text: String, _bad: bool) {
-        self.error = Some(text);
-    }
-
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
         match (index, key.code) {
             (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),

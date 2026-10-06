@@ -165,6 +165,16 @@ fn wait_ms(secs: u64) -> i64 {
         .saturating_mul(1_000)
 }
 
+/// The reads from the host that run now, or start at once (NEX-157).
+/// Sections have `Update::Syncing`, and `:next` its own `syncing`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reading {
+    /// The open PR's detail: the PR view and its checks.
+    pub pr: Option<PrId>,
+    /// My world's sync: the activity and landed feeds.
+    pub feeds: bool,
+}
+
 /// What the front-end should show next.
 #[derive(Debug, Clone)]
 pub enum Update {
@@ -179,6 +189,9 @@ pub enum Update {
     Section(SectionView),
     /// A sync started (`true`) or ended (`false`).
     Syncing(bool),
+    /// What the session reads from the host now (NEX-157), sent when it
+    /// changes: a view says "updating" while a read for its data runs.
+    Reading(Reading),
     /// One PR with its body, after the user opened it.
     Pr(Box<PrView>),
     /// The PR the user opened is not in this account's cache.
@@ -380,6 +393,7 @@ impl Update {
             Self::Account { .. } => "Account",
             Self::Section(_) => "Section",
             Self::Syncing(_) => "Syncing",
+            Self::Reading(_) => "Reading",
             Self::Pr(_) => "Pr",
             Self::PrMissing(_) => "PrMissing",
             Self::DetailFailed { .. } => "DetailFailed",
@@ -1137,6 +1151,8 @@ struct Session<P> {
     events_problem: Option<String>,
     /// Another process held the world sync at the last tick (NEX-144).
     events_elsewhere: bool,
+    /// The reads the front-end was last told about (NEX-157).
+    reading: Reading,
     /// Why `:next`'s last sync stopped (NEX-64).
     next_problem: Option<String>,
     /// How the next connect opens the cache: `Refused` after another ngt
@@ -1473,8 +1489,15 @@ impl<P: Provider + Send + Sync> Session<P> {
                     .filter(|at| now - at < ms(DETAIL_ON_OPEN));
                 self.detail_next_ms = Some(fresh.map_or(now, |at| at + ms(schedule::FOCUSED)));
                 self.detail_user = fresh.is_none();
-                self.open_pr = Some((id, pr.node_id.clone()));
-                self.send(Update::Pr(Box::new(pr))).await
+                self.open_pr = Some((id.clone(), pr.node_id.clone()));
+                // "Updating" comes before the stored PR, so the view never
+                // calls it stale while its fetch starts (NEX-157).
+                let due = self.detail_wake_ms().is_some_and(|w| w <= now);
+                let reading = Reading {
+                    pr: due.then_some(id),
+                    ..self.reading.clone()
+                };
+                self.tell_reading(reading).await && self.send(Update::Pr(Box::new(pr))).await
             }
             Ok(None) => self.send(Update::PrMissing(id)).await,
             // Another ngt rebuilt the cache: open it again after the
@@ -1485,6 +1508,15 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
             Err(e) => self.send(Update::blocked(&e)).await,
         }
+    }
+
+    /// Tell the front-end which reads run, when that changed (NEX-157).
+    async fn tell_reading(&mut self, now: Reading) -> bool {
+        if now == self.reading {
+            return true;
+        }
+        self.reading = now.clone();
+        self.send(Update::Reading(now)).await
     }
 
     /// The history file of the account on screen.
@@ -3185,6 +3217,7 @@ pub async fn run<P, C, F>(
         events_next_ms: None,
         events_problem: None,
         events_elsewhere: false,
+        reading: Reading::default(),
         next_problem: None,
         snooze_problem: None,
         rebuild: crate::cache::Rebuild::Allowed,
@@ -3272,6 +3305,23 @@ pub async fn run<P, C, F>(
             s.rebuild = crate::cache::Rebuild::Refused;
         }
         let now = clock();
+        // Which reads run, or start in this round (NEX-157).
+        let detail_due = detail_pending.is_none() && s.detail_wake_ms().is_some_and(|w| w <= now);
+        let reading = Reading {
+            pr: if detail_pending.is_some() {
+                detail_for.clone()
+            } else {
+                s.open_pr
+                    .as_ref()
+                    .filter(|_| detail_due)
+                    .map(|(id, _)| id.clone())
+            },
+            feeds: events_pending.is_some() || resync_pending.is_some(),
+        };
+        if !s.tell_reading(reading).await {
+            s.release_claims().await;
+            return;
+        }
         let manual_ms = s.refresh_wanted.then(|| {
             s.last_manual_ms
                 .map_or(now, |t| t + ms(schedule::MANUAL_GAP))

@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(200, 50)"
 ---
-" ngt · torben@github.com   <j/k> move  <enter> open  <:> command  <z> snooze/wake  <r> sync  <A> activity  <L> landed  <tab/1-2> waiting/snoozed  <o> open in browser  <esc> back  <?> help  <q> quit   "
-" 1 Waiting on me (6)  [2 Snoozed (1)] · each comes back when it changes · 2 not known · synced 3m ago                                                                                                   "
+" ngt · torben@github.com · next   <j/k> move  <enter> open  <:> command  <z> snooze/wake  <r> sync  <A> activity  <L> landed  <esc> back  <?> help +2  <q> quit                           synced 3m ago "
+" 1 Waiting on me (6)  [2 Snoozed (1)] · each comes back when it changes · 2 not known                                                                                                                   "
 "                                                                                                                                                                                                        "
 " review requested          org/dotfiles-shared#57  Document the new zsh prompt setup                                                                                                             4d ago "
 "                                                                                                                                                                                                        "

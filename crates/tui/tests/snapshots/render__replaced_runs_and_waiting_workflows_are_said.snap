@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com · Needs⋯4812   <j/k> scroll  <:> command  <r> sync  <d> diff  <esc> back  <?> help +8  <q> quit"
+" ngt · torben@github.com   <j/k> scroll  <esc> back  <?> help +11  <q> quit                               synced 1m ago "
 " Fix token refresh race in session middleware                                                                           "
 " org/api-gateway#4812 · open · by mkoenig · head abc                                                                    "
 " size unknown (not read for this head yet)                                                                              "

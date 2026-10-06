@@ -118,6 +118,8 @@ pub struct LogView {
     log: Option<Arc<LogRows>>,
     error: Option<String>,
     not_ready: bool,
+    /// A read of the log runs (NEX-157): from the open, and after `r`.
+    reading: bool,
     top: usize,
     /// The row the screen ends at, whatever the height: render places
     /// it. `usize::MAX` is the log's end.
@@ -141,6 +143,7 @@ impl LogView {
             log: None,
             error: None,
             not_ready: false,
+            reading: true,
             top: 0,
             ends_at: None,
             left: 0,
@@ -233,6 +236,8 @@ impl LogView {
             Span::styled(format!(" {} ", clean(&self.check.name)), t.title),
             Span::styled(format!("{}#{}{workflow}", self.repo, self.number), t.dim),
         ])];
+        // Whether the log is read, and why not, is in the app's header
+        // (NEX-157); what to do about a running job stays here.
         if self.not_ready {
             out.push(Line::styled(
                 " The job still runs: GitHub writes its log when it ends. r reads again.",
@@ -245,12 +250,6 @@ impl LogView {
             ));
         }
         let Some(log) = &self.log else {
-            if self.error.is_none() && !self.not_ready {
-                out.push(Line::styled(
-                    format!(" Reading the log{}", t.icons.ellipsis),
-                    t.dim,
-                ));
-            }
             return out;
         };
         let errors = match (log.errors.len(), self.at_error) {
@@ -391,6 +390,7 @@ impl Component for LogView {
             (READ, _) => {
                 self.error = None;
                 self.not_ready = false;
+                self.reading = true;
                 return Action::Send(Command::JobLog {
                     repo: self.repo.clone(),
                     job_id: self.job_id,
@@ -408,9 +408,28 @@ impl Component for LogView {
         Action::Consumed
     }
 
+    /// Whether the log is read (NEX-157). A finished job's log does not
+    /// change, so it has no age.
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        // The view says why.
+        if self.error.is_some() {
+            return Line::styled(format!(" {} log not read", t.icons.bad), t.alert);
+        }
+        if self.reading {
+            return Line::styled(format!(" reading the log{}", t.icons.ellipsis), t.dim);
+        }
+        if self.not_ready {
+            return Line::styled(" no log yet", t.dim);
+        }
+        // A finished job's log does not change: it has no age.
+        Line::styled(" job finished", t.dim)
+    }
+
     fn update(&mut self, event: &AppEvent) {
         match event {
             Update::JobLog { job_id, log } if *job_id == self.job_id => {
+                self.reading = false;
                 self.log = Some(Arc::clone(log));
                 self.ends_at = None;
                 self.error = None;
@@ -422,6 +441,7 @@ impl Component for LogView {
                 not_ready,
                 message,
             } if *job_id == self.job_id => {
+                self.reading = false;
                 self.not_ready = *not_ready;
                 self.error = (!*not_ready).then(|| message.clone());
             }

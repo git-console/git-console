@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <:> command  <r> sync  <A> activity  <esc> back  <?> help +2  <q> quit   "
-" [1 Waiting on me (0)]  2 Snoozed (0) · 2 not known · syncing⋯                  "
+" ngt   <:> command  <esc> back  <?> help +4  <q> quit        ✗ failed · no data "
+" [1 Waiting on me (0)]  2 Snoozed (0) · 2 not known                             "
 " ✗ rate limited by github.com; retry in 60 s                                    "
 "                                                                                "
 "   Nothing waits on you.                                                        "

@@ -90,8 +90,6 @@ pub struct DoctorView {
     /// A run was asked for and has not answered yet.
     running: bool,
     error: Option<String>,
-    /// What the last `y` did, from the app.
-    notice: Option<(String, bool)>,
     top: usize,
     /// Rows the last frame had room for, and the report's rows then.
     page: Cell<usize>,
@@ -108,7 +106,6 @@ impl DoctorView {
             shown: None,
             running: true,
             error: None,
-            notice: None,
             top: 0,
             page: Cell::new(20),
             total: Cell::new(0),
@@ -119,7 +116,6 @@ impl DoctorView {
     fn run_again(&mut self) -> Action {
         self.running = true;
         self.error = None;
-        self.notice = None;
         Action::Send(Command::Doctor(self.args.clone()))
     }
 
@@ -150,16 +146,8 @@ impl DoctorView {
         } else {
             format!(" {flags}")
         };
-        let state = match (&self.shown, self.running) {
-            (_, true) => format!("running the checks{}", t.icons.ellipsis),
-            (Some(s), false) => format!("checks ran {}", ago(ctx.now_ms, s.report.checked_at_ms)),
-            (None, false) => "not run".into(),
-        };
         let mut out = vec![
-            Line::from(vec![
-                Span::styled(format!(" :doctor{flags} "), t.title),
-                Span::styled(format!("{} {state}", t.icons.crumb), t.dim),
-            ]),
+            Line::styled(format!(" :doctor{flags} "), t.title),
             Line::styled(
                 " y copies the report. It holds your login and local paths, never a token.",
                 t.dim,
@@ -173,12 +161,6 @@ impl DoctorView {
             out.push(Line::styled(
                 format!(" {} doctor did not run: {}", t.icons.bad, clean(e)),
                 t.alert,
-            ));
-        }
-        if let Some((text, bad)) = &self.notice {
-            out.push(Line::styled(
-                format!(" {}", clean(text)),
-                if *bad { t.alert } else { t.dim },
             ));
         }
         out
@@ -268,8 +250,18 @@ impl Component for DoctorView {
         }
     }
 
-    fn say(&mut self, text: String, bad: bool) {
-        self.notice = Some((text, bad));
+    /// When the checks ran, or that they run now (NEX-157).
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        match (&self.shown, &self.error) {
+            _ if self.running => Line::styled(format!(" running{}", t.icons.ellipsis), t.dim),
+            (_, Some(_)) => Line::styled(format!(" {} did not run", t.icons.bad), t.alert),
+            (Some(s), None) => Line::styled(
+                format!(" checks ran {}", ago(ctx.now_ms, s.report.checked_at_ms)),
+                t.dim,
+            ),
+            (None, None) => Line::styled(" not run", t.dim),
+        }
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {

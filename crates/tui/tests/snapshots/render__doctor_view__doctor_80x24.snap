@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · doctor   <j/k> scroll  <r> run again  <esc> back  <?> help +4  <q> quit  "
-" :doctor --online › checks ran 2m ago                                           "
+" ngt   <j/k> scroll  <esc> back  <?> help +5  <q> quit        checks ran 2m ago "
+" :doctor --online                                                               "
 " y copies the report. It holds your login and local paths, never a token.       "
 " Cost: --online, one GraphQL call per token; --verify, about 3 points.          "
 "                                                                                "

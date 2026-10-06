@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · ci   <:> command  <r> read again  <esc> back  <?> help +2  <q> quit      "
-" Review queue · 7 PRs: 0 failing, 0 running · as of 1m ago                      "
+" ngt · ci   <:> command  <esc> back  <?> help +3  <q> quit        synced 1m ago "
+" Review queue · 7 PRs: 0 failing, 0 running                                     "
 "                                                                                "
 "   No PR in this section has failing or running CI.                             "
 "                                                                                "

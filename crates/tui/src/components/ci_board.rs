@@ -18,6 +18,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
+use super::status::{Fresh, count as plural};
 use super::text::{clean, fit, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -83,6 +84,8 @@ const CHECKS_SHOWN: usize = 5;
 pub struct CiBoardView {
     board: Option<Arc<CiBoard>>,
     error: Option<String>,
+    /// The section syncs now (NEX-157).
+    syncing: bool,
     /// The first PR drawn, and the chosen PR (indices into the rows).
     top: Cell<usize>,
     sel: usize,
@@ -99,6 +102,7 @@ impl CiBoardView {
         Self {
             board: None,
             error: None,
+            syncing: false,
             top: Cell::new(0),
             sel: 0,
         }
@@ -208,26 +212,22 @@ impl CiBoardView {
         let failing = count(|s| matches!(s, CiState::Failure | CiState::Error));
         let waiting = count(|s| *s == CiState::Expected);
         let running = b.rows.len() - failing - waiting;
-        let age = b
-            .sync
-            .as_ref()
-            .and_then(|s| s.last_synced_at_ms)
-            .map_or("never synced".to_owned(), |at| {
-                format!("as of {}", ago(ctx.now_ms, at))
-            });
-        let mut counts = format!("{} PRs: {failing} failing, {running} running", b.total);
+        let mut counts = format!(
+            "{}: {failing} failing, {running} running",
+            plural(b.total as u64, "PR", "PRs")
+        );
         if waiting > 0 {
             counts.push_str(&format!(", {waiting} waiting"));
         }
         if b.unknown > 0 {
             counts.push_str(&format!(", {} unknown", b.unknown));
         }
-        let mut spans = vec![
+        let spans = vec![
             Span::styled(format!(" {} · ", clean(&b.section)), t.title),
             Span::raw(counts),
         ];
-        spans.push(Span::styled(format!(" · {age}"), t.dim));
         let mut out = vec![Line::from(spans)];
+        // The header says it failed; here is why.
         if let Some(e) = &self.error {
             out.push(Line::styled(
                 format!(" {} {}", t.icons.bad, clean(e)),
@@ -294,8 +294,26 @@ impl Component for CiBoardView {
         index == READ || self.chosen().is_some()
     }
 
-    fn say(&mut self, text: String, _bad: bool) {
-        self.error = Some(text);
+    /// The section's sync, as the list shows it (NEX-157). A failed read
+    /// of the board says why.
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let sync = self.board.as_ref().and_then(|b| b.sync.as_ref());
+        // Short: the board says why a read failed, the list why a sync did.
+        let failed = if self.error.is_some() {
+            Some("read failed")
+        } else {
+            sync.and_then(|s| s.last_error.as_ref())
+                .map(|_| "sync failed")
+        };
+        Fresh {
+            at_ms: sync.and_then(|s| s.last_synced_at_ms),
+            reading: self.syncing,
+            failed,
+            stale_after_ms: super::pr_list::STALE_AFTER_MS,
+            ended_ms: sync.and_then(|s| s.last_synced_end_ms),
+            no_age: None,
+        }
+        .line(ctx)
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
@@ -333,6 +351,7 @@ impl Component for CiBoardView {
                 self.keep(before);
             }
             Update::CiBoardFailed(e) => self.error = Some(e.clone()),
+            Update::Syncing(on) => self.syncing = *on,
             _ => {}
         }
     }

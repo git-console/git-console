@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "bar_help(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt                                                                            "
+" ngt                                                              synced 1m ago "
 " help · esc closes -------------------------------------------------------------"
 " Pull requests                                                                  "
 "                                                                                "

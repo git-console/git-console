@@ -1,0 +1,180 @@
+//! Messages and freshness (NEX-157), both in the app's header row. The
+//! view's freshness line sits at the right end, in a room of fixed width.
+//! A message about the last key or write takes the room of the key hints
+//! for a short time. Both are static: no spinner, no motion, and nothing
+//! moves the layout.
+
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+
+use super::Ctx;
+use super::text::{clean, fit};
+use crate::format::ago;
+
+/// How long an info or success message stays. A failure stays until the
+/// next key: an error the user did not see is a silent failure.
+pub const MESSAGE_MS: i64 = 5_000;
+
+/// What a message reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Dim: what a key did or why it did nothing.
+    Info,
+    /// Green with the ok glyph: a copy or a write went through.
+    Success,
+    /// Red with the bad glyph: something failed.
+    Failure,
+}
+
+/// One message for the header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub text: String,
+    pub tone: Tone,
+}
+
+impl Message {
+    pub fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: Tone::Info,
+        }
+    }
+
+    pub fn success(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: Tone::Success,
+        }
+    }
+
+    pub fn failure(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: Tone::Failure,
+        }
+    }
+
+    /// The message in `room` cells, as the header draws it. Its text can
+    /// hold host text (an error), so it is cleaned.
+    pub fn span(&self, ctx: &Ctx<'_>, room: usize) -> Span<'static> {
+        let t = ctx.theme;
+        let text = clean(&self.text);
+        let (text, style) = match self.tone {
+            Tone::Info => (format!(" {text}"), t.dim),
+            Tone::Success => (format!(" {} {text}", t.icons.ok), t.good),
+            Tone::Failure => (format!(" {} {text}", t.icons.bad), t.alert),
+        };
+        Span::styled(
+            fit(&text, room, t.icons.ellipsis).trim_end().to_owned(),
+            style,
+        )
+    }
+}
+
+/// How fresh a view's data is: the same words in every view.
+#[derive(Debug, Clone, Copy)]
+pub struct Fresh<'a> {
+    /// When the data on screen was read from the host; `None`: not yet.
+    pub at_ms: Option<i64>,
+    /// A read for this view's data runs now.
+    pub reading: bool,
+    /// Why the last read failed, if it did.
+    pub failed: Option<&'a str>,
+    /// Older than this, with no read running, the data is STALE.
+    pub stale_after_ms: i64,
+    /// When the last good read ended, if it is known: its age counts
+    /// from there, so a long healthy read is never STALE (NEX-103).
+    pub ended_ms: Option<i64>,
+    /// Why there is no age, when the view knows more than "not read yet":
+    /// a feed with repos that never synced.
+    pub no_age: Option<&'a str>,
+}
+
+impl Fresh<'_> {
+    /// The data is past due and no read runs: it may be out of date.
+    pub fn stale(&self, now_ms: i64) -> bool {
+        !self.reading
+            && self
+                .ended_ms
+                .or(self.at_ms)
+                .is_some_and(|at| now_ms.saturating_sub(at) > self.stale_after_ms)
+    }
+
+    /// `synced 3m ago`; `updating · data from 3m ago` (dim) while a read
+    /// runs; `STALE · data from 3h ago` (warn) when past due; red only
+    /// when the last read failed, with why. The age comes before why, so
+    /// a narrow header that cuts the line keeps it.
+    pub fn spans(&self, ctx: &Ctx<'_>) -> Vec<Span<'static>> {
+        let t = ctx.theme;
+        let now = ctx.now_ms;
+        // A narrow header has room for short words only.
+        let data = match (self.at_ms, ctx.narrow) {
+            (Some(at), false) => format!("data from {}", ago(now, at)),
+            (Some(at), true) => ago(now, at),
+            (None, false) => self.no_age.unwrap_or("no data yet").to_owned(),
+            (None, true) => "no data".to_owned(),
+        };
+        if let Some(why) = self.failed {
+            // Narrow: no room for why; the view says it.
+            let text = if ctx.narrow {
+                format!(" {} failed · {data}", t.icons.bad)
+            } else {
+                format!(" {} {data} · {}", t.icons.bad, clean(why))
+            };
+            // Red until a read works, also while the next one runs.
+            return vec![Span::styled(text, t.alert)];
+        }
+        let (text, style): (String, Style) = match self.at_ms {
+            _ if self.reading => (format!(" updating · {data}"), t.dim),
+            Some(_) if self.stale(now) => (format!(" STALE · {data}"), t.warn),
+            Some(at) => (format!(" synced {}", ago(now, at)), t.dim),
+            // The short form of `no_age`, which only feeds give.
+            None if ctx.narrow && self.no_age.is_some() => (" not all synced".to_owned(), t.dim),
+            None if ctx.narrow => (" not read yet".to_owned(), t.dim),
+            None => (format!(" {}", self.no_age.unwrap_or("not read yet")), t.dim),
+        };
+        vec![Span::styled(text, style)]
+    }
+
+    pub fn line(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        Line::from(self.spans(ctx))
+    }
+}
+
+/// `line` in `room` cells: cut at the end, never wrapped.
+pub fn fit_line(line: Line<'static>, room: usize, ellipsis: &str) -> Line<'static> {
+    if line.width() <= room {
+        return line;
+    }
+    let mut used = 0;
+    let mut spans = Vec::new();
+    for span in line.spans {
+        let w = span.width();
+        if used + w <= room {
+            used += w;
+            spans.push(span);
+            continue;
+        }
+        let rest = room - used;
+        if rest > 0 {
+            spans.push(Span::styled(fit(&span.content, rest, ellipsis), span.style));
+        }
+        break;
+    }
+    Line::from(spans)
+}
+
+/// A feed (activity, landed) is stale after two missed world syncs: they
+/// run every 5 minutes while the user is here (`events::interval`).
+pub fn feeds_stale_after_ms() -> i64 {
+    let every = ngt_core::events::interval(ngt_core::session::schedule::Presence::Here)
+        .unwrap_or(std::time::Duration::from_secs(5 * 60));
+    2 * i64::try_from(every.as_millis()).unwrap_or(i64::MAX / 2)
+}
+
+/// `1 repo`, `2 repos`.
+pub fn count(n: impl Into<u64>, one: &str, many: &str) -> String {
+    let n = n.into();
+    format!("{n} {}", if n == 1 { one } else { many })
+}

@@ -20,6 +20,7 @@ use ratatui::widgets::Paragraph;
 use super::checks;
 use super::landed::{ci_label, release_label};
 use super::popup::{Filter, Look, Step};
+use super::status::Fresh;
 use super::text::{clean, clean_code, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -192,8 +193,8 @@ pub struct PrDetailView {
     thread: usize,
     /// The host's node ID, once the PR is loaded: writes need it.
     node_id: Option<String>,
-    /// The last write's result, or what the app says about it.
-    notice: Option<(String, bool)>,
+    /// The open PR's detail read runs now (NEX-157).
+    reading: bool,
     /// What changed since the viewer's latest review, when fetched.
     since_review: Option<SinceReview>,
     /// Where a merged PR landed, with CI and release (NEX-51).
@@ -297,7 +298,7 @@ impl PrDetailView {
             follow: std::cell::Cell::new(false),
             thread: 0,
             node_id: None,
-            notice: None,
+            reading: false,
             since_review: None,
             landing: None,
             me: None,
@@ -682,30 +683,9 @@ impl PrDetailView {
             (Some(a), true) => format!("{a} (bot)"),
             (Some(a), false) => a.clone(),
         };
-        let mut lines = Vec::new();
-        if let Some((text, bad)) = &self.notice {
-            let (glyph, style) = if *bad {
-                (t.icons.bad, t.alert)
-            } else {
-                (t.icons.ok, t.good)
-            };
-            lines.push(Line::styled(format!(" {glyph} {}", clean(text)), style));
-        }
-        lines.push(Line::styled(format!(" {}", clean(&p.title)), t.title));
-        // The list's rule (NEX-91): older than two missed polls, or the
-        // last fetch failed. Never fetched shows "Loading" below instead.
-        if let Some(d) = &self.detail
-            && (self.detail_error.is_some()
-                || now - d.fetched_at_ms > super::pr_list::STALE_AFTER_MS)
-        {
-            lines.push(Line::styled(
-                format!(
-                    " STALE: checks and reviews from {}",
-                    ago(now, d.fetched_at_ms)
-                ),
-                t.alert,
-            ));
-        }
+        // Messages and how fresh the detail is are in the app's header
+        // (NEX-157): nothing above the title comes and goes.
+        let mut lines = vec![Line::styled(format!(" {}", clean(&p.title)), t.title)];
         lines.extend([
             // The head the user sees, as the write confirmation names it
             // (NEX-55, ADR 0019).
@@ -1084,6 +1064,7 @@ impl PrDetailView {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let mut out = Vec::new();
+        // The header says it failed; here is why.
         if let Some(e) = &self.detail_error {
             out.push(Line::styled(
                 format!(" {} detail sync failed: {}", t.icons.bad, clean(e)),
@@ -1208,7 +1189,7 @@ impl PrDetailView {
             };
             spans.push(Span::styled(
                 words,
-                if waiting > 0 { t.warn } else { t.dim },
+                if waiting > 0 { t.notable } else { t.dim },
             ));
         }
         spans.push(Span::raw(format!(
@@ -1339,7 +1320,7 @@ impl PrDetailView {
             Span::raw(format!(" {}{line}{outdated}{hidden}", clean(&th.path))),
         ];
         if self.waits(th) == Some(true) {
-            spans.push(Span::styled(" · waiting on you", t.warn));
+            spans.push(Span::styled(" · waiting on you", t.notable));
         }
         let row = Line::from(spans);
         out.push(if chosen { row.style(t.selected) } else { row });
@@ -1593,7 +1574,7 @@ fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) 
         spans.push(Span::styled(format!(" · {}", badges.join(" · ")), t.dim));
     }
     if waits == Some(true) {
-        spans.push(Span::styled(" · waiting on you", t.warn));
+        spans.push(Span::styled(" · waiting on you", t.notable));
     }
     Line::from(spans)
 }
@@ -1603,9 +1584,19 @@ impl Component for PrDetailView {
         NAME
     }
 
-    fn say(&mut self, text: String, bad: bool) {
-        self.notice = Some((text, bad));
-        self.changed();
+    /// How fresh the checks and reviews are (NEX-157): "updating" while
+    /// the detail read runs, STALE after two missed polls, red when the
+    /// last read failed.
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        Fresh {
+            at_ms: self.detail.as_ref().map(|d| d.fetched_at_ms),
+            reading: self.reading,
+            failed: self.detail_error.as_ref().map(|_| "sync failed"),
+            stale_after_ms: super::pr_list::STALE_AFTER_MS,
+            ended_ms: None,
+            no_age: None,
+        }
+        .line(ctx)
     }
 
     fn crumb(&self) -> Option<String> {
@@ -1754,13 +1745,6 @@ impl Component for PrDetailView {
         Action::Consumed
     }
 
-    fn notice(&mut self, pr: &ngt_proto::PrId, text: String, bad: bool) {
-        if *pr == self.pr.id {
-            self.notice = Some((text, bad));
-            self.changed();
-        }
-    }
-
     fn update(&mut self, event: &AppEvent) {
         self.changed();
         match event {
@@ -1791,6 +1775,7 @@ impl Component for PrDetailView {
                 self.detail_error = Some(message.clone());
             }
             Update::PrMissing(id) if *id == self.pr.id => self.missing = true,
+            Update::Reading(r) => self.reading = r.pr.as_ref() == Some(&self.pr.id),
             // A fresher list row for this PR replaces the fields (not the body).
             Update::Section(v) => {
                 if let Some(fresh) = v.prs.iter().find(|p| p.id == self.pr.id) {

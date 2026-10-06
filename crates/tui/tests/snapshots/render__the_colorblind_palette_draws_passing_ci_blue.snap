@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "diff_view::painted(&h, 80, 12)"
 ---
- ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +8  <q> quit
+ ngt   <enter> open  <:> command  <?> help +10  <q> quit          synced 1m ago
  [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────
  C R REPO                # TITLE                                AUTHOR      UPD
  ✗ ◦ api-gateway     #4812 Fix token refresh race in session m⋯ mkoenig     12m
@@ -18,5 +18,4 @@ expression: "diff_view::painted(&h, 80, 12)"
  - - dotfiles-shar⋯    #57 Document the new zsh prompt setup    (deleted)    4d
  ? ? mobile-ios      #2210 Cache avatar images on disk          nina         2w
 
- ✓ synced 1m ago · 7 PRs                                      torben@github.com
-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+ 7 PRs                                                        torben@github.com

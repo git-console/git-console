@@ -18,6 +18,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::status::Fresh;
 use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -103,6 +104,9 @@ const SYNC: usize = 4;
 const ENDS: usize = 5;
 const BROWSE: usize = 6;
 const SWITCH: usize = 7;
+
+/// Older than two missed alert rounds, `:next`'s data is stale.
+const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
 
 /// Cells for the reasons column.
 const REASONS_W: usize = 24;
@@ -290,23 +294,8 @@ impl NextView {
                 t.warn,
             ));
         }
-        // The stalest search says how old the queue is; one that never
-        // synced makes it "not synced yet".
-        let synced: Option<Vec<i64>> = q
-            .sources
-            .iter()
-            .map(|(_, s)| s.as_ref().and_then(|s| s.last_synced_at_ms))
-            .collect();
-        let age = if self.syncing {
-            format!("syncing{}", t.icons.ellipsis)
-        } else {
-            match synced.and_then(|v| v.into_iter().min()) {
-                Some(at) => format!("synced {}", ago(ctx.now_ms, at)),
-                None => "not synced yet".to_owned(),
-            }
-        };
-        spans.push(Span::styled(format!(" · {age}"), t.dim));
         let mut out = vec![Line::from(spans)];
+        // The header says it failed; here is why.
         if let Some(p) = &self.problem {
             out.push(Line::styled(
                 format!(" {} {}", t.icons.bad, clean(p)),
@@ -384,8 +373,25 @@ impl Component for NextView {
         matches!(index, SYNC | TABS | SWITCH) || self.chosen().is_some()
     }
 
-    fn say(&mut self, text: String, _bad: bool) {
-        self.problem = Some(text);
+    /// The stalest search says how old the queue is; one that never
+    /// synced makes it "not synced yet" (NEX-157).
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let synced: Option<Vec<i64>> = self.shown.as_ref().and_then(|s| {
+            s.queue
+                .sources
+                .iter()
+                .map(|(_, s)| s.as_ref().and_then(|s| s.last_synced_at_ms))
+                .collect()
+        });
+        Fresh {
+            at_ms: synced.and_then(|v| v.into_iter().min()),
+            reading: self.syncing,
+            failed: self.problem.as_ref().map(|_| "sync failed"),
+            stale_after_ms: STALE_AFTER_MS,
+            ended_ms: None,
+            no_age: None,
+        }
+        .line(ctx)
     }
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {

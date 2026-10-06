@@ -18,6 +18,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::status::{Fresh, Message, feeds_stale_after_ms};
 use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -110,8 +111,10 @@ pub struct LandedView {
     page: std::cell::Cell<usize>,
     /// The PR that Enter asked for, until it opens or fails (NEX-51).
     finding: Option<PrTarget>,
-    /// Why Enter did not open a PR.
-    note: Option<String>,
+    /// What Enter did, for the header (NEX-157).
+    note: Option<Message>,
+    /// My world's sync runs now (NEX-157).
+    reading: bool,
     /// The commit to put the cursor on when the feed first arrives.
     focus: Option<(String, String)>,
     /// The user's time zone: days and clock times are local.
@@ -180,6 +183,7 @@ impl LandedView {
             page: std::cell::Cell::new(20),
             finding: None,
             note: None,
+            reading: false,
             focus: None,
             tz,
         }
@@ -314,25 +318,9 @@ impl LandedView {
             super::activity::scope(self.filter.repo.as_deref(), f.repos),
             count(f.total, "commit", "commits"),
         )));
-        spans.push(Span::styled(
-            match f.synced_at_ms {
-                Some(at) => format!(" · synced {}", ago(ctx.now_ms, at)),
-                None => " · not all repos synced yet".into(),
-            },
-            t.dim,
-        ));
-        let plural =
-            |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let plural = count;
+        // How fresh is in the app's header (NEX-157); what failed is here.
         let mut notes: Vec<Span<'static>> = Vec::new();
-        // What Enter did (NEX-51): the answer to the last key comes first.
-        if let Some(n) = &self.note {
-            notes.push(Span::styled(clean(n), t.warn));
-        } else if let Some(PrTarget::Ref { number, .. }) = &self.finding {
-            notes.push(Span::styled(
-                format!("opening #{number}{}", t.icons.ellipsis),
-                t.dim,
-            ));
-        }
         // The last sync stopped or left repos out (NEX-52): first, as it
         // makes the rest less complete.
         if let Some(p) = &f.problem {
@@ -346,7 +334,7 @@ impl LandedView {
                 format!(
                     "{} {} failed to sync",
                     t.icons.bad,
-                    plural(f.failing, "repo", "repos")
+                    count(f.failing, "repo", "repos")
                 ),
                 t.alert,
             ));
@@ -356,7 +344,7 @@ impl LandedView {
                 format!(
                     "{} releases of {} failed to sync",
                     t.icons.bad,
-                    plural(f.releases_failing, "repo", "repos")
+                    count(f.releases_failing, "repo", "repos")
                 ),
                 t.alert,
             ));
@@ -522,7 +510,7 @@ impl LandedView {
             spans.push(Span::styled(format!("  ({})", names.join(", ")), t.alert));
         }
         if r.kind == "force_push" {
-            spans.push(Span::styled("  force push", t.warn));
+            spans.push(Span::styled("  force push", t.notable));
         }
         for words in [
             revert_words("reverts", &r.reverts),
@@ -531,7 +519,7 @@ impl LandedView {
         .into_iter()
         .flatten()
         {
-            spans.push(Span::styled(format!("  {words}"), t.warn));
+            spans.push(Span::styled(format!("  {words}"), t.notable));
         }
         Line::from(spans)
     }
@@ -542,8 +530,30 @@ impl Component for LandedView {
         "Landed"
     }
 
-    fn say(&mut self, text: String, _bad: bool) {
-        self.note = Some(text);
+    fn take_message(&mut self) -> Option<Message> {
+        self.note.take()
+    }
+
+    /// How fresh the feed is; the last sync's failures in red (NEX-157).
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let f = self.feed.as_ref();
+        // Short: the feed's notes say what failed.
+        let failed = if self.error.is_some() {
+            Some("read failed")
+        } else {
+            f.filter(|f| f.problem.is_some() || f.failing > 0 || f.releases_failing > 0)
+                .map(|_| "sync failed")
+        };
+        Fresh {
+            at_ms: f.and_then(|f| f.synced_at_ms),
+            reading: self.reading,
+            failed,
+            stale_after_ms: feeds_stale_after_ms(),
+            ended_ms: None,
+            // A repo of my world that never synced (NEX-144).
+            no_age: f.map(|_| "not all repos synced yet"),
+        }
+        .line(ctx)
     }
 
     fn available(&self, index: usize) -> bool {
@@ -572,7 +582,6 @@ impl Component for LandedView {
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         let page = self.page.get().max(1);
-        self.note = None;
         match (index, key.code) {
             (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
                 self.select(self.sel.saturating_sub(1), false);
@@ -594,11 +603,14 @@ impl Component for LandedView {
                             number,
                         };
                         self.finding = Some(target.clone());
+                        self.note = Some(Message::info(format!("opening #{number}")));
                         return Action::Find(target);
                     }
-                    PrLink::None => self.note = Some("a direct push: this commit has no PR".into()),
+                    PrLink::None => {
+                        self.note = Some(Message::info("a direct push: this commit has no PR"));
+                    }
                     PrLink::Unknown => {
-                        self.note = Some("this commit's PR is not known".into());
+                        self.note = Some(Message::info("this commit's PR is not known"));
                     }
                 }
             }
@@ -638,6 +650,7 @@ impl Component for LandedView {
                 self.build(keep);
             }
             Update::LandedFailed(e) => self.error = Some(e.clone()),
+            Update::Reading(r) => self.reading = r.feeds,
             Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
                 self.finding = None;
             }
@@ -645,7 +658,7 @@ impl Component for LandedView {
                 target, message, ..
             } if self.finding.as_ref() == Some(target) => {
                 self.finding = None;
-                self.note = Some(message.clone());
+                self.note = Some(Message::failure(message.clone()));
             }
             _ => {}
         }

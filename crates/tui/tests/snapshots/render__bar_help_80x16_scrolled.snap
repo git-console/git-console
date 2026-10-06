@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 16)"
 ---
-" ngt                                                                            "
+" ngt                                                              synced 1m ago "
 " help 9-21 of 21 · pgup/pgdn scroll · esc closes ───────────────────────────────"
 "   threads          Open a pull request with its review threads                 "
 "   approve          Approve the pull request, for its head commit               "

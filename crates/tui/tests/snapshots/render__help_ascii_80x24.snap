@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +8  <q> quit "
+" ngt   <enter> open  <:> command  <?> help +10  <q> quit          synced 1m ago "
 " [1 Needs my review (7)]  2  3  4  -- sort: updated v --------------------------"
 " C R REPO + keys · type to filter · enter runs · esc closes ---------+      UPD "
 " x o api-g| ?                                                        |g     12m "
@@ -25,4 +25,4 @@ expression: "h.screen(80, 24)"
 "          |   ctrl-c     quit, or cancel what you type               |          "
 "          |   ctrl-z     suspend (fg to return)                      |          "
 "          +----------------------------------------------------------+          "
-" + synced 1m ago · 7 PRs                                      torben@github.com "
+" 7 PRs                                                        torben@github.com "

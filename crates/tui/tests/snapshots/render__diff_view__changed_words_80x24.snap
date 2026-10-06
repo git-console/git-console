@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "marked(&open_with(IconSet::Unicode, false, changed_in_place()), 80, 24)"
 ---
- ngt   <j/k> scroll  <:> command  <esc> back  <?> help +9  <q> quit             
- org/api-gateway#4812 · 1 file · +1 -1 · on 3f7d57f · fetched 2m ago            
+ ngt   <j/k> scroll  <esc> back  <?> help +10  <q> quit           synced 2m ago 
+ org/api-gateway#4812 · 1 file · +1 -1 · on 3f7d57f                             
 ─ M src/config.rs  +1 -1 · file 1/1 ────────────────────────────────────────────
  @@ -10,3 +10,3 @@ fn load() {                                                  
  10 10       let path = dir.join("config.toml");                                

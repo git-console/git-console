@@ -29,11 +29,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::popup::{Filter, Look, Step};
+use super::status::{Fresh, Message};
 use super::text::{clean, clean_code_from, fit, fit_middle, width};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
-use crate::format::ago;
 use crate::keys::{self, Entry, HELP_ONLY, Key};
 
 const KEYS: &[Entry] = &[
@@ -657,13 +657,7 @@ impl DiffView {
             Span::styled(format!("+{adds}"), t.added),
             Span::raw(" "),
             Span::styled(format!("-{dels}"), t.removed),
-            Span::styled(
-                format!(
-                    " · on {head} · fetched {}",
-                    ago(ctx.now_ms, d.fetched_at_ms)
-                ),
-                t.dim,
-            ),
+            Span::styled(format!(" · on {head}"), t.dim),
         ];
         if !d.complete() {
             spans.push(Span::styled(
@@ -697,29 +691,21 @@ impl DiffView {
                 t.warn,
             ));
         }
-        if let Some((text, bad)) = &self.said {
-            let style = if *bad { t.alert } else { t.dim };
-            spans.push(Span::styled(format!(" · {}", clean(text)), style));
-        }
         if let Some(e) = self.colour_error.as_ref().filter(|_| t.syntax) {
             spans.push(Span::styled(
                 format!(" · no syntax colour: {}", clean(e)),
                 t.warn,
             ));
         }
+        // The header says it failed; here is why. A moved PR: the diff on
+        // screen is of an older head, so it may be untrue.
         if let Some(e) = &self.error {
             spans.push(Span::styled(
                 format!(" · {} update failed: {}", t.icons.bad, clean(e)),
                 t.alert,
             ));
         } else if !self.current {
-            spans.push(Span::styled(
-                format!(
-                    " · the PR has moved; loading the new diff{}",
-                    t.icons.ellipsis
-                ),
-                t.warn,
-            ));
+            spans.push(Span::styled(" · the PR has moved", t.warn));
         }
         Line::from(spans)
     }
@@ -1062,8 +1048,29 @@ impl Component for DiffView {
         "Diff"
     }
 
-    fn say(&mut self, text: String, bad: bool) {
-        self.said = Some((text, bad));
+    fn take_message(&mut self) -> Option<Message> {
+        self.said.take().map(|(text, bad)| {
+            if bad {
+                Message::failure(text)
+            } else {
+                Message::info(text)
+            }
+        })
+    }
+
+    /// How fresh the diff is (NEX-157). A diff is of one head and does
+    /// not change, so it is never stale; a moved PR reads the new one.
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let at_ms = self.diff.as_ref().map(|d| d.diff.fetched_at_ms);
+        Fresh {
+            at_ms,
+            reading: self.error.is_none() && (!self.current || at_ms.is_none()),
+            failed: self.error.as_ref().map(|_| "update failed"),
+            stale_after_ms: i64::MAX,
+            ended_ms: None,
+            no_age: None,
+        }
+        .line(ctx)
     }
 
     fn typing(&self) -> bool {
@@ -1448,6 +1455,7 @@ mod tests {
                 theme: &theme,
                 now_ms: 0,
                 account: None,
+                narrow: false,
                 links: &links,
                 selection: &selection,
             };

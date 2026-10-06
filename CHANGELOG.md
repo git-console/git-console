@@ -29,6 +29,27 @@ tool copies the matching section into the GitHub release notes.
   A flag that was given is not offered again (NEX-159).
 
 ### Changed
+- Messages and freshness live in the header row, so no view loses a
+  row and nothing moves (NEX-157). A message (what `y` copied in green
+  ✓, what `o` opens in dim, what failed in red ✗) takes the place of
+  the key hints; it goes at the next key or after 5 seconds, a failure
+  only at the next key. Before, the PR view added a line above the
+  title that never went away, activity and landed added a yellow row,
+  search and `:ci` showed a copy as a red error, `:next` kept it as a
+  problem, and the log view said nothing.
+- Every view says how fresh its data is at the right end of the header,
+  in a room of fixed width, in the same words: `synced 3m ago`;
+  `updating · data from 3m ago` while a read for it runs; `STALE · data
+  from 3h ago` (yellow) only when it is past due and no read runs; red
+  only when the last read failed (the view says why). Below 120 columns
+  the words are short (`updating · 3m ago`, `✗ failed · 3m ago`), and
+  one or two view keys give way to it. The session now says which reads
+  run (`Update::Reading`), so the PR view and its checks say "updating"
+  while their refresh runs, not STALE, and activity and landed say it
+  during a world sync.
+- Yellow now only means "this data may be incomplete or untrue". New
+  activity is cyan; force pushes, reverts and "waiting on you" are
+  magenta. Counts of one are singular ("1 repo", "1 event", "1 PR").
 - The PR view is easier to read (NEX-161). The description comes first,
   above the threads, read as markdown (pulldown-cmark, ADR 0027):
   headings in bold, task lists as `[x]` and `[ ]` with "2 of 4 tasks

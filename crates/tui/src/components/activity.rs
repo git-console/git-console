@@ -16,6 +16,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::status::{Fresh, Message, count, feeds_stale_after_ms};
 use super::text::{clean, fit};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -93,8 +94,10 @@ pub struct ActivityView {
     top: usize,
     sel: usize,
     page: std::cell::Cell<usize>,
-    /// What the last key did, until the next key.
-    note: Option<(String, bool)>,
+    /// What the last key did, for the header (NEX-157).
+    note: Option<Message>,
+    /// My world's sync runs now (NEX-157).
+    reading: bool,
     /// The user's time zone: days and clock times are local.
     tz: TimeZone,
     /// The look this view opened with: refreshes keep its window and
@@ -129,6 +132,7 @@ impl ActivityView {
             sel: 0,
             page: std::cell::Cell::new(20),
             note: None,
+            reading: false,
             tz,
             pinned: None,
         }
@@ -257,7 +261,7 @@ impl ActivityView {
         let mut spans = vec![Span::styled(" Activity ", t.title)];
         // First, so a narrow terminal cuts the counts, not this.
         if let Some(look) = &f.last_looked {
-            let style = if f.new_count > 0 { t.warn } else { t.dim };
+            let style = if f.new_count > 0 { t.new } else { t.dim };
             spans.push(Span::styled(
                 format!(
                     "· {} {} new since you looked {} ",
@@ -270,33 +274,30 @@ impl ActivityView {
         }
         // What the feed covers (NEX-158): my world, or one repo.
         spans.push(Span::raw(format!(
-            "· {} · {window} · {} events",
+            "· {} · {window} · {}",
             scope(self.filter.repo.as_deref(), f.repos),
-            f.total
+            count(f.total, "event", "events")
         )));
         if let Some(a) = &self.filter.actor {
             spans.push(Span::raw(format!(" · by {}", clean(a))));
         }
-        spans.push(Span::styled(
-            match f.synced_at_ms {
-                Some(at) => format!(" · synced {}", ago(ctx.now_ms, at)),
-                None => " · not all repos synced yet".into(),
-            },
-            t.dim,
-        ));
+        // How fresh is in the app's header (NEX-157); what failed is here.
         let mut notes: Vec<Span<'static>> = Vec::new();
-        // What the last key did (NEX-70): the answer to it comes first.
-        if let Some((text, bad)) = &self.note {
-            notes.push(Span::styled(
-                clean(text),
-                if *bad { t.alert } else { t.warn },
-            ));
-        }
         // The last sync stopped or left repos out (NEX-52): first, as it
         // makes the rest less complete.
         if let Some(p) = &f.problem {
             notes.push(Span::styled(
                 format!("{} {}", t.icons.bad, clean(p)),
+                t.alert,
+            ));
+        }
+        if f.failing > 0 {
+            notes.push(Span::styled(
+                format!(
+                    "{} {} failed to sync",
+                    t.icons.bad,
+                    count(f.failing, "repo", "repos")
+                ),
                 t.alert,
             ));
         }
@@ -306,13 +307,6 @@ impl ActivityView {
             notes.push(Span::styled(
                 "the cache was rebuilt since you last looked: nothing is marked new",
                 t.warn,
-            ));
-        }
-        if f.failing > 0 {
-            let repos = if f.failing == 1 { "repo" } else { "repos" };
-            notes.push(Span::styled(
-                format!("{} {} {repos} failed to sync", t.icons.bad, f.failing),
-                t.alert,
             ));
         }
         if let Some(from) = f
@@ -332,7 +326,10 @@ impl ActivityView {
         }
         if f.hidden > 0 {
             notes.push(Span::styled(
-                format!("{} branch events hidden (--type branch)", f.hidden),
+                format!(
+                    "{} hidden (--type branch)",
+                    count(f.hidden, "branch event", "branch events")
+                ),
                 t.dim,
             ));
         }
@@ -365,7 +362,7 @@ impl ActivityView {
             .map_or_else(|| "--:--".into(), |z| z.strftime("%H:%M").to_string());
         let (word, style) = match e.kind.as_str() {
             "push" => ("push", Style::new()),
-            "force_push" => ("force-push", t.warn),
+            "force_push" => ("force-push", t.notable),
             "pr_merge" => ("merged", t.good),
             "merge_queue_merge" => ("merged (queue)", t.good),
             "branch_creation" => ("new branch", t.dim),
@@ -400,7 +397,7 @@ impl ActivityView {
         Line::from(vec![
             // New since my last look: stored after it, wherever its time.
             if r.new {
-                Span::styled(format!(" {} ", t.icons.pending), t.warn)
+                Span::styled(format!(" {} ", t.icons.pending), t.new)
             } else {
                 Span::raw("   ")
             },
@@ -426,8 +423,30 @@ impl Component for ActivityView {
         index != BROWSE || self.chosen().is_some()
     }
 
-    fn say(&mut self, text: String, bad: bool) {
-        self.note = Some((text, bad));
+    fn take_message(&mut self) -> Option<Message> {
+        self.note.take()
+    }
+
+    /// How fresh the feed is; the last sync's failures in red (NEX-157).
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let f = self.feed.as_ref();
+        // Short: the feed's notes say what failed.
+        let failed = if self.error.is_some() {
+            Some("read failed")
+        } else {
+            f.filter(|f| f.problem.is_some() || f.failing > 0)
+                .map(|_| "sync failed")
+        };
+        Fresh {
+            at_ms: f.and_then(|f| f.synced_at_ms),
+            reading: self.reading,
+            failed,
+            stale_after_ms: feeds_stale_after_ms(),
+            ended_ms: None,
+            // A repo of my world that never synced (NEX-144).
+            no_age: f.map(|_| "not all repos synced yet"),
+        }
+        .line(ctx)
     }
 
     fn crumb(&self) -> Option<String> {
@@ -460,7 +479,6 @@ impl Component for ActivityView {
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         let page = self.page.get().max(1);
-        self.note = None;
         match (index, key.code) {
             (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
                 self.select(self.sel.saturating_sub(1), false);
@@ -474,7 +492,7 @@ impl Component for ActivityView {
             (SYNC, _) => return Action::Send(Command::SyncEvents),
             (BROWSE, _) => match self.chosen().map(Self::page_of) {
                 Some(Ok(page)) => return Action::Send(Command::Browse(page)),
-                Some(Err(why)) => self.note = Some((why.into(), false)),
+                Some(Err(why)) => self.note = Some(Message::info(why)),
                 None => {}
             },
             _ => return Action::None,
@@ -493,6 +511,7 @@ impl Component for ActivityView {
                 self.build();
             }
             Update::ActivityFailed(e) => self.error = Some(e.clone()),
+            Update::Reading(r) => self.reading = r.feeds,
             _ => {}
         }
     }

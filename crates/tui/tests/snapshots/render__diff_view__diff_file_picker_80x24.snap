@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt                                                                            "
-" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f · fetched 2m ago   "
+" ngt                                                              synced 2m ago "
+" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f                    "
 "─ M src/session.rs  +2 -1 · 1 thread · file 1/5 ────────────────────────────────"
 " @@ -82,4 +82,5 @@ impl Session {                                               "
 " 82 82       fn refresh(&mut self) {                                            "

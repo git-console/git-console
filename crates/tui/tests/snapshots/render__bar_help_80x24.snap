@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt                                                                            "
+" ngt                                                              synced 1m ago "
 " help · esc closes ─────────────────────────────────────────────────────────────"
 " Pull requests                                                                  "
 "                                                                                "

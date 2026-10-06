@@ -21,6 +21,7 @@ pub mod popup;
 pub mod pr_detail;
 pub mod pr_list;
 pub mod search;
+pub mod status;
 pub(crate) mod text;
 
 use crossterm::event::KeyEvent;
@@ -41,6 +42,9 @@ pub struct Ctx<'a> {
     /// The account, when a narrow header left it out: a view with a status
     /// line shows it there (NEX-55).
     pub account: Option<&'a str>,
+    /// The header is narrow (below `WIDE_HEADER`): a status line uses its
+    /// short words (NEX-157).
+    pub narrow: bool,
     /// Where the view drew refs that are links (NEX-84).
     pub links: &'a Links,
     /// Where the view drew its selected row (NEX-85).
@@ -127,9 +131,19 @@ pub trait Component {
         false
     }
 
-    /// A short message about the last key, such as the page `o` opens
-    /// (NEX-70). Each view shows it where it shows its other notes.
-    fn say(&mut self, _text: String, _bad: bool) {}
+    /// A message about the last key or update, once (NEX-157): the app
+    /// shows it in the header. Views never draw messages themselves.
+    fn take_message(&mut self) -> Option<status::Message> {
+        None
+    }
+
+    /// How fresh the view's data is (NEX-157), in a few words
+    /// (`status::Fresh`). The app draws it at the right end of the header,
+    /// in a room of fixed width, and cuts it at the end to fit: put the
+    /// age first. Empty: the view shows no age (search reads the cache).
+    fn status(&self, _ctx: &Ctx<'_>) -> ratatui::text::Line<'static> {
+        ratatui::text::Line::default()
+    }
 
     /// Syntax colour to ask the session for now (the diff, NEX-72). The
     /// app asks after each key and update, only when the theme shows
@@ -181,10 +195,6 @@ pub trait Component {
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
         None
     }
-
-    /// A message about the last write on this view's PR. Only the PR view
-    /// shows one.
-    fn notice(&mut self, _pr: &ngt_proto::PrId, _text: String, _bad: bool) {}
 
     /// What to ask the session when new events arrive, if this view shows
     /// them (the activity feed).

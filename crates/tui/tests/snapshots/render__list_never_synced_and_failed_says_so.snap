@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
 ---
-" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +5  <q> quit "
+" ngt   <enter> open  <:> command  <?> help +7  <q> quit      ✗ failed · no data "
 " [1 Needs my review]  2  3  4  ── sort: updated ▾ ──────────────────────────────"
 "                                                                                "
 "   Could not load the list: cannot reach github.com: timed out                  "
@@ -13,4 +13,4 @@ expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 12)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" ✗ sync failed 1m ago: cannot reach github.com: timed out · no data yet         "
+" ✗ sync failed 1m ago: cannot reach github.com: timed out     torben@github.com "

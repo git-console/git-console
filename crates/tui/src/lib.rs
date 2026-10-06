@@ -225,6 +225,8 @@ async fn main_loop(
                     }
                 }
                 let (kind, at) = (ev.kind(), std::time::Instant::now());
+                // A message an update brings is timed from now (NEX-157).
+                app.set_now(ngt_core::time::now_ms());
                 app.update(&ev);
                 if key_at.is_some() {
                     busy += at.elapsed();
@@ -291,6 +293,14 @@ async fn main_loop(
                     }
                 }
                 app.ask_prefetch();
+                // The message goes after its time: one frame then, no
+                // redraw before (NEX-157).
+                if let Some(until) = app.message_until_ms() {
+                    let left = until - ngt_core::time::now_ms();
+                    events.request_frame_within(std::time::Duration::from_millis(
+                        u64::try_from(left).unwrap_or(0),
+                    ));
+                }
             }
             Event::Quit => break,
             Event::Signal(status) => return Ok(Exit::Signal(status)),

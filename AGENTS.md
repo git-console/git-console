@@ -675,6 +675,21 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   that keeps cargo's test filter in a variable needs `${=var}`; else
   cargo reads one bad argument and the probe proves nothing.
 
+- Messages and freshness are in the header row (NEX-157, founder
+  2026-10-06: every body row stays the view's). Views never draw
+  messages: they return them from `take_message` (`status::Message`
+  info, success or failure); the app shows one in place of the key
+  hints, never over the breadcrumb or the freshness, and drops it at
+  the next key or after `MESSAGE_MS` (a failure only at a key). A view
+  says how fresh it is in `status()` with `status::Fresh` (synced,
+  updating, STALE in warn, red when the last read failed); the app puts
+  it at the right end in a room of fixed width (`STATUS_NARROW`,
+  `STATUS_WIDE`), so changing words never move a key. Keep it short and
+  put the age first: the room cuts the end. Why a read failed goes in
+  the view, not the header. "Updating" comes from `Update::Reading`,
+  `Update::Syncing` or the view's own flag. Warn (yellow) is only for
+  data that may be incomplete or untrue: "new" is `Theme::new`,
+  attention is `Theme::notable`.
 - Frame fixtures must vary line length as well as total bytes. One 4 MiB
   ASCII log line missed 16 ms while a log of short lines passed. Clip
   visible prefixes before full-line scans; preserve Unicode width rules.

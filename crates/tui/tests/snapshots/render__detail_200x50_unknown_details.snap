@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com · Needs my review ›⋯/mobile-ios#2210   <j/k> scroll  <:> command  <r> sync  <d> diff  <A> activity  <L> landed  <o> open in browser  <C> checks  <esc> back  <?> help  <q> quit"
+" ngt · torben@github.com   <j/k> scroll  <:> command  <r> sync  <d> diff  <A> activity  <L> landed  <o> open in browser  <esc> back  <?> help +1  <q> quit                                 not read yet "
 " Cache avatar images on disk                                                                                                                                                                            "
 " org/mobile-ios#2210 · open · by nina                                                                                                                                                                   "
 " size unknown (not read for this head yet)                                                                                                                                                              "

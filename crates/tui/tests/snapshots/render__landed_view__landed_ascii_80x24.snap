@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "opened(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · landed   <j/k> move  <enter> open PR  <esc> back  <?> help +5  <q> quit  "
-" Landed · x 1 failed CI · 4 repos · last 24 hours · 5 commits · synced 2m ago   "
+" ngt   <j/k> move  <esc> back  <?> help +6  <q> quit          x failed · 2m ago "
+" Landed · x 1 failed CI · 4 repos · last 24 hours · 5 commits                   "
 " x 1 repo failed to sync · x releases of 1 repo failed to sync · 2 landings not "
 " Today                                                                          "
 "   11:51  cli/cli          #14437   + pass      unreleased   aaaaaaa Fix the loc"

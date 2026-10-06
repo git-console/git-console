@@ -131,8 +131,14 @@ pub struct Theme {
     pub selected: Style,
     pub dim: Style,
     pub good: Style,
+    /// Only for data that may be incomplete or untrue (NEX-157): stale,
+    /// cut, not known. Never for "new" or for key feedback.
     pub warn: Style,
     pub alert: Style,
+    /// New since the user last looked (NEX-157).
+    pub new: Style,
+    /// Worth a look, not a problem: a force push (NEX-157).
+    pub notable: Style,
     /// Text that matches the `/` filter: underlined, so it shows without
     /// colour too (ADR 0005).
     pub matched: Style,
@@ -167,6 +173,8 @@ impl Theme {
             good: fg(Color::Green),
             warn: fg(Color::Yellow),
             alert: fg(Color::Red).add_modifier(Modifier::BOLD),
+            new: fg(Color::Cyan),
+            notable: fg(Color::Magenta),
             matched: fg(Color::Yellow).add_modifier(Modifier::UNDERLINED | Modifier::BOLD),
             added: fg(Color::Green),
             removed: fg(Color::Red),

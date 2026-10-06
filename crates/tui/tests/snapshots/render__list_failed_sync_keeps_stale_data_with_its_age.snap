@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 24)"
 ---
-" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +8  <q> quit "
-" [1 Needs my review (7)]  2  3  4  ── STALE: data from 47m ago ─────────────────"
+" ngt   <enter> open  <:> command  <?> help +10  <q> quit     ✗ failed · 47m ago "
+" [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
 " C R REPO                # TITLE                                AUTHOR      UPD "
 " ✗ ◦ api-gateway     #4812 Fix token refresh race in session m⋯ mkoenig     12m "
 " ◉ ◦ web-app         #9921 [draft] Migrate settings page to th⋯ lena-s       1h "
@@ -25,4 +25,4 @@ expression: "Harness::new(IconSet::Unicode).with(view).screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" ✗ sync failed 3m ago: rate limited by github.com; retry in 60 s · data 47m old "
+" ✗ sync failed 3m ago: rate limited by github.com; retry in 60 s                "

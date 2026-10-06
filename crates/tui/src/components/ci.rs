@@ -18,6 +18,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
+use super::status::{Fresh, Message};
 use super::text::{clean, fit, right, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -114,7 +115,10 @@ pub struct CiView {
     page: Cell<usize>,
     error: Option<String>,
     missing: bool,
-    note: Option<String>,
+    /// What the last key did, for the header (NEX-157).
+    note: Option<Message>,
+    /// The PR's detail read runs now (NEX-157).
+    reading: bool,
     /// The user's time zone, for the log's times.
     tz: TimeZone,
 }
@@ -159,6 +163,7 @@ impl CiView {
             error: None,
             missing: false,
             note: None,
+            reading: false,
             tz,
         }
     }
@@ -243,14 +248,12 @@ impl CiView {
             Span::styled(format!(" {} ", self.pr.pr_ref), t.title),
             Span::raw(clean(&self.pr.title)),
         ])];
+        // The header says it failed; here is why.
         if let Some(e) = &self.error {
             out.push(Line::styled(
                 format!(" {} detail sync failed: {}", t.icons.bad, clean(e)),
                 t.alert,
             ));
-        }
-        if let Some(note) = &self.note {
-            out.push(Line::styled(format!(" {}", clean(note)), t.warn));
         }
         let Some(d) = &self.detail else {
             if self.missing {
@@ -345,8 +348,21 @@ impl Component for CiView {
         NAME
     }
 
-    fn say(&mut self, text: String, _bad: bool) {
-        self.note = Some(text);
+    fn take_message(&mut self) -> Option<Message> {
+        self.note.take()
+    }
+
+    /// How fresh the checks are: the PR's detail read (NEX-157).
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        Fresh {
+            at_ms: self.detail.as_ref().map(|d| d.fetched_at_ms),
+            reading: self.reading,
+            failed: self.error.as_ref().map(|_| "sync failed"),
+            stale_after_ms: super::pr_list::STALE_AFTER_MS,
+            ended_ms: None,
+            no_age: None,
+        }
+        .line(ctx)
     }
 
     fn available(&self, index: usize) -> bool {
@@ -357,13 +373,6 @@ impl Component for CiView {
                 .chosen()
                 .is_some_and(|c| c.workflow.is_some() && check_run(c).is_some()),
             _ => true,
-        }
-    }
-
-    /// What a write on this PR did (NEX-31): the app says it here.
-    fn notice(&mut self, pr: &ngt_proto::PrId, text: String, _bad: bool) {
-        if *pr == self.pr.id {
-            self.note = Some(text);
         }
     }
 
@@ -386,7 +395,6 @@ impl Component for CiView {
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         let page = self.page.get().max(1);
-        self.note = None;
         match (index, key.code) {
             (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
                 self.select(self.sel.saturating_sub(1), false);
@@ -423,9 +431,9 @@ impl Component for CiView {
                         )));
                     }
                     _ => {
-                        self.note = Some(
-                            "only GitHub Actions jobs have a log here; o opens this check".into(),
-                        );
+                        self.note = Some(Message::info(
+                            "only GitHub Actions jobs have a log here; o opens this check",
+                        ));
                     }
                 }
             }
@@ -455,6 +463,7 @@ impl Component for CiView {
                 self.error = Some(message.clone());
             }
             Update::PrMissing(id) if *id == self.pr.id => self.missing = true,
+            Update::Reading(r) => self.reading = r.pr.as_ref() == Some(&self.pr.id),
             _ => {}
         }
     }

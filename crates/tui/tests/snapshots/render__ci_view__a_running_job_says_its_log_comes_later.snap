@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <:> command  <A> activity  <L> landed  <esc> back  <?> help +2  <q> quit "
+" ngt   <:> command  <esc> back  <?> help +4  <q> quit                no log yet "
 " test (linux) org/api-gateway#4812 · CI                                         "
 " The job still runs: GitHub writes its log when it ends. r reads again.         "
 "                                                                                "

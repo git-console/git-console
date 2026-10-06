@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "scrolled_in(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · Nee⋯ff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <A> activity  <L> landed  <f> files  <t> file tree  <esc> back  <?> help +3  <q> quit"
-" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f · fetched 2m ago                                                                                                                           "
+" ngt · torben@github.com · Ne⋯f   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <A> activity  <esc> back  <?> help +6  <q> quit                          synced 2m ago "
+" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f                                                                                                                                            "
 "─ M src/session.rs  +2 -1 · 1 thread · file 1/5 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " 84    -         let _guard = lock.lock();                                                                                                                                                              "
 "◉   84 +         let guard = lock.lock();                                                                                                                                                               "

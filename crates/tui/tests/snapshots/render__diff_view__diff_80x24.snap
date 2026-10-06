@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "diff_open(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt   <j/k> scroll  <:> command  <esc> back  <?> help +9  <q> quit             "
-" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f · fetched 2m ago   "
+" ngt   <j/k> scroll  <esc> back  <?> help +10  <q> quit           synced 2m ago "
+" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f                    "
 "─ M src/session.rs  +2 -1 · 1 thread · file 1/5 ────────────────────────────────"
 " @@ -82,4 +82,5 @@ impl Session {                                               "
 " 82 82       fn refresh(&mut self) {                                            "

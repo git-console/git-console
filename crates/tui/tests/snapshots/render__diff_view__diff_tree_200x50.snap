@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "with_tree(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · Nee⋯ff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <A> activity  <L> landed  <f> files  <t> file tree  <esc> back  <?> help +5  <q> quit"
-" org/api-gateway#4812 · 7 files · +40910 -40017 · 2/7 viewed, 1 not known · on 3f7d57f · fetched 2m ago                                                                                                 "
+" ngt · torben@github.com · Ne⋯f   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <A> activity  <esc> back  <?> help +8  <q> quit                          synced 2m ago "
+" org/api-gateway#4812 · 7 files · +40910 -40017 · 2/7 viewed, 1 not known · on 3f7d57f                                                                                                                  "
 " assets/                                  +0 -0 │─ M src/session.rs  +2 -1 · 1 thread · viewed · file 1/7 ──────────────────────────────────────────────────────────────────────────────────────────────"
 "     logo.png                             +0 -0 │ @@ -82,4 +82,5 @@ impl Session {                                                                                                                      "
 " docs/                                    +1 -0 │ 82 82       fn refresh(&mut self) {                                                                                                                   "

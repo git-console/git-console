@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · ci   <j/k> move  <enter> checks  <:> command  <r> read again  <A> activity  <L> landed  <o> open in browser  <esc> back  <?> help  <q> quit                                  "
-" Review queue · 7 PRs: 2 failing, 1 running, 1 waiting, 2 unknown · as of 1m ago                                                                                                                        "
+" ngt · torben@github.com · ci   <j/k> move  <enter> checks  <:> command  <r> read again  <A> activity  <L> landed  <esc> back  <?> help +1  <q> quit                                      synced 1m ago "
+" Review queue · 7 PRs: 2 failing, 1 running, 1 waiting, 2 unknown                                                                                                                                       "
 "                                                                                                                                                                                                        "
 " ✗ org/api-gateway#4812  Fix token refresh race in session middleware                                                                                                                 failing    12m ago"
 "      ✗ test (linux) · CI failed 2m ago                                                                                                                                                                 "

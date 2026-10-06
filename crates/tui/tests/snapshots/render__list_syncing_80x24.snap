@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +8  <q> quit "
+" ngt   <enter> open  <:> command  <?> help +10  <q> quit      updating · 1m ago "
 " [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
 " C R REPO                # TITLE                                AUTHOR      UPD "
 " ✗ ◦ api-gateway     #4812 Fix token refresh race in session m⋯ mkoenig     12m "
@@ -25,4 +25,4 @@ expression: "h.screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" syncing⋯ · last synced 1m ago                                torben@github.com "
+" 7 PRs                                                        torben@github.com "

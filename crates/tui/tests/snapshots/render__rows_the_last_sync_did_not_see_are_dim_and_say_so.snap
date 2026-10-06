@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt   <enter> open  <:> command  <j/k> move  </> filter  <?> help +8  <q> quit "
+" ngt   <enter> open  <:> command  <?> help +10  <q> quit          synced 1m ago "
 " [1 Needs my review (7 of 1500)]  2  3  4  ── sort: updated ▾ ──────────────────"
 " C R REPO                # TITLE                                AUTHOR      UPD "
 " ✗ ◦ api-gateway     #4812 Fix token refresh race in session m⋯ mkoenig     12m "
@@ -25,4 +25,4 @@ expression: screen
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" ✓ synced 1m ago · 7 PRs · incomplete: 7 of 1500 shown · 1 not in last sync     "
+" 7 PRs · incomplete: 7 of 1500 shown · 1 not in last sync     torben@github.com "

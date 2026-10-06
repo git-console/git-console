@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "with_queue(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt   <j/k> move  <enter> open  <:> command  <esc> back  <?> help +6  <q> quit "
-" [1 Waiting on me (6)]  2 Snoozed (1) · 2 not known · synced 3m ago             "
+" ngt · next   <j/k> move  <esc> back  <?> help +8  <q> quit       synced 3m ago "
+" [1 Waiting on me (6)]  2 Snoozed (1) · 2 not known                             "
 "                                                                                "
 " review requested · re-r~  org/api-gateway#4812  [new activity] Fix t~  12m ago "
 " re-review                 org/billing#1204  Handle Stripe webhook re~  23h ago "

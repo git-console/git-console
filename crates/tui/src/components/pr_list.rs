@@ -21,6 +21,7 @@ use std::cell::Cell;
 
 use super::input::{LineInput, Outcome};
 use super::list_view::{ListCursor, Viewport};
+use super::status::{Fresh, Message};
 use super::text::{clean, fit, right, width};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -176,10 +177,8 @@ pub struct PrListView {
     now_ms: Cell<i64>,
     syncing: bool,
     /// The selected PR left the list in the last update: said once in the
-    /// status line, until the next key.
-    left: Option<String>,
-    /// What the last key did (`o`, NEX-70), until the next key.
-    said: Option<(String, bool)>,
+    /// header (NEX-157).
+    left: Option<Message>,
     blocked: Option<(String, Option<String>)>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
@@ -204,7 +203,6 @@ impl PrListView {
             now_ms: Cell::new(0),
             syncing: false,
             left: None,
-            said: None,
             blocked: None,
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
@@ -361,7 +359,10 @@ impl PrListView {
         if let Some((id, name)) = keep
             && self.selected().is_none_or(|p| p.id != id)
         {
-            self.left = Some(name);
+            self.left = Some(Message::info(format!(
+                "{} is no longer in this list",
+                clean(&name)
+            )));
         }
     }
 
@@ -407,14 +408,8 @@ impl PrListView {
         let mut filter: Vec<Span<'static>> = self.filter_span(ctx).into_iter().collect();
         filter.extend(self.drafts_span(ctx));
         spans.extend(filter.clone());
-        let has_data = self.sync().is_some_and(|s| s.last_synced_at_ms.is_some());
-        let note = match self.sync().and_then(|s| s.last_synced_at_ms) {
-            Some(at) if has_data && self.is_stale(ctx.now_ms) => Span::styled(
-                format!(" STALE: data from {} ", ago(ctx.now_ms, at)),
-                t.alert,
-            ),
-            _ => Span::raw(format!(" sort: updated {} ", t.icons.sort_desc)),
-        };
+        // How fresh the list is: the app's header (NEX-157).
+        let note = Span::raw(format!(" sort: updated {} ", t.icons.sort_desc));
         let tabs_width = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
         if tabs_width(&spans) + 2 + width(&note.content) > usize::from(width_cells) {
             // Narrow: other sections by number only; the note keeps its place.
@@ -499,121 +494,108 @@ impl PrListView {
         spans
     }
 
+    /// The header's freshness line (NEX-157). The row under the list
+    /// says why a sync failed.
+    fn fresh_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let s = self.sync();
+        let failed = match (&self.blocked, s.and_then(|s| s.last_error.as_ref())) {
+            (Some((message, _)), _) => Some(message.clone()),
+            (None, Some(_)) => Some("sync failed".to_owned()),
+            (None, None) => None,
+        };
+        Fresh {
+            at_ms: s.and_then(|s| s.last_synced_at_ms),
+            reading: self.syncing,
+            failed: failed.as_deref(),
+            stale_after_ms: STALE_AFTER_MS,
+            ended_ms: s.and_then(|s| s.last_synced_end_ms),
+            no_age: None,
+        }
+        .line(ctx)
+    }
+
+    /// The row under the list (as before NEX-157): its size, then what
+    /// makes it incomplete, in warn; or why the sync failed, in red.
     fn status_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let i = &t.icons;
         let now = ctx.now_ms;
-        let data_age = |s: &SyncStatus| match s.last_synced_at_ms {
-            Some(at) => format!("data {} old", age(now, at)),
-            None => "no data yet".into(),
-        };
         if let Some((message, hint)) = &self.blocked {
             let mut text = format!(" {} {}", i.bad, clean(message));
             if let Some(h) = hint {
                 text.push_str(&format!(" {} {}", "·", clean(h)));
             }
-            return Line::styled(text, t.alert);
-        }
-        if let Some((text, bad)) = &self.said {
-            let style = if *bad { t.alert } else { t.dim };
-            return Line::styled(format!(" {}", clean(text)), style);
-        }
-        if let Some(name) = &self.left {
-            return Line::styled(
-                format!(" {} {} is no longer in this list", i.error, clean(name)),
-                t.warn,
-            );
-        }
-        if self.syncing {
-            let last = self
-                .sync()
-                .and_then(|s| s.last_synced_at_ms)
-                .map_or(String::new(), |at| {
-                    format!(" · last synced {}", ago(now, at))
-                });
-            return Line::styled(format!(" syncing{}{last}", i.ellipsis), t.dim);
+            // Only the text is red: the account may follow (NEX-55).
+            return Line::from(Span::styled(text, t.alert));
         }
         let Some(s) = self.sync() else {
-            return Line::raw("");
+            return Line::default();
         };
+        let warn = |text: String| Span::styled(text, t.warn);
+        // The next try, when a backoff or the host's rate limit holds it.
+        let next = s.next_allowed_at_ms.filter(|at| *at > now);
         if let Some(err) = &s.last_error {
-            // The next try, when a backoff or the host's rate limit holds it.
-            let next = s
-                .next_allowed_at_ms
-                .filter(|at| *at > now)
-                .map_or(String::new(), |at| {
-                    format!(" · next try in {}", wait(now, at))
-                });
-            return Line::styled(
+            let next = next.map_or(String::new(), |at| {
+                format!(" · next try in {}", wait(now, at))
+            });
+            return Line::from(Span::styled(
                 format!(
-                    " {} sync failed {}: {} · {}{next}",
+                    " {} sync failed {}: {}{next}",
                     i.bad,
                     ago(now, s.last_attempt_at_ms),
-                    clean(&err.message),
-                    data_age(s)
+                    clean(&err.message)
                 ),
                 t.alert,
-            );
+            ));
         }
         let n = self.prs().len();
-        let mut text = format!(
-            " {} synced {} · {n} PR{}",
-            i.ok,
-            s.last_synced_at_ms
-                .map_or_else(|| "never".into(), |at| ago(now, at)),
-            if n == 1 { "" } else { "s" }
-        );
-        let mut style = t.good;
+        let mut spans = Vec::new();
+        if s.last_synced_at_ms.is_some() {
+            spans.push(Span::raw(format!(" {}", count(n, "PR"))));
+        }
         if let Some(h) = &s.hidden {
             // Organizations keep some PRs from the token (NEX-63): the list
             // is incomplete for that reason; say why and what to do.
-            text.push_str(&format!(
+            spans.push(warn(format!(
                 " · {} {} hidden: {} · {}",
                 i.error,
                 h.count,
                 clean(&h.why),
                 clean(&h.hint)
-            ));
-            style = t.warn;
+            )));
         } else if s.complete == Some(false) {
-            text.push_str(&format!(
+            spans.push(warn(format!(
                 " · incomplete: {} shown",
                 incomplete_count(n, s.total)
-            ));
-            style = t.warn;
+            )));
         } else if let Some(total) = s.total.filter(|t| cut_at_limit(n, *t)) {
-            text.push_str(&format!(" · first {n} of {total} shown"));
-            style = t.warn;
+            spans.push(warn(format!(" · first {n} of {total} shown")));
         }
         // The waiting-workflow read failed (NEX-104): a "passing" row may
         // hide a workflow that waits for approval.
         if let Some(why) = &s.waiting_error {
-            text.push_str(&format!(
+            spans.push(warn(format!(
                 " · {} waiting workflows not read: {}",
                 i.error,
                 clean(why)
-            ));
-            style = t.warn;
+            )));
         }
         // A wait with no failure of its own: a rate limit on another
         // section holds every section (NEX-128). Say why `r` waits.
-        if let Some(at) = s.next_allowed_at_ms.filter(|at| *at > now) {
-            text.push_str(&format!(" · rate limited: next sync in {}", wait(now, at)));
-            style = t.warn;
+        if let Some(at) = next {
+            spans.push(warn(format!(
+                " · rate limited: next sync in {}",
+                wait(now, at)
+            )));
         }
         // Rows the last sync did not see (NEX-91).
         let synced = s.last_synced_at_ms;
         let unseen = self.prs().iter().filter(|p| unseen(p, synced)).count();
         if unseen > 0 {
             // Short: at 80 columns the incomplete note comes first.
-            text.push_str(&format!(" · {unseen} not in last sync"));
-            style = t.warn;
+            spans.push(warn(format!(" · {unseen} not in last sync")));
         }
-        // Older than two missed polls without a failure: say so, not "ok".
-        if self.is_stale(now) {
-            style = t.warn;
-        }
-        Line::styled(text, style)
+        Line::from(spans)
     }
 
     /// Text for a list with no rows. Never claims "nothing waiting" without
@@ -833,8 +815,12 @@ impl Component for PrListView {
         "PR list"
     }
 
-    fn say(&mut self, text: String, bad: bool) {
-        self.said = Some((text, bad));
+    fn take_message(&mut self) -> Option<Message> {
+        self.left.take()
+    }
+
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        self.fresh_line(ctx)
     }
 
     fn typing(&self) -> bool {
@@ -892,8 +878,6 @@ impl Component for PrListView {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
-        self.left = None;
-        self.said = None;
         if self.filter.as_ref().is_some_and(|f| f.editing) {
             return self.filter_key(key);
         }
