@@ -120,3 +120,20 @@ Alternatives:
 - Writes (`pr_write_send`, `--allow-writes`) are phase 2 of NEX-174.
   Read-only mode and `provider::Guarded` stay in force under the server,
   as under the CLI.
+
+## Note 2026-10-07: writes (NEX-174 phase 2)
+- `ngt mcp --allow-writes` adds `pr_write_send` (`destructiveHint:
+  true`, `idempotentHint: false`, `openWorldHint: true`). It takes the
+  arguments of `pr_write_plan` and a required `plan_id`, which becomes
+  `--confirm <plan_id>`; the CLI's write code runs (ADR 0019). Only
+  this tool's command line may hold `--confirm`, and it must; no tool's
+  holds `--body-file`. Without the flag the tool is not listed and a
+  call to it is a usage error.
+- Read-only mode wins: the tool stays listed, and each call answers
+  `read_only` before anything is read. We chose this over hiding the
+  tool: an agent then reads why it cannot write.
+- The `--allow-writes` form of `tools/list` has its own golden snapshot
+  and a 14 KB cap (13,004 bytes); the default form keeps 12 KB.
+- End-to-end tests run the debug binary against a fake GitHub on a
+  loopback port (`NGT_DEBUG_GITHUB_URL`, which a release build
+  ignores; `Client::for_local_test` refuses any other address).

@@ -1937,5 +1937,459 @@ mod mcp {
         let help = sb.run(&["mcp", "--help"], &[]);
         let text = String::from_utf8(help.stdout).unwrap();
         assert!(text.contains("absolute path"), "{text}");
+        assert!(text.contains("--allow-writes"), "{text}");
+    }
+
+    /// A gone cursor is an error result that names the tool's argument,
+    /// and the cache stays as it was.
+    #[test]
+    fn a_stale_cursor_is_an_error_result_and_the_cache_stays() {
+        let sb = Sandbox::new("mcp-cursor");
+        let store = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+        store.store(&[(1, 3_600_000)], ngt_core::time::now_ms());
+        let mut c = Client::start(&sb, &[], &[]);
+        c.initialize();
+        let rows = |c: &mut Client| {
+            let r = c.call("activity", serde_json::json!({}));
+            assert_eq!(r["isError"], false, "{r}");
+            let mut v = r["structuredContent"].clone();
+            v["meta"]["read_at_ms"] = "[time]".into();
+            v
+        };
+        let before = rows(&mut c);
+        assert_eq!(before["items"].as_array().unwrap().len(), 1, "{before}");
+        let other = format!("v1.{}.1", "f".repeat(32));
+        let e = error_line(&c.call("activity", serde_json::json!({ "after": other })));
+        assert_eq!(e["error"]["code"], "cursor_gone", "{e}");
+        let fix = e["error"]["remediation"].as_str().unwrap();
+        assert!(fix.contains("without `after`"), "{fix}");
+        assert_eq!(rows(&mut c), before, "the cache is unchanged");
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+    }
+
+    /// The PR the fake GitHub serves: cli/cli#13798, cut from a real
+    /// answer, made private so the plan shows a private repo.
+    const PR: &str = "cli/cli#13798";
+
+    /// One extra response header: name and value.
+    type Header = Option<(&'static str, &'static str)>;
+    /// An HTTP answer: status, header, body.
+    type Answer = (u16, Header, String);
+
+    /// What a fake GitHub answers, and what it was asked.
+    struct FakeState {
+        /// The PR, as `pr_by_number` answers it.
+        node: serde_json::Value,
+        /// The head the write context names.
+        head: String,
+        /// One failure for a kind of request, instead of its answer.
+        fail: Option<(&'static str, Answer)>,
+        /// The kind of each request, in order.
+        requests: Vec<&'static str>,
+        /// The variables of each mutation.
+        mutations: Vec<serde_json::Value>,
+    }
+
+    /// A fake GitHub on a loopback port (NEX-174). A debug build of ngt
+    /// sends its requests there when `NGT_DEBUG_GITHUB_URL` is set. It
+    /// answers the viewer, one PR by number, its write context and a
+    /// comment, and keeps every request: no test reaches GitHub.
+    struct FakeGitHub {
+        url: String,
+        state: std::sync::Arc<std::sync::Mutex<FakeState>>,
+    }
+
+    impl FakeGitHub {
+        fn start() -> Self {
+            let fixture: serde_json::Value = serde_json::from_str(include_str!(
+                "../../github/tests/fixtures/merge_dirty_cli_13798.json"
+            ))
+            .unwrap();
+            let mut node = fixture["data"]["repository"]["pullRequest"].clone();
+            node["repository"]["isPrivate"] = true.into();
+            let head = node["headRefOid"].as_str().unwrap().to_owned();
+            let state = std::sync::Arc::new(std::sync::Mutex::new(FakeState {
+                node,
+                head,
+                fail: None,
+                requests: Vec::new(),
+                mutations: Vec::new(),
+            }));
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!(
+                "http://127.0.0.1:{}/graphql",
+                listener.local_addr().unwrap().port()
+            );
+            let shared = state.clone();
+            std::thread::spawn(move || {
+                for conn in listener.incoming() {
+                    let Ok(conn) = conn else { break };
+                    let state = shared.clone();
+                    std::thread::spawn(move || serve_connection(conn, &state));
+                }
+            });
+            Self { url, state }
+        }
+
+        fn env(&self) -> Vec<(&'static str, String)> {
+            vec![
+                // Not a token: the fake never checks it.
+                ("GH_TOKEN", "ngt-test-not-a-token".to_owned()),
+                ("NGT_DEBUG_GITHUB_URL", self.url.clone()),
+            ]
+        }
+
+        fn head(&self) -> String {
+            self.state.lock().unwrap().head.clone()
+        }
+
+        fn set_head(&self, head: &str) {
+            self.state.lock().unwrap().head = head.to_owned();
+        }
+
+        fn fail_next(
+            &self,
+            kind: &'static str,
+            status: u16,
+            header: Header,
+            body: serde_json::Value,
+        ) {
+            self.state.lock().unwrap().fail = Some((kind, (status, header, body.to_string())));
+        }
+
+        fn requests(&self) -> Vec<&'static str> {
+            self.state.lock().unwrap().requests.clone()
+        }
+
+        fn mutations(&self) -> Vec<serde_json::Value> {
+            self.state.lock().unwrap().mutations.clone()
+        }
+    }
+
+    /// Answer the HTTP/1.1 requests of one connection until it closes.
+    fn serve_connection(mut conn: std::net::TcpStream, state: &std::sync::Mutex<FakeState>) {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        loop {
+            let head_end = loop {
+                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break i + 4;
+                }
+                let mut chunk = [0u8; 8192];
+                match conn.read(&mut chunk) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+            let length: usize = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0);
+            while buf.len() < head_end + length {
+                let mut chunk = [0u8; 8192];
+                match conn.read(&mut chunk) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let body: serde_json::Value =
+                serde_json::from_slice(&buf[head_end..head_end + length]).unwrap_or_default();
+            buf.drain(..head_end + length);
+            let (status, header, answer) = answer(&body, &mut state.lock().unwrap());
+            let mut out = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+                answer.len()
+            );
+            if let Some((name, value)) = header {
+                out.push_str(&format!("{name}: {value}\r\n"));
+            }
+            out.push_str("\r\n");
+            out.push_str(&answer);
+            if conn.write_all(out.as_bytes()).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// The answer to one GraphQL request, in GitHub's shapes.
+    fn answer(body: &serde_json::Value, s: &mut FakeState) -> Answer {
+        let query = body["query"].as_str().unwrap_or_default();
+        let vars = &body["variables"];
+        let kind = if query.trim_start().starts_with("mutation") {
+            "mutation"
+        } else if vars.get("number").is_some() {
+            "pr"
+        } else if vars.get("id").is_some() {
+            "context"
+        } else if query.contains("viewer") {
+            "viewer"
+        } else {
+            "other"
+        };
+        s.requests.push(kind);
+        if s.fail.as_ref().is_some_and(|f| f.0 == kind) {
+            return s.fail.take().unwrap().1;
+        }
+        let data = match kind {
+            "viewer" => {
+                return (
+                    200,
+                    Some(("x-oauth-scopes", "repo, read:org")),
+                    serde_json::json!({ "data": { "viewer": { "login": fixture::LOGIN, "databaseId": 4242 } } })
+                        .to_string(),
+                );
+            }
+            "pr" => serde_json::json!({ "repository": { "pullRequest": s.node } }),
+            "context" => serde_json::json!({
+                "viewer": { "login": fixture::LOGIN },
+                "node": {
+                    "__typename": "PullRequest", "headRefOid": s.head, "isDraft": false,
+                    "viewerDidAuthor": false, "author": { "login": "octocat" },
+                    "reviews": { "nodes": [] }, "latestReviews": { "nodes": [] }
+                }
+            }),
+            "mutation" if query.contains("addComment") => {
+                s.mutations.push(vars.clone());
+                serde_json::json!({ "addComment": { "commentEdge": { "node": { "id": "IC_1" } } } })
+            }
+            _ => {
+                return (
+                    404,
+                    None,
+                    serde_json::json!({ "message": "the fake GitHub has no answer for this" })
+                        .to_string(),
+                );
+            }
+        };
+        (200, None, serde_json::json!({ "data": data }).to_string())
+    }
+
+    /// `pr_status` from the cache, without the time of the call.
+    fn cached(c: &mut Client) -> serde_json::Value {
+        let r = c.call("pr_status", serde_json::json!({ "pr": PR }));
+        assert_eq!(r["isError"], false, "{r}");
+        let mut v = r["structuredContent"].clone();
+        v["meta"]["read_at_ms"] = "[time]".into();
+        v
+    }
+
+    fn with(base: &serde_json::Value, more: serde_json::Value) -> serde_json::Value {
+        let mut v = base.clone();
+        for (k, x) in more.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    }
+
+    /// NEX-174 phase 2: `pr_write_send` exists only with
+    /// `--allow-writes`; the plan shows the repo, its confidentiality,
+    /// the head and the whole text; a send goes out once and only with a
+    /// plan that still matches. Each failure (a changed text or head, a
+    /// rate limit, a refused token) sends nothing and leaves the cache as
+    /// it was. The fake GitHub serves every request.
+    #[test]
+    fn a_write_goes_out_once_and_only_with_a_matching_plan() {
+        let sb = Sandbox::new("mcp-writes");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let text = "Looks good to me.\n\nOne nit: rename `x`.";
+        let plan_args = serde_json::json!({ "kind": "comment", "pr": PR, "body": text });
+
+        // Without --allow-writes there is no send tool.
+        let mut c = Client::start(&sb, &[], &env);
+        c.initialize();
+        let list = c.request("tools/list", serde_json::json!({}));
+        let names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(!names.contains(&"pr_write_send"), "{names:?}");
+        let e = error_line(&c.call(
+            "pr_write_send",
+            with(&plan_args, serde_json::json!({ "plan_id": "p1.abc.0123" })),
+        ));
+        assert_eq!(e["error"]["code"], "usage", "{e}");
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+        assert!(gh.requests().is_empty(), "{:?}", gh.requests());
+
+        let mut c = Client::start(&sb, &["--allow-writes"], &env);
+        let init = c.initialize();
+        let said = init["result"]["instructions"].as_str().unwrap();
+        assert!(said.contains("pr_write_send"), "{said}");
+        let list = c.request("tools/list", serde_json::json!({}));
+        let snap = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../mcp/src/snapshots/ngt_mcp__tests__tools_list_allow_writes.snap"),
+        )
+        .unwrap();
+        let golden: serde_json::Value =
+            serde_json::from_str(snap.splitn(3, "---\n").nth(2).unwrap()).unwrap();
+        assert_eq!(list["result"]["tools"], golden["tools"]);
+
+        // The plan: what a person needs to approve the send.
+        let plan = c.call("pr_write_plan", plan_args.clone());
+        assert_eq!(plan["isError"], false, "{plan}");
+        let p = &plan["structuredContent"];
+        assert_eq!(p["meta"]["pr"], PR, "{p}");
+        assert_eq!(p["meta"]["head"], gh.head().as_str());
+        assert_eq!(p["meta"]["trust"]["confidentiality"], "private", "{p}");
+        assert_eq!(p["items"][0]["body"], text, "the whole text");
+        assert_eq!(p["items"][0]["outcome"], "would_send");
+        assert_eq!(p["end"]["sent"], false);
+        let plan_id = p["meta"]["plan_id"].as_str().unwrap().to_owned();
+        let send = with(&plan_args, serde_json::json!({ "plan_id": plan_id }));
+        assert!(gh.mutations().is_empty());
+        let before = cached(&mut c);
+        assert_eq!(before["meta"]["command"], "pr status", "{before}");
+
+        // A changed text, then a moved head: plan_stale, nothing sent.
+        let e = error_line(&c.call(
+            "pr_write_send",
+            with(&send, serde_json::json!({ "body": "Another text." })),
+        ));
+        assert_eq!(e["error"]["code"], "plan_stale", "{e}");
+        let fix = e["error"]["remediation"].as_str().unwrap();
+        assert!(fix.contains("pr_write_plan"), "{fix}");
+        let head = gh.head();
+        gh.set_head(&"f".repeat(40));
+        let e = error_line(&c.call("pr_write_send", send.clone()));
+        assert_eq!(e["error"]["code"], "plan_stale", "{e}");
+        assert!(
+            e["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("head moved"),
+            "{e}"
+        );
+        gh.set_head(&head);
+        assert!(gh.mutations().is_empty(), "nothing was sent");
+        // The plan is checked after a fresh read of the PR: the rows are
+        // the same, only the read times moved.
+        let fresh = cached(&mut c);
+        let times = |v: &serde_json::Value| {
+            let mut v = v.clone();
+            v["meta"]["synced_at_ms"] = "[time]".into();
+            v["items"][0]["checked_at_ms"] = "[time]".into();
+            v
+        };
+        assert_eq!(times(&fresh), times(&before), "the rows are unchanged");
+        let before = fresh;
+
+        // A rate limit on the PR's read, then a refused token.
+        gh.fail_next(
+            "pr",
+            429,
+            Some(("retry-after", "30")),
+            serde_json::json!({ "message": "You have exceeded a secondary rate limit." }),
+        );
+        let e = error_line(&c.call("pr_write_send", send.clone()));
+        assert_eq!(e["error"]["code"], "rate_limited", "{e}");
+        assert!(
+            e["error"]["remediation"]
+                .as_str()
+                .unwrap()
+                .contains("call the tool again"),
+            "{e}"
+        );
+        gh.fail_next(
+            "viewer",
+            401,
+            None,
+            serde_json::json!({ "message": "Bad credentials" }),
+        );
+        let e = error_line(&c.call("pr_write_send", send.clone()));
+        assert_eq!(e["error"]["code"], "auth", "{e}");
+        assert!(
+            e["error"]["remediation"]
+                .as_str()
+                .unwrap()
+                .contains("gh auth"),
+            "{e}"
+        );
+        assert!(gh.mutations().is_empty(), "nothing was sent");
+        assert_eq!(
+            cached(&mut c),
+            before,
+            "the cache is unchanged, read times too"
+        );
+
+        // The plan still matches: sent once, with the planned text.
+        let sent = c.call("pr_write_send", send.clone());
+        assert_eq!(sent["isError"], false, "{sent}");
+        let s = &sent["structuredContent"];
+        assert_eq!(s["items"][0]["outcome"], "sent", "{s}");
+        assert_eq!(s["end"]["sent"], true);
+        assert_eq!(s["meta"]["plan_id"], plan_id.as_str());
+        let mutations = gh.mutations();
+        assert_eq!(mutations.len(), 1, "{mutations:?}");
+        assert_eq!(mutations[0]["body"], text);
+        assert_eq!(mutations[0]["id"], gh.state.lock().unwrap().node["id"]);
+        let asked = gh.requests();
+        assert!(
+            !asked.contains(&"other"),
+            "a request the fake does not know: {asked:?}"
+        );
+        assert_eq!(asked.iter().filter(|k| **k == "mutation").count(), 1);
+
+        let (status, lines, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+        assert!(stderr.is_empty(), "{stderr}");
+        for line in &lines {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(v["jsonrpc"], "2.0", "{line}");
+        }
+        let log = sb.log_text();
+        assert!(log.contains("allow_writes=true"), "{log}");
+        assert!(!log.contains("One nit"), "host-bound text in the log");
+        assert!(
+            !log.contains("ngt-test-not-a-token"),
+            "the token in the log"
+        );
+    }
+
+    /// Read-only mode wins over --allow-writes: the send tool is listed
+    /// and refuses every call before anything is read; a plan still works.
+    #[test]
+    fn read_only_mode_refuses_every_send() {
+        let sb = Sandbox::new("mcp-read-only");
+        let gh = FakeGitHub::start();
+        let mut env = gh.env();
+        env.push(("NGT_READ_ONLY", "1".to_owned()));
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let mut c = Client::start(&sb, &["--allow-writes"], &env);
+        c.initialize();
+        let list = c.request("tools/list", serde_json::json!({}));
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.last().unwrap()["name"], "pr_write_send");
+        let plan_args = serde_json::json!({ "kind": "comment", "pr": PR, "body": "Hi." });
+        let plan = c.call("pr_write_plan", plan_args.clone());
+        assert_eq!(plan["isError"], false, "a dry run is no write: {plan}");
+        let plan_id = plan["structuredContent"]["meta"]["plan_id"].clone();
+        let asked = gh.requests().len();
+        let e = error_line(&c.call(
+            "pr_write_send",
+            with(&plan_args, serde_json::json!({ "plan_id": plan_id })),
+        ));
+        assert_eq!(e["error"]["code"], "read_only", "{e}");
+        assert!(
+            e["error"]["remediation"]
+                .as_str()
+                .unwrap()
+                .contains("NGT_READ_ONLY"),
+            "{e}"
+        );
+        assert_eq!(gh.requests().len(), asked, "nothing was read");
+        assert!(gh.mutations().is_empty(), "nothing was sent");
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+        let log = sb.log_text();
+        assert!(log.contains("pr_write_send refuses every call"), "{log}");
     }
 }

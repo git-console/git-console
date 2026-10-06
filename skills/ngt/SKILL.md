@@ -40,8 +40,10 @@ ngt next      --ndjson [--sync]
   `next`, `pr_status`, `pr_threads`, `pr_overlap`, `ci_failures`, `activity`,
   `landed` and `search` run these commands and return their `--json`
   object; arguments are the flags (`max_bytes` for `--max-bytes`).
-  `pr_write_plan` is the dry run of a write; the server sends no
-  writes.
+  `pr_write_plan` is the dry run of a write. Only when the user started
+  the server with `ngt mcp --allow-writes` does `pr_write_send` exist:
+  call it with the same arguments and the plan's `plan_id`, after the
+  user saw the plan (repo, `meta.trust.confidentiality`, head, text).
 
 ## Answer common questions
 

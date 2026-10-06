@@ -350,6 +350,29 @@ fn preload(dirs: &Dirs, last: &Owner, selector: Option<&Selector>) -> Option<(Ca
     }
 }
 
+/// Development-only way to run the real binary against a fake GitHub on
+/// a loopback address, to test writes and host failures end to end
+/// (NEX-174). `Client::for_local_test` refuses any other address; a
+/// release build ignores the variable.
+fn debug_github_url() -> Option<String> {
+    if cfg!(debug_assertions) {
+        std::env::var("NGT_DEBUG_GITHUB_URL").ok()
+    } else {
+        None
+    }
+}
+
+/// No waits between requests and no retries, so tests stay fast and
+/// count every request.
+fn debug_pacing() -> ngt_github::Pacing {
+    ngt_github::Pacing {
+        min_gap: std::time::Duration::ZERO,
+        mutation_gap: std::time::Duration::ZERO,
+        retries: 0,
+        ..ngt_github::Pacing::default()
+    }
+}
+
 /// Token, provider, account and cache. The account is the token's owner as
 /// GitHub reports it, never a guess.
 async fn connect(
@@ -377,7 +400,11 @@ async fn connect(
                 auth::run_gh,
             )?;
             tracing::info!(source = ?token.source, host = %host, "token found");
-            Ok(GitHub::new(Client::new(host, token.secret)?))
+            let client = match debug_github_url() {
+                Some(url) => Client::for_local_test(&url, token.secret, debug_pacing())?,
+                None => Client::new(host, token.secret)?,
+            };
+            Ok(GitHub::new(client))
         })
         .await
         .map_err(|e| Error::Internal(format!("client setup stopped: {e}")))??

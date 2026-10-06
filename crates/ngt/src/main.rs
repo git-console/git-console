@@ -110,9 +110,11 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
     }
 
     // `ngt mcp` (NEX-174): stdout carries only MCP messages until the
-    // client closes stdin. The account and read-only mode are fixed here
-    // for the whole process.
-    if let Some(grammar::Command::Mcp(_)) = &cli.command {
+    // client closes stdin. The account, read-only mode and
+    // `--allow-writes` are fixed here for the whole process. Read-only
+    // mode wins: `session::source` refuses a confirmed write before it
+    // reads anything, and `Guarded` refuses it again.
+    if let Some(grammar::Command::Mcp(mcp)) = &cli.command {
         if cli.output_flags() {
             return Err(Error::Usage(
                 "`mcp` takes only --account: each tool returns JSON, and its arguments \
@@ -121,8 +123,12 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             ));
         }
         let (repos, sections) = (loaded.config.changes.repos.clone(), loaded.sections.clone());
-        tracing::info!(read_only, "MCP server started");
-        runtime(false)?.block_on(ngt_mcp::serve(move |command: Cli| {
+        let allow_writes = mcp.allow_writes;
+        tracing::info!(read_only, allow_writes, "MCP server started");
+        if allow_writes && read_only {
+            tracing::warn!("read-only mode: pr_write_send refuses every call");
+        }
+        let run = move |command: Cli| {
             let (dirs, account) = (dirs.clone(), account.clone());
             let (sections, repos) = (sections.clone(), repos.clone());
             async move {
@@ -131,7 +137,8 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                 })
                 .await
             }
-        }))?;
+        };
+        runtime(false)?.block_on(ngt_mcp::serve(run, allow_writes))?;
         return Ok(0);
     }
 

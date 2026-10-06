@@ -48,12 +48,18 @@ pub enum Command {
 
 const MCP_HELP: &str = "Serve the agent commands as MCP tools on stdin and stdout.
 
-For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, pr_status, pr_threads, pr_overlap, ci_failures, activity, landed and search, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. The server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process. To add it to a client, run `ngt skill install`: it prints the line for each client.
+For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, pr_status, pr_threads, pr_overlap, ci_failures, activity, landed and search, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process. To add it to a client, run `ngt skill install`: it prints the line for each client.
 
-A client started from the desktop can give ngt a shorter PATH than your shell has, without gh: then each tool that reads GitHub fails with an auth error. Start ngt by its absolute path (`command -v ngt`) and set PATH in the server's env to a list that holds gh, for example: claude mcp add --scope user -e PATH=\"$PATH\" ngt -- /opt/homebrew/bin/ngt mcp";
+A client started from the desktop can give ngt a shorter PATH than your shell has, without gh: then each tool that reads GitHub fails with an auth error. Start ngt by its absolute path (`command -v ngt`) and set PATH in the server's env to a list that holds gh, for example: claude mcp add --scope user -e PATH=\"$PATH\" ngt -- /opt/homebrew/bin/ngt mcp
+
+With --allow-writes the server adds pr_write_send. It sends the write that a pr_write_plan call planned, once, as you, and only when the plan_id still matches (else plan_stale, and nothing is sent). Writes go to GitHub as you: allow them only in a client that asks you before each call. Read-only mode (NGT_READ_ONLY, [safety] read_only) still wins: pr_write_send then refuses every call.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct McpArgs {}
+pub struct McpArgs {
+    /// Add the tool pr_write_send, which sends a planned write as you.
+    #[arg(long)]
+    pub allow_writes: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum SkillCommand {

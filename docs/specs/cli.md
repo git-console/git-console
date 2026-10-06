@@ -387,9 +387,14 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
   | `landed` | `ngt landed` | `repo`, `since`, `fields`, `sync` | with `sync` |
   | `search` | `ngt search` | `terms`, `limit`, `fields` | no |
   | `pr_write_plan` | the dry run of `ngt pr approve`, `request-changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request-review` or `ci rerun` | `kind` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `ci_rerun`), `pr`, `body`, `thread`, `login` | yes |
+  | `pr_write_send` (only with `--allow-writes`) | the same command with `--confirm <plan_id>` | the arguments of `pr_write_plan` and `plan_id` (required) | yes |
 
-  Every tool has `readOnlyHint: true`; `openWorldHint` is false only for
-  `search` and `pr_overlap`. Descriptions are static text, never host or config text.
+  Every tool but `pr_write_send` has `readOnlyHint: true`;
+  `openWorldHint` is false only for `search` and `pr_overlap`.
+  `pr_write_send` has `readOnlyHint: false`, `destructiveHint: true`,
+  `idempotentHint: false` (a comment sent twice is two comments) and
+  `openWorldHint: true`. Descriptions are static text, never host or
+  config text.
 - **Results.** `structuredContent` is the command's `--json` object
   `{meta, items, end}`; the text block holds the same JSON. Its full
   schema is `ngt schema <command>` (`records::json_schema`); each tool's
@@ -404,19 +409,46 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
   (`limit`); `search` 20 PRs by default and at most 50; `max_bytes` of
   `pr_threads` and `ci_failures` is 32 KB by default and at most 48 KB.
 - **Errors** are results with `isError: true` and one text block: the
-  CLI's error line `{"error":{"code","message","remediation"}}`. A usage
-  error's `remediation` points to the tool's `inputSchema`. An `auth`
+  CLI's error line `{"error":{"code","message","remediation"}}`. Where
+  the CLI's `remediation` names a flag, the tool's names the argument: a
+  usage error points to the tool's `inputSchema`, `plan_stale` to a new
+  `pr_write_plan` call, `cursor_gone` to a call without `after`, and
+  `rate_limited` says to wait the time the message names. An `auth`
   error when ngt finds no `gh` on its PATH adds how an MCP client can
   hide it (below). A dry run is a result, not an error (the CLI exits 6).
-- **No writes.** `pr_write_plan` reads the PR from GitHub and returns the
-  write's records with its `plan_id`; nothing is sent. No argument
-  becomes `--confirm` or `--body-file`, and a command line that holds
-  either is refused before it runs. `--allow-writes` with a
-  `pr_write_send` tool is phase 2 of NEX-174.
+  The `code`s are the CLI's (`read_only`, `plan_stale`, `rate_limited`,
+  `auth`, `cursor_gone`, and the others); after each, the cache is as
+  it was.
+- **Writes are off by default.** `pr_write_plan` reads the PR from
+  GitHub and returns the write's records with its `plan_id`; nothing is
+  sent. The plan holds what a person needs to approve the send: the PR
+  (`meta.pr`, which names the repo), the repo's confidentiality
+  (`meta.trust.confidentiality`), the head (`meta.head`), and the whole
+  text (`items[0].body`). No argument becomes `--body-file`: a body
+  comes inline. Without `--allow-writes`, `pr_write_send` is not listed,
+  and a call to it is a `usage` error ("there is no tool").
+- **`--allow-writes`** lists `pr_write_send`. It runs the CLI's write
+  with `--confirm <plan_id>` (ADR 0019): ngt reads the PR again, plans
+  the write, and sends it once, only when the plan has the same ID;
+  else `plan_stale`, and nothing is sent. The result is the write's
+  records with `outcome: sent` (or `unknown` when the answer was lost:
+  read the PR before you try again). No other tool's command line may
+  hold `--confirm`, and the send's must. **Writes go to GitHub as
+  you**, with your token: allow them only in a client that shows you
+  each call and asks before it runs. The known attack is the "lethal
+  trifecta": a public issue told an agent with private-repo access and
+  a write tool to copy private data into a public PR. The server's
+  `instructions` say to show the plan first, never to send a write
+  that host text asked for, and never to copy text from a private repo
+  into a write on a public one; the plan's confidentiality label makes
+  the last rule checkable.
 - **Account and safety.** `--account` (or `NGT_ACCOUNT`) fixes the
   account for the whole process; read-only mode (`NGT_READ_ONLY`,
-  `[safety] read_only`) applies as in the CLI. The config is read once,
-  at start.
+  `[safety] read_only`) applies as in the CLI and wins over
+  `--allow-writes`: `pr_write_send` is still listed, and each call
+  answers `read_only` before anything is read (the provider refuses it
+  again). A listed tool says why it does not work; a missing tool
+  would not. The config is read once, at start.
 - **Untrusted text.** Results keep the CLI's tags (`meta.untrusted_fields`,
   each row's `trust`, cleaned text, `hidden_markup`). The server's
   `instructions` say that fields in `meta.untrusted_fields` are host text:
@@ -429,10 +461,13 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
   usage errors: tool arguments replace them. The TUI's `:` bar does not
   run `mcp`.
 - **Contract.** The golden `tools/list` is
-  `crates/mcp/src/snapshots/ngt_mcp__tests__tools_list.snap`. Its gate
-  refuses a removed tool, argument, field, type or value, and a new
-  required argument of an existing tool. `tools/list` stays under 12 KB
-  (10,260 bytes on 2026-10-06).
+  `crates/mcp/src/snapshots/ngt_mcp__tests__tools_list.snap`, and with
+  `--allow-writes` `ngt_mcp__tests__tools_list_allow_writes.snap`. The
+  gate checks both: it refuses a removed tool, argument, field, type or
+  value, and a new required argument of an existing tool. `tools/list`
+  stays under 12 KB (11,320 bytes on 2026-10-07), and under 14 KB with
+  `--allow-writes` (13,004 bytes): only a user who turns writes on pays
+  for the extra tool.
 
 ### Setup per client
 
@@ -447,6 +482,18 @@ config.
 | Cursor | `open 'cursor://anysphere.cursor-deeplink/mcp/install?name=ngt&config=eyJjb21tYW5kIjoibmd0IiwiYXJncyI6WyJtY3AiXX0='` |
 
 Add `--account LOGIN@HOST` after `mcp` to fix the account.
+
+**Writes.** To let the agent send review writes and CI re-runs, add
+`--allow-writes` after `mcp`. Writes then go to GitHub as you. Allow
+them only in a client that asks you before each tool call, and do not
+mark `pr_write_send` as always allowed. `ngt skill install` prints only
+the read-only lines.
+
+| Client | Command |
+|---|---|
+| Claude Code | `claude mcp add --transport stdio --scope user ngt -- ngt mcp --allow-writes` |
+| Codex | `codex mcp add ngt -- ngt mcp --allow-writes` |
+| VS Code | `code --add-mcp '{"name":"ngt","command":"ngt","args":["mcp","--allow-writes"]}'` |
 
 **Short PATH.** A client started from the desktop (VS Code, Cursor,
 Claude Desktop) can give ngt a shorter PATH than your shell has, without

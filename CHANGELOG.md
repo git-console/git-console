@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt mcp --allow-writes` adds the tool `pr_write_send` (NEX-174). It
+  sends the review write or CI re-run that `pr_write_plan` planned,
+  once, as you, and only with that plan's `plan_id`: a changed text or
+  head answers `plan_stale` and sends nothing. Without the flag the
+  tool does not exist. Read-only mode still wins: the tool then refuses
+  every call before it reads anything. Errors through MCP name the
+  tool's arguments (`after`, `pr_write_plan`), not CLI flags.
 - `:ci` is one board, whatever section is on screen (NEX-162): my open
   PRs whose CI fails, runs or waits for approval (failing first); the
   default branches of my world that are red now, with since when; and my

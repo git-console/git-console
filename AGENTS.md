@@ -115,7 +115,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   Debug builds panic on purpose when `NGT_DEBUG_PANIC` is set, to test the crash path,
   and fail with a host error whose message is `NGT_DEBUG_HOST_ERROR`, to test
   that host text stays out of the log. `NGT_DEBUG_FRAME_BUDGET_MS` sets the
-  slow-frame budget (0 logs every frame).
+  slow-frame budget (0 logs every frame). `NGT_DEBUG_GITHUB_URL`
+  (`http://127.0.0.1:<port>/graphql`) sends a debug build's GitHub
+  requests to a fake host, with no waits or retries: the `FakeGitHub`
+  in `crates/ngt/tests/cli.rs` serves writes and failures end to end
+  (NEX-174).
 - Speed gates (ADR 0014): `crates/ngt/tests/terminal.rs` (cold start, smoke,
   tmux), `crates/tui/tests/frame_budget.rs` (release only:
   `cargo test --release -p ngt-tui --test frame_budget`) and
@@ -669,6 +673,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   turn (NEX-129). The connect closure gets a `cache::Rebuild` policy.
 - `Error::stops_all()` (a rate limit or a refused token) is the rule for
   any loop over host requests: stop there, every next request fails too.
+- Check a URL's host by parsing it (`reqwest::Url`), never by prefix:
+  in `http://localhost:x@evil.example/` the host is `evil.example`
+  (`Client::for_local_test`, NEX-174).
+- A write reads the PR before it checks the plan, so after `plan_stale`
+  the rows are the same but their read times moved. Compare the rows
+  without read times there; after a rate limit or a refused token,
+  compare them whole (NEX-174).
 - Back up probe files under unique names: two files named `next.rs` in
   one scratch folder overwrite each other, and the restore then puts the
   wrong file in place.

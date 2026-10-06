@@ -181,11 +181,14 @@ impl Client {
         Self::build(host, endpoint, token, Pacing::default(), true)
     }
 
-    /// Client for a local test server. Only loopback `http://` URLs.
+    /// Client for a local test server. Only `http` URLs whose host is
+    /// exactly `127.0.0.1`, `::1` or `localhost`, any port, with no user
+    /// or password: the token must never leave the machine. The URL is
+    /// parsed, never matched by prefix: in `http://localhost:x@evil/`
+    /// the host is `evil` (NEX-174). https is refused: test servers
+    /// speak http, and the client is built for http.
     pub fn for_local_test(endpoint: &str, token: SecretString, pacing: Pacing) -> Result<Self> {
-        let loopback =
-            endpoint.starts_with("http://127.0.0.1:") || endpoint.starts_with("http://localhost:");
-        if !loopback {
+        if !is_loopback_http(endpoint) {
             return Err(Error::Internal(
                 "test clients may only use loopback URLs".into(),
             ));
@@ -942,6 +945,30 @@ pub(crate) fn host_text(text: &str) -> String {
     }
 }
 
+/// `endpoint` parses as an `http` URL with no user or password, whose
+/// host is the IP 127.0.0.1 or ::1, or the name `localhost`. The host is
+/// the parser's: userinfo is split off, and an IP is in its canonical
+/// form (`[::1]` in brackets). reqwest does not re-export `url::Host`,
+/// so the IP is compared as a typed `IpAddr`.
+fn is_loopback_http(endpoint: &str) -> bool {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let Ok(url) = reqwest::Url::parse(endpoint) else {
+        return false;
+    };
+    let host_ok = match url.host_str() {
+        Some("localhost") => true,
+        Some(host) => host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| {
+                ip == IpAddr::V4(Ipv4Addr::LOCALHOST) || ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+            }),
+        None => false,
+    };
+    url.scheme() == "http" && url.username().is_empty() && url.password().is_none() && host_ok
+}
+
 /// The GraphQL URL for a host.
 pub(crate) fn graphql_endpoint(host: &Host) -> String {
     if host.is_github_com() {
@@ -971,6 +998,44 @@ fn install_crypto_provider() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-174: a test client sends the token only to loopback over
+    /// http. Text before `@` is userinfo, not the host; a name that
+    /// starts like a loopback name is another host; https is refused.
+    #[test]
+    fn a_test_client_takes_only_a_loopback_url() {
+        let ok = |u: &str| {
+            Client::for_local_test(u, SecretString::from("t".to_owned()), Pacing::default()).is_ok()
+        };
+        let mut wrong: Vec<String> = [
+            "http://127.0.0.1:12345/graphql",
+            "http://localhost:12345/graphql",
+            "http://[::1]:12345/graphql",
+            "http://127.0.0.1/graphql",
+        ]
+        .into_iter()
+        .filter(|u| !ok(u))
+        .map(|u| format!("refused: {u}"))
+        .collect();
+        for bad in [
+            "http://localhost:x@evil.example/graphql",
+            "http://127.0.0.1:80@evil.example/graphql",
+            "http://localhost.evil.example:1/graphql",
+            "http://127.0.0.1.nip.io:1/graphql",
+            "https://127.0.0.1:1/graphql",
+            "http://user@127.0.0.1:1/graphql",
+            "http://:pw@127.0.0.1:1/graphql",
+            "http://127.0.0.2:1/graphql",
+            "http://evil.example/graphql",
+            "file:///graphql",
+            "not a url",
+        ] {
+            if ok(bad) {
+                wrong.push(format!("allowed: {bad}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 
     /// NEX-31: a real client reads a job log only from GitHub's log storage
     /// (Azure blobs) or its own host, over https.
