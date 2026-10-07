@@ -74,7 +74,11 @@ first: PRs that hold every term as a word in the title or body, then the
 rest, newest first. Then the landed commits whose headline holds every
 term, ranked the same way. Only the cache: `read_at_ms` on each row says when
 ngt last read that PR. `--limit` caps the list (at most 200); `--after`
-and `--sync` are usage errors.
+and `--sync` are usage errors. Qualifiers (NEX-159) narrow it by stored
+columns, alone or with terms: `author:x`, `repo:x`, `org:x`, `is:pr`,
+`is:commit`, `is:open|closed|merged|draft`, `#123`, `since:7d`; `|` is
+OR, `-` excludes (after `--`). A value the cache does not know matches
+neither a qualifier nor its negation.
 
 | Record | Fields |
 |---|---|

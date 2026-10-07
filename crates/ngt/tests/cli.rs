@@ -655,6 +655,65 @@ mod agent {
         );
     }
 
+    /// NEX-159: qualifiers with terms, through the same grammar as the
+    /// TUI's `:search`; golden. `author:author-1` matches a part of the
+    /// login (author-1, -10 and -11); 10011 is a draft. A qualifier's
+    /// value it does not take is a usage error.
+    #[test]
+    fn search_qualifiers_json_is_golden() {
+        let sb = Sandbox::new("agent-search-qualifiers");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 12);
+        let out = sb.run(
+            &[
+                "search",
+                "--json",
+                "--",
+                "token",
+                "author:author-1",
+                "-is:draft",
+                "repo:example-org/",
+            ],
+            &[],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["meta"]["read_at_ms"] = "[time]".into();
+        for row in v["items"].as_array_mut().unwrap() {
+            row["updated_at_ms"] = "[time]".into();
+            row["read_at_ms"] = "[time]".into();
+        }
+        insta::assert_json_snapshot!(v);
+        let numbers = |args: &[&str]| -> Vec<u64> {
+            records(&sb.run(args, &[]))
+                .iter()
+                .filter(|r| r["type"] == "pr")
+                .map(|r| r["number"].as_u64().unwrap())
+                .collect()
+        };
+        assert_eq!(numbers(&["search", "--ndjson", "#10003"]), [10_003]);
+        assert_eq!(
+            numbers(&["search", "--ndjson", "is:draft", "since:30d"]).len(),
+            2,
+            "qualifiers alone"
+        );
+        let out = sb.run(&["search", "--json", "is:nope"], &[]);
+        assert_eq!(out.status.code(), Some(2));
+        let err = json_error(&out);
+        assert_eq!(err["error"]["code"], "usage");
+        assert!(
+            err["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("is:pr|commit"),
+            "{err}"
+        );
+    }
+
     /// Wrong uses of `search` are usage errors; no cache yet is not found.
     #[test]
     fn search_refuses_what_it_cannot_do() {

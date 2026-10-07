@@ -16,6 +16,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::filter_line::{self, FilterLine};
 use super::status::{Fresh, Message, count, feeds_stale_after_ms};
 use super::text::{clean, fit};
 use super::{Component, Ctx};
@@ -69,6 +70,19 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 3,
     },
+    // NEX-159: the list's `/`, with the feed's own fields.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 4,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+    },
     crate::keys::COPY,
 ];
 
@@ -77,6 +91,8 @@ const PAGE: usize = 1;
 const ENDS: usize = 2;
 const SYNC: usize = 3;
 const BROWSE: usize = 4;
+const FILTER: usize = 5;
+const CLEAR: usize = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -103,6 +119,9 @@ pub struct ActivityView {
     /// The look this view opened with: refreshes keep its window and
     /// marks (NEX-60). `None` until the first answer.
     pinned: Option<Option<ngt_core::events::Look>>,
+    /// The `/` filter over the events read (NEX-159), and how many pass.
+    query: Option<FilterLine<FeedRow>>,
+    passing: usize,
 }
 
 /// What a feed covers (NEX-158): one repo, or all repos of my world (the
@@ -151,7 +170,26 @@ impl ActivityView {
             reading: false,
             tz,
             pinned: None,
+            query: None,
+            passing: 0,
         }
+    }
+
+    /// A step of the `/` filter (NEX-159).
+    fn filter_step(&mut self, step: filter_line::Step) -> Action {
+        match step {
+            filter_line::Step::Changed => self.build(),
+            filter_line::Step::Cleared => {
+                self.query = None;
+                self.build();
+            }
+            filter_line::Step::Move(KeyCode::Up) => {
+                self.select(self.sel.saturating_sub(1), false);
+            }
+            filter_line::Step::Move(_) => self.select(self.sel + 1, true),
+            filter_line::Step::Kept => {}
+        }
+        Action::Consumed
     }
 
     /// Read again with the same window and marks. Reading is not looking:
@@ -223,16 +261,26 @@ impl ActivityView {
         }
     }
 
-    /// Day headers between the events. The cursor stays on its event.
+    /// Day headers between the events that pass the filter. The cursor
+    /// stays on its event.
     fn build(&mut self) {
         let keep = self.chosen().map(|r| r.event.key.clone());
         let tz = &self.tz;
         let Some(feed) = &self.feed else {
             return;
         };
+        let filter = self.query.as_ref().map(FilterLine::applied);
         let mut rows = Vec::new();
         let mut day = None;
-        for (i, r) in feed.rows.iter().enumerate() {
+        let mut passing = 0;
+        // No time on events: `now` does not change the answer.
+        for (i, r) in feed
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| filter.is_none_or(|f| f.matches(r, 0)))
+        {
+            passing += 1;
             if let Some(d) = local(r.event.occurred_at_ms, tz).map(|z| z.date())
                 && Some(d) != day
             {
@@ -241,6 +289,7 @@ impl ActivityView {
             }
             rows.push(Row::Event(i));
         }
+        self.passing = passing;
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
         let at = keep.and_then(|k| {
@@ -453,7 +502,35 @@ impl Component for ActivityView {
     }
 
     fn available(&self, index: usize) -> bool {
-        index != BROWSE || self.chosen().is_some()
+        match index {
+            BROWSE => self.chosen().is_some(),
+            CLEAR => self.query.is_some(),
+            _ => true,
+        }
+    }
+
+    fn typing(&self) -> bool {
+        self.query.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key);
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.paste(text);
+                self.filter_step(step)
+            }
+            None => Action::None,
+        }
     }
 
     fn take_message(&mut self) -> Option<Message> {
@@ -528,6 +605,11 @@ impl Component for ActivityView {
                 Some(Err(why)) => self.note = Some(Message::info(why)),
                 None => {}
             },
+            (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => {
+                self.query = None;
+                self.build();
+            }
             _ => return Action::None,
         }
         Action::Consumed
@@ -561,6 +643,17 @@ impl Component for ActivityView {
         let mut head_lines = vec![summary];
         head_lines.extend(notes);
         frame.render_widget(Paragraph::new(head_lines), head);
+        // The filter's row at the bottom (NEX-159): what it hides is
+        // always counted.
+        let body = match (&self.query, &self.feed) {
+            (Some(q), Some(feed)) if q.shown() => {
+                let [body, row] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                q.render_row(frame, row, ctx.theme, self.passing, feed.rows.len());
+                body
+            }
+            _ => body,
+        };
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
         let Some(feed) = &self.feed else {
@@ -573,6 +666,19 @@ impl Component for ActivityView {
                 "   Nothing happened in this window."
             };
             frame.render_widget(Line::styled(text, ctx.theme.dim), body);
+            return;
+        }
+        if self.rows.is_empty() {
+            frame.render_widget(
+                Line::styled(
+                    format!(
+                        "   No event matches /{}. Esc clears the filter.",
+                        clean(self.query.as_ref().map_or("", FilterLine::text))
+                    ),
+                    ctx.theme.dim,
+                ),
+                body,
+            );
             return;
         }
         let repo_w = feed

@@ -200,6 +200,142 @@ fn a_bar_keystroke_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// Each key of `/`, `text` typed, every letter deleted again and Esc,
+/// ten times over: how long each took to its frame (NEX-159).
+fn typed_filter(app: &mut ngt_tui::app::App, term: &mut queue::Sink, text: &str) -> Vec<Duration> {
+    let mut times = Vec::new();
+    let mut timed = |app: &mut ngt_tui::app::App, key: KeyEvent| {
+        let start = Instant::now();
+        app.handle_key(key);
+        draw_synced(term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+    };
+    for _ in 0..10 {
+        timed(app, KeyEvent::from(KeyCode::Char('/')));
+        for c in text.chars() {
+            timed(app, KeyEvent::from(KeyCode::Char(c)));
+        }
+        timed(app, KeyEvent::from(KeyCode::Enter));
+        timed(app, KeyEvent::from(KeyCode::Char('j')));
+        timed(app, KeyEvent::from(KeyCode::Char('/')));
+        for _ in text.chars() {
+            timed(app, KeyEvent::from(KeyCode::Backspace));
+        }
+        timed(app, KeyEvent::from(KeyCode::Esc));
+    }
+    times
+}
+
+/// The median and p99 of `times` are within the budget.
+fn within_budget(what: &str, mut times: Vec<Duration>) {
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("{what}: median {median:?}, p99 {p99:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// The full list, with each row its own author (`author-1` is a part of
+/// `author-10`, so each facet's word keeps several rows) and three of 300
+/// labels: the most facets a list can have.
+fn app_with_many_facets() -> (ngt_tui::app::App, queue::Sink) {
+    use ngt_core::cache::Label;
+    let (mut app, mut term) = queue::app_with_full_list();
+    let rows: Vec<_> = (0..ngt_core::session::LIST_LIMIT as u64)
+        .map(|i| {
+            let mut p = queue::pr(i);
+            p.author_login = Some(format!("author-{i}"));
+            p.labels = [
+                format!("label-{}", i % 300),
+                format!("area/{}", i % 7),
+                "good first issue".to_owned(),
+            ]
+            .into_iter()
+            .map(|name| Label {
+                name,
+                color: "000000".into(),
+            })
+            .collect();
+            p
+        })
+        .collect();
+    app.update(&ngt_core::session::Update::Section(
+        ngt_core::cache::SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: None,
+            prs: rows,
+        },
+    ));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    (app, term)
+}
+
+/// NEX-159: `f` at the list limit. Opening it counts the facets of 1,000
+/// rows; each letter typed finds in them; a choice filters the list.
+/// Each repaints within the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_facet_popup_at_the_list_limit_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = app_with_many_facets();
+    let mut times: Vec<Duration> = Vec::new();
+    let mut timed = |app: &mut ngt_tui::app::App, key: KeyEvent| {
+        let start = Instant::now();
+        app.handle_key(key);
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+    };
+    for _ in 0..10 {
+        timed(&mut app, KeyEvent::from(KeyCode::Char('f')));
+        for c in "author-1".chars() {
+            timed(&mut app, KeyEvent::from(KeyCode::Char(c)));
+        }
+        // Adds `author:author-1`, then takes it out again.
+        timed(&mut app, KeyEvent::from(KeyCode::Enter));
+        timed(&mut app, KeyEvent::from(KeyCode::Char('f')));
+        for c in "author-1".chars() {
+            timed(&mut app, KeyEvent::from(KeyCode::Char(c)));
+        }
+        timed(&mut app, KeyEvent::from(KeyCode::Enter));
+        timed(&mut app, KeyEvent::from(KeyCode::Char('f')));
+        timed(&mut app, KeyEvent::from(KeyCode::Esc));
+    }
+    within_budget("facet key to frame", times);
+}
+
+/// NEX-159: `s` at the list limit: each order sorts 1,000 rows in memory,
+/// and each key repaints within the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn sorting_the_list_at_its_limit_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = app_with_many_facets();
+    let mut times: Vec<Duration> = Vec::new();
+    for _ in 0..10 {
+        // Each order, then "reverse".
+        for at in 0..=ngt_core::sort::By::ALL.len() {
+            for key in std::iter::once(KeyCode::Char('s'))
+                .chain(std::iter::repeat_n(KeyCode::Char('j'), at))
+                .chain(std::iter::once(KeyCode::Enter))
+            {
+                let start = Instant::now();
+                app.handle_key(KeyEvent::from(key));
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                times.push(start.elapsed());
+            }
+            // Keys on a sorted list.
+            for key in [KeyCode::Char('G'), KeyCode::Char('g')] {
+                let start = Instant::now();
+                app.handle_key(KeyEvent::from(key));
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                times.push(start.elapsed());
+            }
+        }
+    }
+    within_budget("sort key to frame", times);
+}
+
 /// NEX-29: with a 5,000-line diff open, a scroll or a jump repaints within
 /// the frame budget.
 #[test]
@@ -540,6 +676,15 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     assert!(built < BUDGET, "building took {built:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    // NEX-159: `/` with the view's own fields, typed at the list limit.
+    within_budget(
+        "activity filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "org:org -kind:push|merge @user1 is:new ref:feature-1",
+        ),
+    );
 }
 
 /// NEX-50: the landed list at its limit (500 commits over 30 days):
@@ -648,6 +793,15 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
     assert!(built < BUDGET, "building took {built:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    // NEX-159: `/` with the view's own fields, typed at the list limit.
+    within_budget(
+        "landed filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "-ci:fail|unknown @user1 -is:direct kind:merge repo:repo-1",
+        ),
+    );
 }
 
 /// NEX-55: the PR view wraps its lines itself on every frame. A long
@@ -1108,6 +1262,15 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    // NEX-159: `/` with the view's own fields, typed at the list limit.
+    within_budget(
+        "ci board filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "-kind:branch ci:fail|running @author org:example",
+        ),
+    );
 }
 
 /// NEX-31: a job's log at its limit: the last 4 MiB read, about 30,000
@@ -1310,6 +1473,15 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    // NEX-159: `/` with the view's own fields, typed at the list limit.
+    within_budget(
+        "next filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "reason:review-requested|re-review -is:new ci:fail org:example",
+        ),
+    );
 }
 
 /// NEX-153: the doctor view at its limit: 100 cached accounts, each with

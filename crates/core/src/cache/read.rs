@@ -534,17 +534,18 @@ pub(super) fn search(
     host: &Host,
     input: &str,
     limit: usize,
+    now_ms: i64,
 ) -> Result<crate::search::Found> {
-    use crate::search::{self, Found};
-    let terms = search::terms(input);
-    if terms.is_empty() {
+    use crate::search::{Found, Query};
+    let query = Query::parse(input, now_ms).map_err(Error::Usage)?;
+    if query.is_empty() {
         return Ok(Found::default());
     }
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let (hits, total) = search_prs(&tx, host, &terms, limit)?;
-    let (commits, commits_total) = search_commits(&tx, &terms, limit)?;
+    let (hits, total) = search_prs(&tx, host, &query, limit)?;
+    let (commits, commits_total) = search_commits(&tx, &query, limit)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(Found {
         hits,
@@ -587,13 +588,100 @@ fn every_term(
     sets.join(" INTERSECT ")
 }
 
+/// What a search's qualifiers ask of a PR (`p`, its repo `r`) or a
+/// landed commit (`c`, its landing event `e`, its repo `r`), as one SQL
+/// condition (NEX-159). Text goes into `args`; numbers are our own
+/// parsed integers. A value the cache does not know is SQL `NULL`, so it
+/// passes neither a qualifier nor its negation (`NOT NULL` is `NULL`).
+fn qualifiers_sql(query: &crate::search::Query, commit: bool, args: &mut Vec<String>) -> String {
+    use crate::search::{Needle, Test};
+    let text = |column: &str, needles: &[Needle], args: &mut Vec<String>| {
+        let any: Vec<String> = needles
+            .iter()
+            .map(|n| {
+                args.push(n.text.clone());
+                // SQLite's lower() folds ASCII only, as logins and repo
+                // names are.
+                if n.case_sensitive {
+                    format!("coalesce(instr({column}, ?{}), 0) > 0", args.len())
+                } else {
+                    format!("coalesce(instr(lower({column}), ?{}), 0) > 0", args.len())
+                }
+            })
+            .collect();
+        format!("({})", any.join(" OR "))
+    };
+    let mut all = Vec::new();
+    for q in &query.qualifiers {
+        let sql = match &q.test {
+            // Its PR's author when the landed sync read it (NEX-162), as
+            // `:landed` shows it.
+            Test::Author(n) if commit => text("coalesce(c.pr_author, c.author_login)", n, args),
+            Test::Author(n) => text("p.author_login", n, args),
+            Test::Repo(n) => text("r.full_name", n, args),
+            Test::Org(n) => text(
+                "substr(r.full_name, 1, instr(r.full_name, '/') - 1)",
+                n,
+                args,
+            ),
+            // GitHub linked no PR, or ngt does not know: no side.
+            Test::Number(n) if commit => format!(
+                "(CASE c.pr_state WHEN 'pr' THEN c.pr_number = {n} \
+                 WHEN 'none' THEN 0 END)"
+            ),
+            Test::Number(n) => format!("(p.number = {n})"),
+            Test::Since(ms) if commit => format!("(e.occurred_at_ms >= {ms})"),
+            Test::Since(ms) => format!("(p.updated_at_ms >= {ms})"),
+            Test::Is(values) => {
+                let any: Vec<&str> = values
+                    .iter()
+                    .map(|v| match (*v, commit) {
+                        ("pr", c) => {
+                            if c {
+                                "0"
+                            } else {
+                                "1"
+                            }
+                        }
+                        ("commit", c) => {
+                            if c {
+                                "1"
+                            } else {
+                                "0"
+                            }
+                        }
+                        // A landed commit has no PR state.
+                        (_, true) => "NULL",
+                        ("draft", false) => "(p.is_draft = 1)",
+                        ("open", false) => "(p.state = 'open')",
+                        ("closed", false) => "(p.state = 'closed')",
+                        _ => "(p.state = 'merged')",
+                    })
+                    .collect();
+                format!("({})", any.join(" OR "))
+            }
+        };
+        all.push(if q.negate {
+            format!("(NOT {sql})")
+        } else {
+            sql
+        });
+    }
+    if all.is_empty() {
+        "1".to_owned()
+    } else {
+        all.join(" AND ")
+    }
+}
+
 fn search_prs(
     tx: &Connection,
     host: &Host,
-    terms: &[crate::search::Term],
+    query: &crate::search::Query,
     limit: usize,
 ) -> Result<(Vec<crate::search::Hit>, usize)> {
     use crate::search::{self, Field, Hit};
+    let terms = query.terms.as_slice();
     const OWN: &str = "SELECT rowid AS k FROM {i} WHERE {i} MATCH ?{p}";
     const COMMENTS: &str = "SELECT t.pr_pk AS k FROM {i}
          JOIN review_comments c ON c.comment_db_id = {i}.rowid
@@ -615,12 +703,20 @@ fn search_prs(
             ("pr_commit_trigram", false, COMMITS),
         ],
     );
+    // Only qualifiers: every PR, then the qualifiers choose (NEX-159).
+    let hits = if terms.is_empty() {
+        "SELECT pk FROM pull_requests".to_owned()
+    } else {
+        hits
+    };
+    let quals = qualifiers_sql(query, false, &mut args);
     // Every term as a word or prefix in the title or body: these rank by
     // bm25, title first.
     let all_words = terms
         .iter()
         .map(|t| t.words.clone())
         .collect::<Option<Vec<_>>>()
+        .filter(|w| !w.is_empty())
         .map(|w| w.join(" "));
     let fail = |e| Error::cache("search", e);
     let ranked = match &all_words {
@@ -635,11 +731,18 @@ fn search_prs(
         None => "SELECT NULL AS pk, NULL AS score WHERE 0".to_owned(),
     };
     args.push(limit.min(i64::MAX as usize).to_string());
+    // With no term, every hit holds every term as a word.
+    let no_terms = u8::from(terms.is_empty());
     let sql = format!(
         "WITH hits(pk) AS MATERIALIZED ({hits}),
+              matched(pk) AS MATERIALIZED (
+                SELECT p.pk FROM hits JOIN pull_requests p ON p.pk = hits.pk
+                JOIN repos r ON r.repo_db_id = p.repo_db_id
+                WHERE {quals}),
               ranked(pk, score) AS MATERIALIZED ({ranked})
-         SELECT {COLUMNS}, ranked.score IS NOT NULL, p.pk, (SELECT count(*) FROM hits)
-         FROM hits JOIN pull_requests p ON p.pk = hits.pk
+         SELECT {COLUMNS}, ranked.score IS NOT NULL OR {no_terms}, p.pk,
+                (SELECT count(*) FROM matched)
+         FROM matched JOIN pull_requests p ON p.pk = matched.pk
          JOIN repos r ON r.repo_db_id = p.repo_db_id
          LEFT JOIN ranked ON ranked.pk = p.pk
          ORDER BY ranked.score IS NULL, ranked.score, p.updated_at_ms DESC, p.pk DESC
@@ -700,7 +803,8 @@ fn search_prs(
             .filter(|(h, _)| h.field.is_none())
             .map(|(_, pk)| pk.to_string())
             .collect();
-        if bare.is_empty() {
+        // No term: no snippet to look for (NEX-159).
+        if bare.is_empty() || terms.is_empty() {
             break;
         }
         let mut stmt = tx
@@ -739,22 +843,32 @@ fn search_prs(
 
 fn search_commits(
     tx: &Connection,
-    terms: &[crate::search::Term],
+    query: &crate::search::Query,
     limit: usize,
 ) -> Result<(Vec<crate::search::CommitHit>, usize)> {
     use crate::search::{self, CommitHit};
     use crate::text::clean;
     const OWN: &str = "SELECT rowid AS k FROM {i} WHERE {i} MATCH ?{p}";
+    let terms = query.terms.as_slice();
     let mut args: Vec<String> = Vec::new();
     let hits = every_term(
         terms,
         &mut args,
         &[("landed_fts", true, OWN), ("landed_trigram", false, OWN)],
     );
+    // Only qualifiers: every landed commit, then the qualifiers choose.
+    let hits = if terms.is_empty() {
+        "SELECT rowid FROM landed_commits".to_owned()
+    } else {
+        hits
+    };
+    let quals = qualifiers_sql(query, true, &mut args);
+    let no_terms = u8::from(terms.is_empty());
     let all_words = terms
         .iter()
         .map(|t| t.words.clone())
         .collect::<Option<Vec<_>>>()
+        .filter(|w| !w.is_empty())
         .map(|w| w.join(" "));
     let ranked = match &all_words {
         Some(w) => {
@@ -770,13 +884,19 @@ fn search_commits(
     args.push(limit.min(i64::MAX as usize).to_string());
     let sql = format!(
         "WITH hits(k) AS MATERIALIZED ({hits}),
+              matched(k) AS MATERIALIZED (
+                SELECT c.rowid FROM hits JOIN landed_commits c ON c.rowid = hits.k
+                JOIN events e ON e.event_key = c.event_key
+                JOIN repos r ON r.repo_db_id = c.repo_db_id
+                WHERE {quals}),
               ranked(k, score) AS MATERIALIZED ({ranked})
          SELECT r.full_name, c.oid, c.headline, c.pr_number, c.author_login,
-                e.occurred_at_ms, ranked.score IS NOT NULL, (SELECT count(*) FROM hits)
-         FROM hits JOIN landed_commits c ON c.rowid = hits.k
+                e.occurred_at_ms, ranked.score IS NOT NULL OR {no_terms},
+                (SELECT count(*) FROM matched)
+         FROM matched JOIN landed_commits c ON c.rowid = matched.k
          JOIN events e ON e.event_key = c.event_key
          JOIN repos r ON r.repo_db_id = c.repo_db_id
-         LEFT JOIN ranked ON ranked.k = hits.k
+         LEFT JOIN ranked ON ranked.k = matched.k
          ORDER BY ranked.score IS NULL, ranked.score, e.occurred_at_ms DESC, c.position
          LIMIT CAST(?{} AS INTEGER)",
         args.len()

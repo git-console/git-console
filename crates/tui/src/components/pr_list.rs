@@ -6,21 +6,24 @@
 //! (AGENTS.md): unknown is `?`, never a state; "nothing waiting" only after a
 //! successful sync; old data stays on screen with its age after a failure.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
-use ngt_core::filter::Filter;
+use ngt_core::filter::{Facets, facet_word};
+use ngt_core::prefs::Prefs;
 use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
+use ngt_core::sort::{By, Order};
 use ngt_core::web::Page;
 use ngt_proto::{Mergeable, PrId, PrState};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 use std::cell::Cell;
 
-use super::input::{LineInput, Outcome};
+use super::filter_line::{self, FilterLine};
 use super::list_view::{ListCursor, Viewport};
+use super::popup::{Choice, Filter as PopupFilter, Look, Step, centred, skip_to};
 use super::status::{Fresh, Message};
 use super::text::{clean, fit, fit_middle, right, width};
 use super::{Component, Ctx};
@@ -133,6 +136,19 @@ const KEYS: &[Entry] = &[
         label: "hide/show drafts",
         priority: 5,
     },
+    // Lowercase acts on the list's filter and order (NEX-159).
+    Entry {
+        keys: &[Key::char('f')],
+        hint: "f",
+        label: "filter by repo, org, author, label",
+        priority: 5,
+    },
+    Entry {
+        keys: &[Key::char('s')],
+        hint: "s",
+        label: "sort",
+        priority: 5,
+    },
 ];
 
 const OPEN: usize = 0;
@@ -147,17 +163,22 @@ const CI: usize = 8;
 const DIFF: usize = 9;
 const OVERLAP: usize = 10;
 const DRAFTS: usize = 12;
+const FACETS: usize = 13;
+const SORT: usize = 14;
 
-/// The `/` filter: the text being typed, and the last filter that parsed.
-struct FilterState {
-    input: LineInput,
-    /// The error of the current text, if it does not parse.
-    error: Option<String>,
-    /// The last filter that parsed; the list shows its result.
-    applied: Filter,
-    /// The input has focus: keys type into it.
-    editing: bool,
+/// A popup over the list (NEX-159).
+enum Popup {
+    /// `f`: the repos, orgs, authors and labels of the rows shown, each
+    /// with how many rows its word keeps. Counted when it opens.
+    Facets(Facets, PopupFilter),
+    /// `s`: the orders, then "reverse".
+    Sort(Choice),
 }
+
+/// The facet popup's title: its keys.
+const FACETS_TITLE: &str = "filter · type to find · enter adds or removes · esc closes";
+/// The sort popup's title: its keys.
+const SORT_TITLE: &str = "sort · j/k move · enter sorts · esc/q close";
 
 /// Rows below the selected one that prefetch reads (NEX-94).
 const PREFETCH_BELOW: usize = 5;
@@ -172,12 +193,18 @@ pub struct PrListView {
     account: Option<String>,
     host: String,
     view: Option<SectionView>,
-    filter: Option<FilterState>,
-    /// Positions in `prs()` of the rows that pass the filter, in list order.
+    filter: Option<FilterLine<PrSummary>>,
+    /// Positions in `prs()` of the rows that pass the filter, in the
+    /// section's order.
     shown: Vec<usize>,
     /// Drafts are hidden (Ctrl-D, NEX-159); saved per account by the
     /// session.
     hide_drafts: bool,
+    /// The section on screen's order (`s`, NEX-159), and every section's
+    /// as the session last sent and the user since chose.
+    order: Order,
+    prefs: Prefs,
+    popup: Option<Popup>,
     /// Drafts that pass the `/` filter but the switch hides.
     drafts_hidden: usize,
     /// The time of the last frame: `ci:` filters on the CI shown then
@@ -208,6 +235,9 @@ impl PrListView {
             filter: None,
             shown: Vec::new(),
             hide_drafts: false,
+            order: Order::default(),
+            prefs: Prefs::default(),
+            popup: None,
             drafts_hidden: 0,
             now_ms: Cell::new(0),
             syncing: false,
@@ -230,6 +260,8 @@ impl PrListView {
             return Action::None;
         }
         self.active = index;
+        self.order = self.prefs.sort(&self.sections[index].key);
+        self.popup = None;
         self.left = None;
         self.view = None;
         self.shown.clear();
@@ -254,11 +286,11 @@ impl PrListView {
         self.shown.get(pos).and_then(|&i| self.prs().get(i))
     }
 
-    /// Apply the filter to the rows, and select `keep` if it is shown. If
-    /// not, `first` selects the first row; otherwise the cursor stays in
-    /// place (clamped). The list order never changes.
+    /// Apply the filter and the order to the rows, and select `keep` if
+    /// it is shown. If not, `first` selects the first row; otherwise the
+    /// cursor stays in place (clamped).
     fn refilter(&mut self, keep: Option<PrId>, first: bool) {
-        let filter = self.filter.as_ref().map(|f| &f.applied);
+        let filter = self.filter.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
         let mut drafts = 0;
         self.shown = self
@@ -273,6 +305,8 @@ impl PrListView {
             })
             .map(|(i, _)| i)
             .collect();
+        let prs = self.view.as_ref().map_or(&[][..], |v| v.prs.as_slice());
+        ngt_core::sort::sort(&mut self.shown, prs, self.order, now);
         self.drafts_hidden = drafts;
         self.cursor.set_total(self.shown.len());
         let found = keep.and_then(|id| {
@@ -285,21 +319,11 @@ impl PrListView {
         }
     }
 
-    /// The filter text changed: parse it; on success filter again.
+    /// The applied filter changed: filter again; the first match is
+    /// selected when the selected PR no longer passes.
     fn filter_changed(&mut self) {
         let keep = self.selected().map(|p| p.id.clone());
-        let Some(f) = self.filter.as_mut() else {
-            return;
-        };
-        match Filter::parse(f.input.value()) {
-            Ok(parsed) => {
-                f.error = None;
-                f.applied = parsed;
-                self.refilter(keep, true);
-            }
-            // Keep showing the last good result; the input shows the error.
-            Err(e) => f.error = Some(e),
-        }
+        self.refilter(keep, true);
     }
 
     /// Esc: no filter; the selected PR stays selected.
@@ -309,30 +333,248 @@ impl PrListView {
         self.refilter(keep, false);
     }
 
+    /// What a step of the filter does to the list.
+    fn filter_step(&mut self, step: filter_line::Step) -> Action {
+        match step {
+            filter_line::Step::Changed => self.filter_changed(),
+            filter_line::Step::Cleared => self.clear_filter(),
+            filter_line::Step::Move(KeyCode::Up) => self.cursor.up(),
+            filter_line::Step::Move(_) => self.cursor.down(),
+            filter_line::Step::Kept => {}
+        }
+        Action::Consumed
+    }
+
     /// Keys while the filter input has focus. Up and Down still move the
     /// selection, so a match can be picked without leaving the input.
     fn filter_key(&mut self, key: KeyEvent) -> Action {
         let Some(f) = self.filter.as_mut() else {
             return Action::None;
         };
-        match f.input.handle_key(key) {
-            Outcome::Changed => self.filter_changed(),
-            Outcome::Submit => {
-                if f.input.value().trim().is_empty() {
-                    self.clear_filter();
-                } else {
-                    f.editing = false;
+        let step = f.key(key);
+        self.filter_step(step)
+    }
+
+    /// The facets of the rows shown, as rows of the popup that match the
+    /// typed text: each its field, value and count.
+    fn facet_rows<'a>(facets: &'a Facets, query: &str) -> Vec<(&'static str, &'a str, usize)> {
+        let q = query.to_lowercase();
+        facets
+            .fields()
+            .into_iter()
+            .flat_map(|(field, values)| values.iter().map(move |(v, n)| (field, v.as_str(), *n)))
+            .filter(|(field, v, _)| {
+                q.is_empty() || format!("{field}:{v}").to_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    /// The filter's text with `word` added or removed (NEX-159): the `/`
+    /// text stays the truth, and the chips show it.
+    fn toggle(&mut self, word: &str) {
+        let f = self.filter.get_or_insert_with(FilterLine::new);
+        let text = ngt_core::filter::toggle_word(f.text(), word);
+        let changed = f.set_text(&text);
+        f.stop_editing();
+        if text.is_empty() {
+            self.clear_filter();
+        } else if changed {
+            self.filter_changed();
+        }
+    }
+
+    /// Keys while a popup is open: it takes every key.
+    fn popup_key(&mut self, key: KeyEvent) -> Action {
+        let Some(popup) = self.popup.take() else {
+            return Action::None;
+        };
+        match popup {
+            Popup::Facets(facets, mut p) => {
+                match p.key(key, |q| Self::facet_rows(&facets, q).len()) {
+                    Step::Open => self.popup = Some(Popup::Facets(facets, p)),
+                    Step::Closed => {}
+                    Step::Chosen(row) => {
+                        let rows = Self::facet_rows(&facets, p.query());
+                        if let Some((field, value, _)) = row.and_then(|r| rows.get(r)) {
+                            let word = facet_word(field, value);
+                            self.toggle(&word);
+                        }
+                    }
                 }
             }
-            Outcome::Cancel => self.clear_filter(),
-            Outcome::Other => match key.code {
-                KeyCode::Down => self.cursor.down(),
-                KeyCode::Up => self.cursor.up(),
-                _ => {}
-            },
-            Outcome::Moved => {}
+            Popup::Sort(mut choice) => {
+                let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                let n = By::ALL.len() + 1;
+                match key.code {
+                    KeyCode::Down | KeyCode::Char('j') if !ctrl => choice.down(n),
+                    KeyCode::Up | KeyCode::Char('k') if !ctrl => choice.up(),
+                    KeyCode::Enter => {
+                        let order = match By::ALL.get(choice.get()) {
+                            Some(by) => Order {
+                                by: *by,
+                                reverse: false,
+                            },
+                            None => Order {
+                                reverse: !self.order.reverse,
+                                ..self.order
+                            },
+                        };
+                        return self.sort_by(order);
+                    }
+                    KeyCode::Esc => return Action::Consumed,
+                    KeyCode::Char('q') if !ctrl => return Action::Consumed,
+                    _ => {}
+                }
+                self.popup = Some(Popup::Sort(choice));
+            }
         }
         Action::Consumed
+    }
+
+    /// Sort the section on screen so, and save the order for the section
+    /// (NEX-159). The first row is selected: a live check kept the old
+    /// row selected in the middle of the new order, and the top was out
+    /// of view.
+    fn sort_by(&mut self, order: Order) -> Action {
+        let section = self.sections[self.active].key.clone();
+        self.order = order;
+        self.prefs.set_sort(&section, order);
+        self.refilter(None, true);
+        self.viewport.set(Viewport::default());
+        Action::Send(Command::Sort { section, order })
+    }
+
+    /// `s`: the popup opens on the order on screen.
+    fn open_sort(&mut self) {
+        let at = By::ALL
+            .iter()
+            .position(|b| *b == self.order.by)
+            .unwrap_or_default();
+        let mut choice = Choice::default();
+        for _ in 0..at {
+            choice.down(By::ALL.len() + 1);
+        }
+        self.popup = Some(Popup::Sort(choice));
+    }
+
+    /// `f`: count the facets of the rows shown now. Once, from memory:
+    /// never a cache read on a key.
+    fn open_facets(&mut self) {
+        let prs = self.prs();
+        let facets = Facets::of(self.shown.iter().filter_map(|&i| prs.get(i)));
+        self.popup = Some(Popup::Facets(facets, PopupFilter::default()));
+    }
+
+    fn render_facets(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        ctx: &Ctx<'_>,
+        facets: &Facets,
+        p: &PopupFilter,
+    ) {
+        let t = ctx.theme;
+        let active: Vec<String> = self
+            .filter
+            .as_ref()
+            .map(|f| {
+                ngt_core::filter::words(f.text())
+                    .iter()
+                    .map(|w| ngt_core::filter::quote(w))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut lines: Vec<(Line<'static>, Option<usize>)> = Vec::new();
+        let mut last = "";
+        for (n, (field, value, count)) in
+            Self::facet_rows(facets, p.query()).into_iter().enumerate()
+        {
+            if field != last {
+                lines.push((Line::styled(format!(" {field}"), t.title), None));
+                last = field;
+            }
+            let word = facet_word(field, value);
+            // A word in the filter is marked; Enter takes it out again.
+            let mark = if active.contains(&word) {
+                t.icons.ok
+            } else {
+                " "
+            };
+            lines.push((
+                Line::from(vec![
+                    Span::styled(format!("  {mark} "), t.good),
+                    Span::raw(clean(value)),
+                    Span::styled(format!("  {count}"), t.dim),
+                ]),
+                Some(n),
+            ));
+        }
+        let look = Look {
+            title: FACETS_TITLE,
+            prefix: " f ",
+            max_width: 72,
+            max_rows: 18,
+            empty: " Nothing to filter by.",
+        };
+        p.render(frame, area, t, &look, lines);
+    }
+
+    /// The open popup, over the list.
+    fn draw_popup(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        match &self.popup {
+            Some(Popup::Facets(facets, p)) => self.render_facets(frame, area, ctx, facets, p),
+            Some(Popup::Sort(choice)) => self.render_sort(frame, area, ctx, *choice),
+            None => {}
+        }
+    }
+
+    fn render_sort(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, choice: Choice) {
+        let t = ctx.theme;
+        let mut rows: Vec<Line<'static>> = By::ALL
+            .iter()
+            .map(|by| {
+                let mark = if *by == self.order.by {
+                    t.icons.ok
+                } else {
+                    " "
+                };
+                Line::from(vec![
+                    Span::styled(format!(" {mark} "), t.good),
+                    Span::styled(format!("{:<9}", by.name()), t.key),
+                    Span::styled(by.first(false), t.dim),
+                ])
+            })
+            .collect();
+        rows.push(Line::from(vec![
+            Span::raw("   "),
+            Span::styled(format!("{:<9}", "reverse"), t.key),
+            Span::styled(self.order.by.first(!self.order.reverse), t.dim),
+        ]));
+        let width = area.width.saturating_sub(4).min(56);
+        let height = u16::try_from(rows.len() + 2)
+            .unwrap_or(u16::MAX)
+            .min(area.height);
+        let rect = centred(area, width, height);
+        let skip = skip_to(choice.get(), usize::from(height.saturating_sub(2)));
+        let lines: Vec<Line<'static>> = rows
+            .into_iter()
+            .enumerate()
+            .skip(skip)
+            .map(|(i, l)| {
+                if i == choice.get() {
+                    l.style(t.selected)
+                } else {
+                    l
+                }
+            })
+            .collect();
+        frame.render_widget(Clear, rect);
+        frame.render_widget(Paragraph::new(lines).block(t.block(SORT_TITLE)), rect);
+        // The chosen row, for screen readers (NEX-85).
+        let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
+        if let Some(row) = choice.get().checked_sub(skip) {
+            ctx.select_row(inner, row);
+        }
     }
 
     /// Another account: nothing of the old one may stay on screen. The new
@@ -343,6 +585,9 @@ impl PrListView {
             self.shown.clear();
             self.filter = None;
             self.hide_drafts = false;
+            self.order = Order::default();
+            self.prefs = Prefs::default();
+            self.popup = None;
             self.drafts_hidden = 0;
             self.blocked = None;
             self.syncing = false;
@@ -414,16 +659,34 @@ impl PrListView {
             Some(_) => (format!("({n})"), t.title),
         };
         let mut spans = self.tabs(ctx, &count, count_style, false);
-        let mut filter: Vec<Span<'static>> = self.filter_span(ctx).into_iter().collect();
+        let mut filter: Vec<Span<'static>> = self.filter_spans(ctx);
         filter.extend(self.drafts_span(ctx));
         spans.extend(filter.clone());
-        // How fresh the list is: the app's header (NEX-157).
-        let note = Span::raw(format!(" sort: updated {} ", t.icons.sort_desc));
+        // How fresh the list is: the app's header (NEX-157). The order is
+        // the one on screen (NEX-159).
+        let arrow = if self.order.by.descending(self.order.reverse) {
+            t.icons.sort_desc
+        } else {
+            t.icons.sort_asc
+        };
+        let note = Span::raw(format!(" sort: {} {arrow} ", self.order.by.name()));
         let tabs_width = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
-        if tabs_width(&spans) + 2 + width(&note.content) > usize::from(width_cells) {
+        let too_wide = |spans: &[Span]| {
+            tabs_width(spans) + 2 + width(&note.content) > usize::from(width_cells)
+        };
+        if too_wide(&spans) {
             // Narrow: other sections by number only; the note keeps its place.
             spans = self.tabs(ctx, &count, count_style, true);
             spans.extend(filter);
+        }
+        if too_wide(&spans) {
+            // Narrower still: the filter's count stays, its words go (NEX-159):
+            // hidden rows are always counted. The input shows the words.
+            spans = self.tabs(ctx, &count, count_style, true);
+            if let Some(f) = self.filter.as_ref().filter(|f| f.shown()) {
+                spans.extend(f.count_only(t, self.shown.len(), self.prs().len()));
+            }
+            spans.extend(self.drafts_span(ctx));
         }
         let used = tabs_width(&spans) + 2 + width(&note.content);
         spans.push(Span::raw(t.icons.rule.repeat(2)));
@@ -444,28 +707,13 @@ impl PrListView {
         })
     }
 
-    /// `/query (12 of 347)` while a filter is set.
-    fn filter_span(&self, ctx: &Ctx<'_>) -> Option<Span<'static>> {
-        let f = self.filter.as_ref()?;
-        if f.applied.is_empty() && !f.editing {
-            return None;
+    /// `/[repo:x] fix (12 of 347)` while a filter is set: its field terms
+    /// as chips (NEX-159).
+    fn filter_spans(&self, ctx: &Ctx<'_>) -> Vec<Span<'static>> {
+        match &self.filter {
+            Some(f) if f.shown() => f.chips(ctx.theme, self.shown.len(), self.prs().len()),
+            _ => Vec::new(),
         }
-        // While the text does not parse, the count is the last good
-        // filter's; say so (NEX-55).
-        let last_good = if f.error.is_some() {
-            "last good filter: "
-        } else {
-            ""
-        };
-        Some(Span::styled(
-            format!(
-                "/{} ({last_good}{} of {}) ",
-                clean(f.input.value()),
-                self.shown.len(),
-                self.prs().len()
-            ),
-            ctx.theme.key,
-        ))
     }
 
     /// The section tabs: the active one with its count, the others dim.
@@ -843,7 +1091,7 @@ impl Component for PrListView {
     }
 
     fn typing(&self) -> bool {
-        self.filter.as_ref().is_some_and(|f| f.editing)
+        self.popup.is_some() || self.filter.as_ref().is_some_and(FilterLine::editing)
     }
 
     /// The selected row and the 5 below it, then the top 5 of the list,
@@ -887,6 +1135,8 @@ impl Component for PrListView {
             SECTION => self.sections.len() > 1,
             // While the filter has the keys, Ctrl-D deletes a character.
             DRAFTS => !self.typing(),
+            // Facets come from rows on screen.
+            FACETS => !self.shown.is_empty(),
             BROWSE | CI | DIFF => self.selected().is_some(),
             _ => true,
         }
@@ -897,7 +1147,10 @@ impl Component for PrListView {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
-        if self.filter.as_ref().is_some_and(|f| f.editing) {
+        if self.popup.is_some() {
+            return self.popup_key(key);
+        }
+        if self.filter.as_ref().is_some_and(FilterLine::editing) {
             return self.filter_key(key);
         }
         keys::dispatch(self, key)
@@ -947,15 +1200,9 @@ impl Component for PrListView {
                     }))
                 });
             }
-            FILTER => {
-                let f = self.filter.get_or_insert_with(|| FilterState {
-                    input: LineInput::default(),
-                    error: None,
-                    applied: Filter::default(),
-                    editing: true,
-                });
-                f.editing = true;
-            }
+            FILTER => self.filter.get_or_insert_with(FilterLine::new).edit(),
+            FACETS => self.open_facets(),
+            SORT => self.open_sort(),
             CLEAR => self.clear_filter(),
             SECTION => {
                 let n = self.sections.len();
@@ -976,13 +1223,19 @@ impl Component for PrListView {
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
-        let Some(f) = self.filter.as_mut().filter(|f| f.editing) else {
+        match &mut self.popup {
+            Some(Popup::Facets(_, p)) => {
+                p.paste(text);
+                return Action::Consumed;
+            }
+            Some(Popup::Sort(_)) => return Action::Consumed,
+            None => {}
+        }
+        let Some(f) = self.filter.as_mut().filter(|f| f.editing()) else {
             return Action::None;
         };
-        if f.input.paste(text) == Outcome::Changed {
-            self.filter_changed();
-        }
-        Action::Consumed
+        let step = f.paste(text);
+        self.filter_step(step)
     }
 
     fn update(&mut self, event: &AppEvent) {
@@ -1005,9 +1258,13 @@ impl Component for PrListView {
                 ..
             } => self.blocked = Some((message.clone(), remediation.clone())),
             Update::Account { label, .. } => self.set_account(label),
-            Update::Prefs(prefs) if prefs.hide_drafts != self.hide_drafts => {
+            // The account's choices (NEX-159): drafts and each section's
+            // order, before its first section.
+            Update::Prefs(prefs) => {
                 let keep = self.selected().map(|p| p.id.clone());
                 self.hide_drafts = prefs.hide_drafts;
+                self.order = prefs.sort(&self.sections[self.active].key);
+                self.prefs = prefs.clone();
                 self.refilter(keep, false);
             }
             // Other views' events: a new session event needs no edit here.
@@ -1026,20 +1283,7 @@ impl Component for PrListView {
         .areas(area);
         frame.render_widget(self.title_line(ctx, title.width), title);
         match &self.filter {
-            Some(f) if f.editing => {
-                let err = f.error.as_deref().map(|e| format!("  {e}"));
-                let err_cells = err.as_deref().map_or(0, width);
-                let [field, note] = Layout::horizontal([
-                    Constraint::Fill(1),
-                    Constraint::Length(u16::try_from(err_cells).unwrap_or(0)),
-                ])
-                .areas(status);
-                f.input
-                    .render(frame, field, Span::styled(" /", t.key), Style::new());
-                if let Some(err) = err {
-                    frame.render_widget(Line::styled(err, t.alert), note);
-                }
-            }
+            Some(f) if f.editing() => f.render_input(frame, status, t),
             _ => {
                 let line = self.status_line(ctx);
                 // A narrow header leaves the account out; it goes at the
@@ -1065,7 +1309,7 @@ impl Component for PrListView {
             let query = self
                 .filter
                 .as_ref()
-                .map(|f| f.input.value())
+                .map(FilterLine::text)
                 .filter(|q| !q.trim().is_empty());
             let mut lines = vec![Line::raw("")];
             match query {
@@ -1086,6 +1330,7 @@ impl Component for PrListView {
                 lines.push(Line::styled("   Esc to clear the filter.", t.dim));
             }
             frame.render_widget(Paragraph::new(lines), body);
+            self.draw_popup(frame, area, ctx);
             return;
         }
 
@@ -1094,6 +1339,7 @@ impl Component for PrListView {
                 Paragraph::new(self.empty_text(ctx)).wrap(Wrap { trim: false }),
                 body,
             );
+            self.draw_popup(frame, area, ctx);
             return;
         }
 
@@ -1148,7 +1394,7 @@ impl Component for PrListView {
         let marks = self
             .filter
             .as_ref()
-            .map(|f| f.applied.highlights())
+            .map(|f| f.applied().highlights())
             .unwrap_or_default();
         let synced = self.sync().and_then(|s| s.last_synced_at_ms);
         let lines: Vec<Line> = view
@@ -1186,6 +1432,7 @@ impl Component for PrListView {
                 },
             );
         }
+        self.draw_popup(frame, area, ctx);
     }
 }
 

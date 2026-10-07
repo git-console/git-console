@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "reading(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com   <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <L> landed  <o> open in browser  <esc> back  <?> help  <q> quit           ✗ data from 2m ago · sync failed "
+" ngt · torben@github.com   <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <L> landed  <o> open in browser  <esc> back  <?> help +1  <q> quit        ✗ data from 2m ago · sync failed "
 " Landed · ✗ 1 failed CI · 4 repos · last 24 hours · 5 commits                                                                                                                                           "
 " ✗ 1 repo failed to sync · ✗ releases of 1 repo failed to sync · reading history: 2 of 4 repos (microsoft/vscode from 5h ago) · 2 landings not read yet · 1 landing too deep in the history · 1 landing "
 " Today                                                                                                                                                                                                  "

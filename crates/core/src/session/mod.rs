@@ -514,6 +514,13 @@ pub enum Command {
     /// The PR list hides drafts (`true`) or shows them: save it for the
     /// account on screen (NEX-159).
     HideDrafts(bool),
+    /// The PR list sorts the section with this key so (NEX-159): save it
+    /// for the account on screen. The list sorts in memory; nothing is
+    /// read again.
+    Sort {
+        section: String,
+        order: crate::sort::Order,
+    },
     /// Read my world's activity. Reading is not looking: the feed sends
     /// `Looked` when the user leaves it (NEX-158).
     Activity {
@@ -1730,7 +1737,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let saved = tokio::task::spawn_blocking(move || {
             let mut prefs = crate::prefs::load(&path);
             change(&mut prefs);
-            crate::prefs::save(&path, prefs)
+            crate::prefs::save(&path, &prefs)
         })
         .await;
         if let Ok(Err(e)) = saved {
@@ -3807,6 +3814,10 @@ pub async fn run<P, C, F>(
                     s.save_prefs(move |p| p.hide_drafts = hide).await;
                     true
                 }
+                Some(Command::Sort { section, order }) => {
+                    s.save_prefs(move |p| p.set_sort(&section, order)).await;
+                    true
+                }
                 // A feed read is no sign of the user: the TUI sends one after
                 // each world sync, and keys already send `Active` (NEX-144).
                 Some(Command::Activity { filter, pinned }) => {
@@ -3872,9 +3883,13 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Search { seq, query }) => match s.shown.clone() {
                     Some((cache, _)) => {
+                        // `since:` counts back from the session's clock.
+                        let now = (s.clock)();
                         // A newer search replaces one still running.
                         search_pending = Some(Box::pin(async move {
-                            let found = cache.search(query, crate::search::LIMIT).await;
+                            let found = cache
+                                .search_at(query, crate::search::LIMIT, now)
+                                .await;
                             Done::Searched(seq, cache.path().to_owned(), found)
                         }));
                         true

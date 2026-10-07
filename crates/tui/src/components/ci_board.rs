@@ -16,6 +16,7 @@ use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
 use ngt_core::checks::Outcome;
 use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+use ngt_core::filter::{BoardItem, Query};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_proto::CiState;
@@ -25,6 +26,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
+use super::filter_line::{self, FilterLine};
 use super::status::{Fresh, count as plural};
 use super::text::{clean, fit, wrap_line};
 use super::{Component, Ctx};
@@ -76,6 +78,19 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 3,
     },
+    // NEX-159: the list's `/`, with `kind:` and `ci:`.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 4,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+    },
     crate::keys::COPY,
 ];
 
@@ -84,6 +99,8 @@ const OPEN: usize = 1;
 const ENDS: usize = 2;
 const READ: usize = 3;
 const BROWSE: usize = 4;
+const FILTER: usize = 5;
+const CLEAR: usize = 6;
 
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
@@ -94,6 +111,8 @@ const CHECKS_SHOWN: usize = 5;
 enum Row {
     Heading(Part),
     Empty(Part),
+    /// The part has items, and the filter hides them all: how many.
+    Hidden(Part, usize),
     Mine(usize),
     Red(usize),
     Retried(usize),
@@ -109,7 +128,7 @@ enum Part {
 
 impl Row {
     fn item(self) -> bool {
-        !matches!(self, Row::Heading(_) | Row::Empty(_))
+        !matches!(self, Row::Heading(_) | Row::Empty(_) | Row::Hidden(..))
     }
 }
 
@@ -130,9 +149,13 @@ pub struct CiBoardView {
     /// The first row drawn, and the chosen row (indices into `rows`).
     top: Cell<usize>,
     sel: usize,
-    /// The time of the last frame, for the landed view Enter opens.
+    /// The time of the last frame, for the landed view Enter opens and
+    /// for `ci:` on a queued PR.
     now_ms: Cell<i64>,
     tz: TimeZone,
+    /// The `/` filter (NEX-159), and the items that pass it of all.
+    query: Option<FilterLine<BoardItem<'static>>>,
+    passing: (usize, usize),
 }
 
 impl CiBoardView {
@@ -147,7 +170,27 @@ impl CiBoardView {
             sel: 0,
             now_ms: Cell::new(0),
             tz,
+            query: None,
+            passing: (0, 0),
         }
+    }
+
+    /// A step of the `/` filter (NEX-159).
+    fn filter_step(&mut self, step: filter_line::Step) -> Action {
+        let before = self.chosen().and_then(|r| self.key_of(r));
+        match step {
+            filter_line::Step::Changed => self.build(before),
+            filter_line::Step::Cleared => {
+                self.query = None;
+                self.build(before);
+            }
+            filter_line::Step::Move(KeyCode::Up) => {
+                self.select(self.sel.saturating_sub(1), false);
+            }
+            filter_line::Step::Move(_) => self.select(self.sel + 1, true),
+            filter_line::Step::Kept => {}
+        }
+        Action::Consumed
     }
 
     fn chosen(&self) -> Option<Row> {
@@ -190,22 +233,60 @@ impl CiBoardView {
         let Some(b) = &self.board else {
             return;
         };
+        let filter: Option<Query<BoardItem<'_>>> = self.query.as_ref().map(|q| q.applied().cast());
+        let now = self.now_ms.get();
+        let pass = |item| filter.as_ref().is_none_or(|f| f.matches(&item, now));
+        let mine: Vec<Row> = (0..b.mine.len())
+            .filter(|&i| pass(BoardItem::Mine(&b.mine[i])))
+            .map(Row::Mine)
+            .collect();
+        let red: Vec<Row> = (0..b.red.len())
+            .filter(|&i| {
+                pass(BoardItem::Branch {
+                    row: &b.red[i],
+                    red: true,
+                })
+            })
+            .map(Row::Red)
+            .collect();
+        let retried: Vec<Row> = (0..b.retried.len())
+            .filter(|&i| {
+                pass(BoardItem::Branch {
+                    row: &b.retried[i],
+                    red: false,
+                })
+            })
+            .map(Row::Retried)
+            .collect();
+        let queue: Vec<Row> = (0..b.queue.len())
+            .filter(|&i| pass(BoardItem::Queue(&b.queue[i])))
+            .map(Row::Queue)
+            .collect();
+        let all = b.mine.len() + b.red.len() + b.retried.len() + b.queue.len();
+        self.passing = (mine.len() + red.len() + retried.len() + queue.len(), all);
         let mut rows = vec![Row::Heading(Part::Mine)];
         if b.mine.is_empty() {
             rows.push(Row::Empty(Part::Mine));
+        } else if mine.is_empty() {
+            rows.push(Row::Hidden(Part::Mine, b.mine.len()));
         }
-        rows.extend((0..b.mine.len()).map(Row::Mine));
+        rows.extend(mine);
         rows.push(Row::Heading(Part::Branches));
-        if b.red.is_empty() && b.retried.is_empty() {
+        let branches = b.red.len() + b.retried.len();
+        if branches == 0 {
             rows.push(Row::Empty(Part::Branches));
+        } else if red.is_empty() && retried.is_empty() {
+            rows.push(Row::Hidden(Part::Branches, branches));
         }
-        rows.extend((0..b.red.len()).map(Row::Red));
-        rows.extend((0..b.retried.len()).map(Row::Retried));
+        rows.extend(red);
+        rows.extend(retried);
         rows.push(Row::Heading(Part::Queue));
         if b.queue.is_empty() {
             rows.push(Row::Empty(Part::Queue));
+        } else if queue.is_empty() {
+            rows.push(Row::Hidden(Part::Queue, b.queue.len()));
         }
-        rows.extend((0..b.queue.len()).map(Row::Queue));
+        rows.extend(queue);
         self.rows = rows;
         let at = before.and_then(|k| {
             (0..self.rows.len()).find(|i| self.key_of(self.rows[*i]).as_ref() == Some(&k))
@@ -255,6 +336,13 @@ impl CiBoardView {
                         Part::Branches => "none red",
                         Part::Queue => "none known to be in a merge queue",
                     }
+                ),
+                t.dim,
+            )],
+            Row::Hidden(_, n) => vec![Line::styled(
+                format!(
+                    "   {} hidden by the filter",
+                    plural(n as u64, "item", "items")
                 ),
                 t.dim,
             )],
@@ -585,7 +673,35 @@ impl Component for CiBoardView {
     }
 
     fn available(&self, index: usize) -> bool {
-        index == READ || self.chosen().is_some()
+        match index {
+            READ | FILTER => true,
+            CLEAR => self.query.is_some(),
+            _ => self.chosen().is_some(),
+        }
+    }
+
+    fn typing(&self) -> bool {
+        self.query.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key);
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.paste(text);
+                self.filter_step(step)
+            }
+            None => Action::None,
+        }
     }
 
     /// The stalest of its two sources: my PRs' search and my world's
@@ -645,6 +761,12 @@ impl Component for CiBoardView {
                 }
             }
             (READ, _) => return Action::Send(Command::CiBoard),
+            (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => {
+                let before = self.chosen().and_then(|r| self.key_of(r));
+                self.query = None;
+                self.build(before);
+            }
             (BROWSE, _) => {
                 let Some(row) = self.chosen() else {
                     return Action::Consumed;
@@ -695,6 +817,17 @@ impl Component for CiBoardView {
         let [top, body] =
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
+        // The filter's row at the bottom (NEX-159): what it hides is
+        // always counted.
+        let body = match &self.query {
+            Some(q) if q.shown() && self.board.is_some() => {
+                let [body, row] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                q.render_row(frame, row, ctx.theme, self.passing.0, self.passing.1);
+                body
+            }
+            _ => body,
+        };
         let height = usize::from(body.height);
         if self.board.is_none() || height == 0 {
             return;

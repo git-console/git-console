@@ -4858,6 +4858,120 @@ mod search_more {
         );
     }
 
+    /// NEX-159: qualifiers test stored columns, alone or with terms. A
+    /// landed commit has no PR state, so `is:open` and `-is:open` both
+    /// leave it out; a commit with no PR is known not to be `#1`.
+    #[tokio::test]
+    async fn qualifiers_choose_by_stored_columns() {
+        let day = 24 * 3_600_000;
+        let now = 100 * day;
+        let make = |repo, n, title: &str, author: Option<&str>, state, draft, ago: i64| {
+            let mut p = pr(repo, n, title, now - ago * day);
+            p.author_login = author.map(str::to_owned);
+            p.state = state;
+            p.is_draft = draft;
+            p
+        };
+        let _d = Dir::new("search-qualifiers");
+        let c = Cache::open(&_d.0, &owner(1, "repo")).unwrap();
+        c.record_section_fetch(fetch(
+            "s",
+            now,
+            true,
+            vec![
+                make(
+                    1,
+                    1,
+                    "Fix token race",
+                    Some("lena"),
+                    PrState::Open,
+                    false,
+                    1,
+                ),
+                make(
+                    1,
+                    2,
+                    "Token docs",
+                    Some("mkoenig"),
+                    PrState::Merged,
+                    false,
+                    10,
+                ),
+                make(2, 3, "Token cache", Some("Lena"), PrState::Open, true, 2),
+                make(2, 4, "Other", None, PrState::Closed, false, 3),
+            ],
+        ))
+        .await
+        .unwrap();
+        landed(
+            &c,
+            &[
+                (5, now - day, "token headline", Some(1)),
+                (6, now - 20 * day, "token old", None),
+            ],
+            now,
+        )
+        .await;
+        let found = |q: &str| {
+            let c = &c;
+            let q = q.to_owned();
+            async move {
+                let f = c.search_at(q, 50, now).await.unwrap();
+                let mut prs: Vec<u64> = f.hits.iter().map(|h| h.pr.id.number).collect();
+                prs.sort_unstable();
+                let mut commits: Vec<u64> = f
+                    .commits
+                    .iter()
+                    .map(|c| c.oid.trim_start_matches('0').parse().unwrap())
+                    .collect();
+                commits.sort_unstable();
+                assert_eq!((f.total, f.commits_total), (prs.len(), commits.len()));
+                (prs, commits)
+            }
+        };
+        let none: Vec<u64> = Vec::new();
+        assert_eq!(found("author:lena").await, (vec![1, 3], vec![5, 6]));
+        assert_eq!(
+            found("author:Lena").await,
+            (vec![3], none.clone()),
+            "smart case"
+        );
+        // A deleted author is known not to be lena, as in `/`.
+        assert_eq!(found("-author:lena").await, (vec![2, 4], none.clone()));
+        assert_eq!(found("token author:lena").await, (vec![1, 3], vec![5, 6]));
+        assert_eq!(found("repo:repo2").await, (vec![3, 4], none.clone()));
+        assert_eq!(found("org:org").await, (vec![1, 2, 3, 4], vec![5, 6]));
+        assert_eq!(found("org:repo").await, (none.clone(), none.clone()));
+        assert_eq!(found("is:merged|closed").await, (vec![2, 4], none.clone()));
+        assert_eq!(found("-is:open").await, (vec![2, 4], none.clone()));
+        assert_eq!(found("is:draft token").await, (vec![3], none.clone()));
+        assert_eq!(found("is:commit token").await, (none.clone(), vec![5, 6]));
+        assert_eq!(found("is:pr token").await, (vec![1, 2, 3], none.clone()));
+        assert_eq!(found("#1").await, (vec![1], vec![5]));
+        assert_eq!(found("-#1 token").await, (vec![2, 3], vec![6]));
+        assert_eq!(found("since:5d").await, (vec![1, 3, 4], vec![5]));
+        assert_eq!(found("-since:5d").await, (vec![2], vec![6]));
+        // A commit is not known to be a draft or not: `-is:draft` too
+        // leaves it out.
+        assert_eq!(
+            found("since:1w token -is:draft").await,
+            (vec![1], none.clone())
+        );
+        assert_eq!(found("since:1w token").await, (vec![1, 3], vec![5]));
+        // Any other `name:` is text, as before.
+        assert_eq!(found("title:x").await, (none.clone(), none.clone()));
+        for (q, says) in [("is:foo", "is:pr|commit"), ("since:5x", "since:30m")] {
+            let err = c.search_at(q.into(), 50, now).await.unwrap_err();
+            assert_eq!(err.code(), crate::error::ErrorCode::Usage, "{q}");
+            assert!(err.to_string().contains(says), "{q}: {err}");
+        }
+        // Qualifiers alone rank by the newest update.
+        let f = c.search_at("org:org".into(), 50, now).await.unwrap();
+        let order: Vec<u64> = f.hits.iter().map(|h| h.pr.id.number).collect();
+        assert_eq!(order, [1, 3, 4, 2]);
+        assert!(f.hits.iter().all(|h| h.words));
+    }
+
     /// Old events leave with their landed commits, and their headlines
     /// leave the search too.
     #[tokio::test]

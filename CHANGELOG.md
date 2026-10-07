@@ -74,8 +74,26 @@ tool copies the matching section into the GitHub release notes.
 - The `:` bar completes values: clap's values (`--type`), `--since`
   presets, repos, logins, and PRs (the selected one first, with titles).
   A flag that was given is not offered again (NEX-159).
+- `f` in the PR list lists the repos, orgs, authors and labels of the rows
+  on screen with counts; a choice writes its term into the `/` text, and
+  the header shows field terms as chips. Quotes keep spaces in a value
+  (`label:"good first issue"`) (NEX-159).
+- `s` in the PR list sorts by update, creation, size, CI, review or repo,
+  and turns the order round. Unknown values sort last. Each section keeps
+  its order across restarts; the header says the order (NEX-159).
+- `/` in activity, landed, `:next` and the `:ci` board, with each view's
+  own fields (`kind:`, `ref:`, `pr:`, `reason:`, `is:new`,
+  `is:released`, …). A row at the bottom counts what passes (NEX-159).
+- `:search` and `ngt search` take qualifiers: `author:`, `repo:`,
+  `org:`, `is:pr|commit|open|closed|merged|draft`, `#123` and
+  `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- In `:search` and `ngt search`, `#123` is now the PR number, not text;
+  `author:`, `repo:`, `org:`, `is:` and `since:` words are qualifiers.
+  Any other `name:value` is still text. The header no longer offers a
+  global key that the view runs itself (Esc clears a feed's filter)
+  (NEX-159).
 - Messages and freshness live in the header row, so no view loses a
   row and nothing moves (NEX-157). A message (what `y` copied in green
   ✓, what `o` opens in dim, what failed in red ✗) takes the place of

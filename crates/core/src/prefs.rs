@@ -1,5 +1,5 @@
-//! How the user set up the views, one file per account (NEX-159): today
-//! only whether the PR list hides drafts.
+//! How the user set up the views, one file per account (NEX-159):
+//! whether the PR list hides drafts, and each section's sort order.
 //!
 //! It lives in the state directory, next to the command-bar history: the
 //! cache can be rebuilt from the host, these choices cannot. The file is
@@ -7,19 +7,41 @@
 //! (0600). Unknown keys are ignored and missing keys take their default,
 //! so an older or newer ngt reads the file it finds.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ngt_proto::AccountId;
 use serde::{Deserialize, Serialize};
 
+use crate::sort::{Order, Saved};
 use crate::{Result, paths};
 
 /// One account's view choices. The default is how ngt starts.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     /// The PR list hides drafts (Ctrl-D). Default: drafts show.
     pub hide_drafts: bool,
+    /// Each section's order (`s`), by the section's key (its normalized
+    /// query). A section with no entry is newest update first.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sorts: BTreeMap<String, Saved>,
+}
+
+impl Prefs {
+    /// The order of the section with this key.
+    pub fn sort(&self, section: &str) -> Order {
+        self.sorts.get(section).map(Order::from).unwrap_or_default()
+    }
+
+    /// Keep `order` for the section; the default order needs no entry.
+    pub fn set_sort(&mut self, section: &str, order: Order) {
+        if order == Order::default() {
+            self.sorts.remove(section);
+        } else {
+            self.sorts.insert(section.to_owned(), order.into());
+        }
+    }
 }
 
 /// The file of `account` under `state_dir` (`Dirs::state`).
@@ -50,17 +72,18 @@ pub fn load(path: &Path) -> Prefs {
 
 /// Save the choices. Blocks on disk I/O: call it from a worker, and await
 /// one save before the next.
-pub fn save(path: &Path, prefs: Prefs) -> Result<()> {
+pub fn save(path: &Path, prefs: &Prefs) -> Result<()> {
     if let Some(dir) = path.parent() {
         paths::ensure_private_dir(dir)?;
     }
-    let text = serde_json::to_string(&prefs).expect("a bool serializes");
+    let text = serde_json::to_string(prefs).expect("bools and strings serialize");
     paths::write_private(path, &format!("{text}\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sort::By;
     use ngt_proto::Host;
 
     #[test]
@@ -74,8 +97,12 @@ mod tests {
         let path = file(&d, &account);
         assert!(path.ends_with("prefs/ghe.corp_8443-7.json"), "{path:?}");
         assert_eq!(load(&path), Prefs::default(), "no file yet");
-        save(&path, Prefs { hide_drafts: true }).unwrap();
-        assert_eq!(load(&path), Prefs { hide_drafts: true });
+        let hide = Prefs {
+            hide_drafts: true,
+            ..Prefs::default()
+        };
+        save(&path, &hide).unwrap();
+        assert_eq!(load(&path), hide);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -84,7 +111,7 @@ mod tests {
         }
         // A newer ngt's keys are ignored; a broken file is not an error.
         std::fs::write(&path, r#"{"hide_drafts":true,"sort":"size"}"#).unwrap();
-        assert_eq!(load(&path), Prefs { hide_drafts: true });
+        assert_eq!(load(&path), hide);
         std::fs::write(&path, "{not json").unwrap();
         assert_eq!(load(&path), Prefs::default());
         let other = AccountId {
@@ -92,6 +119,42 @@ mod tests {
             user_db_id: 7,
         };
         assert_ne!(file(&d, &other), path, "one file per account");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NEX-159: each section keeps its order. A newer ngt's order name
+    /// reads as the default, and the rest of the file still counts.
+    #[test]
+    fn each_section_keeps_its_order() {
+        let d = std::env::temp_dir().join(format!("ngt-prefs-sort-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = file(
+            &d,
+            &AccountId {
+                host: Host::github_com(),
+                user_db_id: 9,
+            },
+        );
+        let size = Order {
+            by: By::Size,
+            reverse: true,
+        };
+        let mut prefs = Prefs::default();
+        prefs.set_sort("is:pr review-requested:@me", size);
+        save(&path, &prefs).unwrap();
+        let back = load(&path);
+        assert_eq!(back.sort("is:pr review-requested:@me"), size);
+        assert_eq!(back.sort("is:pr author:@me"), Order::default());
+        std::fs::write(
+            &path,
+            r#"{"hide_drafts":true,"sorts":{"q":{"by":"stars","reverse":true}}}"#,
+        )
+        .unwrap();
+        let newer = load(&path);
+        assert!(newer.hide_drafts);
+        assert_eq!(newer.sort("q"), Order::default());
+        prefs.set_sort("is:pr review-requested:@me", Order::default());
+        assert!(prefs.sorts.is_empty(), "the default needs no entry");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

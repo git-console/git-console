@@ -157,7 +157,10 @@ pub async fn search(
         .unwrap_or(ngt_core::search::LIMIT)
         .min(ngt_core::search::LIMIT);
     let query = args.query();
-    let found = src.cache.search(query.clone(), limit).await?;
+    let found = src
+        .cache
+        .search_at(query.clone(), limit, src.now_ms)
+        .await?;
     if out == OutputMode::Human {
         let mut lines: Vec<String> = found
             .hits

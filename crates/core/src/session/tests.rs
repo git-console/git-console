@@ -2876,11 +2876,26 @@ async fn the_draft_switch_survives_a_restart() {
         kinds(&run.seen)
     );
     run.send(Command::HideDrafts(true)).await;
+    // NEX-159: each section's order is saved too.
+    let size = crate::sort::Order {
+        by: crate::sort::By::Size,
+        reverse: false,
+    };
+    run.send(Command::Sort {
+        section: "is:pr is:open".into(),
+        order: size,
+    })
+    .await;
     // Commands run in order: once this answers, the choice is saved.
     run.send(Command::Find(target("org/app", 1))).await;
     run.until(|u| matches!(u, Update::Found { .. })).await;
     drop(run);
 
+    let mut want = Prefs {
+        hide_drafts: true,
+        ..Prefs::default()
+    };
+    want.set_sort("is:pr is:open", size);
     let cache = Cache::open(&dir.0, &owner()).unwrap();
     let (connect, _) = connects(vec![]);
     let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
@@ -2888,14 +2903,14 @@ async fn the_draft_switch_survives_a_restart() {
     let prefs = run
         .seen
         .iter()
-        .position(|u| matches!(u, Update::Prefs(p) if *p == Prefs { hide_drafts: true }));
+        .position(|u| matches!(u, Update::Prefs(p) if *p == want));
     let section = run
         .seen
         .iter()
         .position(|u| matches!(u, Update::Section(_)));
     assert!(prefs.is_some() && prefs < section, "{:?}", kinds(&run.seen));
     let file = crate::prefs::file(&state_dir.0, &owner().account);
-    assert_eq!(crate::prefs::load(&file), Prefs { hide_drafts: true });
+    assert_eq!(crate::prefs::load(&file), want);
 }
 
 mod writes {

@@ -783,6 +783,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   filter; a late answer for a replaced view with another filter is
   dropped (one with the same filter is the same data, a moment older).
   A new request/answer pair names its request too.
+- The `/` grammar is `ngt_core::filter::Query<R>` over a `Fields` kind
+  of row (NEX-159): a new list adds an `impl Fields`, never its own
+  parser, and shares `components/filter_line.rs`. A row type that
+  borrows (`BoardItem<'a>`) keeps `Query<…<'static>>` and `cast`s it.
+  `:search` qualifiers are SQL with three-valued logic: an unknown value
+  is `NULL`, so `NOT` keeps it out too.
+- The header leaves out a global key that the top view runs itself
+  (`keys::shadowed` in `global_available`): Esc says "clear filter",
+  not "back", while a feed has a filter (NEX-159).
 - A claim renewed while a long sync runs goes back to its first end when
   the sync ends (`sync_claim_first`): else the schedule moves with the
   last renewal and the section syncs less often (NEX-149 review).

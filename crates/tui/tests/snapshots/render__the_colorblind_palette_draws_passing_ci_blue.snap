@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "diff_view::painted(&h, 80, 12)"
 ---
- ngt   <enter> open  <:> command  <?> help +11  <q> quit          synced 1m ago
+ ngt   <enter> open  <:> command  <?> help +13  <q> quit          synced 1m ago
  [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────
  C R REPO                # TITLE                                AUTHOR      UPD
  ✗ ◦ api-gateway     #4812 Fix token refresh race in session m⋯ mkoenig     12m

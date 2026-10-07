@@ -177,11 +177,13 @@ Derived from what ngt stored, never guessed: review requested of me, new commits
 
 const SEARCH_HELP: &str = "Find cached PRs (title, body, comments, commits) and landed commits.
 
-Local only: it reads the cache, never the host, so it finds what a sync stored. A PR must hold every term in its title, body, review comments or commit messages (read with its detail); a landed commit in its headline. PRs come first, then landed commits. A term matches a word, the start of a word (`codespace` finds `codespaces`), a part of a name joined by - or _ (`token` finds `refresh_token`), or, from 3 characters, text inside a word (`token` finds `accessToken`). Search syntax is text: `OR`, quotes and `*` are searched as typed. To search for a term that starts with -, put -- first: `ngt search -- --json`.";
+Local only: it reads the cache, never the host, so it finds what a sync stored. A PR must hold every term in its title, body, review comments or commit messages (read with its detail); a landed commit in its headline. PRs come first, then landed commits. A term matches a word, the start of a word (`codespace` finds `codespaces`), a part of a name joined by - or _ (`token` finds `refresh_token`), or, from 3 characters, text inside a word (`token` finds `accessToken`). Search syntax is text: `OR`, quotes and `*` are searched as typed. To search for a term that starts with -, put -- first: `ngt search -- --json`.
+
+Qualifiers test what the cache stores, alone or with terms: `author:lena`, `repo:cli/cli`, `org:cli` (a part of the text), `is:pr`, `is:commit`, `is:open`, `is:closed`, `is:merged`, `is:draft`, `#123` and `since:7d` (30m, 12h, 7d, 2w). `|` is OR (`author:lena|sam`), a leading - excludes (`ngt search -- token -is:draft`). A landed commit has no PR state: `is:open` and `-is:open` both leave it out. Any other `name:value` is a term.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct SearchArgs {
-    /// The terms to find; a PR must hold them all.
+    /// The terms to find (a PR must hold them all) and qualifiers.
     #[arg(required = true, num_args = 1.., value_name = "TERM")]
     pub terms: Vec<String>,
 }

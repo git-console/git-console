@@ -50,6 +50,8 @@ pub struct Icons {
     /// Not fetched yet: we do not know.
     pub unknown: &'static str,
     pub sort_desc: &'static str,
+    /// An order with the smaller value first (NEX-159).
+    pub sort_asc: &'static str,
     pub ellipsis: &'static str,
     /// Between the parts of the breadcrumb.
     pub crumb: &'static str,
@@ -80,6 +82,7 @@ impl Icons {
             none: "-",
             unknown: "?",
             sort_desc: "▾",
+            sort_asc: "▴",
             ellipsis: "⋯",
             crumb: "›",
             pre: "ᵖ",
@@ -110,6 +113,7 @@ impl Icons {
                 none: "-",
                 unknown: "?",
                 sort_desc: "v",
+                sort_asc: "^",
                 ellipsis: "~",
                 crumb: ">",
                 pre: "+pre",
@@ -318,6 +322,7 @@ mod tests {
                 i.none,
                 i.unknown,
                 i.sort_desc,
+                i.sort_asc,
                 i.ellipsis,
                 i.viewed,
                 i.changed,
@@ -547,6 +552,7 @@ mod tests {
                 i.none,
                 i.unknown,
                 i.sort_desc,
+                i.sort_asc,
                 i.ellipsis,
                 i.crumb,
                 i.pre,

@@ -18,6 +18,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::filter_line::{self, FilterLine};
 use super::status::{Fresh, Message, feeds_stale_after_ms};
 use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx};
@@ -78,6 +79,19 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 3,
     },
+    // NEX-159: the list's `/`, with the feed's own fields.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 4,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+    },
     crate::keys::COPY,
 ];
 
@@ -100,6 +114,8 @@ const PAGE: usize = 2;
 const ENDS: usize = 3;
 const SYNC: usize = 4;
 const BROWSE: usize = 5;
+const FILTER: usize = 6;
+const CLEAR: usize = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -126,6 +142,11 @@ pub struct LandedView {
     focus: Option<(String, String)>,
     /// The user's time zone: days and clock times are local.
     tz: TimeZone,
+    /// The `/` filter over the commits read (NEX-159), and how many pass.
+    query: Option<FilterLine<LandedRow>>,
+    passing: usize,
+    /// The time of the last frame: `ci:` filters on the CI shown then.
+    now_ms: std::cell::Cell<i64>,
 }
 
 /// A landed commit's CI, as a glyph and a word (also in the PR view).
@@ -193,7 +214,33 @@ impl LandedView {
             reading: false,
             focus: None,
             tz,
+            query: None,
+            passing: 0,
+            now_ms: std::cell::Cell::new(0),
         }
+    }
+
+    /// A step of the `/` filter (NEX-159).
+    fn filter_step(&mut self, step: filter_line::Step) -> Action {
+        match step {
+            filter_line::Step::Changed => self.rebuild(),
+            filter_line::Step::Cleared => {
+                self.query = None;
+                self.rebuild();
+            }
+            filter_line::Step::Move(KeyCode::Up) => {
+                self.select(self.sel.saturating_sub(1), false);
+            }
+            filter_line::Step::Move(_) => self.select(self.sel + 1, true),
+            filter_line::Step::Kept => {}
+        }
+        Action::Consumed
+    }
+
+    /// Build again; the cursor stays on its commit if it still shows.
+    fn rebuild(&mut self) {
+        let keep = self.chosen().map(|r| (r.repo.clone(), r.oid.clone()));
+        self.build(keep);
     }
 
     /// The view at one commit (a search hit, NEX-32): its repo only, far
@@ -266,9 +313,18 @@ impl LandedView {
         let Some(feed) = &self.feed else {
             return;
         };
+        let filter = self.query.as_ref().map(FilterLine::applied);
+        let now = self.now_ms.get();
         let mut rows = Vec::new();
         let mut day = None;
-        for (i, r) in feed.rows.iter().enumerate() {
+        let mut passing = 0;
+        for (i, r) in feed
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| filter.is_none_or(|f| f.matches(r, now)))
+        {
+            passing += 1;
             if let Some(d) = local(r.landed_at_ms, &self.tz).map(|z| z.date())
                 && Some(d) != day
             {
@@ -277,6 +333,7 @@ impl LandedView {
             }
             rows.push(Row::Commit(i));
         }
+        self.passing = passing;
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
         let at = keep
@@ -616,7 +673,35 @@ impl Component for LandedView {
     }
 
     fn available(&self, index: usize) -> bool {
-        index != BROWSE || self.chosen().is_some()
+        match index {
+            BROWSE => self.chosen().is_some(),
+            CLEAR => self.query.is_some(),
+            _ => true,
+        }
+    }
+
+    fn typing(&self) -> bool {
+        self.query.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key);
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.paste(text);
+                self.filter_step(step)
+            }
+            None => Action::None,
+        }
     }
 
     fn crumb(&self) -> Option<String> {
@@ -694,6 +779,11 @@ impl Component for LandedView {
                     },
                 }));
             }
+            (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => {
+                self.query = None;
+                self.rebuild();
+            }
             _ => return Action::None,
         }
         Action::Consumed
@@ -736,8 +826,20 @@ impl Component for LandedView {
         let mut head_lines = vec![summary];
         head_lines.extend(notes);
         frame.render_widget(Paragraph::new(head_lines), head);
+        self.now_ms.set(ctx.now_ms);
         let Some(feed) = &self.feed else {
             return;
+        };
+        // The filter's row at the bottom (NEX-159): what it hides is
+        // always counted.
+        let body = match &self.query {
+            Some(q) if q.shown() => {
+                let [body, row] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                q.render_row(frame, row, ctx.theme, self.passing, feed.rows.len());
+                body
+            }
+            _ => body,
         };
         // The footer of a red commit (NEX-68), wrapped, at most half the
         // body; the list keeps the rest.
@@ -774,6 +876,19 @@ impl Component for LandedView {
                 "   Nothing landed in this window."
             };
             frame.render_widget(Line::styled(text, ctx.theme.dim), body);
+            return;
+        }
+        if self.rows.is_empty() {
+            frame.render_widget(
+                Line::styled(
+                    format!(
+                        "   No commit matches /{}. Esc clears the filter.",
+                        clean(self.query.as_ref().map_or("", FilterLine::text))
+                    ),
+                    ctx.theme.dim,
+                ),
+                body,
+            );
             return;
         }
         let repo_w = feed

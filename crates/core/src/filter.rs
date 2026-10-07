@@ -1,26 +1,31 @@
-//! The `/` filter over a list of PRs (NEX-41, NEX-159).
+//! The `/` filter over a list of rows (NEX-41, NEX-159).
 //!
 //! Local and in memory: it never asks the host or the cache. Research
 //! (`docs/research/engineering/17-command-bar-filter-ux.md`): substring by
 //! default, as lazygit chose after users found fuzzy matching too loose.
 //!
-//! - Terms are split on spaces; every term must match.
+//! One grammar for every list; each kind of row names its own fields
+//! ([`Fields`]):
+//!
+//! - Terms are split on spaces; every term must match. Double quotes keep
+//!   spaces in a term: `label:"good first issue"`.
 //! - Smart case: a term with an upper-case letter matches case; otherwise
 //!   case is ignored.
-//! - A plain term matches the title, `owner/repo`, `#number`, the author or
-//!   a label.
-//! - `author:` (or `@`), `repo:`, `org:` (the owner in `owner/repo`) and
-//!   `label:` match one field; `is:draft`, `is:open`, `is:closed`,
-//!   `is:merged`, `is:bot` and `is:conflict` match a state; `ci:` and
-//!   `review:` match the state the list shows (NEX-159).
+//! - A plain term matches the texts a row shows (for a PR: the title,
+//!   `owner/repo`, `#number`, the author or a label).
+//! - `name:value` matches one field; `@login` is the row's person field
+//!   (`author:` or `actor:`). Text fields match a part of their text;
+//!   state fields (`is:`, `ci:`, …) take a value from a fixed list.
 //! - `|` inside a term is OR (`repo:api|web`, as in fzf; NEX-159).
 //! - `-term` excludes.
 //! - A value ngt does not know (CI not read, a merge check GitHub has not
-//!   finished) matches neither a term nor its negation: `-is:conflict`
-//!   never shows a PR as free of conflicts when that is not known, and
-//!   `-ci:fail` never shows unknown CI as "not failing". `ci:unknown` and
-//!   `review:unknown` find such rows.
+//!   finished, a PR not linked) matches neither a term nor its negation:
+//!   `-is:conflict` never shows a PR as free of conflicts when that is
+//!   not known, and `-ci:fail` never shows unknown CI as "not failing".
+//!   `ci:unknown` and `review:unknown` find such rows.
 //! - An unknown `name:` prefix or value is an error, not a silent literal.
+
+use std::marker::PhantomData;
 
 use ngt_proto::{CiState, Mergeable, PrState, ReviewDecision};
 
@@ -28,7 +33,52 @@ use crate::cache::PrSummary;
 use crate::ci::CiNow;
 use crate::review::ReviewNow;
 
-/// The field names, in help order (NEX-159).
+/// What a field takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Any text; a term matches a part of it.
+    Text,
+    /// One of these values.
+    Values(&'static [&'static str]),
+}
+
+/// One `name:` a kind of row takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Field {
+    pub name: &'static str,
+    pub kind: Kind,
+}
+
+const fn text(name: &'static str) -> Field {
+    Field {
+        name,
+        kind: Kind::Text,
+    }
+}
+
+const fn values(name: &'static str, values: &'static [&'static str]) -> Field {
+    Field {
+        name,
+        kind: Kind::Values(values),
+    }
+}
+
+/// A kind of row the filter reads. Each answer is `None` when the row's
+/// value is not known: the term then fails, negated or not.
+pub trait Fields {
+    /// The fields, in help order.
+    const FIELDS: &'static [Field];
+    /// The field `@login` stands for.
+    const AT: &'static str;
+    /// A plain term: whether a text the row shows holds it.
+    fn plain(&self, n: &Needle) -> bool;
+    /// A text field (one of `FIELDS`).
+    fn text(&self, field: &str, n: &Needle) -> Option<bool>;
+    /// A state field has `value` (one of its values), as of `now_ms`.
+    fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool>;
+}
+
+/// The PR list's fields, in help order (NEX-159).
 pub const FIELDS: &[&str] = &["author", "repo", "org", "label", "is", "ci", "review"];
 /// The values of `is:`.
 pub const IS: &[&str] = &["draft", "open", "closed", "merged", "bot", "conflict"];
@@ -37,10 +87,56 @@ pub const CI: &[&str] = &["fail", "pass", "pending", "none", "unknown"];
 /// The values of `review:`.
 pub const REVIEW: &[&str] = &["approved", "changes", "required", "unknown"];
 
-/// A parsed filter. `Filter::default()` matches everything.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Filter {
+const PR_FIELDS: &[Field] = &[
+    text("author"),
+    text("repo"),
+    text("org"),
+    text("label"),
+    values("is", IS),
+    values("ci", CI),
+    values("review", REVIEW),
+];
+
+/// A parsed filter over rows of `R`. `Query::default()` matches
+/// everything.
+pub struct Query<R: ?Sized> {
     terms: Vec<Term>,
+    rows: PhantomData<fn(&R)>,
+}
+
+/// The PR list's filter.
+pub type Filter = Query<PrSummary>;
+
+impl<R: ?Sized> Default for Query<R> {
+    fn default() -> Self {
+        Self {
+            terms: Vec::new(),
+            rows: PhantomData,
+        }
+    }
+}
+
+impl<R: ?Sized> Clone for Query<R> {
+    fn clone(&self) -> Self {
+        Self {
+            terms: self.terms.clone(),
+            rows: PhantomData,
+        }
+    }
+}
+
+impl<R: ?Sized> PartialEq for Query<R> {
+    fn eq(&self, other: &Self) -> bool {
+        self.terms == other.terms
+    }
+}
+
+impl<R: ?Sized> Eq for Query<R> {}
+
+impl<R: ?Sized> std::fmt::Debug for Query<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Query").field("terms", &self.terms).finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,68 +148,105 @@ struct Term {
 /// What one term tests; each holds its `|` choices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Test {
-    Text(Field, Vec<Needle>),
-    Is(Vec<Is>),
-    Ci(Vec<Ci>),
-    Review(Vec<Review>),
+    Plain(Vec<Needle>),
+    Text(&'static str, Vec<Needle>),
+    Values(&'static str, Vec<&'static str>),
 }
 
+/// One text a term looks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Needle {
+pub struct Needle {
     /// Lower-cased unless `case_sensitive`.
     text: String,
     case_sensitive: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Field {
-    Any,
-    Author,
-    Repo,
-    Org,
-    Label,
+impl Needle {
+    /// Whether `s` holds it.
+    pub fn has(&self, s: &str) -> bool {
+        if self.case_sensitive {
+            s.contains(&self.text)
+        } else {
+            s.to_lowercase().contains(&self.text)
+        }
+    }
+
+    /// `has`, with `s` already in lower case as `lower`.
+    fn has_lower(&self, s: &str, lower: &str) -> bool {
+        if self.case_sensitive {
+            s.contains(&self.text)
+        } else {
+            lower.contains(&self.text)
+        }
+    }
+
+    /// Whether `s` is it, whole (a number, a kind).
+    pub fn is(&self, s: &str) -> bool {
+        if self.case_sensitive {
+            s == self.text
+        } else {
+            s.to_lowercase() == self.text
+        }
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Is {
-    Draft,
-    Open,
-    Closed,
-    Merged,
-    Bot,
-    Conflict,
+/// The words of a filter line. Double quotes keep spaces in a word and
+/// are dropped: `label:"good first issue"` is one word. A quote with no
+/// closing one is text.
+pub fn words(line: &str) -> Vec<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    for (i, &c) in chars.iter().enumerate() {
+        if c == '"' && (quoted || chars[i + 1..].contains(&'"')) {
+            quoted = !quoted;
+        } else if c.is_whitespace() && !quoted {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ci {
-    Fail,
-    Pass,
-    Pending,
-    None,
-    Unknown,
+/// A word as it is typed: quoted when it holds a space
+/// (`label:"good first issue"`), so [`words`] reads it back.
+pub fn quote(word: &str) -> String {
+    if !word.chars().any(char::is_whitespace) {
+        return word.to_owned();
+    }
+    match word.split_once(':') {
+        Some((name, value))
+            if !name.is_empty()
+                && name
+                    .trim_start_matches('-')
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase()) =>
+        {
+            format!("{name}:\"{value}\"")
+        }
+        _ => format!("\"{word}\""),
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Review {
-    Approved,
-    Changes,
-    Required,
-    Unknown,
-}
-
-/// Parse each `|` choice of `value` with `one`. An unknown choice is an
-/// error that names it and the values the field takes.
-fn choices<T>(
-    name: &str,
-    value: &str,
-    known: &[&str],
-    one: impl Fn(&str) -> Option<T>,
-) -> Result<Vec<T>, String> {
+/// Parse each `|` choice of `value` as one of `known`. An unknown choice
+/// is an error that names it and the values the field takes.
+fn choices(name: &str, value: &str, known: &[&'static str]) -> Result<Vec<&'static str>, String> {
     value
         .split('|')
         .filter(|v| !v.is_empty())
         .map(|v| {
-            one(v).ok_or_else(|| format!("unknown `{name}:{v}`; use {name}:{}", known.join("|")))
+            known
+                .iter()
+                .find(|k| **k == v)
+                .copied()
+                .ok_or_else(|| format!("unknown `{name}:{v}`; use {name}:{}", known.join("|")))
         })
         .collect()
 }
@@ -141,49 +274,88 @@ fn has_choice(value: &str) -> bool {
     value.split('|').any(|v| !v.is_empty())
 }
 
-impl Filter {
+/// One word of a filter line, as a front-end shows it (NEX-159): a field
+/// term is a chip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+    /// As typed, quoted again when it holds a space.
+    pub text: String,
+    /// It names a field (`repo:x`, `@lena`, `-is:draft`).
+    pub field: bool,
+}
+
+/// The words of `line` and which of them name a field of `R`.
+pub fn shown_words<R: Fields + ?Sized>(line: &str) -> Vec<Word> {
+    words(line)
+        .into_iter()
+        .map(|w| {
+            let bare = w.strip_prefix('-').filter(|r| !r.is_empty()).unwrap_or(&w);
+            let field = bare.strip_prefix('@').is_some_and(has_choice)
+                || bare
+                    .split_once(':')
+                    .is_some_and(|(n, v)| has_choice(v) && R::FIELDS.iter().any(|f| f.name == n));
+            Word {
+                text: quote(&w),
+                field,
+            }
+        })
+        .collect()
+}
+
+impl<R: Fields + ?Sized> Query<R> {
     /// Parse a filter line. The error is one short line for the input.
     pub fn parse(line: &str) -> Result<Self, String> {
         let mut terms = Vec::new();
-        for word in line.split_whitespace() {
+        for word in words(line) {
             let (negate, word) = match word.strip_prefix('-') {
                 Some(rest) if !rest.is_empty() => (true, rest),
-                _ => (false, word),
+                _ => (false, word.as_str()),
             };
             let test = if let Some(rest) = word.strip_prefix('@').filter(|r| has_choice(r)) {
-                Test::Text(Field::Author, needles(rest))
+                Test::Text(R::AT, needles(rest))
             } else if let Some((name, value)) = word.split_once(':').filter(|(n, v)| {
                 !n.is_empty() && has_choice(v) && n.bytes().all(|b| b.is_ascii_lowercase())
             }) {
-                field(name, value)?
+                field::<R>(name, value)?
             } else if has_choice(word) {
-                Test::Text(Field::Any, needles(word))
+                Test::Plain(needles(word))
             } else {
                 // Only bars: the text itself.
-                Test::Text(
-                    Field::Any,
-                    vec![Needle {
-                        text: word.to_owned(),
-                        case_sensitive: false,
-                    }],
-                )
+                Test::Plain(vec![Needle {
+                    text: word.to_owned(),
+                    case_sensitive: false,
+                }])
             };
             terms.push(Term { test, negate });
         }
-        Ok(Self { terms })
+        Ok(Self {
+            terms,
+            rows: PhantomData,
+        })
     }
 
     pub fn is_empty(&self) -> bool {
         self.terms.is_empty()
     }
 
+    /// The same filter over another type with the same fields: a row
+    /// that borrows (`BoardItem<'a>`) from a filter kept as
+    /// `Query<BoardItem<'static>>`.
+    pub fn cast<S: Fields + ?Sized>(&self) -> Query<S> {
+        debug_assert_eq!(R::FIELDS, S::FIELDS);
+        Query {
+            terms: self.terms.clone(),
+            rows: PhantomData,
+        }
+    }
+
     /// Whether the row passes every term, as of `now_ms` (CI history may
     /// have expired, NEX-75). A term whose answer is not known fails,
     /// negated or not.
-    pub fn matches(&self, pr: &PrSummary, now_ms: i64) -> bool {
+    pub fn matches(&self, row: &R, now_ms: i64) -> bool {
         self.terms
             .iter()
-            .all(|t| t.test.check(pr, now_ms) == Some(!t.negate))
+            .all(|t| t.test.check(row, now_ms) == Some(!t.negate))
     }
 
     /// The texts a view may highlight in a row: positive text terms, with
@@ -193,59 +365,33 @@ impl Filter {
             .iter()
             .filter(|t| !t.negate)
             .flat_map(|t| match &t.test {
-                Test::Text(_, needles) => needles.as_slice(),
-                Test::Is(_) | Test::Ci(_) | Test::Review(_) => &[],
+                Test::Plain(needles) | Test::Text(_, needles) => needles.as_slice(),
+                Test::Values(..) => &[],
             })
             .map(|n| (n.text.as_str(), n.case_sensitive))
             .collect()
     }
 }
 
-/// The test of `name:value`.
-fn field(name: &str, value: &str) -> Result<Test, String> {
-    Ok(match name {
-        "author" => Test::Text(Field::Author, needles(value)),
-        "repo" => Test::Text(Field::Repo, needles(value)),
-        "org" => Test::Text(Field::Org, needles(value)),
-        "label" => Test::Text(Field::Label, needles(value)),
-        "is" => Test::Is(choices(name, value, IS, |v| {
-            Some(match v {
-                "draft" => Is::Draft,
-                "open" => Is::Open,
-                "closed" => Is::Closed,
-                "merged" => Is::Merged,
-                "bot" => Is::Bot,
-                "conflict" => Is::Conflict,
-                _ => return None,
-            })
-        })?),
-        "ci" => Test::Ci(choices(name, value, CI, |v| {
-            Some(match v {
-                "fail" => Ci::Fail,
-                "pass" => Ci::Pass,
-                "pending" => Ci::Pending,
-                "none" => Ci::None,
-                "unknown" => Ci::Unknown,
-                _ => return None,
-            })
-        })?),
-        "review" => Test::Review(choices(name, value, REVIEW, |v| {
-            Some(match v {
-                "approved" => Review::Approved,
-                "changes" => Review::Changes,
-                "required" => Review::Required,
-                "unknown" => Review::Unknown,
-                _ => return None,
-            })
-        })?),
-        _ => {
-            let names: Vec<String> = FIELDS.iter().map(|f| format!("{f}:")).collect();
-            return Err(format!(
+/// The test of `name:value` for rows of `R`.
+fn field<R: Fields + ?Sized>(name: &str, value: &str) -> Result<Test, String> {
+    match R::FIELDS.iter().find(|f| f.name == name) {
+        Some(Field {
+            name,
+            kind: Kind::Text,
+        }) => Ok(Test::Text(name, needles(value))),
+        Some(Field {
+            name,
+            kind: Kind::Values(known),
+        }) => Ok(Test::Values(name, choices(name, value, known)?)),
+        None => {
+            let names: Vec<String> = R::FIELDS.iter().map(|f| format!("{}:", f.name)).collect();
+            Err(format!(
                 "unknown filter `{name}:`; use {}",
                 names.join(", ")
-            ));
+            ))
         }
-    })
+    }
 }
 
 /// `|`: true when a choice is true; else unknown when a choice is unknown.
@@ -263,89 +409,91 @@ fn any(answers: impl Iterator<Item = Option<bool>>) -> Option<bool> {
 
 impl Test {
     /// `None`: the row's value is not known.
-    fn check(&self, pr: &PrSummary, now_ms: i64) -> Option<bool> {
+    fn check<R: Fields + ?Sized>(&self, row: &R, now_ms: i64) -> Option<bool> {
         match self {
-            Self::Text(field, needles) => Some(needles.iter().any(|n| n.in_field(*field, pr))),
-            Self::Is(values) => any(values.iter().map(|v| is(*v, pr))),
-            Self::Ci(values) => {
-                let ci = pr.details.as_ref().map(|d| d.ci(now_ms));
-                any(values.iter().map(|v| ci_is(*v, ci)))
-            }
-            Self::Review(values) => {
-                let review = pr
-                    .details
-                    .as_ref()
-                    .map_or(ReviewNow::Unknown, |d| d.review_now());
-                any(values.iter().map(|v| review_is(*v, review)))
-            }
+            Self::Plain(needles) => Some(needles.iter().any(|n| row.plain(n))),
+            Self::Text(field, needles) => any(needles.iter().map(|n| row.text(field, n))),
+            Self::Values(field, values) => any(values.iter().map(|v| row.value(field, v, now_ms))),
         }
     }
 }
 
-impl Needle {
-    fn has(&self, s: &str) -> bool {
-        if self.case_sensitive {
-            s.contains(&self.text)
-        } else {
-            s.to_lowercase().contains(&self.text)
-        }
+/// The owner in `owner/name`.
+fn owner(full_name: &str) -> Option<&str> {
+    full_name.split_once('/').map(|(owner, _)| owner)
+}
+
+impl Fields for PrSummary {
+    const FIELDS: &'static [Field] = PR_FIELDS;
+    const AT: &'static str = "author";
+
+    fn plain(&self, n: &Needle) -> bool {
+        n.has(&self.title)
+            || n.has(&self.pr_ref.full_name)
+            || n.has(&format!("#{}", self.id.number))
+            || self.text("author", n) == Some(true)
+            || self.text("label", n) == Some(true)
     }
 
-    fn in_field(&self, field: Field, pr: &PrSummary) -> bool {
-        let author = || pr.author_login.as_deref().is_some_and(|a| self.has(a));
-        let label = || pr.labels.iter().any(|l| self.has(&l.name));
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        Some(match field {
+            "author" => self.author_login.as_deref().is_some_and(|a| n.has(a)),
+            "repo" => n.has(&self.pr_ref.full_name),
+            "org" => owner(&self.pr_ref.full_name).is_some_and(|o| n.has(o)),
+            "label" => self.labels.iter().any(|l| n.has(&l.name)),
+            _ => return None,
+        })
+    }
+
+    fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
         match field {
-            Field::Any => {
-                self.has(&pr.title)
-                    || self.has(&pr.pr_ref.full_name)
-                    || self.has(&format!("#{}", pr.id.number))
-                    || author()
-                    || label()
-            }
-            Field::Author => author(),
-            Field::Repo => self.has(&pr.pr_ref.full_name),
-            Field::Org => pr
-                .pr_ref
-                .full_name
-                .split_once('/')
-                .is_some_and(|(owner, _)| self.has(owner)),
-            Field::Label => label(),
+            "is" => is(value, self),
+            "ci" => ci_is(value, self.details.as_ref().map(|d| d.ci(now_ms))),
+            "review" => review_is(
+                value,
+                self.details
+                    .as_ref()
+                    .map_or(ReviewNow::Unknown, |d| d.review_now()),
+            ),
+            _ => None,
         }
     }
 }
 
-fn is(value: Is, pr: &PrSummary) -> Option<bool> {
+fn is(value: &str, pr: &PrSummary) -> Option<bool> {
     Some(match value {
-        Is::Draft => pr.is_draft,
-        Is::Open => pr.state == PrState::Open,
-        Is::Closed => pr.state == PrState::Closed,
-        Is::Merged => pr.state == PrState::Merged,
-        Is::Bot => pr.author_is_bot,
+        "draft" => pr.is_draft,
+        "open" => pr.state == PrState::Open,
+        "closed" => pr.state == PrState::Closed,
+        "merged" => pr.state == PrState::Merged,
+        "bot" => pr.author_is_bot,
         // As the list marks it (NEX-160): only an open PR conflicts.
-        Is::Conflict if pr.state != PrState::Open => false,
-        Is::Conflict => match pr.details.as_ref().and_then(|d| d.mergeable) {
+        "conflict" if pr.state != PrState::Open => false,
+        "conflict" => match pr.details.as_ref().and_then(|d| d.mergeable) {
             Some((Mergeable::Conflicting, _)) => true,
             Some((Mergeable::Mergeable, _)) => false,
             // GitHub still checks, or ngt did not read it for this head.
             Some((Mergeable::Unknown, _)) | None => return None,
         },
+        _ => return None,
     })
 }
 
 /// The CI the list shows (`PrDetailsView::ci`), never the stored field.
-fn ci_is(value: Ci, ci: Option<CiNow>) -> Option<bool> {
+fn ci_is(value: &str, ci: Option<CiNow>) -> Option<bool> {
     let known = match ci {
-        None | Some(CiNow::Unknown(_)) => return (value == Ci::Unknown).then_some(true),
+        None | Some(CiNow::Unknown(_)) => return (value == "unknown").then_some(true),
         Some(CiNow::Known(state)) => state,
     };
     Some(match value {
-        Ci::Unknown => false,
-        Ci::None => known.is_none(),
-        Ci::Pass => known == Some(CiState::Success),
-        Ci::Fail => matches!(known, Some(CiState::Failure | CiState::Error)),
+        "unknown" => false,
+        "none" => known.is_none(),
+        "pass" => known == Some(CiState::Success),
+        "fail" => matches!(known, Some(CiState::Failure | CiState::Error)),
         // Workflows that wait for approval: their checks did not run yet
         // (NEX-89).
-        Ci::Pending => matches!(known, Some(CiState::Pending | CiState::Expected)),
+        "pending" => matches!(known, Some(CiState::Pending | CiState::Expected)),
+        _ => return None,
     })
 }
 
@@ -353,23 +501,563 @@ fn ci_is(value: Ci, ci: Option<CiNow>) -> Option<bool> {
 /// GitHub, what reviewers said counts, as `:next` reads it (NEX-168),
 /// and whether a review is required is not known: GitHub also gave no
 /// decision where a ruleset asks for an approval.
-fn review_is(value: Review, review: ReviewNow) -> Option<bool> {
+fn review_is(value: &str, review: ReviewNow) -> Option<bool> {
     use ReviewDecision as D;
     match review {
-        ReviewNow::Unknown => (value == Review::Unknown).then_some(true),
+        ReviewNow::Unknown => (value == "unknown").then_some(true),
         ReviewNow::Decision(d) => Some(matches!(
             (value, d),
-            (Review::Approved, D::Approved)
-                | (Review::Changes, D::ChangesRequested)
-                | (Review::Required, D::ReviewRequired)
+            ("approved", D::Approved)
+                | ("changes", D::ChangesRequested)
+                | ("required", D::ReviewRequired)
         )),
         ReviewNow::NoDecision(o) => match value {
-            Review::Unknown => Some(false),
-            Review::Changes => Some(o.changes_requested > 0),
-            Review::Approved => Some(o.approved > 0 && o.changes_requested == 0),
-            Review::Required => None,
+            "unknown" => Some(false),
+            "changes" => Some(o.changes_requested > 0),
+            "approved" => Some(o.approved > 0 && o.changes_requested == 0),
+            _ => None,
         },
     }
+}
+
+/// `:activity` (NEX-159): an event of my world.
+const EVENT_FIELDS: &[Field] = &[
+    text("actor"),
+    text("repo"),
+    text("org"),
+    values(
+        "kind",
+        &[
+            "push",
+            "force-push",
+            "merge",
+            "queue-merge",
+            "new-branch",
+            "deleted-branch",
+        ],
+    ),
+    text("ref"),
+    text("pr"),
+    values("is", &["new"]),
+];
+
+/// An event's kind as `kind:` names it; `None` for a kind ngt does not
+/// know yet.
+fn event_kind(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "push" => "push",
+        "force_push" => "force-push",
+        "pr_merge" => "merge",
+        "merge_queue_merge" => "queue-merge",
+        "branch_creation" => "new-branch",
+        "branch_deletion" => "deleted-branch",
+        _ => return None,
+    })
+}
+
+/// `refs/heads/main` as `main`, `refs/tags/v1` as `v1`.
+fn short_ref(git_ref: &str) -> &str {
+    git_ref
+        .strip_prefix("refs/heads/")
+        .or_else(|| git_ref.strip_prefix("refs/tags/"))
+        .unwrap_or(git_ref)
+}
+
+/// `pr:` and `#n`: a PR number, whole. `None`: the row's PR is not known.
+fn pr_is(pr: Option<u64>, n: &Needle) -> Option<bool> {
+    pr.map(|p| {
+        let p = p.to_string();
+        n.is(&p) || n.is(&format!("#{p}"))
+    })
+}
+
+impl Fields for crate::events::FeedRow {
+    const FIELDS: &'static [Field] = EVENT_FIELDS;
+    const AT: &'static str = "actor";
+
+    fn plain(&self, n: &Needle) -> bool {
+        let e = &self.event;
+        n.has(&self.repo)
+            || n.has(short_ref(&e.git_ref))
+            || e.actor_login.as_deref().is_some_and(|a| n.has(a))
+            || event_kind(&e.kind).is_some_and(|k| n.has(k))
+            || self.pr.is_some_and(|p| n.has(&format!("#{p}")))
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        let e = &self.event;
+        Some(match field {
+            "actor" => e.actor_login.as_deref().is_some_and(|a| n.has(a)),
+            "repo" => n.has(&self.repo),
+            "org" => owner(&self.repo).is_some_and(|o| n.has(o)),
+            "ref" => n.has(short_ref(&e.git_ref)),
+            // Not known: none, or not in the cache (NEX-162).
+            "pr" => return pr_is(self.pr, n),
+            _ => return None,
+        })
+    }
+
+    fn value(&self, field: &str, value: &str, _now_ms: i64) -> Option<bool> {
+        match (field, value) {
+            ("kind", v) => Some(event_kind(&self.event.kind) == Some(v)),
+            ("is", "new") => Some(self.new),
+            _ => None,
+        }
+    }
+}
+
+/// `:landed` (NEX-159): a commit on a default branch.
+const LANDED_FIELDS: &[Field] = &[
+    text("author"),
+    text("actor"),
+    text("repo"),
+    text("org"),
+    values("kind", &["merge", "queue-merge", "push", "force-push"]),
+    text("pr"),
+    values(
+        "ci",
+        &["pass", "fail", "running", "cancelled", "none", "unknown"],
+    ),
+    values("is", &["released", "reverted", "revert", "direct"]),
+];
+
+impl crate::landed::LandedRow {
+    /// Who wrote it: its PR's author when known (NEX-162), else the
+    /// commit's.
+    fn author(&self) -> Option<&str> {
+        self.pr_facts
+            .as_ref()
+            .map_or(self.author_login.as_deref(), |f| f.author_login.as_deref())
+    }
+}
+
+impl Fields for crate::landed::LandedRow {
+    const FIELDS: &'static [Field] = LANDED_FIELDS;
+    const AT: &'static str = "author";
+
+    fn plain(&self, n: &Needle) -> bool {
+        use crate::landed::PrLink;
+        n.has(&self.repo)
+            || n.has(&self.headline)
+            || self.pr_facts.as_ref().is_some_and(|f| n.has(&f.title))
+            || self.author().is_some_and(|a| n.has(a))
+            || matches!(self.pr, PrLink::Pr(p) if n.has(&format!("#{p}")))
+            || n.has(&self.oid.chars().take(7).collect::<String>())
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        use crate::landed::PrLink;
+        Some(match field {
+            "author" => self.author().is_some_and(|a| n.has(a)),
+            "actor" => self.actor_login.as_deref().is_some_and(|a| n.has(a)),
+            "repo" => n.has(&self.repo),
+            "org" => owner(&self.repo).is_some_and(|o| n.has(o)),
+            "pr" => match self.pr {
+                PrLink::Pr(p) => return pr_is(Some(p), n),
+                PrLink::None => false,
+                PrLink::Unknown => return None,
+            },
+            _ => return None,
+        })
+    }
+
+    fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
+        use crate::landed::{Ci, PrLink, Release, RevertLink};
+        match (field, value) {
+            ("kind", v) => Some(event_kind(&self.kind) == Some(v)),
+            ("ci", v) => {
+                let ci = self.ci_at(now_ms);
+                if ci == Ci::Unknown {
+                    return (v == "unknown").then_some(true);
+                }
+                Some(match v {
+                    "pass" => ci == Ci::Pass,
+                    "fail" => ci == Ci::Fail,
+                    "running" => ci == Ci::Running,
+                    "cancelled" => ci == Ci::Cancelled,
+                    "none" => ci == Ci::NoRuns,
+                    _ => false,
+                })
+            }
+            ("is", "released") => match self.release {
+                Release::Tag { .. } => Some(true),
+                Release::NotYet | Release::NoReleases => Some(false),
+                Release::Unknown => None,
+            },
+            ("is", "reverted" | "revert") => {
+                let link = if value == "reverted" {
+                    &self.reverted_by
+                } else {
+                    &self.reverts
+                };
+                match link {
+                    RevertLink::Commit { .. } => Some(true),
+                    RevertLink::None => Some(false),
+                    RevertLink::Unknown => None,
+                }
+            }
+            // Reached the branch without a PR (NEX-162).
+            ("is", "direct") => match self.pr {
+                _ if self.no_pr() => Some(true),
+                PrLink::Pr(_) => Some(false),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// `:next` (NEX-159): the PR fields, why it waits, and new activity.
+const NEXT_FIELDS: &[Field] = &[
+    text("author"),
+    text("repo"),
+    text("org"),
+    text("label"),
+    values("is", &["draft", "open", "bot", "conflict", "new"]),
+    values("ci", CI),
+    values("review", REVIEW),
+    values(
+        "reason",
+        &[
+            "review-requested",
+            "re-review",
+            "changes",
+            "ci-failed",
+            "blocked",
+            "queue",
+            "ready",
+        ],
+    ),
+];
+
+impl Fields for crate::next::NextRow {
+    const FIELDS: &'static [Field] = NEXT_FIELDS;
+    const AT: &'static str = "author";
+
+    fn plain(&self, n: &Needle) -> bool {
+        self.pr.plain(n)
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        self.pr.text(field, n)
+    }
+
+    fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
+        use crate::next::Reason;
+        match (field, value) {
+            // GitHub's flag follows the notification thread (NEX-119):
+            // only `false` says something, so `true` is "nothing new
+            // known".
+            ("is", "new") => self
+                .pr
+                .details
+                .as_ref()
+                .and_then(|d| d.read_by_viewer)
+                .map(|read| !read),
+            ("reason", v) => Some(self.reasons.iter().any(|r| {
+                v == match r {
+                    Reason::ReviewRequested => "review-requested",
+                    Reason::ReReview => "re-review",
+                    Reason::ChangesRequestedOnMine => "changes",
+                    Reason::CiFailedOnMine => "ci-failed",
+                    Reason::Blocked(_) => "blocked",
+                    Reason::InMergeQueue(_) => "queue",
+                    Reason::ReadyToMerge => "ready",
+                }
+            })),
+            _ => self.pr.value(field, value, now_ms),
+        }
+    }
+}
+
+/// One item of the `:ci` board (NEX-159).
+#[derive(Debug, Clone, Copy)]
+pub enum BoardItem<'a> {
+    /// My PR whose CI fails, runs or waits.
+    Mine(&'a crate::ci::BoardRow),
+    /// A default branch that is red, or passed only on a retry.
+    Branch {
+        row: &'a crate::ci::BranchRow,
+        red: bool,
+    },
+    /// My PR in a merge queue.
+    Queue(&'a crate::ci::QueueRow),
+}
+
+const BOARD_FIELDS: &[Field] = &[
+    text("author"),
+    text("repo"),
+    text("org"),
+    values("kind", &["pr", "branch", "queue"]),
+    values("ci", &["fail", "running", "waiting", "pass", "retried"]),
+];
+
+impl BoardItem<'_> {
+    fn repo(&self) -> &str {
+        match self {
+            Self::Mine(r) => &r.pr.pr_ref.full_name,
+            Self::Branch { row, .. } => &row.tip.repo,
+            Self::Queue(q) => &q.pr.pr_ref.full_name,
+        }
+    }
+
+    fn author(&self) -> Option<&str> {
+        match self {
+            Self::Mine(r) => r.pr.author_login.as_deref(),
+            Self::Branch { row, .. } => row.tip.author(),
+            Self::Queue(q) => q.pr.author_login.as_deref(),
+        }
+    }
+}
+
+impl Fields for BoardItem<'_> {
+    const FIELDS: &'static [Field] = BOARD_FIELDS;
+    const AT: &'static str = "author";
+
+    fn plain(&self, n: &Needle) -> bool {
+        match self {
+            Self::Mine(r) => r.pr.plain(n),
+            Self::Queue(q) => q.pr.plain(n),
+            Self::Branch { row, .. } => {
+                let tip = &row.tip;
+                tip.plain(n)
+            }
+        }
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        Some(match field {
+            "author" => self.author().is_some_and(|a| n.has(a)),
+            "repo" => n.has(self.repo()),
+            "org" => owner(self.repo()).is_some_and(|o| n.has(o)),
+            _ => return None,
+        })
+    }
+
+    fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
+        use CiState::{Error, Expected, Failure, Pending, Success};
+        let state = |s: Option<CiState>| match s {
+            Some(Failure | Error) => "fail",
+            Some(Pending) => "running",
+            Some(Expected) => "waiting",
+            Some(Success) => "pass",
+            None => "none",
+        };
+        match (field, self) {
+            ("kind", Self::Mine(_)) => Some(value == "pr"),
+            ("kind", Self::Branch { .. }) => Some(value == "branch"),
+            ("kind", Self::Queue(_)) => Some(value == "queue"),
+            ("ci", Self::Mine(r)) => Some(state(Some(r.ci)) == value),
+            // Red now, or green on a retry that ngt saw fail first.
+            ("ci", Self::Branch { red: true, .. }) => Some(value == "fail"),
+            ("ci", Self::Branch { red: false, .. }) => Some(matches!(value, "pass" | "retried")),
+            ("ci", Self::Queue(q)) => match q.pr.details.as_ref().map(|d| d.ci(now_ms)) {
+                Some(CiNow::Known(s)) => Some(state(s) == value),
+                None | Some(CiNow::Unknown(_)) => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// One field's values among the rows shown, each with how many of them
+/// the word it writes would keep (NEX-159): the most first, then by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facets {
+    pub repo: Vec<(String, usize)>,
+    pub org: Vec<(String, usize)>,
+    pub author: Vec<(String, usize)>,
+    pub label: Vec<(String, usize)>,
+}
+
+impl Facets {
+    /// The facets of `prs`, each counted as the filter counts the word
+    /// it writes ([`facet_word`]): text fields match a part of the text,
+    /// so `author:lena` also counts `lenab`'s PRs. A deleted author
+    /// counts nowhere. A value the grammar cannot write as one word (it
+    /// holds `|` or `"`) is left out.
+    pub fn of<'a>(prs: impl IntoIterator<Item = &'a PrSummary>) -> Self {
+        let prs: Vec<&PrSummary> = prs.into_iter().collect();
+        let repo = single(&prs, |p| Some(p.pr_ref.full_name.as_str()));
+        let org = single(&prs, |p| owner(&p.pr_ref.full_name));
+        let author = single(&prs, |p| p.author_login.as_deref());
+        // Each label and the rows that have it.
+        let mut distinct: Vec<(&str, String)> = Vec::new();
+        let mut rows_of: Vec<Vec<usize>> = Vec::new();
+        let mut index = std::collections::HashMap::new();
+        for (row, p) in prs.iter().enumerate() {
+            for l in &p.labels {
+                let at = *index.entry(l.name.as_str()).or_insert_with(|| {
+                    distinct.push((l.name.as_str(), l.name.to_lowercase()));
+                    rows_of.push(Vec::new());
+                    distinct.len() - 1
+                });
+                rows_of[at].push(row);
+            }
+        }
+        // A PR counts once for a word, however many of its labels match.
+        let mut counted = vec![usize::MAX; prs.len()];
+        let mut label: Vec<(String, usize)> = holders(&distinct)
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| writable(distinct[*i].0))
+            .map(|(i, held)| {
+                let mut count = 0;
+                for row in held.iter().flat_map(|&j| &rows_of[j]) {
+                    if counted[*row] != i {
+                        counted[*row] = i;
+                        count += 1;
+                    }
+                }
+                (distinct[i].0.to_owned(), count)
+            })
+            .collect();
+        order(&mut label);
+        Self {
+            repo,
+            org,
+            author,
+            label,
+        }
+    }
+
+    /// Each field with its values, in the popup's order.
+    pub fn fields(&self) -> [(&'static str, &[(String, usize)]); 4] {
+        [
+            ("repo", &self.repo),
+            ("org", &self.org),
+            ("author", &self.author),
+            ("label", &self.label),
+        ]
+    }
+}
+
+/// A facet value the grammar can write as one word.
+fn writable(v: &str) -> bool {
+    !v.is_empty() && !v.contains(['|', '"'])
+}
+
+/// The needle that `field:v` parses to.
+fn needle(v: &str) -> Needle {
+    needles(v).pop().expect("a writable value has one choice")
+}
+
+/// The most rows first, then by name.
+fn order(v: &mut [(String, usize)]) {
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+}
+
+/// A field with one value per row: each value's word counted from the
+/// count of each distinct value, so the work grows with the values, not
+/// the rows.
+fn single<'a>(
+    prs: &[&'a PrSummary],
+    get: impl Fn(&'a PrSummary) -> Option<&'a str>,
+) -> Vec<(String, usize)> {
+    let mut exact: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for p in prs {
+        if let Some(v) = get(p) {
+            *exact.entry(v).or_default() += 1;
+        }
+    }
+    let (values, counts): (Vec<(&str, String)>, Vec<usize>) = exact
+        .into_iter()
+        .map(|(v, n)| ((v, v.to_lowercase()), n))
+        .unzip();
+    let mut out: Vec<(String, usize)> = holders(&values)
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| writable(values[*i].0))
+        .map(|(i, held)| {
+            let count = held.iter().map(|&j| counts[j]).sum();
+            (values[i].0.to_owned(), count)
+        })
+        .collect();
+    order(&mut out);
+    out
+}
+
+/// For each value (as typed, and in lower case), the values whose text
+/// holds its word's needle, itself too: what the filter would match.
+/// Each pair is tried, or, when that is more work, each part of each
+/// value is looked up among the needles: a section of 1,000 PRs can have
+/// 1,000 authors, and the popup opens on a key (NEX-159).
+fn holders(values: &[(&str, String)]) -> Vec<Vec<usize>> {
+    use std::collections::HashMap;
+    let needles: Vec<Option<Needle>> = values
+        .iter()
+        .map(|(v, _)| writable(v).then(|| needle(v)))
+        .collect();
+    let d = values.len();
+    let parts: usize = values
+        .iter()
+        .map(|(v, _)| {
+            let l = v.chars().count();
+            l * (l + 1)
+        })
+        .sum();
+    if d.saturating_mul(d) <= parts {
+        return needles
+            .iter()
+            .map(|n| match n {
+                None => Vec::new(),
+                Some(n) => (0..d)
+                    .filter(|&j| n.has_lower(values[j].0, &values[j].1))
+                    .collect(),
+            })
+            .collect();
+    }
+    let mut by_text: HashMap<(&str, bool), Vec<usize>> = HashMap::new();
+    for (i, n) in needles.iter().enumerate() {
+        if let Some(n) = n {
+            by_text
+                .entry((n.text.as_str(), n.case_sensitive))
+                .or_default()
+                .push(i);
+        }
+    }
+    let mut out = vec![Vec::new(); d];
+    for (j, (w, low)) in values.iter().enumerate() {
+        let mut seen: Vec<usize> = Vec::new();
+        // A needle with an upper-case letter matches case; others match
+        // the lower-case text.
+        for (text, case_sensitive) in [(*w, true), (low.as_str(), false)] {
+            let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+            for (k, &from) in starts.iter().enumerate() {
+                for &to in starts[k + 1..].iter().chain(std::iter::once(&text.len())) {
+                    if let Some(found) = by_text.get(&(&text[from..to], case_sensitive)) {
+                        for &i in found {
+                            if !seen.contains(&i) {
+                                seen.push(i);
+                                out[i].push(j);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The word a facet writes: `repo:cli/cli`, `label:"good first issue"`.
+/// Text fields match a part of their text, so `repo:cli/cli` also keeps
+/// `cli/cli-extra`; the facet's count says how many rows it keeps.
+pub fn facet_word(field: &str, value: &str) -> String {
+    quote(&format!("{field}:{value}"))
+}
+
+/// `line` with `word` added, or removed when it is there (NEX-159): the
+/// filter text stays the truth, and a second choice undoes the first.
+pub fn toggle_word(line: &str, word: &str) -> String {
+    let mut ws: Vec<String> = words(line).iter().map(|w| quote(w)).collect();
+    match ws.iter().position(|w| w == word) {
+        Some(at) => {
+            ws.remove(at);
+        }
+        None => ws.push(word.to_owned()),
+    }
+    ws.join(" ")
 }
 
 #[cfg(test)]
@@ -676,5 +1364,381 @@ mod tests {
             f.highlights(),
             [("Token", true), ("lena", false), ("org", false)]
         );
+    }
+
+    /// NEX-159: quotes keep spaces in a value, and only when they close.
+    #[test]
+    fn quotes_keep_spaces_and_words_read_back() {
+        assert_eq!(
+            words(r#"label:"good first issue" fix "#),
+            ["label:good first issue", "fix"]
+        );
+        assert_eq!(words(r#"say "hi"#), ["say", "\"hi"], "no closing quote");
+        assert_eq!(words(r#""a b" """#), ["a b"], "empty quotes are nothing");
+        let mut rows = rows();
+        rows[1].labels.push(Label {
+            name: "good first issue".into(),
+            color: "000000".into(),
+        });
+        assert_eq!(hits_in(&rows, r#"label:"good first issue""#), [34]);
+        assert_eq!(hits_in(&rows, r#"-label:"first issue""#), [12, 56]);
+        assert_eq!(
+            quote("label:good first issue"),
+            r#"label:"good first issue""#
+        );
+        assert_eq!(quote("-label:a b"), r#"-label:"a b""#);
+        assert_eq!(quote("a b"), r#""a b""#);
+        assert_eq!(quote("repo:x"), "repo:x");
+        let shown = shown_words::<PrSummary>(r#"fix -is:draft @lena label:"a b" state:x"#);
+        let chips: Vec<(&str, bool)> = shown.iter().map(|w| (w.text.as_str(), w.field)).collect();
+        assert_eq!(
+            chips,
+            [
+                ("fix", false),
+                ("-is:draft", true),
+                ("@lena", true),
+                (r#"label:"a b""#, true),
+                ("state:x", false),
+            ]
+        );
+    }
+
+    /// NEX-159: a facet's count is how many shown rows the word it writes
+    /// keeps, as the filter reads it; choosing it again removes it.
+    #[test]
+    fn facet_counts_are_what_their_word_keeps() {
+        let mut rows = rows();
+        rows.push(pr("org/api-v2", 78, "Port", "lenab", &["bugfix", "bug"]));
+        rows.push(pr("other/web", 90, "Docs", "Lena", &["good first issue"]));
+        let mut gone = pr("org/web", 91, "Old", "x", &["a|b"]);
+        gone.author_login = None;
+        rows.push(gone);
+        let f = Facets::of(&rows);
+        assert_eq!(
+            f.repo,
+            [
+                ("org/api".to_owned(), 3),
+                ("org/web".to_owned(), 2),
+                ("org/api-v2".to_owned(), 1),
+                ("other/web".to_owned(), 1),
+            ]
+        );
+        assert_eq!(f.org, [("org".to_owned(), 5), ("other".to_owned(), 1)]);
+        assert_eq!(f.author[0], ("lena".to_owned(), 3), "lena, lenab, Lena");
+        assert!(f.author.contains(&("Lena".to_owned(), 1)), "smart case");
+        assert!(!f.author.iter().any(|(a, _)| a == "x"), "deleted");
+        assert!(f.label.contains(&("bug".to_owned(), 2)), "a PR counts once");
+        assert!(!f.label.iter().any(|(l, _)| l == "a|b"), "not writable");
+        for (field, values) in f.fields() {
+            for (value, count) in values {
+                let word = facet_word(field, value);
+                assert_eq!(hits_in(&rows, &word).len(), *count, "{word}");
+            }
+        }
+        assert_eq!(
+            facet_word("label", "good first issue"),
+            r#"label:"good first issue""#
+        );
+        let line = toggle_word("fix  @lena", "repo:org/api");
+        assert_eq!(line, "fix @lena repo:org/api");
+        assert_eq!(toggle_word(&line, "repo:org/api"), "fix @lena");
+        let line = toggle_word("", r#"label:"good first issue""#);
+        assert_eq!(hits_in(&rows, &line), [90]);
+        assert_eq!(toggle_word(&line, r#"label:"good first issue""#), "");
+    }
+
+    /// NEX-159: many values take the other way of counting (each part of
+    /// each value looked up); it counts as the filter does too.
+    #[test]
+    fn many_facets_count_as_the_filter_does() {
+        let rows: Vec<PrSummary> = (0..300u64)
+            .map(|i| {
+                let author = match i % 3 {
+                    0 => format!("a-{i}"),
+                    1 => format!("A-{}", i / 7),
+                    _ => format!("ü-{}", i % 11),
+                };
+                let mut p = pr("o/r", i, "t", &author, &[]);
+                p.labels = [format!("l-{}", i % 40), format!("L-{}", i % 9)]
+                    .into_iter()
+                    .map(|name| Label {
+                        name,
+                        color: "000000".into(),
+                    })
+                    .collect();
+                p
+            })
+            .collect();
+        let mut values: Vec<&str> = rows
+            .iter()
+            .map(|p| p.author_login.as_deref().unwrap())
+            .collect();
+        values.sort_unstable();
+        values.dedup();
+        let d = values.len();
+        let parts: usize = values
+            .iter()
+            .map(|v| v.chars().count() * (v.chars().count() + 1))
+            .sum();
+        assert!(d * d > parts, "this test takes the parts way");
+        let f = Facets::of(&rows);
+        assert!(f.author.len() > 100 && f.label.len() > 40);
+        for field in ["author", "label"] {
+            let values = if field == "author" {
+                &f.author
+            } else {
+                &f.label
+            };
+            for (value, count) in values {
+                let word = facet_word(field, value);
+                assert_eq!(hits_in(&rows, &word).len(), *count, "{word}");
+            }
+        }
+    }
+
+    use crate::events::{EventRecord, FeedRow};
+    use crate::landed::{Ci as LandedCi, LandedRow, PrLink, Release, RevertLink};
+
+    fn event(n: u64, repo: &str, kind: &str, git_ref: &str, actor: Option<&str>) -> FeedRow {
+        FeedRow {
+            event: EventRecord {
+                key: format!("activity:{n}"),
+                repo_db_id: 1,
+                kind: kind.into(),
+                git_ref: git_ref.into(),
+                before_oid: None,
+                after_oid: Some("a".repeat(40)),
+                actor_login: actor.map(str::to_owned),
+                actor_db_id: None,
+                occurred_at: String::new(),
+                occurred_at_ms: 0,
+            },
+            repo: repo.into(),
+            seq: n as i64,
+            new: false,
+            pr: None,
+            commits: None,
+        }
+    }
+
+    fn query<R: Fields>(rows: &[R], line: &str, key: impl Fn(&R) -> u64) -> Vec<u64> {
+        let f = Query::<R>::parse(line).unwrap();
+        rows.iter().filter(|r| f.matches(r, NOW)).map(key).collect()
+    }
+
+    /// NEX-159: the activity feed's own fields. An event whose PR is not
+    /// known is in neither `pr:12` nor `-pr:12`.
+    #[test]
+    fn activity_rows_filter_by_their_own_fields() {
+        let mut rows = vec![
+            event(1, "org/api", "push", "refs/heads/main", Some("lena")),
+            event(
+                2,
+                "org/web",
+                "force_push",
+                "refs/heads/fix-x",
+                Some("mkoenig"),
+            ),
+            event(3, "other/api", "pr_merge", "refs/heads/main", None),
+            event(
+                4,
+                "org/api",
+                "branch_creation",
+                "refs/heads/wip",
+                Some("lena"),
+            ),
+            event(5, "org/api", "some_new_kind", "refs/tags/v1", Some("bot")),
+        ];
+        rows[0].pr = Some(12);
+        rows[1].pr = Some(34);
+        rows[3].new = true;
+        let ids = |line: &str| query(&rows, line, |r: &FeedRow| r.seq as u64);
+        assert_eq!(ids("@lena"), [1, 4]);
+        assert_eq!(ids("actor:lena"), [1, 4]);
+        assert_eq!(ids("-actor:lena"), [2, 3, 5], "a deleted user is not lena");
+        assert_eq!(ids("org:org"), [1, 2, 4, 5]);
+        assert_eq!(ids("-org:org"), [3]);
+        assert_eq!(ids("kind:force-push|merge"), [2, 3]);
+        assert_eq!(ids("-kind:push"), [2, 3, 4, 5], "a new kind is not push");
+        assert_eq!(ids("ref:main"), [1, 3]);
+        assert_eq!(ids("ref:v1"), [5], "tags too");
+        assert_eq!(ids("pr:12"), [1]);
+        assert_eq!(ids("pr:#34"), [2]);
+        assert_eq!(ids("-pr:12"), [2], "unknown PRs match no side");
+        assert_eq!(ids("is:new"), [4]);
+        assert_eq!(ids("-is:new"), [1, 2, 3, 5]);
+        assert_eq!(ids("#12 api"), [1], "plain terms");
+        assert_eq!(ids("force-push"), [2], "the kind as text");
+        assert!(
+            Query::<FeedRow>::parse("label:x")
+                .unwrap_err()
+                .contains("actor:, repo:, org:, kind:, ref:, pr:, is:")
+        );
+        assert!(
+            Query::<FeedRow>::parse("kind:pushed")
+                .unwrap_err()
+                .contains("kind:push|force-push")
+        );
+    }
+
+    fn landed(n: u64, repo: &str, pr: PrLink, ci: LandedCi) -> LandedRow {
+        LandedRow {
+            repo: repo.into(),
+            oid: format!("{n:0>40}"),
+            headline: format!("commit {n}"),
+            author_login: Some("lena".into()),
+            landed_at_ms: NOW - 3_600_000,
+            kind: "pr_merge".into(),
+            actor_login: Some("merger".into()),
+            position: 0,
+            pr,
+            ci,
+            failed: vec![],
+            release: Release::Unknown,
+            red: vec![],
+            reverts: RevertLink::None,
+            reverted_by: RevertLink::None,
+            retention: Retention { days: Some(90) },
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
+        }
+    }
+
+    /// NEX-159: landed commits' own fields: CI as shown (an old "no runs"
+    /// is unknown, NEX-75), releases, reverts and direct pushes, each
+    /// unknown on neither side.
+    #[test]
+    fn landed_rows_filter_by_their_own_fields() {
+        let mut rows = vec![
+            landed(1, "org/api", PrLink::Pr(12), LandedCi::Fail),
+            landed(2, "org/web", PrLink::None, LandedCi::Pass),
+            landed(3, "org/api", PrLink::Unknown, LandedCi::NoRuns),
+            landed(4, "org/api", PrLink::Pr(40), LandedCi::NoRuns),
+        ];
+        rows[3].landed_at_ms = NOW - 200 * DAY_MS;
+        rows[0].release = Release::Tag {
+            name: "v1".into(),
+            prerelease: false,
+        };
+        rows[1].release = Release::NotYet;
+        rows[0].reverted_by = RevertLink::Commit {
+            oid: "b".repeat(40),
+            pr: PrLink::Unknown,
+        };
+        rows[2].reverted_by = RevertLink::Unknown;
+        rows[0].pr_facts = Some(crate::landed::PrFacts {
+            title: "Fix the race".into(),
+            author_login: Some("mkoenig".into()),
+        });
+        rows[2].kind = "merge_queue_merge".into();
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
+        assert_eq!(ids("@mkoenig"), [1], "the PR's author when known");
+        assert_eq!(ids("author:lena"), [2, 3, 4]);
+        assert_eq!(ids("actor:merger"), [1, 2, 3, 4]);
+        assert_eq!(ids("kind:queue-merge"), [3]);
+        assert_eq!(ids("ci:fail"), [1]);
+        assert_eq!(ids("ci:none"), [3]);
+        assert_eq!(ids("ci:unknown"), [4], "no runs on an old commit");
+        assert_eq!(ids("-ci:fail"), [2, 3], "unknown on no side");
+        assert_eq!(ids("pr:12"), [1]);
+        assert_eq!(ids("-pr:12"), [2, 4], "an unknown PR on no side");
+        assert_eq!(ids("is:released"), [1]);
+        assert_eq!(ids("-is:released"), [2], "unknown releases on no side");
+        assert_eq!(ids("is:reverted"), [1]);
+        assert_eq!(ids("-is:reverted"), [2, 4]);
+        assert_eq!(ids("is:direct"), [2]);
+        assert_eq!(ids("-is:direct"), [1, 4], "an unknown PR on no side");
+        assert_eq!(ids("race"), [1], "the PR title");
+        assert_eq!(ids("#40"), [4]);
+    }
+
+    /// NEX-159: `:next` takes the PR fields, why it waits and new
+    /// activity; "read" from GitHub is not known to be "nothing new".
+    #[test]
+    fn next_rows_filter_by_reason_and_new_activity() {
+        use crate::next::{NextRow, Reason};
+        let row = |n: u64, reasons: Vec<Reason>, read: Option<Option<bool>>| {
+            let mut p = pr("org/api", n, "t", "lena", &[]);
+            if let Some(read) = read {
+                let mut d = details(Some(CiState::Failure), None, None);
+                d.read_by_viewer = read;
+                p.details = Some(d);
+            }
+            NextRow {
+                pr: p,
+                reasons,
+                facts_at_ms: None,
+                not_seen_since_ms: None,
+            }
+        };
+        let rows = vec![
+            row(1, vec![Reason::ReviewRequested], Some(Some(false))),
+            row(2, vec![Reason::ReReview], Some(Some(true))),
+            row(3, vec![Reason::CiFailedOnMine], Some(None)),
+            row(4, vec![Reason::ReadyToMerge], None),
+        ];
+        let ids = |line: &str| query(&rows, line, |r: &NextRow| r.pr.id.number);
+        assert_eq!(ids("reason:review-requested|re-review"), [1, 2]);
+        assert_eq!(ids("-reason:ready"), [1, 2, 3]);
+        assert_eq!(ids("is:new"), [1]);
+        assert_eq!(ids("-is:new"), [2], "not read: no side");
+        assert_eq!(ids("ci:fail"), [1, 2, 3]);
+        assert_eq!(ids("ci:unknown"), [4]);
+        assert_eq!(ids("@lena #3"), [3]);
+    }
+
+    /// NEX-159: the `:ci` board's items: kind, CI, and the PR author or
+    /// the branch tip's.
+    #[test]
+    fn board_items_filter_by_kind_and_ci() {
+        use crate::ci::{BoardRow, BranchRow, QueueRow, RedSince};
+        let mine = BoardRow {
+            pr: pr("org/api", 1, "Fix", "lena", &[]),
+            ci: CiState::Pending,
+            detail: None,
+        };
+        let mut tip = landed(2, "org/web", PrLink::Pr(9), LandedCi::Fail);
+        tip.author_login = Some("mkoenig".into());
+        let red = BranchRow {
+            tip,
+            newer: 0,
+            red_since: RedSince::Unknown,
+        };
+        let queued = QueueRow {
+            pr: pr("other/api", 3, "Queue me", "lena", &[]),
+            entry: crate::merge::QueueEntry {
+                position: 1,
+                state: "QUEUED".into(),
+                eta_secs: None,
+            },
+            read_at_ms: NOW,
+        };
+        let items = vec![
+            BoardItem::Mine(&mine),
+            BoardItem::Branch {
+                row: &red,
+                red: true,
+            },
+            BoardItem::Queue(&queued),
+        ];
+        let ids = |line: &str| {
+            query(&items, line, |i: &BoardItem| match i {
+                BoardItem::Mine(_) => 1,
+                BoardItem::Branch { .. } => 2,
+                BoardItem::Queue(_) => 3,
+            })
+        };
+        assert_eq!(ids("kind:branch|queue"), [2, 3]);
+        assert_eq!(ids("ci:running"), [1]);
+        assert_eq!(ids("-ci:fail"), [1], "the queued PR's CI is not read");
+        assert_eq!(ids("@mkoenig"), [2]);
+        assert_eq!(ids("org:org"), [1, 2]);
+        assert_eq!(ids("queue"), [3], "plain: the title");
     }
 }

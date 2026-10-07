@@ -1288,6 +1288,11 @@ impl App {
         if self.typing() && (has_letter(&GLOBAL[index]) || index == BACK) {
             return false;
         }
+        // The view runs this key itself now (Esc clears a feed's filter,
+        // NEX-159): the header must not say the global action.
+        if keys::shadowed(self.top(), &GLOBAL[index]) {
+            return false;
+        }
         match index {
             BACK | BACK_KEY => self.stack.len() > 1,
             FORWARD => !self.forward.is_empty(),

@@ -12,6 +12,7 @@ pub mod command_bar;
 pub mod diff;
 mod doc;
 pub mod doctor;
+pub mod filter_line;
 pub mod input;
 pub mod landed;
 pub mod list_view;

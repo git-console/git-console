@@ -17,6 +17,7 @@ use ngt_core::cache::{
 };
 use ngt_core::config::{IconSet, Palette};
 use ngt_core::session::{Command, LIST_LIMIT, Update};
+use ngt_core::sort::{By, Order};
 use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
 use ngt_tui::app::App;
 use ngt_tui::terminal::draw_synced;
@@ -1811,8 +1812,10 @@ fn ctrl_d_hides_drafts_and_counts_them() {
 #[test]
 fn the_saved_draft_choice_applies_per_account() {
     let mut h = Harness::new(IconSet::Unicode).with(normal());
-    h.app
-        .update(&Update::Prefs(ngt_core::prefs::Prefs { hide_drafts: true }));
+    h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+        hide_drafts: true,
+        ..Default::default()
+    }));
     let screen = h.screen(200, 20);
     assert!(!numbers_on(&screen).contains(&9921), "{screen}");
     assert!(screen.contains("drafts hidden (1)"), "{screen}");
@@ -1849,6 +1852,180 @@ fn drafts_hidden_snapshots() {
     });
     ctrl_d(&mut h);
     insta::assert_snapshot!("list_only_drafts_hidden_80x24", h.screen(80, 24));
+}
+
+/// NEX-159: `s` opens the orders; a choice sorts the section in memory,
+/// says so in the header and asks the session to save it for the
+/// section. CI not known (2210, never read) sorts last both ways.
+#[test]
+fn s_sorts_the_section_and_saves_it_per_section() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let screen = h.screen(200, 20);
+    assert!(screen.contains("sort: updated ▾"), "{screen}");
+    // 311 is chosen before the sort.
+    for _ in 0..3 {
+        h.press(KeyCode::Down);
+    }
+    h.press(KeyCode::Char('s'));
+    let screen = h.screen(200, 20);
+    assert!(screen.contains("sort · j/k move"), "{screen}");
+    assert!(screen.contains("failing first"), "{screen}");
+    for _ in 0..3 {
+        h.press(KeyCode::Char('j'));
+    }
+    h.press(KeyCode::Enter);
+    let screen = h.screen(200, 20);
+    assert_eq!(
+        numbers_on(&screen),
+        [4812, 1204, 9921, 4807, 311, 57, 2210],
+        "{screen}"
+    );
+    assert!(screen.contains("sort: ci ▾"), "{screen}");
+    let key = ngt_core::session::Section::review_queue().key;
+    let ci = Order {
+        by: By::Ci,
+        reverse: false,
+    };
+    assert!(commands_of(&mut h).contains(&Command::Sort {
+        section: key.clone(),
+        order: ci,
+    }));
+    // The first row of the new order is chosen, so the top is in view.
+    h.press(KeyCode::Enter);
+    assert_eq!(h.opened_id().map(|id| id.number), Some(4812));
+    h.press(KeyCode::Esc);
+    // The last row turns the order round; unknown stays last.
+    h.press(KeyCode::Char('s'));
+    for _ in 0..9 {
+        h.press(KeyCode::Down);
+    }
+    h.press(KeyCode::Enter);
+    let screen = h.screen(200, 20);
+    assert_eq!(
+        numbers_on(&screen),
+        [57, 4807, 311, 9921, 4812, 1204, 2210],
+        "{screen}"
+    );
+    assert!(screen.contains("sort: ci ▴"), "{screen}");
+    // Esc and q close it and change nothing.
+    for close in [KeyCode::Esc, KeyCode::Char('q')] {
+        h.press(KeyCode::Char('s'));
+        h.press(KeyCode::Char('j'));
+        h.press(close);
+        assert!(!h.app.should_quit());
+        let screen = h.screen(200, 20);
+        assert!(!screen.contains("sort · j/k"), "{screen}");
+        assert_eq!(numbers_on(&screen)[0], 57, "{screen}");
+    }
+    // Another section has its own order.
+    h.press(KeyCode::Tab);
+    assert!(h.screen(200, 20).contains("sort: updated ▾"));
+    h.press(KeyCode::BackTab);
+    assert!(h.screen(200, 20).contains("sort: ci ▴"));
+}
+
+/// NEX-159: the saved order comes back with the account's choices.
+#[test]
+fn a_saved_order_applies_to_its_section() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let mut prefs = ngt_core::prefs::Prefs::default();
+    prefs.set_sort(
+        &ngt_core::session::Section::review_queue().key,
+        Order {
+            by: By::Created,
+            reverse: true,
+        },
+    );
+    h.app.update(&Update::Prefs(prefs));
+    let mut view = normal();
+    for (i, p) in view.prs.iter_mut().enumerate() {
+        p.created_at_ms = NOW - i as i64 * DAY;
+    }
+    let h = h.with(view);
+    let screen = h.screen(200, 20);
+    assert!(screen.contains("sort: created ▾"), "{screen}");
+    assert_eq!(
+        numbers_on(&screen),
+        [4812, 9921, 4807, 311, 1204, 57, 2210],
+        "newest first"
+    );
+}
+
+/// The facet popup open, with `text` typed.
+fn facets(text: &str) -> Harness {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('f'));
+    type_text(&mut h, text);
+    h
+}
+
+/// NEX-159: `f` lists the repos, orgs, authors and labels of the rows
+/// shown, each with how many rows its word keeps. A choice writes the
+/// word into the `/` text, which shows it as a chip; choosing it again
+/// takes it out.
+#[test]
+fn f_counts_facets_and_writes_a_word_into_the_filter() {
+    let mut h = facets("");
+    let screen = h.screen(200, 40);
+    assert!(screen.contains("filter · type to find"), "{screen}");
+    assert!(screen.contains("org/api-gateway  2"), "{screen}");
+    assert!(screen.contains("dependencies  1"), "{screen}");
+    assert!(screen.contains("org  7"), "{screen}");
+    type_text(&mut h, "gateway");
+    h.press(KeyCode::Enter);
+    let screen = h.screen(200, 20);
+    assert_eq!(numbers_on(&screen), [4812, 4807], "{screen}");
+    assert!(
+        screen.contains("/[repo:org/api-gateway] (2 of 7)"),
+        "{screen}"
+    );
+    // The `/` text is the truth: it holds the word, and more can follow.
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, " rate");
+    let screen = h.screen(200, 20);
+    assert_eq!(numbers_on(&screen), [4807], "{screen}");
+    h.press(KeyCode::Enter);
+    // Counted over the rows shown: only 4807 now.
+    h.press(KeyCode::Char('f'));
+    let screen = h.screen(200, 40);
+    assert!(screen.contains("jdoe  1"), "{screen}");
+    assert!(!screen.contains("mkoenig"), "{screen}");
+    type_text(&mut h, "gateway");
+    h.press(KeyCode::Enter);
+    let screen = h.screen(200, 20);
+    assert!(screen.contains("/rate (2 of 7)"), "{screen}");
+    // A label with a space is quoted; Esc closes and changes nothing.
+    let mut h = facets("depend");
+    h.press(KeyCode::Enter);
+    assert_eq!(numbers_on(&h.screen(200, 20)), [311]);
+    let mut h = facets("akira");
+    h.press(KeyCode::Esc);
+    assert_eq!(numbers_on(&h.screen(200, 20)).len(), 7);
+    assert!(!h.app.should_quit());
+}
+
+/// NEX-159: the popups and the chips, at both sizes and in ascii.
+#[test]
+fn facet_and_sort_snapshots() {
+    for (name, icons, w, ht) in [
+        ("80x24", IconSet::Unicode, 80, 24),
+        ("200x50", IconSet::Unicode, 200, 50),
+        ("ascii_80x24", IconSet::Ascii, 80, 24),
+    ] {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('f'));
+        insta::assert_snapshot!(format!("facets_{name}"), h.screen(w, ht));
+        type_text(&mut h, "org/api");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste(" -is:draft fix");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('s'));
+        h.press(KeyCode::Char('j'));
+        insta::assert_snapshot!(format!("sort_{name}"), h.screen(w, ht));
+        h.press(KeyCode::Enter);
+        insta::assert_snapshot!(format!("chips_sorted_{name}"), h.screen(w, ht));
+    }
 }
 
 /// NEX-41: a paste lands in the filter as one line; Esc clears the filter.
@@ -4468,6 +4645,9 @@ mod activity_view {
         h.app.update(&Update::Activity(Box::new(feed())));
         let screen = h.screen(200, 50);
         assert!(screen.contains("4 new since you looked 3h ago"), "{screen}");
+        // Keys come first in the header (NEX-55): with `/` (NEX-159) the
+        // breadcrumb has its whole room from 220 columns.
+        let screen = h.screen(220, 50);
         let head = screen.lines().next().unwrap_or_default();
         assert!(
             head.contains("· activity ") && !head.contains('›'),
@@ -5687,6 +5867,27 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 h.press(KeyCode::Char(':'));
                 type_text(&mut h, "pr show");
                 h.press(KeyCode::Enter);
+                h
+            }),
+        ),
+        // NEX-159: the list's facets and orders.
+        (
+            "facet popup",
+            true,
+            Box::new(|| {
+                let mut h = Harness::new(IconSet::Unicode).with(normal());
+                h.press(KeyCode::Char('f'));
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
+        (
+            "sort popup",
+            false,
+            Box::new(|| {
+                let mut h = Harness::new(IconSet::Unicode).with(normal());
+                h.press(KeyCode::Char('s'));
+                h.press(KeyCode::Down);
                 h
             }),
         ),
@@ -9605,5 +9806,139 @@ mod change_areas {
         assert!(screen.contains("src/session/ +3"), "{screen}");
         assert!(!h.screen(219, 16).contains("AREA"));
         insta::assert_snapshot!(screen);
+    }
+}
+
+/// NEX-159: `/` in the feeds, with each feed's own fields. The row at the
+/// bottom counts what passes of what was read; a value that is not known
+/// is in neither a term nor its negation.
+mod feed_filters {
+    use super::*;
+
+    /// `line` applied with `/` and Enter on the view `open` gives.
+    fn filtered(open: fn(IconSet) -> Harness, line: &str) -> String {
+        let mut h = open(IconSet::Unicode);
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste(line);
+        h.press(KeyCode::Enter);
+        h.screen(200, 50)
+    }
+
+    /// The count on the filter's row: `(2 of 7)`.
+    fn count(screen: &str) -> String {
+        let row = screen
+            .lines()
+            .find(|l| l.contains(" of ") && l.contains("esc clears"))
+            .unwrap_or_else(|| panic!("no filter row in\n{screen}"));
+        let from = row.rfind('(').unwrap();
+        row[from..=row[from..].find(')').unwrap() + from].to_owned()
+    }
+
+    #[test]
+    fn activity_filters_by_actor_kind_ref_pr_and_new() {
+        let open = super::activity_view::opened;
+        let s = filtered(open, "@lena-s");
+        assert_eq!(count(&s), "(2 of 7)", "{s}");
+        assert!(s.contains("fix-race") && !s.contains("BagToad"), "{s}");
+        assert!(s.contains("/[@lena-s] (2 of 7)"), "{s}");
+        assert_eq!(count(&filtered(open, "-kind:push")), "(3 of 7)");
+        assert_eq!(count(&filtered(open, "kind:merge|queue-merge")), "(2 of 7)");
+        assert_eq!(count(&filtered(open, "ref:main")), "(2 of 7)");
+        assert_eq!(count(&filtered(open, "pr:4812")), "(1 of 7)");
+        // Four events name no PR: not known, so not "not 4812".
+        assert_eq!(count(&filtered(open, "-pr:4812")), "(2 of 7)");
+        assert_eq!(count(&filtered(open, "is:new org:org")), "(2 of 7)");
+        let s = filtered(open, "-org:org|cli");
+        assert!(s.contains("No event matches /-org:org|cli"), "{s}");
+        // Esc clears the filter; then Esc goes back as before.
+        let mut h = open(IconSet::Unicode);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "kind:pushed");
+        let s = h.screen(200, 50);
+        assert!(s.contains("unknown `kind:pushed`"), "{s}");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(200, 50).contains("esc clears"));
+    }
+
+    #[test]
+    fn landed_filters_by_ci_pr_and_release() {
+        let open = super::landed_view::opened;
+        assert_eq!(count(&filtered(open, "ci:fail")), "(1 of 5)");
+        // d's CI is not known: in neither side.
+        assert_eq!(count(&filtered(open, "-ci:fail")), "(3 of 5)");
+        assert_eq!(count(&filtered(open, "-pr:4812")), "(3 of 5)");
+        assert_eq!(count(&filtered(open, "is:direct")), "(2 of 5)");
+        assert_eq!(count(&filtered(open, "-is:released")), "(2 of 5)");
+        assert_eq!(count(&filtered(open, "repo:web-app hotfix")), "(2 of 5)");
+    }
+
+    #[test]
+    fn next_filters_by_reason_new_and_ci() {
+        let open = super::next_view::with_queue;
+        let s = filtered(open, "reason:re-review");
+        assert_eq!(count(&s), "(2 of 6)", "{s}");
+        assert_eq!(numbers_on(&s), [4812, 1204], "{s}");
+        assert_eq!(count(&filtered(open, "is:new")), "(1 of 6)");
+        // Not read: no side; GitHub's "read" is "nothing new known".
+        assert_eq!(count(&filtered(open, "-is:new")), "(1 of 6)");
+        // 2210's CI was never read.
+        assert_eq!(count(&filtered(open, "-ci:fail")), "(3 of 6)");
+        // The filter stays on the other tab.
+        let mut h = open(IconSet::Unicode);
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste("@nobody");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('2'));
+        assert_eq!(count(&h.screen(200, 50)), "(0 of 1)");
+    }
+
+    #[test]
+    fn ci_board_filters_by_kind_ci_and_author() {
+        let open = super::ci_board::shown;
+        assert_eq!(count(&filtered(open, "ci:fail")), "(4 of 8)");
+        assert_eq!(count(&filtered(open, "-ci:fail")), "(4 of 8)");
+        let s = filtered(open, "kind:queue");
+        assert_eq!(count(&s), "(1 of 8)", "{s}");
+        assert!(s.contains("4 items hidden by the filter"), "{s}");
+        assert!(s.contains("3 items hidden by the filter"), "{s}");
+        assert_eq!(count(&filtered(open, "@sam-k")), "(3 of 8)");
+        assert_eq!(count(&filtered(open, "org:cli")), "(1 of 8)");
+    }
+
+    /// The filter's row while typing and once applied.
+    #[test]
+    fn feed_filter_snapshots() {
+        type Open = fn(IconSet) -> Harness;
+        let views: [(&str, Open, &str); 4] = [
+            (
+                "activity",
+                super::activity_view::opened,
+                "org:org -kind:push",
+            ),
+            ("landed", super::landed_view::opened, "-ci:fail @lena-s"),
+            (
+                "next",
+                super::next_view::with_queue,
+                "reason:re-review|blocked",
+            ),
+            ("ci_board", super::ci_board::shown, "-kind:branch"),
+        ];
+        for (view, open, line) in views {
+            for (size, icons, w, ht) in [
+                ("80x24", IconSet::Unicode, 80, 24),
+                ("200x50", IconSet::Unicode, 200, 50),
+                ("ascii_80x24", IconSet::Ascii, 80, 24),
+            ] {
+                let mut h = open(icons);
+                h.press(KeyCode::Char('/'));
+                h.app.handle_paste(line);
+                if size == "80x24" {
+                    insta::assert_snapshot!(format!("{view}_typing_{size}"), h.screen(w, ht));
+                }
+                h.press(KeyCode::Enter);
+                insta::assert_snapshot!(format!("{view}_filtered_{size}"), h.screen(w, ht));
+            }
+        }
     }
 }

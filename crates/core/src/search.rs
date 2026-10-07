@@ -10,8 +10,162 @@
 //!
 //! Every term is quoted, so FTS5 syntax typed by the user (`OR`, `NEAR`,
 //! `title:`, `*`, `"`) is text, never an operator.
+//!
+//! Qualifiers (NEX-159) use the `/` filter's words and test stored
+//! columns, not the indexes: `author:`, `repo:`, `org:`, `is:pr|commit`,
+//! `is:open|closed|merged|draft`, `#123` and `since:7d`, with `|` for OR
+//! and `-` to exclude. A value the cache does not know (a landed commit's
+//! PR state, a PR number GitHub did not link) matches neither a qualifier
+//! nor its negation. Every other word is a term, as before.
 
 use crate::cache::PrSummary;
+
+/// A qualifier's text test: a part of the column, smart case as in the
+/// `/` filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Needle {
+    /// Lower-cased unless `case_sensitive`.
+    pub text: String,
+    pub case_sensitive: bool,
+}
+
+/// What a qualifier tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Test {
+    /// The PR's author, or the landed commit's.
+    Author(Vec<Needle>),
+    /// A part of `owner/name`.
+    Repo(Vec<Needle>),
+    /// A part of the owner.
+    Org(Vec<Needle>),
+    /// `is:`: each of `IS`.
+    Is(Vec<&'static str>),
+    /// `#123`: the PR's number, or the PR a commit landed through.
+    Number(u64),
+    /// `since:7d`: updated (a PR) or landed (a commit) at this time or
+    /// later, in UTC milliseconds.
+    Since(i64),
+}
+
+/// One qualifier, maybe negated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Qualifier {
+    pub test: Test,
+    pub negate: bool,
+}
+
+/// The values of `is:` in a search.
+pub const IS: &[&str] = &["pr", "commit", "open", "closed", "merged", "draft"];
+
+/// A parsed search: its terms for the indexes, and its qualifiers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Query {
+    pub terms: Vec<Term>,
+    pub qualifiers: Vec<Qualifier>,
+}
+
+impl Query {
+    /// Nothing to find: no term that can match, and no qualifier.
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty() && self.qualifiers.is_empty()
+    }
+
+    /// Parse `input` as of `now_ms`. Only the qualifier names above are
+    /// qualifiers: any other `name:value` is a term, as before NEX-159.
+    /// A qualifier with a value it does not take is an error.
+    pub fn parse(input: &str, now_ms: i64) -> Result<Self, String> {
+        let mut rest = Vec::new();
+        let mut qualifiers = Vec::new();
+        for word in input.split_whitespace() {
+            match qualifier(word, now_ms)? {
+                Some(q) => qualifiers.push(q),
+                None => rest.push(word),
+            }
+        }
+        Ok(Self {
+            terms: terms(&rest.join(" ")),
+            qualifiers,
+        })
+    }
+}
+
+fn qualifier_needles(value: &str) -> Vec<Needle> {
+    value
+        .split('|')
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            let case_sensitive = v.chars().any(char::is_uppercase);
+            Needle {
+                text: if case_sensitive {
+                    v.to_owned()
+                } else {
+                    v.to_lowercase()
+                },
+                case_sensitive,
+            }
+        })
+        .collect()
+}
+
+/// `30m`, `12h`, `7d` or `2w` back from `now_ms`.
+fn since(value: &str, now_ms: i64) -> Result<i64, String> {
+    let bad = || format!("`since:{value}` is not a time; use since:30m, 12h, 7d or 2w");
+    let unit_at = value.char_indices().next_back().map_or(0, |(at, _)| at);
+    let (n, unit) = value.split_at(unit_at);
+    let n: i64 = n.parse().map_err(|_| bad())?;
+    let ms = match unit {
+        "m" => n.checked_mul(60_000),
+        "h" => n.checked_mul(3_600_000),
+        "d" => n.checked_mul(86_400_000),
+        "w" => n.checked_mul(7 * 86_400_000),
+        _ => None,
+    }
+    .filter(|ms| *ms > 0)
+    .ok_or_else(bad)?;
+    Ok(now_ms.saturating_sub(ms))
+}
+
+/// `word` as a qualifier; `None` when it is a term.
+fn qualifier(word: &str, now_ms: i64) -> Result<Option<Qualifier>, String> {
+    let (negate, bare) = match word.strip_prefix('-') {
+        Some(rest) if !rest.is_empty() => (true, rest),
+        _ => (false, word),
+    };
+    let has = |v: &str| v.split('|').any(|c| !c.is_empty());
+    let test = if let Some(n) = bare.strip_prefix('#') {
+        if !n.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(None);
+        }
+        match n.parse::<u64>() {
+            Ok(n) if n > 0 => Test::Number(n),
+            _ => return Ok(None),
+        }
+    } else {
+        let Some((name, value)) = bare.split_once(':').filter(|(_, v)| has(v)) else {
+            return Ok(None);
+        };
+        match name {
+            "author" => Test::Author(qualifier_needles(value)),
+            "repo" => Test::Repo(qualifier_needles(value)),
+            "org" => Test::Org(qualifier_needles(value)),
+            "is" => Test::Is(
+                value
+                    .split('|')
+                    .filter(|v| !v.is_empty())
+                    .map(|v| {
+                        IS.iter()
+                            .find(|k| **k == v)
+                            .copied()
+                            .ok_or_else(|| format!("unknown `is:{v}`; use is:{}", IS.join("|")))
+                    })
+                    .collect::<Result<_, _>>()?,
+            ),
+            "since" => Test::Since(since(value, now_ms)?),
+            _ => return Ok(None),
+        }
+    };
+    Ok(Some(Qualifier { test, negate }))
+}
 
 /// The most hits a search returns; `Found::total` counts them all.
 pub const LIMIT: usize = 200;
@@ -293,6 +447,70 @@ mod tests {
             (t[0].words.as_deref(), t[0].trigram.as_deref()),
             (None, Some(r#""+++""#))
         );
+    }
+
+    /// NEX-159: only the known names are qualifiers; every other word
+    /// stays a quoted term, `-` included.
+    #[test]
+    fn qualifiers_are_known_names_and_the_rest_are_terms() {
+        let q = Query::parse(
+            "token -author:lena repo:a|b #12 -is:draft since:2h title:x --json -x",
+            10_000_000,
+        )
+        .unwrap();
+        let texts: Vec<&str> = q.terms.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["token", "title:x", "--json", "-x"]);
+        assert_eq!(
+            q.qualifiers,
+            [
+                Qualifier {
+                    test: Test::Author(vec![Needle {
+                        text: "lena".into(),
+                        case_sensitive: false
+                    }]),
+                    negate: true,
+                },
+                Qualifier {
+                    test: Test::Repo(vec![
+                        Needle {
+                            text: "a".into(),
+                            case_sensitive: false
+                        },
+                        Needle {
+                            text: "b".into(),
+                            case_sensitive: false
+                        },
+                    ]),
+                    negate: false,
+                },
+                Qualifier {
+                    test: Test::Number(12),
+                    negate: false,
+                },
+                Qualifier {
+                    test: Test::Is(vec!["draft"]),
+                    negate: true,
+                },
+                Qualifier {
+                    test: Test::Since(10_000_000 - 2 * 3_600_000),
+                    negate: false,
+                },
+            ]
+        );
+        assert_eq!(q.terms[1].words.as_deref(), Some(r#""title:x"*"#));
+        assert!(
+            Query::parse("author: #x #0", 0)
+                .unwrap()
+                .qualifiers
+                .is_empty()
+        );
+        assert!(
+            Query::parse("is:ready", 0)
+                .unwrap_err()
+                .contains("is:pr|commit")
+        );
+        assert!(Query::parse("since:last", 0).is_err());
+        assert!(Query::parse("author:lena", 0).unwrap().terms.is_empty());
     }
 
     #[test]

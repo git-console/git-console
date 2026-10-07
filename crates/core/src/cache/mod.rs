@@ -743,10 +743,22 @@ impl Cache {
             .await
     }
 
-    /// Local search over every cached PR (NEX-32). See [`read::search`].
+    /// Local search over every cached PR (NEX-32), as of the wall clock.
+    /// See [`read::search`].
     pub async fn search(&self, input: String, limit: usize) -> Result<crate::search::Found> {
+        self.search_at(input, limit, crate::time::now_ms()).await
+    }
+
+    /// Local search; `since:` counts back from `now_ms` (NEX-159). A
+    /// qualifier with a value it does not take is `Error::Usage`.
+    pub async fn search_at(
+        &self,
+        input: String,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<crate::search::Found> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::search(conn, &host, &input, limit))
+        self.call(move |conn| read::search(conn, &host, &input, limit, now_ms))
             .await
     }
 

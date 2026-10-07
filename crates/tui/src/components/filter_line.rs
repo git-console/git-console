@@ -1,0 +1,208 @@
+//! The `/` filter of a list (NEX-41, NEX-159): the text being typed, the
+//! last filter that parsed, and how it shows. The PR list and the feeds
+//! (activity, landed, `:next`, `:ci`) share it, so the keys, the error and
+//! the count of hidden rows are the same in each. The grammar is
+//! `ngt_core::filter`; each kind of row names its own fields.
+
+use crossterm::event::{KeyCode, KeyEvent};
+use ngt_core::filter::{Fields, Query, shown_words};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+
+use super::input::{LineInput, Outcome};
+use super::text::{clean, width};
+use crate::theme::Theme;
+
+/// What a key did to the filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The applied filter changed: filter the rows again.
+    Changed,
+    /// Nothing for the rows: the text has an error, the cursor moved, or
+    /// Enter left the input.
+    Kept,
+    /// Esc, or Enter on an empty line: no filter.
+    Cleared,
+    /// Up or Down: the owner moves its selection.
+    Move(KeyCode),
+}
+
+pub struct FilterLine<R: ?Sized> {
+    input: LineInput,
+    /// The error of the current text, if it does not parse.
+    error: Option<String>,
+    /// The last filter that parsed; the list shows its result.
+    applied: Query<R>,
+    /// The input has focus: keys type into it.
+    editing: bool,
+}
+
+impl<R: Fields + ?Sized> Default for FilterLine<R> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<R: Fields + ?Sized> FilterLine<R> {
+    /// An empty filter with the keys, as `/` opens it.
+    pub fn new() -> Self {
+        Self {
+            input: LineInput::default(),
+            error: None,
+            applied: Query::default(),
+            editing: true,
+        }
+    }
+
+    pub fn applied(&self) -> &Query<R> {
+        &self.applied
+    }
+
+    pub fn text(&self) -> &str {
+        self.input.value()
+    }
+
+    pub fn editing(&self) -> bool {
+        self.editing
+    }
+
+    /// `/` again: the keys go back to the input.
+    pub fn edit(&mut self) {
+        self.editing = true;
+    }
+
+    /// The list takes the keys again; the filter stays.
+    pub fn stop_editing(&mut self) {
+        self.editing = false;
+    }
+
+    /// Replace the text (a facet chosen, NEX-159). `true` when the applied
+    /// filter changed.
+    pub fn set_text(&mut self, text: &str) -> bool {
+        self.input.set(text);
+        self.parse()
+    }
+
+    /// Parse the text; on success it is the filter.
+    fn parse(&mut self) -> bool {
+        match Query::parse(self.input.value()) {
+            Ok(parsed) => {
+                self.error = None;
+                let changed = parsed != self.applied;
+                self.applied = parsed;
+                changed
+            }
+            // Keep showing the last good result; the line shows the error.
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// A key while the input has focus.
+    pub fn key(&mut self, key: KeyEvent) -> Step {
+        match self.input.handle_key(key) {
+            Outcome::Changed if self.parse() => Step::Changed,
+            Outcome::Changed | Outcome::Moved => Step::Kept,
+            Outcome::Submit if self.input.value().trim().is_empty() => Step::Cleared,
+            Outcome::Submit => {
+                self.editing = false;
+                Step::Kept
+            }
+            Outcome::Cancel => Step::Cleared,
+            Outcome::Other => match key.code {
+                KeyCode::Up | KeyCode::Down => Step::Move(key.code),
+                _ => Step::Kept,
+            },
+        }
+    }
+
+    /// Pasted text while the input has focus.
+    pub fn paste(&mut self, text: &str) -> Step {
+        if self.input.paste(text) == Outcome::Changed && self.parse() {
+            Step::Changed
+        } else {
+            Step::Kept
+        }
+    }
+
+    /// Something to show: a filter, or the input.
+    pub fn shown(&self) -> bool {
+        self.editing || !self.applied.is_empty()
+    }
+
+    /// `/[repo:x] fix (12 of 347) `: each field term a chip, then how many
+    /// rows pass of how many there are, so hidden rows are always counted.
+    /// While the text does not parse, the count is the last good
+    /// filter's, and says so (NEX-55).
+    pub fn chips(&self, t: &Theme, shown: usize, total: usize) -> Vec<Span<'static>> {
+        let mut spans = vec![Span::styled("/", t.key)];
+        for (i, w) in shown_words::<R>(self.input.value()).into_iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(" "));
+            }
+            let text = clean(&w.text);
+            if w.field {
+                // Brackets mark a chip without colour (ADR 0005).
+                spans.push(Span::styled(format!("[{text}]"), t.key));
+            } else {
+                spans.push(Span::styled(text, t.key));
+            }
+        }
+        let last_good = if self.error.is_some() {
+            "last good filter: "
+        } else {
+            ""
+        };
+        spans.push(Span::styled(
+            format!(" ({last_good}{shown} of {total}) "),
+            t.key,
+        ));
+        spans
+    }
+
+    /// `/… (12 of 347) `: the count alone, where the words do not fit.
+    pub fn count_only(&self, t: &Theme, shown: usize, total: usize) -> Vec<Span<'static>> {
+        let last_good = if self.error.is_some() {
+            "last good filter: "
+        } else {
+            ""
+        };
+        vec![Span::styled(
+            format!("/{} ({last_good}{shown} of {total}) ", t.icons.ellipsis),
+            t.key,
+        )]
+    }
+
+    /// The input on one row, with the error after it.
+    pub fn render_input(&self, frame: &mut Frame, area: Rect, t: &Theme) {
+        let err = self.error.as_deref().map(|e| format!("  {e}"));
+        let err_cells = err.as_deref().map_or(0, width);
+        let [field, note] = Layout::horizontal([
+            Constraint::Fill(1),
+            Constraint::Length(u16::try_from(err_cells).unwrap_or(0)),
+        ])
+        .areas(area);
+        self.input
+            .render(frame, field, Span::styled(" /", t.key), Style::new());
+        if let Some(err) = err {
+            frame.render_widget(Line::styled(err, t.alert), note);
+        }
+    }
+
+    /// The row a feed gives its filter (NEX-159): the input while typing,
+    /// else the chips and the count, and how to clear it.
+    pub fn render_row(&self, frame: &mut Frame, area: Rect, t: &Theme, shown: usize, total: usize) {
+        if self.editing {
+            self.render_input(frame, area, t);
+            return;
+        }
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(self.chips(t, shown, total));
+        spans.push(Span::styled("· esc clears", t.dim));
+        frame.render_widget(Line::from(spans), area);
+    }
+}

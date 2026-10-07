@@ -18,6 +18,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::filter_line::{self, FilterLine};
 use super::status::Fresh;
 use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx};
@@ -93,6 +94,19 @@ const KEYS: &[Entry] = &[
         label: "other tab",
         priority: HELP_ONLY,
     },
+    // NEX-159: the list's `/`, with `reason:` and `is:new`.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 4,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+    },
     crate::keys::COPY,
 ];
 
@@ -104,6 +118,8 @@ const SYNC: usize = 4;
 const ENDS: usize = 5;
 const BROWSE: usize = 6;
 const SWITCH: usize = 7;
+const FILTER: usize = 8;
+const CLEAR: usize = 9;
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
@@ -119,6 +135,12 @@ pub struct NextView {
     snoozed: bool,
     sel: usize,
     top: Cell<usize>,
+    /// The `/` filter (NEX-159), and the positions in the tab's rows
+    /// that pass it.
+    query: Option<FilterLine<NextRow>>,
+    passing: Vec<usize>,
+    /// The time of the last frame: `ci:` filters on the CI shown then.
+    now_ms: Cell<i64>,
 }
 
 impl Default for NextView {
@@ -136,10 +158,14 @@ impl NextView {
             snoozed: false,
             sel: 0,
             top: Cell::new(0),
+            query: None,
+            passing: Vec::new(),
+            now_ms: Cell::new(0),
         }
     }
 
-    fn rows(&self) -> &[NextRow] {
+    /// The tab's rows, before the filter.
+    fn tab_rows(&self) -> &[NextRow] {
         match &self.shown {
             Some(s) if self.snoozed => &s.snoozed,
             Some(s) => &s.queue.rows,
@@ -147,8 +173,49 @@ impl NextView {
         }
     }
 
+    /// The tab's rows that pass the filter.
+    fn rows(&self) -> Vec<&NextRow> {
+        let all = self.tab_rows();
+        self.passing.iter().filter_map(|&i| all.get(i)).collect()
+    }
+
     fn chosen(&self) -> Option<&NextRow> {
-        self.rows().get(self.sel)
+        self.passing
+            .get(self.sel)
+            .and_then(|&i| self.tab_rows().get(i))
+    }
+
+    /// Apply the `/` filter to the tab's rows (NEX-159); the cursor stays
+    /// on `keep` when it passes.
+    fn refilter(&mut self, keep: Option<ngt_proto::PrId>) {
+        let filter = self.query.as_ref().map(FilterLine::applied);
+        let now = self.now_ms.get();
+        self.passing = self
+            .tab_rows()
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| filter.is_none_or(|f| f.matches(r, now)))
+            .map(|(i, _)| i)
+            .collect();
+        self.keep(keep);
+    }
+
+    /// A step of the `/` filter (NEX-159).
+    fn filter_step(&mut self, step: filter_line::Step) -> Action {
+        let before = self.chosen().map(|r| r.pr.id.clone());
+        match step {
+            filter_line::Step::Changed => self.refilter(before),
+            filter_line::Step::Cleared => {
+                self.query = None;
+                self.refilter(before);
+            }
+            filter_line::Step::Move(KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
+            filter_line::Step::Move(_) => {
+                self.sel = (self.sel + 1).min(self.passing.len().saturating_sub(1));
+            }
+            filter_line::Step::Kept => {}
+        }
+        Action::Consumed
     }
 
     /// The reasons in words: `review requested`, `blocked: conflicts`.
@@ -307,10 +374,12 @@ impl NextView {
 
     /// Keep the cursor on the same PR when the rows change.
     fn keep(&mut self, before: Option<ngt_proto::PrId>) {
-        self.sel = before
-            .and_then(|id| self.rows().iter().position(|r| r.pr.id == id))
+        let rows = self.rows();
+        let sel = before
+            .and_then(|id| rows.iter().position(|r| r.pr.id == id))
             .unwrap_or(0)
-            .min(self.rows().len().saturating_sub(1));
+            .min(rows.len().saturating_sub(1));
+        self.sel = sel;
     }
 }
 
@@ -370,7 +439,35 @@ impl Component for NextView {
     }
 
     fn available(&self, index: usize) -> bool {
-        matches!(index, SYNC | TABS | SWITCH) || self.chosen().is_some()
+        match index {
+            SYNC | TABS | SWITCH | FILTER => true,
+            CLEAR => self.query.is_some(),
+            _ => self.chosen().is_some(),
+        }
+    }
+
+    fn typing(&self) -> bool {
+        self.query.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    fn handle_key(&mut self, key: KeyEvent) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key);
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.paste(text);
+                self.filter_step(step)
+            }
+            None => Action::None,
+        }
     }
 
     /// The stalest search says how old the queue is; one that never
@@ -395,7 +492,7 @@ impl Component for NextView {
     }
 
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
-        let len = self.rows().len();
+        let len = self.passing.len();
         match (index, key.code) {
             (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
             (MOVE, _) => self.sel = (self.sel + 1).min(len.saturating_sub(1)),
@@ -424,9 +521,16 @@ impl Component for NextView {
                     self.snoozed = snoozed;
                     self.sel = 0;
                     self.top.set(0);
+                    self.refilter(None);
                 }
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),
+            (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => {
+                let before = self.chosen().map(|r| r.pr.id.clone());
+                self.query = None;
+                self.refilter(before);
+            }
             (BROWSE, _) => {
                 return self.chosen().map_or(Action::Consumed, |r| {
                     Action::Send(Command::Browse(Page::Pr {
@@ -452,7 +556,7 @@ impl Component for NextView {
             self.shown = Some(Arc::clone(shown));
             self.syncing = *syncing;
             self.problem = problem.clone();
-            self.keep(before);
+            self.refilter(before);
         }
         if let Update::NextFailed { problem } = event {
             self.syncing = false;
@@ -474,10 +578,35 @@ impl Component for NextView {
         let [top, body] =
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
+        self.now_ms.set(ctx.now_ms);
         if self.shown.is_none() {
             return;
         }
+        // The filter's row at the bottom (NEX-159): what it hides is
+        // always counted.
+        let body = match &self.query {
+            Some(q) if q.shown() => {
+                let [body, row] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                q.render_row(frame, row, t, self.passing.len(), self.tab_rows().len());
+                body
+            }
+            _ => body,
+        };
         let rows = self.rows();
+        if rows.is_empty() && !self.tab_rows().is_empty() {
+            frame.render_widget(
+                Line::styled(
+                    format!(
+                        "   No PR matches /{}. Esc clears the filter.",
+                        clean(self.query.as_ref().map_or("", FilterLine::text))
+                    ),
+                    t.dim,
+                ),
+                body,
+            );
+            return;
+        }
         if rows.is_empty() {
             let text = if self.snoozed {
                 "   No PR is snoozed."
