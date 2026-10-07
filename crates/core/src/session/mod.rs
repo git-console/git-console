@@ -1087,7 +1087,14 @@ enum Done<P> {
         Result<()>,
     ),
     /// A prepare, and the cache of the account it read for.
-    Prepared(WriteTarget, WriteKind, PathBuf, Result<WriteContext>),
+    /// With the PR as read again for a merge (NEX-167).
+    Prepared(
+        WriteTarget,
+        WriteKind,
+        PathBuf,
+        Result<WriteContext>,
+        Option<Box<crate::cache::PrView>>,
+    ),
     /// A write, the result, and whether fetching the PR again worked.
     Written(Box<Write>, Result<()>, Result<()>),
 }
@@ -1899,10 +1906,42 @@ impl<P: Provider + Send + Sync> Session<P> {
             )));
         }
         self.prepared = None;
+        let clock = self.clock;
         // The user waits for each write step (NEX-154).
         Ok(Box::pin(as_user(async move {
-            let result = provider.write_context(&target.node_id).await;
-            Done::Prepared(target, kind, cache.path().to_owned(), result)
+            let path = cache.path().to_owned();
+            // A merge goes only when the merge line says ready (NEX-167):
+            // read the PR again first, so the line is the host's now.
+            let pr = if kind == WriteKind::Merge {
+                let started = clock();
+                let read = match provider.pr_detail(&target.node_id).await {
+                    Ok(detail) => match cache.record_pr_detail(started, detail).await {
+                        Ok(()) => cache.get_pr(target.pr.clone()).await,
+                        Err(e) => Err(e),
+                    },
+                    Err(e) => Err(e),
+                };
+                match read {
+                    Ok(Some(pr)) => Some(Box::new(pr)),
+                    Ok(None) => {
+                        let e = Error::NotFound {
+                            what: "the PR in the cache".into(),
+                        };
+                        return Done::Prepared(target, kind, path, Err(e), None);
+                    }
+                    Err(e) => return Done::Prepared(target, kind, path, Err(e), None),
+                }
+            } else {
+                None
+            };
+            let result = provider
+                .write_context(&target.node_id, None)
+                .await
+                .map(|mut ctx| {
+                    ctx.line = pr.as_deref().map(review::MergeLine::of);
+                    ctx
+                });
+            Done::Prepared(target, kind, path, result, pr)
         })))
     }
 
@@ -1912,9 +1951,16 @@ impl<P: Provider + Send + Sync> Session<P> {
         kind: WriteKind,
         cache: PathBuf,
         result: Result<WriteContext>,
+        pr: Option<Box<crate::cache::PrView>>,
     ) -> bool {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true; // for an account no longer on screen
+        }
+        // The PR view shows the merge line the dialog acts on.
+        if let Some(pr) = pr
+            && !self.send(Update::Pr(pr)).await
+        {
+            return false;
         }
         let u = match result {
             Ok(context) => match review::refusal(kind, &context) {
@@ -4024,7 +4070,7 @@ pub async fn run<P, C, F>(
             done = async { write_pending.as_mut().expect("guarded").await }, if write_pending.is_some() => {
                 write_pending = None;
                 match done {
-                    Done::Prepared(target, kind, cache, result) => s.prepared_done(target, kind, cache, result).await,
+                    Done::Prepared(target, kind, cache, result, pr) => s.prepared_done(target, kind, cache, result, pr).await,
                     Done::Written(w, result, refreshed) => s.written(w, result, refreshed).await,
                     Done::RerunPrepared(pr, cache, result) => s.rerun_prepared(pr, cache, result).await,
                     Done::Rerun(plan, outcome, refreshed) => s.rerun_done(plan, outcome, refreshed).await,

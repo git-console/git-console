@@ -217,10 +217,17 @@ impl Provider for GitHub {
         since::since_review(&self.client, node_id, reviewed).await
     }
 
-    async fn write_context(&self, node_id: &str) -> Result<ngt_core::review::WriteContext> {
+    async fn write_context(
+        &self,
+        node_id: &str,
+        login: Option<&str>,
+    ) -> Result<ngt_core::review::WriteContext> {
         let answer = self
             .client
-            .graphql::<write::ContextData>(write::CONTEXT, serde_json::json!({ "id": node_id }))
+            .graphql::<write::ContextData>(
+                write::CONTEXT,
+                serde_json::json!({ "id": node_id, "login": login }),
+            )
             .await?;
         write::to_context(self.client.host(), answer.data)
     }

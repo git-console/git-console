@@ -2643,6 +2643,7 @@ mod writes {
             is_draft: false,
             pending: None,
             reviewers,
+            ..WriteContext::default()
         }
     }
 
@@ -9806,6 +9807,202 @@ mod change_areas {
         assert!(screen.contains("src/session/ +3"), "{screen}");
         assert!(!h.screen(219, 16).contains("AREA"));
         insta::assert_snapshot!(screen);
+    }
+}
+
+/// NEX-167: merge (`m`), close and reopen (`x`), and a review request from
+/// anyone the repo can assign (`R`). Each asks first; only `y` sends.
+mod merge_writes {
+    use super::writes::{context, loaded, prepared};
+    use super::*;
+    use ngt_core::merge::{Blocker, Verdict};
+    use ngt_core::review::{
+        MergeContext, MergeLine, MergeMethod, Reviewer, WriteContext, WriteKind,
+    };
+
+    fn sent(h: &mut Harness) -> Vec<ngt_core::review::Write> {
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Write(w) => Some(*w),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the session sends for a ready PR on a repo that squashes.
+    fn ready() -> WriteContext {
+        WriteContext {
+            state: Some(ngt_proto::PrState::Open),
+            merge: Some(MergeContext {
+                default_method: Some(MergeMethod::Squash),
+                allowed: vec![MergeMethod::Squash],
+                ..MergeContext::default()
+            }),
+            line: Some(MergeLine {
+                head: Some("0123456789abcdef".into()),
+                verdict: Verdict::Ready,
+                blockers: vec![],
+            }),
+            ..context(vec![])
+        }
+    }
+
+    fn merging(icons: IconSet) -> Harness {
+        let mut h = if icons == IconSet::Unicode {
+            loaded()
+        } else {
+            let mut a = Harness::new(icons).with(normal());
+            a.press(KeyCode::Enter);
+            let mut v = with_detail(MIN);
+            v.summary.details.as_mut().unwrap().head_sha = Some("0123456789abcdef".into());
+            a.app.update(&Update::Pr(Box::new(v)));
+            let _ = commands_of(&mut a);
+            a
+        };
+        h.press(KeyCode::Char('m'));
+        assert_eq!(prepared(&mut h, ready()), WriteKind::Merge);
+        h
+    }
+
+    /// The dialog says how the PR merges and that it is bound to the
+    /// head; `y` sends that merge once.
+    #[test]
+    fn m_merges_the_repos_way_after_asking() {
+        let mut h = merging(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("Merge"), "{screen}");
+        assert!(screen.contains("squash merge"), "{screen}");
+        insta::assert_snapshot!("confirm_merge_80x24", screen);
+        insta::assert_snapshot!("confirm_merge_200x50", h.screen(200, 50));
+        insta::assert_snapshot!(
+            "confirm_merge_ascii_80x24",
+            merging(IconSet::Ascii).screen(80, 24)
+        );
+        assert!(sent(&mut h).is_empty(), "nothing before y");
+        h.press(KeyCode::Char('y'));
+        let w = sent(&mut h);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].kind, WriteKind::Merge);
+        assert_eq!(w[0].context.head_oid, "0123456789abcdef");
+        h.app.update(&Update::Written {
+            target: w[0].target.clone(),
+            kind: WriteKind::Merge,
+            refresh_failed: None,
+        });
+        assert!(h.screen(120, 24).contains("merged; the PR below is fresh"));
+    }
+
+    /// A merge the session refused shows why in the dialog; nothing can
+    /// be sent from it.
+    #[test]
+    fn a_refused_merge_says_why_and_sends_nothing() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('m'));
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Prepare { target, .. } => Some(target),
+                _ => None,
+            })
+            .expect("a prepare");
+        let why = ngt_core::merge::words(&Verdict::Blocked, &[Blocker::ChangesRequested]);
+        h.app.update(&Update::WriteFailed {
+            target,
+            kind: WriteKind::Merge,
+            message: why,
+            unknown: false,
+            refresh_failed: None,
+        });
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("blocked: changes requested"), "{screen}");
+        insta::assert_snapshot!("merge_refused_80x24", screen);
+        h.press(KeyCode::Char('y'));
+        assert!(sent(&mut h).is_empty());
+    }
+
+    /// `x` closes an open PR, after asking.
+    #[test]
+    fn x_closes_after_asking() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('x'));
+        let ctx = WriteContext {
+            state: Some(ngt_proto::PrState::Open),
+            ..context(vec![])
+        };
+        assert_eq!(prepared(&mut h, ctx), WriteKind::Close);
+        assert!(h.screen(80, 24).contains("Close"));
+        h.press(KeyCode::Char('y'));
+        assert_eq!(sent(&mut h)[0].kind, WriteKind::Close);
+    }
+
+    /// `m` in the list opens the PR, then its merge dialog.
+    #[test]
+    fn m_in_the_list_opens_the_pr_and_its_merge_dialog() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('m'));
+        let cmds = commands_of(&mut h);
+        assert!(
+            cmds.iter().any(|c| matches!(c, Command::Open(_))),
+            "{cmds:?}"
+        );
+        assert!(!cmds.iter().any(|c| matches!(c, Command::Prepare { .. })));
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        assert_eq!(prepared(&mut h, ready()), WriteKind::Merge);
+        assert!(h.app.dialog_open());
+        h.app.set_read_only(true);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('m'));
+        assert!(h.screen(120, 24).contains("read-only"));
+    }
+
+    /// `R` offers past reviewers first, marked, then anyone the repo can
+    /// assign; the picked one is sent.
+    #[test]
+    fn r_asks_anyone_the_repo_can_assign() {
+        let r = |login: &str| Reviewer {
+            login: login.into(),
+            id: format!("U_{login}"),
+        };
+        let open = |icons| {
+            let mut h = if icons == IconSet::Unicode {
+                loaded()
+            } else {
+                let mut a = Harness::new(icons).with(normal());
+                a.press(KeyCode::Enter);
+                let mut v = with_detail(MIN);
+                v.summary.details.as_mut().unwrap().head_sha = Some("0123456789abcdef".into());
+                a.app.update(&Update::Pr(Box::new(v)));
+                let _ = commands_of(&mut a);
+                a
+            };
+            h.press(KeyCode::Char('R'));
+            let ctx = WriteContext {
+                candidates: vec![r("mona"), r("octo")],
+                candidates_more: 3,
+                ..context(vec![r("lena")])
+            };
+            prepared(&mut h, ctx);
+            h
+        };
+        let mut h = open(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("lena (reviewed)"), "{screen}");
+        assert!(screen.contains("3 more"), "{screen}");
+        insta::assert_snapshot!("pick_anyone_80x24", screen);
+        insta::assert_snapshot!("pick_anyone_200x50", h.screen(200, 50));
+        insta::assert_snapshot!(
+            "pick_anyone_ascii_80x24",
+            open(IconSet::Ascii).screen(80, 24)
+        );
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('y'));
+        let w = sent(&mut h).pop().expect("sent");
+        assert_eq!(w.kind, WriteKind::RequestReview);
+        assert_eq!(w.reviewer.map(|r| r.id).as_deref(), Some("U_mona"));
     }
 }
 

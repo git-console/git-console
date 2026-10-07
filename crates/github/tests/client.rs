@@ -9,7 +9,7 @@ use ngt_github::{Client, GitHub, Pacing};
 use ngt_proto::{CiState, PrState, ReviewDecision};
 use secrecy::SecretString;
 use serde_json::{Value, json};
-use wiremock::matchers::{body_partial_json, header, method, path};
+use wiremock::matchers::{body_partial_json, body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const TOKEN: &str = "gho_testtoken123";
@@ -1082,6 +1082,7 @@ mod writes {
                 is_draft: false,
                 pending,
                 reviewers: vec![],
+                ..WriteContext::default()
             },
             body: Some("looks good".into()),
             reviewer: Some(Reviewer {
@@ -1109,12 +1110,24 @@ mod writes {
                         { "author": { "__typename": "User", "login": "me", "id": "U_me" } },
                         { "author": { "__typename": "User", "login": "octocat", "id": "U_oc" } },
                         { "author": { "__typename": "Bot", "login": "copilot" } }
-                    ] }
+                    ] },
+                    "state": "OPEN", "isMergeQueueEnabled": false, "isInMergeQueue": false,
+                    "viewerCanEnableAutoMerge": false, "autoMergeRequest": null,
+                    "repository": {
+                        "autoMergeAllowed": false, "viewerDefaultMergeMethod": "MERGE",
+                        "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
+                        "assignableUsers": { "totalCount": 120, "nodes": [
+                            { "login": "lena", "id": "U_1" },
+                            { "login": "me", "id": "U_me" },
+                            { "login": "octocat", "id": "U_oc" },
+                            { "login": "mona", "id": "U_mo" }
+                        ] }
+                    }
                 }
             } })))
             .mount(&server)
             .await;
-        let ctx = gh.write_context("PR_1").await.unwrap();
+        let ctx = gh.write_context("PR_1", None).await.unwrap();
         assert_eq!(ctx.head_oid, "abc123");
         assert_eq!(
             ctx.pending,
@@ -1131,6 +1144,16 @@ mod writes {
                 id: "U_1".into()
             }]
         );
+        // NEX-167: others the repo can assign, without the viewer, the
+        // author and past reviewers; the host's count says it was cut.
+        assert_eq!(
+            ctx.candidates,
+            [Reviewer {
+                login: "mona".into(),
+                id: "U_mo".into()
+            }]
+        );
+        assert_eq!(ctx.candidates_more, 116);
     }
 
     /// An approval names the commit the user saw; with a pending review,
@@ -1180,6 +1203,212 @@ mod writes {
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Host, "{err}");
+    }
+
+    /// The sandbox's answers (NEX-167, 2026-10-07): one per write.
+    fn sandbox(name: &str) -> Value {
+        let all: Value =
+            serde_json::from_str(include_str!("fixtures/write_sandbox_answers.json")).unwrap();
+        all[name].clone()
+    }
+
+    /// A ready PR whose repo merges as `queue` says, for `merge_how`.
+    fn merge_write(
+        queue: bool,
+        verdict: ngt_core::merge::Verdict,
+        blockers: Vec<ngt_core::merge::Blocker>,
+    ) -> Write {
+        use ngt_core::review::{MergeContext, MergeLine, MergeMethod};
+        let mut w = write(WriteKind::Merge, None);
+        w.body = None;
+        w.reviewer = None;
+        w.target.thread = None;
+        w.context.state = Some(ngt_proto::PrState::Open);
+        w.context.merge = Some(MergeContext {
+            queue,
+            auto_merge_allowed: true,
+            can_auto_merge: true,
+            default_method: Some(MergeMethod::Squash),
+            allowed: vec![MergeMethod::Squash],
+            ..MergeContext::default()
+        });
+        w.context.line = Some(MergeLine {
+            head: Some("abc123".into()),
+            verdict,
+            blockers,
+        });
+        w
+    }
+
+    /// NEX-167: the context as GitHub sent it for a sandbox PR on a repo
+    /// that allows squash only: the state, how it merges, and whom the
+    /// repo can assign (the viewer is the only one, so nobody is left).
+    #[tokio::test]
+    async fn the_merge_context_is_mapped() {
+        use ngt_core::review::{MergeContext, MergeMethod};
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "id": "PR_2", "login": "lena" } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("context_squash_only")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let ctx = gh.write_context("PR_2", Some("lena")).await.unwrap();
+        assert_eq!(ctx.state, Some(ngt_proto::PrState::Open));
+        assert_eq!(
+            ctx.merge,
+            Some(MergeContext {
+                queue: false,
+                in_queue: false,
+                auto_merge_on: false,
+                auto_merge_allowed: false,
+                can_auto_merge: false,
+                default_method: Some(MergeMethod::Squash),
+                allowed: vec![MergeMethod::Squash],
+            })
+        );
+        assert!(ctx.candidates.is_empty(), "{:?}", ctx.candidates);
+        assert_eq!(ctx.candidates_more, 0);
+        assert_eq!(ctx.line, None, "core sets the merge line");
+    }
+
+    /// NEX-167: a merge names the head the user saw (`expectedHeadOid`)
+    /// and the method; the queue and auto-merge get their own mutation.
+    #[tokio::test]
+    async fn a_merge_is_bound_to_the_head_and_takes_the_repos_way() {
+        use ngt_core::merge::{Blocker, Verdict};
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("mergePullRequest("))
+            .and(body_partial_json(
+                json!({ "variables": { "id": "PR_1", "head": "abc123", "method": "SQUASH" } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("merge_ok")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("enqueuePullRequest("))
+            .and(body_partial_json(json!({ "variables": { "id": "PR_1", "head": "abc123" } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "data": { "enqueuePullRequest": { "mergeQueueEntry": { "id": "MQE_1" } } } }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("enablePullRequestAutoMerge("))
+            .and(body_partial_json(json!({ "variables": { "id": "PR_1", "head": "abc123", "method": "SQUASH" } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "data": { "enablePullRequestAutoMerge": { "pullRequest": { "id": "PR_1" } } } }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        gh.write(&merge_write(false, Verdict::Ready, vec![]))
+            .await
+            .unwrap();
+        gh.write(&merge_write(true, Verdict::Ready, vec![]))
+            .await
+            .unwrap();
+        let running = vec![Blocker::RequiredChecksPending(vec!["build".into()])];
+        gh.write(&merge_write(false, Verdict::Blocked, running))
+            .await
+            .unwrap();
+    }
+
+    /// NEX-167: GitHub's refusals of a merge, close and reopen, cut from
+    /// the sandbox: the host's words reach the user. A refused merge is
+    /// never sent.
+    #[tokio::test]
+    async fn merge_close_and_reopen_refusals_carry_the_hosts_words() {
+        use ngt_core::merge::{Blocker, Verdict};
+        for (kind, answer, words) in [
+            (
+                WriteKind::Merge,
+                "merge_stale_head",
+                "Head branch was modified",
+            ),
+            (WriteKind::Merge, "merge_again", "not mergeable"),
+            (WriteKind::Merge, "merge_method_off", "not allowed"),
+            (
+                WriteKind::Merge,
+                "auto_not_allowed",
+                "Auto merge is not allowed",
+            ),
+            (
+                WriteKind::Merge,
+                "enqueue_no_queue",
+                "Merge queues are not enabled",
+            ),
+            (WriteKind::Reopen, "reopen_merged", "Could not open"),
+        ] {
+            let (server, gh) = setup().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(sandbox(answer)))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let w = match (kind, answer) {
+                (WriteKind::Merge, "auto_not_allowed") => merge_write(
+                    false,
+                    Verdict::Blocked,
+                    vec![Blocker::RequiredChecksPending(vec!["build".into()])],
+                ),
+                (WriteKind::Merge, "enqueue_no_queue") => merge_write(true, Verdict::Ready, vec![]),
+                (WriteKind::Merge, _) => merge_write(false, Verdict::Ready, vec![]),
+                _ => write(kind, None),
+            };
+            let err = gh.write(&w).await.unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Host, "{answer}: {err}");
+            assert!(err.to_string().contains(words), "{answer}: {err}");
+        }
+        // Close and reopen answer the PR, also when nothing changed.
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("closePullRequest("))
+            .and(body_partial_json(json!({ "variables": { "id": "PR_1" } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("close_ok")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("reopenPullRequest("))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("reopen_ok")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        gh.write(&write(WriteKind::Close, None)).await.unwrap();
+        gh.write(&write(WriteKind::Reopen, None)).await.unwrap();
+        // A blocked PR's merge goes nowhere.
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let blocked = merge_write(false, Verdict::Blocked, vec![Blocker::ChangesRequested]);
+        assert!(gh.write(&blocked).await.is_err());
+    }
+
+    /// NEX-167: a review request names the picked person's node ID.
+    #[tokio::test]
+    async fn a_review_request_names_the_picked_person() {
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("requestReviews("))
+            .and(body_partial_json(
+                json!({ "variables": { "id": "PR_1", "users": ["U_1"] } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("request_author")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        gh.write(&write(WriteKind::RequestReview, None))
+            .await
+            .unwrap();
     }
 
     /// GitHub's refusals, as it sends them: the message reaches the user.

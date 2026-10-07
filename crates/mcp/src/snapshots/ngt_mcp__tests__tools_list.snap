@@ -840,12 +840,15 @@ expression: now
               "ready",
               "draft",
               "request_review",
+              "merge",
+              "close",
+              "reopen",
               "ci_rerun"
             ],
             "type": "string"
           },
           "login": {
-            "description": "request_review: the login of a user who reviewed the PR.",
+            "description": "request_review: the login to ask: a past reviewer or anyone the repo can assign.",
             "type": "string"
           },
           "pr": {

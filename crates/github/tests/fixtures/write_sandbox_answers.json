@@ -1,0 +1,277 @@
+{
+  "about": "GitHub's answers to ngt's write mutations on a private sandbox repo (torbenlabs97/ngt-write-sandbox-20261007, Free plan), 2026-10-07, NEX-167. Cut from real answers; no tokens.",
+  "auto_not_allowed": {
+    "data": {
+      "enablePullRequestAutoMerge": null
+    },
+    "errors": [
+      {
+        "type": "UNPROCESSABLE",
+        "path": [
+          "enablePullRequestAutoMerge"
+        ],
+        "locations": [
+          {
+            "line": 2,
+            "column": 3
+          }
+        ],
+        "message": "Auto merge is not allowed for this repository"
+      }
+    ]
+  },
+  "close_again": {
+    "data": {
+      "closePullRequest": {
+        "pullRequest": {
+          "id": "PR_kwDOU-ySdc8AAAABHA8noA",
+          "state": "CLOSED"
+        }
+      }
+    }
+  },
+  "close_ok": {
+    "data": {
+      "closePullRequest": {
+        "pullRequest": {
+          "id": "PR_kwDOU-ySdc8AAAABHA8noA",
+          "state": "CLOSED"
+        }
+      }
+    }
+  },
+  "context_squash_only": {
+    "data": {
+      "viewer": {
+        "login": "torbenlabs97"
+      },
+      "node": {
+        "__typename": "PullRequest",
+        "headRefOid": "352119de939d00b993c57bb852264310d31bb0a0",
+        "isDraft": false,
+        "viewerDidAuthor": true,
+        "state": "OPEN",
+        "author": {
+          "login": "torbenlabs97"
+        },
+        "reviews": {
+          "nodes": []
+        },
+        "latestReviews": {
+          "nodes": []
+        },
+        "isMergeQueueEnabled": false,
+        "isInMergeQueue": false,
+        "autoMergeRequest": null,
+        "viewerCanEnableAutoMerge": false,
+        "viewerCanClose": true,
+        "viewerCanReopen": false,
+        "mergeStateStatus": "UNKNOWN",
+        "repository": {
+          "autoMergeAllowed": false,
+          "viewerDefaultMergeMethod": "SQUASH",
+          "mergeCommitAllowed": false,
+          "squashMergeAllowed": true,
+          "rebaseMergeAllowed": false,
+          "assignableUsers": {
+            "totalCount": 1,
+            "nodes": [
+              {
+                "login": "torbenlabs97",
+                "id": "U_kgDOBaGAkQ"
+              }
+            ]
+          }
+        },
+        "suggestedReviewerActors": {
+          "totalCount": 0,
+          "nodes": []
+        }
+      }
+    }
+  },
+  "enqueue_no_queue": {
+    "data": {
+      "enqueuePullRequest": null
+    },
+    "errors": [
+      {
+        "type": "UNPROCESSABLE",
+        "path": [
+          "enqueuePullRequest"
+        ],
+        "locations": [
+          {
+            "line": 2,
+            "column": 3
+          }
+        ],
+        "message": "Merge queues are not enabled for torbenlabs97/ngt-write-sandbox-20261007."
+      }
+    ]
+  },
+  "merge_again": {
+    "data": {
+      "mergePullRequest": null
+    },
+    "errors": [
+      {
+        "type": "UNPROCESSABLE",
+        "path": [
+          "mergePullRequest"
+        ],
+        "locations": [
+          {
+            "line": 2,
+            "column": 3
+          }
+        ],
+        "message": "Pull Request is not mergeable"
+      }
+    ]
+  },
+  "merge_method_off": {
+    "data": {
+      "mergePullRequest": null
+    },
+    "errors": [
+      {
+        "type": "UNPROCESSABLE",
+        "path": [
+          "mergePullRequest"
+        ],
+        "locations": [
+          {
+            "line": 2,
+            "column": 3
+          }
+        ],
+        "message": "Rebase merges are not allowed on this repository."
+      }
+    ]
+  },
+  "merge_ok": {
+    "data": {
+      "mergePullRequest": {
+        "pullRequest": {
+          "id": "PR_kwDOU-ySdc8AAAABHA8kLw",
+          "state": "MERGED",
+          "merged": true
+        }
+      }
+    }
+  },
+  "merge_stale_head": {
+    "data": {
+      "mergePullRequest": null
+    },
+    "errors": [
+      {
+        "type": "UNPROCESSABLE",
+        "path": [
+          "mergePullRequest"
+        ],
+        "locations": [
+          {
+            "line": 2,
+            "column": 3
+          }
+        ],
+        "message": "Head branch was modified. Review and try the merge again."
+      }
+    ]
+  },
+  "reopen_again": {
+    "data": {
+      "reopenPullRequest": {
+        "pullRequest": {
+          "id": "PR_kwDOU-ySdc8AAAABHA8noA",
+          "state": "OPEN"
+        }
+      }
+    }
+  },
+  "reopen_merged": {
+    "data": {
+      "reopenPullRequest": null
+    },
+    "errors": [
+      {
+        "type": "UNPROCESSABLE",
+        "path": [
+          "reopenPullRequest"
+        ],
+        "locations": [
+          {
+            "line": 1,
+            "column": 23
+          }
+        ],
+        "message": "Could not open the pull request."
+      }
+    ]
+  },
+  "reopen_ok": {
+    "data": {
+      "reopenPullRequest": {
+        "pullRequest": {
+          "id": "PR_kwDOU-ySdc8AAAABHA8noA",
+          "state": "OPEN"
+        }
+      }
+    }
+  },
+  "request_author": {
+    "data": {
+      "requestReviews": {
+        "pullRequest": {
+          "id": "PR_kwDOU-ySdc8AAAABHA8pHw"
+        }
+      }
+    }
+  },
+  "request_outsider": {
+    "data": {
+      "requestReviews": {
+        "pullRequest": {
+          "id": "PR_kwDOU-ySdc8AAAABHA8pHw"
+        }
+      }
+    },
+    "extensions": {
+      "warnings": [
+        {
+          "type": "DEPRECATION",
+          "message": "The id MDQ6VXNlcjU4MzIzMQ== is deprecated. Update your cache to use the next_global_id from the data payload.",
+          "data": {
+            "legacy_global_id": "MDQ6VXNlcjU4MzIzMQ==",
+            "next_global_id": "U_kgDOAAjmPw"
+          },
+          "link": "https://docs.github.com"
+        }
+      ]
+    }
+  },
+  "requests_after": {
+    "data": {
+      "node": {
+        "reviewRequests": {
+          "totalCount": 0,
+          "nodes": []
+        },
+        "timelineItems": {
+          "totalCount": 1
+        }
+      }
+    }
+  },
+  "requests_timeline": {
+    "data": {
+      "node": {
+        "timelineItems": {
+          "nodes": []
+        }
+      }
+    }
+  }
+}

@@ -286,6 +286,8 @@ pub struct App {
     ci_rerun_hint: bool,
     /// A review write from the bar, until its dialog opens (NEX-45).
     bar_write: Option<BarWrite>,
+    /// How the merge on its way goes, for the message after it (NEX-167).
+    merge_sent: Option<review::MergeHow>,
     /// The text the editor should start with, when the main loop should
     /// open it.
     edit: Option<String>,
@@ -346,6 +348,7 @@ impl App {
             ci_target: None,
             ci_rerun_hint: false,
             bar_write: None,
+            merge_sent: None,
             edit: None,
             clipboard: None,
             links: crate::components::Links::default(),
@@ -668,15 +671,24 @@ impl App {
         if let Some(login) = &bw.login {
             match w
                 .context
-                .reviewers
-                .iter()
+                .askable()
                 .find(|r| r.login.eq_ignore_ascii_case(login))
             {
                 Some(r) => w.reviewer = Some(r.clone()),
                 None => {
+                    let read = w.context.reviewers.len() + w.context.candidates.len();
+                    let cut = if w.context.candidates_more > 0 {
+                        format!(
+                            " (ngt read {read} of them here; in a shell, ngt pr request-review \
+                             looks the login up)"
+                        )
+                    } else {
+                        String::new()
+                    };
                     return self.notify(
                         format!(
-                            "{} has not reviewed this PR; nothing was sent",
+                            "{} is not a past reviewer nor someone this repo can assign{cut}; \
+                             nothing was sent",
                             clean(login)
                         ),
                         true,
@@ -732,7 +744,7 @@ impl App {
                 _ => self.flow = Some(Flow::Stopped(target, kind, why)),
             },
             Some(Flow::Picking(mut w, mut choice)) => {
-                let n = w.context.reviewers.len();
+                let n = w.context.askable().count();
                 match key.code {
                     KeyCode::Down | KeyCode::Char('j') => {
                         choice.down(n);
@@ -743,7 +755,9 @@ impl App {
                         self.flow = Some(Flow::Picking(w, choice));
                     }
                     KeyCode::Enter => {
-                        w.reviewer = choice.of(n).map(|i| w.context.reviewers[i].clone());
+                        w.reviewer = choice
+                            .of(n)
+                            .and_then(|i| w.context.askable().nth(i).cloned());
                         self.flow = Some(Flow::Confirming(w));
                     }
                     KeyCode::Esc | KeyCode::Char('q') => self.cancelled(),
@@ -773,6 +787,9 @@ impl App {
                         format!("sending: {}{}", w.kind.verb(), self.theme.icons.ellipsis),
                         false,
                     );
+                    self.merge_sent = (w.kind == WriteKind::Merge)
+                        .then(|| review::merge_how(&w.context).ok())
+                        .flatten();
                     self.flow = Some(Flow::Sending(w.target.clone(), w.kind));
                     self.send_write(Command::Write(w));
                 }
@@ -977,7 +994,10 @@ impl App {
                 | PrCommand::Unresolve(_)
                 | PrCommand::Ready(_)
                 | PrCommand::Draft(_)
-                | PrCommand::RequestReview(_)),
+                | PrCommand::RequestReview(_)
+                | PrCommand::Merge(_)
+                | PrCommand::Close(_)
+                | PrCommand::Reopen(_)),
             ) => {
                 let Some(call) = p.write() else {
                     return Ok(());
@@ -1451,6 +1471,29 @@ impl App {
                 ));
                 self.send(Command::Open(id));
             }
+            Action::Write(_, _) if self.read_only => {
+                self.notify(ngt_core::Error::ReadOnly.to_string(), true);
+            }
+            // The PR opens, and its arrival starts the dialog, as the
+            // `:` bar's write does (NEX-167).
+            Action::Write(pr, kind) => {
+                if self.flow.is_some() {
+                    return self.notify(
+                        "another write is still on its way; nothing was sent".into(),
+                        true,
+                    );
+                }
+                self.bar_write = Some(BarWrite {
+                    target: PrTarget::Id(pr.id.clone()),
+                    pr: Some(pr.id.clone()),
+                    kind,
+                    thread: None,
+                    login: None,
+                    body: None,
+                    sent: false,
+                });
+                self.handle_action(Action::Open(pr));
+            }
             Action::Send(Command::Prepare { .. }) if self.read_only => {
                 self.notify(ngt_core::Error::ReadOnly.to_string(), true);
             }
@@ -1607,17 +1650,24 @@ impl App {
                 self.flow = None;
                 self.drafts
                     .remove(&(target.pr.clone(), *kind, target.thread.clone()));
+                // A merge says how it went (NEX-167): queued and
+                // auto-merge are not merged yet.
+                let done = match self.merge_sent.take().filter(|_| *kind == WriteKind::Merge) {
+                    Some(review::MergeHow::Queue) => "added to the merge queue".to_owned(),
+                    Some(review::MergeHow::Auto(_)) => {
+                        "auto-merge is on: GitHub merges it when its required checks pass"
+                            .to_owned()
+                    }
+                    Some(review::MergeHow::Now(_)) => "merged".to_owned(),
+                    None => format!("done: {}", kind.verb()),
+                };
                 // "Fresh" only when the PR was fetched again (NEX-105).
                 match refresh_failed {
-                    None => self.say(Message::success(format!(
-                        "done: {}; the PR below is fresh",
-                        kind.verb()
-                    ))),
+                    None => self.say(Message::success(format!("{done}; the PR below is fresh"))),
                     Some(why) => self.notify(
                         format!(
-                            "done: {}; fetching the PR again failed ({why}): \
-                             the PR below is from before the write",
-                            kind.verb()
+                            "{done}; fetching the PR again failed ({why}): \
+                             the PR below is from before the write"
                         ),
                         true,
                     ),
@@ -1868,6 +1918,15 @@ impl App {
                         " y waits until the head is checked; nothing was sent",
                         t.warn,
                     )
+                } else if *kind == WriteKind::Merge {
+                    // A merge reads the PR's merge line again (NEX-167).
+                    Line::styled(
+                        format!(
+                            " checking the head and the merge line on GitHub{}",
+                            t.icons.ellipsis
+                        ),
+                        t.dim,
+                    )
                 } else {
                     Line::styled(
                         format!(" checking the head on GitHub{}", t.icons.ellipsis),
@@ -1902,25 +1961,46 @@ impl App {
             Some(Flow::Picking(w, choice)) => {
                 let skip = skip_to(choice.get(), usize::from(area.height.saturating_sub(2)));
                 chosen_row = choice.get().checked_sub(skip);
+                // Past reviewers first, marked; then others the repo can
+                // assign (NEX-167). A cut list says so in its last row.
+                let past = w.context.reviewers.len();
+                let mark = " (reviewed)";
+                let mut rows: Vec<Line<'static>> = w
+                    .context
+                    .askable()
+                    .enumerate()
+                    .skip(skip)
+                    .map(|(i, r)| {
+                        let room = if i < past {
+                            login_room.saturating_sub(mark.len())
+                        } else {
+                            login_room
+                        };
+                        let login = fit(&clean(&r.login), room, t.icons.ellipsis);
+                        let mut spans = vec![Span::raw(format!(" {}", login.trim_end()))];
+                        if i < past {
+                            spans.push(Span::styled(mark, t.dim));
+                        }
+                        let row = Line::from(spans);
+                        if i == choice.get() {
+                            row.style(t.selected)
+                        } else {
+                            row
+                        }
+                    })
+                    .collect();
+                if w.context.candidates_more > 0 {
+                    rows.push(Line::styled(
+                        format!(
+                            " {} {} more; :pr request-review takes a login",
+                            t.icons.ellipsis, w.context.candidates_more
+                        ),
+                        t.dim,
+                    ));
+                }
                 (
-                    "re-request review from · j/k move · enter picks · esc/q cancel",
-                    w.context
-                        .reviewers
-                        .iter()
-                        .enumerate()
-                        .skip(skip)
-                        .map(|(i, r)| {
-                            let row = Line::raw(format!(
-                                " {}",
-                                fit(&r.login, login_room, t.icons.ellipsis)
-                            ));
-                            if i == choice.get() {
-                                row.style(t.selected)
-                            } else {
-                                row
-                            }
-                        })
-                        .collect(),
+                    "request a review from · j/k move · enter picks · esc/q cancel",
+                    rows,
                 )
             }
             Some(Flow::ConfirmingRerun(plan)) => {

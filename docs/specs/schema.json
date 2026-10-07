@@ -3615,7 +3615,7 @@
         "WriteRow": {
           "properties": {
             "action": {
-              "description": "`approve`, `request_changes`, `comment`, `reply`, `resolve`,\n`unresolve`, `ready`, `draft` or `request_review`.",
+              "description": "`approve`, `request_changes`, `comment`, `reply`, `resolve`,\n`unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`\nor `reopen`.",
               "type": "string"
             },
             "body": {
@@ -3632,7 +3632,21 @@
               },
               "type": "array"
             },
+            "merge": {
+              "description": "For `merge`: `queue` (the base's merge queue), `auto_merge`\n(GitHub merges it when its required checks pass) or `merge` (now).\n`None` for other writes, or a merge that is refused.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "method": {
+              "description": "For `merge` with `auto_merge` or `merge`: `merge`, `squash` or\n`rebase`. The queue merges with its own method.",
               "type": [
                 "string",
                 "null"
@@ -3643,7 +3657,7 @@
               "type": "string"
             },
             "reviewer": {
-              "description": "The login asked to review again, for `request_review`.",
+              "description": "The login asked for a review, for `request_review`.",
               "type": [
                 "string",
                 "null"
@@ -3664,6 +3678,8 @@
             "action",
             "thread",
             "reviewer",
+            "merge",
+            "method",
             "body",
             "lines",
             "outcome",

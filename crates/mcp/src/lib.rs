@@ -188,6 +188,9 @@ const WRITE_KINDS: &[(&str, &[&str])] = &[
     ("ready", &["pr", "ready"]),
     ("draft", &["pr", "draft"]),
     ("request_review", &["pr", "request-review"]),
+    ("merge", &["pr", "merge"]),
+    ("close", &["pr", "close"]),
+    ("reopen", &["pr", "reopen"]),
     ("ci_rerun", &["ci", "rerun"]),
 ];
 
@@ -409,7 +412,7 @@ const LOGIN: Param = param(
     "login",
     Kind::Text,
     Place::Positional,
-    "request_review: the login of a user who reviewed the PR.",
+    "request_review: the login to ask: a past reviewer or anyone the repo can assign.",
 );
 const BODY: Param = param(
     "body",

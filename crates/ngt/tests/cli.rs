@@ -238,7 +238,7 @@ fn missing_subcommand_names_the_choices() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         json_error(&out)["error"]["message"],
-        "`pr` needs a subcommand: list, show, status, threads, overlap, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review"
+        "`pr` needs a subcommand: list, show, status, threads, overlap, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review, merge, close, reopen"
     );
 }
 
@@ -1266,6 +1266,9 @@ fn review_writes_check_their_input_before_the_host() {
         &["--ndjson", "pr", "comment", "o/r#1", "--body", "hi"],
         &["--json", "pr", "resolve", "o/r#1", "PRRT_1"],
         &["--json", "pr", "request-review", "o/r#1", "mona"],
+        &["--json", "pr", "merge", "o/r#1"],
+        &["--json", "pr", "close", "o/r#1"],
+        &["--json", "pr", "reopen", "o/r#1"],
         &[
             "--json",
             "pr",
@@ -1277,13 +1280,16 @@ fn review_writes_check_their_input_before_the_host() {
     ] {
         assert_eq!(code(args, &[]), auth, "{args:?}");
     }
-    assert_eq!(
-        code(
-            &["--json", "pr", "draft", "o/r#1", "--confirm", "p1.abc.0123"],
-            &[("NGT_READ_ONLY", "1")]
-        ),
-        (Some(8), "read_only".to_owned())
-    );
+    for write in ["draft", "merge", "close", "reopen"] {
+        assert_eq!(
+            code(
+                &["--json", "pr", write, "o/r#1", "--confirm", "p1.abc.0123"],
+                &[("NGT_READ_ONLY", "1")]
+            ),
+            (Some(8), "read_only".to_owned()),
+            "{write}"
+        );
+    }
     let schema = sb.run(&["--json", "schema", "pr approve"], &[]);
     assert_eq!(schema.status.code(), Some(0), "{schema:?}");
     let doc: serde_json::Value = serde_json::from_slice(&schema.stdout).unwrap();

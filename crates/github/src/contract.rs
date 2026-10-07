@@ -28,10 +28,16 @@ struct Case {
 }
 
 /// Fixtures the weekly job cannot replay, and why.
-const SKIPPED: &[(&str, &str)] = &[(
-    "pr_files_sandbox_2.json",
-    "a private repo that the Actions token cannot read; REST answers are versioned",
-)];
+const SKIPPED: &[(&str, &str)] = &[
+    (
+        "pr_files_sandbox_2.json",
+        "a private repo that the Actions token cannot read; REST answers are versioned",
+    ),
+    (
+        "write_sandbox_answers.json",
+        "mutation answers: a write is never replayed (NEX-167)",
+    ),
+];
 
 fn by_number(owner: &str, name: &str, number: u64) -> Replay {
     Replay::Graphql(

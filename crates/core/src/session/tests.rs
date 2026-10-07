@@ -404,7 +404,11 @@ impl Provider for Fake {
         next.unwrap_or_else(|| Err(Error::Internal("no since-review answer".into())))
     }
 
-    async fn write_context(&self, _node_id: &str) -> Result<crate::review::WriteContext> {
+    async fn write_context(
+        &self,
+        _node_id: &str,
+        _login: Option<&str>,
+    ) -> Result<crate::review::WriteContext> {
         self.0.request("write_context").await;
         let next = self.0.contexts.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no context answer".into())))
@@ -2939,6 +2943,7 @@ mod writes {
             is_draft: false,
             pending: None,
             reviewers: vec![],
+            ..WriteContext::default()
         }
     }
 
@@ -3008,6 +3013,67 @@ mod writes {
         let u = run.until(is_write_answer).await;
         assert!(matches!(u, Update::WriteFailed { .. }), "{u:?}");
         assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Comment]);
+    }
+
+    /// NEX-167: preparing a merge reads the PR again first and shows it,
+    /// so the dialog acts on the merge line the view shows. A blocked PR
+    /// is refused with the line's words; a ready one is prepared with it.
+    #[tokio::test(start_paused = true)]
+    async fn a_merge_prepare_reads_the_pr_and_refuses_unless_ready() {
+        use crate::merge::MergeFacts;
+        use crate::review::{MergeContext, MergeMethod};
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("merge-prepare").await;
+        let answer = |merge_state: &str| {
+            let mut d = detail_of(1, "SUCCESS");
+            d.pr = waiting_pr(1);
+            d.merge = Some(MergeFacts {
+                state: Some(merge_state.into()),
+                mergeable: Some("MERGEABLE".into()),
+                ..MergeFacts::default()
+            });
+            state.details.lock().unwrap().push_back(Ok(d));
+            state.contexts.lock().unwrap().push_back(Ok(WriteContext {
+                head_oid: "a".repeat(40),
+                state: Some(PrState::Open),
+                merge: Some(MergeContext {
+                    default_method: Some(MergeMethod::Merge),
+                    allowed: vec![MergeMethod::Merge],
+                    ..MergeContext::default()
+                }),
+                ..WriteContext::default()
+            }));
+        };
+        let prepare = Command::Prepare {
+            target: target(),
+            kind: WriteKind::Merge,
+        };
+        answer("BEHIND");
+        run.send(prepare.clone()).await;
+        let u = run.until(is_write_answer).await;
+        match &u {
+            Update::WriteFailed { message, .. } => {
+                assert!(message.contains("behind the base branch"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            run.seen.iter().any(|u| matches!(u, Update::Pr(_))),
+            "the PR read for the merge is shown"
+        );
+        answer("CLEAN");
+        run.send(prepare).await;
+        let u = run.until(is_write_answer).await;
+        match &u {
+            Update::Prepared { context, .. } => {
+                assert_eq!(
+                    crate::review::merge_how(context),
+                    Ok(crate::review::MergeHow::Now(MergeMethod::Merge))
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(state.writes.lock().unwrap().is_empty());
     }
 
     /// NEX-154: every write step is a request the user waits for: the
@@ -3251,12 +3317,25 @@ mod writes {
         let refused = locked.write(&w).await.unwrap_err();
         assert_eq!(refused.code(), crate::error::ErrorCode::ReadOnly);
         assert!(!refused.may_have_applied());
+        // NEX-167: merge, close, reopen and review requests too.
+        for kind in [
+            WriteKind::Merge,
+            WriteKind::Close,
+            WriteKind::Reopen,
+            WriteKind::RequestReview,
+        ] {
+            let refused = locked.write(&write(kind)).await.unwrap_err();
+            assert_eq!(refused.code(), crate::error::ErrorCode::ReadOnly);
+        }
         let refused = locked.rerun_failed("org/app", 7).await.unwrap_err();
         assert_eq!(refused.code(), crate::error::ErrorCode::ReadOnly);
         assert!(state.writes.lock().unwrap().is_empty(), "no write sent");
         assert!(state.reruns.lock().unwrap().is_empty(), "no re-run sent");
         state.contexts.lock().unwrap().push_back(Ok(context(false)));
-        assert!(locked.write_context("PR_1").await.is_ok(), "reads pass");
+        assert!(
+            locked.write_context("PR_1", None).await.is_ok(),
+            "reads pass"
+        );
 
         let open = Guarded::new(Fake(state.clone()), false);
         open.write(&w).await.unwrap();
@@ -7764,6 +7843,7 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
         is_draft: false,
         pending: None,
         reviewers: vec![],
+        ..WriteContext::default()
     };
     let answer = |state: &State, head: &str| {
         state
@@ -7842,6 +7922,96 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
         .unwrap_err();
     assert_eq!(err.code(), crate::ErrorCode::NotFound);
     assert_eq!(state.writes.lock().unwrap().len(), 2);
+}
+
+/// NEX-167: `pr merge` from the command line. Only a ready merge line
+/// plans a merge; the plan names the head and the way, so a change of
+/// either sends nothing; read-only mode refuses it.
+#[tokio::test(start_paused = true)]
+async fn a_cli_merge_goes_only_when_ready_and_as_planned() {
+    use crate::merge::MergeFacts;
+    use crate::review::{MergeContext, MergeHow, MergeMethod, WriteContext, WriteKind};
+    use crate::writes::{Outcome, Request};
+    fresh_clock();
+    let dir = Dir::new("cli-merge");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let detail = |merge_state: &str| {
+        let mut d = detail_of(1, "SUCCESS");
+        d.pr = waiting_pr(1);
+        d.merge = Some(MergeFacts {
+            state: Some(merge_state.into()),
+            mergeable: Some("MERGEABLE".into()),
+            ..MergeFacts::default()
+        });
+        d
+    };
+    let context = |head: &str, queue: bool| WriteContext {
+        head_oid: head.repeat(40),
+        state: Some(PrState::Open),
+        merge: Some(MergeContext {
+            queue,
+            default_method: Some(MergeMethod::Squash),
+            allowed: vec![MergeMethod::Merge, MergeMethod::Squash],
+            ..MergeContext::default()
+        }),
+        ..WriteContext::default()
+    };
+    let answer = |d: PrDetailRecord, ctx: WriteContext| {
+        let mut by_number = state.by_number.lock().unwrap();
+        by_number.clear();
+        by_number.extend((0..4).map(|_| Ok(d.clone())));
+        let mut contexts = state.contexts.lock().unwrap();
+        contexts.clear();
+        contexts.push_back(Ok(ctx));
+    };
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let fake = Fake(state.clone());
+    let merge = Request {
+        kind: WriteKind::Merge,
+        thread: None,
+        login: None,
+        body: None,
+    };
+    let run = |confirm: Option<String>| {
+        let (fake, cache, target, merge) = (&fake, &cache, &target, &merge);
+        async move { crate::writes::run(fake, cache, target, merge, confirm.as_deref(), clock).await }
+    };
+
+    // Blocked: refused with the merge line's words, nothing planned.
+    answer(detail("BLOCKED"), context("a", false));
+    let err = run(None).await.unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::Usage);
+    assert!(err.to_string().contains("blocked"), "{err}");
+
+    answer(detail("CLEAN"), context("a", false));
+    let dry = run(None).await.unwrap();
+    assert_eq!(dry.outcome, None);
+    assert_eq!(dry.merge, Some(MergeHow::Now(MergeMethod::Squash)));
+
+    // The way changed (the base got a merge queue): the plan is stale.
+    answer(detail("CLEAN"), context("a", true));
+    let err = run(Some(dry.plan_id.clone())).await.unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::PlanStale);
+    // The head moved since the PR was read: refused.
+    answer(detail("CLEAN"), context("b", false));
+    let err = run(Some(dry.plan_id.clone())).await.unwrap_err();
+    assert!(err.to_string().contains("another head"), "{err}");
+    assert!(state.writes.lock().unwrap().is_empty(), "nothing was sent");
+
+    // Read-only mode refuses it before the host sees it.
+    answer(detail("CLEAN"), context("a", false));
+    let locked = crate::provider::Guarded::new(Fake(state.clone()), true);
+    let err = crate::writes::run(&locked, &cache, &target, &merge, Some(&dry.plan_id), clock)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), crate::ErrorCode::ReadOnly);
+    assert!(state.writes.lock().unwrap().is_empty(), "read-only sent");
+
+    answer(detail("CLEAN"), context("a", false));
+    let sent = run(Some(dry.plan_id.clone())).await.unwrap();
+    assert_eq!(sent.outcome, Some(Outcome::Sent));
+    assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Merge]);
 }
 
 /// NEX-132: with alerts on, `:next`'s searches sync on their own every

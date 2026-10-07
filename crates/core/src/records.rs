@@ -906,12 +906,20 @@ pub struct WriteMeta {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct WriteRow {
     /// `approve`, `request_changes`, `comment`, `reply`, `resolve`,
-    /// `unresolve`, `ready`, `draft` or `request_review`.
+    /// `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`
+    /// or `reopen`.
     pub action: &'static str,
     /// The review thread's ID, for thread writes.
     pub thread: Option<String>,
-    /// The login asked to review again, for `request_review`.
+    /// The login asked for a review, for `request_review`.
     pub reviewer: Option<String>,
+    /// For `merge`: `queue` (the base's merge queue), `auto_merge`
+    /// (GitHub merges it when its required checks pass) or `merge` (now).
+    /// `None` for other writes, or a merge that is refused.
+    pub merge: Option<&'static str>,
+    /// For `merge` with `auto_merge` or `merge`: `merge`, `squash` or
+    /// `rebase`. The queue merges with its own method.
+    pub method: Option<String>,
     /// The text sent with the write, as given.
     pub body: Option<String>,
     /// What the write does, as the TUI's confirmation says it.
@@ -1217,6 +1225,9 @@ pub const WRITE_COMMANDS: &[&str] = &[
     "pr ready",
     "pr draft",
     "pr request-review",
+    "pr merge",
+    "pr close",
+    "pr reopen",
 ];
 
 /// The error line on stderr.

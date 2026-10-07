@@ -341,6 +341,13 @@ fn arguments_become_the_command_line() {
         ),
         "ngt --json pr reply --body=--confirm x -- o/r#1 PRRT_1"
     );
+    // NEX-167: merge, close and reopen plan their commands.
+    for (kind, command) in [("merge", "merge"), ("close", "close"), ("reopen", "reopen")] {
+        assert_eq!(
+            ok("pr_write_plan", json!({ "kind": kind, "pr": "o/r#1" })),
+            format!("ngt --json pr {command} -- o/r#1")
+        );
+    }
     assert_eq!(
         ok(
             "pr_write_plan",
@@ -520,8 +527,8 @@ fn bad_arguments_are_usage_errors() {
         ("activity", json!({ "type": ["pull"] }), "not `pull`"),
         (
             "pr_write_plan",
-            json!({ "kind": "merge", "pr": "o/r#1" }),
-            "not `merge`",
+            json!({ "kind": "label", "pr": "o/r#1" }),
+            "not `label`",
         ),
         (
             "pr_write_plan",

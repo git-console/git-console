@@ -401,7 +401,10 @@ where
             | PrCommand::Unresolve(_)
             | PrCommand::Ready(_)
             | PrCommand::Draft(_)
-            | PrCommand::RequestReview(_),
+            | PrCommand::RequestReview(_)
+            | PrCommand::Merge(_)
+            | PrCommand::Close(_)
+            | PrCommand::Reopen(_),
         ) => Err(Error::Internal("a review write was not run".into())),
         Command::Pr(PrCommand::Show(args)) => {
             // A bad PR is a usage error, even before the command exists.

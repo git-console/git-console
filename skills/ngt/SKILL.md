@@ -119,6 +119,11 @@ ngt next      --ndjson [--sync]
   again. `THREAD` is a thread's `id` from `ngt pr threads`. Text comes
   from `--body`, or `--body-file PATH` (`-` reads stdin). Exit 2 with
   "nothing was sent" means the PR does not allow it now.
+- **Merge, close or reopen?** `ngt pr merge`, `close` and `reopen`
+  follow the same rule. `pr merge` plans only when `ngt pr status` says
+  ready (the merge queue, auto-merge or a merge now: `write.merge`);
+  else it exits 2 with the reason. Merge only when the user asked for
+  it.
 - **Is main green?** Read the `branch` records of `ngt landed`: one per
   repo, with the newest landed commit (`tip`) and its `ci`.
 - **What broke main?** A red `landed` row has `red`: per workflow, the last

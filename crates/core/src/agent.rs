@@ -1672,6 +1672,9 @@ pub fn write_records(
         K::Ready => "ready",
         K::Draft => "draft",
         K::RequestReview => "request_review",
+        K::Merge => "merge",
+        K::Close => "close",
+        K::Reopen => "reopen",
     };
     [
         WriteRecord::Meta(r::WriteMeta {
@@ -1690,6 +1693,11 @@ pub fn write_records(
             action,
             thread: report.thread.clone(),
             reviewer: report.reviewer.as_deref().map(clean),
+            merge: report.merge.map(crate::review::MergeHow::code),
+            method: report
+                .merge
+                .and_then(crate::review::MergeHow::method)
+                .map(|m| m.as_str().to_ascii_lowercase()),
             body: report.body.clone(),
             lines: report.lines.iter().map(|l| clean(l)).collect(),
             outcome,
@@ -2497,15 +2505,24 @@ mod golden {
                 &vis,
             ));
         }
-        // Review writes (NEX-45): a dry run, a sent reply, a lost answer.
-        for (kind, thread, reviewer, body, outcome) in [
-            (crate::review::WriteKind::Approve, None, None, None, None),
+        // Review writes (NEX-45): a dry run, a sent reply, a lost answer;
+        // a merge's dry run (NEX-167).
+        for (kind, thread, reviewer, body, outcome, merge) in [
+            (
+                crate::review::WriteKind::Approve,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
             (
                 crate::review::WriteKind::Reply,
                 Some("PRRT_1"),
                 None,
                 Some("Fixed."),
                 Some(crate::writes::Outcome::Sent),
+                None,
             ),
             (
                 crate::review::WriteKind::RequestReview,
@@ -2513,6 +2530,17 @@ mod golden {
                 Some("mona\u{1b}[31m"),
                 None,
                 Some(crate::writes::Outcome::Unknown("timed out".into())),
+                None,
+            ),
+            (
+                crate::review::WriteKind::Merge,
+                None,
+                None,
+                None,
+                None,
+                Some(crate::review::MergeHow::Now(
+                    crate::review::MergeMethod::Squash,
+                )),
             ),
         ] {
             out.extend(write_records(
@@ -2524,6 +2552,7 @@ mod golden {
                     thread: thread.map(str::to_owned),
                     reviewer: reviewer.map(str::to_owned),
                     body: body.map(str::to_owned),
+                    merge,
                     lines: vec![
                         format!("{} {pr_ref}", kind.verb()),
                         "head commit aaaaaaaaaaaa".into(),

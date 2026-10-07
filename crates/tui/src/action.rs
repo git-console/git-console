@@ -36,6 +36,9 @@ pub enum Action {
     /// `y`: the menu of what to copy of the page `o` opens, with the PR's
     /// title when the page is the view's chosen PR (NEX-158).
     CopyMenu(Box<ngt_core::web::Page>, Option<String>),
+    /// Open one PR and start a write on it, as its key in the PR view
+    /// would (NEX-167: `m` in the list).
+    Write(Box<PrSummary>, ngt_core::review::WriteKind),
     /// Find a PR in the cache or on the host, then open it on top of the
     /// current view (NEX-51).
     Find(PrTarget),
@@ -59,6 +62,7 @@ impl std::fmt::Debug for Action {
             Self::Ci(_) => "Ci",
             Self::Diff(_) => "Diff",
             Self::CopyMenu(..) => "CopyMenu",
+            Self::Write(..) => "Write",
             Self::Find(_) => "Find",
             Self::Send(_) => "Send",
             Self::Suspend => "Suspend",

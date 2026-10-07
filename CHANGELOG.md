@@ -7,6 +7,19 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Merge, close and reopen, and a review request from anyone (NEX-167,
+  ADR 0019). `m` in the PR view and the list merges the PR the repo's
+  way, only when its merge line says ready: into the merge queue when
+  the base has one, else now with your default method; a PR that waits
+  only for required checks that still run gets auto-merge, if the repo
+  allows it. Anything else is refused with the merge line's words, and
+  nothing is sent. The merge names the head you saw: GitHub refuses it
+  if the head moves first. `x` in the PR view closes an open PR and
+  reopens a closed one. `R` now offers anyone the repo can assign, past
+  reviewers first. CLI: `ngt pr merge|close|reopen <PR> [--confirm
+  <plan_id>]`; `ngt pr request-review` takes any such login. MCP:
+  `pr_write_plan` and `pr_write_send` take the kinds `merge`, `close`
+  and `reopen`. Each asks first; read-only mode refuses them.
 - `ngt mcp --allow-writes` adds the tool `pr_write_send` (NEX-174). It
   sends the review write or CI re-run that `pr_write_plan` planned,
   once, as you, and only with that plan's `plan_id`: a changed text or

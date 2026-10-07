@@ -4,25 +4,36 @@
 //! A mutation that answers `null` without an error made no change (seen
 //! with `convertPullRequestToDraft` on a draft); that is an error too.
 
-use ngt_core::review::{PendingReview, Reviewer, Write, WriteContext, WriteKind};
+use ngt_core::review::{
+    MergeContext, MergeHow, MergeMethod, PendingReview, Reviewer, Write, WriteContext, WriteKind,
+};
 use ngt_core::{Error, Result};
-use ngt_proto::Host;
+use ngt_proto::{Host, PrState};
 use serde::Deserialize;
 
-/// About 1 point: the PR's head, the viewer's pending review and the
-/// latest reviewers.
-pub const CONTEXT: &str = "query ($id: ID!) {
+/// 1 point (`rateLimit(dryRun: true)`, NEX-167): the PR's head and
+/// state, the viewer's pending review, the latest reviewers, how the repo
+/// merges, and the first 100 users it can assign (filtered by `$login`
+/// when one is given).
+pub const CONTEXT: &str = "query ($id: ID!, $login: String) {
   viewer { login }
   node(id: $id) {
     __typename
     ... on PullRequest {
-      headRefOid isDraft viewerDidAuthor
+      headRefOid isDraft viewerDidAuthor state
       author { login }
       reviews(first: 1, states: PENDING) {
         nodes { id viewerDidAuthor comments { totalCount } commit { oid } }
       }
       latestReviews(first: 100) {
         nodes { author { __typename login ... on User { id } } }
+      }
+      isMergeQueueEnabled isInMergeQueue viewerCanEnableAutoMerge
+      autoMergeRequest { enabledAt }
+      repository {
+        autoMergeAllowed viewerDefaultMergeMethod
+        mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+        assignableUsers(first: 100, query: $login) { totalCount nodes { login id } }
       }
     }
   }
@@ -50,6 +61,47 @@ struct ContextNode {
     author: Option<Login>,
     reviews: Option<Nodes<GqlPending>>,
     latest_reviews: Option<Nodes<GqlLatest>>,
+    state: Option<String>,
+    is_merge_queue_enabled: Option<bool>,
+    is_in_merge_queue: Option<bool>,
+    viewer_can_enable_auto_merge: Option<bool>,
+    /// `null` when auto-merge is off; missing when not asked.
+    #[serde(default, deserialize_with = "present")]
+    auto_merge_request: Option<Option<serde_json::Value>>,
+    repository: Option<GqlRepo>,
+}
+
+/// A field that is `null` is `Some(None)`; a missing one is `None`.
+fn present<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlRepo {
+    auto_merge_allowed: bool,
+    viewer_default_merge_method: String,
+    merge_commit_allowed: bool,
+    squash_merge_allowed: bool,
+    rebase_merge_allowed: bool,
+    assignable_users: GqlUsers,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlUsers {
+    total_count: u64,
+    nodes: Vec<Option<GqlUser>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlUser {
+    login: String,
+    id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,13 +179,71 @@ pub fn to_context(host: &Host, data: ContextData) -> Result<WriteContext> {
         .filter(|a| a.typename == "User" && a.login != viewer)
         .filter(|a| author.as_deref() != Some(a.login.as_str()))
         .filter_map(|a| a.id.map(|id| Reviewer { login: a.login, id }))
-        .collect();
+        .collect::<Vec<_>>();
+    let state = match node.state.as_deref() {
+        None => None,
+        Some(s) => Some(PrState::parse(&s.to_ascii_lowercase()).ok_or_else(|| bad("state"))?),
+    };
+    let repo = node.repository;
+    let candidates = repo
+        .as_ref()
+        .map(|r| {
+            r.assignable_users
+                .nodes
+                .iter()
+                .flatten()
+                .filter(|u| u.login != viewer && author.as_deref() != Some(u.login.as_str()))
+                .filter(|u| !reviewers.iter().any(|r| r.id == u.id))
+                .map(|u| Reviewer {
+                    login: u.login.clone(),
+                    id: u.id.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let candidates_more = repo.as_ref().map_or(0, |r| {
+        let users = &r.assignable_users;
+        users.total_count.saturating_sub(users.nodes.len() as u64)
+    });
+    let merge = match (
+        repo,
+        node.is_merge_queue_enabled,
+        node.is_in_merge_queue,
+        node.viewer_can_enable_auto_merge,
+        node.auto_merge_request,
+    ) {
+        (Some(r), Some(queue), Some(in_queue), Some(can_auto_merge), Some(auto)) => {
+            let allowed = [
+                (MergeMethod::Merge, r.merge_commit_allowed),
+                (MergeMethod::Squash, r.squash_merge_allowed),
+                (MergeMethod::Rebase, r.rebase_merge_allowed),
+            ]
+            .into_iter()
+            .filter_map(|(m, on)| on.then_some(m))
+            .collect();
+            Some(MergeContext {
+                queue,
+                in_queue,
+                auto_merge_on: auto.is_some(),
+                auto_merge_allowed: r.auto_merge_allowed,
+                can_auto_merge,
+                default_method: MergeMethod::parse(&r.viewer_default_merge_method),
+                allowed,
+            })
+        }
+        _ => None,
+    };
     Ok(WriteContext {
         head_oid,
         viewer_is_author: node.viewer_did_author.ok_or_else(|| bad("author flag"))?,
         is_draft: node.is_draft.ok_or_else(|| bad("draft flag"))?,
         pending,
         reviewers,
+        state,
+        merge,
+        line: None,
+        candidates,
+        candidates_more,
     })
 }
 
@@ -224,6 +334,46 @@ pub fn mutation(w: &Write) -> Result<(&'static str, serde_json::Value, &'static 
                 "requestReviews",
             )
         }
+        // Bound to the head the user saw (NEX-167): GitHub refuses it
+        // when the head moved ("Head branch was modified").
+        (WriteKind::Merge, _) => {
+            let how = ngt_core::review::merge_how(&w.context)
+                .map_err(|why| Error::Usage(format!("{why}; nothing was sent")))?;
+            let head = &w.context.head_oid;
+            match how {
+                MergeHow::Queue => (
+                    "mutation ($id: ID!, $head: GitObjectID) {
+                      enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { id } }
+                    }",
+                    json!({ "id": pr, "head": head }),
+                    "enqueuePullRequest",
+                ),
+                MergeHow::Auto(m) => (
+                    "mutation ($id: ID!, $head: GitObjectID, $method: PullRequestMergeMethod) {
+                      enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $head, mergeMethod: $method}) { pullRequest { id } }
+                    }",
+                    json!({ "id": pr, "head": head, "method": m.as_str() }),
+                    "enablePullRequestAutoMerge",
+                ),
+                MergeHow::Now(m) => (
+                    "mutation ($id: ID!, $head: GitObjectID, $method: PullRequestMergeMethod) {
+                      mergePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head, mergeMethod: $method}) { pullRequest { id } }
+                    }",
+                    json!({ "id": pr, "head": head, "method": m.as_str() }),
+                    "mergePullRequest",
+                ),
+            }
+        }
+        (WriteKind::Close, _) => (
+            "mutation ($id: ID!) { closePullRequest(input: {pullRequestId: $id}) { pullRequest { id } } }",
+            json!({ "id": pr }),
+            "closePullRequest",
+        ),
+        (WriteKind::Reopen, _) => (
+            "mutation ($id: ID!) { reopenPullRequest(input: {pullRequestId: $id}) { pullRequest { id } } }",
+            json!({ "id": pr }),
+            "reopenPullRequest",
+        ),
         (WriteKind::Approve | WriteKind::RequestChanges, None) => {
             unreachable!("reviews always have an event")
         }

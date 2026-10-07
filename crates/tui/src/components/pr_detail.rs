@@ -77,7 +77,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('R')],
         hint: "R",
-        label: "re-request review",
+        label: "request review",
         priority: HELP_ONLY,
     },
     // NEX-161: `n`/`N` skip resolved threads, as GitLab's do;
@@ -142,6 +142,19 @@ const KEYS: &[Entry] = &[
         label: "checks",
         priority: 7,
     },
+    // NEX-167: lowercase acts on the PR (NEX-158). Each asks first.
+    Entry {
+        keys: &[Key::char('m')],
+        hint: "m",
+        label: "merge, when ready",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('x')],
+        hint: "x",
+        label: "close / reopen",
+        priority: HELP_ONLY,
+    },
     crate::keys::COPY,
 ];
 
@@ -162,6 +175,8 @@ const RESOLVE: usize = 13;
 const DIFF: usize = 14;
 const BROWSE: usize = 15;
 const CI: usize = 16;
+const MERGE: usize = 17;
+const CLOSE: usize = 18;
 
 /// Areas the Areas line names; the rest are counted (NEX-173).
 const AREAS_SHOWN: usize = 6;
@@ -1762,7 +1777,7 @@ impl Component for PrDetailView {
         let loaded = self.node_id.is_some();
         let threads = self.threads().len();
         match index {
-            APPROVE | CHANGES | COMMENT | DRAFT | REREQUEST => loaded,
+            APPROVE | CHANGES | COMMENT | DRAFT | REREQUEST | MERGE | CLOSE => loaded,
             // Somewhere to go: another open thread, or one from a
             // resolved thread.
             THREAD => {
@@ -1823,6 +1838,11 @@ impl Component for PrDetailView {
             DRAFT if self.pr.is_draft => return self.prepare(WriteKind::Ready),
             DRAFT => return self.prepare(WriteKind::Draft),
             REREQUEST => return self.prepare(WriteKind::RequestReview),
+            MERGE => return self.prepare(WriteKind::Merge),
+            CLOSE if self.pr.state == ngt_proto::PrState::Open => {
+                return self.prepare(WriteKind::Close);
+            }
+            CLOSE => return self.prepare(WriteKind::Reopen),
             // Open threads come first in the view's order: `n` and `N`
             // go round them only (NEX-161).
             THREAD => {

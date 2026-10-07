@@ -366,10 +366,25 @@ pub enum PrCommand {
     /// Convert the pull request to a draft. A write.
     #[command(after_long_help = WRITE_HELP)]
     Draft(PrWriteArgs),
-    /// Ask a user who reviewed the pull request to review it again. A write.
+    /// Ask someone for a review: a past reviewer, or anyone the repo can
+    /// assign. A write.
     #[command(after_long_help = WRITE_HELP)]
     RequestReview(PrReviewerArgs),
+    /// Merge the pull request the repo's way, when its merge line says
+    /// ready. A write.
+    #[command(long_about = MERGE_HELP, after_long_help = WRITE_HELP)]
+    Merge(PrWriteArgs),
+    /// Close the pull request without merging it. A write.
+    #[command(after_long_help = WRITE_HELP)]
+    Close(PrWriteArgs),
+    /// Reopen a closed pull request. A write.
+    #[command(after_long_help = WRITE_HELP)]
+    Reopen(PrWriteArgs),
 }
+
+const MERGE_HELP: &str = "Merge the pull request the repo's way, when its merge line says ready.
+
+It reads the PR from GitHub first; `pr status` shows the same merge line. Only a ready PR merges: into the merge queue when its base branch has one, else at once with your default merge method (the one you used last, or the repo's default). One exception: a PR that waits only for required checks that still run gets auto-merge, when the repo allows it; GitHub then merges it after they pass. A blocked PR, or one whose state GitHub has not computed yet, is refused with the reason, and nothing is sent. The merge names the head commit it read (`expectedHeadOid`): GitHub refuses it if the head moves first.";
 
 const OVERLAP_HELP: &str = "Open pull requests that change the same files.
 
@@ -436,7 +451,8 @@ pub struct PrWriteArgs {
 pub struct PrReviewerArgs {
     /// A pull request: `owner/repo#123`, a URL, or a stable ID.
     pub pr: String,
-    /// The login of a user who reviewed it.
+    /// The login of the person to ask: a past reviewer, or anyone the
+    /// repo can assign.
     pub login: String,
     /// Send what the dry run showed: pass the `plan_id` it printed.
     #[arg(long, value_name = "PLAN_ID")]
@@ -494,6 +510,9 @@ impl PrCommand {
                 login: Some(a.login.clone()),
                 ..call(&a.pr, K::RequestReview, None, &a.confirm)
             },
+            Self::Merge(a) => call(&a.pr, K::Merge, None, &a.confirm),
+            Self::Close(a) => call(&a.pr, K::Close, None, &a.confirm),
+            Self::Reopen(a) => call(&a.pr, K::Reopen, None, &a.confirm),
         })
     }
 }
@@ -696,12 +715,15 @@ const BAR_ABOUT: &[(&str, &str, &str, bool)] = &[
     ("pr", "unresolve", "Unresolve a review thread", true),
     ("pr", "ready", "Mark a draft ready for review", true),
     ("pr", "draft", "Convert the pull request to a draft", true),
+    ("pr", "request-review", "Ask someone for a review", true),
     (
         "pr",
-        "request-review",
-        "Ask a reviewer to review again",
+        "merge",
+        "Merge the pull request the repo's way, when it is ready",
         true,
     ),
+    ("pr", "close", "Close the pull request", true),
+    ("pr", "reopen", "Reopen a closed pull request", true),
     (
         "ci",
         "rerun",
@@ -1230,7 +1252,7 @@ mod tests {
     fn missing_subcommand_names_the_choices() {
         assert_eq!(
             missing_subcommand(&Bar::command(), &["pr"]),
-            "`pr` needs a subcommand: list, show, status, threads, overlap, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review"
+            "`pr` needs a subcommand: list, show, status, threads, overlap, approve, request-changes, comment, reply, resolve, unresolve, ready, draft, request-review, merge, close, reopen"
         );
         assert_eq!(parse_bar("pr").unwrap(), BarOutcome::Choose("pr ".into()));
         assert_eq!(parse_bar(" pr ").unwrap(), BarOutcome::Choose("pr ".into()));

@@ -459,7 +459,10 @@ mod tests {
                 "unresolve",
                 "ready",
                 "draft",
-                "request-review"
+                "request-review",
+                "merge",
+                "close",
+                "reopen"
             ]
         );
         assert_eq!(
@@ -533,13 +536,14 @@ mod tests {
                 "resolve",
                 "unresolve",
                 "request-review",
+                "close",
                 "pr show o/r#2",
                 "pr show o/r#1"
             ],
             "the word first; history each once, not the typed text"
         );
         assert_eq!(
-            texts("pr ", &history)[14..],
+            texts("pr ", &history)[17..],
             ["pr show o/r#2", "pr list", "pr s", "pr show o/r#1"]
         );
         assert_eq!(

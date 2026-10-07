@@ -130,13 +130,16 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
 | `v` on a PR (ADR 0019) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` (dry run, built, NEX-174); `pr_write_send` later | write, confirmed |
 | `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` (dry run, built, NEX-174); `pr_write_send` later | write, confirmed |
+| `m` in list or PR view (ADR 0019) | `tool pr merge <id> [--confirm <plan_id>]` (built, NEX-167) | `pr_write_plan` / `pr_write_send`, kind `merge` (built, NEX-167) | write, confirmed, only when ready |
+| `x` in PR view (ADR 0019) | `tool pr close\|reopen <id> [--confirm <plan_id>]` (built, NEX-167) | `pr_write_plan` / `pr_write_send`, kinds `close`, `reopen` (built, NEX-167) | write, confirmed |
+| `R` in PR view (ADR 0019) | `tool pr request-review <id> <login> [--confirm <plan_id>]` (built, NEX-45; anyone the repo can assign: NEX-167) | `pr_write_plan` / `pr_write_send`, kind `request_review` | write, confirmed |
 | `:activity` (`A`) | `tool activity --ndjson [--after <cursor>]` | `activity` (built, NEX-174) | read, built (NEX-49, NEX-62) |
 | `:landed` (`L`) | `tool landed --ndjson` | `landed` (built, NEX-174) | read, built (NEX-50, NEX-62) |
 | `:fleet <filter>` | `tool fleet merge --filter "author:bot ci:pass" --dry-run` | `fleet_preview` | bulk, dry-run first |
 | none | `tool agent-context <id> --format md` | `agent_context` | read, untrusted text tagged |
 | `w` on a PR | `tool watch pr <id>` (NDJSON events) | none | stream |
 
-Merge (`m`) is dropped (NEX-30): the browser does it better. Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`); Ctrl and a letter switches something on or off (Ctrl-D drafts; founder, 2026-10-05, NEX-159). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`. Each MCP tool runs its CLI command and returns its `--json` object (`docs/specs/cli.md`, "ngt mcp").
+Merge is back as one guarded key (founder, 2026-10-04, NEX-163; built in NEX-167): `m` merges only when the merge line says ready, the repo's way, bound to the head shown. This replaces NEX-30's "merge is dropped". Labels and assignees stay out (NEX-163). Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`); Ctrl and a letter switches something on or off (Ctrl-D drafts; founder, 2026-10-05, NEX-159). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`. Each MCP tool runs its CLI command and returns its `--json` object (`docs/specs/cli.md`, "ngt mcp").
 
 Output rules for the CLI: human text on a TTY, JSON when piped; `--json` everywhere, `--ndjson` and `--fields` on the record commands; `NO_COLOR` turns colour off; errors as JSON on stderr with `code` and `remediation`; exit statuses in `docs/specs/cli.md`. The MCP tool list stays small and lazy-loaded; a short skill file and `AGENTS.md` teach agents the entry point and progressive `--help` discovery.
 
@@ -167,7 +170,7 @@ Each box ends with a gate; the dogfood phase is the one that decides whether the
 
 P0 order (founder, 2026-09-25, after `docs/research/engineering/19-change-flow-and-correlation.md`; Linear is the source of truth). Next, in order (founder, 2026-09-26, after `20-flow-market-and-inbox.md`): `:landed` (NEX-50), correlation links (NEX-51), `ngt activity|landed --ndjson` with an agent skill (NEX-62, moved from P1), then diff highlighting (NEX-47).
 
-Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a stellar overview of change flow: what changed, merged, was committed or pushed, when, and how it correlates, designed for an agentic future. Line comments and merge stay in the browser.
+Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a stellar overview of change flow: what changed, merged, was committed or pushed, when, and how it correlates, designed for an agentic future. Line comments stay in the browser; merge came back as one guarded key (NEX-163, NEX-167).
 
 - Sync worker with backoff and a shared schedule, "last synced" indicator (done: ADR 0015)
 - PR detail: checks, reviews, review threads with code context (done: ADR 0017)
@@ -175,7 +178,7 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 - `:` command bar, aliases, `/` filter, `?` help overlay, breadcrumbs (done: NEX-28, NEX-41 to NEX-44)
 - Quick review actions without a diff: approve, request changes, comment, reply, resolve, re-request review, draft/ready, each behind a confirmation (done: NEX-37, ADR 0019). Dogfooding can start here.
 - Changes since my last review (done: NEX-38)
-- Diff view, read-only (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments and merge: dropped (NEX-30)
+- Diff view, read-only (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments: dropped (NEX-30); merge: back as one guarded key (NEX-167)
 - Change flow: event store (done: NEX-48), `:activity` (done: NEX-49), `:landed` (done: NEX-50; its release column: done, NEX-65), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51; "what broke main" is NEX-68, reverts NEX-69). A release is a published GitHub Release, else a tag; CI on main counts `push` and `merge_group` workflows only.
 - `ngt activity|landed --ndjson` with a cursor, and an agent skill (NEX-62)
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)

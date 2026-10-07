@@ -103,7 +103,7 @@ nothing is sent and the exit status is 11 (`plan_stale`) (NEX-45).
 | `rerun` | `run_id`, `workflow`, `attempt` (before), `commit`, `jobs` (the jobs that did not pass), `outcome` (`would_rerun`, `started`, `accepted`, `unknown`, `failed`, `not_sent`: an earlier re-run hit a rate limit or a refused token, so the rest was not sent), `new_attempt` (for `started`), `message` (for `unknown`, `failed` and `not_sent`) |
 | `end` | `runs`, `sent` |
 
-## `ngt pr approve|request-changes|comment|reply|resolve|unresolve|ready|draft|request-review` (NEX-45, ADR 0019)
+## `ngt pr approve|request-changes|comment|reply|resolve|unresolve|ready|draft|request-review|merge|close|reopen` (NEX-45, NEX-167, ADR 0019)
 
 Review writes. Each reads the PR and what the write depends on from
 GitHub. Without `--confirm` nothing is sent and the exit status is 6;
@@ -116,7 +116,7 @@ status is 11 (`plan_stale`). `ngt schema "pr write"` prints the records.
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (for example `"pr reply"`), `account`, `read_at_ms`, `pr`, `head`, `confirm`, `plan_id`, `untrusted_fields` |
-| `write` | `action` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`), `thread`, `reviewer`, `body` (the text as sent), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
+| `write` | `action` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`, `reopen`), `thread`, `reviewer`, `merge` (for `merge`: `queue`, `auto_merge` or `merge`), `method` (`merge`, `squash` or `rebase`; none for the queue), `body` (the text as sent), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
 | `end` | `sent` |
 
 ## `ngt ci failures <PR>` (NEX-81)

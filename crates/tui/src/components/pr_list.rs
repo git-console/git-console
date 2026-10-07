@@ -149,6 +149,14 @@ const KEYS: &[Entry] = &[
         label: "sort",
         priority: 5,
     },
+    // NEX-167: opens the PR and its merge dialog; nothing is sent
+    // without `y`.
+    Entry {
+        keys: &[Key::char('m')],
+        hint: "m",
+        label: "merge, when ready",
+        priority: HELP_ONLY,
+    },
 ];
 
 const OPEN: usize = 0;
@@ -165,6 +173,7 @@ const OVERLAP: usize = 10;
 const DRAFTS: usize = 12;
 const FACETS: usize = 13;
 const SORT: usize = 14;
+const MERGE: usize = 15;
 
 /// A popup over the list (NEX-159).
 enum Popup {
@@ -1137,7 +1146,7 @@ impl Component for PrListView {
             DRAFTS => !self.typing(),
             // Facets come from rows on screen.
             FACETS => !self.shown.is_empty(),
-            BROWSE | CI | DIFF => self.selected().is_some(),
+            BROWSE | CI | DIFF | MERGE => self.selected().is_some(),
             _ => true,
         }
     }
@@ -1184,6 +1193,11 @@ impl Component for PrListView {
             }
             OVERLAP => {
                 return Action::Top(Box::new(crate::components::overlap::OverlapView::new(None)));
+            }
+            MERGE => {
+                return self.selected().map_or(Action::Consumed, |p| {
+                    Action::Write(Box::new(p.clone()), ngt_core::review::WriteKind::Merge)
+                });
             }
             DRAFTS => {
                 let keep = self.selected().map(|p| p.id.clone());

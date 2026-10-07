@@ -58,3 +58,50 @@ head on GitHub". Step 1 runs meanwhile, in the user lane of the client
 - A write that needs a text or a reviewer opens the editor or the choice
   only after step 1, as before.
 The three steps stay: nothing is sent without a prepared write.
+
+## Amended 2026-10-07 (NEX-167): merge, close, reopen, review from anyone
+Founder decision NEX-163 (2026-10-04). The same three steps:
+- **Merge** (`m`). Step 1 reads the PR's detail again, then the write
+  context (1 point: state, `isMergeQueueEnabled`, `isInMergeQueue`,
+  `autoMergeRequest`, `viewerCanEnableAutoMerge`, the repo's
+  `autoMergeAllowed`, `viewerDefaultMergeMethod` and allowed methods).
+  Core computes the merge line (NEX-79) from that read
+  (`review::merge_how`). Only "ready" merges: `enqueuePullRequest` when
+  the base has a queue, else `mergePullRequest` with the viewer's default
+  method (or the first one allowed). One exception: blocked only by
+  required checks that still run, with auto-merge allowed for the
+  viewer, it is `enablePullRequestAutoMerge`. Unknown, not read, queued,
+  auto-merge already on, or any other blocker: refused with the merge
+  line's words, nothing sent. Each mutation sends `expectedHeadOid` (the
+  head step 1 read and the dialog shows); the plan ID names the way, the
+  method and that head.
+- **Close / reopen** (`x`): `closePullRequest`, `reopenPullRequest`.
+  Refused before the question when the PR is closed already, open, or
+  merged.
+- **Request review from anyone** (`R`): past reviewers first, then the
+  first 100 users the repo can assign (`assignableUsers`), without the
+  viewer and the author. The CLI searches them for its login
+  (`query: $login`).
+
+Checked on github.com with a private sandbox repo on the Free plan
+(2026-10-07, answers in `crates/github/tests/fixtures/write_sandbox_answers.json`):
+- `mergePullRequest` with a wrong `expectedHeadOid`: UNPROCESSABLE "Head
+  branch was modified. Review and try the merge again." On a merged PR:
+  "Pull Request is not mergeable". A method the repo turned off: "Rebase
+  merges are not allowed on this repository."
+- `viewerDefaultMergeMethod` follows the allowed methods (SQUASH when
+  only squash is on).
+- `closePullRequest` on a closed PR and `reopenPullRequest` on an open
+  one answer the PR with no error. Reopening a merged PR: "Could not open
+  the pull request."
+- `requestReviews` for the author, or for a user with no access, answers
+  the PR with no error and requests nobody. So ngt offers only people the
+  repo can assign.
+- On the Free plan a private repo has no auto-merge (turning it on leaves
+  `allow_auto_merge` false) and no merge queue; both mutations then fail
+  with the host's words ("Auto merge is not allowed for this
+  repository", "Merge queues are not enabled for …"). Their success
+  answers were not seen live.
+- The live CLI run: a dry run, `--confirm` merged (squash), a second dry
+  run said "merged already"; a push after the dry run gave `plan_stale`
+  (exit 11) and nothing was sent.

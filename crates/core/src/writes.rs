@@ -77,6 +77,8 @@ pub struct Report {
     pub thread: Option<String>,
     pub reviewer: Option<String>,
     pub body: Option<String>,
+    /// How a merge goes (NEX-167).
+    pub merge: Option<review::MergeHow>,
     /// The confirmation's lines (`review::describe`).
     pub lines: Vec<String>,
     pub plan_id: String,
@@ -107,11 +109,16 @@ pub fn command(kind: WriteKind) -> &'static str {
         WriteKind::Ready => "pr ready",
         WriteKind::Draft => "pr draft",
         WriteKind::RequestReview => "pr request-review",
+        WriteKind::Merge => "pr merge",
+        WriteKind::Close => "pr close",
+        WriteKind::Reopen => "pr reopen",
     }
 }
 
 /// The plan ID of a write: the PR, its head, and everything the write
 /// sends. A pending review is part of it: approving submits that review.
+/// A merge also names how it goes (NEX-167): the queue, auto-merge or a
+/// merge now, and the method; the head is its `expectedHeadOid`.
 pub fn plan_id(w: &Write) -> String {
     let pr = w.target.pr.to_string();
     let pending = w
@@ -134,7 +141,20 @@ pub fn plan_id(w: &Write) -> String {
         pending,
         opt("body", w.body.as_deref()),
     ];
-    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let mut parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    // Only a merge adds a part: other writes keep their plan IDs.
+    let how = (w.kind == WriteKind::Merge).then(|| match review::merge_how(&w.context) {
+        Ok(how) => format!(
+            "merge {} {} expected head {}",
+            how.code(),
+            how.method().map_or("queue's method", |m| m.as_str()),
+            w.context.head_oid
+        ),
+        Err(why) => format!("merge refused: {why}"),
+    });
+    if let Some(how) = &how {
+        parts.push(how);
+    }
     crate::plan::id(&w.context.head_oid, &parts)
 }
 
@@ -163,27 +183,22 @@ pub fn build(target: WriteTarget, req: &Request, context: WriteContext) -> Resul
     let reviewer = match (req.kind, &req.login) {
         (WriteKind::RequestReview, Some(login)) => Some(
             context
-                .reviewers
-                .iter()
+                .askable()
                 .find(|r| r.login.eq_ignore_ascii_case(login))
                 .cloned()
                 .ok_or_else(|| {
                     refused(format!(
-                        "{} has not reviewed this PR; `pr request-review` asks a past reviewer \
-                         again (they are: {})",
+                        "{} cannot be asked for a review here: GitHub does not list them \
+                         among the people this repo can assign, nor among the PR's past \
+                         reviewers (GitHub answers such a request with no error and asks \
+                         nobody)",
                         crate::text::clean(login),
-                        context
-                            .reviewers
-                            .iter()
-                            .map(|r| r.login.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
                     ))
                 })?,
         ),
         (WriteKind::RequestReview, None) => {
             return Err(Error::Usage(
-                "`pr request-review` needs the LOGIN of a past reviewer".into(),
+                "`pr request-review` needs the LOGIN of the person to ask".into(),
             ));
         }
         _ => None,
@@ -249,7 +264,14 @@ pub async fn run<P: Provider>(
             _ => {}
         }
     }
-    let context = provider.write_context(&pr.node_id).await?;
+    let mut context = provider
+        .write_context(&pr.node_id, req.login.as_deref())
+        .await?;
+    // The merge line of the PR just read (NEX-167): a merge goes only
+    // when it says ready.
+    if req.kind == WriteKind::Merge {
+        context.line = Some(review::MergeLine::of(&pr));
+    }
     let write = build(
         WriteTarget {
             pr: pr.summary.id.clone(),
@@ -293,6 +315,9 @@ pub async fn run<P: Provider>(
         thread: write.target.thread.clone(),
         reviewer: write.reviewer.as_ref().map(|r| r.login.clone()),
         body: write.body.clone(),
+        merge: (write.kind == WriteKind::Merge)
+            .then(|| review::merge_how(&write.context).ok())
+            .flatten(),
         lines: review::describe(&write),
         plan_id,
         outcome,
@@ -333,6 +358,7 @@ mod tests {
                 login: "Mona".into(),
                 id: "U_1".into(),
             }],
+            ..WriteContext::default()
         }
     }
 
@@ -420,7 +446,7 @@ mod tests {
         let mut again = req(WriteKind::RequestReview, None);
         again.login = Some("octocat".into());
         let err = build(target(None), &again, context()).unwrap_err();
-        assert!(err.to_string().contains("they are: Mona"), "{err}");
+        assert!(err.to_string().contains("cannot be asked"), "{err}");
         again.login = Some("mona".into());
         let w = build(target(None), &again, context()).unwrap();
         assert_eq!(w.reviewer.unwrap().id, "U_1");

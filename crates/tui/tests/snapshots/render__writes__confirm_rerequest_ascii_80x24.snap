@@ -11,7 +11,7 @@ expression: "{\n    let mut a = Harness::new(IconSet::Ascii).with(normal());\n  
 " Merge  ? unknown: not read for this head yet                                   "
 " Base   ? unknown (not read for this head yet)                                  "
 " Sha+ confirm · nothing is sent without y ---------------------------------+    "
-" Rev| Re-request a review on org/api-gateway#4812                          |    "
+" Rev| Request a review on org/api-gateway#4812                             |    "
 " CI | as torben@github.com                                                 |    "
 " Upd| head commit 0123456789ab                                             |    "
 " ---| reviewer jdoe                                                        |--- "

@@ -16,8 +16,26 @@
 //! - A thread reply while a review is pending joins that review and stays
 //!   hidden until it is submitted: the confirmation says so.
 //! - `convertPullRequestToDraft` on a draft answers `null` with no error.
+//!
+//! Merge, close, reopen and review requests (NEX-167, private sandbox
+//! repo on the Free plan, 2026-10-07):
+//! - `mergePullRequest` with an `expectedHeadOid` that is not the head
+//!   fails ("Head branch was modified"); on a merged PR it fails ("Pull
+//!   Request is not mergeable"); a method the repo turned off fails.
+//! - `viewerDefaultMergeMethod` follows the allowed methods (SQUASH when
+//!   only squash is on).
+//! - `closePullRequest` on a closed PR and `reopenPullRequest` on an open
+//!   one answer the PR with no error: ngt refuses them before it asks.
+//!   Reopening a merged PR fails ("Could not open the pull request.").
+//! - `requestReviews` for the PR's author, or for a user without access,
+//!   answers the PR with no error and requests nobody. So ngt offers only
+//!   people the repo can assign (`assignableUsers`).
+//! - A private repo on the Free plan has no auto-merge (turning it on
+//!   leaves it off) and no merge queue; both mutations then fail with the
+//!   host's words.
 
-use ngt_proto::{PrId, PrRef, ReviewDecision};
+use crate::merge::{Blocker, Verdict};
+use ngt_proto::{PrId, PrRef, PrState, ReviewDecision};
 
 /// What reviewers with write access said last (NEX-151): GitHub's
 /// `latestOpinionatedReviews`, counted. Each reviewer counts once, with
@@ -178,8 +196,13 @@ pub enum WriteKind {
     Ready,
     /// Ready to draft.
     Draft,
-    /// Ask a reviewer who reviewed before to review again.
+    /// Ask someone for a review: a past reviewer again, or anyone the
+    /// repo can assign (NEX-167).
     RequestReview,
+    /// Merge the PR the repo's way (NEX-167): see [`merge_how`].
+    Merge,
+    Close,
+    Reopen,
 }
 
 impl WriteKind {
@@ -204,8 +227,179 @@ impl WriteKind {
             Self::Unresolve => "unresolve a thread on",
             Self::Ready => "mark ready for review",
             Self::Draft => "convert to draft",
-            Self::RequestReview => "re-request a review on",
+            Self::RequestReview => "request a review on",
+            Self::Merge => "merge",
+            Self::Close => "close",
+            Self::Reopen => "reopen",
         }
+    }
+}
+
+/// A merge method, as GitHub names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MergeMethod {
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl MergeMethod {
+    pub const ALL: [Self; 3] = [Self::Merge, Self::Squash, Self::Rebase];
+
+    /// GitHub's name: `MERGE`, `SQUASH` or `REBASE`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Merge => "MERGE",
+            Self::Squash => "SQUASH",
+            Self::Rebase => "REBASE",
+        }
+    }
+
+    /// `None` for a name new to ngt.
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.as_str() == s)
+    }
+
+    /// The method in words: "a merge commit".
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Merge => "a merge commit",
+            Self::Squash => "a squash merge",
+            Self::Rebase => "a rebase merge",
+        }
+    }
+}
+
+/// How a repo lets this PR merge, read just before the write (NEX-167).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MergeContext {
+    /// The base branch has a merge queue (`isMergeQueueEnabled`).
+    pub queue: bool,
+    /// The PR is in the merge queue now.
+    pub in_queue: bool,
+    /// Auto-merge is on for the PR now.
+    pub auto_merge_on: bool,
+    /// The repo allows auto-merge (`autoMergeAllowed`).
+    pub auto_merge_allowed: bool,
+    /// The viewer may turn it on (`viewerCanEnableAutoMerge`).
+    pub can_auto_merge: bool,
+    /// `viewerDefaultMergeMethod`: the viewer's last method, or the repo's
+    /// default. `None`: a value new to ngt.
+    pub default_method: Option<MergeMethod>,
+    /// The methods the repo allows.
+    pub allowed: Vec<MergeMethod>,
+}
+
+/// The PR's merge line for one head (NEX-79), from the PR as read just
+/// before the write. Core sets it; a provider leaves it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeLine {
+    /// The head the PR's row holds; the line is for this head.
+    pub head: Option<String>,
+    pub verdict: Verdict,
+    pub blockers: Vec<Blocker>,
+}
+
+impl MergeLine {
+    /// The line of a stored PR (`merge::of`).
+    pub fn of(pr: &crate::cache::PrView) -> Self {
+        let (verdict, blockers) = crate::merge::of(&pr.summary, pr.detail.as_ref());
+        Self {
+            head: pr.summary.details.as_ref().and_then(|d| d.head_sha.clone()),
+            verdict,
+            blockers,
+        }
+    }
+}
+
+/// How a merge goes (NEX-167).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MergeHow {
+    /// Add it to its base's merge queue (`enqueuePullRequest`).
+    Queue,
+    /// Turn on auto-merge (`enablePullRequestAutoMerge`): GitHub merges it
+    /// when its required checks pass.
+    Auto(MergeMethod),
+    /// Merge it now (`mergePullRequest`).
+    Now(MergeMethod),
+}
+
+impl MergeHow {
+    /// The stable code, for records.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Queue => "queue",
+            Self::Auto(_) => "auto_merge",
+            Self::Now(_) => "merge",
+        }
+    }
+
+    pub fn method(self) -> Option<MergeMethod> {
+        match self {
+            Self::Queue => None,
+            Self::Auto(m) | Self::Now(m) => Some(m),
+        }
+    }
+}
+
+/// How the PR merges, or why it cannot (NEX-167). Only when the merge
+/// line says "ready": then the merge queue when the base has one, else a
+/// merge now. The one exception: a PR that waits only for required checks
+/// that still run gets auto-merge when the repo allows it, so GitHub
+/// merges it after they pass, never before. Nothing ngt does not know for
+/// this head counts as ready.
+pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
+    match ctx.state {
+        Some(PrState::Open) => {}
+        Some(PrState::Merged) => return Err("the PR is merged already".into()),
+        Some(PrState::Closed) => return Err("the PR is closed".into()),
+        None => return Err("ngt could not read whether the PR is open".into()),
+    }
+    let Some(m) = &ctx.merge else {
+        return Err("ngt could not read how this repo merges".into());
+    };
+    if m.in_queue {
+        return Err("the PR is in the merge queue already".into());
+    }
+    if m.auto_merge_on {
+        return Err("auto-merge is on already: GitHub merges it when its checks pass".into());
+    }
+    let Some(line) = &ctx.line else {
+        return Err("ngt could not read the PR's merge line".into());
+    };
+    if line.head.as_deref() != Some(ctx.head_oid.as_str()) {
+        return Err(
+            "the merge line is for another head than GitHub's now: read the PR again (r)".into(),
+        );
+    }
+    let said = crate::merge::words(&line.verdict, &line.blockers);
+    let method = || {
+        m.default_method
+            .filter(|d| m.allowed.contains(d))
+            .or_else(|| MergeMethod::ALL.into_iter().find(|x| m.allowed.contains(x)))
+            .ok_or_else(|| "the repo allows no merge method ngt knows".to_owned())
+    };
+    match &line.verdict {
+        Verdict::Ready if m.queue => Ok(MergeHow::Queue),
+        Verdict::Ready => Ok(MergeHow::Now(method()?)),
+        Verdict::Blocked
+            if !line.blockers.is_empty()
+                && line
+                    .blockers
+                    .iter()
+                    .all(|b| matches!(b, Blocker::RequiredChecksPending(_))) =>
+        {
+            if m.auto_merge_allowed && m.can_auto_merge {
+                Ok(MergeHow::Auto(method()?))
+            } else {
+                Err(format!(
+                    "{said}; auto-merge is off for you on this repo, so ngt cannot wait \
+                     for them: try again when they pass"
+                ))
+            }
+        }
+        Verdict::Unknown | Verdict::NotRead => Err(format!("{said}; try again in a few seconds")),
+        _ => Err(said),
     }
 }
 
@@ -243,15 +437,36 @@ pub struct Reviewer {
 }
 
 /// What a write depends on, read from the host just before it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WriteContext {
-    /// The PR's head commit: a review is sent for exactly this commit.
+    /// The PR's head commit: a review is sent for exactly this commit, and
+    /// a merge only while it is the head (`expectedHeadOid`).
     pub head_oid: String,
     pub viewer_is_author: bool,
     pub is_draft: bool,
     pub pending: Option<PendingReview>,
     /// Users with a submitted review, except the viewer and the author.
     pub reviewers: Vec<Reviewer>,
+    /// Open, closed or merged; `None`: not read.
+    pub state: Option<PrState>,
+    /// How the repo lets it merge; `None`: not read.
+    pub merge: Option<MergeContext>,
+    /// The merge line for the head, set by core after it read the PR
+    /// (NEX-167). `None`: not read; a merge is then refused.
+    pub line: Option<MergeLine>,
+    /// Other people who can be asked for a review: users the repo can
+    /// assign, except the viewer, the author and `reviewers` (NEX-167).
+    pub candidates: Vec<Reviewer>,
+    /// Users the repo can assign that ngt did not read: the host cut the
+    /// list (100 a page). 0 when it read them all.
+    pub candidates_more: u64,
+}
+
+impl WriteContext {
+    /// Everyone who can be asked for a review: past reviewers first.
+    pub fn askable(&self) -> impl Iterator<Item = &Reviewer> {
+        self.reviewers.iter().chain(&self.candidates)
+    }
 }
 
 /// One write, ready to send after the user confirms.
@@ -279,9 +494,20 @@ pub fn refusal(kind: WriteKind, ctx: &WriteContext) -> Option<String> {
         }
         WriteKind::Ready if !ctx.is_draft => Some("the PR is already ready for review".into()),
         WriteKind::Draft if ctx.is_draft => Some("the PR is already a draft".into()),
-        WriteKind::RequestReview if ctx.reviewers.is_empty() => {
-            Some("nobody else has reviewed this PR yet".into())
+        WriteKind::RequestReview if ctx.askable().next().is_none() => {
+            Some("nobody else can be asked for a review on this PR".into())
         }
+        WriteKind::Merge => merge_how(ctx).err(),
+        WriteKind::Close => match ctx.state {
+            Some(PrState::Closed) => Some("the PR is closed already".into()),
+            Some(PrState::Merged) => Some("the PR is merged".into()),
+            _ => None,
+        },
+        WriteKind::Reopen => match ctx.state {
+            Some(PrState::Open) => Some("the PR is open".into()),
+            Some(PrState::Merged) => Some("a merged PR cannot be reopened".into()),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -328,6 +554,23 @@ pub fn describe(w: &Write) -> Vec<String> {
     }
     if let Some(r) = &w.reviewer {
         lines.push(format!("reviewer {}", r.login));
+    }
+    if w.kind == WriteKind::Merge
+        && let Ok(how) = merge_how(&w.context)
+    {
+        lines.push(match how {
+            MergeHow::Queue => {
+                "This adds it to the merge queue of its base branch; the queue merges it."
+                    .to_owned()
+            }
+            MergeHow::Auto(m) => format!(
+                "This turns on auto-merge with {}: GitHub merges it when its required \
+                 checks pass.",
+                m.words()
+            ),
+            MergeHow::Now(m) => format!("This merges it now, with {}.", m.words()),
+        });
+        lines.push("GitHub refuses it if the head commit changes first.".into());
     }
     match (&w.context.pending, w.kind) {
         (Some(p), WriteKind::Approve | WriteKind::RequestChanges) => lines.push(format!(
@@ -415,6 +658,7 @@ mod tests {
             is_draft: false,
             pending: None,
             reviewers: vec![],
+            ..WriteContext::default()
         }
     }
 
@@ -513,6 +757,120 @@ mod tests {
         assert!(refusal(WriteKind::Ready, &ctx()).is_some());
         assert!(refusal(WriteKind::Draft, &ctx()).is_none());
         assert!(refusal(WriteKind::RequestReview, &ctx()).is_some());
+        // NEX-167: anyone the repo can assign can be asked.
+        let others = WriteContext {
+            candidates: vec![Reviewer {
+                login: "lena".into(),
+                id: "U_1".into(),
+            }],
+            ..ctx()
+        };
+        assert!(refusal(WriteKind::RequestReview, &others).is_none());
+        let state = |s| WriteContext {
+            state: Some(s),
+            ..ctx()
+        };
+        assert!(refusal(WriteKind::Close, &state(PrState::Open)).is_none());
+        assert!(refusal(WriteKind::Close, &state(PrState::Closed)).is_some());
+        assert!(refusal(WriteKind::Close, &state(PrState::Merged)).is_some());
+        assert!(refusal(WriteKind::Reopen, &state(PrState::Closed)).is_none());
+        assert!(refusal(WriteKind::Reopen, &state(PrState::Open)).is_some());
+        assert!(refusal(WriteKind::Reopen, &state(PrState::Merged)).is_some());
+    }
+
+    /// A PR whose merge line says `verdict` with `blockers`, on a repo
+    /// that allows squash and rebase and whose viewer last used rebase.
+    fn mergeable(verdict: Verdict, blockers: Vec<Blocker>) -> WriteContext {
+        WriteContext {
+            state: Some(PrState::Open),
+            merge: Some(MergeContext {
+                auto_merge_allowed: true,
+                can_auto_merge: true,
+                default_method: Some(MergeMethod::Rebase),
+                allowed: vec![MergeMethod::Squash, MergeMethod::Rebase],
+                ..MergeContext::default()
+            }),
+            line: Some(MergeLine {
+                head: Some("0123456789abcdef".into()),
+                verdict,
+                blockers,
+            }),
+            ..ctx()
+        }
+    }
+
+    /// NEX-167: a merge goes only when the merge line says ready; the
+    /// queue when the base has one, else a merge with the viewer's method.
+    /// Required checks that still run take auto-merge, if the repo allows
+    /// it. Everything else is refused with the merge line's words.
+    #[test]
+    fn a_merge_takes_the_repos_way_and_only_when_ready() {
+        let ready = mergeable(Verdict::Ready, vec![]);
+        assert_eq!(merge_how(&ready), Ok(MergeHow::Now(MergeMethod::Rebase)));
+        let mut queued = ready.clone();
+        queued.merge.as_mut().unwrap().queue = true;
+        assert_eq!(merge_how(&queued), Ok(MergeHow::Queue));
+        // The default method is off: the first one the repo allows.
+        let mut other = ready.clone();
+        other.merge.as_mut().unwrap().default_method = Some(MergeMethod::Merge);
+        assert_eq!(merge_how(&other), Ok(MergeHow::Now(MergeMethod::Squash)));
+        other.merge.as_mut().unwrap().allowed.clear();
+        assert!(merge_how(&other).is_err());
+
+        let running = mergeable(
+            Verdict::Blocked,
+            vec![Blocker::RequiredChecksPending(vec!["build".into()])],
+        );
+        assert_eq!(merge_how(&running), Ok(MergeHow::Auto(MergeMethod::Rebase)));
+        let mut no_auto = running.clone();
+        no_auto.merge.as_mut().unwrap().auto_merge_allowed = false;
+        let why = merge_how(&no_auto).unwrap_err();
+        assert!(
+            why.starts_with("blocked: 1 required check running"),
+            "{why}"
+        );
+
+        // Anything else that blocks is the merge line's words.
+        let review = mergeable(
+            Verdict::Blocked,
+            vec![
+                Blocker::RequiredChecksPending(vec!["build".into()]),
+                Blocker::ReviewRequired(Some(1)),
+            ],
+        );
+        let why = merge_how(&review).unwrap_err();
+        assert!(why.contains("review required"), "{why}");
+        assert_eq!(refusal(WriteKind::Merge, &review), Some(why));
+        for v in [Verdict::Unknown, Verdict::NotRead] {
+            assert!(merge_how(&mergeable(v, vec![])).is_err());
+        }
+        assert!(merge_how(&mergeable(Verdict::Blocked, vec![Blocker::Unexplained])).is_err());
+
+        // Not for this head, not read, not open, queued or auto already.
+        let mut moved = ready.clone();
+        moved.head_oid = "fedcba9876543210".into();
+        assert!(merge_how(&moved).unwrap_err().contains("another head"));
+        let unread = WriteContext {
+            line: None,
+            ..ready.clone()
+        };
+        assert!(merge_how(&unread).is_err());
+        let closed = WriteContext {
+            state: Some(PrState::Closed),
+            ..ready.clone()
+        };
+        assert!(merge_how(&closed).is_err());
+        let mut in_queue = ready.clone();
+        in_queue.merge.as_mut().unwrap().in_queue = true;
+        assert!(merge_how(&in_queue).is_err());
+        let mut auto_on = ready.clone();
+        auto_on.merge.as_mut().unwrap().auto_merge_on = true;
+        assert!(merge_how(&auto_on).is_err());
+
+        let lines = describe(&write(WriteKind::Merge, ready));
+        assert_eq!(lines[0], "Merge o/r#7");
+        assert!(lines[2].contains("a rebase merge"), "{lines:?}");
+        assert!(lines[3].contains("head commit changes"), "{lines:?}");
     }
 
     #[test]

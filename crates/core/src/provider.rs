@@ -189,7 +189,13 @@ pub trait Provider {
     ) -> impl Future<Output = Result<crate::review::SinceReview>> + Send;
 
     /// What a write on this PR depends on, read just before it (NEX-37).
-    fn write_context(&self, node_id: &str) -> impl Future<Output = Result<WriteContext>> + Send;
+    /// `login`: a person to ask for a review; the people the repo can
+    /// assign are then searched for it, not only the first page (NEX-167).
+    fn write_context(
+        &self,
+        node_id: &str,
+        login: Option<&str>,
+    ) -> impl Future<Output = Result<WriteContext>> + Send;
 
     /// Send one confirmed write. Sent once, never retried: after a network
     /// error the host may or may not have applied it.
@@ -421,8 +427,12 @@ impl<P: Provider> Provider for Guarded<P> {
         self.inner.since_review(node_id, reviewed)
     }
 
-    fn write_context(&self, node_id: &str) -> impl Future<Output = Result<WriteContext>> + Send {
-        self.inner.write_context(node_id)
+    fn write_context(
+        &self,
+        node_id: &str,
+        login: Option<&str>,
+    ) -> impl Future<Output = Result<WriteContext>> + Send {
+        self.inner.write_context(node_id, login)
     }
 
     fn write(&self, write: &Write) -> impl Future<Output = Result<()>> + Send {

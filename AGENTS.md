@@ -770,6 +770,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   twice. `:next`'s syncs reach other views through `on_next_changed`;
   never route `Update::Next` to `on_section_changed` (`:next` would ask
   again and again).
+- Merge, close, reopen (NEX-167, private Free-plan sandbox, 2026-10-07):
+  `closePullRequest` on a closed PR, `reopenPullRequest` on an open
+  one, and `requestReviews` for the author or a user without access
+  all answer success and change nothing. Refuse them in core from the
+  write context; offer only `assignableUsers` as reviewers. A wrong
+  `expectedHeadOid` fails ("Head branch was modified"). Free private
+  repos have no auto-merge and no merge queue, so their success answers
+  cannot be cut there. A merge is planned from the merge line core
+  computes after reading the PR again (`review::merge_how`).
 - A secondary read must return a typed `stops_all()` error after storing
   its outcome, so callers stop later sections too: only a rate limit or a
   refused token. A stored cooldown alone does not stop requests already in
