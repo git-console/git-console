@@ -249,22 +249,44 @@ pub async fn watch_pr(
     read_only: bool,
     target: ngt_core::grammar::PrTarget,
     plan: ngt_core::watch::Plan,
-    emit: impl FnMut(serde_json::Value),
+    mut emit: impl FnMut(serde_json::Value),
 ) -> Result<ngt_core::watch::Outcome> {
+    let start = std::time::Instant::now();
     let last = {
         let state = dirs.state.clone();
         tokio::task::spawn_blocking(move || accounts::last(&state))
             .await
             .map_err(|e| Error::Internal(format!("account lookup stopped: {e}")))?
     };
-    let c = connect(
-        dirs,
-        selector,
-        last.map(|o| o.account.host),
-        read_only,
-        Rebuild::Allowed,
+    // --timeout covers the connect too (NEX-148): gh can wait a minute on
+    // a locked keyring. The watch then ends as at its timeout, with no
+    // read.
+    let limit = std::time::Duration::from_millis(plan.timeout_ms);
+    let connected = tokio::time::timeout(
+        limit,
+        connect(
+            dirs,
+            selector,
+            last.map(|o| o.account.host),
+            read_only,
+            Rebuild::Allowed,
+        ),
     )
-    .await?;
+    .await;
+    let Ok(c) = connected else {
+        tracing::warn!("watch: could not connect within the timeout");
+        let outcome = ngt_core::watch::Outcome::Timeout;
+        let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        emit(ngt_core::agent::watch_end(plan.until, outcome, 0, elapsed));
+        return Ok(outcome);
+    };
+    let c = c?;
+    // The watch has what the connect left of the timeout.
+    let spent = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let plan = ngt_core::watch::Plan {
+        timeout_ms: plan.timeout_ms.saturating_sub(spent),
+        ..plan
+    };
     ngt_core::watch::run(
         &c.provider,
         &c.cache,

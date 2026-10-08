@@ -138,7 +138,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                 .await
             }
         };
-        runtime(false)?.block_on(ngt_mcp::serve(run, allow_writes))?;
+        block_on(ngt_mcp::serve(run, allow_writes))??;
         return Ok(0);
     }
 
@@ -172,20 +172,20 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                     let _ = stdout.flush();
                 }
             };
-            let outcome = runtime(false)?.block_on(session::watch_pr(
+            let outcome = block_on(session::watch_pr(
                 dirs.clone(),
                 account.clone(),
                 read_only,
                 target,
                 plan,
                 emit,
-            ))?;
+            ))??;
             Ok(outcome.exit_status())
         }
         (Mode::Cli, Some(_)) => {
             let repos = loaded.config.changes.repos.clone();
             let sections = loaded.sections.clone();
-            let printed = runtime(false)?.block_on(ngt_cli::run(cli, out, |fetch| {
+            let printed = block_on(ngt_cli::run(cli, out, |fetch| {
                 session::source(
                     dirs.clone(),
                     account.clone(),
@@ -194,7 +194,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                     read_only,
                     fetch,
                 )
-            }))?;
+            }))??;
             // A closed pipe (`ngt landed --ndjson | head -1`) is not an error.
             let _ = writeln!(std::io::stdout().lock(), "{}", printed.text);
             Ok(printed.status)
@@ -237,8 +237,10 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                 ),
             ));
             // A dropped runtime waits for its blocking tasks. A hung `gh`
-            // must not keep the process alive after the user quit.
-            rt.shutdown_timeout(std::time::Duration::from_millis(500));
+            // must not keep the process alive after the user quit, nor
+            // run on after it (NEX-148).
+            ngt_core::child::stop_all(EXIT_WAIT);
+            rt.shutdown_timeout(EXIT_WAIT);
             // The terminal is back: the run's times go to the log and to
             // `ngt doctor` (NEX-93).
             let run = ngt_core::timing::summary(ngt_core::time::now_ms());
@@ -305,6 +307,21 @@ fn doctor_runner(dirs: Dirs, account: Option<Selector>) -> ngt_core::doctor::Run
             handle.block_on(step)
         })
     })
+}
+
+/// How long ngt waits, when it exits, for programs it stops and for its
+/// blocking tasks.
+const EXIT_WAIT: Duration = Duration::from_millis(500);
+
+/// Run `work` on a one-shot runtime. Then stop what ngt still waits for,
+/// such as a gh on a locked keyring (NEX-148): a dropped runtime waits
+/// for its blocking tasks, and they wait for those programs.
+fn block_on<F: std::future::Future>(work: F) -> Result<F::Output> {
+    let rt = runtime(false)?;
+    let out = rt.block_on(work);
+    ngt_core::child::stop_all(EXIT_WAIT);
+    rt.shutdown_timeout(EXIT_WAIT);
+    Ok(out)
 }
 
 /// Multi-thread for the TUI, so workers never share the render thread;

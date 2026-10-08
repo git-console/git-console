@@ -149,7 +149,9 @@ comment came; pass `end.next` to `--after` for only what is new since.
 
 A stream, one record per line, flushed as they come: `meta`, a `state`
 record each time something changes (no heartbeat), `end`. Exit 0: the
-state came; 9: the PR closed or merged first; 10: `--timeout`.
+state came; 9: the PR closed or merged first; 10: `--timeout`. The
+timeout covers connecting: when ngt cannot connect in time (gh waits for
+a locked keyring), the stream is only `end` (`timeout`, 0 polls).
 
 | Record | Fields |
 |---|---|

@@ -321,6 +321,97 @@ esac
     bin
 }
 
+/// NEX-148: a gh that never answers, as one waiting on a locked keyring.
+/// It writes its process ID to `gh-pids` first. Returns the PATH to use.
+#[cfg(unix)]
+fn hanging_gh(sb: &Sandbox) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = sb.root.join("hung-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\necho $$ >> '{}'\nexec /bin/sleep 600\n",
+        sb.root.join("gh-pids").display()
+    );
+    let path = bin.join("gh");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin.display().to_string()
+}
+
+/// Every gh `hanging_gh` started has ended.
+#[cfg(unix)]
+fn no_gh_left(sb: &Sandbox) {
+    let pids = std::fs::read_to_string(sb.root.join("gh-pids")).unwrap();
+    for pid in pids.lines() {
+        let alive = std::process::Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "gh {pid} still runs");
+    }
+}
+
+/// NEX-148: a gh that never answers is stopped at its limit; the error
+/// names the keyring, and no gh is left. `watch pr --timeout` covers the
+/// connect: it ends at its timeout, as a watch does, and stops gh too.
+#[cfg(unix)]
+#[test]
+fn a_gh_that_never_answers_is_stopped() {
+    let sb = Sandbox::new("gh-hangs");
+    let path = hanging_gh(&sb);
+    let start = std::time::Instant::now();
+    let out = sb.run(
+        &["next", "--sync"],
+        &[("PATH", &path), ("NGT_DEBUG_GH_TIMEOUT_MS", "300")],
+    );
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    let err = json_error(&out);
+    assert_eq!(err["error"]["code"], "auth");
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("in time"),
+        "{err}"
+    );
+    assert!(
+        err["error"]["remediation"]
+            .as_str()
+            .unwrap()
+            .contains("locked keyring"),
+        "{err}"
+    );
+    no_gh_left(&sb);
+
+    // gh's own limit is 65 s; the watch's timeout comes first.
+    let start = std::time::Instant::now();
+    let out = sb.run(
+        &[
+            "watch",
+            "pr",
+            "o/r#1",
+            "--until",
+            "checks",
+            "--interval",
+            "10",
+            "--timeout",
+            "10",
+        ],
+        &[("PATH", &path)],
+    );
+    let took = start.elapsed();
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let end: serde_json::Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(end["outcome"], "timeout", "{stdout}");
+    assert_eq!(end["polls"], 0, "{stdout}");
+    no_gh_left(&sb);
+}
+
 /// Doctor's JSON with the parts that change between runs replaced.
 fn doctor_json(sb: &Sandbox, out: &Output) -> serde_json::Value {
     let text = String::from_utf8(out.stdout.clone()).unwrap();

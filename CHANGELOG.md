@@ -566,6 +566,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- ngt no longer waits for ever for `gh auth token` (NEX-148). A gh that
+  waits on a locked keyring is stopped after 65 s, and when ngt exits;
+  `watch pr --timeout` covers connecting too. A gh failure now says
+  that a locked keyring may be the cause: gh reports one as "not logged
+  in".
 - A long line no longer slows the log and diff views (NEX-146). A 4 MiB
   log line that starts with `✓` took 19 ms per key, over the 16 ms
   budget: any char outside ASCII made the view measure the whole line.

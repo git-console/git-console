@@ -12,8 +12,7 @@
 //! terminal; tmux drops an app's own OSC 52 unless `set-clipboard on`.
 //! OSC 52 is write only: ngt never asks the terminal for the clipboard.
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 /// Longest text ngt copies. Refs and URLs are far shorter.
@@ -132,38 +131,20 @@ pub fn copy(text: &str) -> Result<Copied, String> {
 /// to 2 s: xclip and wl-copy stay in the background to serve the text,
 /// but their first process exits at once.
 fn run(words: &[String], text: &str, limit: Duration) -> Result<(), String> {
+    use crate::child::{self, Ended};
     let (program, args) = words.split_first().ok_or("no command")?;
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    // The input closes at the end of this statement: the tool sees EOF.
-    let written = match child.stdin.take() {
-        Some(mut input) => input.write_all(text.as_bytes()).map_err(|e| e.to_string()),
-        None => Err("no input".into()),
-    };
-    let start = std::time::Instant::now();
-    let outcome = match written {
-        Err(e) => Err(e),
-        Ok(()) => loop {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => return Ok(()),
-                Ok(Some(status)) => return Err(status.to_string()),
-                Ok(None) if start.elapsed() < limit => {
-                    std::thread::sleep(Duration::from_millis(50))
-                }
-                Ok(None) => break Err(format!("did not finish within {} s", limit.as_secs())),
-                Err(e) => break Err(e.to_string()),
-            }
-        },
-    };
-    // Never leave a child behind (NEX-133): stop it, and reap it.
-    let _ = child.kill();
-    let _ = child.wait();
-    outcome
+    // No output is read: the tool's own background process keeps it.
+    match child::run(
+        Command::new(program).args(args),
+        Some(text.as_bytes()),
+        None,
+        limit,
+    ) {
+        Ok(Ended::Exited { status, .. }) if status.success() => Ok(()),
+        Ok(Ended::Exited { status, .. }) => Err(status.to_string()),
+        Ok(Ended::TimedOut) => Err(format!("did not finish within {} s", limit.as_secs())),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// The OSC 52 sequence that sets the terminal's clipboard to `text`. The

@@ -76,6 +76,9 @@ pub fn resolve(
         args.extend(["--user", login]);
     }
     let fix = remediation(host, &env);
+    // gh says "not logged in" also when its keyring did not answer
+    // (cli/cli#13318): name the keyring too (NEX-148).
+    let keyring = keyring(&fix, &env);
     match gh(&args) {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8(out.stdout).unwrap_or_default();
@@ -83,7 +86,7 @@ pub fn resolve(
             if token.is_empty() || token.contains(char::is_whitespace) {
                 return Err(Error::Auth {
                     message: format!("gh returned no usable token for {host}"),
-                    remediation: fix,
+                    remediation: keyring,
                 });
             }
             Ok(Token {
@@ -96,7 +99,11 @@ pub fn resolve(
                 Some(l) => format!("gh has no token for account {l} on {host}"),
                 None => format!("gh is not logged in to {host}"),
             },
-            remediation: fix,
+            remediation: keyring,
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(Error::Auth {
+            message: format!("gh did not give a token for {host} in time"),
+            remediation: keyring,
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Auth {
             message: "no GitHub token found and the gh CLI is not installed".into(),
@@ -104,9 +111,21 @@ pub fn resolve(
         }),
         Err(e) => Err(Error::Auth {
             message: format!("cannot run gh: {}", e.kind()),
-            remediation: fix,
+            remediation: keyring,
         }),
     }
+}
+
+/// `fix`, for a person also with the keyring: gh may wait for its
+/// password, or give up and say it is not logged in. CI has no keyring.
+fn keyring(fix: &str, env: &impl Fn(&str) -> Option<String>) -> String {
+    if env("CI").is_some_and(|v| !v.is_empty()) {
+        return fix.to_owned();
+    }
+    format!(
+        "Run `gh auth token` in a terminal: a locked keyring may ask for its password. \
+         {fix}"
+    )
 }
 
 /// Context-aware hint, as gh does: Actions, other CI, or a person.
@@ -127,16 +146,46 @@ fn remediation(host: &Host, env: &impl Fn(&str) -> Option<String>) -> String {
     }
 }
 
-/// Run the real gh CLI.
+/// How long ngt waits for gh (NEX-148). gh waits up to 60 s for a
+/// locked keyring, so a person can type its password (cli/cli#11005);
+/// ngt waits a little longer. gh before v2.31 and wrappers named `gh`
+/// can wait forever.
+pub const GH_LIMIT: std::time::Duration = std::time::Duration::from_secs(65);
+
+/// The most ngt reads of gh's output: a token is a few hundred bytes.
+const GH_OUTPUT_CAP: usize = 64 * 1024;
+
+/// Run the real gh CLI, for at most `GH_LIMIT`. Its output is read only
+/// into the returned value: never into an error or the log.
 pub fn run_gh(args: &[&str]) -> std::io::Result<Output> {
-    std::process::Command::new("gh")
-        .args(args)
+    use ngt_core::child::{self, Ended};
+    let mut cmd = std::process::Command::new("gh");
+    cmd.args(args)
         // gh sends usage telemetry by default since v2.91; ngt sends none
         // and makes gh send none (NEX-77). `gh help environment`.
         .env("GH_TELEMETRY", "0")
-        .env("DO_NOT_TRACK", "1")
-        .stdin(std::process::Stdio::null())
-        .output()
+        .env("DO_NOT_TRACK", "1");
+    match child::run(&mut cmd, None, Some(GH_OUTPUT_CAP), gh_limit())? {
+        Ended::Exited { status, stdout } => Ok(Output {
+            status,
+            stdout,
+            stderr: Vec::new(),
+        }),
+        Ended::TimedOut => Err(std::io::ErrorKind::TimedOut.into()),
+    }
+}
+
+/// `GH_LIMIT`; a debug build takes `NGT_DEBUG_GH_TIMEOUT_MS`, so tests
+/// need not wait 65 s.
+fn gh_limit() -> std::time::Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("NGT_DEBUG_GH_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return std::time::Duration::from_millis(ms);
+    }
+    GH_LIMIT
 }
 
 #[cfg(test)]
@@ -245,14 +294,31 @@ mod tests {
         let host = Host::github_com();
         let err = resolve(&host, None, env(&[]), |_: &[&str]| Ok(output(1, ""))).unwrap_err();
         assert_eq!(err.to_string(), "gh is not logged in to github.com");
+        // gh says so also when its keyring did not answer (NEX-148).
+        assert_eq!(
+            err.remediation().unwrap(),
+            "Run `gh auth token` in a terminal: a locked keyring may ask for its password. \
+             Run `gh auth login`, or set GH_TOKEN."
+        );
+        let err = resolve(&host, None, env(&[]), no_gh).unwrap_err();
+        assert!(err.to_string().contains("not installed"));
         assert_eq!(
             err.remediation().unwrap(),
             "Run `gh auth login`, or set GH_TOKEN."
         );
-        let err = resolve(&host, None, env(&[]), no_gh).unwrap_err();
-        assert!(err.to_string().contains("not installed"));
         let err = resolve(&host, None, env(&[]), |_: &[&str]| Ok(output(0, "  \n"))).unwrap_err();
         assert!(err.to_string().contains("no usable token"));
+        // NEX-148: gh did not answer within its limit.
+        let hung = |_: &[&str]| Err(std::io::ErrorKind::TimedOut.into());
+        let err = resolve(&host, None, env(&[]), hung).unwrap_err();
+        assert_eq!(err.code(), ngt_core::ErrorCode::Auth);
+        assert_eq!(
+            err.to_string(),
+            "gh did not give a token for github.com in time"
+        );
+        assert!(err.remediation().unwrap().contains("locked keyring"));
+        let ci = resolve(&host, None, env(&[("CI", "true")]), hung).unwrap_err();
+        assert!(!ci.remediation().unwrap().contains("keyring"));
     }
 
     #[test]

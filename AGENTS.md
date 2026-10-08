@@ -883,6 +883,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `schema.rs`, the upgrade test and `cache-schema.md`.
 - `serde_json::Value`'s `v["key"]` on a missing key inserts `null`: a
   golden test that masks fields must use `get_mut`.
+- Run programs that ngt waits for through `ngt_core::child::run`: a
+  limit, a capped output, a stop and reap (NEX-148). The binary runs
+  each runtime through `block_on` in `main.rs`, which calls
+  `child::stop_all` first: a dropped tokio runtime waits for its
+  blocking tasks, and a gh on a locked keyring held the exit for 60 s.
 - `mergeStateStatus` never says DRAFT (deprecated since 2021): a draft
   that no rule blocks reads CLEAN or UNSTABLE (2 and 10 of 16 public
   drafts, 2026-10-08). A merged or closed PR reads UNKNOWN for good:
