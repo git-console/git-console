@@ -1217,6 +1217,32 @@ async fn searching_ten_thousand_prs_is_fast() {
         worst.push((times[2], q));
     }
     worst.sort();
+    // NEX-145: the user types while a sync of 50 PRs writes. The session
+    // drops each older search; their reads must not run after the write.
+    // Measured, not gated: the time from the last key to its answer.
+    for round in 0..3 {
+        let changed: Vec<PrRecord> = (1..=50)
+            .map(|n| make(n * 11 + round, 30_000 + (round * 100 + n) as i64))
+            .collect();
+        let writer = cache.clone();
+        let started = Instant::now();
+        let sync = tokio::spawn(async move {
+            writer
+                .record_section_fetch(fetch("s", 300 + round as i64, false, changed))
+                .await
+                .map(|_| started.elapsed())
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        for typed in ["t", "to", "tok", "toke", "token", "token r", "token re"] {
+            let left = cache.search(typed.into(), 200);
+            let _ = tokio::time::timeout(std::time::Duration::ZERO, left).await;
+        }
+        let key = Instant::now();
+        cache.search("token refresh".into(), 200).await.unwrap();
+        let answer = key.elapsed();
+        let write = sync.await.unwrap().unwrap();
+        eprintln!("last key to answer during a 50-PR sync: {answer:?} (the write: {write:?})");
+    }
     let (median, q) = worst[worst.len() - 1];
     // At most about 50 ms in this debug build (the snippets are Rust),
     // 30 ms in release. 200 ms leaves room for a slower runner and still
@@ -6412,5 +6438,50 @@ async fn overlap_of_a_thousand_prs_reads_fast() {
          list {list:?}",
         map.groups.len(),
         v.overlap.unwrap().with.len()
+    );
+}
+
+/// NEX-145: the session drops an old search when a newer one comes. Its
+/// read must not run after a long write: of N reads queued behind a slow
+/// job whose first N-1 callers left, only the last runs. A write whose
+/// caller left still runs as a whole.
+#[tokio::test]
+async fn a_read_whose_caller_left_never_runs_but_a_write_does() {
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+    let dir = Dir::new("left-reads");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    // A job that holds the thread until the test lets it go, as a long
+    // sync write does.
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let mut slow = Box::pin(cache.call(move |_| {
+        let _ = wait.recv();
+        Ok(())
+    }));
+    // Polled once: the job is queued, and the test does not wait for it.
+    let _ = tokio::time::timeout(Duration::ZERO, &mut slow).await;
+    let ran = Arc::new(AtomicUsize::new(0));
+    let job = |ran: Arc<AtomicUsize>| {
+        move |c: &mut Connection| {
+            ran.fetch_add(1, Ordering::SeqCst);
+            c.query_row("SELECT 0", [], |r| r.get::<_, i64>(0))
+                .map_err(|e| Error::cache("count", e))
+        }
+    };
+    for _ in 0..4 {
+        let left = cache.read(job(ran.clone()));
+        let _ = tokio::time::timeout(Duration::ZERO, left).await;
+    }
+    let wrote = Arc::new(AtomicUsize::new(0));
+    let _ = tokio::time::timeout(Duration::ZERO, cache.call(job(wrote.clone()))).await;
+    let newest = cache.read(job(ran.clone()));
+    go.send(()).unwrap();
+    slow.await.unwrap();
+    assert_eq!(newest.await.unwrap(), 0);
+    assert_eq!(ran.load(Ordering::SeqCst), 1, "reads that ran");
+    assert_eq!(
+        wrote.load(Ordering::SeqCst),
+        1,
+        "a `call` whose caller left"
     );
 }

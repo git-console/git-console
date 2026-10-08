@@ -35,6 +35,15 @@ use crate::{Error, Result, paths};
 /// A job gets the connection, or why the cache refused it.
 type Job = Box<dyn FnOnce(Result<&mut Connection>) + Send>;
 
+/// Marks a cache job's caller as gone when it drops (`Cache::read`).
+struct Left(Arc<AtomicBool>);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Who the cache belongs to and what the token can see. A change of scopes
 /// clears the cache: the same account can see different data with another
 /// token (SAML SSO authorization).
@@ -154,15 +163,43 @@ impl Cache {
         self.replaced.load(Ordering::Relaxed)
     }
 
-    /// Run `f` on the cache thread and wait for its result.
+    /// Run `f` on the cache thread and wait for its result. The thread runs
+    /// it even when the caller stops waiting: a write finishes as a whole.
     pub async fn call<T, F>(&self, f: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     {
+        self.run(f, false).await
+    }
+
+    /// `call` for a job that only reads. The thread skips it when its
+    /// caller stopped waiting before it started (NEX-145): a newer search
+    /// replaces an older one, and the old one must not run after a long
+    /// write. A job that runs is never interrupted.
+    async fn read<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
+        self.run(f, true).await
+    }
+
+    async fn run<T, F>(&self, f: F, skip_if_left: bool) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    {
         let (reply, answer) = tokio::sync::oneshot::channel();
+        // Set when this future is dropped. Not `reply.is_closed()`: in
+        // core's test build a blocking task holds the receiver.
+        let left = Left(Arc::new(AtomicBool::new(false)));
+        let job_left = left.0.clone();
         self.tx
             .send(Box::new(move |conn: Result<&mut Connection>| {
+                if skip_if_left && job_left.load(Ordering::Relaxed) {
+                    return;
+                }
                 let _ = reply.send(conn.and_then(f));
             }))
             .map_err(|_| Error::Internal("cache thread stopped".into()))?;
@@ -241,7 +278,7 @@ impl Cache {
         started_ms: i64,
         limit: usize,
     ) -> Result<Vec<String>> {
-        self.call(move |conn| read::unseen_members(conn, &section_key, started_ms, limit))
+        self.read(move |conn| read::unseen_members(conn, &section_key, started_ms, limit))
             .await
     }
 
@@ -267,25 +304,25 @@ impl Cache {
         limit: usize,
     ) -> Result<Vec<(String, PrId)>> {
         let host = self.account().host.clone();
-        self.call(move |conn| read::waiting_due(conn, &host, &section_key, limit))
+        self.read(move |conn| read::waiting_due(conn, &host, &section_key, limit))
             .await
     }
 
     /// The repos of my world: every repo with a PR in a section (NEX-48).
     pub async fn world_repos(&self, since_ms: i64) -> Result<Vec<u64>> {
-        self.call(move |conn| read::world_repos(conn, since_ms))
+        self.read(move |conn| read::world_repos(conn, since_ms))
             .await
     }
 
     /// Repos of my world that never had an event sync (NEX-162).
     pub async fn unsynced_world(&self, since_ms: i64) -> Result<u64> {
-        self.call(move |conn| read::unsynced_world(conn, since_ms))
+        self.read(move |conn| read::unsynced_world(conn, since_ms))
             .await
     }
 
     /// The repos with a PR in a section (NEX-106).
     pub async fn section_repos(&self) -> Result<Vec<u64>> {
-        self.call(|conn| read::section_repos(conn)).await
+        self.read(|conn| read::section_repos(conn)).await
     }
 
     /// Record that these repos are in my world now. Never pass a repo that
@@ -297,7 +334,7 @@ impl Cache {
 
     /// A cached repo's ID by `owner/repo`.
     pub async fn repo_id(&self, full_name: String) -> Result<Option<u64>> {
-        self.call(move |conn| read::repo_id(conn, &full_name)).await
+        self.read(move |conn| read::repo_id(conn, &full_name)).await
     }
 
     /// Store a repo seen outside a PR.
@@ -316,7 +353,7 @@ impl Cache {
     /// The owner this cache was built for: its account, login and scopes.
     pub async fn owner(&self) -> Result<Owner> {
         let account = self.account.clone();
-        self.call(move |conn| {
+        self.read(move |conn| {
             let meta = |key: &str| -> Result<String> {
                 conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
                     .map_err(|e| Error::cache("read the owner", e))
@@ -333,7 +370,7 @@ impl Cache {
     /// Every stored repo's visibility, for the trust labels of agent
     /// records (NEX-82). One read; a cache holds a few hundred repos.
     pub async fn visibility(&self) -> Result<crate::records::Visibility> {
-        self.call(move |conn| {
+        self.read(move |conn| {
             let mut stmt = conn
                 .prepare("SELECT repo_db_id, full_name, is_private FROM repos")
                 .map_err(|e| Error::cache("read repo visibility", e))?;
@@ -360,7 +397,7 @@ impl Cache {
 
     /// A stored repo, as a provider would give it.
     pub async fn repo_record(&self, repo_db_id: u64) -> Result<Option<RepoRecord>> {
-        self.call(move |conn| {
+        self.read(move |conn| {
             conn.query_row(
                 "SELECT repo_db_id, node_id, full_name, is_private FROM repos WHERE repo_db_id = ?1",
                 [write::to_i64(repo_db_id, "repo ID")?],
@@ -391,7 +428,7 @@ impl Cache {
         window: read::Window,
         world: Vec<u64>,
     ) -> Result<crate::events::Feed> {
-        self.call(move |conn| {
+        self.read(move |conn| {
             read::event_feed(conn, &filter, window, &world, crate::events::FEED_LIMIT)
         })
         .await
@@ -407,13 +444,13 @@ impl Cache {
         world: Vec<u64>,
         limit: usize,
     ) -> Result<crate::events::EventPage> {
-        self.call(move |conn| read::event_page(conn, &filter, since_ms, after, &world, limit))
+        self.read(move |conn| read::event_page(conn, &filter, since_ms, after, &world, limit))
             .await
     }
 
     /// Where one repo's stored events stand.
     pub async fn event_state(&self, repo_db_id: u64) -> Result<crate::events::EventState> {
-        self.call(move |conn| read::event_state(conn, repo_db_id))
+        self.read(move |conn| read::event_state(conn, repo_db_id))
             .await
     }
 
@@ -465,7 +502,7 @@ impl Cache {
         repo_db_id: u64,
         from_ms: i64,
     ) -> Result<crate::landed::LandedWork> {
-        self.call(move |conn| read::landed_work(conn, repo_db_id, from_ms))
+        self.read(move |conn| read::landed_work(conn, repo_db_id, from_ms))
             .await
     }
 
@@ -498,7 +535,7 @@ impl Cache {
         since_ms: i64,
         world: Vec<u64>,
     ) -> Result<crate::landed::Feed> {
-        self.call(move |conn| {
+        self.read(move |conn| {
             read::landed_feed(conn, &filter, since_ms, &world, crate::landed::FEED_LIMIT)
         })
         .await
@@ -559,7 +596,7 @@ impl Cache {
     /// A PR's stored diff, or `None` if never fetched.
     pub async fn get_pr_diff(&self, id: PrId) -> Result<Option<crate::diff::PrDiff>> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::get_pr_diff(conn, &host, &id))
+        self.read(move |conn| read::get_pr_diff(conn, &host, &id))
             .await
     }
 
@@ -579,7 +616,7 @@ impl Cache {
     /// A PR's stored Viewed marks, or `None` if never read (NEX-156).
     pub async fn get_pr_viewed(&self, id: PrId) -> Result<Option<crate::diff::ViewedFiles>> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::get_pr_viewed(conn, &host, &id))
+        self.read(move |conn| read::get_pr_viewed(conn, &host, &id))
             .await
     }
 
@@ -608,14 +645,14 @@ impl Cache {
     /// Open PRs of a section whose file list is due, at most `limit`, by
     /// node ID (NEX-173).
     pub async fn files_due(&self, section_key: String, limit: usize) -> Result<Vec<String>> {
-        self.call(move |conn| read::files_due(conn, &section_key, limit))
+        self.read(move |conn| read::files_due(conn, &section_key, limit))
             .await
     }
 
     /// The overlap map of my world's open PRs, or of one repo's (NEX-173).
     pub async fn overlap(&self, repo: Option<u64>, now_ms: i64) -> Result<crate::overlap::Map> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::overlap_map(conn, &host, repo, now_ms))
+        self.read(move |conn| read::overlap_map(conn, &host, repo, now_ms))
             .await
     }
 
@@ -637,7 +674,7 @@ impl Cache {
         checked_before_ms: i64,
         limit: usize,
     ) -> Result<Vec<(u64, String)>> {
-        self.call(move |conn| read::retention_due(conn, &ids, checked_before_ms, limit))
+        self.read(move |conn| read::retention_due(conn, &ids, checked_before_ms, limit))
             .await
     }
 
@@ -654,7 +691,7 @@ impl Cache {
 
     /// Stored blobs among `oids`.
     pub async fn get_blobs(&self, oids: Vec<String>) -> Result<Vec<(String, crate::diff::Blob)>> {
-        self.call(move |conn| read::get_blobs(conn, &oids)).await
+        self.read(move |conn| read::get_blobs(conn, &oids)).await
     }
 
     /// Store what changed since the viewer's review of one PR (NEX-38).
@@ -671,13 +708,13 @@ impl Cache {
 
     /// The shared sync schedule of a section. Cheap; one row.
     pub async fn schedule_state(&self, section_key: String) -> Result<ScheduleState> {
-        self.call(move |conn| read::schedule_state(conn, &section_key))
+        self.read(move |conn| read::schedule_state(conn, &section_key))
             .await
     }
 
     /// This cache's random ID, made when it was created (NEX-66).
     pub async fn cache_id(&self) -> Result<String> {
-        self.call(|conn| {
+        self.read(|conn| {
             conn.query_row("SELECT value FROM meta WHERE key = 'cache_id'", [], |r| {
                 r.get(0)
             })
@@ -719,14 +756,14 @@ impl Cache {
     /// A section's PRs (newest update first) together with its freshness.
     pub async fn section(&self, section_key: String, limit: usize) -> Result<SectionView> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::section(conn, &host, &section_key, limit))
+        self.read(move |conn| read::section(conn, &host, &section_key, limit))
             .await
     }
 
     /// What the `:` bar completes values from (NEX-159). See
     /// [`read::completion_values`].
     pub async fn completion_values(&self, now_ms: i64) -> Result<crate::complete::Values> {
-        self.call(move |conn| read::completion_values(conn, now_ms))
+        self.read(move |conn| read::completion_values(conn, now_ms))
             .await
     }
 
@@ -739,7 +776,7 @@ impl Cache {
         now_ms: i64,
     ) -> Result<crate::ci::CiBoard> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::ci_board(conn, &host, &world, limit, now_ms))
+        self.read(move |conn| read::ci_board(conn, &host, &world, limit, now_ms))
             .await
     }
 
@@ -758,27 +795,27 @@ impl Cache {
         now_ms: i64,
     ) -> Result<crate::search::Found> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::search(conn, &host, &input, limit, now_ms))
+        self.read(move |conn| read::search(conn, &host, &input, limit, now_ms))
             .await
     }
 
     /// What `:next` is derived from. See [`read::next_inputs`].
     pub async fn next_inputs(&self, limit: usize) -> Result<crate::next::Inputs> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::next_inputs(conn, &host, limit))
+        self.read(move |conn| read::next_inputs(conn, &host, limit))
             .await
     }
 
     /// One PR by stable ID, or `None` if it is not cached.
     pub async fn get_pr(&self, id: PrId) -> Result<Option<PrView>> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::get_pr(conn, &host, &id)).await
+        self.read(move |conn| read::get_pr(conn, &host, &id)).await
     }
 
     /// A cached PR's stable ID by `owner/repo` and number.
     pub async fn find_pr(&self, full_name: String, number: u64) -> Result<Option<PrId>> {
         let host = self.account.host.clone();
-        self.call(move |conn| read::find_pr(conn, &host, &full_name, number))
+        self.read(move |conn| read::find_pr(conn, &host, &full_name, number))
             .await
     }
 

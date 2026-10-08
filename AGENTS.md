@@ -880,6 +880,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `schema.rs`, the upgrade test and `cache-schema.md`.
 - `serde_json::Value`'s `v["key"]` on a missing key inserts `null`: a
   golden test that masks fields must use `get_mut`.
+- The TUI never loses a command to a full session queue (NEX-145):
+  `App::send` keeps what the user did (`Sent::Kept`, sent later in
+  order) and marks a lost read, which `App::resend` asks again for the
+  view on top. A new user-action `Command` goes into `Sent::of`'s kept
+  list; anything else counts as a read. Cache reads use `Cache::read`,
+  which skips a job whose caller left; writes use `call`.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

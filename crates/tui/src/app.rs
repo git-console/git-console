@@ -314,6 +314,58 @@ pub struct App {
     /// The header's message and when it goes (NEX-157); a failure
     /// stays until the next key.
     message: Option<(Message, Option<i64>)>,
+    /// What the user did while the session was too busy to take it
+    /// (`r`, a copy, a sort, focus), to send in order (NEX-145).
+    kept: std::cell::RefCell<std::collections::VecDeque<Command>>,
+    /// The session did not take a read, so a view may wait for an answer
+    /// that never comes. `resend` asks again for what is on top now.
+    unsent: std::cell::Cell<bool>,
+    /// The session did not take a colour request: `resend` asks again.
+    colour_unsent: std::cell::Cell<bool>,
+    /// The session did not take a command since `resend` last sent all:
+    /// the log says it once.
+    busy: std::cell::Cell<bool>,
+}
+
+/// What `send` does with a command the session did not take (NEX-145).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    /// Something the user did, or the session must know: sent later, in
+    /// order.
+    Kept,
+    /// A read for a view: `resend` asks again for the view on top.
+    Read,
+    /// Syntax colour: `resend` asks again for the colours alone; reading
+    /// the diff again would move it to its file's start.
+    Colour,
+    /// The user is here, or the PRs to read ahead: a newer one comes.
+    Hint,
+}
+
+impl Sent {
+    fn of(cmd: &Command) -> Self {
+        match cmd {
+            Command::Active | Command::Prefetch(_) => Self::Hint,
+            Command::Colour { .. } => Self::Colour,
+            // The list shows this section from now on, whatever opens
+            // over it before the session takes it.
+            Command::Show(_)
+            | Command::Refresh
+            | Command::Resync(_)
+            | Command::Focus(_)
+            | Command::Remember(_)
+            | Command::HideDrafts(_)
+            | Command::Sort { .. }
+            | Command::Looked { .. }
+            | Command::SyncEvents
+            | Command::Snooze { .. }
+            | Command::Browse(_)
+            | Command::Copy { .. }
+            | Command::CopyText(_)
+            | Command::Next { sync: true } => Self::Kept,
+            _ => Self::Read,
+        }
+    }
 }
 
 /// A key tells the session "the user is here" at most this often: enough
@@ -358,6 +410,10 @@ impl App {
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
             queries: Default::default(),
+            kept: Default::default(),
+            unsent: Default::default(),
+            colour_unsent: Default::default(),
+            busy: Default::default(),
             read_only: false,
             message: None,
         }
@@ -1167,6 +1223,9 @@ impl App {
             return false;
         }
         let mut showed_pr = false;
+        // The view that asked for a PR leaves: its answer must not open
+        // the PR over another view (NEX-145).
+        self.finding = None;
         while self.stack.len() > len.max(1) {
             let view = self.stack.pop().expect("more than one view");
             showed_pr |= [
@@ -1558,13 +1617,156 @@ impl App {
         self.send(Command::Focus(on));
     }
 
-    /// Commands never block the UI. If the session is busy and its queue is
-    /// full, the request is dropped and logged; the user can press again.
+    /// Commands never block the UI. The session's queue fills while the
+    /// session waits on the cache, which runs one job at a time: a long
+    /// sync write holds it (NEX-145). Then nothing is lost: what the user
+    /// did waits in `kept`, and a read sets `unsent`; `resend` sends them
+    /// when the session takes commands again.
     fn send(&self, cmd: Command) {
-        let _ = self.offer(cmd);
+        let what = Sent::of(&cmd);
+        // Behind the commands still waiting, so they go in order: a read
+        // must not reach the session before what the user did first (the
+        // feed's look before the feed).
+        if !self.kept.borrow().is_empty() {
+            return self.missed(what, cmd);
+        }
+        let Err(e) = self.commands.try_send(cmd) else {
+            return;
+        };
+        if !self.busy.replace(true) {
+            tracing::warn!("session did not take a command: {e}");
+        }
+        if let mpsc::error::TrySendError::Full(cmd) = e {
+            self.missed(what, cmd);
+        }
     }
 
-    /// `send`, and why the session did not take the command.
+    /// `cmd` waits for `resend`: kept, or asked again for the top view.
+    fn missed(&self, what: Sent, cmd: Command) {
+        match what {
+            Sent::Kept => self.keep(cmd),
+            Sent::Read => self.unsent.set(true),
+            Sent::Colour => self.colour_unsent.set(true),
+            // A hint; the next key or frame sends a newer one.
+            Sent::Hint => {}
+        }
+    }
+
+    /// Keep `cmd` for `resend`. The newest of a setting wins, and the
+    /// same command twice is sent once.
+    fn keep(&self, cmd: Command) {
+        let mut kept = self.kept.borrow_mut();
+        kept.retain(|k| {
+            k != &cmd
+                && !matches!(
+                    (k, &cmd),
+                    (Command::Focus(_), Command::Focus(_))
+                        | (Command::HideDrafts(_), Command::HideDrafts(_))
+                        | (Command::Show(_), Command::Show(_))
+                )
+                && !matches!(
+                    (k, &cmd),
+                    (Command::Sort { section: a, .. }, Command::Sort { section: b, .. }) if a == b
+                )
+        });
+        kept.push_back(cmd);
+    }
+
+    /// Send what the session did not take, now that it may take it
+    /// (NEX-145): the kept commands in order, then the reads the top view
+    /// needs now. The newest view wins: an older view's read is never sent
+    /// again. The main loop calls it after each frame; returns whether
+    /// something still waits.
+    pub fn resend(&mut self) -> bool {
+        let waits = self.send_again();
+        if !waits {
+            self.busy.set(false);
+        }
+        waits
+    }
+
+    fn send_again(&mut self) -> bool {
+        loop {
+            let Some(cmd) = self.kept.borrow_mut().pop_front() else {
+                break;
+            };
+            match self.commands.try_send(cmd) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Full(cmd)) => {
+                    self.kept.borrow_mut().push_front(cmd);
+                    return true;
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    self.kept.borrow_mut().clear();
+                    self.unsent.set(false);
+                    self.colour_unsent.set(false);
+                    return false;
+                }
+            }
+        }
+        if self.colour_unsent.replace(false) && !self.unsent.get() {
+            // Colours it asked for may never come: it asks again.
+            self.top_mut().came_back();
+            self.ask_colour();
+        }
+        if !self.unsent.replace(false) {
+            return self.colour_unsent.get();
+        }
+        let mut reads = Vec::new();
+        // No PR on screen: the session must not keep one fresh.
+        let pr_views = [
+            crate::components::pr_detail::NAME,
+            crate::components::ci::NAME,
+            crate::components::diff::NAME,
+        ];
+        if !self.stack.iter().any(|v| pr_views.contains(&v.name())) {
+            reads.push(Command::Close);
+        }
+        let top = self.top();
+        // The diff's PR brings its thread marks (`Action::Diff`).
+        if top.name() == crate::components::diff::NAME
+            && let Some(pr) = top.chosen_pr()
+        {
+            reads.push(Command::Open(pr.id.clone()));
+        }
+        reads.extend(top.reopen());
+        // A PR the bar or a view waits for.
+        if let Some(target) = self
+            .bar
+            .as_ref()
+            .and_then(CommandBar::waits_for)
+            .or(self.finding.as_ref())
+        {
+            reads.push(Command::Find(target.clone()));
+        }
+        // Colours it asked for may never come: it asks again.
+        self.top_mut().came_back();
+        for cmd in reads {
+            self.send(cmd);
+        }
+        self.colour_unsent.set(false);
+        self.ask_colour();
+        self.unsent.get() || self.colour_unsent.get()
+    }
+
+    /// Quit: send what the user did that a busy session never took
+    /// (NEX-145), waiting at most `within`.
+    pub async fn hand_over(&self, within: std::time::Duration) {
+        let kept = self.kept.take();
+        let commands = self.commands.clone();
+        let sent = tokio::time::timeout(within, async move {
+            for cmd in kept {
+                if commands.send(cmd).await.is_err() {
+                    break;
+                }
+            }
+        });
+        if sent.await.is_err() {
+            tracing::warn!("the session did not take what the user did before quitting");
+        }
+    }
+
+    /// `send` for a write step, and why the session did not take it.
     fn offer(&self, cmd: Command) -> Result<(), &'static str> {
         self.commands.try_send(cmd).map_err(|e| {
             tracing::warn!("session did not take a command: {e}");
@@ -1602,6 +1804,10 @@ impl App {
                 self.bar = None;
                 self.help = None;
                 self.copy = None;
+                // What the old account's views asked for.
+                self.kept.borrow_mut().clear();
+                self.unsent.set(false);
+                self.colour_unsent.set(false);
                 if self.stack.len() > 1 {
                     self.stack.truncate(1);
                     self.send(Command::Close);
@@ -3435,5 +3641,226 @@ mod tests {
         press(&mut app, KeyCode::Char(']'));
         assert_eq!(app.depth(), 2);
         assert!(sent(&mut rx).contains(&Command::Open(fixture_pr().id)));
+    }
+
+    /// NEX-145: an app whose session queue holds 16 commands, as the real
+    /// one does, and is full: the session waits on the cache.
+    fn busy_app() -> (App, mpsc::Receiver<Command>) {
+        let (tx, rx) = mpsc::channel(16);
+        let app = App::new(
+            Theme::new(IconSet::Unicode, false),
+            ngt_core::session::Section::defaults(),
+            tx,
+        );
+        while app.commands.try_send(Command::Active).is_ok() {}
+        (app, rx)
+    }
+
+    fn pr_number(number: u64) -> ngt_core::cache::PrSummary {
+        let mut pr = fixture_pr();
+        pr.id.number = number;
+        pr.pr_ref.number = number;
+        pr
+    }
+
+    /// The session takes commands again: it reads all it holds, then the
+    /// app sends what waited. Returns what came after the full queue.
+    fn free(app: &mut App, rx: &mut mpsc::Receiver<Command>) -> Vec<Command> {
+        let mut got: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        got.retain(|c| *c != Command::Active);
+        while app.resend() {
+            got.extend(std::iter::from_fn(|| rx.try_recv().ok()));
+        }
+        got.extend(std::iter::from_fn(|| rx.try_recv().ok()));
+        got
+    }
+
+    /// NEX-145: Enter on A, Back, Enter on B, Back, Enter on C while the
+    /// session is busy. The PR the session reads is C, the one on screen;
+    /// A and B are never read.
+    #[test]
+    fn a_busy_session_still_fills_the_view_on_top() {
+        let (mut app, mut rx) = busy_app();
+        for n in [1, 2, 3] {
+            if n > 1 {
+                app.handle_action(Action::Back);
+            }
+            app.handle_action(Action::Open(Box::new(pr_number(n))));
+        }
+        let opened: Vec<_> = free(&mut app, &mut rx)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Open(id) => Some(id.number),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(app.top().chosen_pr().map(|p| p.id.number), Some(3));
+        assert_eq!(opened, vec![3]);
+    }
+
+    /// NEX-145: 22 keys typed into search while the session is busy. The
+    /// session gets the whole query, under the number the view waits for.
+    #[test]
+    fn a_busy_session_still_answers_the_newest_search() {
+        let (mut app, mut rx) = busy_app();
+        app.handle_action(Action::Top(Box::new(
+            crate::components::search::SearchView::new("", app.tz.clone(), app.queries.clone()),
+        )));
+        let typed = "merge queue flake fix!";
+        assert_eq!(typed.len(), 22);
+        for c in typed.chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        let searches: Vec<_> = free(&mut app, &mut rx)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Search { seq, query } => Some((seq, query)),
+                _ => None,
+            })
+            .collect();
+        let newest = app.queries.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(searches, vec![(newest, typed.to_owned())]);
+    }
+
+    /// NEX-145: what the user does while the session is busy waits, in
+    /// order, and the newest focus wins.
+    #[test]
+    fn what_the_user_did_while_the_session_was_busy_goes_in_order() {
+        let (mut app, mut rx) = busy_app();
+        app.focus(false);
+        app.handle_action(Action::Send(Command::Refresh));
+        app.focus(true);
+        app.handle_action(Action::Send(Command::Refresh));
+        let got = free(&mut app, &mut rx);
+        let kept: Vec<_> = got
+            .iter()
+            .filter(|c| matches!(c, Command::Refresh | Command::Focus(_)))
+            .collect();
+        assert_eq!(kept, [&Command::Focus(true), &Command::Refresh]);
+        // A command sent while others wait goes after them.
+        let (mut app, mut rx) = busy_app();
+        app.handle_action(Action::Send(Command::HideDrafts(true)));
+        let _ = rx.try_recv();
+        app.handle_action(Action::Send(Command::Refresh));
+        let got = free(&mut app, &mut rx);
+        let kept: Vec<_> = got
+            .iter()
+            .filter(|c| matches!(c, Command::Refresh | Command::HideDrafts(_)))
+            .collect();
+        assert_eq!(kept, [&Command::HideDrafts(true), &Command::Refresh]);
+    }
+
+    /// Review of NEX-145: a lost colour request asks for the colours
+    /// again, never the diff: reading the diff again would move it to its
+    /// file's start.
+    #[test]
+    fn a_lost_colour_request_never_reads_the_diff_again() {
+        let (mut app, mut rx) = busy_app();
+        let _ = std::iter::from_fn(|| rx.try_recv().ok()).count();
+        app.handle_action(Action::Diff(Box::new(fixture_pr())));
+        // The session took the diff's reads; now it is busy again.
+        let _ = std::iter::from_fn(|| rx.try_recv().ok()).count();
+        while app.commands.try_send(Command::Active).is_ok() {}
+        app.send(Command::Colour {
+            id: fixture_pr().id,
+            paths: vec!["a.rs".into()],
+            ahead: vec![],
+        });
+        let again: Vec<_> = free(&mut app, &mut rx)
+            .into_iter()
+            .filter(|c| matches!(c, Command::Open(_) | Command::OpenDiff(_)))
+            .collect();
+        assert_eq!(again, []);
+    }
+
+    /// Review of NEX-145: `r` in the doctor view while the session is
+    /// busy runs it once the session is free; it never stays "running".
+    #[test]
+    fn a_doctor_run_the_session_did_not_take_runs_later() {
+        let args = grammar::DoctorArgs {
+            online: false,
+            full: false,
+            verify: false,
+        };
+        let (mut app, mut rx) = busy_app();
+        let mut view = crate::components::doctor::DoctorView::new(args.clone());
+        view.update(&Update::Doctor(std::sync::Arc::new(
+            ngt_core::doctor::Shown {
+                args: args.clone(),
+                report: doctor_report(),
+                text: "ngt 0".into(),
+            },
+        )));
+        app.stack.push(Box::new(view));
+        press(&mut app, KeyCode::Char('r'));
+        assert!(free(&mut app, &mut rx).contains(&Command::Doctor(args)));
+    }
+
+    /// Review of NEX-145: a section switch the session did not take is
+    /// still sent when another view opens over the list first, and a read
+    /// never goes before what the user did earlier.
+    #[test]
+    fn a_lost_section_switch_survives_a_view_on_top() {
+        let (mut app, mut rx) = busy_app();
+        app.handle_action(Action::Send(Command::Show(2)));
+        app.handle_action(Action::Open(Box::new(fixture_pr())));
+        let got: Vec<_> = free(&mut app, &mut rx)
+            .into_iter()
+            .filter(|c| matches!(c, Command::Show(_) | Command::Open(_)))
+            .collect();
+        assert_eq!(got, [Command::Show(2), Command::Open(fixture_pr().id)]);
+        // One place frees: the read still waits behind the kept command.
+        let (mut app, mut rx) = busy_app();
+        app.handle_action(Action::Send(Command::Refresh));
+        let _ = rx.try_recv();
+        app.handle_action(Action::Open(Box::new(fixture_pr())));
+        let got: Vec<_> = free(&mut app, &mut rx)
+            .into_iter()
+            .filter(|c| matches!(c, Command::Refresh | Command::Open(_)))
+            .collect();
+        assert_eq!(got, [Command::Refresh, Command::Open(fixture_pr().id)]);
+    }
+
+    /// Review of NEX-145: the view that asked for a PR left; the answer
+    /// does not open the PR over another view.
+    #[test]
+    fn a_found_pr_opens_only_while_the_view_that_asked_is_there() {
+        let (mut app, _rx) = app_with_rx();
+        app.handle_action(Action::Push(Box::new(
+            crate::components::landed::LandedView::new(
+                ngt_core::landed::Filter {
+                    repo: None,
+                    since: ngt_core::landed::DEFAULT_SINCE,
+                },
+                app.tz.clone(),
+            ),
+        )));
+        let target = PrTarget::parse("o/r#7").unwrap();
+        app.handle_action(Action::Find(target.clone()));
+        app.handle_action(Action::Back);
+        app.update(&Update::Found {
+            target,
+            pr: Box::new(fixture_pr()),
+        });
+        assert_eq!(app.depth(), 1);
+    }
+
+    /// Review of NEX-145: at quit, what the user did goes to the session.
+    #[allow(clippy::disallowed_methods)]
+    #[tokio::test]
+    async fn quitting_hands_over_what_the_user_did() {
+        let (app, mut rx) = busy_app();
+        app.send(Command::HideDrafts(true));
+        let _ = rx.try_recv();
+        let drain = tokio::spawn(async move {
+            let mut got = Vec::new();
+            while let Some(c) = rx.recv().await {
+                got.push(c);
+            }
+            got
+        });
+        app.hand_over(std::time::Duration::from_secs(5)).await;
+        drop(app);
+        assert!(drain.await.unwrap().contains(&Command::HideDrafts(true)));
     }
 }

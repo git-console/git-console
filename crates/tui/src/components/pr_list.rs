@@ -1130,6 +1130,12 @@ impl Component for PrListView {
         Some(self.sections[self.active].title.clone())
     }
 
+    /// The root list is never pushed; the app asks this when the session
+    /// did not take the section's read (NEX-145).
+    fn reopen(&self) -> Option<Command> {
+        Some(Command::Show(self.active))
+    }
+
     fn chosen_pr(&self) -> Option<&PrSummary> {
         self.selected()
     }

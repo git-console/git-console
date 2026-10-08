@@ -3259,10 +3259,12 @@ mod writes {
         assert!(screen.contains("from before the write"), "{screen}");
     }
 
-    /// Fill the session's queue as a busy session would.
+    /// Fill the session's queue as a busy session would. `Active` is a
+    /// hint the app never keeps (NEX-145), so each one fills a place.
     fn fill(h: &mut Harness) {
         for _ in 0..16 {
-            h.app.focus(true);
+            h.app
+                .handle_action(ngt_tui::action::Action::Send(Command::Active));
         }
     }
 

@@ -48,6 +48,11 @@ const FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_millis(5
 /// Room for commands to the session. Keys never wait for the session.
 const COMMAND_QUEUE: usize = 16;
 
+/// How soon commands the session did not take go again (NEX-145). A full
+/// queue means a stall of a fraction of a second: one frame per try is
+/// cheap.
+const RESEND_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// How long quitting waits for the session to end, after the terminal is
 /// back: it gives back the claims of syncs that did not end (NEX-96). A
 /// SQLite write takes milliseconds; past this, the claims run out as after
@@ -130,13 +135,20 @@ pub async fn run(
     } else {
         None
     };
-    // The loop owns the app and with it the commands' sender: when it
-    // returns, the session sees the channel close and ends.
-    let result = main_loop(&mut tui, app, updates_rx, probe, mouse).await;
+    let result = main_loop(&mut tui, &mut app, updates_rx, probe, mouse).await;
     terminal::restore_if_active();
     terminal::release(tui);
-    // The shell is back; let the session give back its sync claims.
-    if tokio::time::timeout(SESSION_EXIT, session).await.is_err() {
+    // The shell is back. What the user did that a busy session never took
+    // goes now (NEX-145). Then the app and with it the commands' sender
+    // go: the session sees the channel close, gives back its sync claims
+    // and ends.
+    let quit_at = tokio::time::Instant::now();
+    app.hand_over(SESSION_EXIT).await;
+    drop(app);
+    if tokio::time::timeout_at(quit_at + SESSION_EXIT, session)
+        .await
+        .is_err()
+    {
         tracing::info!("the session did not end in time; its sync claims run out");
     }
     result.map_err(|e| Error::io("terminal input or output failed", e))
@@ -144,7 +156,7 @@ pub async fn run(
 
 async fn main_loop(
     tui: &mut Tui,
-    mut app: App,
+    app: &mut App,
     updates: mpsc::Receiver<AppEvent>,
     mut probe: Option<tokio::task::JoinHandle<terminal::Probe>>,
     mouse: bool,
@@ -293,6 +305,11 @@ async fn main_loop(
                     }
                 }
                 app.ask_prefetch();
+                // The session was too busy for a command: try again soon,
+                // whether or not anything else draws (NEX-145).
+                if app.resend() {
+                    events.request_frame_within(RESEND_EVERY);
+                }
                 // The message goes after its time: one frame then, no
                 // redraw before (NEX-157).
                 if let Some(until) = app.message_until_ms() {

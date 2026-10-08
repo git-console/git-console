@@ -566,6 +566,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A busy session no longer loses what a key asked for (NEX-145). While
+  a long sync write held the cache, a PR opened then could stay on
+  "Loading…", a search on "Searching…", and `r`, a copy or a sort was
+  lost. Now ngt asks again for the view on top, and sends what the user
+  did in order. The cache skips a read whose caller has gone: the last
+  search key during a 50-PR sync answers in about 0.26 s, not 0.75 s.
 - A search, activity or landed view that replaced another no longer
   shows the late answer to the other view's request, or its error: each
   answer carries its request (NEX-149).

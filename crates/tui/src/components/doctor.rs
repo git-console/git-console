@@ -232,10 +232,10 @@ impl Component for DoctorView {
 
     /// Only until the first answer: going forward to a report shows it
     /// with its age and asks the host for nothing.
+    /// While a run is due, also when the session did not take it
+    /// (NEX-145).
     fn reopen(&self) -> Option<Command> {
-        self.shown
-            .is_none()
-            .then(|| Command::Doctor(self.args.clone()))
+        (self.shown.is_none() || self.running).then(|| Command::Doctor(self.args.clone()))
     }
 
     fn keymap(&self) -> &'static [Entry] {
