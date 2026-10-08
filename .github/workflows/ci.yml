@@ -24,9 +24,12 @@ env:
 jobs:
   # One job for everything that shares the build: GitHub bills each job
   # by the started minute (NEX-54).
+  # Pinned to 24.04 (NEX-141): its wall-clock cache gates depend on the
+  # image, and `ubuntu-latest` moves to 26.04 from 2026-10-19. Move on
+  # purpose, with the speed job, and compare the gate times.
   check:
     name: fmt, clippy, test, deny, shear
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

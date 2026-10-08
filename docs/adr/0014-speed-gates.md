@@ -67,7 +67,9 @@ The `speed gates` CI job runs on `ubuntu-24.04`, not `ubuntu-latest`.
   clippy bans the blocking calls.
 - Valgrind instruction counts depend on the OS, libc and the Valgrind
   version. Pinning the runner image keeps the counts stable when
-  `ubuntu-latest` moves to 26.04 (2026-10-19 to 2026-11-19).
+  `ubuntu-latest` moves to 26.04 (2026-10-19 to 2026-11-19). The `check`
+  job is pinned to `ubuntu-24.04` too (NEX-141): its wall-clock cache
+  gates also depend on the image. Both move together, on purpose.
 
 ## Consequences
 - A change that needs more instructions must raise the cap in
