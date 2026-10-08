@@ -13,7 +13,7 @@ members = [
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.99"
 license = "UNLICENSED"   # Licence is an open decision. See docs/handoff-brief.md.
 repository = "https://github.com/torbenlabs97/next-gen-tui"
 publish = false

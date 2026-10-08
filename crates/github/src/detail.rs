@@ -618,7 +618,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
         .comments
         .map(conversation)
         .transpose()
-        .map_err(&bad)?
+        .map_err(bad)?
         .flatten();
     let record = PrDetailRecord {
         pr,

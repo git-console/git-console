@@ -86,7 +86,7 @@ and its exit statuses in `docs/specs/cli.md` and `ngt --help`. What the TUI
 needs from a terminal, and known terminal issues, are in
 `docs/specs/terminals.md`.
 
-Requires Rust 1.98.1 (pinned in `rust-toolchain.toml`).
+Requires Rust 1.99.0 (pinned in `rust-toolchain.toml`).
 
 ## Test a checkout
 
