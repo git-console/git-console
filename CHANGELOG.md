@@ -566,6 +566,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The list says "connecting" while ngt reads the token and the account
+  (NEX-182). gh can wait up to a minute for a locked keyring, and the
+  list showed no sign of it; it could also say STALE meanwhile.
 - `r` in the activity or landed feed reads the host now, also within 5
   minutes of the last world sync (NEX-172). Before, it read only the
   cache, so it looked as if it had synced. A rate limit still holds it.

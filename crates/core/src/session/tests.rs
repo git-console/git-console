@@ -834,6 +834,10 @@ fn kinds(seen: &[Update]) -> Vec<String> {
             Update::Section(v) => format!("section {:?}", numbers(v)),
             Update::Syncing(on) => format!("syncing {on}"),
             Update::Values(_) => "values".into(),
+            // NEX-182: the connect, as the list says it.
+            Update::Reading(r) if r.pr.is_none() && !r.feeds => {
+                format!("connecting {}", r.connecting)
+            }
             other => format!("{other:?}"),
         })
         .collect()
@@ -866,6 +870,9 @@ async fn paints_from_cache_then_syncs() {
                 "account me@github.com was None",
                 "section [1]",
                 "values",
+                // NEX-182: the list says it connects until it is done.
+                "connecting true",
+                "connecting false",
                 "syncing true",
                 "section [2, 1]",
                 "syncing false"
@@ -1341,6 +1348,35 @@ async fn a_detail_rate_limit_holds_the_next_process() {
     .await;
 }
 
+/// NEX-182: the session says it connects while the token is read, and
+/// stops saying so when the connect fails: the list shows "connecting",
+/// then why it failed.
+#[tokio::test(start_paused = true)]
+async fn a_failed_connect_ends_connecting() {
+    local(async {
+        fresh_clock();
+        let dir = Dir::new("connecting");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let (connect, _) = connects(vec![err(Error::Auth {
+            message: "gh did not give a token for github.com in time".into(),
+            remediation: "Run `gh auth token` in a terminal.".into(),
+        })]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.until(|u| matches!(u, Update::Reading(r) if !r.connecting))
+            .await;
+        let seen = kinds(&run.seen);
+        let at = |k: &str| seen.iter().position(|s| s.starts_with(k));
+        let (on, blocked, off) = (
+            at("connecting true").expect("connecting"),
+            at("Blocked").expect("blocked"),
+            at("connecting false").expect("connected or not"),
+        );
+        assert!(on < blocked && blocked < off, "{seen:?}");
+    })
+    .await;
+}
+
 /// No token: cached data stays and opens; nothing retries on its own; `r`
 /// connects again (for example after `gh auth login`).
 #[tokio::test(start_paused = true)]
@@ -1451,9 +1487,16 @@ async fn a_token_refused_mid_session_stops_every_timer_until_r() {
             "the token was read again once, then no more"
         );
 
+        // NEX-182: the reconnect says so, though the provider is still
+        // set after a refused token.
+        let before = run.seen.len();
         run.send(Command::Refresh).await;
         run.sync_done().await;
         assert_eq!(count.load(Ordering::SeqCst), 3);
+        let said = run.seen[before..]
+            .iter()
+            .any(|u| matches!(u, Update::Reading(r) if r.connecting));
+        assert!(said, "{:?}", kinds(&run.seen[before..]));
         assert_eq!(numbers(last_section(&run.seen)), vec![2, 1]);
     })
     .await;
@@ -1674,9 +1717,11 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
                 "account alice@github.com was None",
                 "section [1]",
                 "values",
+                "connecting true",
                 "account bob@github.com was Some(\"alice@github.com\")",
                 "section [2]",
                 "values",
+                "connecting false",
                 "syncing true",
                 "section [3, 2]",
                 "syncing false",

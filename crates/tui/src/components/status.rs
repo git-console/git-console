@@ -79,6 +79,9 @@ pub struct Fresh<'a> {
     pub at_ms: Option<i64>,
     /// A read for this view's data runs now.
     pub reading: bool,
+    /// The session connects (reads the token): it says so instead of
+    /// "updating" (NEX-182).
+    pub connecting: bool,
     /// Why the last read failed, if it did.
     pub failed: Option<&'a str>,
     /// Older than this, with no read running, the data is STALE.
@@ -95,6 +98,7 @@ impl Fresh<'_> {
     /// The data is past due and no read runs: it may be out of date.
     pub fn stale(&self, now_ms: i64) -> bool {
         !self.reading
+            && !self.connecting
             && self
                 .ended_ms
                 .or(self.at_ms)
@@ -126,6 +130,9 @@ impl Fresh<'_> {
             return vec![Span::styled(text, t.alert)];
         }
         let (text, style): (String, Style) = match self.at_ms {
+            // Narrow: the age first, as the room cuts the end.
+            _ if self.connecting && ctx.narrow => (format!(" {data} · connecting"), t.dim),
+            _ if self.connecting => (format!(" connecting · {data}"), t.dim),
             _ if self.reading => (format!(" updating · {data}"), t.dim),
             Some(_) if self.stale(now) => (format!(" STALE · {data}"), t.warn),
             Some(at) => (format!(" synced {}", ago(now, at)), t.dim),

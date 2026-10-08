@@ -699,7 +699,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `STATUS_WIDE`), so changing words never move a key. Keep it short and
   put the age first: the room cuts the end. Why a read failed goes in
   the view, not the header. "Updating" comes from `Update::Reading`,
-  `Update::Syncing` or the view's own flag. Warn (yellow) is only for
+  `Update::Syncing` or the view's own flag; the list says "connecting"
+  while `Reading::connecting` holds (NEX-182). Warn (yellow) is only for
   data that may be incomplete or untrue: "new" is `Theme::new`,
   attention is `Theme::notable`.
 - Frame fixtures must vary line length as well as total bytes. One 4 MiB

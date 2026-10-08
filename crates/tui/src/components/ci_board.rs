@@ -725,6 +725,7 @@ impl Component for CiBoardView {
         Fresh {
             at_ms,
             reading: self.next_syncing || self.feeds_reading,
+            connecting: false,
             failed,
             stale_after_ms: super::pr_list::STALE_AFTER_MS,
             ended_ms: None,

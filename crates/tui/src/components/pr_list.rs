@@ -222,6 +222,8 @@ pub struct PrListView {
     /// poll behind the frame.
     now_ms: Cell<i64>,
     syncing: bool,
+    /// The session connects: it reads the token (NEX-182).
+    connecting: bool,
     /// The selected PR left the list in the last update: said once in the
     /// header (NEX-157).
     left: Option<Message>,
@@ -251,6 +253,7 @@ impl PrListView {
             drafts_hidden: 0,
             now_ms: Cell::new(0),
             syncing: false,
+            connecting: false,
             left: None,
             blocked: None,
             cursor: ListCursor::new(0),
@@ -777,6 +780,7 @@ impl PrListView {
         Fresh {
             at_ms: s.and_then(|s| s.last_synced_at_ms),
             reading: self.syncing,
+            connecting: self.connecting,
             failed: failed.as_deref(),
             stale_after_ms: STALE_AFTER_MS,
             ended_ms: s.and_then(|s| s.last_synced_end_ms),
@@ -1279,6 +1283,14 @@ impl Component for PrListView {
                 }
             }
             Update::Section(_) => {}
+            // A new connect: the last failure no longer holds the header,
+            // as at a sync's start (NEX-182).
+            Update::Reading(r) => {
+                self.connecting = r.connecting;
+                if r.connecting {
+                    self.blocked = None;
+                }
+            }
             Update::Syncing(on) => {
                 self.syncing = *on;
                 if *on {

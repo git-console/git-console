@@ -6183,7 +6183,7 @@ fn the_pr_view_says_updating_while_its_refresh_runs() {
     let id = queue()[0].id.clone();
     h.app.update(&Update::Reading(ngt_core::session::Reading {
         pr: Some(id),
-        feeds: false,
+        ..Default::default()
     }));
     for (w, want) in [
         (80, "updating · 45m ago"),
@@ -6197,6 +6197,50 @@ fn the_pr_view_says_updating_while_its_refresh_runs() {
     h.app
         .update(&Update::Reading(ngt_core::session::Reading::default()));
     assert!(h.screen(200, 24).contains("STALE · data from 45m ago"));
+}
+
+/// NEX-182: while the session connects (gh can wait a minute for a
+/// locked keyring), the list says "connecting", never STALE; then its
+/// usual words again.
+#[test]
+fn the_list_says_connecting_while_the_session_connects() {
+    let mut view = normal();
+    view.sync.as_mut().unwrap().last_synced_at_ms = Some(NOW - 45 * MIN);
+    let mut h = Harness::new(IconSet::Unicode).with(view);
+    let connecting = |on| {
+        Update::Reading(ngt_core::session::Reading {
+            connecting: on,
+            ..Default::default()
+        })
+    };
+    h.app.update(&connecting(true));
+    for (w, want) in [
+        // The narrow room cuts the end; the age comes first.
+        (80, "45m ago · connecti"),
+        (200, "connecting · data from 45m ago"),
+    ] {
+        let screen = h.screen(w, 24);
+        let header = screen.lines().next().unwrap_or_default();
+        assert!(header.contains(want), "{screen}");
+        assert!(!screen.contains("STALE"), "{screen}");
+    }
+    h.app.update(&connecting(false));
+    assert!(h.screen(200, 24).contains("STALE · data from 45m ago"));
+
+    // `r` after a failed connect: the new connect replaces the red line.
+    h.app.update(&Update::Blocked {
+        code: "auth",
+        message: "gh did not give a token for github.com in time".into(),
+        remediation: None,
+    });
+    assert!(h.screen(200, 24).contains("in time"));
+    h.app.update(&connecting(true));
+    let screen = h.screen(200, 24);
+    let header = screen.lines().next().unwrap_or_default();
+    assert!(
+        header.contains("connecting · data from 45m ago"),
+        "{screen}"
+    );
 }
 
 /// NEX-103: a big section's sync takes about 90 s, so its start is
@@ -9464,7 +9508,11 @@ mod status_row {
     #[test]
     fn feeds_and_checks_say_updating_while_their_read_runs() {
         let reading = |pr: Option<PrId>, feeds: bool| {
-            Update::Reading(ngt_core::session::Reading { pr, feeds })
+            Update::Reading(ngt_core::session::Reading {
+                pr,
+                feeds,
+                ..Default::default()
+            })
         };
         let header = |h: &Harness| {
             h.screen(200, 24)

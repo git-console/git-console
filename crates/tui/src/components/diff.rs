@@ -1092,6 +1092,7 @@ impl Component for DiffView {
         Fresh {
             at_ms,
             reading: self.error.is_none() && (!self.current || at_ms.is_none()),
+            connecting: false,
             failed: self.error.as_ref().map(|_| "update failed"),
             stale_after_ms: i64::MAX,
             ended_ms: None,

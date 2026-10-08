@@ -663,6 +663,7 @@ impl Component for LandedView {
         Fresh {
             at_ms: f.and_then(|f| f.synced_at_ms),
             reading: self.reading,
+            connecting: false,
             failed,
             stale_after_ms: feeds_stale_after_ms(),
             ended_ms: None,

@@ -483,6 +483,7 @@ impl Component for NextView {
         Fresh {
             at_ms: synced.and_then(|v| v.into_iter().min()),
             reading: self.syncing,
+            connecting: false,
             failed: self.problem.as_ref().map(|_| "sync failed"),
             stale_after_ms: STALE_AFTER_MS,
             ended_ms: None,

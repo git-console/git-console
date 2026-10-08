@@ -173,6 +173,9 @@ pub struct Reading {
     pub pr: Option<PrId>,
     /// My world's sync: the activity and landed feeds.
     pub feeds: bool,
+    /// The session connects: it reads the token (gh can wait a minute
+    /// for a locked keyring) and the account (NEX-182).
+    pub connecting: bool,
 }
 
 /// What the front-end should show next.
@@ -3691,6 +3694,9 @@ pub async fn run<P, C, F>(
 
     let mut pending: Option<Pending<'_, P>> =
         Some(connecting(&mut connect, crate::cache::Rebuild::Allowed));
+    // `pending` is a connect, not a sync (NEX-182). A connect can also
+    // run while the provider is set: `r` after a refused token.
+    let mut connect_pending = true;
     let mut detail_pending: Option<Pending<'_, P>> = None;
     // The PR the detail fetch reads: an open of another PR drops it.
     let mut detail_for: Option<PrId> = None;
@@ -3741,6 +3747,7 @@ pub async fn run<P, C, F>(
                     .map(|(id, _)| id.clone())
             },
             feeds: events_pending.is_some() || resync_pending.is_some(),
+            connecting: connect_pending,
         };
         if !s.tell_reading(reading).await {
             s.release_claims().await;
@@ -4048,6 +4055,7 @@ pub async fn run<P, C, F>(
             },
             done = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
                 pending = None;
+                connect_pending = false;
                 match done {
                     Done::Connected(Ok(c)) => s.connected(c).await,
                     Done::Connected(Err(err)) => s.connect_failed(&err).await,
@@ -4303,6 +4311,7 @@ pub async fn run<P, C, F>(
                     }
                     s.blocked = false;
                     pending = Some(connecting(&mut connect, s.rebuild));
+                    connect_pending = true;
                     true
                 } else if manual || s.due_ms().await.is_some_and(|d| d <= clock()) {
                     // Checked again: presence or another process may have

@@ -403,6 +403,7 @@ impl Component for OverlapView {
         Fresh {
             at_ms: self.map.as_ref().and_then(|m| m.oldest_row_ms),
             reading: self.syncing,
+            connecting: false,
             failed,
             stale_after_ms: super::pr_list::STALE_AFTER_MS,
             ended_ms: None,
