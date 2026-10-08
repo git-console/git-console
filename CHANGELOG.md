@@ -566,6 +566,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `r` in the activity or landed feed reads the host now, also within 5
+  minutes of the last world sync (NEX-172). Before, it read only the
+  cache, so it looked as if it had synced. A rate limit still holds it.
 - `NGT_LOG=info,rmcp::service=debug` no longer writes whole MCP tool
   results (host text) to the log: every rmcp target is capped at `info`
   (NEX-181). The `f` facet counts follow a sync while the popup is open.

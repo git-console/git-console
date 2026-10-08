@@ -1295,6 +1295,9 @@ struct Session<P> {
     events_until: Option<i64>,
     /// A rate limit holds the world sync until then.
     events_hold_ms: Option<i64>,
+    /// The user asked for the next world sync (`r` in a feed): it claims
+    /// even over this process's own claim (NEX-172).
+    events_manual: bool,
     /// Told after each repo a world sync stored, so open feeds show it
     /// before the run ends (NEX-162).
     events_progress: Arc<tokio::sync::Notify>,
@@ -1559,9 +1562,11 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.events_next_ms = Some((self.clock)() + ms(EVENTS_AFTER_CONNECT));
         }
         if !same {
-            // The old cache's claim and the old token's rate limit.
+            // The old cache's claim and the old token's rate limit, and
+            // an `r` the old account's feed asked for (NEX-172).
             self.events_until = None;
             self.events_hold_ms = None;
+            self.events_manual = false;
         }
         // Alerts read `:next`'s searches on their own: the first read is
         // the baseline, after the section the user looks at.
@@ -2417,9 +2422,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             return None;
         };
         self.events_next_ms = Some(now + ms(every));
+        let manual = std::mem::take(&mut self.events_manual);
         let provider = self.provider.clone()?;
         let (cache, _) = self.shown.clone()?;
-        match cache.claim_events(now, now + ms(every)).await {
+        match cache.claim_events(now, now + ms(every), manual).await {
             Ok(true) => {
                 self.events_claim = Some((cache.clone(), now + ms(every)));
                 self.events_claim_first = Some(now + ms(every));
@@ -3630,6 +3636,7 @@ pub async fn run<P, C, F>(
         events_elsewhere: false,
         events_until: None,
         events_hold_ms: None,
+        events_manual: false,
         events_progress: Arc::new(tokio::sync::Notify::new()),
         reading: Reading::default(),
         next_problem: None,
@@ -3880,8 +3887,11 @@ pub async fn run<P, C, F>(
                 Some(Command::CiBoard) => s.ci_board().await,
                 Some(Command::Overlap(repo)) => s.overlap(repo).await,
                 Some(Command::SyncEvents) => {
-                    if s.provider.is_some() {
-                        s.events_next_ms = Some(clock());
+                    // A rate limit holds `r` too: the next sync waits for it.
+                    let now = clock();
+                    if s.provider.is_some() && s.events_hold_ms.is_none_or(|h| h <= now) {
+                        s.events_next_ms = Some(now);
+                        s.events_manual = true;
                     }
                     s.activity(None).await
                 }

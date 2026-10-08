@@ -542,9 +542,10 @@ impl Cache {
     }
 
     /// Claim the shared event sync until `until_ms` (ADR 0015's claim, for
-    /// the scope `events`).
-    pub async fn claim_events(&self, now_ms: i64, until_ms: i64) -> Result<bool> {
-        self.call(move |conn| write::claim_scope(conn, "events", now_ms, until_ms, false))
+    /// the scope `events`). `force`: the user asked (`r`), as for a
+    /// section's `claim_sync` (NEX-172).
+    pub async fn claim_events(&self, now_ms: i64, until_ms: i64, force: bool) -> Result<bool> {
+        self.call(move |conn| write::claim_scope(conn, "events", now_ms, until_ms, force))
             .await
     }
 

@@ -4404,6 +4404,50 @@ mod events {
         assert_eq!(calls(&state), after_an_hour, "polling stopped");
     }
 
+    /// NEX-172: `r` in a feed reads the host now, also within 5 minutes
+    /// of the last world sync, when this process's own claim still holds.
+    /// A rate limit still holds it: `r` then asks for nothing.
+    #[tokio::test(start_paused = true)]
+    async fn r_in_a_feed_syncs_my_world_now_but_never_past_a_rate_limit() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-r").await;
+        let calls = |state: &State| state.activity_calls.lock().unwrap().len();
+        let page = || {
+            Ok(ActivityPage::Page {
+                events: vec![ev(1)],
+                next: None,
+                etag: Some("E".into()),
+            })
+        };
+        state.activity.lock().unwrap().push_back(page());
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        let first = calls(&state);
+        assert!(first > 0, "the first world sync read the host");
+
+        state.activity.lock().unwrap().push_back(page());
+        run.send(Command::SyncEvents).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        let after_r = calls(&state);
+        assert!(after_r > first, "r read the host: {after_r} calls");
+
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 3_600,
+            }));
+        run.send(Command::SyncEvents).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        let limited = calls(&state);
+        run.send(Command::SyncEvents).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        run.drain();
+        assert_eq!(calls(&state), limited, "the rate limit holds");
+    }
+
     /// NEX-144: two ngt on one cache. A holds the world sync and stores
     /// the events; B loses the claim, but its feed still reads again on
     /// its tick and shows A's rows. B asks the host for nothing.

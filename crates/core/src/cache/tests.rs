@@ -749,7 +749,7 @@ async fn a_removed_section_leaves_at_the_prune() {
             .await
             .unwrap();
     }
-    assert!(cache.claim_events(0, 10).await.unwrap());
+    assert!(cache.claim_events(0, 10, false).await.unwrap());
     let kept = vec!["kept".to_owned()];
     let view = |key: &str| cache.section(key.into(), 10);
 
