@@ -62,9 +62,10 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       - name: Install Valgrind and tmux
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind tmux
-      # Must match the gungraun version in Cargo.lock. rust-cache keeps it.
+      # Must match the gungraun version in Cargo.lock. rust-cache keeps the
+      # binary; cargo install skips the same version and replaces another.
       - name: Install gungraun-runner
-        run: command -v gungraun-runner || cargo install gungraun-runner --version 0.19.4 --locked
+        run: cargo install gungraun-runner --version 0.20.0 --locked
       - name: Instructions per keystroke and frame (fixed caps)
         env:
           GUNGRAUN_COLOR: never

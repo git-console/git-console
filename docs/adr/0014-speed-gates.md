@@ -30,8 +30,9 @@ zellij, yazi, gitui or Codex gate speed in CI, so there is no template to copy.
 | No I/O on the render path | clippy `disallowed-methods` | `crates/tui/clippy.toml` |
 
 New dev-dependencies:
-- `gungraun` 0.19.4 (25 crates). `gungraun-runner` must be the same version;
-  CI installs it with `cargo install`, and rust-cache keeps it.
+- `gungraun` 0.20.0 (was 0.19.4, 25 crates). `gungraun-runner` must be the
+  same version; CI installs it with `cargo install` on each run, which skips
+  the version rust-cache kept and replaces another.
 - `vt100` 0.16.2 (7 crates, also used by Codex): turns terminal output into a
   screen grid.
 - `rustix` (already in the tree through crossterm): the `pty` and `termios`

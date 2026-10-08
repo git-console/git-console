@@ -65,7 +65,7 @@ rmcp = { version = "3.5.0", default-features = false, features = ["server", "tra
 insta = { version = "1.48.0", features = ["json"] }
 wiremock = "0.6.5"
 # Speed gates and terminal tests (ADR 0014).
-gungraun = "0.19.4"
+gungraun = "0.20.0"
 # Crates add the features they use: `process` in the TUI (ADR 0016),
 # `pty` and `termios` in tests (ADR 0014).
 rustix = { version = "1.1.5", default-features = false, features = ["std"] }
