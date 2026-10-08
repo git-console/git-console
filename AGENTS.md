@@ -703,8 +703,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   data that may be incomplete or untrue: "new" is `Theme::new`,
   attention is `Theme::notable`.
 - Frame fixtures must vary line length as well as total bytes. One 4 MiB
-  ASCII log line missed 16 ms while a log of short lines passed. Clip
-  visible prefixes before full-line scans; preserve Unicode width rules.
+  ASCII line missed 16 ms while a log of short lines passed; one `✓`
+  before it missed again (NEX-146). Never measure a whole line to draw
+  part of it: cut it with `text::visible` (any text, any script), then
+  `fit`. Ranges a row draws (changed words, colours) are sorted: walk
+  them once per line, never once per char.
 - Requests the user waits for go in the client's user lane (NEX-154):
   wrap the future in `provider::as_user`. In the session: write steps,
   the open PR's detail on open and `r`, the diff, syntax colour, job logs

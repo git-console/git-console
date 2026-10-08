@@ -566,6 +566,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A long line no longer slows the log and diff views (NEX-146). A 4 MiB
+  log line that starts with `✓` took 19 ms per key, over the 16 ms
+  budget: any char outside ASCII made the view measure the whole line.
+  Now both views measure only what the screen shows, in any script. The
+  diff's file picker builds only the rows it shows.
 - A draft PR no longer counts as ready to merge (NEX-180). GitHub says
   CLEAN or UNSTABLE for a draft that no rule blocks; the merge line now
   says "draft", `pr status` says `blocked` (was `ready`), `:next` lists

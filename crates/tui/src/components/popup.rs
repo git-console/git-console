@@ -93,6 +93,12 @@ impl Filter {
         self.input.value()
     }
 
+    /// The chosen row. `render` shows rows less than `Look::max_rows`
+    /// from it, so a long list needs to build only those (NEX-146).
+    pub fn chosen(&self) -> usize {
+        self.choice.get()
+    }
+
     /// A key; `rows` counts the rows that match a text.
     pub fn key(&mut self, key: KeyEvent, rows: impl Fn(&str) -> usize) -> Step {
         match self.input.handle_key(key) {

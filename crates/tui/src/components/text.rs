@@ -36,6 +36,44 @@ pub fn clean_code_from(s: &str) -> (String, Vec<usize>) {
     (shown, from)
 }
 
+/// The part of `text` from char `left` that `fit(…, room, …)` needs: it
+/// fits the same as the whole rest, but its cost follows the screen, not
+/// the line (NEX-146). `text` must be cleaned already (`clean`,
+/// `shown_code`): a skin tone or variation selector that `clean` drops
+/// would count here and not in `fit`. `fit` cuts char by char, so a part whose chars
+/// pass `room` holds the cut. A part is used only when it is wider than
+/// `room` as a whole too: a ligature (Arabic lam-alef) takes fewer cells
+/// than its chars, so a narrow part grows until it is wide, or is the
+/// whole rest.
+pub fn visible(text: &str, left: usize, room: usize) -> &str {
+    // Chars past `room` before a cut: a ligature at the cut changes the
+    // width by a cell or two, never by this many.
+    const SLACK: usize = 8;
+    if room == 0 {
+        return "";
+    }
+    let Some((start, _)) = text.char_indices().nth(left) else {
+        return "";
+    };
+    let rest = &text[start..];
+    let mut want = room + 2 * SLACK;
+    loop {
+        let mut chars = 0;
+        let mut buf = [0; 4];
+        let Some(end) = rest.char_indices().find_map(|(at, c)| {
+            chars += width(c.encode_utf8(&mut buf));
+            (chars > want).then_some(at + c.len_utf8())
+        }) else {
+            return rest;
+        };
+        let part = &rest[..end];
+        if width(&clean(part)) > room + SLACK {
+            return part;
+        }
+        want *= 2;
+    }
+}
+
 /// `s` cut to at most `max` cells, ending in `ellipsis` when cut, padded with
 /// spaces to exactly `max` cells.
 pub fn fit(s: &str, max: usize, ellipsis: &str) -> String {
@@ -212,6 +250,44 @@ pub fn right(s: &str, max: usize, ellipsis: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-146: the part `visible` keeps fits exactly as the whole rest
+    /// of the line, at every offset and width, for lines much longer
+    /// than the screen: wide, combining, ligature (lam-alef), Hangul,
+    /// emoji with joiners and skin tones, controls and hidden chars.
+    #[test]
+    fn the_visible_part_fits_as_the_whole_line() {
+        for unit in [
+            "hello world ",
+            "界面 log text ",
+            "cafe\u{301} log text ",
+            "لا لا لا ",
+            "لالالالالالا",
+            "가가 log text ",
+            "👨\u{200d}👩\u{200d}👧 👋🏽 ❤\u{fe0f} ",
+            "a\tb\u{7}c\u{200b}d\u{e0041} ",
+            "🇩🇪🇫🇷 ",
+            "✓ ",
+        ] {
+            let text = format!("{}{}", unit.repeat(12), "x".repeat(40));
+            let chars = text.chars().count();
+            for left in (0..=chars + 1).step_by(3) {
+                let suffix: String = text.chars().skip(left).collect();
+                for room in 0..=60 {
+                    assert_eq!(
+                        fit(visible(&text, left, room), room, "…"),
+                        fit(&suffix, room, "…"),
+                        "{unit:?}, offset {left}, width {room}"
+                    );
+                }
+            }
+        }
+        // The cost follows the screen: a part, not the whole line.
+        let long = format!("✓ {}", "x".repeat(100_000));
+        assert!(visible(&long, 0, 200).len() < 1_000);
+        let arabic = "لا".repeat(50_000);
+        assert!(visible(&arabic, 0, 200).len() < 5_000);
+    }
 
     /// NEX-72: char by char, the text is the same as `clean_code` gives,
     /// and each shown char knows its raw char.

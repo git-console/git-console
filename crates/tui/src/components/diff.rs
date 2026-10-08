@@ -30,7 +30,7 @@ use ratatui::widgets::Paragraph;
 
 use super::popup::{Filter, Look, Step};
 use super::status::{Fresh, Message};
-use super::text::{clean, clean_code_from, fit, fit_middle, width};
+use super::text::{clean, clean_code_from, fit, fit_middle, visible, width};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -761,8 +761,8 @@ impl DiffView {
                 // (NEX-55).
                 let prefix = 1 + 2 * num_w + 2 + 2;
                 let room = cols.saturating_sub(prefix);
-                let cut =
-                    room > 0 && width(&text.chars().skip(self.left).collect::<String>()) > room;
+                // Only the part the screen needs is measured (NEX-146).
+                let cut = room > 0 && width(visible(text, self.left, room)) > room;
                 let max = if cut { room - 1 } else { usize::MAX };
                 let gutter = if self.threads.contains(&at) {
                     Span::styled(t.icons.pending, t.warn)
@@ -799,21 +799,30 @@ impl DiffView {
                 let changed_style = style.add_modifier(Modifier::REVERSED);
                 let mut body: Vec<Span<'static>> = Vec::new();
                 let mut used = 0;
+                // Both lists are sorted and do not overlap: each is walked
+                // once per line, not once per char (NEX-146).
+                let (mut changes, mut colours) = (
+                    changed.iter().peekable(),
+                    paint.map(|p| p.iter().peekable()),
+                );
                 for (i, c) in text.chars().enumerate().skip(self.left) {
                     let w = width(c.encode_utf8(&mut [0; 4]));
                     if used + w > max {
                         break;
                     }
                     used += w;
-                    let want = if changed.iter().any(|r| r.contains(&i)) {
+                    while changes.next_if(|r| r.end <= i).is_some() {}
+                    let want = if changes.peek().is_some_and(|r| r.contains(&i)) {
                         changed_style
                     } else {
-                        match paint {
+                        match colours.as_mut() {
                             None => style,
-                            Some(p) => p
-                                .iter()
-                                .find(|(a, b, _)| (*a..*b).contains(&i))
-                                .map_or(Style::new(), |(_, _, c)| t.syntax_colour(*c)),
+                            Some(p) => {
+                                while p.next_if(|(_, b, _)| *b <= i).is_some() {}
+                                p.peek()
+                                    .filter(|(a, _, _)| *a <= i)
+                                    .map_or(Style::new(), |(_, _, c)| t.syntax_colour(*c))
+                            }
                         }
                     };
                     match body.last_mut() {
@@ -988,11 +997,18 @@ impl DiffView {
     }
 
     fn render_picker(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, p: &Filter) {
+        const ROWS: usize = 15;
+        // Only rows near the chosen one can show: the rest stay empty
+        // (NEX-146; 3,000 files).
+        let near = p.chosen().saturating_sub(ROWS)..p.chosen() + ROWS;
         let lines = self
             .picked(p.query())
             .into_iter()
             .enumerate()
             .map(|(n, i)| {
+                if !near.contains(&n) {
+                    return (Line::default(), Some(n));
+                }
                 let f = &self.files()[i];
                 let line = Line::raw(format!(
                     " {} {}  +{} -{}",
@@ -1008,7 +1024,7 @@ impl DiffView {
             title: "files · type to filter · enter jumps · esc closes",
             prefix: " f ",
             max_width: 80,
-            max_rows: 15,
+            max_rows: ROWS,
             empty: " No file matches.",
         };
         p.render(frame, area, ctx.theme, &look, lines);
@@ -1030,11 +1046,11 @@ fn paint_of(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, u8
         from
     };
     let mut out: Vec<(usize, usize, u8)> = Vec::new();
+    // Runs come in order and `from` only grows: one walk (NEX-146).
+    let mut runs = runs.iter().peekable();
     for (k, i) in from.into_iter().enumerate() {
-        let Some(run) = runs
-            .iter()
-            .find(|r| (r.start as usize..r.end as usize).contains(&i))
-        else {
+        while runs.next_if(|r| r.end as usize <= i).is_some() {}
+        let Some(run) = runs.peek().filter(|r| r.start as usize <= i) else {
             continue;
         };
         match out.last_mut() {
@@ -1502,6 +1518,55 @@ mod tests {
         press(&mut v, KeyCode::Enter);
         assert!(v.picker.is_none());
         assert_eq!(v.top, 9);
+    }
+
+    /// NEX-146: the picker builds only the rows near the chosen one. Far
+    /// down a long list, every row it shows has its file, and Enter opens
+    /// the chosen one.
+    #[test]
+    fn the_picker_shows_every_row_far_down_the_list() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let mut v = DiffView::new(pr(), &[]);
+        let files: Vec<FileDiff> = (0..40)
+            .map(|i| file(&format!("f{i:02}.rs"), "@@ -1 +1 @@\n-a\n+b"))
+            .collect();
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files,
+                files_total: 40,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        press(&mut v, KeyCode::Char('f'));
+        for _ in 0..30 {
+            press(&mut v, KeyCode::Down);
+        }
+        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let links = crate::components::Links::default();
+        let selection = Cell::new(None);
+        let ctx = Ctx {
+            theme: &theme,
+            now_ms: 0,
+            account: None,
+            narrow: false,
+            links: &links,
+            selection: &selection,
+        };
+        let mut term = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
+        let screen = term.backend().to_string();
+        // 15 rows: the chosen one last.
+        for i in 16..=30 {
+            assert!(screen.contains(&format!("f{i}.rs")), "f{i}.rs:\n{screen}");
+        }
+        press(&mut v, KeyCode::Enter);
+        assert_eq!(v.file_at(v.top), Some(30));
     }
 
     /// A new diff keeps the view on the same file.

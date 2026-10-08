@@ -609,6 +609,132 @@ fn the_file_tree_at_its_limit_repaints_within_budget() {
     assert!(max < BUDGET, "max {max:?} ≥ {BUDGET:?}");
 }
 
+/// A diff of `files` arrives, then `keys` one by one: the arrival and
+/// each key fit one frame. Returns the screen at the end.
+fn diff_budget(
+    what: &str,
+    files: Vec<ngt_core::diff::FileDiff>,
+    first: &[KeyEvent],
+    keys: &[KeyEvent],
+) -> String {
+    use ngt_core::diff::PrDiff;
+    use ngt_core::diff::rows::DiffRows;
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    let rows = std::sync::Arc::new(DiffRows::new(PrDiff {
+        head_oid: "a".repeat(40),
+        base_oid: "b".repeat(40),
+        base_ref: None,
+        files_total: files.len() as u64,
+        files,
+        fetched_at_ms: 0,
+        blob_oids_known: true,
+    }));
+    let start = Instant::now();
+    app.update(&ngt_core::session::Update::Diff {
+        id: queue::pr(0).id,
+        diff: rows,
+        current: true,
+    });
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let arrival = start.elapsed();
+    eprintln!("{what}: arrival {arrival:?}");
+    assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+    for key in first {
+        app.handle_key(*key);
+    }
+    let times = (0..300)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(keys[i % keys.len()]);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget(what, times);
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    check.backend().to_string()
+}
+
+/// NEX-146: minified code in a diff, a 4 MiB line changed, with a
+/// non-ASCII char at its start, next to one hunk of 20,000 lines. Each
+/// key, scrolling right too, measures only what the screen shows.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_diff_with_a_huge_line_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::{FileDiff, FileStatus};
+    let long = format!("✓{}", "x".repeat(4 * 1024 * 1024));
+    let table: Vec<String> = (0..20_000)
+        .map(|i| format!("+row {i} of a generated table"))
+        .collect();
+    let file = |path: &str, patch: String| FileDiff {
+        path: path.into(),
+        previous_path: None,
+        status: FileStatus::Modified,
+        additions: 1,
+        deletions: 1,
+        patch: Some(patch),
+        blob_oid: None,
+    };
+    let files = vec![
+        file(
+            "src/bundle.js",
+            format!("@@ -1,1 +1,1 @@\n-{long}\n+{long}y"),
+        ),
+        file(
+            "src/table.rs",
+            format!("@@ -0,0 +1,20000 @@\n{}", table.join("\n")),
+        ),
+    ];
+    let key = |c| KeyEvent::from(KeyCode::Char(c));
+    let keys = [
+        key('l'),
+        key('l'),
+        key('j'),
+        key('h'),
+        key('}'),
+        key('G'),
+        key('g'),
+    ];
+    let screen = diff_budget("huge line diff", files, &[], &keys);
+    // The diff is on screen: the last key, `g`… or `G`, shows a file.
+    assert!(
+        screen.contains("table.rs") || screen.contains("bundle.js"),
+        "{screen}"
+    );
+}
+
+/// NEX-146: the `f` file picker at GitHub's limit of 3,000 files. Each
+/// typed char, Backspace and Down fit one frame; only the rows that show
+/// are built.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_file_picker_at_its_limit_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::{FileDiff, FileStatus};
+    let files: Vec<FileDiff> = (0..3_000)
+        .map(|i| FileDiff {
+            path: format!("crates/c{}/src/m{}/f{i}.rs", i / 100, i / 10),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 3,
+            deletions: 1,
+            patch: Some("@@ -1,2 +1,2 @@\n a\n-b\n+c".into()),
+            blob_oid: None,
+        })
+        .collect();
+    let key = |c| KeyEvent::from(KeyCode::Char(c));
+    let back = KeyEvent::from(KeyCode::Backspace);
+    let down = KeyEvent::from(KeyCode::Down);
+    // `f` opens it; then text is typed, moved through and erased again.
+    let keys = [key('s'), key('r'), key('c'), down, down, back, back, back];
+    let screen = diff_budget("file picker", files, &[key('f')], &keys);
+    assert!(screen.contains("type to filter"), "{screen}");
+}
+
 /// NEX-49: the feed at its limit (2,000 rows over 90 days): building the
 /// rows on arrival and every keystroke fit the frame budget.
 #[test]
@@ -1304,6 +1430,20 @@ fn a_keystroke_in_a_full_job_log_repaints_within_budget() {
 fn a_keystroke_in_a_long_log_line_repaints_within_budget() {
     let _serial = serial();
     job_log_budget("x".repeat(4 * 1024 * 1024));
+}
+
+/// NEX-146: one non-ASCII character before the screen's edge, as a test
+/// reporter's `✓` before a long JSON payload, must not make the frame
+/// measure the whole line. Emoji and a screen of 100 KB lines too.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_long_unicode_log_line_repaints_within_budget() {
+    let _serial = serial();
+    job_log_budget(format!("✓ {}", "x".repeat(4 * 1024 * 1024)));
+    job_log_budget("🚀".repeat(1024 * 1024));
+    job_log_budget("界面".repeat(700 * 1024));
+    let line = format!("✓ {}\n", "x".repeat(100 * 1024));
+    job_log_budget(line.repeat(41));
 }
 
 fn job_log_budget(text: String) {
