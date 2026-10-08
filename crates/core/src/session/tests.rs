@@ -6510,8 +6510,22 @@ async fn a_rate_limited_waiting_read_holds_the_sections() {
 /// usual minute.
 #[tokio::test(start_paused = true)]
 async fn an_unknown_merge_state_is_read_again_soon() {
+    assert_eq!(
+        merge_read_gaps("merge-unknown", PrState::Open).await,
+        [5, 5, 5, 60]
+    );
+    // NEX-180: a merged PR says UNKNOWN for good: the usual minute.
+    assert_eq!(
+        merge_read_gaps("merge-unknown-merged", PrState::Merged).await,
+        [60, 60, 60, 60]
+    );
+}
+
+/// The seconds between the detail reads of a PR with `pr_state` while
+/// GitHub says UNKNOWN four times, then CLEAN.
+async fn merge_read_gaps(name: &str, pr_state: PrState) -> Vec<i64> {
     fresh_clock();
-    let (mut run, state, _dir) = open_session("merge-unknown").await;
+    let (mut run, state, _dir) = open_session(name).await;
     let with_state = |s: &str| {
         let mut d = detail_of(1, "SUCCESS");
         d.pr.details = Some(PrDetails {
@@ -6533,6 +6547,7 @@ async fn an_unknown_merge_state_is_read_again_soon() {
             state: Some(s.into()),
             ..crate::merge::MergeFacts::default()
         });
+        d.pr.state = pr_state;
         d
     };
     let answers = ["UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "CLEAN"].map(|s| Ok(with_state(s)));
@@ -6545,8 +6560,7 @@ async fn an_unknown_merge_state_is_read_again_soon() {
             .await;
     }
     let calls = state.detail_calls.lock().unwrap().clone();
-    let gaps: Vec<i64> = calls.windows(2).map(|w| (w[1] - w[0]) / 1000).collect();
-    assert_eq!(gaps, [5, 5, 5, 60], "calls at {calls:?}");
+    calls.windows(2).map(|w| (w[1] - w[0]) / 1000).collect()
 }
 
 /// NEX-101: `ngt pr status --sync` reads again while GitHub says UNKNOWN,
@@ -6606,6 +6620,20 @@ async fn pr_status_sync_reads_again_while_the_state_is_unknown() {
         .unwrap();
     assert_eq!(state.by_number_calls.lock().unwrap().len(), 4);
     assert_eq!(verdict(&cache).await, crate::merge::Verdict::Unknown);
+
+    // NEX-180: a merged PR says UNKNOWN for good (cli/cli#14592): one
+    // read, not 15 s of them after `ngt pr merge`.
+    let state = Arc::new(State::default());
+    let merged = ["UNKNOWN"; 5].map(|s| {
+        let mut d = with_state(s);
+        d.pr.state = ngt_proto::PrState::Merged;
+        Ok(d)
+    });
+    state.by_number.lock().unwrap().extend(merged);
+    crate::agent::fetch_pr(&Fake(state.clone()), &cache, &target, clock)
+        .await
+        .unwrap();
+    assert_eq!(state.by_number_calls.lock().unwrap().len(), 1);
 }
 
 /// NEX-96: quitting while a sync runs gives its claim back, so the next

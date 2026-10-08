@@ -880,6 +880,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `schema.rs`, the upgrade test and `cache-schema.md`.
 - `serde_json::Value`'s `v["key"]` on a missing key inserts `null`: a
   golden test that masks fields must use `get_mut`.
+- `mergeStateStatus` never says DRAFT (deprecated since 2021): a draft
+  that no rule blocks reads CLEAN or UNSTABLE (2 and 10 of 16 public
+  drafts, 2026-10-08). A merged or closed PR reads UNKNOWN for good:
+  never retry "still computing" for a PR that is not open (NEX-180).
 - The TUI never loses a command to a full session queue (NEX-145):
   `App::send` keeps what the user did (`Sent::Kept`, sent later in
   order) and marks a lost read, which `App::resend` asks again for the

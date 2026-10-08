@@ -298,6 +298,8 @@ pub struct MergeLine {
     pub head: Option<String>,
     pub verdict: Verdict,
     pub blockers: Vec<Blocker>,
+    /// ngt saw every blocker it can know (`merge::sees_all`, NEX-180).
+    pub sees_all: bool,
 }
 
 impl MergeLine {
@@ -308,6 +310,7 @@ impl MergeLine {
             head: pr.summary.details.as_ref().and_then(|d| d.head_sha.clone()),
             verdict,
             blockers,
+            sees_all: crate::merge::sees_all(&pr.summary, pr.detail.as_ref()),
         }
     }
 }
@@ -346,8 +349,9 @@ impl MergeHow {
 /// line says "ready": then the merge queue when the base has one, else a
 /// merge now. The one exception: a PR that waits only for required checks
 /// that still run gets auto-merge when the repo allows it, so GitHub
-/// merges it after they pass, never before. Nothing ngt does not know for
-/// this head counts as ready.
+/// merges it after they pass, never before. ngt must see every blocker it
+/// can know for that (NEX-180): else a review it cannot see may hold the
+/// merge too. Nothing ngt does not know for this head counts as ready.
 pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
     match ctx.state {
         Some(PrState::Open) => {}
@@ -389,7 +393,12 @@ pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
                     .iter()
                     .all(|b| matches!(b, Blocker::RequiredChecksPending(_))) =>
         {
-            if m.auto_merge_allowed && m.can_auto_merge {
+            if !line.sees_all {
+                Err(format!(
+                    "{said}; ngt cannot see every requirement of this PR, so it does not \
+                     turn on auto-merge: try again when they pass"
+                ))
+            } else if m.auto_merge_allowed && m.can_auto_merge {
                 Ok(MergeHow::Auto(method()?))
             } else {
                 Err(format!(
@@ -794,6 +803,7 @@ mod tests {
                 head: Some("0123456789abcdef".into()),
                 verdict,
                 blockers,
+                sees_all: true,
             }),
             ..ctx()
         }
@@ -822,6 +832,12 @@ mod tests {
             vec![Blocker::RequiredChecksPending(vec!["build".into()])],
         );
         assert_eq!(merge_how(&running), Ok(MergeHow::Auto(MergeMethod::Rebase)));
+        // NEX-180: a review or a rule ngt cannot see may hold the merge
+        // too; then auto-merge would not merge "when the checks pass".
+        let mut unseen = running.clone();
+        unseen.line.as_mut().unwrap().sees_all = false;
+        let why = merge_how(&unseen).unwrap_err();
+        assert!(why.contains("cannot see every requirement"), "{why}");
         let mut no_auto = running.clone();
         no_auto.merge.as_mut().unwrap().auto_merge_allowed = false;
         let why = merge_how(&no_auto).unwrap_err();

@@ -566,6 +566,16 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A draft PR no longer counts as ready to merge (NEX-180). GitHub says
+  CLEAN or UNSTABLE for a draft that no rule blocks; the merge line now
+  says "draft", `pr status` says `blocked` (was `ready`), `:next` lists
+  such drafts of mine as blocked, and `m` and `ngt pr merge` refuse
+  them. Auto-merge is
+  offered only when ngt sees every requirement it can know, so a review
+  it cannot see no longer makes "merges when its checks pass" untrue.
+  `ngt pr merge --confirm` no longer waits 15 s after the merge: a
+  merged PR's merge state stays UNKNOWN, and ngt no longer reads it
+  again and again.
 - A busy session no longer loses what a key asked for (NEX-145). While
   a long sync write held the cache, a PR opened then could stay on
   "Loading…", a search on "Searching…", and `r`, a copy or a sort was

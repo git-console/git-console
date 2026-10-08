@@ -1236,6 +1236,7 @@ mod writes {
             head: Some("abc123".into()),
             verdict,
             blockers,
+            sees_all: true,
         });
         w
     }

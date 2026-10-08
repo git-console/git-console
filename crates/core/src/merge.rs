@@ -354,6 +354,11 @@ pub fn waits(facts: Option<&MergeFacts>, cx: &Context<'_>) -> (Verdict, Vec<Bloc
         return (Verdict::InQueue(q.clone()), Vec::new());
     }
     match f.state.as_deref() {
+        // GitHub no longer says DRAFT: a draft reads CLEAN or UNSTABLE when
+        // no rule blocks it (NEX-180), and cannot merge.
+        Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE") if cx.is_draft => {
+            (Verdict::Blocked, blockers(f, cx))
+        }
         Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE") => (Verdict::Ready, Vec::new()),
         Some(s @ ("BLOCKED" | "BEHIND" | "DIRTY")) => {
             let mut b = blockers(f, cx);
@@ -489,6 +494,31 @@ pub fn of(
         }),
     };
     waits(facts.as_ref(), &cx)
+}
+
+/// Whether ngt sees every blocker it can know for the row's head
+/// (NEX-180): the base's rules read whole, every check, the review, and
+/// the threads when the rules ask for them. A `null` review decision
+/// counts only when the rules ask for no approval (NEX-151). Auto-merge
+/// says "when its required checks pass" only when this holds.
+pub fn sees_all(pr: &crate::cache::PrSummary, detail: Option<&crate::cache::PrDetailView>) -> bool {
+    let row = pr.details.as_ref();
+    let head = row.and_then(|r| r.head_sha.as_deref());
+    let Some(d) = detail.filter(|d| d.head_sha.is_some() && d.head_sha.as_deref() == head) else {
+        return false;
+    };
+    let Some(rules) = d.merge.as_ref().and_then(|f| f.rules.as_ref()) else {
+        return false;
+    };
+    let review = match row.and_then(|r| r.review()) {
+        Some(Some(_)) => true,
+        Some(None) => rules.required_approvals.is_none(),
+        None => false,
+    };
+    rules.complete
+        && review
+        && d.checks.len() as u64 == d.checks_total
+        && (!rules.threads_must_resolve || d.threads.len() as u64 == d.threads_total)
 }
 
 /// GitHub's `mergeable` for the row's head, and the start of the fetch
@@ -689,6 +719,19 @@ mod tests {
         let mut dirty = facts("DIRTY", &[]);
         dirty.mergeable = Some("CONFLICTING".into());
         assert_eq!(codes(&waits(Some(&dirty), &cx).1), ["conflicts"]);
+        // NEX-180: GitHub says CLEAN or UNSTABLE for a draft no rule
+        // blocks; a draft never merges.
+        let draft = Context {
+            is_draft: true,
+            ..Context::default()
+        };
+        for s in ["CLEAN", "UNSTABLE", "HAS_HOOKS"] {
+            assert_eq!(
+                waits(Some(&facts(s, &[])), &draft),
+                (Verdict::Blocked, vec![Blocker::Draft]),
+                "{s}"
+            );
+        }
     }
 
     /// A queued PR's state stays UNKNOWN: the queue says where it is.

@@ -9845,6 +9845,7 @@ mod merge_writes {
                 head: Some("0123456789abcdef".into()),
                 verdict: Verdict::Ready,
                 blockers: vec![],
+                sees_all: true,
             }),
             ..context(vec![])
         }

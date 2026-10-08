@@ -1455,6 +1455,57 @@ mod opinion_tests {
         assert_ne!(fingerprint(&approved.summary), fingerprint(&asked.summary));
     }
 
+    /// NEX-180: hol-guard#3537 as sent: GitHub's `null` decision under a
+    /// ruleset that asks for an approval. ngt cannot see whether a review
+    /// holds the merge, so auto-merge may not say "when the checks pass".
+    /// With GitHub's decision, and the rest read whole, it sees all.
+    #[tokio::test]
+    async fn a_null_decision_under_an_approval_rule_hides_a_blocker() {
+        use ngt_core::review::MergeLine;
+        // The answer holds the first 100 of 286 checks: as if the rest
+        // were read, the list is whole.
+        fn whole(pr: &mut serde_json::Value) {
+            let checks = &mut pr["commits"]["nodes"][0]["commit"]["ci"]["contexts"];
+            checks["totalCount"] = 100.into();
+            checks["pageInfo"]["hasNextPage"] = false.into();
+        }
+        let null = stored("sees-all-null", &[&whole]).await;
+        let rules = null.detail.as_ref().unwrap().merge.as_ref().unwrap();
+        let rules = rules.rules.as_ref().unwrap();
+        assert!(rules.complete && rules.required_approvals.is_some());
+        assert!(!MergeLine::of(&null).sees_all);
+        let decided = |pr: &mut serde_json::Value| {
+            whole(pr);
+            pr["reviewDecision"] = "APPROVED".into();
+        };
+        let approved = stored("sees-all-decided", &[&decided]).await;
+        assert!(MergeLine::of(&approved).sees_all);
+        // No rule asks for an approval: GitHub's `null` means none needed.
+        let no_rule = |pr: &mut serde_json::Value| {
+            whole(pr);
+            let rules = &mut pr["baseRef"]["rules"];
+            let nodes = rules["nodes"].as_array_mut().unwrap();
+            nodes.retain(|n| n["type"] != "PULL_REQUEST");
+            rules["totalCount"] = nodes.len().into();
+        };
+        let no_rule = stored("sees-all-no-rule", &[&no_rule]).await;
+        assert!(MergeLine::of(&no_rule).sees_all);
+        // One page of checks out of three, or rulesets cut short: ngt
+        // cannot know every blocker.
+        let partial = stored(
+            "sees-all-partial",
+            &[&|pr| pr["reviewDecision"] = "APPROVED".into()],
+        )
+        .await;
+        assert!(!MergeLine::of(&partial).sees_all);
+        let cut = |pr: &mut serde_json::Value| {
+            decided(pr);
+            pr["baseRef"]["rules"]["totalCount"] = 60.into();
+        };
+        let cut = stored("sees-all-cut", &[&cut]).await;
+        assert!(!MergeLine::of(&cut).sees_all);
+    }
+
     /// An answer shape from before NEX-151: not asked, not "none".
     #[test]
     fn an_answer_without_opinions_says_not_asked() {

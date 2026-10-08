@@ -3518,8 +3518,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                     {
                         // GitHub computes the merge state lazily: UNKNOWN
                         // now often has a value seconds later (NEX-79).
+                        // A merged or closed PR says UNKNOWN for good
+                        // (NEX-180).
                         let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
                         if verdict == crate::merge::Verdict::Unknown
+                            && pr.summary.state == ngt_proto::PrState::Open
                             && self.merge_unknown < crate::merge::RETRIES
                         {
                             self.merge_unknown += 1;

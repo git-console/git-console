@@ -566,7 +566,11 @@ pub async fn fetch_pr<P: crate::provider::Provider>(
     loop {
         let pr = read_pr(provider, cache, &full_name, number, clock).await?;
         let (verdict, _) = crate::merge::of(&pr.summary, pr.detail.as_ref());
-        if verdict != crate::merge::Verdict::Unknown || tries >= crate::merge::RETRIES {
+        // A merged or closed PR says UNKNOWN for good (NEX-180).
+        if verdict != crate::merge::Verdict::Unknown
+            || pr.summary.state != ngt_proto::PrState::Open
+            || tries >= crate::merge::RETRIES
+        {
             return Ok(());
         }
         tries += 1;

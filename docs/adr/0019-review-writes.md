@@ -70,7 +70,12 @@ Founder decision NEX-163 (2026-10-04). The same three steps:
   the base has a queue, else `mergePullRequest` with the viewer's default
   method (or the first one allowed). One exception: blocked only by
   required checks that still run, with auto-merge allowed for the
-  viewer, it is `enablePullRequestAutoMerge`. Unknown, not read, queued,
+  viewer, it is `enablePullRequestAutoMerge`. Only when ngt sees every
+  blocker it can know (NEX-180): the base's rules and the checks read
+  whole, the review known (GitHub's `null` decision counts only when no
+  rule asks for an approval), and the threads when a rule asks for them.
+  A draft is blocked, though GitHub says CLEAN or UNSTABLE for one (its
+  `DRAFT` state is deprecated). Unknown, not read, queued,
   auto-merge already on, or any other blocker: refused with the merge
   line's words, nothing sent. Each mutation sends `expectedHeadOid` (the
   head step 1 read and the dialog shows); the plan ID names the way, the
