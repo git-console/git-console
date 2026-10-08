@@ -2028,21 +2028,32 @@ mod mcp {
     /// still stay out of the log (ADR 0008).
     #[test]
     fn debug_logs_hold_no_host_text() {
-        let sb = Sandbox::new("mcp-debug-log");
-        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
-        let mut c = Client::start(&sb, &[], &[("NGT_LOG", "debug")]);
-        c.initialize();
-        let result = c.call("search", serde_json::json!({ "terms": ["token"] }));
-        assert_eq!(result["isError"], false, "{result}");
-        let title = result["structuredContent"]["items"][0]["title"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let (status, _, stderr) = c.finish();
-        assert_eq!(status, Some(0), "{stderr}");
-        let log = sb.log_text();
-        assert!(log.contains("tool call done"), "{log}");
-        assert!(!log.contains(&title), "host text in the log:\n{log}");
+        // A module of rmcp named on its own too (NEX-181): the longest
+        // target wins in the filter, and targets match by string prefix
+        // (`rmcp:`), so each must be capped as well.
+        let levels = ["debug", "info,rmcp::service=debug", "info,rmcp:=debug"];
+        for (i, level) in levels.into_iter().enumerate() {
+            let sb = Sandbox::new(&format!("mcp-debug-log-{i}"));
+            fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+            let mut c = Client::start(&sb, &[], &[("NGT_LOG", level)]);
+            c.initialize();
+            let result = c.call("search", serde_json::json!({ "terms": ["token"] }));
+            assert_eq!(result["isError"], false, "{result}");
+            let title = result["structuredContent"]["items"][0]["title"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let (status, _, stderr) = c.finish();
+            assert_eq!(status, Some(0), "{stderr}");
+            let log = sb.log_text();
+            if level == "debug" {
+                assert!(log.contains("tool call done"), "{log}");
+            }
+            assert!(
+                !log.contains(&title),
+                "{level}: host text in the log:\n{log}"
+            );
+        }
     }
 
     /// The stateless revision (2026-07-28): no handshake; each request

@@ -566,6 +566,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `NGT_LOG=info,rmcp::service=debug` no longer writes whole MCP tool
+  results (host text) to the log: every rmcp target is capped at `info`
+  (NEX-181). The `f` facet counts follow a sync while the popup is open.
+  The schema and MCP gates refuse a narrowed number range.
 - ngt no longer waits for ever for `gh auth token` (NEX-148). A gh that
   waits on a locked keyring is stopped after 65 s, and when ngt exits;
   `watch pr --timeout` covers connecting too. A gh failure now says

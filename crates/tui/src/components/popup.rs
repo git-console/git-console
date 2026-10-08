@@ -93,6 +93,12 @@ impl Filter {
         self.input.value()
     }
 
+    /// Keep the chosen row inside a list that now has `rows` rows: its
+    /// rows changed under it (NEX-181).
+    pub fn clamp(&mut self, rows: usize) {
+        self.choice.clamp(rows);
+    }
+
     /// The chosen row. `render` shows rows less than `Look::max_rows`
     /// from it, so a long list needs to build only those (NEX-146).
     pub fn chosen(&self) -> usize {

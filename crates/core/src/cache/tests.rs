@@ -4648,7 +4648,7 @@ mod search_more {
     }
 
     /// Landed commits in repo 1 (`org/repo1`): (event id, time, headline, PR).
-    async fn landed(cache: &Cache, commits: &[(u64, i64, &str, Option<u64>)], now: i64) {
+    async fn landed(cache: &Cache, commits: &[(u64, i64, &str, PrLink)], now: i64) {
         cache
             .record_repo(
                 RepoRecord {
@@ -4687,7 +4687,7 @@ mod search_more {
                     position: 0,
                     headline: (*headline).into(),
                     author_login: Some("lena".into()),
-                    pr: pr.map_or(PrLink::None, PrLink::Pr),
+                    pr: *pr,
                     pr_facts: None,
                     reverts: None,
                 })
@@ -4852,9 +4852,14 @@ mod search_more {
         landed(
             &cache,
             &[
-                (1, now - 3_000, "Refresh the token once (#12)", Some(12)),
-                (2, now - 2_000, "Rename accessToken", None),
-                (3, now - 1_000, "Unrelated change", None),
+                (
+                    1,
+                    now - 3_000,
+                    "Refresh the token once (#12)",
+                    PrLink::Pr(12),
+                ),
+                (2, now - 2_000, "Rename accessToken", PrLink::None),
+                (3, now - 1_000, "Unrelated change", PrLink::None),
             ],
             now,
         )
@@ -4932,8 +4937,10 @@ mod search_more {
         landed(
             &c,
             &[
-                (5, now - day, "token headline", Some(1)),
-                (6, now - 20 * day, "token old", None),
+                (5, now - day, "token headline", PrLink::Pr(1)),
+                (6, now - 20 * day, "token old", PrLink::None),
+                // NEX-181: GitHub did not say which PR, if any.
+                (7, now - 30 * day, "token unknown", PrLink::Unknown),
             ],
             now,
         )
@@ -4956,7 +4963,7 @@ mod search_more {
             }
         };
         let none: Vec<u64> = Vec::new();
-        assert_eq!(found("author:lena").await, (vec![1, 3], vec![5, 6]));
+        assert_eq!(found("author:lena").await, (vec![1, 3], vec![5, 6, 7]));
         assert_eq!(
             found("author:Lena").await,
             (vec![3], none.clone()),
@@ -4964,19 +4971,26 @@ mod search_more {
         );
         // A deleted author is known not to be lena, as in `/`.
         assert_eq!(found("-author:lena").await, (vec![2, 4], none.clone()));
-        assert_eq!(found("token author:lena").await, (vec![1, 3], vec![5, 6]));
+        assert_eq!(
+            found("token author:lena").await,
+            (vec![1, 3], vec![5, 6, 7])
+        );
         assert_eq!(found("repo:repo2").await, (vec![3, 4], none.clone()));
-        assert_eq!(found("org:org").await, (vec![1, 2, 3, 4], vec![5, 6]));
+        assert_eq!(found("org:org").await, (vec![1, 2, 3, 4], vec![5, 6, 7]));
         assert_eq!(found("org:repo").await, (none.clone(), none.clone()));
         assert_eq!(found("is:merged|closed").await, (vec![2, 4], none.clone()));
         assert_eq!(found("-is:open").await, (vec![2, 4], none.clone()));
         assert_eq!(found("is:draft token").await, (vec![3], none.clone()));
-        assert_eq!(found("is:commit token").await, (none.clone(), vec![5, 6]));
+        assert_eq!(
+            found("is:commit token").await,
+            (none.clone(), vec![5, 6, 7])
+        );
         assert_eq!(found("is:pr token").await, (vec![1, 2, 3], none.clone()));
+        // A commit whose PR is not known is in neither (7).
         assert_eq!(found("#1").await, (vec![1], vec![5]));
         assert_eq!(found("-#1 token").await, (vec![2, 3], vec![6]));
         assert_eq!(found("since:5d").await, (vec![1, 3, 4], vec![5]));
-        assert_eq!(found("-since:5d").await, (vec![2], vec![6]));
+        assert_eq!(found("-since:5d").await, (vec![2], vec![6, 7]));
         // A commit is not known to be a draft or not: `-is:draft` too
         // leaves it out.
         assert_eq!(
@@ -5006,7 +5020,12 @@ mod search_more {
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         let day = 24 * 3_600_000;
         let now = 100 * day;
-        landed(&cache, &[(1, now - day, "zqxheadlineword", None)], now).await;
+        landed(
+            &cache,
+            &[(1, now - day, "zqxheadlineword", PrLink::None)],
+            now,
+        )
+        .await;
         assert_eq!(
             cache
                 .search("zqxheadlineword".into(), 10)

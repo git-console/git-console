@@ -2004,6 +2004,49 @@ fn f_counts_facets_and_writes_a_word_into_the_filter() {
     assert!(!h.app.should_quit());
 }
 
+/// NEX-181: a sync while the popup is open counts again: the counts are
+/// those of the rows shown now, and the typed text stays.
+#[test]
+fn facet_counts_follow_a_sync_while_the_popup_is_open() {
+    let mut h = facets("org");
+    assert!(h.screen(200, 40).contains("org  7"));
+    let mut view = normal();
+    view.prs.truncate(3);
+    h.app.update(&Update::Section(view));
+    let screen = h.screen(200, 40);
+    assert!(screen.contains("org  3"), "{screen}");
+    assert!(screen.contains(" f org"), "the typed text stays: {screen}");
+
+    // The chosen row stays inside the shorter list: one row shows as
+    // chosen, not none.
+    let mut h = facets("");
+    for _ in 0..40 {
+        h.press(KeyCode::Down);
+    }
+    let mut view = normal();
+    view.prs.truncate(1);
+    h.app.update(&Update::Section(view));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40)).unwrap();
+    term.draw(|f| h.app.render(f)).unwrap();
+    let buf = term.backend().buffer();
+    let title = (0..40u16)
+        .find(|&y| {
+            (0..200u16)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .contains("type to find")
+        })
+        .expect("the popup is open");
+    let chosen = (title + 1..40).any(|y| {
+        (0..200u16).any(|x| {
+            buf[(x, y)]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        })
+    });
+    assert!(chosen, "no row of the popup shows as chosen");
+}
+
 /// NEX-159: the popups and the chips, at both sizes and in ascii.
 #[test]
 fn facet_and_sort_snapshots() {

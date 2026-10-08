@@ -1439,6 +1439,70 @@ fn walk(
     if let Some(items) = map.get("items") {
         walk(items, &format!("{path}[]"), root, out, depth + 1);
     }
+    for (key, _) in BOUNDS {
+        if let Some(n) = map.get(key).filter(|n| n.is_number()) {
+            out.insert(format!("{path} {key} = {n}"));
+        }
+    }
+}
+
+/// The bounds a schema can set, and whether a higher value narrows
+/// them (NEX-181): a client that sent 100 fails when the maximum drops
+/// to 50.
+const BOUNDS: [(&str, bool); 8] = [
+    ("minimum", true),
+    ("exclusiveMinimum", true),
+    ("minLength", true),
+    ("minItems", true),
+    ("maximum", false),
+    ("exclusiveMaximum", false),
+    ("maxLength", false),
+    ("maxItems", false),
+];
+
+/// The lines of `old` that `new` breaks: a line it lost, or a bound it
+/// narrowed (a higher minimum, a lower maximum). A new bound on a field
+/// that had none narrows it too (shown as the new line). A bound that
+/// widens or goes keeps the contract.
+pub fn narrowed(
+    old: &std::collections::BTreeSet<String>,
+    new: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    // `path key = n`; paths can hold spaces (`pr status`), keys cannot.
+    let bound = |line: &str| -> Option<(String, &'static str, bool, f64)> {
+        let (head, value) = line.rsplit_once(" = ")?;
+        let (path, key) = head.rsplit_once(' ')?;
+        let (key, higher_narrows) = BOUNDS.iter().find(|(k, _)| *k == key)?;
+        Some((path.to_owned(), key, *higher_narrows, value.parse().ok()?))
+    };
+    let new_bounds = new.iter().filter(|line| {
+        bound(line).is_some_and(|(path, key, _, _)| {
+            let had_field = old.iter().any(|l| l.starts_with(&format!("{path}: ")));
+            let had_bound = old
+                .iter()
+                .filter_map(|l| bound(l))
+                .any(|(p, k, _, _)| p == path && k == key);
+            had_field && !had_bound
+        })
+    });
+    let mut broken: Vec<String> = old
+        .iter()
+        .filter(|line| match bound(line) {
+            None => !new.contains(*line),
+            Some((path, key, higher_narrows, was)) => new
+                .iter()
+                .filter_map(|l| bound(l))
+                .find(|(p, k, _, _)| *p == path && *k == key)
+                .is_some_and(
+                    |(_, _, _, now)| {
+                        if higher_narrows { now > was } else { now < was }
+                    },
+                ),
+        })
+        .cloned()
+        .collect();
+    broken.extend(new_bounds.cloned());
+    broken
 }
 
 #[cfg(test)]
@@ -1460,10 +1524,7 @@ mod tests {
         if !before.is_empty() {
             let old: serde_json::Value = serde_json::from_str(&before).unwrap();
             let new: serde_json::Value = serde_json::from_str(&now).unwrap();
-            let gone: Vec<String> = contract(&old)
-                .difference(&contract(&new))
-                .cloned()
-                .collect();
+            let gone = narrowed(&contract(&old), &contract(&new));
             assert!(
                 gone.is_empty(),
                 "record fields are additive-only; these were removed, renamed or narrowed:\n{}",

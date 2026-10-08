@@ -510,9 +510,10 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
   `crates/mcp/src/snapshots/ngt_mcp__tests__tools_list.snap`, and with
   `--allow-writes` `ngt_mcp__tests__tools_list_allow_writes.snap`. The
   gate checks both: it refuses a removed tool, argument, field, type or
-  value, and a new required argument of an existing tool. `tools/list`
-  stays under 12 KB (11,320 bytes on 2026-10-07), and under 14 KB with
-  `--allow-writes` (13,004 bytes): only a user who turns writes on pays
+  value, a narrowed range (a higher minimum, a lower maximum; NEX-181),
+  and a new required argument of an existing tool. `tools/list`
+  stays under 12 KB (11,369 bytes on 2026-10-08), and under 14 KB with
+  `--allow-writes` (13,102 bytes): only a user who turns writes on pays
   for the extra tool.
 
 ### Setup per client

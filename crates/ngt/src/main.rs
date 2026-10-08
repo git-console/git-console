@@ -351,16 +351,7 @@ fn start_logging(dirs: &Dirs) -> Result<()> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or_else(|| Targets::new().with_default(tracing::Level::INFO));
-    // rmcp logs each request and whole tool results at debug: host text,
-    // which must stay out of the log (ADR 0008, ADR 0028). Never below
-    // info for it, whatever NGT_LOG says.
-    let rmcp = filter
-        .iter()
-        .find(|(target, _)| *target == "rmcp")
-        .map(|(_, level)| level)
-        .or(filter.default_level())
-        .unwrap_or(LevelFilter::OFF);
-    let filter = filter.with_target("rmcp", rmcp.min(LevelFilter::INFO));
+    let filter = rmcp_capped(filter);
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
@@ -371,6 +362,36 @@ fn start_logging(dirs: &Dirs) -> Result<()> {
         .init();
     crate::log::install_global(log, log_dir);
     Ok(())
+}
+
+/// rmcp logs each request and whole tool results at debug: host text,
+/// which must stay out of the log (ADR 0008, ADR 0028). Never below info
+/// for it, whatever `NGT_LOG` says, also for one of its modules: the
+/// longest target wins, so `rmcp::service=debug` must be capped too
+/// (NEX-181).
+fn rmcp_capped(filter: Targets) -> Targets {
+    // Targets match by plain string prefix: `rmcp:` reaches every
+    // `rmcp::…` target too.
+    let rmcp = |t: &str| t == "rmcp" || t.starts_with("rmcp:");
+    let own = filter
+        .iter()
+        .find(|(target, _)| *target == "rmcp")
+        .map(|(_, level)| level)
+        .or(filter.default_level())
+        .unwrap_or(LevelFilter::OFF);
+    let mut capped = match filter.default_level() {
+        Some(level) => Targets::new().with_default(level),
+        None => Targets::new(),
+    };
+    for (target, level) in filter.iter() {
+        let level = if rmcp(target) {
+            level.min(LevelFilter::INFO)
+        } else {
+            level
+        };
+        capped = capped.with_target(target.to_owned(), level);
+    }
+    capped.with_target("rmcp", own.min(LevelFilter::INFO))
 }
 
 /// One line with the run's frame and key times, in milliseconds.

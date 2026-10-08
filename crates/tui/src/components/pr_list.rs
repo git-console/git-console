@@ -178,7 +178,8 @@ const MERGE: usize = 15;
 /// A popup over the list (NEX-159).
 enum Popup {
     /// `f`: the repos, orgs, authors and labels of the rows shown, each
-    /// with how many rows its word keeps. Counted when it opens.
+    /// with how many rows its word keeps. Counted when it opens, and
+    /// again when the rows change (NEX-181).
     Facets(Facets, PopupFilter),
     /// `s`: the orders, then "reverse".
     Sort(Choice),
@@ -469,9 +470,13 @@ impl PrListView {
     /// `f`: count the facets of the rows shown now. Once, from memory:
     /// never a cache read on a key.
     fn open_facets(&mut self) {
+        self.popup = Some(Popup::Facets(self.facets(), PopupFilter::default()));
+    }
+
+    /// The facets of the rows shown.
+    fn facets(&self) -> Facets {
         let prs = self.prs();
-        let facets = Facets::of(self.shown.iter().filter_map(|&i| prs.get(i)));
-        self.popup = Some(Popup::Facets(facets, PopupFilter::default()));
+        Facets::of(self.shown.iter().filter_map(|&i| prs.get(i)))
     }
 
     fn render_facets(
@@ -1264,6 +1269,14 @@ impl Component for PrListView {
             // must never show under this title.
             Update::Section(view) if view.key == self.sections[self.active].key => {
                 self.set_view(view.clone());
+                // An open `f` counts the new rows, never the old ones.
+                if matches!(self.popup, Some(Popup::Facets(..))) {
+                    let now = self.facets();
+                    if let Some(Popup::Facets(facets, p)) = &mut self.popup {
+                        p.clamp(Self::facet_rows(&now, p.query()).len());
+                        *facets = now;
+                    }
+                }
             }
             Update::Section(_) => {}
             Update::Syncing(on) => {

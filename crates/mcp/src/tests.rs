@@ -94,10 +94,7 @@ fn the_list_only_grows(name: &str, now: Value) {
     if let Ok(text) = std::fs::read_to_string(&snap) {
         let body = text.splitn(3, "---\n").nth(2).expect("an insta header");
         let before: Value = serde_json::from_str(body).expect("the snapshot is JSON");
-        let gone: Vec<String> = contract(&before)
-            .difference(&contract(&now))
-            .cloned()
-            .collect();
+        let gone = ngt_core::records::narrowed(&contract(&before), &contract(&now));
         assert!(
             gone.is_empty(),
             "MCP tools are additive-only; these were removed, renamed or narrowed:\n{}",
@@ -170,6 +167,46 @@ fn the_gate_sees_a_removed_argument_or_value() {
         .pop();
     let gone: Vec<_> = before.difference(&contract(&cut)).cloned().collect();
     assert_eq!(gone, ["pr_write_plan.inputSchema.kind = \"ci_rerun\""]);
+
+    // NEX-181: a narrowed range breaks a client that sent the old
+    // limit; a widened one does not.
+    let limit = |list: &Value, min: i64, max: i64| {
+        let mut list = list.clone();
+        let tool = list["tools"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|t| t["name"] == "activity")
+            .unwrap();
+        let limit = &mut tool["inputSchema"]["properties"]["limit"];
+        limit["minimum"] = min.into();
+        limit["maximum"] = max.into();
+        contract(&list)
+    };
+    assert!(before.contains("activity.inputSchema.limit maximum = 100"));
+    let narrowed = |c| ngt_core::records::narrowed(&before, &c);
+    assert_eq!(
+        narrowed(limit(&list, 1, 50)),
+        ["activity.inputSchema.limit maximum = 100"]
+    );
+    assert_eq!(
+        narrowed(limit(&list, 2, 100)),
+        ["activity.inputSchema.limit minimum = 1"]
+    );
+    assert_eq!(narrowed(limit(&list, 0, 200)), Vec::<String>::new());
+    // A bound on a field that had none narrows it too.
+    let mut capped = list.clone();
+    let tool = capped["tools"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|t| t["name"] == "activity")
+        .unwrap();
+    tool["inputSchema"]["properties"]["actor"]["maxLength"] = 10.into();
+    assert_eq!(
+        narrowed(contract(&capped)),
+        ["activity.inputSchema.actor maxLength = 10"]
+    );
 }
 
 #[test]
