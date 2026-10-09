@@ -10,9 +10,9 @@ use crate::cache::{PrDetailRecord, PrRecord};
 use crate::review::{Write, WriteContext};
 use crate::{Error, Result};
 
-/// Who waits for a host request (NEX-154). A provider sends its requests
-/// one at a time; a waiting `User` request goes before every waiting
-/// `Background` one. The default is `Background`.
+/// Who waits for a host request (NEX-154). A provider sends one request
+/// per lane at a time: a `User` request never waits for a `Background`
+/// one (NEX-169). The default is `Background`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
     /// The user asked for it and waits: a write step, the PR they opened,
@@ -26,8 +26,8 @@ tokio::task_local! {
     static LANE: Lane;
 }
 
-/// Run `fut` in the user lane: its host requests go before background
-/// ones. A task-local: work that `fut` hands to `tokio::spawn` or
+/// Run `fut` in the user lane: its host requests never wait for
+/// background ones. A task-local: work that `fut` hands to `tokio::spawn` or
 /// `spawn_blocking` is in the background lane again.
 pub fn as_user<F: Future>(fut: F) -> impl Future<Output = F::Output> {
     LANE.scope(Lane::User, fut)

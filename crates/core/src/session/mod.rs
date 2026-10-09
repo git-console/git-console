@@ -579,7 +579,7 @@ pub enum Command {
     /// Colour these files of the PR's stored diff (NEX-72): read their
     /// text (stored, else from the host), then colour it in a worker.
     /// Answered with `Colours` or `ColoursFailed`. `paths` are on screen:
-    /// the user waits, so they go first, in the user lane. `ahead` are the
+    /// the user waits, so they go in the user lane. `ahead` are the
     /// next files, read in the background lane after them (NEX-156).
     Colour {
         id: PrId,

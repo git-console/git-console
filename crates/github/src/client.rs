@@ -4,9 +4,9 @@
 //! Rules:
 //! - The token goes only to the one configured endpoint. Redirects are never
 //!   followed, so the token cannot leak to another origin.
-//! - Requests are serial with a minimum gap (GitHub asks for serial requests).
-//!   A request the user waits for goes before waiting background ones
-//!   (`gate`, NEX-154).
+//! - Requests are serial per lane, with a minimum gap between starts: one
+//!   background request and one the user waits for can be in flight at
+//!   once, never more (`gate`, NEX-154, NEX-169).
 //! - Bodies are capped; a larger answer is an error, not a truncated result.
 //! - Server errors and network errors are retried a few times. Rate limits are
 //!   not retried here: the caller gets the wait time and schedules.
@@ -85,7 +85,8 @@ pub struct Client {
     rest_base: String,
     token: SecretString,
     pacing: Pacing,
-    /// One request in flight, `min_gap` between starts, the user first.
+    /// One request in flight per lane, `min_gap` between starts in each
+    /// (NEX-169).
     gate: crate::gate::Gate,
     /// When the last write was sent, for `Pacing::mutation_gap`.
     last_mutation: Mutex<Option<Instant>>,
@@ -504,7 +505,7 @@ impl Client {
         make: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
         what: &str,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>)> {
-        // Serial: hold the gate for the whole request.
+        // One per lane: hold the lane for the whole request.
         let lane = ngt_core::provider::lane();
         let permit = self.gate.enter(lane).await;
         let start = Instant::now();

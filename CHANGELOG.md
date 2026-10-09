@@ -102,6 +102,10 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- What you ask for no longer waits for a background read in flight
+  (NEX-169): ngt sends one request you wait for next to one background
+  request. `d` just after opening a PR showed the diff after 4.5 s, not
+  6.9 s (median of 5); a search page in a sync takes up to 6 s.
 - The activity and landed feeds show a repo's newest events sooner on
   its first sync (NEX-169): after its first page, not all ten, and
   before its landings are read. On a new cache with cli/cli's activity

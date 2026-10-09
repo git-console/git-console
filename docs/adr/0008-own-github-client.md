@@ -1,7 +1,7 @@
 # 0008. Own GitHub client on reqwest, with ring
 
 Date: 2026-09-24
-Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end.
+Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane.
 
 ## Context
 The sync design depends on raw response headers: ETags, rate-limit headers,
@@ -84,3 +84,22 @@ The lane is a tokio task-local that core sets with `provider::as_user`
 around the work the user waits for. The client reads it when it sends.
 Before, a key behind a sync waited for every queued read: `d` took 2.0 to
 2.3 s idle and 4.2 to 6.4 s just after a PR opened.
+
+## Amended 2026-10-09 (NEX-169): one request in flight per lane
+A user request no longer waits for the background request in flight. Each
+lane is serial, with `min_gap` between its own starts; one user request
+and one background request can be in flight at once, never more. Before,
+a 25-PR search page (2 to 6 s) held every key: `d` 50 ms after opening a
+PR took a median of 6.9 s, with user requests waiting up to 3.7 s. After:
+4.5 s, waits up to 1.7 s (release, warm cache, cli/cli, 5 runs each).
+
+GitHub's best-practice page says to send requests serially. Its limits
+allow 100 concurrent requests (REST and GraphQL together), 2,000 GraphQL
+points a minute, and 60 s of GraphQL CPU time per minute. Two at once stay
+far below the first two. The CPU limit is the one to watch: a long walk
+of slow search pages comes near it even when serial, and two lanes can
+at most double the load. A rate limit holds the background schedule
+(sections, the world sync, prefetch); a request already in flight in the
+other lane finishes, and user reads are not held, as before.
+The founder chose this over smaller background pages, which cost about
+2.5 times the points (NEX-169, 2026-10-09).

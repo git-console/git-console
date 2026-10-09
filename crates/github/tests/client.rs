@@ -805,11 +805,11 @@ fn ask(client: &std::sync::Arc<Client>, n: &str) -> impl Future<Output = ()> + u
     }
 }
 
-/// NEX-154: a request the user waits for goes before background requests
-/// that came earlier and still wait. Requests never overlap, and starts
-/// keep `min_gap`.
+/// NEX-169: a request the user waits for starts while a background
+/// request is in flight; it never waits for one. Each lane is serial: the
+/// next background request starts only after the answer before it.
 #[tokio::test]
-async fn a_user_request_goes_before_waiting_background_ones() {
+async fn a_user_request_does_not_wait_for_background_ones() {
     let delay = Duration::from_millis(200);
     let gap = Duration::from_millis(50);
     let (_server, client, seen) = arrivals(delay, gap).await;
@@ -822,36 +822,47 @@ async fn a_user_request_goes_before_waiting_background_ones() {
     pause().await;
     // Task-locals do not cross `spawn`: the lane is set inside the task.
     let u = tokio::spawn(ngt_core::provider::as_user(ask(&client, "u")));
-    for task in [a, b1, b2, u] {
+    pause().await;
+    let u2 = tokio::spawn(ngt_core::provider::as_user(ask(&client, "u2")));
+    for task in [a, b1, b2, u, u2] {
         task.await.unwrap();
     }
     let seen = seen.lock().unwrap().clone();
+    let at = |n: &str| seen.iter().find(|(_, m)| m == n).unwrap().0;
     let order: Vec<&str> = seen.iter().map(|(_, n)| n.as_str()).collect();
-    assert_eq!(order, ["a", "u", "b1", "b2"]);
-    for pair in seen.windows(2) {
-        let between = pair[1].0 - pair[0].0;
-        // The next request starts only after the answer before it.
-        assert!(between >= delay, "{between:?} between two requests");
+    assert_eq!(order, ["a", "u", "b1", "u2", "b2"]);
+    assert!(at("u") - at("a") < delay, "u waited for a's answer");
+    // Each lane is serial: the next request starts after the answer.
+    for (x, y) in [("a", "b1"), ("b1", "b2"), ("u", "u2")] {
+        let between = at(y) - at(x);
+        assert!(between >= delay, "{between:?} between {x} and {y}");
     }
 }
 
-/// The gap holds between starts, in either lane, also for requests that
-/// all wait at once.
+/// The gap holds between starts in each lane, also for requests that all
+/// wait at once.
 #[tokio::test]
 async fn starts_keep_the_minimum_gap() {
     let gap = Duration::from_millis(100);
     let (_server, client, seen) = arrivals(Duration::ZERO, gap).await;
     let user = |n: &str| ngt_core::provider::as_user(ask(&client, n));
-    tokio::join!(ask(&client, "a"), user("b"), ask(&client, "c"), user("d"));
+    tokio::join!(
+        ask(&client, "a"),
+        user("b"),
+        ask(&client, "c"),
+        user("d"),
+        ask(&client, "e")
+    );
     let seen = seen.lock().unwrap().clone();
-    assert_eq!(seen.len(), 4);
+    assert_eq!(seen.len(), 5);
+    let at = |n: &str| seen.iter().find(|(_, m)| m == n).unwrap().0;
     // The server sees arrivals, not starts: the way there varies by a
     // few ms (99 ms once on a CI runner). Without the gap they come
     // about 1 ms apart.
     let slack = Duration::from_millis(20);
-    for pair in seen.windows(2) {
-        let between = pair[1].0 - pair[0].0;
-        assert!(between >= gap - slack, "{between:?} between two starts");
+    for (x, y) in [("a", "c"), ("c", "e"), ("b", "d")] {
+        let between = at(y) - at(x);
+        assert!(between >= gap - slack, "{between:?} between {x} and {y}");
     }
 }
 

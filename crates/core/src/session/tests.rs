@@ -145,23 +145,24 @@ struct State {
     state_calls: Mutex<Vec<Vec<String>>>,
     /// The lane of each call, by method (NEX-154).
     lanes: Mutex<Vec<(&'static str, crate::provider::Lane)>>,
-    /// A serial host (NEX-154): each request takes this long, one at a
-    /// time, the user lane first; a search is `walk_pages` requests.
+    /// The client's lanes (NEX-154, NEX-169): each request takes this
+    /// long, one at a time per lane, so a user request never waits for a
+    /// background one; a search is `walk_pages` requests.
     serial: Mutex<Option<Duration>>,
     walk_pages: AtomicU32,
     /// Pages of a paged search come this far apart (NEX-169); each search
     /// records the first page size it was asked for.
     page_gap: Mutex<Duration>,
     first_pages: Mutex<Vec<Option<u64>>>,
-    line: tokio::sync::Mutex<()>,
-    users_waiting: AtomicU32,
+    user_line: tokio::sync::Mutex<()>,
+    background_line: tokio::sync::Mutex<()>,
     /// Holds the next `waiting_workflows` call until the sender fires.
     waiting_gate: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
 impl State {
     /// One request to the fake host: note its lane; with `serial` set,
-    /// wait for its turn and take that long.
+    /// wait for its lane and take that long.
     async fn request(&self, method: &'static str) {
         use crate::provider::{Lane, lane};
         let lane = lane();
@@ -169,23 +170,11 @@ impl State {
         let Some(cost) = *self.serial.lock().unwrap() else {
             return;
         };
-        let user = lane == Lane::User;
-        if user {
-            self.users_waiting.fetch_add(1, Ordering::SeqCst);
-        }
-        // `line` is first come, first served; a background request that
-        // gets it while a user request waits gives it up and queues again.
-        let turn = loop {
-            let turn = self.line.lock().await;
-            if user || self.users_waiting.load(Ordering::SeqCst) == 0 {
-                break turn;
-            }
-            drop(turn);
-            tokio::task::yield_now().await;
+        let line = match lane {
+            Lane::User => &self.user_line,
+            Lane::Background => &self.background_line,
         };
-        if user {
-            self.users_waiting.fetch_sub(1, Ordering::SeqCst);
-        }
+        let turn = line.lock().await;
         tokio::time::sleep(cost).await;
         drop(turn);
     }
@@ -4360,9 +4349,9 @@ mod diffs {
         assert_eq!(state.diff_calls.load(Ordering::SeqCst), 1);
     }
 
-    /// NEX-154: a long section walk and a prefetch take turns at a serial
-    /// host. A diff the user asks for waits only for the request in
-    /// flight, not for the background requests queued before it.
+    /// NEX-154, NEX-169: a long section walk and a prefetch take turns in
+    /// the background lane. A diff the user asks for waits for none of
+    /// them: only its own request.
     #[tokio::test(start_paused = true)]
     async fn a_diff_goes_before_a_long_background_walk() {
         use crate::provider::Lane::{Background, User};
@@ -4392,8 +4381,8 @@ mod diffs {
         let u = run.until(|u| got(u).is_some()).await;
         let took = clock() - asked;
         assert_eq!(got(&u), Some((HEAD.to_owned(), true)));
-        // The rest of the request in flight (0.5 s), then its own (1 s).
-        assert!(took <= 1_600, "the diff came {took} ms after the key");
+        // Its own request (1 s), not the one in flight.
+        assert!(took <= 1_100, "the diff came {took} ms after the key");
         assert!(
             !kinds(&run.seen).contains(&"syncing false".to_owned()),
             "the walk still runs"

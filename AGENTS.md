@@ -722,7 +722,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `fit`. Ranges a row draws (changed words, colours) are sorted: walk
   them once per line, never once per char.
 - Requests the user waits for go in the client's user lane (NEX-154):
-  wrap the future in `provider::as_user`. In the session: write steps,
+  wrap the future in `provider::as_user`. Each lane has one request in
+  flight, so a user request never waits for a background one (NEX-169,
+  ADR 0008); within a lane, arrival order holds. In the session: write steps,
   the open PR's detail on open and `r`, the diff, syntax colour, job logs
   and `Find`. Syncs, scheduled refreshes, prefetch, events and `:next`
   are background. The lane is a task-local: work handed to
