@@ -586,6 +586,10 @@ pub enum Command {
         paths: Vec<String>,
         ahead: Vec<String>,
     },
+    /// The PR's diff left the screen (NEX-169): its queued colour jobs
+    /// wait for nobody, and would hold the user lane. A job that runs
+    /// ends; the view asks again for what never came when it is back.
+    DiffLeft(PrId),
     /// Open a page of the account's host in the browser (NEX-70).
     /// Answered with `Browsing`, then `BrowseFailed` if it did not open.
     Browse(crate::web::Page),
@@ -4088,6 +4092,10 @@ pub async fn run<P, C, F>(
                             .pop_front()
                             .map(|(id, paths, user)| s.colour(id, paths, user));
                     }
+                    true
+                }
+                Some(Command::DiffLeft(id)) => {
+                    colour_queue.retain(|(queued, ..)| *queued != id);
                     true
                 }
                 Some(Command::Prepare { target, kind }) => {

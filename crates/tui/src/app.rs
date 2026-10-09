@@ -152,8 +152,9 @@ enum Flow {
     /// Sent; waiting for the host.
     Sending(WriteTarget, WriteKind),
     /// A re-run of failed jobs (NEX-31, ADR 0024): waiting for the run,
-    /// asking (default No), then sent.
-    PreparingRerun(PrId),
+    /// asking (default No), then sent. The dialog opens at once with the
+    /// PR's ref; `true`: `y` was pressed too early (NEX-169).
+    PreparingRerun(PrId, String, bool),
     ConfirmingRerun(Box<ngt_core::rerun::RerunPlan>),
     SendingRerun(PrId),
 }
@@ -362,6 +363,7 @@ impl Sent {
             | Command::Browse(_)
             | Command::Copy { .. }
             | Command::CopyText(_)
+            | Command::DiffLeft(_)
             | Command::Next { sync: true } => Self::Kept,
             _ => Self::Read,
         }
@@ -613,6 +615,7 @@ impl App {
                     | Flow::Stopped(..)
                     | Flow::Picking(..)
                     | Flow::Confirming(_)
+                    | Flow::PreparingRerun(..)
                     | Flow::ConfirmingRerun(_)
             )
         )
@@ -820,6 +823,20 @@ impl App {
                     _ => self.flow = Some(Flow::Picking(w, choice)),
                 }
             }
+            // Open, but the run is not read yet: `y` sends nothing
+            // (NEX-169).
+            Some(Flow::PreparingRerun(pr, pr_ref, early)) => match key.code {
+                KeyCode::Char('y' | 'Y') if plain => {
+                    self.flow = Some(Flow::PreparingRerun(pr, pr_ref, true));
+                }
+                KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
+                    self.notify("cancelled; nothing was sent".into(), false);
+                }
+                KeyCode::Char('c') if !plain => {
+                    self.notify("cancelled; nothing was sent".into(), false);
+                }
+                _ => self.flow = Some(Flow::PreparingRerun(pr, pr_ref, early)),
+            },
             Some(Flow::ConfirmingRerun(plan)) => match key.code {
                 KeyCode::Char('y' | 'Y') if plain => {
                     self.notify(
@@ -1595,7 +1612,14 @@ impl App {
                         true,
                     );
                 }
-                self.flow = Some(Flow::PreparingRerun(pr.clone()));
+                // The dialog opens at once, as for review writes
+                // (NEX-169); the view on top is the PR's CI.
+                let pr_ref = self
+                    .top()
+                    .chosen_pr()
+                    .filter(|p| p.id == pr)
+                    .map_or_else(|| "this PR".to_owned(), |p| p.pr_ref.to_string());
+                self.flow = Some(Flow::PreparingRerun(pr.clone(), pr_ref, false));
                 let cmd = Command::PrepareRerun {
                     pr: pr.clone(),
                     job_id,
@@ -1912,11 +1936,11 @@ impl App {
                     ));
                 }
             }
-            Update::RerunPrepared(plan) if matches!(&self.flow, Some(Flow::PreparingRerun(pr)) if *pr == plan.pr) =>
+            Update::RerunPrepared(plan) if matches!(&self.flow, Some(Flow::PreparingRerun(pr, ..)) if *pr == plan.pr) =>
             {
                 self.flow = Some(Flow::ConfirmingRerun(plan.clone()));
             }
-            Update::RerunRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingRerun(p) | Flow::SendingRerun(p)) if p == pr) =>
+            Update::RerunRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingRerun(p, ..) | Flow::SendingRerun(p)) if p == pr) =>
             {
                 self.flow = None;
                 self.notify(format!("{message}; nothing was sent"), true);
@@ -2208,6 +2232,35 @@ impl App {
                     "request a review from · j/k move · enter picks · esc/q cancel",
                     rows,
                 )
+            }
+            // Opened at once (NEX-169): the run is read in the user lane.
+            Some(Flow::PreparingRerun(_, pr_ref, early)) => {
+                let mut lines: Vec<Line<'static>> = wrap(
+                    &format!("Re-run the failed jobs on {}", clean(pr_ref)),
+                    room,
+                )
+                .into_iter()
+                .map(|part| Line::styled(format!(" {part}"), t.title))
+                .collect();
+                if let Some(account) = &self.account {
+                    lines.push(Line::styled(format!(" as {}", clean(account)), t.dim));
+                }
+                lines.push(if *early {
+                    Line::styled(" y waits until the run is read; nothing was sent", t.warn)
+                } else {
+                    Line::styled(
+                        format!(" reading the run on GitHub{}", t.icons.ellipsis),
+                        t.dim,
+                    )
+                });
+                lines.push(Line::raw(""));
+                lines.push(Line::from(vec![
+                    Span::styled(" y ", t.key),
+                    Span::raw("send, once read   "),
+                    Span::styled("n / q / esc / enter ", t.key),
+                    Span::raw("cancel"),
+                ]));
+                ("confirm · nothing is sent without y", lines)
             }
             Some(Flow::ConfirmingRerun(plan)) => {
                 let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);

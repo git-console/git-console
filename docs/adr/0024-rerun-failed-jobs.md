@@ -17,7 +17,8 @@ A re-run uses the three steps of ADR 0019, with its own small types
 1. **Prepare.** Two REST reads: the job (`/actions/jobs/{id}`) for its
    run, the run for its state, attempt and commit, and the run's
    latest-attempt jobs that did not pass. A run that has not ended, or
-   has no failed job, is refused before anything is asked.
+   has no failed job, is refused before anything is asked (since NEX-169
+   the dialog is already open; the refusal closes it and says why).
 2. **Confirm.** The dialog of ADR 0019: the workflow, the PR, the run and
    its attempt (1 → 2), the jobs, and a warning when the run is for an
    older commit than the PR's head. The default is No; only `y` sends.
@@ -46,3 +47,11 @@ A re-run uses the three steps of ADR 0019, with its own small types
   those runs at those attempts (exit 11 when they changed).
 - A single job's re-run (`/actions/jobs/{id}/rerun`) can follow the same
   way when it is asked for.
+
+## Amended 2026-10-09 (NEX-169): the dialog opens before prepare answers
+
+As for review writes (ADR 0019, NEX-154), `R` opens the dialog in the
+next frame with the PR's ref and "reading the run on GitHub…". `y`
+sends nothing until the plan comes; the dialog then shows it, and `y`
+sends. Esc, `n`, `q` or Enter cancel before the answer; a late answer
+then opens nothing. A refusal closes the dialog and says why.

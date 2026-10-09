@@ -3581,6 +3581,45 @@ mod diff_view {
         h
     }
 
+    /// NEX-169: Esc from the diff back to its PR tells the session the
+    /// diff left, so its queued colour jobs stop holding the user lane.
+    /// The PR stays open: no `Close`.
+    #[test]
+    fn leaving_the_diff_drops_its_colour_jobs() {
+        let mut h = diff_open(IconSet::Unicode);
+        let id = with_detail(MIN).summary.id;
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        let sent = commands_of(&mut h);
+        assert!(sent.contains(&Command::DiffLeft(id)), "{sent:?}");
+        assert!(!sent.contains(&Command::Close), "{sent:?}");
+    }
+
+    /// NEX-169 review: colour the session dropped when the diff left is
+    /// asked for again when `]` brings the diff back.
+    #[test]
+    fn a_diff_brought_back_asks_for_its_colour_again() {
+        let mut h = open_with(IconSet::Unicode, true, changed_in_place());
+        let first = colour_requests(&mut h);
+        assert!(!first.is_empty(), "the diff asked for colour");
+        h.press(KeyCode::Esc);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(']'));
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("] reads the diff again");
+        h.app.update(&Update::Diff {
+            id,
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(changed_in_place())),
+            current: true,
+        });
+        assert_eq!(colour_requests(&mut h), first);
+    }
+
     /// A diff with one line changed in place: its changed words pair.
     fn changed_in_place() -> PrDiff {
         PrDiff {
@@ -5883,6 +5922,16 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
             }),
         ),
         ("re-run confirm", false, Box::new(ci_view::asked)),
+        // NEX-169: open before the run is read.
+        (
+            "re-run checking",
+            false,
+            Box::new(|| {
+                let mut h = ci_view::shown(IconSet::Unicode);
+                h.press(KeyCode::Char('R'));
+                h
+            }),
+        ),
         // NEX-153: the `:` bar's popup, its help and its error.
         (
             "bar popup",
@@ -6706,6 +6755,55 @@ mod ci_view {
             screen.contains("re-run started (attempt 2); the checks below are fresh"),
             "{screen}"
         );
+    }
+
+    /// NEX-169: `R` opens the dialog at once, before the run is read. `y`
+    /// then sends nothing and says it waits; the answer turns it into the
+    /// question. Esc before the answer cancels, and a late answer opens
+    /// nothing.
+    #[test]
+    fn the_rerun_dialog_opens_before_the_run_is_read() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('R'));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("reading the run on GitHub"), "{screen}");
+        assert!(screen.contains(&queue()[0].pr_ref.to_string()), "{screen}");
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Char('y'));
+        assert!(h.commands.try_recv().is_err(), "y sends nothing yet");
+        assert!(h.screen(80, 24).contains("y waits until the run is read"));
+        h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+        assert!(h.screen(80, 24).contains("Re-run the failed jobs of"));
+        h.press(KeyCode::Char('y'));
+        let sent: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert_eq!(sent, [Command::Rerun(Box::new(rerun_plan()))]);
+
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('R'));
+        h.press(KeyCode::Esc);
+        assert!(h.screen(80, 24).contains("cancelled; nothing was sent"));
+        h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("Re-run the failed jobs"), "{screen}");
+
+        // `q` and Ctrl-C cancel the dialog; they never quit ngt.
+        for key in [
+            KeyEvent::new(KeyCode::Char('q'), crossterm::event::KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('c'), crossterm::event::KeyModifiers::CONTROL),
+        ] {
+            let mut h = shown(IconSet::Unicode);
+            h.press(KeyCode::Char('R'));
+            h.app.handle_key(key);
+            assert!(!h.app.should_quit(), "{key:?} quit");
+            assert!(h.screen(80, 24).contains("cancelled; nothing was sent"));
+        }
+    }
+
+    #[test]
+    fn rerun_checking_80x24() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('R'));
+        insta::assert_snapshot!(h.screen(80, 24));
     }
 
     /// A refusal ends the flow and says why; a lost answer is not called

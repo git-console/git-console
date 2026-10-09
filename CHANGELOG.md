@@ -102,6 +102,10 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- `R` in the CI view opens its dialog at once, while ngt reads the run
+  (NEX-169), as review writes do. `y` sends nothing until the run is
+  read. Leaving a diff stops its queued syntax colour, so it no longer
+  holds up what you do next.
 - A section's first sync shows its rows page by page (NEX-169). The
   first page holds 10 PRs, so on a new cache the first rows come in about
   2.7 s, not 9.7 s (cli/cli, median of 4); the whole sync can take one

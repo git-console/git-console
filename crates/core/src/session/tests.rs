@@ -3841,6 +3841,55 @@ mod diffs {
         assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
     }
 
+    /// NEX-169: back from the diff to its PR, the PR stays open, but the
+    /// diff's queued colour jobs are dropped: they would hold the user
+    /// lane. The queued file's blob is never read.
+    #[tokio::test(start_paused = true)]
+    async fn leaving_a_diff_drops_its_queued_colour_jobs() {
+        use crate::diff::Blob;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("colour-diff-left").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let other = "abcdef0123456789abcdef0123456789abcdef01";
+        let mut d = named_diff();
+        d.files.push(FileDiff {
+            path: "c.rs".into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 1,
+            deletions: 1,
+            patch: Some("@@ -2 +2 @@\n-y\n+z".into()),
+            blob_oid: Some(other.into()),
+        });
+        cache.record_pr_diff(pr_id(1), clock(), d).await.unwrap();
+        state.blobs.lock().unwrap().extend([
+            Ok(vec![(
+                OID.into(),
+                Some(Blob::Text("fn a() {}\nlet x = 2;\n".into())),
+            )]),
+            Ok(vec![(other.into(), Some(Blob::Text("q\nz\n".into())))]),
+        ]);
+        run.send(Command::Colour {
+            id: pr_id(1),
+            paths: vec!["a.rs".into()],
+            ahead: vec!["c.rs".into()],
+        })
+        .await;
+        run.send(Command::DiffLeft(pr_id(1))).await;
+        let u = run
+            .until(|u| colours(u).is_some() || matches!(u, Update::ColoursFailed { .. }))
+            .await;
+        assert_eq!(colours(&u), Some(vec![("a.rs".into(), 2)]), "{u:?}");
+        // Give the session time to start a next job, if it had one.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        run.drain();
+        assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
+    }
+
     /// NEX-156: the file the user lands on is coloured first, in the user
     /// lane; the files read ahead after it, in the background lane.
     #[tokio::test(start_paused = true)]
@@ -6916,20 +6965,26 @@ async fn quitting_mid_sync_releases_the_claim() {
             "claimed"
         );
         run.quit().await;
+        // The claim comes before the search: a quit before the search
+        // took the gate must not leave it to the next start's search,
+        // which would wait for good (seen on CI after NEX-169 part 1 put
+        // a cache read before the search).
+        state.gate.lock().unwrap().take();
         let after = cache.schedule_state(key).await.unwrap();
         assert_eq!(after.next_due_at_ms, None, "the claim is given back");
 
         // The next start syncs at once.
         let restart = clock();
+        let before = state.calls.lock().unwrap().len();
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
         let mut run = Run::start(None, connect);
         run.sync_done().await;
         let calls = state.calls.lock().unwrap().clone();
-        assert_eq!(calls.len(), 2, "one search per start");
+        assert_eq!(calls.len(), before + 1, "one search for the restart");
         assert!(
-            calls[1] - restart < 1_000,
+            calls[before] - restart < 1_000,
             "synced after {} ms",
-            calls[1] - restart
+            calls[before] - restart
         );
     })
     .await;

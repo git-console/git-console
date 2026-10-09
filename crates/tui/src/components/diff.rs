@@ -1066,6 +1066,11 @@ impl Component for DiffView {
         NAME
     }
 
+    /// Colour still queued for this diff waits for nobody (NEX-169).
+    fn on_leave(&self) -> Option<Command> {
+        Some(Command::DiffLeft(self.id().clone()))
+    }
+
     /// Requests that got no answer may have been dropped while the view
     /// was hidden (the session drops the colours of a PR the user left,
     /// NEX-149): ask for them again at the next frame.

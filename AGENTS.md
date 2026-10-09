@@ -586,6 +586,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (NEX-169): a 10-PR first page (1.8 s against 4.0 s for 25 on cli/cli),
   each page stored by `record_section_page` and shown. A new provider
   implements `search_prs_paged`; `search_prs` calls it.
+- `Syncing(true)` comes before the sync's first provider call, and
+  NEX-169 put a cache read between them. A test that quits at
+  `Syncing(true)` may quit before the call: a fake's gate or queued
+  answer it set for that call is then left for the next start. Take it
+  back after the quit (`quitting_mid_sync_releases_the_claim`).
 - A pushed view sends its `reopen()` command at once: a view that asks
   for data on its own must not ask again when it is pushed (the search
   view once sent two queries and dropped the answer to the first).
