@@ -1381,6 +1381,9 @@ struct Session<P> {
     events_until: Option<i64>,
     /// A rate limit holds the world sync until then.
     events_hold_ms: Option<i64>,
+    /// A feed brought the world sync forward since this connect
+    /// (NEX-185): it does so once.
+    events_kicked: bool,
     /// Start of the last world sync `r` in a feed asked for (NEX-183).
     events_manual_ms: Option<i64>,
     /// The user asked for the next world sync (`r` in a feed): it claims
@@ -1649,6 +1652,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         if self.events_next_ms.is_none() || !same {
             self.events_next_ms = Some((self.clock)() + ms(EVENTS_AFTER_CONNECT));
         }
+        // A feed may bring the first world sync forward once per connect
+        // (NEX-185).
+        self.events_kicked = false;
         if !same {
             // The old cache's claim and the old token's rate limit, and
             // an `r` the old account's feed asked for (NEX-172).
@@ -2539,6 +2545,35 @@ impl<P: Provider + Send + Sync> Session<P> {
                 crate::events::sync_world_with(&*provider, &cache, &extra, clock, &told).await;
             Done::Events(cache.path().to_owned(), result)
         }))
+    }
+
+    /// A feed is on screen while repos of my world were never tried (a
+    /// first run): bring the world sync forward, not after
+    /// `EVENTS_AFTER_CONNECT` or the section's whole first sync (NEX-185).
+    /// Once per connect, and only while no world sync runs: feed reads
+    /// follow every sync and every section update, so anything more could
+    /// loop. `events_followup` moves only this process's own claim and
+    /// keeps a rate limit; a repo that joins later is its job anyway.
+    async fn world_for_feed(&mut self) {
+        let now = (self.clock)();
+        if self.events_kicked
+            || self.provider.is_none()
+            || self.events_hold_ms.is_some_and(|h| h > now)
+            || self.events_next_ms.is_none_or(|n| n <= now)
+        {
+            return;
+        }
+        let Some((cache, _)) = self.shown.clone() else {
+            return;
+        };
+        match cache.unsynced_world(now - ms(crate::events::STAY)).await {
+            Ok(0) => {}
+            Ok(_) => {
+                self.events_kicked = true;
+                self.events_followup(false).await;
+            }
+            Err(e) => tracing::warn!("cannot count the unsynced repos: {}", e.log_text()),
+        }
     }
 
     /// Bring the next world sync forward when it has work (NEX-162): at
@@ -3732,6 +3767,7 @@ pub async fn run<P, C, F>(
         events_elsewhere: false,
         events_until: None,
         events_hold_ms: None,
+        events_kicked: false,
         events_manual_ms: None,
         events_manual: false,
         events_progress: Arc::new(tokio::sync::Notify::new()),
@@ -3987,13 +4023,21 @@ pub async fn run<P, C, F>(
                 // A feed read is no sign of the user: the TUI sends one after
                 // each world sync, and keys already send `Active` (NEX-144).
                 Some(Command::Activity { filter, pinned }) => {
+                    if events_pending.is_none() {
+                        s.world_for_feed().await;
+                    }
                     s.activity_feed(filter, pinned).await
                 }
                 Some(Command::Looked { cursor, cache_id }) => {
                     s.looked(cursor, cache_id).await;
                     true
                 }
-                Some(Command::Landed(filter)) => s.landed_feed(filter).await,
+                Some(Command::Landed(filter)) => {
+                    if events_pending.is_none() {
+                        s.world_for_feed().await;
+                    }
+                    s.landed_feed(filter).await
+                }
                 Some(Command::CiBoard) => s.ci_board().await,
                 Some(Command::Overlap(repo)) => s.overlap(repo).await,
                 Some(Command::SyncEvents) => {

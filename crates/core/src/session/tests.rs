@@ -4664,6 +4664,184 @@ mod events {
             .await;
     }
 
+    /// NEX-185: on a first run the world sync waited for the section's
+    /// whole first sync (or 20 s). A feed read while repos of my world
+    /// were never tried starts it at once, here while the section's walk
+    /// still runs. A repo that fails stores its failure: later feed reads
+    /// start no sync again.
+    #[tokio::test(start_paused = true)]
+    async fn a_feed_on_a_first_run_syncs_my_world_at_once() {
+        fresh_clock();
+        let dir = Dir::new("events-feed-first");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        // A first sync of 40 PRs: pages of 10, 25 and 5, 10 s apart.
+        *state.fallback.lock().unwrap() = Some((1..=40).map(pr).collect());
+        *state.page_gap.lock().unwrap() = Duration::from_secs(10);
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::NotFound {
+                what: "repository".into(),
+            }));
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let start = clock();
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        run.until(|u| matches!(u, Update::Section(v) if v.prs.len() == 10))
+            .await;
+        assert!(clock() - start < 1_000, "the walk still runs");
+        let calls = |state: &State| state.activity_calls.lock().unwrap().len();
+        let asked = clock();
+        run.send(Command::Activity {
+            filter: all(),
+            pinned: Some(None),
+        })
+        .await;
+        run.until(|u| matches!(u, Update::Reading(r) if r.feeds))
+            .await;
+        assert!(clock() - asked < 1_000, "the world sync started at once");
+        run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
+        assert_eq!(calls(&state), 1);
+        for _ in 0..3 {
+            run.send(Command::Activity {
+                filter: all(),
+                pinned: Some(None),
+            })
+            .await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        run.drain();
+        assert_eq!(calls(&state), 1, "a failed repo is not tried again");
+    }
+
+    /// NEX-185 review: feed reads follow every section update and every
+    /// sync. A repo that joins while this process holds the world-sync
+    /// claim (repo 8, on the second page) must not make them start the
+    /// world sync again and again: a feed brings it forward once.
+    #[tokio::test(start_paused = true)]
+    async fn feed_reads_never_loop_the_world_sync() {
+        fresh_clock();
+        let dir = Dir::new("events-feed-loop");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let mut prs: Vec<PrRecord> = (1..=10).map(pr).collect();
+        prs.push(pr_in(8, 11));
+        *state.fallback.lock().unwrap() = Some(prs);
+        *state.page_gap.lock().unwrap() = Duration::from_secs(10);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        let read = || Command::Activity {
+            filter: all(),
+            pinned: Some(None),
+        };
+        let end = tokio::time::Instant::now() + Duration::from_secs(60);
+        let mut told = 0;
+        while let Ok(Some(u)) = tokio::time::timeout_at(end, run.updates.recv()).await {
+            match u {
+                Update::EventsChanged => {
+                    told += 1;
+                    run.send(read()).await;
+                }
+                Update::Section(_) => run.send(read()).await,
+                _ => {}
+            }
+            if told > 50 {
+                break;
+            }
+        }
+        // 3 with the fix; 10 or more (once 51, with no request) without.
+        assert!(told <= 5, "{told} feed tells in a minute");
+        let repos: std::collections::BTreeSet<u64> = state
+            .activity_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.0)
+            .collect();
+        assert!(repos.contains(&8), "repo 8 synced: {repos:?}");
+    }
+
+    /// NEX-185 review: another process holds the world-sync claim on a
+    /// first run. Feed reads after every section update and every tell
+    /// bring the world sync forward once, never in a loop.
+    #[tokio::test(start_paused = true)]
+    async fn feed_reads_never_loop_on_another_process_claim() {
+        fresh_clock();
+        let dir = Dir::new("events-feed-other-claim");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        assert!(
+            cache
+                .claim_events(clock(), clock() + 600_000, false)
+                .await
+                .unwrap()
+        );
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some((1..=10).map(pr).collect());
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        let end = tokio::time::Instant::now() + Duration::from_secs(60);
+        let mut told = 0;
+        while let Ok(Some(u)) = tokio::time::timeout_at(end, run.updates.recv()).await {
+            match u {
+                Update::EventsChanged => told += 1,
+                Update::Section(_) => {}
+                _ => continue,
+            }
+            run.send(Command::Activity {
+                filter: all(),
+                pinned: Some(None),
+            })
+            .await;
+            if told > 50 {
+                break;
+            }
+        }
+        assert!(told <= 5, "{told} feed tells in a minute");
+        assert!(state.activity_calls.lock().unwrap().is_empty());
+    }
+
+    /// NEX-185 review: feed reads during a first world sync leave its
+    /// history pace alone: older pages follow a minute later, not at the
+    /// 5-minute schedule.
+    #[tokio::test(start_paused = true)]
+    async fn feed_reads_keep_the_history_pace() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-feed-pace").await;
+        *state.activity_delay.lock().unwrap() = Duration::from_secs(2);
+        // 10 pages to the cap and 20 older ones: 15 days, history left.
+        state.activity.lock().unwrap().extend(half_days(7, 1, 31));
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state.activity.lock().unwrap().extend(half_days(7, 31, 32));
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::Reading(r) if r.feeds))
+            .await;
+        let read = || Command::Activity {
+            filter: all(),
+            pinned: Some(None),
+        };
+        // The TUI's feed reads while the sync runs.
+        loop {
+            match run.updates.recv().await {
+                Some(Update::EventsChanged) => run.send(read()).await,
+                Some(Update::Reading(r)) if !r.feeds => break,
+                Some(_) => {}
+                None => panic!("the session ended"),
+            }
+        }
+        let ended = clock();
+        run.send(read()).await;
+        run.until(|u| matches!(u, Update::Reading(r) if r.feeds))
+            .await;
+        let gap = clock() - ended;
+        assert!(gap < 90_000, "the next history read came after {gap} ms");
+    }
+
     /// NEX-169 round review: a first sync stores its first page, then a
     /// later page fails. The next sync is a first sync again: it reads past
     /// the stored page, never takes it as the known part, and never calls

@@ -102,6 +102,11 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- On a first run, an open activity or landed feed syncs your world as
+  soon as your sections show a repo (NEX-185): the first events came at
+  6.6 s, not 26 s (cli/cli, median of 3). Before, the world sync waited for the section's whole
+  first sync or 20 s. The feeds also read again when section rows change,
+  since your world follows your sections.
 - The newest thing you asked for goes first (NEX-169): `d` right after
   opening a PR no longer waits for the PR's next reads, only for the one
   in flight (median 3.6 s, was 4.0 s).

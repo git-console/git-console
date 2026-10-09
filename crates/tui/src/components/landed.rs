@@ -721,6 +721,11 @@ impl Component for LandedView {
         Some(Command::Landed(self.filter.clone()))
     }
 
+    /// As in the activity feed: my world follows my sections (NEX-185).
+    fn on_section_changed(&self) -> Option<Command> {
+        Some(Command::Landed(self.filter.clone()))
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

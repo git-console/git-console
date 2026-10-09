@@ -4552,6 +4552,29 @@ mod activity_view {
         h
     }
 
+    /// NEX-185: my world is the repos of my sections. New section rows
+    /// make the feeds read again; on a first run that read lets the
+    /// session sync my world at once.
+    #[test]
+    fn new_section_rows_make_the_feeds_read_again() {
+        let mut h = opened(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.app.update(&Update::Section(normal()));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.iter().any(|c| matches!(c, Command::Activity { .. })),
+            "{asked:?}"
+        );
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.app.update(&Update::Section(normal()));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.iter().any(|c| matches!(c, Command::Landed(_))),
+            "{asked:?}"
+        );
+    }
+
     #[test]
     fn activity_80x24() {
         insta::assert_snapshot!(opened(IconSet::Unicode).screen(80, 24));

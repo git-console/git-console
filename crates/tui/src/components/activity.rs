@@ -584,6 +584,13 @@ impl Component for ActivityView {
         Some(self.refresh())
     }
 
+    /// My world is the repos of my sections: a section's new rows can
+    /// bring a repo, and on a first run the read lets the session sync
+    /// my world at once (NEX-185).
+    fn on_section_changed(&self) -> Option<Command> {
+        Some(self.refresh())
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
