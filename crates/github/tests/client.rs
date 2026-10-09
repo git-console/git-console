@@ -309,6 +309,50 @@ async fn follows_pages_and_marks_capped_results_incomplete() {
     assert_eq!(r.total, 1_500);
 }
 
+/// NEX-169: a paged search reads a small first page, then pages of 25,
+/// and tells each page's PRs as it comes. The result still holds them all.
+#[tokio::test]
+async fn a_paged_search_reads_a_small_first_page_and_tells_each_page() {
+    let (server, gh) = setup().await;
+    let asked = |first: u64, after: Option<&str>| {
+        body_partial_json(json!({ "variables": { "first": first, "after": after } }))
+    };
+    Mock::given(method("POST"))
+        .and(asked(10, None))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(
+            3,
+            vec![pr_node(1, json!({})), pr_node(2, json!({}))],
+            Some("c1"),
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(asked(25, Some("c1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page(
+            3,
+            vec![pr_node(3, json!({}))],
+            None,
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let told = std::sync::Mutex::new(Vec::new());
+    let each = |prs: &[ngt_core::cache::PrRecord]| {
+        told.lock()
+            .unwrap()
+            .push(prs.iter().map(|p| p.number).collect::<Vec<_>>());
+    };
+    let paging = ngt_core::provider::Paging {
+        first: Some(10),
+        each: Some(&each),
+    };
+    let r = gh.search_prs_paged("q", paging).await.unwrap();
+    assert_eq!(*told.lock().unwrap(), [vec![1, 2], vec![3]]);
+    assert_eq!(r.prs.len(), 3);
+    assert!(r.complete);
+}
+
 #[tokio::test]
 async fn graphql_errors_are_failures_even_with_data() {
     let (server, gh) = setup().await;
@@ -3049,6 +3093,49 @@ mod query_timeouts {
             r.prs.iter().map(|p| p.number).collect::<Vec<_>>(),
             [1, 2, 3]
         );
+        assert!(r.complete);
+    }
+
+    /// NEX-169: a small first page that times out is read again at the
+    /// smallest size, from the same cursor, and later pages keep it.
+    #[tokio::test]
+    async fn a_small_first_page_that_times_out_is_read_again_smaller() {
+        let (server, gh) = slow_setup().await;
+        let asked = |first: u64, after: Option<&str>| {
+            body_partial_json(json!({ "variables": { "first": first, "after": after } }))
+        };
+        Mock::given(method("POST"))
+            .and(asked(10, None))
+            .respond_with(gateway(150))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(asked(6, None))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                2,
+                vec![pr_node(1, json!({}))],
+                Some("c1"),
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(asked(6, Some("c1")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+                2,
+                vec![pr_node(2, json!({}))],
+                None,
+            )))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let paging = ngt_core::provider::Paging {
+            first: Some(10),
+            each: None,
+        };
+        let r = gh.search_prs_paged("q", paging).await.unwrap();
+        assert_eq!(r.prs.iter().map(|p| p.number).collect::<Vec<_>>(), [1, 2]);
         assert!(r.complete);
     }
 }

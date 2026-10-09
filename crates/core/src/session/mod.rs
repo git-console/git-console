@@ -22,7 +22,7 @@ use std::time::Duration;
 use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
-use crate::cache::{Cache, PrSummary, PrView, ScheduleState, SectionFetch, SectionView};
+use crate::cache::{Cache, PrRecord, PrSummary, PrView, ScheduleState, SectionFetch, SectionView};
 use crate::grammar::PrTarget;
 use crate::history;
 use crate::provider::{Provider, as_user};
@@ -695,7 +695,14 @@ async fn sync_section_showing<P: Provider>(
             listed: false,
         }
     };
-    match provider.search_prs(&section.search_query()).await {
+    let query = section.search_query();
+    let found = match rows {
+        Some(rows) if never_synced(cache, &section.key).await => {
+            search_showing(provider, cache, &section.key, &query, started_ms, rows).await
+        }
+        _ => provider.search_prs(&query).await,
+    };
+    match found {
         Ok(found) => {
             let (complete, read_all) = (found.complete, found.read_all);
             cache
@@ -975,6 +982,68 @@ const WAITING_MAX: usize = 60;
 /// suite's run count is a lookup: 20 zephyr PRs reached GitHub's resource
 /// limits (NEX-99), 10 stay well under.
 const WAITING_CHUNK: usize = 10;
+
+/// PRs on the first search page of a section's first sync (NEX-169).
+const FIRST_PAGE: u64 = 10;
+
+/// Whether a section never synced: its list is empty until the first sync
+/// stores rows. A cache that cannot be read counts as synced: the sync then
+/// shows its rows at the end, as before.
+async fn never_synced(cache: &Cache, section_key: &str) -> bool {
+    match cache.section(section_key.to_owned(), 0).await {
+        Ok(view) => view.sync.is_none_or(|s| s.last_synced_at_ms.is_none()),
+        Err(e) => {
+            tracing::warn!("cannot read the section's sync state: {}", e.log_text());
+            false
+        }
+    }
+}
+
+/// The first sync of a section (NEX-169): the user looks at an empty list
+/// until rows come. Read a small first page, then store and show each page
+/// as it comes, its heads "checking" until their waiting workflows are
+/// read. The whole result is stored after the walk, as for any sync; a
+/// page never prunes and never marks the section synced.
+async fn search_showing<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    section_key: &str,
+    query: &str,
+    started_ms: i64,
+    rows: &mpsc::Sender<Update>,
+) -> Result<crate::provider::SearchResult> {
+    let (pages, mut came) = mpsc::unbounded_channel::<Vec<PrRecord>>();
+    let search = async move {
+        let each = move |page: &[PrRecord]| {
+            // A closed channel: nobody shows pages any more.
+            let _ = pages.send(page.to_vec());
+        };
+        let paging = crate::provider::Paging {
+            first: Some(FIRST_PAGE),
+            each: Some(&each),
+        };
+        provider.search_prs_paged(query, paging).await
+    };
+    let show = async {
+        while let Some(page) = came.recv().await {
+            match cache
+                .record_section_page(section_key.to_owned(), started_ms, page)
+                .await
+            {
+                Ok(true) => match cache.waiting_due(section_key.to_owned(), WAITING_MAX).await {
+                    Ok(due) => show_checking(cache, section_key, &due, rows).await,
+                    Err(e) => tracing::warn!("cannot read the heads due: {}", e.log_text()),
+                },
+                // Another process synced the section since: its rows show.
+                Ok(false) => {}
+                // The whole result is stored after the walk.
+                Err(e) => tracing::warn!("cannot store a search page: {}", e.log_text()),
+            }
+        }
+    };
+    let (found, ()) = tokio::join!(search, show);
+    found
+}
 
 /// Read the workflows that wait for approval on the section's heads that
 /// are due (NEX-89): GitHub's rollup says "passing" while their checks

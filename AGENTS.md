@@ -582,6 +582,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   configured section's query shares its rows (`:next`, NEX-64). The daily
   prune forgets every section it is not told about: pass built-in
   searches through `session::kept_sections`, or their rows vanish.
+- A section's first sync reads through `Provider::search_prs_paged`
+  (NEX-169): a 10-PR first page (1.8 s against 4.0 s for 25 on cli/cli),
+  each page stored by `record_section_page` and shown. A new provider
+  implements `search_prs_paged`; `search_prs` calls it.
 - A pushed view sends its `reopen()` command at once: a view that asks
   for data on its own must not ask again when it is pushed (the search
   view once sent two queries and dropped the answer to the first).

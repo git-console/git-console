@@ -87,12 +87,37 @@ pub struct Waiting {
     pub waiting: Option<u64>,
 }
 
+/// Told the new PRs of each search page as it comes (NEX-169).
+pub type OnPage<'a> = &'a (dyn Fn(&[PrRecord]) + Sync);
+
+/// How a search reads its pages (NEX-169). The default reads every page
+/// at the provider's own size and tells nobody.
+#[derive(Clone, Copy, Default)]
+pub struct Paging<'a> {
+    /// At most this many PRs on the first page: a small page comes sooner
+    /// (10 PRs in 1.8 s, 25 in 4.0 s, cli/cli, 2026-10-09). The pages
+    /// after it have the provider's own size.
+    pub first: Option<u64>,
+    /// Told the new PRs of each page as it comes. The result still holds
+    /// every PR; a page is no snapshot of the section.
+    pub each: Option<OnPage<'a>>,
+}
+
 pub trait Provider {
     /// Who the token belongs to.
     fn viewer(&self) -> impl Future<Output = Result<Viewer>> + Send;
 
     /// All pull requests that match a host search query.
-    fn search_prs(&self, query: &str) -> impl Future<Output = Result<SearchResult>> + Send;
+    fn search_prs(&self, query: &str) -> impl Future<Output = Result<SearchResult>> + Send {
+        self.search_prs_paged(query, Paging::default())
+    }
+
+    /// `search_prs`, with the pages read as `paging` says (NEX-169).
+    fn search_prs_paged(
+        &self,
+        query: &str,
+        paging: Paging<'_>,
+    ) -> impl Future<Output = Result<SearchResult>> + Send;
 
     /// One PR with its checks, reviews and review threads, by the host's
     /// node ID for the PR.
@@ -339,8 +364,12 @@ impl<P: Provider> Provider for Guarded<P> {
         self.inner.viewer()
     }
 
-    fn search_prs(&self, query: &str) -> impl Future<Output = Result<SearchResult>> + Send {
-        self.inner.search_prs(query)
+    fn search_prs_paged(
+        &self,
+        query: &str,
+        paging: Paging<'_>,
+    ) -> impl Future<Output = Result<SearchResult>> + Send {
+        self.inner.search_prs_paged(query, paging)
     }
 
     fn pr_detail(&self, node_id: &str) -> impl Future<Output = Result<PrDetailRecord>> + Send {

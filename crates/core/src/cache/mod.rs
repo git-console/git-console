@@ -217,6 +217,21 @@ impl Cache {
         answer.await.map_err(|_| dropped())?
     }
 
+    /// Store one search page of a section's first sync (NEX-169). See
+    /// [`write::record_section_page`].
+    pub async fn record_section_page(
+        &self,
+        section_key: String,
+        started_ms: i64,
+        prs: Vec<PrRecord>,
+    ) -> Result<bool> {
+        let host = self.account.host.clone();
+        self.call(move |conn| {
+            write::record_section_page(conn, &host, &section_key, started_ms, &prs)
+        })
+        .await
+    }
+
     /// Store one successful section fetch. See [`write::record_section_fetch`].
     /// The process that syncs also empties the WAL afterwards (NEX-83).
     pub async fn record_section_fetch(&self, fetch: SectionFetch) -> Result<FetchResult> {

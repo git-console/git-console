@@ -102,6 +102,12 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- A section's first sync shows its rows page by page (NEX-169). The
+  first page holds 10 PRs, so on a new cache the first rows come in about
+  2.7 s, not 9.7 s (cli/cli, median of 4); the whole sync can take one
+  page more. Until the first sync ends, the list shows no count, and a
+  passing CI whose waiting workflows are not read yet says "checking",
+  also when that sync stops early.
 - In `:search` and `ngt search`, `#123` is now the PR number, not text;
   `author:`, `repo:`, `org:`, `is:` and `since:` words are qualifiers.
   Any other `name:value` is still text. The header no longer offers a

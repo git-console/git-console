@@ -301,10 +301,11 @@ pub(super) fn section(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
+    let (sync, prs) = section_rows(&tx, host, section_key, limit)?;
     let view = SectionView {
         key: section_key.to_owned(),
-        sync: sync_status(&tx, section_key)?,
-        prs: list_section(&tx, host, section_key, limit)?,
+        sync,
+        prs,
     };
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(view)
@@ -325,8 +326,7 @@ pub(super) fn ci_board(
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
     let key = crate::next::Source::Mine.section().key;
-    let mine_sync = sync_status(&tx, &key)?;
-    let prs = list_section(&tx, host, &key, limit)?;
+    let (mine_sync, prs) = section_rows(&tx, host, &key, limit)?;
     let mine_total = prs.len();
     let mut details = std::collections::HashMap::new();
     for pr in &prs {
@@ -505,6 +505,26 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         hidden,
         waiting_error,
     }))
+}
+
+/// A section's sync status and rows. A section that never synced holds
+/// only rows of a walk that did not end (a first sync's pages, NEX-169):
+/// their waiting workflows may not be read, so a passing rollup not read
+/// for its head says "checking", never passing (NEX-89).
+fn section_rows(
+    conn: &Connection,
+    host: &Host,
+    section_key: &str,
+    limit: usize,
+) -> Result<(Option<SyncStatus>, Vec<PrSummary>)> {
+    let sync = sync_status(conn, section_key)?;
+    let mut prs = list_section(conn, host, section_key, limit)?;
+    if sync.as_ref().is_none_or(|s| s.last_synced_at_ms.is_none()) {
+        for d in prs.iter_mut().filter_map(|p| p.details.as_mut()) {
+            d.checking_waiting = true;
+        }
+    }
+    Ok((sync, prs))
 }
 
 fn list_section(
@@ -967,8 +987,8 @@ pub(super) fn next_inputs(
     let mut inputs = Inputs::default();
     for source in Source::ALL {
         let key = source.section().key;
-        let rows = list_section(&tx, host, &key, limit)?;
-        inputs.syncs.push((source, sync_status(&tx, &key)?));
+        let (sync, rows) = section_rows(&tx, host, &key, limit)?;
+        inputs.syncs.push((source, sync));
         match source {
             Source::ReviewRequested => inputs.review_requested = rows,
             Source::Mine => inputs.mine = rows,

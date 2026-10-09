@@ -288,6 +288,18 @@ and the records say `"unknown"`. The next detail fetch fills them.
    node with `null` and a FORBIDDEN error (`saml_failure`), also inside
    other queries (cli/cli#5587, cli/cli#7881). While hidden members stay,
    each sync reads them again: 1 point per 100.
+   A section's first sync (no successful sync yet) stores each search page
+   as it comes, in its own transaction: the PRs and their membership, no
+   sync time, no prune (`record_section_page`, NEX-169). The list shows
+   them with no count. While a section has no good sync, every reader of
+   its rows (the list, `:next`, the CI board) shows a passing rollup whose
+   waiting workflows were not read for its head as "checking", never
+   passing: the walk may have stopped (a failure, a quit) before they were
+   read. After the sync, the usual rule holds: up to 60 due heads per sync
+   are read (NEX-89). The first page holds 10 PRs, so the first rows come
+   in about 2.7 s, not 9.7 s (cli/cli), and the whole sync can take one
+   page more. The whole result is then stored as for any sync. A page of
+   an older walk changes nothing once a sync is stored.
 7. Retention, once a day across processes (`meta.last_prune_ms`), after a
    successful section sync (NEX-53): first forget sections that are not in
    the config (removed, or their query changed, since the key is the

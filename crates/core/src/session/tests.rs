@@ -144,6 +144,10 @@ struct State {
     /// time, the user lane first; a search is `walk_pages` requests.
     serial: Mutex<Option<Duration>>,
     walk_pages: AtomicU32,
+    /// Pages of a paged search come this far apart (NEX-169); each search
+    /// records the first page size it was asked for.
+    page_gap: Mutex<Duration>,
+    first_pages: Mutex<Vec<Option<u64>>>,
     line: tokio::sync::Mutex<()>,
     users_waiting: AtomicU32,
     /// Holds the next `waiting_workflows` call until the sender fires.
@@ -546,7 +550,12 @@ impl Provider for Fake {
         next.unwrap_or(Ok(Vec::new()))
     }
 
-    async fn search_prs(&self, query: &str) -> Result<SearchResult> {
+    async fn search_prs_paged(
+        &self,
+        query: &str,
+        paging: crate::provider::Paging<'_>,
+    ) -> Result<SearchResult> {
+        self.0.first_pages.lock().unwrap().push(paging.first);
         for _ in 0..self.0.walk_pages.load(Ordering::SeqCst).max(1) {
             self.0.request("search_prs").await;
         }
@@ -557,10 +566,25 @@ impl Provider for Fake {
             let _ = gate.await;
         }
         let next = self.0.answers.lock().unwrap().pop_front();
-        next.unwrap_or_else(|| match self.0.fallback.lock().unwrap().clone() {
+        let result = next.unwrap_or_else(|| match self.0.fallback.lock().unwrap().clone() {
             Some(prs) => found(prs),
             None => Err(Error::Internal("no more answers".into())),
-        })
+        });
+        // Pages as the host sends them: `first`, then 25 each.
+        if let (Some(each), Ok(r)) = (paging.each, &result) {
+            let gap = *self.0.page_gap.lock().unwrap();
+            let mut rest: &[PrRecord] = &r.prs;
+            let mut size = paging.first.unwrap_or(25) as usize;
+            while !rest.is_empty() {
+                let (page, more) = rest.split_at(size.min(rest.len()));
+                each(page);
+                (rest, size) = (more, 25);
+                if !rest.is_empty() && !gap.is_zero() {
+                    tokio::time::sleep(gap).await;
+                }
+            }
+        }
+        result
     }
 }
 
@@ -2213,6 +2237,52 @@ async fn open_session(name: &str) -> (Run, Arc<State>, Dir) {
     let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
     run.sync_done().await;
     (run, state, dir)
+}
+
+/// NEX-169: a section's first sync shows each search page as it comes,
+/// the first one small, with CI "checking" until the waiting workflows are
+/// read. The section counts as synced only once the walk is stored. A
+/// later sync reads the provider's own pages and shows no pages.
+#[tokio::test(start_paused = true)]
+async fn a_first_sync_shows_each_page_as_it_comes() {
+    fresh_clock();
+    let dir = Dir::new("first-pages");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some((1..=40).map(waiting_pr).collect());
+    *state.page_gap.lock().unwrap() = Duration::from_secs(2);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    let page = |n: usize| move |u: &Update| matches!(u, Update::Section(v) if v.prs.len() == n);
+    let Update::Section(first) = run.until(page(10)).await else {
+        unreachable!()
+    };
+    let at_first = clock();
+    assert!(
+        first.sync.is_none_or(|s| s.last_synced_at_ms.is_none()),
+        "a page does not sync the section"
+    );
+    assert!(
+        first
+            .prs
+            .iter()
+            .all(|p| p.details.as_ref().is_some_and(|d| d.checking_waiting)),
+        "CI of a page is checking, never passing"
+    );
+    run.until(page(35)).await;
+    assert!(clock() - at_first >= 2_000, "the next page came later");
+    let Update::Section(done) = run.until(|u| {
+        matches!(u, Update::Section(v) if v.sync.as_ref().is_some_and(|s| s.last_synced_at_ms.is_some()))
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(done.prs.len(), 40);
+    run.sync_done().await;
+    run.send(Command::Refresh).await;
+    run.sync_done().await;
+    assert_eq!(*state.first_pages.lock().unwrap(), [Some(10), None]);
 }
 
 /// A connected session whose section holds PRs 1 to `n`, none with a

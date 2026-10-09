@@ -96,6 +96,74 @@ fn fetch(key: &str, started: i64, complete: bool, prs: Vec<PrRecord>) -> Section
     }
 }
 
+/// NEX-169: a page of a first sync shows its rows at once, without a
+/// sync time. Once a sync is stored, a page of an older walk adds nothing:
+/// that sync pruned what left.
+#[tokio::test]
+async fn a_page_shows_rows_only_while_the_section_never_synced() {
+    let dir = Dir::new("section-page");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let stored = cache
+        .record_section_page("s".into(), 1_000, vec![pr(1, 1, "a", 1_000)])
+        .await
+        .unwrap();
+    assert!(stored);
+    let view = cache.section("s".into(), 100).await.unwrap();
+    assert_eq!(view.prs.len(), 1);
+    assert!(view.sync.is_none_or(|s| s.last_synced_at_ms.is_none()));
+
+    cache
+        .record_section_fetch(fetch("s", 2_000, true, vec![pr(1, 2, "b", 2_000)]))
+        .await
+        .unwrap();
+    let stored = cache
+        .record_section_page("s".into(), 1_000, vec![pr(1, 3, "c", 1_000)])
+        .await
+        .unwrap();
+    assert!(!stored, "the stored sync stands");
+    let view = cache.section("s".into(), 100).await.unwrap();
+    assert_eq!(
+        view.prs.iter().map(|p| p.id.number).collect::<Vec<_>>(),
+        [2]
+    );
+}
+
+/// NEX-169 review: a first walk that stopped after a page (a failure, or
+/// a quit) leaves rows whose waiting workflows were never read. Their
+/// green rollup reads "checking", never passing, in the list and `:next`
+/// (the CI board reads rows the same way), until a sync of the section ends.
+#[tokio::test]
+async fn rows_of_a_walk_that_never_ended_are_not_passing() {
+    use crate::ci::{CiNow, Why};
+    use crate::next::Source;
+    let dir = Dir::new("section-page-stopped");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let key = Source::Mine.section().key;
+    let green = with_ci(pr(1, 1, "a", 1_000), Some(CiState::Success), None);
+    cache
+        .record_section_page(key.clone(), 1_000, vec![green.clone()])
+        .await
+        .unwrap();
+    let failed = Error::Internal("page 2 failed".into());
+    cache
+        .record_section_failure(key.clone(), 1_000, &failed, None)
+        .await
+        .unwrap();
+    let ci = |p: &PrSummary| p.details.as_ref().unwrap().ci(2_000);
+    let checking = CiNow::Unknown(Why::Checking);
+    let view = cache.section(key.clone(), 100).await.unwrap();
+    assert_eq!(ci(&view.prs[0]), checking, "the list");
+    let next = cache.next_inputs(100).await.unwrap();
+    assert_eq!(ci(&next.mine[0]), checking, ":next");
+
+    cache
+        .record_section_fetch(fetch(&key, 3_000, true, vec![green]))
+        .await
+        .unwrap();
+    let view = cache.section(key, 100).await.unwrap();
+    assert_eq!(ci(&view.prs[0]), CiNow::Known(Some(CiState::Success)));
+}
+
 /// NEX-107: a section read is one snapshot, even while another process
 /// writes: the status and every row come from the same sync. Two handles
 /// are two connections, as two processes are.

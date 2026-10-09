@@ -21,7 +21,7 @@ mod time;
 pub mod viewed;
 pub mod write;
 
-use ngt_core::provider::{Provider, SearchResult, Viewer};
+use ngt_core::provider::{Paging, Provider, SearchResult, Viewer};
 use ngt_core::{Error, Result};
 use ngt_proto::AccountId;
 use serde::Deserialize;
@@ -360,7 +360,7 @@ impl Provider for GitHub {
         landed::merge_base(&self.client, repo_db_id, a, b).await
     }
 
-    async fn search_prs(&self, query: &str) -> Result<SearchResult> {
+    async fn search_prs_paged(&self, query: &str, paging: Paging<'_>) -> Result<SearchResult> {
         let host = self.client.host().clone();
         let mut prs = Vec::new();
         let mut after: Option<String> = None;
@@ -375,21 +375,28 @@ impl Provider for GitHub {
         let mut denied: Vec<access::Denied> = Vec::new();
         // Enough pages for GitHub's cap at the smallest page size.
         let max_pages = search::RESULT_CAP.div_ceil(search::MIN_PAGE_SIZE);
-        let mut first = search::PAGE_SIZE;
-        for _ in 0..max_pages {
+        let mut size = search::PAGE_SIZE;
+        // A smaller first page comes sooner (NEX-169); one more page at most.
+        let mut first_page = paging
+            .first
+            .map(|n| n.clamp(search::MIN_PAGE_SIZE, search::PAGE_SIZE));
+        for _ in 0..=max_pages {
+            let first = first_page.map_or(size, |n| n.min(size));
             // A page GitHub stopped for asking too much: the same cursor,
             // half as many PRs, and that size from then on (NEX-99).
             let answer = match self.search_page(query, first, &after).await {
-                Err(e) if client::asked_too_much(&e) && first / 2 >= search::MIN_PAGE_SIZE => {
-                    first /= 2;
+                Err(e) if client::asked_too_much(&e) && first > search::MIN_PAGE_SIZE => {
+                    size = (first / 2).max(search::MIN_PAGE_SIZE);
+                    first_page = None;
                     tracing::warn!(
-                        first,
+                        first = size,
                         "search page asked too much; reading fewer PRs per page"
                     );
                     continue;
                 }
                 other => other?,
             };
+            first_page = None;
             denied.extend(answer.denied);
             let page = answer.data.search;
             if after.is_some() && page.issue_count != total {
@@ -400,12 +407,16 @@ impl Provider for GitHub {
                 .page_info
                 .has_next_page
                 .then(|| page.page_info.end_cursor.clone());
+            let start = prs.len();
             for pr in search::to_records(&host, page)? {
                 if seen.insert(pr.node_id.clone()) {
                     prs.push(pr);
                 } else {
                     stable = false;
                 }
+            }
+            if let Some(each) = paging.each {
+                each(&prs[start..]);
             }
             match next {
                 None => {

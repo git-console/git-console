@@ -363,14 +363,7 @@ pub(super) fn record_section_fetch(
 
     if !outdated {
         for pk in &seen {
-            tx.execute(
-                "INSERT INTO section_members (section_key, pr_pk, first_seen_ms, last_seen_ms)
-                 VALUES (?1, ?2, ?3, ?3)
-                 ON CONFLICT (section_key, pr_pk) DO UPDATE SET
-                   last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)",
-                params![fetch.section_key, pk, started],
-            )
-            .map_err(|e| Error::cache("record section member", e))?;
+            add_member(&tx, &fetch.section_key, *pk, started)?;
         }
         if fetch.complete {
             let seen_json = serde_json::to_string(&seen).expect("integers serialize");
@@ -427,6 +420,54 @@ pub(super) fn record_section_fetch(
     }
     tx.commit().map_err(|e| Error::cache("commit write", e))?;
     Ok(result)
+}
+
+fn add_member(tx: &Connection, section_key: &str, pk: i64, started: i64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO section_members (section_key, pr_pk, first_seen_ms, last_seen_ms)
+         VALUES (?1, ?2, ?3, ?3)
+         ON CONFLICT (section_key, pr_pk) DO UPDATE SET
+           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)",
+        params![section_key, pk, started],
+    )
+    .map_err(|e| Error::cache("record section member", e))?;
+    Ok(())
+}
+
+/// Store one search page of a section's first sync (NEX-169): its PRs and
+/// their membership, in one transaction, so the list shows them before the
+/// walk ends. Nothing of the sync's state: the section is not synced until
+/// the whole result is stored, and a page prunes nothing. Only while the
+/// section never synced; after a sync, that sync's rows stand. Returns
+/// whether it stored the page.
+pub(super) fn record_section_page(
+    conn: &mut Connection,
+    host: &Host,
+    section_key: &str,
+    started: i64,
+    prs: &[PrRecord],
+) -> Result<bool> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let synced: Option<i64> = tx
+        .query_row(
+            "SELECT last_synced_at_ms FROM sync_state WHERE scope = ?1",
+            [section_scope(section_key)],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read section state", e))?
+        .flatten();
+    if synced.is_some() {
+        return Ok(false);
+    }
+    for pr in prs {
+        let pk = upsert_pr(&tx, host, pr, started)?.pk;
+        add_member(&tx, section_key, pk, started)?;
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(true)
 }
 
 /// Record a failed fetch. Keeps the last good data and its time; the UI shows
