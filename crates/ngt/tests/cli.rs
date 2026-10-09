@@ -362,9 +362,12 @@ fn a_gh_that_never_answers_is_stopped() {
     let sb = Sandbox::new("gh-hangs");
     let path = hanging_gh(&sb);
     let start = std::time::Instant::now();
+    // Time for the fake gh to write its PID: with 300 ms, a busy machine
+    // stopped it before its first line, and `no_gh_left` found no file
+    // (NEX-184).
     let out = sb.run(
         &["next", "--sync"],
-        &[("PATH", &path), ("NGT_DEBUG_GH_TIMEOUT_MS", "300")],
+        &[("PATH", &path), ("NGT_DEBUG_GH_TIMEOUT_MS", "2000")],
     );
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     assert!(start.elapsed() < std::time::Duration::from_secs(10));
