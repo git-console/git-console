@@ -23,10 +23,10 @@ zellij, yazi, gitui or Codex gate speed in CI, so there is no template to copy.
 |---|---|---|
 | Keystroke to repaint | gungraun counts the instructions of one key plus one frame under Valgrind. A fixed cap per bench (measured on CI times 1.5) fails the job | `crates/tui/benches/frame.rs` |
 | Same, wall time | Release-only test: median and p99 under 16 ms | `crates/tui/tests/frame_budget.rs` |
-| Cold start | The debug binary on a pseudo-terminal, 30 runs: median < 100 ms, p95 < 500 ms (a stall gate, NEX-74), from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
+| Cold start | The release binary on a pseudo-terminal in CI's speed job (debug in the check job, NEX-147), 30 runs: median < 100 ms, p95 < 500 ms (a stall gate, NEX-74), from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
 | Sync markers | The same run checks that every frame sits between the DEC 2026 markers; `render.rs` also checks them on a byte buffer | both |
 | Terminal smoke | The same run checks the screen, a clean `q` exit and the restored screen. The same app runs inside apt's tmux too | `crates/ngt/tests/terminal.rs` |
-| Key to frame | Added 2026-09-28 (NEX-78). The binary on a pseudo-terminal: from `j` to the end of the frame that shows it, 60 keys, p95 under 16 ms in release. The debug run in CI uses 50 ms, a coarse gate | `crates/ngt/tests/terminal.rs` |
+| Key to frame | Added 2026-09-28 (NEX-78). The binary on a pseudo-terminal: from `j` to the end of the frame that shows it, 60 keys, p95 under 16 ms in release, in CI's speed job since NEX-147. The debug run in the check job uses 50 ms, a coarse gate | `crates/ngt/tests/terminal.rs` |
 | No I/O on the render path | clippy `disallowed-methods` | `crates/tui/clippy.toml` |
 
 New dev-dependencies:
@@ -51,8 +51,10 @@ The `speed gates` CI job runs on `ubuntu-24.04`, not `ubuntu-latest`.
   `--exit-after-first-frame` flag and hyperfine: no hidden flag in the
   product, and no extra tool.
 - Debug stays within about 25 % of release on the cold path (SQLite is always
-  optimized), so the gate runs in the normal debug `cargo test`. If debug
-  passes, release passes.
+  optimized), so the gate runs in the normal debug `cargo test` too. Key to
+  frame is not: a regression between 16 and 50 ms passed the debug run, so
+  the speed job runs this file in release, in one `cargo test` call with
+  `frame_budget` (NEX-147).
 - The app finds its terminal through stdin and stdout, so the test does not
   make the pty its controlling terminal. That needs no `unsafe`, which the
   workspace forbids.

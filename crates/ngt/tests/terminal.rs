@@ -7,8 +7,9 @@
 //! - The same smoke run inside tmux (`NGT_REQUIRE_TMUX=1` makes a missing
 //!   tmux an error; CI sets it); tmux sees that ngt wants the wheel.
 //!
-//! The debug binary is measured. It is within about 25 % of release on this
-//! path (SQLite is always optimized), so passing here means release passes.
+//! CI's speed job runs these tests in release, the check job in debug
+//! (NEX-147). The cold start of a debug binary is within about 25 % of
+//! release (SQLite is always optimized); key to frame is not.
 //! Tests in one binary run in parallel and would compete for the CPU with
 //! the timing runs, so every test here holds `SERIAL`.
 //!
@@ -42,9 +43,9 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 
 const RUNS: usize = 30;
 const KEYS: usize = 60;
-/// 16 ms is the budget (brief). A debug build is slower (median 7 ms here,
-/// 12 ms on CI); there the gate is coarse and catches a late frame, not a
-/// slow one. CI runs it in debug; `--release` checks 16 ms.
+/// 16 ms is the budget (brief), gated in release by CI's speed job
+/// (NEX-147). A debug build is slower (median 7 ms here, 12 ms on CI);
+/// there the gate is coarse and catches a late frame, not a slow one.
 const KEY_BUDGET: Duration = Duration::from_millis(if cfg!(debug_assertions) { 50 } else { 16 });
 /// The cold start budget (brief): the median of 30 starts must keep it.
 const MEDIAN_BUDGET: Duration = Duration::from_millis(100);

@@ -32,7 +32,9 @@ Dependabot for actions, cargo and the toolchain.
 CI minutes (NEX-54): GitHub bills each job by the started minute, and the
 Free plan gives 2,000 Linux minutes a month on private repos. So jobs that
 share a build are one job. Budget: about 5 billed minutes per PR push
-(check 2, speed 2, audit 1) and 1 for a change to docs only. Windows adds
+(check 2, speed 2, audit 1) and 1 for a change to docs only. Measured
+2026-10-08 (NEX-147): check 7 and speed 5 billed minutes per push; the
+tests and gates grew since NEX-54. Windows adds
 about 8 a week (2x rate); the fixture contract about 4 (a build
 without a cache). macOS stays off CI: its minutes cost 10x, and
 local builds run on macOS.

@@ -62,7 +62,12 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
+      # The key changes when the job builds other crates: rust-cache keys
+      # only on the lock file and toolchain, and a hit saves nothing, so
+      # new dependencies were built again on every run (NEX-147).
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: release-terminal
       - name: Install Valgrind and tmux
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind tmux
       # Must match the gungraun version in Cargo.lock. rust-cache keeps the
@@ -81,9 +86,9 @@ jobs:
             echo "::error::a benchmark measured 0 instructions"
             exit 1
           fi
-      - name: Wall time per keystroke and frame (16 ms)
-        run: cargo test --locked --release -p ngt-tui --test frame_budget
-      - name: Cold start and terminal smoke, also inside tmux
-        run: cargo test --locked -p ngt --test terminal -- --nocapture
+      # One release build for both (NEX-147): key to screen in the real
+      # binary is gated at 16 ms. The check job runs `terminal` in debug.
+      - name: Wall time (16 ms per key and frame, key to screen), cold start, terminal smoke in tmux
+        run: cargo test --locked --release -p ngt-tui -p ngt --test frame_budget --test terminal -- --nocapture
         env:
           NGT_REQUIRE_TMUX: "1"
