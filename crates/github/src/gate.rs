@@ -25,7 +25,8 @@ pub(crate) struct Gate {
     background: Line,
 }
 
-/// One lane: one request in flight, the others in arrival order.
+/// One lane: one request in flight; the others wait, the newest ask first
+/// and then in arrival order (background requests all have turn 0).
 struct Line {
     gap: Duration,
     state: Mutex<State>,

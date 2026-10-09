@@ -4018,6 +4018,74 @@ mod diffs {
         assert_eq!(state.lanes_of("blobs"), [User, Background]);
     }
 
+    /// NEX-169 round review: a file read ahead waits in the background
+    /// lane, here behind a section walk. A file the user then scrolls to is
+    /// coloured in the user lane at once: it never waits for the read-ahead
+    /// job.
+    #[tokio::test(start_paused = true)]
+    async fn colour_on_screen_never_waits_for_a_read_ahead_job() {
+        use crate::diff::Blob;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("colour-ahead-slot").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let (c_oid, d_oid) = (
+            "abcdef0123456789abcdef0123456789abcdef01",
+            "abcdef0123456789abcdef0123456789abcdef02",
+        );
+        let mut d = named_diff();
+        for (path, oid) in [("c.rs", c_oid), ("d.rs", d_oid)] {
+            d.files.push(FileDiff {
+                path: path.into(),
+                previous_path: None,
+                status: FileStatus::Modified,
+                additions: 1,
+                deletions: 1,
+                patch: Some("@@ -2 +2 @@\n-y\n+z".into()),
+                blob_oid: Some(oid.into()),
+            });
+        }
+        cache.record_pr_diff(pr_id(1), clock(), d).await.unwrap();
+        // Answers go out in the order the fake host takes the calls: d.rs
+        // is read while c.rs still waits in the background lane.
+        state.blobs.lock().unwrap().extend([
+            Ok(vec![(
+                OID.into(),
+                Some(Blob::Text("fn a() {}\nlet x = 2;\n".into())),
+            )]),
+            Ok(vec![(d_oid.into(), Some(Blob::Text("q\nz\n".into())))]),
+            Ok(vec![(c_oid.into(), Some(Blob::Text("q\nz\n".into())))]),
+        ]);
+        // Each request takes 1 s; a section walk of 10 pages holds the
+        // background lane.
+        *state.serial.lock().unwrap() = Some(SEC);
+        state.walk_pages.store(10, Ordering::SeqCst);
+        run.send(Command::Refresh).await;
+        run.until(|u| matches!(u, Update::Syncing(true))).await;
+        run.send(Command::Colour {
+            id: pr_id(1),
+            paths: vec!["a.rs".into()],
+            ahead: vec!["c.rs".into()],
+        })
+        .await;
+        let u = run.until(|u| colours(u).is_some()).await;
+        assert_eq!(colours(&u), Some(vec![("a.rs".into(), 2)]));
+        let asked = clock();
+        run.send(Command::Colour {
+            id: pr_id(1),
+            paths: vec!["d.rs".into()],
+            ahead: vec![],
+        })
+        .await;
+        let u = run.until(|u| colours(u).is_some()).await;
+        assert_eq!(colours(&u), Some(vec![("d.rs".into(), 2)]), "{u:?}");
+        let took = clock() - asked;
+        assert!(took <= 1_100, "d.rs came {took} ms after the ask");
+    }
+
     fn marks(at: i64, files: &[(&str, crate::diff::Viewed)]) -> crate::diff::ViewedFiles {
         crate::diff::ViewedFiles {
             head_oid: HEAD.into(),
@@ -4118,6 +4186,45 @@ mod diffs {
             .map(Update::kind)
             .collect();
         assert_eq!(kinds, ["Diff", "Viewed"], "the diff first");
+    }
+
+    /// NEX-169 round review: `d` on PR 1 starts a slow fetch; the user goes
+    /// to PR 2, whose stored diff is current, and its Viewed marks are
+    /// read. PR 1's fetch ends later and reads no marks: it never replaces
+    /// PR 2's read.
+    #[tokio::test(start_paused = true)]
+    async fn a_late_diff_does_not_replace_the_newer_diffs_viewed_read() {
+        use crate::diff::Viewed;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("viewed-late").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let mut second = with_head(HEAD);
+        let mut p2 = pr(2);
+        p2.details = second.pr.details.clone();
+        second.pr = p2;
+        cache.record_pr_detail(clock(), second).await.unwrap();
+        cache
+            .record_pr_diff(pr_id(2), clock(), diff(HEAD))
+            .await
+            .unwrap();
+        *state.serial.lock().unwrap() = Some(SEC);
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        let fresh = marks(clock(), &[("a.rs", Viewed::Viewed)]);
+        state.viewed.lock().unwrap().push_back(Ok(fresh.clone()));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.send(Command::OpenDiff(pr_id(2))).await;
+        let u = run
+            .until(|u| matches!(u, Update::Viewed { id, .. } if *id == pr_id(2)))
+            .await;
+        assert_eq!(viewed_files(&u), Some(fresh.files));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        run.drain();
+        assert_eq!(state.viewed_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(state.diff_calls.load(Ordering::SeqCst), 1);
     }
 
     /// NEX-72: a refused, missing or rate-limited blob read says so; the

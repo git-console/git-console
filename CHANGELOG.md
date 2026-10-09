@@ -109,7 +109,9 @@ tool copies the matching section into the GitHub release notes.
   since your world follows your sections.
 - The newest thing you asked for goes first (NEX-169): `d` right after
   opening a PR no longer waits for the PR's next reads, only for the one
-  in flight (median 3.6 s, was 4.0 s).
+  in flight (median 3.6 s, was 4.0 s; measured apart from the line
+  below). Syntax colour for the lines on screen no longer waits for
+  the colour of the next files, which ngt reads ahead in the background.
 - What you ask for no longer waits for a background read in flight
   (NEX-169): ngt sends one request you wait for next to one background
   request. `d` just after opening a PR showed the diff after 4.5 s, not

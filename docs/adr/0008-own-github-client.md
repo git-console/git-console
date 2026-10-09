@@ -24,8 +24,8 @@ calls and a few GraphQL queries.
      `2022-11-28` for GHES), `X-Github-Next-Global-ID: 1` on GraphQL,
      `Authorization` from a `SecretString`, marked sensitive.
   3. `If-None-Match` when the cache has an ETag for the exact URL.
-  4. Wait for the per-host token bucket (serial, one in flight) and
-     `next_allowed_at`.
+  4. Wait for the per-host token bucket (serial, one in flight; one per
+     lane since NEX-169, see the amendment) and `next_allowed_at`.
   5. Timeouts: 5 s connect, 15 s read, 30 s total.
   6. Read the body with a cap (8 MiB REST, 1 MiB GraphQL); parse only the
      fields we need.

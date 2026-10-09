@@ -728,7 +728,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   the newest `as_user` goes first (`provider::turn`). The turn is taken
   when `as_user` is called: work queued or started on a timer takes
   `provider::next_turn()` when the user acts and runs in `as_user_at`
-  (colour jobs, the open PR's detail, a diff's Viewed marks). In the session: write steps,
+  (colour jobs, the open PR's detail, a diff's Viewed marks). Work in the
+  background lane gets its own slot, never one a user job waits for
+  (colour read ahead: `ahead_pending`). In the session: write steps,
   the open PR's detail on open and `r`, the diff, syntax colour, job logs
   and `Find`. Syncs, scheduled refreshes, prefetch, events and `:next`
   are background. The lane is a task-local: work handed to

@@ -1332,6 +1332,9 @@ struct Session<P> {
     /// The turn of the diff the user asked for last: its Viewed marks
     /// are read with it (NEX-169).
     diff_turn: u64,
+    /// The PR of that diff: a fetch of another diff that ends later reads
+    /// no Viewed marks, so it never replaces this one's read.
+    diff_pr: Option<PrId>,
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
@@ -3031,12 +3034,10 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(u).await
     }
 
-    /// Colour files of the stored diff (NEX-72). Runs as one job; the loop
-    /// queues the next request until it ends. `user`: the files are on
-    /// screen and the user waits (NEX-154); else they are read ahead, in
-    /// the background lane (NEX-156).
-    /// `user`: the turn the user asked with; `None` reads ahead in the
-    /// background.
+    /// Colour files of the stored diff (NEX-72) as one job. `user`: the
+    /// files are on screen, and this is the turn the user asked with
+    /// (NEX-154, NEX-169); `None`: they are read ahead, in the background
+    /// lane (NEX-156). The loop runs one job of each kind at a time.
     fn colour<'a>(&self, id: PrId, paths: Vec<String>, user: Option<u64>) -> Pending<'a, P>
     where
         P: 'a,
@@ -3795,6 +3796,7 @@ pub async fn run<P, C, F>(
         detail_next_ms: None,
         detail_user: None,
         diff_turn: 0,
+        diff_pr: None,
         merge_unknown: 0,
         prefetch_wanted: Vec::new(),
         prefetch_next_ms: None,
@@ -3844,13 +3846,31 @@ pub async fn run<P, C, F>(
     let mut search_pending: Option<Pending<'_, P>> = None;
     // One `:next` sync at a time (NEX-64).
     let mut next_pending: Option<Pending<'_, P>> = None;
-    // One colour job at a time (NEX-72). Files on screen wait at the
-    // front, the newest first; files read ahead at the back (NEX-156).
+    // Colour (NEX-72): one job for files on screen at a time, the newest
+    // first, each with the turn the user asked with (NEX-169). Files read
+    // ahead (NEX-156) have a slot of their own in the background lane, so
+    // a file on screen never waits for them; they start only while no
+    // file on screen waits.
     let mut colour_pending: Option<Pending<'_, P>> = None;
-    // Each job: its PR, files, and the turn the user asked with (`None`:
-    // read ahead, background; NEX-169).
-    let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>, Option<u64>)> =
+    let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>, u64)> =
         std::collections::VecDeque::new();
+    let mut ahead_pending: Option<Pending<'_, P>> = None;
+    let mut ahead_queue: std::collections::VecDeque<(PrId, Vec<String>)> =
+        std::collections::VecDeque::new();
+    macro_rules! start_colours {
+        () => {
+            if colour_pending.is_none() {
+                colour_pending = colour_queue
+                    .pop_front()
+                    .map(|(id, paths, turn)| s.colour(id, paths, Some(turn)));
+            }
+            if colour_pending.is_none() && ahead_pending.is_none() {
+                ahead_pending = ahead_queue
+                    .pop_front()
+                    .map(|(id, paths)| s.colour(id, paths, None));
+            }
+        };
+    }
     // The Viewed marks of the diff on screen; a newer read replaces one
     // still running (NEX-156).
     let mut viewed_pending: Option<Pending<'_, P>> = None;
@@ -3981,6 +4001,7 @@ pub async fn run<P, C, F>(
                     // Colours of a PR the user left wait for nobody, and may
                     // read blobs from the host (NEX-149).
                     colour_queue.clear();
+                    ahead_queue.clear();
                     s.open_pr = None;
                     s.detail_next_ms = None;
                     s.detail_user = None;
@@ -4124,6 +4145,7 @@ pub async fn run<P, C, F>(
                 },
                 Some(Command::OpenDiff(id)) => {
                     s.diff_turn = crate::provider::next_turn();
+                    s.diff_pr = Some(id.clone());
                     let (alive, fetch) = s.open_diff(id.clone()).await;
                     if fetch.is_some() {
                         // A newer request replaces one still running. The
@@ -4142,22 +4164,20 @@ pub async fn run<P, C, F>(
                     // The user moved to this PR's diff: jobs queued for
                     // another PR wait for nobody (NEX-149).
                     colour_queue.retain(|(queued, ..)| *queued == id);
+                    ahead_queue.retain(|(queued, _)| *queued == id);
                     if !paths.is_empty() {
                         let turn = crate::provider::next_turn();
-                        colour_queue.push_front((id.clone(), paths, Some(turn)));
+                        colour_queue.push_front((id.clone(), paths, turn));
                     }
                     if !ahead.is_empty() {
-                        colour_queue.push_back((id, ahead, None));
+                        ahead_queue.push_back((id, ahead));
                     }
-                    if colour_pending.is_none() {
-                        colour_pending = colour_queue
-                            .pop_front()
-                            .map(|(id, paths, user)| s.colour(id, paths, user));
-                    }
+                    start_colours!();
                     true
                 }
                 Some(Command::DiffLeft(id)) => {
                     colour_queue.retain(|(queued, ..)| *queued != id);
+                    ahead_queue.retain(|(queued, _)| *queued != id);
                     true
                 }
                 Some(Command::Prepare { target, kind }) => {
@@ -4333,7 +4353,7 @@ pub async fn run<P, C, F>(
                 diff_pending = None;
                 match done {
                     Done::Diffed(id, cache, result) => {
-                        if result.is_ok() {
+                        if result.is_ok() && s.diff_pr.as_ref() == Some(&id) {
                             viewed_pending = s.read_viewed(id.clone());
                         }
                         s.diffed(id, cache, result).await
@@ -4350,9 +4370,16 @@ pub async fn run<P, C, F>(
                 }
             },
             done = async { colour_pending.as_mut().expect("guarded").await }, if colour_pending.is_some() => {
-                colour_pending = colour_queue
-                    .pop_front()
-                    .map(|(id, paths, user)| s.colour(id, paths, user));
+                colour_pending = None;
+                start_colours!();
+                match done {
+                    Done::Coloured(id, cache, result) => s.coloured(id, cache, result).await,
+                    _ => unreachable!("only colours run here"),
+                }
+            },
+            done = async { ahead_pending.as_mut().expect("guarded").await }, if ahead_pending.is_some() => {
+                ahead_pending = None;
+                start_colours!();
                 match done {
                     Done::Coloured(id, cache, result) => s.coloured(id, cache, result).await,
                     _ => unreachable!("only colours run here"),
