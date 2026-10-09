@@ -145,6 +145,8 @@ struct State {
     state_calls: Mutex<Vec<Vec<String>>>,
     /// The lane of each call, by method (NEX-154).
     lanes: Mutex<Vec<(&'static str, crate::provider::Lane)>>,
+    /// The turn of each call, by method (NEX-169).
+    turns: Mutex<Vec<(&'static str, u64)>>,
     /// The client's lanes (NEX-154, NEX-169): each request takes this
     /// long, one at a time per lane, so a user request never waits for a
     /// background one; a search is `walk_pages` requests.
@@ -167,6 +169,10 @@ impl State {
         use crate::provider::{Lane, lane};
         let lane = lane();
         self.lanes.lock().unwrap().push((method, lane));
+        self.turns
+            .lock()
+            .unwrap()
+            .push((method, crate::provider::turn()));
         let Some(cost) = *self.serial.lock().unwrap() else {
             return;
         };
@@ -3899,6 +3905,66 @@ mod diffs {
         tokio::time::sleep(Duration::from_secs(5)).await;
         run.drain();
         assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
+    }
+
+    /// NEX-169 review: a colour job the user asked for keeps the turn of
+    /// that moment while it waits in the queue. A newer ask (here `Find`)
+    /// stays newer, so the old job never jumps ahead of it.
+    #[tokio::test(start_paused = true)]
+    async fn a_queued_colour_job_keeps_the_turn_of_its_ask() {
+        use crate::diff::Blob;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("colour-turn").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let other = "abcdef0123456789abcdef0123456789abcdef01";
+        let mut d = named_diff();
+        d.files.push(FileDiff {
+            path: "c.rs".into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 1,
+            deletions: 1,
+            patch: Some("@@ -2 +2 @@\n-y\n+z".into()),
+            blob_oid: Some(other.into()),
+        });
+        cache.record_pr_diff(pr_id(1), clock(), d).await.unwrap();
+        state.blobs.lock().unwrap().extend([
+            Ok(vec![(
+                OID.into(),
+                Some(Blob::Text("fn a() {}\nlet x = 2;\n".into())),
+            )]),
+            Ok(vec![(other.into(), Some(Blob::Text("q\nz\n".into())))]),
+        ]);
+        // Each request takes 1 s: c.rs waits in the queue behind a.rs.
+        *state.serial.lock().unwrap() = Some(SEC);
+        for path in ["a.rs", "c.rs"] {
+            run.send(Command::Colour {
+                id: pr_id(1),
+                paths: vec![path.into()],
+                ahead: vec![],
+            })
+            .await;
+        }
+        run.send(Command::Find(target("org/app", 99))).await;
+        run.until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+            .await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        run.drain();
+        let turns = state.turns.lock().unwrap().clone();
+        let of = |m: &str| -> Vec<u64> {
+            turns
+                .iter()
+                .filter(|(x, _)| *x == m)
+                .map(|(_, t)| *t)
+                .collect()
+        };
+        let (blobs, find) = (of("blobs"), of("pr_by_number"));
+        assert_eq!(blobs.len(), 2, "{turns:?}");
+        assert!(blobs[1] < find[0], "c.rs took a newer turn: {turns:?}");
     }
 
     /// NEX-156: the file the user lands on is coloured first, in the user

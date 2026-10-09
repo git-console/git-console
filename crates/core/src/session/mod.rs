@@ -1326,9 +1326,12 @@ struct Session<P> {
     /// When its detail is due again.
     detail_next_ms: Option<i64>,
     /// The next detail fetch is one the user waits for: the PR was just
-    /// opened, or `r` pressed. Scheduled refreshes are background
-    /// (NEX-154).
-    detail_user: bool,
+    /// opened, or `r` pressed, with the turn taken then (NEX-169).
+    /// Scheduled refreshes are background (NEX-154).
+    detail_user: Option<u64>,
+    /// The turn of the diff the user asked for last: its Viewed marks
+    /// are read with it (NEX-169).
+    diff_turn: u64,
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
@@ -1722,7 +1725,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     async fn open(&mut self, id: PrId) -> bool {
         self.open_pr = None;
         self.detail_next_ms = None;
-        self.detail_user = false;
+        self.detail_user = None;
         self.merge_unknown = 0;
         let Some((cache, _)) = &self.shown else {
             return self.send(Update::PrMissing(id)).await;
@@ -1741,7 +1744,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     .map(|d| d.fetched_at_ms)
                     .filter(|at| now - at < ms(DETAIL_ON_OPEN));
                 self.detail_next_ms = Some(fresh.map_or(now, |at| at + ms(schedule::FOCUSED)));
-                self.detail_user = fresh.is_none();
+                self.detail_user = fresh.is_none().then(crate::provider::next_turn);
                 self.open_pr = Some((id.clone(), pr.node_id.clone()));
                 // "Updating" comes before the stored PR, so the view never
                 // calls it stale while its fetch starts (NEX-157).
@@ -2694,7 +2697,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let (full_name, number, clock) = (pr.summary.pr_ref.full_name, id.number, self.clock);
         // The user waits for the diff (NEX-154).
-        let fetch = Box::pin(as_user(async move {
+        let fetch = Box::pin(crate::provider::as_user_at(self.diff_turn, async move {
             let result = async {
                 let started = clock();
                 let diff = provider.pr_diff(&full_name, number, started).await?;
@@ -2997,7 +3000,9 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// queues the next request until it ends. `user`: the files are on
     /// screen and the user waits (NEX-154); else they are read ahead, in
     /// the background lane (NEX-156).
-    fn colour<'a>(&self, id: PrId, paths: Vec<String>, user: bool) -> Pending<'a, P>
+    /// `user`: the turn the user asked with; `None` reads ahead in the
+    /// background.
+    fn colour<'a>(&self, id: PrId, paths: Vec<String>, user: Option<u64>) -> Pending<'a, P>
     where
         P: 'a,
     {
@@ -3015,10 +3020,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             let result = colour_files(provider, &cache, &id, paths, clock).await;
             Done::Coloured(id, cache.path().to_owned(), result)
         };
-        if user {
-            Box::pin(as_user(job))
-        } else {
-            Box::pin(job)
+        match user {
+            Some(turn) => Box::pin(crate::provider::as_user_at(turn, job)),
+            None => Box::pin(job),
         }
     }
 
@@ -3056,17 +3060,20 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (cache, _) = self.shown.clone()?;
         let provider = self.provider.clone()?;
         let clock = self.clock;
-        Some(Box::pin(as_user(async move {
-            let result = async {
-                read_viewed_and_files(&*provider, &cache, &id, clock).await?;
-                cache
-                    .get_pr_viewed(id.clone())
-                    .await?
-                    .ok_or_else(|| Error::Internal("the stored marks are gone".into()))
-            }
-            .await;
-            Done::ViewedRead(id, cache.path().to_owned(), result)
-        })))
+        Some(Box::pin(crate::provider::as_user_at(
+            self.diff_turn,
+            async move {
+                let result = async {
+                    read_viewed_and_files(&*provider, &cache, &id, clock).await?;
+                    cache
+                        .get_pr_viewed(id.clone())
+                        .await?
+                        .ok_or_else(|| Error::Internal("the stored marks are gone".into()))
+                }
+                .await;
+                Done::ViewedRead(id, cache.path().to_owned(), result)
+            },
+        )))
     }
 
     /// Read the open PR's whole file list when it wants one (NEX-173):
@@ -3493,8 +3500,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             };
             Done::Detail(id, cache.path().to_owned(), result)
         };
-        if std::mem::take(&mut self.detail_user) {
-            Some(Box::pin(as_user(fetch)))
+        if let Some(turn) = self.detail_user.take() {
+            Some(Box::pin(crate::provider::as_user_at(turn, fetch)))
         } else {
             Some(Box::pin(fetch))
         }
@@ -3750,7 +3757,8 @@ pub async fn run<P, C, F>(
         last_active_ms: clock(),
         open_pr: None,
         detail_next_ms: None,
-        detail_user: false,
+        detail_user: None,
+        diff_turn: 0,
         merge_unknown: 0,
         prefetch_wanted: Vec::new(),
         prefetch_next_ms: None,
@@ -3803,7 +3811,9 @@ pub async fn run<P, C, F>(
     // One colour job at a time (NEX-72). Files on screen wait at the
     // front, the newest first; files read ahead at the back (NEX-156).
     let mut colour_pending: Option<Pending<'_, P>> = None;
-    let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>, bool)> =
+    // Each job: its PR, files, and the turn the user asked with (`None`:
+    // read ahead, background; NEX-169).
+    let mut colour_queue: std::collections::VecDeque<(PrId, Vec<String>, Option<u64>)> =
         std::collections::VecDeque::new();
     // The Viewed marks of the diff on screen; a newer read replaces one
     // still running (NEX-156).
@@ -3897,9 +3907,15 @@ pub async fn run<P, C, F>(
                     let alive = s.activity(None).await && s.open(id).await;
                     // The user waits for this PR now: a background refresh
                     // of it must not hold the user's fetch (NEX-154).
-                    if s.detail_user && !detail_for_user {
+                    if s.detail_user.is_some() && !detail_for_user {
                         detail_pending = None;
                         detail_for = None;
+                    } else if detail_for_user && detail_for.is_some() {
+                        // The user's fetch of this PR (another PR's was
+                        // dropped above) still runs and
+                        // answers this open: the next one is a scheduled
+                        // refresh, in the background (NEX-169 review).
+                        s.detail_user = None;
                     }
                     // Its whole file list, for its areas and overlap
                     // (NEX-173); a diff's read replaces it.
@@ -3931,7 +3947,7 @@ pub async fn run<P, C, F>(
                     colour_queue.clear();
                     s.open_pr = None;
                     s.detail_next_ms = None;
-                    s.detail_user = false;
+                    s.detail_user = None;
                     true
                 }
                 Some(Command::Refresh) => {
@@ -3943,7 +3959,7 @@ pub async fn run<P, C, F>(
                         detail_pending = None;
                         detail_for = None;
                         s.detail_next_ms = Some(clock());
-                        s.detail_user = true;
+                        s.detail_user = Some(crate::provider::next_turn());
                     }
                     s.activity(None).await
                 }
@@ -4063,6 +4079,7 @@ pub async fn run<P, C, F>(
                     }
                 },
                 Some(Command::OpenDiff(id)) => {
+                    s.diff_turn = crate::provider::next_turn();
                     let (alive, fetch) = s.open_diff(id.clone()).await;
                     if fetch.is_some() {
                         // A newer request replaces one still running. The
@@ -4082,10 +4099,11 @@ pub async fn run<P, C, F>(
                     // another PR wait for nobody (NEX-149).
                     colour_queue.retain(|(queued, ..)| *queued == id);
                     if !paths.is_empty() {
-                        colour_queue.push_front((id.clone(), paths, true));
+                        let turn = crate::provider::next_turn();
+                        colour_queue.push_front((id.clone(), paths, Some(turn)));
                     }
                     if !ahead.is_empty() {
-                        colour_queue.push_back((id, ahead, false));
+                        colour_queue.push_back((id, ahead, None));
                     }
                     if colour_pending.is_none() {
                         colour_pending = colour_queue
@@ -4359,7 +4377,7 @@ pub async fn run<P, C, F>(
                     s.renew_claims(pending.is_some(), events_pending.is_some()).await;
                 }
                 if detail_wake.is_some_and(|w| w <= now) {
-                    detail_for_user = s.detail_user;
+                    detail_for_user = s.detail_user.is_some();
                     detail_pending = s.start_detail();
                     detail_for = detail_pending
                         .as_ref()

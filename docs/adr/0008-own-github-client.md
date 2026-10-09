@@ -101,5 +101,17 @@ of slow search pages comes near it even when serial, and two lanes can
 at most double the load. A rate limit holds the background schedule
 (sections, the world sync, prefetch); a request already in flight in the
 other lane finishes, and user reads are not held, as before.
+
 The founder chose this over smaller background pages, which cost about
 2.5 times the points (NEX-169, 2026-10-09).
+
+### Newest ask first in the user lane (NEX-169)
+`provider::as_user` gives each ask a turn, and the gate starts the
+waiting user request with the highest turn, then the first to come.
+Work the user asks for now but that starts later (a queued colour job,
+the detail of the PR just opened, a diff's Viewed marks) takes its turn
+when the user acts (`provider::next_turn`, `as_user_at`), so it never
+jumps ahead of a newer ask. A diff opened while the PR's detail is still
+being read no longer takes turns with the detail's next reads: `d` 50 ms
+after opening a PR, median 4.0 s to 3.6 s (5 runs each, measured after
+the lane change); the diff waits for the request in flight.

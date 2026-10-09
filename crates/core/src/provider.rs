@@ -24,18 +24,42 @@ pub enum Lane {
 
 tokio::task_local! {
     static LANE: Lane;
+    static TURN: u64;
 }
+
+/// The turn of the next `as_user`: the user's newest ask has the highest.
+static NEXT_TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Run `fut` in the user lane: its host requests never wait for
 /// background ones. A task-local: work that `fut` hands to `tokio::spawn` or
-/// `spawn_blocking` is in the background lane again.
+/// `spawn_blocking` is in the background lane again. Each call takes the
+/// next turn, when it is called: in the user lane the newest ask goes
+/// first (NEX-169). The user waits for what they asked last, such as the
+/// diff they opened while the PR's own detail was still being read.
 pub fn as_user<F: Future>(fut: F) -> impl Future<Output = F::Output> {
-    LANE.scope(Lane::User, fut)
+    as_user_at(next_turn(), fut)
+}
+
+/// A new turn, for work the user asks for now that starts later: a
+/// queued colour job, the detail of the PR just opened (NEX-169).
+pub fn next_turn() -> u64 {
+    NEXT_TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `as_user` with the turn taken when the user asked.
+pub fn as_user_at<F: Future>(turn: u64, fut: F) -> impl Future<Output = F::Output> {
+    LANE.scope(Lane::User, TURN.scope(turn, fut))
 }
 
 /// The lane of the request being sent now.
 pub fn lane() -> Lane {
     LANE.try_with(|l| *l).unwrap_or(Lane::Background)
+}
+
+/// The turn of the request being sent now: higher is newer, 0 outside
+/// `as_user`.
+pub fn turn() -> u64 {
+    TURN.try_with(|t| *t).unwrap_or(0)
 }
 
 /// The account a token belongs to.

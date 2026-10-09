@@ -839,6 +839,27 @@ async fn a_user_request_does_not_wait_for_background_ones() {
     }
 }
 
+/// NEX-169: in the user lane the newest ask goes first. A request of an
+/// older ask that still waits goes after it: the user waits for what they
+/// asked last.
+#[tokio::test]
+async fn the_newest_user_ask_goes_first() {
+    use ngt_core::provider::as_user;
+    let (_server, client, seen) = arrivals(Duration::from_millis(200), Duration::ZERO).await;
+    let pause = || tokio::time::sleep(Duration::from_millis(20));
+    let first = tokio::spawn(as_user(ask(&client, "first")));
+    pause().await;
+    let older = tokio::spawn(as_user(ask(&client, "older")));
+    pause().await;
+    let newer = tokio::spawn(as_user(ask(&client, "newer")));
+    for task in [first, older, newer] {
+        task.await.unwrap();
+    }
+    let seen = seen.lock().unwrap().clone();
+    let order: Vec<&str> = seen.iter().map(|(_, n)| n.as_str()).collect();
+    assert_eq!(order, ["first", "newer", "older"]);
+}
+
 /// The gap holds between starts in each lane, also for requests that all
 /// wait at once.
 #[tokio::test]

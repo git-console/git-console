@@ -3,8 +3,11 @@
 //! waits for a background request: at most one of each is in flight, two
 //! in all. GitHub asks for serial requests and caps concurrent ones at
 //! 100; a background search page takes up to 6 s, and the user waited
-//! that long behind one (founder decision, NEX-169). Within a lane,
-//! requests go in arrival order.
+//! that long behind one (founder decision, NEX-169). Background requests
+//! go in arrival order. In the user lane the newest ask goes first
+//! (`provider::turn`, NEX-169): a diff opened while the PR's detail is
+//! still being read does not wait for the detail's next reads. Within one
+//! ask, arrival order holds.
 //!
 //! The order is decided only when the lane is free and its gap has
 //! passed.
@@ -35,7 +38,19 @@ struct State {
     busy: bool,
     last_start: Option<Instant>,
     next_ticket: u64,
-    waiting: VecDeque<u64>,
+    /// Waiting requests: their ask's turn, and their ticket.
+    waiting: VecDeque<(u64, u64)>,
+}
+
+impl State {
+    /// The waiter whose turn is next: the newest ask, then the first to
+    /// come.
+    fn first(&self) -> Option<u64> {
+        self.waiting
+            .iter()
+            .max_by_key(|(turn, ticket)| (*turn, std::cmp::Reverse(*ticket)))
+            .map(|(_, ticket)| *ticket)
+    }
 }
 
 /// The right to send one request. Its lane frees when it drops.
@@ -61,7 +76,7 @@ struct Place<'a> {
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
-        self.line.lock().waiting.retain(|t| *t != self.ticket);
+        self.line.lock().waiting.retain(|(_, t)| *t != self.ticket);
         self.line.changed.notify_waiters();
     }
 }
@@ -85,8 +100,9 @@ impl Gate {
     /// Wait for this request's turn in its lane.
     pub(crate) async fn enter(&self, lane: Lane) -> Permit<'_> {
         match lane {
-            Lane::User => self.user.enter().await,
-            Lane::Background => self.background.enter().await,
+            Lane::User => self.user.enter(ngt_core::provider::turn()).await,
+            // Arrival order.
+            Lane::Background => self.background.enter(0).await,
         }
     }
 }
@@ -108,13 +124,13 @@ impl Line {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    async fn enter(&self) -> Permit<'_> {
+    async fn enter(&self, turn: u64) -> Permit<'_> {
         let asked = Instant::now();
         let place = {
             let mut st = self.lock();
             let ticket = st.next_ticket;
             st.next_ticket += 1;
-            st.waiting.push_back(ticket);
+            st.waiting.push_back((turn, ticket));
             Place { line: self, ticket }
         };
         loop {
@@ -127,7 +143,7 @@ impl Line {
                 let mut st = self.lock();
                 let now = Instant::now();
                 match st.last_start.map(|t| t + self.gap) {
-                    _ if st.busy || st.waiting.front() != Some(&place.ticket) => Turn::Wait,
+                    _ if st.busy || st.first() != Some(place.ticket) => Turn::Wait,
                     Some(at) if at > now => Turn::At(at),
                     _ => {
                         st.busy = true;
