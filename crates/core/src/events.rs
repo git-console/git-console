@@ -143,7 +143,14 @@ where
     Fut: std::future::Future<Output = crate::Result<ActivityPage>>,
 {
     let oldest_kept = now_ms - RETENTION.as_millis() as i64;
-    let overlap_from = state.newest_at_ms.map(|t| t - OVERLAP.as_millis() as i64);
+    // Only a good sync's events say where the known part starts. A first
+    // sync stores its first page before the walk ends (NEX-169); after a
+    // failed or stopped walk that page is no known part: reading only down
+    // to it would mark the whole retention complete and leave a gap.
+    let overlap_from = state
+        .last_success_ms
+        .and(state.newest_at_ms)
+        .map(|t| t - OVERLAP.as_millis() as i64);
     // Only a store with events can say "unchanged".
     let etag = state.newest_key.as_ref().and(state.etag.clone());
     let mut events: Vec<EventRecord> = Vec::new();
@@ -851,7 +858,8 @@ mod tests {
             newest_key: Some("activity:9".into()),
             newest_at_ms: Some(NOW - 20 * min),
             complete_since_ms: Some(NOW - 50),
-            last_success_ms: None,
+            // `newest_key` comes only with a good sync.
+            last_success_ms: Some(NOW - 60_000),
             older_cursor: None,
         };
         let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();
@@ -876,7 +884,8 @@ mod tests {
             newest_key: Some("activity:9".into()),
             newest_at_ms: Some(NOW - 3),
             complete_since_ms: Some(NOW - 50),
-            last_success_ms: None,
+            // `newest_key` comes only with a good sync.
+            last_success_ms: Some(NOW - 60_000),
             older_cursor: None,
         };
         let got = block_on(read_new(1, &state, NOW, |a, e| feed.page(a, e))).unwrap();

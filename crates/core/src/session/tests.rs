@@ -4664,6 +4664,58 @@ mod events {
             .await;
     }
 
+    /// NEX-169 round review: a first sync stores its first page, then a
+    /// later page fails. The next sync is a first sync again: it reads past
+    /// the stored page, never takes it as the known part, and never calls
+    /// 90 days complete from it.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_first_sync_leaves_no_gap_behind_its_first_page() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("events-first-failed").await;
+        let at = |id: u64, ago: Duration| {
+            let mut e = ev(id);
+            e.occurred_at_ms = clock() - ms_of(ago);
+            e
+        };
+        let hour = Duration::from_secs(3600);
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![at(3, hour)],
+                next: Some("c1".into()),
+                etag: Some("E".into()),
+            }),
+            Err(Error::Internal("page 2 failed".into())),
+        ]);
+        run.send(Command::Active).await;
+        run.world_synced().await;
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![at(4, MIN), at(3, hour)],
+                next: Some("c2".into()),
+                etag: Some("E".into()),
+            }),
+            Ok(ActivityPage::Page {
+                events: vec![at(2, 2 * hour), at(1, 3 * hour)],
+                next: None,
+                etag: None,
+            }),
+        ]);
+        run.send(Command::SyncEvents).await;
+        run.world_synced().await;
+        let asked: Vec<Option<String>> = state
+            .activity_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.1.clone())
+            .collect();
+        assert_eq!(asked, [None, Some("c1".into()), None, Some("c2".into())]);
+        assert_eq!(read_feed(&mut run).await.total, 4, "no gap");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state7 = cache.event_state(7).await.unwrap();
+        assert!(state7.last_success_ms.is_some());
+    }
+
     /// Act as the TUI with the feed open, for `until` of paused time:
     /// answer every `EventsChanged` with a feed read, press no key.
     async fn answer_feeds(run: &mut Run, until: Duration) {
