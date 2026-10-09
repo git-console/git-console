@@ -115,6 +115,11 @@ struct State {
     /// Answers for the landed calls (NEX-50), and what each asked for.
     history: Mutex<VecDeque<Result<crate::landed::MainHistory>>>,
     history_calls: Mutex<Vec<Option<String>>>,
+    /// Each `main_history` call takes this long: a slow landed step
+    /// (NEX-169).
+    history_delay: Mutex<Duration>,
+    /// Each `repo_activity` call takes this long (NEX-169).
+    activity_delay: Mutex<Duration>,
     merged: Mutex<VecDeque<Result<crate::landed::MergedPrs>>>,
     merged_calls: Mutex<Vec<i64>>,
     commit_prs: Mutex<VecDeque<Result<CommitLinks>>>,
@@ -287,6 +292,10 @@ impl Provider for Fake {
             .lock()
             .unwrap()
             .push((repo_db_id, after, etag));
+        let delay = *self.0.activity_delay.lock().unwrap();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         let next = self.0.activity.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no activity answer".into())))
     }
@@ -442,6 +451,10 @@ impl Provider for Fake {
         after: Option<String>,
     ) -> Result<crate::landed::MainHistory> {
         self.0.history_calls.lock().unwrap().push(after);
+        let delay = *self.0.history_delay.lock().unwrap();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         let next = self.0.history.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no history answer".into())))
     }
@@ -831,6 +844,15 @@ impl Run {
 
     async fn sync_done(&mut self) -> Update {
         self.until(|u| matches!(u, Update::Syncing(false))).await
+    }
+
+    /// A world sync started and ended. One run can tell the feeds more
+    /// than once (NEX-169), so `EventsChanged` is no sign of its end.
+    async fn world_synced(&mut self) {
+        self.until(|u| matches!(u, Update::Reading(r) if r.feeds))
+            .await;
+        self.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
     }
 
     /// Everything sent so far, without waiting.
@@ -4429,6 +4451,42 @@ mod events {
         }
     }
 
+    /// NEX-169: a repo's first world sync stores its first page as it
+    /// comes and tells the feeds, before its other pages; the whole read is
+    /// told before the landed step. Pages take 2 s, the landed step 5 s.
+    #[tokio::test(start_paused = true)]
+    async fn a_first_world_sync_shows_its_first_page_at_once() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-first-page").await;
+        *state.activity_delay.lock().unwrap() = Duration::from_secs(2);
+        *state.history_delay.lock().unwrap() = Duration::from_secs(5);
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![ev(3)],
+                next: Some("c1".into()),
+                etag: Some("E".into()),
+            }),
+            Ok(ActivityPage::Page {
+                events: vec![ev(2), ev(1)],
+                next: None,
+                etag: None,
+            }),
+        ]);
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::Reading(r) if r.feeds))
+            .await;
+        let start = clock();
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        assert!(clock() - start < 4_000, "told after the first page");
+        assert_eq!(read_feed(&mut run).await.total, 1, "the first page");
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        assert!(clock() - start < 6_000, "told before the landed step ended");
+        assert_eq!(read_feed(&mut run).await.total, 3, "the whole read");
+        run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
+        assert_eq!(state.activity_calls.lock().unwrap().len(), 2);
+    }
+
     /// NEX-48: after connecting, the session reads the events of my
     /// world's repos (here repo 7, from the section) and stores them; the
     /// next read, minutes later, sends the ETag and a 304 changes nothing.
@@ -4473,7 +4531,19 @@ mod events {
     /// Wait for the next world sync's `EventsChanged`, then read the feed.
     async fn feed_after_sync(run: &mut Run) -> crate::events::Feed {
         run.send(Command::Active).await;
+        run.world_synced().await;
+        read_feed(run).await
+    }
+
+    /// The feed after the session told it to read again, also for a
+    /// world sync another process ran.
+    async fn feed_after_tell(run: &mut Run) -> crate::events::Feed {
+        run.send(Command::Active).await;
         run.until(|u| matches!(u, Update::EventsChanged)).await;
+        read_feed(run).await
+    }
+
+    async fn read_feed(run: &mut Run) -> crate::events::Feed {
         run.send(Command::Activity {
             filter: all(),
             pinned: Some(None),
@@ -4585,13 +4655,13 @@ mod events {
         };
         state.activity.lock().unwrap().push_back(page());
         run.send(Command::Active).await;
-        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.world_synced().await;
         let first = calls(&state);
         assert!(first > 0, "the first world sync read the host");
 
         state.activity.lock().unwrap().push_back(page());
         run.send(Command::SyncEvents).await;
-        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.world_synced().await;
         let after_r = calls(&state);
         assert!(after_r > first, "r read the host: {after_r} calls");
 
@@ -4604,7 +4674,7 @@ mod events {
                 retry_after_secs: 3_600,
             }));
         run.send(Command::SyncEvents).await;
-        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.world_synced().await;
         let limited = calls(&state);
         run.send(Command::SyncEvents).await;
         tokio::time::sleep(Duration::from_secs(60)).await;
@@ -4697,16 +4767,16 @@ mod events {
                 .push_back(Ok(ActivityPage::NotModified));
         }
         run.send(Command::Active).await;
-        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.world_synced().await;
         run.send(Command::SyncEvents).await;
-        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.world_synced().await;
         let after_r = calls(&state);
         let pressed = clock();
         run.send(Command::SyncEvents).await;
         tokio::time::sleep(schedule::MANUAL_GAP - Duration::from_secs(1)).await;
         run.drain();
         assert_eq!(calls(&state), after_r, "the second r waits for the gap");
-        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.world_synced().await;
         assert!(calls(&state) > after_r, "then it syncs");
         assert!(clock() - pressed < ms_of(schedule::MANUAL_GAP) + 1_000);
     }
@@ -4736,7 +4806,7 @@ mod events {
         // B may not sync its section at all: A just did, and the
         // schedule is shared. Wait only for the feed.
         let mut b = Run::start(Some((cache, "me@github.com".into())), connect);
-        let feed = feed_after_sync(&mut b).await;
+        let feed = feed_after_tell(&mut b).await;
         assert_eq!(feed.total, 2, "A's rows");
         assert!(b_state.activity_calls.lock().unwrap().is_empty());
     }
@@ -5581,7 +5651,7 @@ mod landed {
     /// Wait for the next world sync's `EventsChanged`, then read landed.
     async fn landed_after_sync(run: &mut Run) -> crate::landed::Feed {
         run.send(Command::Active).await;
-        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.world_synced().await;
         run.send(Command::Landed(Filter {
             repo: None,
             since: Duration::from_secs(24 * 3600),

@@ -1852,6 +1852,25 @@ pub(super) fn record_repo_events(
     Ok(added)
 }
 
+/// Store the first page of a repo's first sync as it comes (NEX-169), so
+/// the feeds show it before the other pages: the events only, in one
+/// transaction, nothing of the sync's state. The whole read is stored by
+/// `record_repo_events` after it; these keys are then known. Returns how
+/// many were new.
+pub(super) fn record_events_early(
+    conn: &mut Connection,
+    repo_db_id: u64,
+    events: &[crate::events::EventRecord],
+    started_ms: i64,
+) -> Result<usize> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let added = insert_events(&tx, repo_db_id, events, started_ms)?;
+    tx.commit().map_err(|e| Error::cache("commit events", e))?;
+    Ok(added)
+}
+
 /// Store events once each, keyed on the host's ID, with the next
 /// insertion numbers. Returns how many were new.
 fn insert_events(

@@ -102,6 +102,11 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- The activity and landed feeds show a repo's newest events sooner on
+  its first sync (NEX-169): after its first page, not all ten, and
+  before its landings are read. On a new cache with cli/cli's activity
+  open, the first events came at about 30 s, not 80 to 90 s (medians of
+  3, two rounds).
 - `R` in the CI view opens its dialog at once, while ngt reads the run
   (NEX-169), as review writes do. `y` sends nothing until the run is
   read. Leaving a diff stops its queued syntax colour, so it no longer

@@ -500,6 +500,18 @@ impl Cache {
             .await
     }
 
+    /// Store the first page of a repo's first sync at once (NEX-169).
+    /// See [`write::record_events_early`].
+    pub async fn record_events_early(
+        &self,
+        repo_db_id: u64,
+        events: Vec<crate::events::EventRecord>,
+        started_ms: i64,
+    ) -> Result<usize> {
+        self.call(move |conn| write::record_events_early(conn, repo_db_id, &events, started_ms))
+            .await
+    }
+
     /// A failed event sync of one repo; its stored events stay.
     pub async fn record_events_failure(
         &self,

@@ -411,7 +411,12 @@ and the records say `"unknown"`. The next detail fetch fills them.
     minutes past the newest event it holds, because the host can list an
     event late (NEX-60); stored events are skipped. If it stops at 10 pages
     first, the store is complete only from the oldest event it read;
-    later syncs read the older pages (rule 36). A failure keeps
+    later syncs read the older pages (rule 36). A repo's first sync stores
+    its first page as it comes, in a transaction of its own: the events
+    only, no sync state (`record_events_early`, NEX-169). The feeds show
+    them after one request; the whole read is stored after it, as above.
+    A walk that fails after it keeps those events, and the next sync is
+    a first sync again. A failure keeps
     everything. "My world" is the repos of the PRs in my
     sections, the repos in `world` (schema step 7: in the world within the
     last 14 days, so a PR that leaves a section does not drop its repo at

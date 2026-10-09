@@ -446,8 +446,8 @@ async fn world<P: crate::provider::Provider>(
         ..WorldSync::default()
     };
     // Something is stored that the feeds were not told yet. They are told
-    // before the next repo's read, so a run of one repo tells only once,
-    // when it ends.
+    // once a repo's events are stored, before its landings (NEX-169), and
+    // before the next repo's read for what the landings stored.
     let mut untold = false;
     let tell = |untold: &mut bool| {
         if std::mem::take(untold) {
@@ -459,21 +459,55 @@ async fn world<P: crate::provider::Provider>(
         let state = cache.event_state(repo).await?;
         tell(&mut untold);
         let started = clock();
+        let first = state.last_success_ms.is_none();
+        // A first sync reads up to ten pages, each behind the sections'
+        // reads: its first page is stored and shown as it comes (NEX-169).
+        let early = std::sync::atomic::AtomicBool::new(first);
+        let early_added = std::sync::atomic::AtomicUsize::new(0);
         let got = read_new(repo, &state, started, |after, etag| {
-            provider.repo_activity(repo, after, etag)
+            use std::sync::atomic::Ordering::Relaxed;
+            let store = early.swap(false, Relaxed);
+            let fetch = provider.repo_activity(repo, after, etag);
+            let early_added = &early_added;
+            async move {
+                let page = fetch.await?;
+                if let (true, ActivityPage::Page { events, .. }) = (store, &page) {
+                    let kept = started - RETENTION.as_millis() as i64;
+                    let events: Vec<EventRecord> = events
+                        .iter()
+                        .filter(|e| e.occurred_at_ms >= kept)
+                        .cloned()
+                        .collect();
+                    match cache.record_events_early(repo, events, started).await {
+                        Ok(n) => {
+                            early_added.store(n, Relaxed);
+                            if n > 0 {
+                                progress();
+                            }
+                        }
+                        // The whole read is stored after the walk.
+                        Err(e) => tracing::warn!("cannot store the first page: {}", e.log_text()),
+                    }
+                }
+                Ok(page)
+            }
         })
         .await;
         match got {
             Ok(r) => {
                 let quiet = r.not_modified;
                 let added = cache.record_repo_events(r, started, clock()).await?;
-                out.new_events += added;
+                out.new_events += added + early_added.load(std::sync::atomic::Ordering::Relaxed);
+                // A first sync changes the feeds' counts, rows or not. The
+                // feeds show the events before the repo's landings.
+                untold |= !quiet || added > 0 || first;
+                tell(&mut untold);
                 let landed = landed_of(provider, cache, repo, clock, &mut out).await?;
-                // A first sync changes the feeds' counts, rows or not.
-                untold |= !quiet || added > 0 || landed > 0 || state.last_success_ms.is_none();
+                untold |= landed > 0;
                 read.push(repo);
             }
             Err(e) => {
+                out.new_events += early_added.load(std::sync::atomic::Ordering::Relaxed);
                 events_failed(cache, repo, started, e, &mut out).await?;
                 untold = true;
             }
