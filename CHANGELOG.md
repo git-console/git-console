@@ -566,6 +566,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A rate limit stops the world sync in every ngt (NEX-183). Before,
+  only the process that met it waited; another ngt, or `r` in a feed
+  after a section's limit, sent a request GitHub refused again. `r` in
+  a feed now syncs at most once per 5 s, as `r` in a list does.
 - The list says "connecting" while ngt reads the token and the account
   (NEX-182). gh can wait up to a minute for a locked keyring, and the
   list showed no sign of it; it could also say STALE meanwhile.

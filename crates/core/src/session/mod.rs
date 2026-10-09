@@ -159,7 +159,11 @@ impl Section {
 }
 
 /// A host's wait in milliseconds, without overflow (NEX-52).
-fn wait_ms(secs: u64) -> i64 {
+/// The client's longest rate-limit wait: a stored wait further ahead is
+/// from before a backward clock step (NEX-91).
+pub(crate) const MAX_WAIT_MS: i64 = 3_600_000;
+
+pub(crate) fn wait_ms(secs: u64) -> i64 {
     i64::try_from(secs)
         .unwrap_or(i64::MAX)
         .saturating_mul(1_000)
@@ -1039,7 +1043,10 @@ fn sane(mut s: ScheduleState, now: i64) -> ScheduleState {
     // client's longest (one hour).
     s.last_attempt_at_ms = at_most(s.last_attempt_at_ms, Duration::ZERO);
     s.next_due_at_ms = at_most(s.next_due_at_ms, schedule::AWAY);
-    s.next_allowed_at_ms = at_most(s.next_allowed_at_ms, Duration::from_secs(3_600));
+    s.next_allowed_at_ms = at_most(
+        s.next_allowed_at_ms,
+        Duration::from_millis(MAX_WAIT_MS as u64),
+    );
     if stepped {
         tracing::warn!("the clock stepped back: stored sync times are ignored");
     }
@@ -1298,6 +1305,8 @@ struct Session<P> {
     events_until: Option<i64>,
     /// A rate limit holds the world sync until then.
     events_hold_ms: Option<i64>,
+    /// Start of the last world sync `r` in a feed asked for (NEX-183).
+    events_manual_ms: Option<i64>,
     /// The user asked for the next world sync (`r` in a feed): it claims
     /// even over this process's own claim (NEX-172).
     events_manual: bool,
@@ -1570,6 +1579,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.events_until = None;
             self.events_hold_ms = None;
             self.events_manual = false;
+            self.events_manual_ms = None;
         }
         // Alerts read `:next`'s searches on their own: the first read is
         // the baseline, after the section the user looks at.
@@ -2426,6 +2436,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         self.events_next_ms = Some(now + ms(every));
         let manual = std::mem::take(&mut self.events_manual);
+        if manual {
+            self.events_manual_ms = Some(now);
+        }
         let provider = self.provider.clone()?;
         let (cache, _) = self.shown.clone()?;
         match cache.claim_events(now, now + ms(every), manual).await {
@@ -3639,6 +3652,7 @@ pub async fn run<P, C, F>(
         events_elsewhere: false,
         events_until: None,
         events_hold_ms: None,
+        events_manual_ms: None,
         events_manual: false,
         events_progress: Arc::new(tokio::sync::Notify::new()),
         reading: Reading::default(),
@@ -3894,10 +3908,17 @@ pub async fn run<P, C, F>(
                 Some(Command::CiBoard) => s.ci_board().await,
                 Some(Command::Overlap(repo)) => s.overlap(repo).await,
                 Some(Command::SyncEvents) => {
-                    // A rate limit holds `r` too: the next sync waits for it.
+                    // A rate limit holds `r` too: the next sync waits for
+                    // it. One stored by another process stops the sync
+                    // before it asks the host (NEX-183). As in a section,
+                    // `r` syncs at most once per `MANUAL_GAP`.
                     let now = clock();
                     if s.provider.is_some() && s.events_hold_ms.is_none_or(|h| h <= now) {
-                        s.events_next_ms = Some(now);
+                        let at = s
+                            .events_manual_ms
+                            .map_or(now, |t| t + ms(schedule::MANUAL_GAP))
+                            .max(now);
+                        s.events_next_ms = Some(s.events_next_ms.map_or(at, |n| n.min(at)));
                         s.events_manual = true;
                     }
                     s.activity(None).await

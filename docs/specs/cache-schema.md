@@ -327,7 +327,11 @@ and the records say `"unknown"`. The next detail fetch fills them.
     on any fetch holds every section (`hold_sections`, NEX-52), the
     section's own search too (NEX-128). `ngt sync` sends nothing for a
     section a rate limit holds (`session::rate_hold`); a backoff after
-    another failure does not hold that command. A row holding
+    another failure does not hold that command. The world sync (scope
+    `events`) and a resync store their rate limit there too, and on every
+    section row (`hold_events`, NEX-183). They send nothing while that
+    wait or a section's rate limit holds: the landed step reads the
+    GraphQL bucket of the section search (`world_hold`). A row holding
     only a claim reads as "never attempted". A schedule that cannot be
     read is not taken as "no claim, no wait": the session logs it and
     tries again after a pause (NEX-107). `lease_owner` and

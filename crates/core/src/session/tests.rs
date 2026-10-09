@@ -4493,6 +4493,105 @@ mod events {
         assert_eq!(calls(&state), limited, "the rate limit holds");
     }
 
+    /// NEX-183: a rate limit stored by another process holds `r` in a
+    /// feed, before any request. A's world sync meets the limit and
+    /// stores it; B then asks the host for nothing. A section's limit
+    /// holds the world sync too: its landed step reads the same GraphQL
+    /// bucket.
+    #[tokio::test(start_paused = true)]
+    async fn a_stored_rate_limit_holds_r_in_a_feed() {
+        fresh_clock();
+        let (mut a, a_state, dir) = open_session("events-held").await;
+        a_state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 600,
+            }));
+        a.send(Command::Active).await;
+        a.until(|u| matches!(u, Update::EventsChanged)).await;
+        assert_eq!(a_state.activity_calls.lock().unwrap().len(), 1);
+
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let b_state = Arc::new(State::default());
+        *b_state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, _) = connects(vec![ok(&b_state, &cache, "me@github.com")]);
+        let mut b = Run::start(Some((cache, "me@github.com".into())), connect);
+        b.send(Command::Active).await;
+        // `r` before the connect asks for nothing anyway: press it after.
+        b.until(|u| matches!(u, Update::Reading(r) if r.connecting))
+            .await;
+        b.until(|u| matches!(u, Update::Reading(r) if !r.connecting))
+            .await;
+        b.send(Command::SyncEvents).await;
+        b.until(|u| matches!(u, Update::EventsChanged)).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        b.drain();
+        assert!(
+            b_state.activity_calls.lock().unwrap().is_empty(),
+            "A's stored limit holds B"
+        );
+        // It binds the account: the sections and a resync wait too.
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let held = cache
+            .schedule_state(Section::review_queue().key)
+            .await
+            .unwrap();
+        assert!(held.next_allowed_at_ms.is_some_and(|t| t > clock()));
+        b.send(Command::Resync(None)).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        b.drain();
+        assert!(b_state.activity_calls.lock().unwrap().is_empty());
+
+        // A section's limit, with no world-sync limit stored.
+        let (mut run, state, dir) = open_session("events-held-section").await;
+        let other = Cache::open(&dir.0, &owner()).unwrap();
+        other
+            .hold_sections(Section::review_queue().key, clock() + 600_000)
+            .await
+            .unwrap();
+        run.send(Command::Active).await;
+        run.send(Command::SyncEvents).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        run.drain();
+        assert!(
+            state.activity_calls.lock().unwrap().is_empty(),
+            "a section's limit holds the world sync"
+        );
+    }
+
+    /// NEX-183: `r` in a feed syncs at most once per `MANUAL_GAP`, as
+    /// `r` in a section does. A second press within it waits.
+    #[tokio::test(start_paused = true)]
+    async fn r_in_a_feed_syncs_at_most_once_per_gap() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-gap").await;
+        let calls = |state: &State| state.activity_calls.lock().unwrap().len();
+        for _ in 0..3 {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+        }
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.send(Command::SyncEvents).await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        let after_r = calls(&state);
+        let pressed = clock();
+        run.send(Command::SyncEvents).await;
+        tokio::time::sleep(schedule::MANUAL_GAP - Duration::from_secs(1)).await;
+        run.drain();
+        assert_eq!(calls(&state), after_r, "the second r waits for the gap");
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        assert!(calls(&state) > after_r, "then it syncs");
+        assert!(clock() - pressed < ms_of(schedule::MANUAL_GAP) + 1_000);
+    }
+
     /// NEX-144: two ngt on one cache. A holds the world sync and stores
     /// the events; B loses the claim, but its feed still reads again on
     /// its tick and shows A's rows. B asks the host for nothing.

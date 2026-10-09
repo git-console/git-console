@@ -417,6 +417,22 @@ pub(super) fn schedule_state(conn: &Connection, section_key: &str) -> Result<Sch
     .map_err(|e| Error::cache("read sync schedule", e))
 }
 
+/// The latest stored wait that holds the world sync (NEX-183): its own
+/// rate limit, or a section's. The landed step reads GraphQL, the bucket
+/// of the section search. A section's wait after another failure is a
+/// backoff, not a limit (`session::rate_hold`).
+pub(super) fn world_hold(conn: &Connection) -> Result<Option<i64>> {
+    conn.query_row(
+        "SELECT max(next_allowed_at_ms) FROM sync_state
+         WHERE scope = 'events'
+            OR (scope LIKE 'section:%'
+                AND coalesce(last_error_code, ?1) = ?1)",
+        [crate::ErrorCode::RateLimited.as_str()],
+        |r| r.get(0),
+    )
+    .map_err(|e| Error::cache("read the event sync's wait", e))
+}
+
 pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option<SyncStatus>> {
     let row = conn
         .query_row(

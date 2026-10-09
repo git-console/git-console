@@ -741,6 +741,19 @@ impl Cache {
             .await
     }
 
+    /// Hold the world sync and every section until `until_ms` or later
+    /// (NEX-183): a rate limit the world sync met, for every process.
+    pub async fn hold_events(&self, until_ms: i64) -> Result<()> {
+        self.call(move |conn| write::hold_events(conn, until_ms))
+            .await
+    }
+
+    /// The latest stored rate-limit wait that holds the world sync
+    /// (NEX-183). See [`read::world_hold`].
+    pub async fn world_hold(&self) -> Result<Option<i64>> {
+        self.read(|conn| read::world_hold(conn)).await
+    }
+
     /// Claim the next automatic sync until `until_ms`. See
     /// [`write::claim_sync`].
     pub async fn claim_sync(

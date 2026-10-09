@@ -52,7 +52,8 @@ Research: `docs/research/engineering/07-polling.md` and the NEX-15 comments
   missing or refused token stops automatic tries until `r`, which connects
   again. The wait is stored in `sync_state.next_allowed_at_ms`.
 - **`r`** syncs at once, at most once per 5 s, never inside a backoff. Presses
-  during a sync add one more sync.
+  during a sync add one more sync. `r` in a feed follows the same gap for
+  the world sync (NEX-183).
 - **Shared schedule, no lock.** Before an automatic sync a process claims the
   slot: `next_due_at_ms = now + 54 s`, written only if the old value is in
   the past, in one statement. The loser shows the cache as it is now. `r`

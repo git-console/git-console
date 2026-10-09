@@ -683,6 +683,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Back up probe files under unique names: two files named `next.rs` in
   one scratch folder overwrite each other, and the restore then puts the
   wrong file in place.
+  Make the backup folder in the same command, and stop when `cp` fails
+  (`|| exit 1`): a `/tmp` folder from earlier in the session was gone
+  once, the backup failed, and the probe edits stayed in the code.
 - zsh (the shell here) does not split `$var` into words. A probe script
   that keeps cargo's test filter in a variable needs `${=var}`; else
   cargo reads one bad argument and the probe proves nothing.
@@ -872,6 +875,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   schedule. To sync sooner, move this process's own claim
   (`Cache::move_events_claim`, only if it is still the one it wrote);
   setting `events_next_ms` alone meets the held claim and syncs nothing.
+  Its rate limit is stored on that row too (`hold_events`), and
+  `sync_world_with` sends nothing while it or a section's limit holds
+  (`world_hold`, NEX-183).
 - File lists (NEX-173): `files(first: 100)` on 50 PRs in `nodes(ids:)`
   costs 1 point. In the section search it cost no time we could measure,
   but the search reads every PR at each sync; a query of its own reads

@@ -346,7 +346,61 @@ pub async fn sync_world<P: crate::provider::Provider>(
 
 /// `sync_world`, and `progress` is called after each repo that stored
 /// something, so open feeds can show it before the run ends (NEX-162).
+/// A stored rate limit, the world sync's own or a section's, stops it
+/// before any request; a rate limit it meets is stored for every process
+/// and every section (NEX-183).
 pub async fn sync_world_with<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    extra: &[String],
+    clock: crate::session::Clock,
+    progress: &(dyn Fn() + Sync),
+) -> crate::Result<WorldSync> {
+    if let Some(e) = held(cache, clock).await? {
+        return Err(e);
+    }
+    let result = world(provider, cache, extra, clock, progress).await;
+    if let Err(e) = &result {
+        hold(cache, e, clock).await;
+    }
+    result
+}
+
+/// The stored rate limit that holds the world sync now, as the error a
+/// request would meet (NEX-183): the world sync's own, or a section's.
+/// A wait further ahead than the client's longest is from before a
+/// backward clock step (NEX-91).
+async fn held(
+    cache: &crate::cache::Cache,
+    clock: crate::session::Clock,
+) -> crate::Result<Option<crate::Error>> {
+    let now = clock();
+    let latest = now + crate::session::MAX_WAIT_MS + crate::time::CLOCK_STEP_MS;
+    Ok(cache
+        .world_hold()
+        .await?
+        .filter(|u| *u > now && *u <= latest)
+        .map(|until| crate::Error::RateLimited {
+            host: cache.account().host.to_string(),
+            retry_after_secs: ((until - now) as u64).div_ceil(1000),
+        }))
+}
+
+/// Store a rate limit the world sync met, for every process and every
+/// section: it binds the account (NEX-52, NEX-183).
+async fn hold(cache: &crate::cache::Cache, e: &crate::Error, clock: crate::session::Clock) {
+    if let crate::Error::RateLimited {
+        retry_after_secs, ..
+    } = e
+    {
+        let until = clock().saturating_add(crate::session::wait_ms(*retry_after_secs));
+        if let Err(e) = cache.hold_events(until).await {
+            tracing::warn!("cannot store the rate-limit wait: {}", e.log_text());
+        }
+    }
+}
+
+async fn world<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     extra: &[String],
@@ -614,6 +668,11 @@ pub async fn resync<P: crate::provider::Provider>(
             })?],
             None => cache.world_repos(clock() - STAY.as_millis() as i64).await?,
         };
+    // A resync reads what a world sync reads: the same stored limit holds
+    // it (NEX-183).
+    if let Some(e) = held(cache, clock).await? {
+        return Err(e);
+    }
     let mut out = Vec::new();
     for id in ids {
         let name = cache
@@ -628,6 +687,9 @@ pub async fn resync<P: crate::provider::Provider>(
                 "resync of repo {id}: {}",
                 e.log_text()
             );
+        }
+        if let Err(e) = &result {
+            hold(cache, e, clock).await;
         }
         out.push((name, result));
         if stop {
