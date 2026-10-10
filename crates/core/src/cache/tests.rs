@@ -6964,20 +6964,124 @@ async fn overlap_of_a_thousand_prs_reads_fast() {
     );
 }
 
+/// NEX-187: a read never waits behind a write. While a long write holds
+/// the writer thread, a search answers; the write still finishes. A read
+/// job cannot write: its connection is `query_only`.
+#[tokio::test]
+async fn a_read_never_waits_behind_a_write_and_cannot_write() {
+    use std::time::Duration;
+    let dir = Dir::new("read-beside-write");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "token refresh", 10)]))
+        .await
+        .unwrap();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let mut slow = Box::pin(cache.call(move |_| {
+        let _ = wait.recv();
+        Ok(())
+    }));
+    let _ = tokio::time::timeout(Duration::ZERO, &mut slow).await;
+    let found = tokio::time::timeout(Duration::from_secs(5), cache.search("token".into(), 10))
+        .await
+        .expect("the read waited for the write")
+        .unwrap();
+    assert_eq!(found.total, 1);
+    go.send(()).unwrap();
+    slow.await.unwrap();
+    let wrote = cache
+        .read(|c| {
+            c.execute("DELETE FROM pull_requests", [])
+                .map_err(|e| Error::cache("delete", e))
+        })
+        .await;
+    assert!(wrote.is_err(), "a read job wrote");
+    assert_eq!(cache.search("token".into(), 10).await.unwrap().total, 1);
+}
+
+/// NEX-187, NEX-83: a prune empties the WAL even while a read holds a
+/// snapshot. Emptying it waits for that read; the pruned text then
+/// leaves the WAL.
+#[tokio::test]
+async fn a_prune_empties_the_wal_while_a_read_holds_a_snapshot() {
+    use std::time::Duration;
+    let dir = Dir::new("prune-beside-read");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let path = cache.path().to_owned();
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "secretword", 10)]))
+        .await
+        .unwrap();
+    // The PR leaves its section, and the prune is due.
+    cache
+        .record_section_fetch(fetch("s", 200, true, vec![]))
+        .await
+        .unwrap();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (holding, held) = tokio::sync::oneshot::channel::<()>();
+    let reader = tokio::spawn({
+        let cache = cache.clone();
+        async move {
+            cache
+                .read(move |c| {
+                    let tx = c
+                        .unchecked_transaction()
+                        .map_err(|e| Error::cache("begin", e))?;
+                    tx.query_row("SELECT count(*) FROM pull_requests", [], |r| {
+                        r.get::<_, i64>(0)
+                    })
+                    .map_err(|e| Error::cache("count", e))?;
+                    let _ = holding.send(());
+                    let _ = wait.recv();
+                    Ok(())
+                })
+                .await
+        }
+    });
+    held.await.unwrap();
+    let pruner = tokio::spawn({
+        let cache = cache.clone();
+        async move { cache.prune(100 + 400 * 86_400_000, vec!["s".into()]).await }
+    });
+    // The prune has committed while the read still holds its snapshot:
+    // emptying the WAL now waits for the read.
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left: i64 = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT count(*) FROM pull_requests", [], |r| r.get(0))
+            .unwrap();
+        if left == 0 {
+            break;
+        }
+        assert!(Instant::now() < end, "the prune did not commit");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    go.send(()).unwrap();
+    reader.await.unwrap().unwrap();
+    assert_eq!(pruner.await.unwrap().unwrap(), 1);
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    let size = std::fs::metadata(PathBuf::from(wal))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    assert_eq!(size, 0, "the WAL still holds the pruned pages");
+}
+
 /// NEX-145: the session drops an old search when a newer one comes. Its
-/// read must not run after a long write: of N reads queued behind a slow
-/// job whose first N-1 callers left, only the last runs. A write whose
-/// caller left still runs as a whole.
+/// read must not run after a long one: of N reads queued behind a slow
+/// read whose first N-1 callers left, only the last runs (NEX-187: reads
+/// queue only behind reads). A write whose caller left still runs as a
+/// whole.
 #[tokio::test]
 async fn a_read_whose_caller_left_never_runs_but_a_write_does() {
     use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
     let dir = Dir::new("left-reads");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-    // A job that holds the thread until the test lets it go, as a long
-    // sync write does.
+    // A read that holds the reader thread until the test lets it go.
     let (go, wait) = std::sync::mpsc::channel::<()>();
-    let mut slow = Box::pin(cache.call(move |_| {
+    let mut slow = Box::pin(cache.read(move |_| {
         let _ = wait.recv();
         Ok(())
     }));

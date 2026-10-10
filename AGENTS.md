@@ -541,9 +541,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   drains 80 KB/s coalesces a burst into fewer frames (one 340 ms frame,
   no backlog). Idle: 3 to 4 wakeups and under 0.15 CPU s a minute, 30 MB.
   An hour cycling views in tmux: RSS 37 to 52 MB, no growth.
-  Cache reads wait for the write before them (one cache thread): the
-  daily prune holds them about 0.5 s at 10,000 PRs (NEX-187); measure
-  with `cache::tests::a_search_waits_behind_cache_work`. A PTY harness
+  Reads waited for the write before them when one thread ran the cache:
+  the daily prune held them about 0.5 s at 10,000 PRs. Since NEX-187 a
+  reader thread runs them (ADR 0029): under 16 ms behind any write;
+  measure with `cache::tests::a_search_waits_behind_cache_work`. A PTY harness
   in Python must not busy-wait its writer: it starves the reader thread
   (GIL), and ngt's frames then wait on the PTY write.
 - Slow frames and keys in live runs come from outside ngt (NEX-116,
@@ -914,6 +915,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   base (a retarget moves the merge base). A cut list never replaces a
   longer one for the same head and base. Areas are stored with the list
   (`areas_json`), so the list reads no files.
+- The cache has a writer and a reader thread (ADR 0029, NEX-187). A
+  `read` sees what a finished write committed, not a write still queued:
+  await the write first. A test that reads while the session writes
+  waits for the session's step (a fake's signal), never for the cache's
+  queue. A read job cannot write (`query_only`).
 - Two PRs open at once can take the same schema step: the one that
   merges second renumbers its step after `git merge origin/main`, in
   `schema.rs`, the upgrade test and `cache-schema.md`. A test that sets

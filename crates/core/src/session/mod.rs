@@ -1743,9 +1743,14 @@ impl<P: Provider + Send + Sync> Session<P> {
             return self.send(Update::PrMissing(id)).await;
         };
         // Retention keeps a PR opened recently; a failure only costs that.
-        if let Err(e) = cache.mark_opened(id.clone(), (self.clock)()).await {
-            tracing::warn!("cannot mark the PR as opened: {}", e.log_text());
-        }
+        // Not awaited: the write may wait behind a long one (the daily
+        // prune), and the PR shows from the reader at once (NEX-187).
+        let (marker, at, opened) = (cache.clone(), (self.clock)(), id.clone());
+        tokio::spawn(async move {
+            if let Err(e) = marker.mark_opened(opened, at).await {
+                tracing::warn!("cannot mark the PR as opened: {}", e.log_text());
+            }
+        });
         match cache.get_pr(id.clone()).await {
             Ok(Some(pr)) => {
                 // Cached detail first; fetch again if it is older than 30 s.

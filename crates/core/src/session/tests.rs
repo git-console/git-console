@@ -166,6 +166,9 @@ struct State {
     background_line: tokio::sync::Mutex<()>,
     /// Holds the next `waiting_workflows` call until the sender fires.
     waiting_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Told when a `waiting_workflows` call starts (NEX-187): reads no
+    /// longer queue behind writes, so a test waits for the session there.
+    waiting_started: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 impl State {
@@ -576,6 +579,9 @@ impl Provider for Fake {
     ) -> Result<Vec<crate::provider::Waiting>> {
         self.0.request("waiting_workflows").await;
         self.0.waiting_calls.lock().unwrap().push(node_ids.to_vec());
+        if let Some(started) = self.0.waiting_started.lock().unwrap().take() {
+            let _ = started.send(());
+        }
         let gate = self.0.waiting_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -2284,6 +2290,39 @@ fn conclusion(u: &Update) -> Option<String> {
 }
 
 /// A connected session with PR 1 cached (synced long ago), and the fake.
+/// NEX-187: opening a PR never waits for the cache's writer. A long write
+/// (the daily prune) holds it; the PR shows from the reader at once, and
+/// "opened" is stored when the write ends.
+#[tokio::test(start_paused = true)]
+async fn opening_a_pr_never_waits_for_a_long_write() {
+    fresh_clock();
+    let dir = Dir::new("open-beside-write");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    // The steps after the sync (its claim, my world's follow-up) are done:
+    // the paused clock moves only when the session is idle.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let mut slow = Box::pin(cache.call(move |_| {
+        let _ = wait.recv();
+        Ok(())
+    }));
+    let _ = tokio::time::timeout(Duration::ZERO, &mut slow).await;
+    run.send(Command::Open(pr_id(1))).await;
+    let Update::Pr(p) = run.until(|u| matches!(u, Update::Pr(_))).await else {
+        unreachable!()
+    };
+    assert_eq!(p.summary.id, pr_id(1));
+    go.send(()).unwrap();
+    slow.await.unwrap();
+    run.quit().await;
+}
+
 async fn open_session(name: &str) -> (Run, Arc<State>, Dir) {
     let dir = Dir::new(name);
     let cache = Cache::open(&dir.0, &owner()).unwrap();
@@ -7842,6 +7881,8 @@ async fn rows_show_before_the_waiting_workflows_are_read() {
             .push_back(found(vec![p, pr(2)]));
         let (release, held) = oneshot::channel();
         *state.waiting_gate.lock().unwrap() = Some(held);
+        let (started, at_waiting) = oneshot::channel();
+        *state.waiting_started.lock().unwrap() = Some(started);
         state
             .waiting
             .lock()
@@ -7866,6 +7907,8 @@ async fn rows_show_before_the_waiting_workflows_are_read() {
             crate::ci::CiNow::Unknown(crate::ci::Why::Checking)
         );
         let key = Section::review_queue().key;
+        // The session stored the list and now reads waiting workflows.
+        at_waiting.await.unwrap();
         let stored = cache.section(key.clone(), 10).await.unwrap().prs;
         release.send(()).unwrap();
         run.sync_done().await;

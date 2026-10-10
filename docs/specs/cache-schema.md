@@ -68,8 +68,17 @@ Design rules that keep the later step open:
 
 ## Connection
 
-- One dedicated thread owns the read-write connection. Callers send closures
-  over a channel and get replies on a oneshot. Writes use `BEGIN IMMEDIATE`.
+- Two threads, each with its own connection (ADR 0029, NEX-187). The
+  writer thread owns the read-write connection and runs every `call`;
+  writes use `BEGIN IMMEDIATE`. The reader thread owns a `query_only`
+  connection and runs every `read`. Callers send closures over a channel
+  and get replies on a oneshot. In WAL mode a read never waits for a write
+  and sees what the last finished write committed. The reader holds a gate
+  shared for each job, and emptying the WAL (NEX-83) takes the gate
+  whole, so no read of this process holds a snapshot then. The writer
+  closes last, after the reader: the last close folds the WAL into the
+  file. Opening a PR marks it opened in a write of its own, not awaited:
+  the PR shows from the reader at once.
 - Pragmas on open: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`,
   `busy_timeout=5000`, `temp_store=MEMORY`, then `optimize=0x10002` after
   the version and owner check.
@@ -95,7 +104,7 @@ Design rules that keep the later step open:
   cache without an owner.
 - A handle belongs to what it opened the cache for: host, user, token
   scopes, `cache_version` and `user_version` (NEX-125). Before each job
-  the cache thread reads these again (one short read). When another
+  each cache thread reads these again (one short read). When another
   process rebuilt the file since, the handle refuses that job and every
   later one with the error `cache` ("another ngt rebuilt the cache…"),
   and changes nothing. Rows read with the old token never reach the new

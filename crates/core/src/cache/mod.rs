@@ -1,7 +1,9 @@
 //! The local cache: one SQLite file per account (ADR 0010).
 //!
-//! One thread owns the connection. Callers send closures and await the reply,
-//! so writes never race and the render thread never touches the disk.
+//! Two threads, each with its own connection (ADR 0029, NEX-187): one
+//! writes, one only reads. Callers send closures and await the reply, so
+//! writes never race, a read never waits behind a write (WAL), and the
+//! render thread never touches the disk.
 //! Spec: `docs/specs/cache-schema.md`.
 
 pub mod inspect;
@@ -25,7 +27,7 @@ pub use write::{
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, RwLock, mpsc};
 
 use ngt_proto::{AccountId, PrId};
 use rusqlite::{Connection, OptionalExtension};
@@ -64,7 +66,10 @@ pub struct Owner {
 /// never reach the new owner's cache.
 #[derive(Clone)]
 pub struct Cache {
+    /// Jobs for the writer thread: every `call`.
     tx: mpsc::Sender<Job>,
+    /// Jobs for the reader thread: every `read` (NEX-187).
+    reads: mpsc::Sender<Job>,
     path: PathBuf,
     account: AccountId,
     built_for: Arc<str>,
@@ -109,9 +114,19 @@ impl Cache {
         let thread_owner = owner.clone();
         let replaced = Arc::new(AtomicBool::new(false));
         let thread_replaced = replaced.clone();
+        // The reader holds it shared for each job; the writer takes it
+        // whole to empty the WAL (`write::empty_wal`, NEX-83): a checkpoint
+        // cannot truncate the WAL while a read holds a snapshot.
+        let gate = Arc::new(RwLock::new(()));
+        let writer_gate = gate.clone();
+        // The writer closes last (NEX-187): the last close folds the WAL
+        // into the file. Without this order the WAL stayed after the cache
+        // closed (`open_existing_never_creates_or_rebuilds`).
+        let (reader_tx, reader_rx) = mpsc::sync_channel::<std::thread::JoinHandle<()>>(1);
         std::thread::Builder::new()
             .name("ngt-cache".into())
             .spawn(move || {
+                write::WAL_GATE.with(|g| *g.borrow_mut() = Some(writer_gate));
                 let opened = open_connection(&thread_path, &thread_owner, rebuild)
                     .and_then(|conn| built_for(&conn).map(|built| (conn, built)));
                 match opened {
@@ -123,6 +138,10 @@ impl Cache {
                                 Err(e) => job(Err(e)),
                             }
                         }
+                        if let Ok(reader) = reader_rx.recv() {
+                            let _ = reader.join();
+                        }
+                        drop(conn);
                     }
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -133,8 +152,39 @@ impl Cache {
         let built = ready_rx
             .recv()
             .map_err(|_| Error::Internal("cache thread stopped while opening".into()))??;
+        // The reader opens only now: the writer has built, migrated and
+        // checked the file.
+        let (reads, read_rx) = mpsc::channel::<Job>();
+        let (read_ready_tx, read_ready_rx) = mpsc::sync_channel(1);
+        let read_path = path.clone();
+        let read_built = built.clone();
+        let read_replaced = replaced.clone();
+        let reader = std::thread::Builder::new()
+            .name("ngt-cache-read".into())
+            .spawn(move || match connect_reader(&read_path) {
+                Ok(mut conn) => {
+                    let _ = read_ready_tx.send(Ok(()));
+                    while let Ok(job) = read_rx.recv() {
+                        // A poisoned gate only means a job panicked.
+                        let _shared = gate.read().unwrap_or_else(|e| e.into_inner());
+                        match still_ours(&conn, &read_built, &read_replaced) {
+                            Ok(()) => job(Ok(&mut conn)),
+                            Err(e) => job(Err(e)),
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = read_ready_tx.send(Err(e));
+                }
+            })
+            .map_err(|e| Error::io("cannot start the cache reader thread", e))?;
+        let _ = reader_tx.send(reader);
+        read_ready_rx
+            .recv()
+            .map_err(|_| Error::Internal("cache reader stopped while opening".into()))??;
         Ok(Self {
             tx,
+            reads,
             path,
             account: owner.account.clone(),
             built_for: built.into(),
@@ -173,10 +223,13 @@ impl Cache {
         self.run(f, false).await
     }
 
-    /// `call` for a job that only reads. The thread skips it when its
-    /// caller stopped waiting before it started (NEX-145): a newer search
-    /// replaces an older one, and the old one must not run after a long
-    /// write. A job that runs is never interrupted.
+    /// `call` for a job that only reads, on the reader thread (NEX-187):
+    /// it never waits behind a write, and sees what the last write that
+    /// finished committed. Its connection refuses writes. The thread skips
+    /// the job when its caller stopped waiting before it started
+    /// (NEX-145): a newer search replaces an older one, and the old one
+    /// must not run after a long read. A job that runs is never
+    /// interrupted.
     async fn read<T, F>(&self, f: F) -> Result<T>
     where
         T: Send + 'static,
@@ -195,7 +248,8 @@ impl Cache {
         // core's test build a blocking task holds the receiver.
         let left = Left(Arc::new(AtomicBool::new(false)));
         let job_left = left.0.clone();
-        self.tx
+        let queue = if skip_if_left { &self.reads } else { &self.tx };
+        queue
             .send(Box::new(move |conn: Result<&mut Connection>| {
                 if skip_if_left && job_left.load(Ordering::Relaxed) {
                     return;
@@ -1000,6 +1054,21 @@ fn connect(path: &Path) -> Result<Connection> {
         BUSY_WAIT.as_millis()
     ))
     .map_err(|e| Error::cache("set pragmas", e))?;
+    Ok(conn)
+}
+
+/// The reader's connection (NEX-187): it refuses writes (`query_only`), so
+/// a read job that writes fails instead of racing the writer. In WAL mode
+/// it reads the last committed state and never blocks the writer.
+fn connect_reader(path: &Path) -> Result<Connection> {
+    let conn = Connection::open(path).map_err(|e| Error::cache("open the reader", e))?;
+    conn.execute_batch(&format!(
+        "PRAGMA query_only = ON;
+         PRAGMA busy_timeout = {};
+         PRAGMA temp_store = MEMORY;",
+        BUSY_WAIT.as_millis()
+    ))
+    .map_err(|e| Error::cache("set reader pragmas", e))?;
     Ok(conn)
 }
 

@@ -105,6 +105,10 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- Searches and opening a PR no longer wait for the cache's writes
+  (NEX-187, ADR 0029). A second, read-only connection answers them. The
+  daily prune had held them about 0.5 s at 10,000 PRs, right after the
+  first sync of the day; now they answer in under 16 ms behind any write.
 - `:landed` reaches 30 days on busy repos too (NEX-175). A sync read at
   most 1,000 commits from the tip, so older landings stayed "too deep in
   the history" for good. Later syncs now read on below where the last

@@ -2120,11 +2120,25 @@ fn after_prune(conn: &Connection, deleted: usize) {
     }
 }
 
+thread_local! {
+    /// On the writer thread: the gate the reader holds for each job
+    /// (NEX-187). `empty_wal` takes it whole, so no read of this process
+    /// holds a snapshot while the WAL is truncated. `None` elsewhere.
+    pub(super) static WAL_GATE: std::cell::RefCell<Option<std::sync::Arc<std::sync::RwLock<()>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Move the WAL into the file and truncate it (NEX-83). A checkpoint only
 /// shrinks the WAL at its next reset, so after a big write it stays as
-/// large as that write. Never waits: when another process reads, this
-/// returns and a later checkpoint does it; the cache thread must not stall.
+/// large as that write. It waits for this process's read that runs (one
+/// short job), never for another process: when another process reads,
+/// this returns and a later checkpoint does it; the cache thread must not
+/// stall.
 pub(super) fn empty_wal(conn: &Connection) {
+    let gate = WAL_GATE.with(|g| g.borrow().clone());
+    let _whole = gate
+        .as_ref()
+        .map(|g| g.write().unwrap_or_else(|e| e.into_inner()));
     if let Err(e) = conn.busy_timeout(std::time::Duration::ZERO) {
         tracing::warn!("cannot empty the WAL: {e}");
         return;
