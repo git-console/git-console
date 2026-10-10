@@ -534,6 +534,18 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   - A 3-hour session cycling every view: RSS 20 to 220 MB, no upward
     trend. About 0.45% of frames took over 16 ms, loaded or quiet
     (NEX-116).
+- Speed under load (NEX-150, release, Apple silicon, 2026-10-10). Keys
+  written at 30 and 60 a second without waiting for frames, on a PTY,
+  quiet or during a section sync: median 2 ms, p95 under 4 ms to the
+  screen, and every run ended on the right PR and filter. A reader that
+  drains 80 KB/s coalesces a burst into fewer frames (one 340 ms frame,
+  no backlog). Idle: 3 to 4 wakeups and under 0.15 CPU s a minute, 30 MB.
+  An hour cycling views in tmux: RSS 37 to 52 MB, no growth.
+  Cache reads wait for the write before them (one cache thread): the
+  daily prune holds them about 0.5 s at 10,000 PRs (NEX-187); measure
+  with `cache::tests::a_search_waits_behind_cache_work`. A PTY harness
+  in Python must not busy-wait its writer: it starves the reader thread
+  (GIL), and ngt's frames then wait on the PTY write.
 - Slow frames and keys in live runs come from outside ngt (NEX-116,
   2026-09-30). Slow frames spend their time writing to the pty (15 to
   31 ms for 4.5 to 9 KB into tmux), never drawing (under 6 ms). Three

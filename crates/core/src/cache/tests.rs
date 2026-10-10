@@ -5892,6 +5892,238 @@ mod read_by_viewer {
     }
 }
 
+/// NEX-150, wall clock: how long the newest search and a PR open wait
+/// behind cache work. One thread runs every cache job in order, so a read
+/// waits for the write before it. 10,000 PRs with 1.5 KB bodies, 1,000 of
+/// them with 12 review comments and 10 commit messages; 8,000 left their
+/// section. Words follow Zipf's law, as in prose. Each case queues the work, then the read 5 ms later; prints
+/// every sample. Run it alone:
+/// `cargo test --release -p ngt-core --lib -- --ignored --exact cache::tests::a_search_waits_behind_cache_work --nocapture`
+#[tokio::test]
+#[ignore = "wall clock and about a minute of setup: run by hand"]
+async fn a_search_waits_behind_cache_work() {
+    use crate::cache::{CommitMessage, PrCommits};
+    use crate::events::{EventRecord, RepoEvents};
+    const NOW: i64 = 1_800_000_000_000;
+    const DAY: i64 = 86_400_000;
+    const RUNS: usize = 5;
+    // 5,000 words; word i is about as common as 1/i (Zipf), as in
+    // prose. The search asks for two words of rank 200 and 400: each is
+    // in a few hundred PRs.
+    let words: Vec<String> = (0..5_000).map(|i| format!("w{i}x")).collect();
+    let weights: Vec<f64> = (1..=words.len()).map(|i| 1.0 / i as f64).collect();
+    let total: f64 = weights.iter().sum();
+    let cumulative: Vec<f64> = weights
+        .iter()
+        .scan(0.0, |acc, w| {
+            *acc += w / total;
+            Some(*acc)
+        })
+        .collect();
+    let mut seed: u64 = 7;
+    let mut text = move |n: usize| {
+        (0..n)
+            .map(|_| {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                let u = (seed >> 11) as f64 / (1u64 << 53) as f64;
+                let i = cumulative.partition_point(|c| *c < u).min(words.len() - 1);
+                words[i].clone()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let setup = Instant::now();
+    let dir = Dir::new("search-waits");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut prs: Vec<PrRecord> = (1..=10_000u64)
+        .map(|n| {
+            let mut p = pr(1 + n % 30, n, &text(8), NOW - n as i64 * 60_000);
+            p.body = text(200);
+            p
+        })
+        .collect();
+    let gone = prs.split_off(2_000);
+    let kept = prs.clone();
+    cache
+        .record_section_fetch(fetch("s", NOW - DAY, true, prs))
+        .await
+        .unwrap();
+    cache
+        .record_section_fetch(fetch("old", NOW - 2 * DAY, true, gone.clone()))
+        .await
+        .unwrap();
+    for p in kept.iter().take(500).chain(gone.iter().take(500)) {
+        let mut d = detail(
+            vec![],
+            (0..3)
+                .map(|t| {
+                    let mut th = thread(&format!("T_{}_{t}", p.number), false, &[1, 2, 3, 4]);
+                    for (i, c) in th.comments.iter_mut().enumerate() {
+                        c.db_id = p.number * 100 + t * 10 + i as u64;
+                        c.body = text(50);
+                    }
+                    th
+                })
+                .collect(),
+        );
+        d.threads_total = 3;
+        d.commits = Some(PrCommits {
+            messages: (0..10)
+                .map(|i| CommitMessage {
+                    oid: format!("{:040x}", p.number * 100 + i),
+                    message: text(20),
+                })
+                .collect(),
+            total: 10,
+        });
+        d.pr = p.clone();
+        cache.record_pr_detail(NOW - DAY, d).await.unwrap();
+    }
+    cache
+        .record_section_fetch(fetch("old", NOW - DAY, true, vec![]))
+        .await
+        .unwrap();
+    let path = cache.path().to_owned();
+    cache
+        .call(|c| {
+            c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+                .map_err(|e| crate::Error::cache("checkpoint", e))
+        })
+        .await
+        .unwrap();
+    drop(cache);
+    wait_until_closed(&path);
+    let size = std::fs::metadata(&path).unwrap().len();
+    println!(
+        "setup {:.0} s, {:.1} MB",
+        setup.elapsed().as_secs_f64(),
+        size as f64 / 1e6
+    );
+    // A fresh copy of the cache for each run: a prune changes it.
+    let copy = |n: usize| {
+        let to = Dir::new(&format!("search-waits-{n}"));
+        let file = Cache::file_path(&to.0, &owner(1, "repo").account);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::copy(&path, &file).unwrap();
+        let c = Cache::open(&to.0, &owner(1, "repo")).unwrap();
+        (to, c)
+    };
+    let search = |c: &Cache| {
+        let c = c.clone();
+        async move {
+            let at = Instant::now();
+            let found = c.search("w200x w400x".into(), 50).await.unwrap();
+            assert!(found.total > 0);
+            at.elapsed().as_secs_f64() * 1000.0
+        }
+    };
+    let open = |c: &Cache| {
+        let c = c.clone();
+        async move {
+            let at = Instant::now();
+            assert!(c.get_pr(id(2, 1)).await.unwrap().is_some());
+            at.elapsed().as_secs_f64() * 1000.0
+        }
+    };
+    let (_d, quiet) = copy(0);
+    let mut alone = Vec::new();
+    for _ in 0..RUNS {
+        alone.push((search(&quiet).await, open(&quiet).await));
+    }
+    println!("alone: search, open ms {alone:.1?}");
+    drop(quiet);
+    let mut new_events = 0i64;
+    for case in [
+        "50-PR sync write",
+        "daily prune",
+        "daily prune, nothing to delete",
+        "daily prune, 100 to delete",
+        "3,600 events stored",
+    ] {
+        let mut samples = Vec::new();
+        for run in 0..RUNS {
+            for read in ["search", "open"] {
+                let (_d, c) = copy(run * 2 + usize::from(read == "open") + 1);
+                let work = c.clone();
+                let mut changed: Vec<PrRecord> = kept[..50].to_vec();
+                for p in &mut changed {
+                    p.body = text(200);
+                    p.updated_at_ms += 1;
+                }
+                new_events += 1;
+                let events: Vec<EventRecord> = (0..3_600)
+                    .map(|i: i64| EventRecord {
+                        key: format!("activity:{}", new_events * 10_000 + i),
+                        repo_db_id: 1,
+                        kind: "push".into(),
+                        git_ref: "refs/heads/main".into(),
+                        before_oid: None,
+                        after_oid: None,
+                        actor_login: Some("dev".into()),
+                        actor_db_id: Some(1),
+                        occurred_at: "2026-09-26T10:00:00Z".into(),
+                        occurred_at_ms: NOW - i * (DAY / 40),
+                    })
+                    .collect();
+                if case == "daily prune, 100 to delete" {
+                    c.record_section_fetch(fetch("keep", NOW, true, gone[100..].to_vec()))
+                        .await
+                        .unwrap();
+                }
+                let at = Instant::now();
+                let job = tokio::spawn(async move {
+                    match case {
+                        "50-PR sync write" => work
+                            .record_section_fetch(fetch("s", NOW, true, changed))
+                            .await
+                            .map(|_| ()),
+                        "daily prune" => work
+                            .prune(NOW + 400 * DAY, vec!["s".into()])
+                            .await
+                            .map(|_| ()),
+                        "daily prune, nothing to delete" => work
+                            .prune(NOW, vec!["s".into()])
+                            .await
+                            .map(|n| assert_eq!(n, 0)),
+                        "daily prune, 100 to delete" => work
+                            .prune(NOW + 400 * DAY, vec!["s".into(), "keep".into()])
+                            .await
+                            .map(|n| assert_eq!(n, 100)),
+                        _ => work
+                            .record_repo_events(
+                                RepoEvents {
+                                    repo_db_id: 1,
+                                    events,
+                                    etag: None,
+                                    complete_since_ms: Some(NOW - 90 * DAY),
+                                    not_modified: false,
+                                    older_cursor: None,
+                                },
+                                NOW,
+                                NOW,
+                            )
+                            .await
+                            .map(|_| ()),
+                    }
+                    .unwrap();
+                    at.elapsed().as_secs_f64() * 1000.0
+                });
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                let waited = if read == "search" {
+                    search(&c).await
+                } else {
+                    open(&c).await
+                };
+                let took = job.await.unwrap();
+                samples.push((read, took, waited));
+            }
+        }
+        for (read, took, waited) in &samples {
+            println!("{case}: work {took:.0} ms, {read} after 5 ms took {waited:.0} ms");
+        }
+    }
+}
+
 /// NEX-114, wall clock: a cache after months of use. 30 repos in my
 /// world, 90 days of events (40 a day each, about 108,000), 30 days of
 /// landed commits (10 a day each) with 3 runs each, 10,000 PRs of which
