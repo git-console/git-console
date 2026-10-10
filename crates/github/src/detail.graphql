@@ -18,6 +18,8 @@ fragment Detail on PullRequest {
   viewerLatestReview { submittedAt commit { oid } }
   baseRefName
   headRefOid
+  headRefName
+  isCrossRepository
   # Its place in a native stack, and the layers (NEX-39; a public
   # preview). `position` 1 is next to the stack's base.
   stack {

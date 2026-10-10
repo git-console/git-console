@@ -37,6 +37,10 @@ pub struct PrDetailsView {
     pub head_sha: Option<String>,
     /// The branch the PR targets; `None` when not known.
     pub base_ref: Option<String>,
+    /// The PR's head branch name, when the branch is in the PR's own repo
+    /// (NEX-170); `None` when not known, or a fork's branch. Host text:
+    /// check it before any use (`web::checked_branch`).
+    pub head_ref: Option<String>,
     pub fetched_at_ms: i64,
     /// The viewer's latest submitted review. Outer `None`: not known (data
     /// from before ngt fetched it); inner `None`: never reviewed.
@@ -286,9 +290,10 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     CASE WHEN p.mergeable_head = p.head_sha THEN p.mergeable END,
     CASE WHEN p.mergeable_head = p.head_sha THEN p.mergeable_at_ms END,
     (SELECT json_array(l.areas_json, l.listed, l.total, l.fetched_at_ms) FROM pr_file_lists l
-      WHERE l.pr_pk = p.pk AND l.head_oid = p.head_sha AND l.base_ref = p.base_ref)";
+      WHERE l.pr_pk = p.pk AND l.head_oid = p.head_sha AND l.base_ref = p.base_ref),
+    p.head_ref";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 42;
+const COLUMN_COUNT: usize = 43;
 
 pub(super) fn section(
     conn: &Connection,
@@ -2428,6 +2433,7 @@ struct Raw {
     /// NEX-173: `[areas_json, listed, total, fetched_at_ms]` of the file
     /// list for the row's head and base; NULL otherwise.
     areas: Option<String>,
+    head_ref: Option<String>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -2475,6 +2481,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         mergeable: row.get(39).map_err(e)?,
         mergeable_at_ms: row.get(40).map_err(e)?,
         areas: row.get(41).map_err(e)?,
+        head_ref: row.get(42).map_err(e)?,
     })
 }
 
@@ -2546,6 +2553,7 @@ impl Raw {
                     .transpose()?,
                 head_sha: self.head_sha,
                 base_ref: self.base_ref,
+                head_ref: self.head_ref,
                 fetched_at_ms,
                 review_known: self.review_known,
                 ci_known: self.ci_known,

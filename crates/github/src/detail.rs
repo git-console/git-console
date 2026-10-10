@@ -848,6 +848,11 @@ mod tests {
         };
         let x = d.pr.details.as_ref().unwrap();
         assert_eq!(x.stack, Some(Some(place.clone())));
+        // NEX-170: a branch of the repo itself (read 2026-10-10).
+        assert_eq!(
+            x.head_ref.as_deref(),
+            Some("tidy-dev-worktree-client-helper")
+        );
         let layers = d.stack_layers.as_ref().unwrap();
         assert_eq!((layers.number, layers.size), (13956, 3));
         assert_eq!(

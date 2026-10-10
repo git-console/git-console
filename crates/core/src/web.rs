@@ -56,6 +56,26 @@ fn checked_repo(repo: &str) -> Option<&str> {
     (part(owner) && part(name)).then_some(repo)
 }
 
+/// A branch name that is safe to paste into a shell or git (NEX-170):
+/// ASCII letters, digits and `/ . _ -`; not starting with `-` (an
+/// option); and, as `git check-ref-format` asks, no `..`, no part that is
+/// empty or starts with `.` (`git checkout .` drops every change), no end
+/// in `/`, `.` or `.lock`. The name is host text; anything else is not
+/// copied, and never cleaned or changed into another name.
+pub fn checked_branch(name: &str) -> Option<&str> {
+    let ok = !name.starts_with('-')
+        && !name.contains("..")
+        && !name.ends_with('.')
+        && !name.ends_with(".lock")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-'))
+        && name
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.'));
+    ok.then_some(name)
+}
+
 fn is_oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -149,6 +169,10 @@ pub fn copy_text(page: &Page, what: &CopyWhat, host: Option<&Host>) -> Option<St
                 Some(h) => format!("gh pr checkout {n} -R {h}/{repo}"),
                 None => format!("gh pr checkout {n} -R {repo}"),
             })
+        }
+        CopyWhat::Branch(name) => {
+            pr_of(page)?;
+            checked_branch(name).map(str::to_owned)
         }
         CopyWhat::Title(title) => {
             pr_of(page)?;
@@ -418,7 +442,45 @@ mod tests {
             repo: "cli/cli".into(),
             oid: OID.into(),
         };
-        for what in [CopyWhat::Number, CopyWhat::Checkout, title("t")] {
+        // NEX-170: a branch is copied as it is, or not at all.
+        let branch = |b: &str| CopyWhat::Branch(b.into());
+        for good in ["main", "feat/copy-branch_1.2", "release-2026.10", "a-"] {
+            assert_eq!(
+                text(&pr("cli/cli"), branch(good), &gh).as_deref(),
+                Some(good)
+            );
+        }
+        for bad in [
+            "",
+            "-d",
+            "--force",
+            "a..b",
+            "fix it",
+            "fix;rm",
+            "a\nb",
+            "a$(x)",
+            "caf\u{e9}",
+            "a`b`",
+            "x|y",
+            "a\\b",
+            "~x",
+            ".",
+            "a/.b",
+            ".hidden",
+            "x.lock",
+            "a/",
+            "a.",
+            "a//b",
+            "/a",
+        ] {
+            assert_eq!(text(&pr("cli/cli"), branch(bad), &gh), None, "{bad:?}");
+        }
+        for what in [
+            CopyWhat::Number,
+            CopyWhat::Checkout,
+            title("t"),
+            branch("main"),
+        ] {
             assert_eq!(text(&commit, what, &gh), None);
         }
     }

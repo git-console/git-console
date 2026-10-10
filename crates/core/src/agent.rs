@@ -2174,6 +2174,7 @@ mod golden {
                 stack: None,
                 read_by_viewer: None,
                 base_ref: None,
+                head_ref: None,
                 my_review: None,
                 review_decision: None,
                 ci_state: None,

@@ -66,6 +66,7 @@ fn pr(
             stack: Some(None),
             read_by_viewer: None,
             base_ref: None,
+            head_ref: None,
             my_review: None,
             review_decision: review,
             ci_state: ci,
@@ -234,6 +235,36 @@ fn normal() -> SectionView {
         key: ngt_core::session::Section::review_queue().key,
         sync: Some(synced(MIN, None)),
         prs: queue(),
+    }
+}
+
+/// NEX-170: `y` offers the chosen PR's head branch only when the name is
+/// stored and passes its check. A name that fails the check shows no row,
+/// never a cleaned or changed one.
+#[test]
+fn the_copy_menu_offers_a_stored_branch_that_passes_its_check() {
+    for (branch, shown) in [
+        (Some("feat/copy-branch_1.2"), true),
+        (Some("fix; rm -rf ~"), false),
+        (Some("-d"), false),
+        (Some("a..b"), false),
+        (Some("caf\u{e9}"), false),
+        (None, false),
+    ] {
+        let mut view = normal();
+        for pr in &mut view.prs {
+            if let Some(d) = pr.details.as_mut() {
+                d.head_ref = branch.map(str::to_owned);
+            }
+        }
+        let mut h = Harness::new(IconSet::Unicode).with(view);
+        h.press(KeyCode::Char('y'));
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("checkout"), "the menu is open:\n{screen}");
+        assert_eq!(screen.contains(" branch "), shown, "{branch:?}:\n{screen}");
+        if shown {
+            assert!(screen.contains("feat/copy-branch_1.2"), "{screen}");
+        }
     }
 }
 
@@ -3464,6 +3495,7 @@ mod since_review {
                 stack: Some(None),
                 read_by_viewer: None,
                 base_ref: None,
+                head_ref: None,
                 my_review: None,
                 review_decision: None,
                 ci_state: None,

@@ -80,9 +80,14 @@ ngt runs the tool (pbcopy, wl-copy, xclip, xsel, clip.exe); in tmux it
 runs `tmux load-buffer -w -`, which sends the text on to the terminal:
 tmux drops an app's own OSC 52 unless `set-clipboard on`. Only text ngt
 builds is copied (a URL, `#123`, `owner/name#123`, `gh pr checkout 123
--R owner/name`), at most 100 KB. The one exception is a PR's title,
-which the menu offers: it is host text, so ngt removes control and
-invisible characters and joins its lines first. The status
+-R owner/name`), at most 100 KB. Two exceptions are host text. A PR's
+title: ngt removes control and invisible characters and joins its lines
+first. A PR's head branch (NEX-170), offered only when the branch is in
+the PR's own repo (not a fork) and the name holds nothing but ASCII
+letters, digits and `/ . _ -`, does not start with `-`, has no `..`, no
+part that is empty or starts with `.`, and does not end in `/`, `.` or
+`.lock`: it is copied as it is, and a name that fails the check gets no
+row, never a changed one. The status
 line says "copied" after a tool or tmux, and "sent … to the terminal's
 clipboard" after OSC 52: no terminal answers it, and some ignore it
 (Terminal.app; xterm and iTerm2 by default).

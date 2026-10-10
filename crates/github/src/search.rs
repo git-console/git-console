@@ -35,7 +35,7 @@ macro_rules! pr_fields {
         comments { totalCount }
         reviewDecision
         latestOpinionatedReviews(first: 20, writersOnly: true) { totalCount nodes { state } }
-        headRefOid
+        headRefOid headRefName isCrossRepository
         commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
         viewerLatestReview { submittedAt commit { oid } }
         baseRefName
@@ -116,6 +116,10 @@ pub struct Node {
     comments: Option<Count>,
     review_decision: Option<String>,
     head_ref_oid: Option<String>,
+    /// NEX-170. Missing: not asked for.
+    head_ref_name: Option<String>,
+    /// The head branch is in a fork: its name is not a branch of this repo.
+    is_cross_repository: Option<bool>,
     base_ref_name: Option<String>,
     commits: Option<Nodes<CommitNode>>,
     /// Missing: not asked for (unknown). `null`: never reviewed.
@@ -385,6 +389,11 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
         details: Some(PrDetails {
             my_review,
             base_ref: n.base_ref_name.filter(|b| !b.is_empty()),
+            // Only a branch of this repo: a fork's branch name (often
+            // `main`) would copy a name that is not here.
+            head_ref: n
+                .head_ref_name
+                .filter(|b| !b.is_empty() && n.is_cross_repository == Some(false)),
             stack: stack(n.stack, n.stack_entry),
             read_by_viewer: n.is_read_by_viewer,
             opinions: n.latest_opinionated_reviews.map(opinions),
@@ -538,6 +547,7 @@ fn details(
         ci_state,
         head_sha,
         base_ref: None,
+        head_ref: None,
         my_review: None,
         stack: None,
         read_by_viewer: None,

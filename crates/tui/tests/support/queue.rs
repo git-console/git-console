@@ -44,6 +44,7 @@ pub fn pr(i: u64) -> PrSummary {
             stack: Some(None),
             read_by_viewer: None,
             base_ref: None,
+            head_ref: None,
             my_review: None,
             review_decision: [
                 Some(ReviewDecision::ReviewRequired),

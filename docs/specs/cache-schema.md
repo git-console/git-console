@@ -911,6 +911,15 @@ and the records say `"unknown"`. The next detail fetch fills them.
       uses every page; the read below starts after that.
     - Step 39 drops the `unreached` marks stored before it (they have no
       frontier): the next sync maps those events again, once.
+40. A PR's head branch name (schema step 40, NEX-170).
+    `pull_requests.head_ref`: GitHub's `headRefName` when
+    `isCrossRepository` is false, asked in the list fields (search and
+    read by ID) and the detail read, at no extra point. A fork's branch
+    is not stored: its name (often `main`) is not a branch of the repo.
+    The schema refuses a name without details (as for `base_ref`). It is written with the other details, in fetch-start order; a
+    fetch that did not ask keeps it (`coalesce`). NULL: not read yet, or
+    stored before this step. It is host text: the copy menu offers it
+    only after `web::checked_branch`.
 
 ## Tests the implementation must have
 

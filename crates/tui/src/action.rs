@@ -34,8 +34,9 @@ pub enum Action {
     /// (NEX-158: `d` in the list).
     Diff(Box<PrSummary>),
     /// `y`: the menu of what to copy of the page `o` opens, with the PR's
-    /// title when the page is the view's chosen PR (NEX-158).
-    CopyMenu(Box<ngt_core::web::Page>, Option<String>),
+    /// title and branch when the page is the view's chosen PR (NEX-158,
+    /// NEX-170).
+    CopyMenu(Box<ngt_core::web::Page>, Option<ChosenPr>),
     /// Open one PR and start a write on it, as its key in the PR view
     /// would (NEX-167: `m` in the list).
     Write(Box<PrSummary>, ngt_core::review::WriteKind),
@@ -68,4 +69,13 @@ impl std::fmt::Debug for Action {
             Self::Suspend => "Suspend",
         })
     }
+}
+
+/// What the copy menu may offer of the view's chosen PR: host text, which
+/// `web::copy_text` checks or cleans before it copies anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChosenPr {
+    pub title: String,
+    /// Its head branch name, when stored (NEX-170).
+    pub branch: Option<String>,
 }

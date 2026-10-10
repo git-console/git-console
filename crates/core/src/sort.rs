@@ -236,6 +236,7 @@ mod tests {
             retention: Retention::default(),
             head_sha: Some("a".repeat(40)),
             base_ref: None,
+            head_ref: None,
             fetched_at_ms: NOW - 3_600_000,
             my_review: None,
             stack: None,

@@ -1316,7 +1316,11 @@ impl App {
 
     /// The copy menu for `page`, from what can be copied of it; `None`
     /// when nothing can.
-    fn copy_menu(&self, page: ngt_core::web::Page, title: Option<String>) -> Option<CopyMenu> {
+    fn copy_menu(
+        &self,
+        page: ngt_core::web::Page,
+        chosen: Option<crate::action::ChosenPr>,
+    ) -> Option<CopyMenu> {
         let host = self.host();
         let mut wants = vec![
             (CopyWhat::Url, "URL"),
@@ -1324,8 +1328,11 @@ impl App {
             (CopyWhat::Label, "ref"),
             (CopyWhat::Checkout, "checkout"),
         ];
-        if let Some(title) = title {
-            wants.push((CopyWhat::Title(title), "title"));
+        if let Some(pr) = chosen {
+            if let Some(branch) = pr.branch {
+                wants.push((CopyWhat::Branch(branch), "branch"));
+            }
+            wants.push((CopyWhat::Title(pr.title), "title"));
         }
         let items: Vec<(CopyWhat, &'static str, String)> = wants
             .into_iter()
@@ -1515,7 +1522,7 @@ impl App {
             Action::None | Action::Consumed => {}
             Action::Quit => self.leave(),
             Action::Top(view) => self.open_top(view),
-            Action::CopyMenu(page, title) => match self.copy_menu(*page, title) {
+            Action::CopyMenu(page, chosen) => match self.copy_menu(*page, chosen) {
                 Some(menu) => self.copy = Some(menu),
                 None => self.say(Message::info("nothing to copy: the item has no page")),
             },
@@ -3374,7 +3381,13 @@ mod tests {
             repo: "o/r".into(),
             oid: "a".repeat(40),
         };
-        app.handle_action(Action::CopyMenu(Box::new(commit), Some("t".into())));
+        app.handle_action(Action::CopyMenu(
+            Box::new(commit),
+            Some(crate::action::ChosenPr {
+                title: "t".into(),
+                branch: Some("main".into()),
+            }),
+        ));
         assert_eq!(
             rows(&app).iter().map(|(n, _)| *n).collect::<Vec<_>>(),
             ["URL", "ref"]

@@ -899,6 +899,14 @@ BEGIN
   WHERE repo_db_id = old.repo_db_id AND frontier_oid = old.oid;
 END;
 "#,
+    // Step 40 (NEX-170): the PR's head branch name, as GitHub gave it,
+    // when the branch is in the PR's own repo; ordered with the other
+    // details by fetch start. NULL: not asked, a fork's branch, or stored
+    // before this step; a fetch that did not ask keeps it.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN head_ref TEXT
+  CHECK (head_ref IS NULL OR (head_ref <> '' AND detail_fetched_at_ms IS NOT NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

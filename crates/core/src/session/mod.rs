@@ -485,6 +485,9 @@ pub enum CopyWhat {
     Checkout,
     /// A PR's title, as the view shows it: host text, cleaned when copied.
     Title(String),
+    /// A PR's head branch name (NEX-170): host text, copied only when it
+    /// passes `web::checked_branch`, never changed.
+    Branch(String),
 }
 
 /// What the front-end asks for.

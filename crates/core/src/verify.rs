@@ -150,6 +150,10 @@ fn pr_fields_that_differ(s: &PrSummary, l: &PrRecord) -> Vec<&'static str> {
         if let (Some(a), Some(b)) = (&sd.base_ref, &ld.base_ref) {
             check("base", a == b);
         }
+        // NEX-170: only when both know it.
+        if let (Some(a), Some(b)) = (&sd.head_ref, &ld.head_ref) {
+            check("head branch", a == b);
+        }
         // NEX-151: only when both know it.
         if let (Some(a), Some(Some(b))) = (&sd.opinions, &ld.opinions) {
             check("opinions", a == b);
@@ -388,6 +392,7 @@ mod tests {
             retention: crate::ci::Retention::default(),
             head_sha: Some("a".repeat(40)),
             base_ref: None,
+            head_ref: None,
             fetched_at_ms: 10,
             my_review: None,
             opinions: None,
@@ -406,6 +411,7 @@ mod tests {
             head_at_ms: None,
             head_sha: Some("a".repeat(40)),
             base_ref: Some("main".into()),
+            head_ref: None,
             my_review: None,
             opinions: None,
             size: None,

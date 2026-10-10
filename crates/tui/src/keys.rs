@@ -116,11 +116,14 @@ pub fn dispatch<C: Component + ?Sized>(view: &mut C, key: KeyEvent) -> Action {
             })
         }
         Action::Send(Command::Browse(page)) => {
-            let title = view
-                .chosen_pr()
-                .filter(|pr| names(&page, pr))
-                .map(|pr| pr.title.clone());
-            Action::CopyMenu(Box::new(page), title)
+            let chosen =
+                view.chosen_pr()
+                    .filter(|pr| names(&page, pr))
+                    .map(|pr| crate::action::ChosenPr {
+                        title: pr.title.clone(),
+                        branch: pr.details.as_ref().and_then(|d| d.head_ref.clone()),
+                    });
+            Action::CopyMenu(Box::new(page), chosen)
         }
         other => other,
     }

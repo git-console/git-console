@@ -904,7 +904,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (`areas_json`), so the list reads no files.
 - Two PRs open at once can take the same schema step: the one that
   merges second renumbers its step after `git merge origin/main`, in
-  `schema.rs`, the upgrade test and `cache-schema.md`.
+  `schema.rs`, the upgrade test and `cache-schema.md`. A test that sets
+  `user_version` back to an older step (`unreached_events_are_mapped_
+  again_after_the_upgrade`) must undo every later step too.
 - `serde_json::Value`'s `v["key"]` on a missing key inserts `null`: a
   golden test that masks fields must use `get_mut`.
 - Run programs that ngt waits for through `ngt_core::child::run`: a

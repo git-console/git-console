@@ -1106,6 +1106,8 @@ async fn a_pr_by_number_is_fetched_and_mapped() {
         (d.pr.repo.full_name.as_str(), d.pr.number),
         ("cli/cli", 13788)
     );
+    // NEX-170: a fork's branch (`fix-percent-encoded-url`) is not stored.
+    assert_eq!(d.pr.details.and_then(|x| x.head_ref), None);
 }
 
 /// A repo or PR that does not exist (answers as GitHub sends them).
@@ -1845,6 +1847,24 @@ async fn size_and_mergeable_come_from_the_list_fields() {
     };
     assert_eq!(got(gh.prs_by_id(&ids).await.unwrap()), want);
     assert_eq!(got(gh.search_prs("q").await.unwrap().prs), want);
+    // NEX-170: the head branch of a PR from the repo itself, as GitHub
+    // named it (2026-10-10); a fork's branch is not this repo's.
+    let heads: Vec<Option<String>> = gh
+        .search_prs("q")
+        .await
+        .unwrap()
+        .prs
+        .into_iter()
+        .map(|p| p.details.unwrap().head_ref)
+        .collect();
+    assert_eq!(
+        heads,
+        [
+            None,
+            Some("tommaso-moro-skill-install-nested-discovery".to_owned()),
+            None,
+        ]
+    );
 }
 
 /// NEX-160: not asked is unknown (`None`), never "no conflicts" or 0; an

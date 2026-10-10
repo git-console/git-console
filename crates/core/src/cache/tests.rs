@@ -69,6 +69,7 @@ fn with_ci(mut p: PrRecord, ci: Option<CiState>, review: Option<ReviewDecision>)
         stack: None,
         read_by_viewer: None,
         base_ref: None,
+        head_ref: None,
         my_review: None,
         review_decision: review,
         ci_state: ci,
@@ -1949,6 +1950,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         ci_state: None,
         head_sha: Some("a".repeat(40)),
         base_ref: None,
+        head_ref: None,
         fetched_at_ms: NOW,
         my_review: None,
         ci_known: true,
@@ -2066,6 +2068,9 @@ async fn the_detail_schema_rejects_bad_rows() {
         format!("INSERT INTO review_threads (thread_node_id, pr_pk, path, is_resolved, is_outdated, comments_total) VALUES ('T_2', {pk}, 'p', 2, 0, 0)"),
         "INSERT INTO review_comments (comment_db_id, thread_node_id, author_is_bot, body, created_at_ms, diff_hunk) VALUES (0, 'T_1', 0, 'b', 1, '')".into(),
         "INSERT INTO review_comments (comment_db_id, thread_node_id, author_is_bot, body, created_at_ms, diff_hunk) VALUES (9, 'T_missing', 0, 'b', 1, '')".into(),
+        // NEX-170: a head branch is never empty, and only with details.
+        format!("UPDATE pull_requests SET head_ref = '' WHERE pk = {pk}"),
+        format!("UPDATE pull_requests SET head_ref = 'main', detail_fetched_at_ms = NULL WHERE pk = {pk}"),
     ] {
         conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
         assert!(conn.execute(&sql, []).is_err(), "accepted: {sql}");
@@ -2268,6 +2273,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
                   ('activity:2', 7, 'push', 'refs/heads/main', '{a}', 't', 2, 2, 2);
          INSERT INTO landed_events (event_key, state)
            VALUES ('activity:1', 'unreached'), ('activity:2', 'done');
+         ALTER TABLE pull_requests DROP COLUMN head_ref;
          DROP TRIGGER main_chain_frontier_goes; DROP TRIGGER landed_frontier_stays_on_chain;
          DROP TRIGGER landed_frontier_on_chain; ALTER TABLE landed_sync DROP COLUMN frontier_oid;
          PRAGMA user_version = 38;",
@@ -2343,10 +2349,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 39 to 3, as a cache from an older release would be.
+    // Undo steps 40 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TRIGGER main_chain_frontier_goes; DROP TRIGGER landed_frontier_stays_on_chain;
+        "ALTER TABLE pull_requests DROP COLUMN head_ref;
+         DROP TRIGGER main_chain_frontier_goes; DROP TRIGGER landed_frontier_stays_on_chain;
          DROP TRIGGER landed_frontier_on_chain; ALTER TABLE landed_sync DROP COLUMN frontier_oid;
          DROP INDEX pr_head; DROP INDEX pr_commits_oid;
          ALTER TABLE workflow_runs DROP COLUMN failed_attempt;
@@ -2535,6 +2542,41 @@ mod since_review {
         assert_eq!(d.base_ref.as_deref(), Some("main"));
     }
 
+    /// NEX-170: the head branch name is stored; a fetch that did not ask
+    /// for it keeps it; a later fetch that read it replaces it, an older
+    /// one does not.
+    #[tokio::test]
+    async fn a_head_branch_is_kept_until_a_newer_fetch_reads_it() {
+        let dir = Dir::new("head-ref");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let store = |head: Option<&str>, at: i64| {
+            let mut p = reviewed_on(B, None);
+            p.details.as_mut().unwrap().head_ref = head.map(str::to_owned);
+            fetch("s", at, true, vec![p])
+        };
+        let head = |cache: &Cache| {
+            let cache = cache.clone();
+            async move { summary(&cache, 1, 1).await.details.unwrap().head_ref }
+        };
+        cache
+            .record_section_fetch(store(Some("feat/x"), 100))
+            .await
+            .unwrap();
+        assert_eq!(head(&cache).await.as_deref(), Some("feat/x"));
+        cache.record_section_fetch(store(None, 200)).await.unwrap();
+        assert_eq!(head(&cache).await.as_deref(), Some("feat/x"), "not asked");
+        cache
+            .record_section_fetch(store(Some("feat/y"), 300))
+            .await
+            .unwrap();
+        assert_eq!(head(&cache).await.as_deref(), Some("feat/y"));
+        cache
+            .record_section_fetch(store(Some("old"), 250))
+            .await
+            .unwrap();
+        assert_eq!(head(&cache).await.as_deref(), Some("feat/y"), "older fetch");
+    }
+
     /// NEX-112: after the clock steps back, a newer result for the same
     /// pair of commits still replaces the stored one (the NEX-91 rule).
     #[tokio::test]
@@ -2567,6 +2609,7 @@ mod since_review {
             stack: None,
             read_by_viewer: None,
             base_ref: None,
+            head_ref: None,
             my_review: mine.map(|m| {
                 m.map(|oid| ReviewedAt {
                     commit_oid: oid.into(),

@@ -83,6 +83,10 @@ pub struct PrDetails {
     pub head_sha: Option<String>,
     /// The branch the PR targets; `None` when not asked for.
     pub base_ref: Option<String>,
+    /// The PR's head branch name, when the branch is in the PR's own repo
+    /// (NEX-170); `None` when not asked for, or a fork's branch. Host
+    /// text: check it before any use (`web::checked_branch`).
+    pub head_ref: Option<String>,
     /// The viewer's latest submitted review. Outer `None`: not asked for
     /// (unknown); inner `None`: never reviewed.
     pub my_review: Option<Option<crate::review::ReviewedAt>>,
@@ -1075,9 +1079,10 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
                detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms,
                base_ref, ci_known, ci_at_ms, head_at_ms, review_known, approvals,
-               changes_requested)
+               changes_requested, head_ref)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?19, ?25, ?26, ?27, ?28)",
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?19, ?25, ?26, ?27, ?28,
+                     ?29)",
             params![
                 repo_id,
                 number,
@@ -1107,6 +1112,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 pr.details.as_ref().is_none_or(|d| d.review_known),
                 opinions.1,
                 opinions.2,
+                pr.details.as_ref().and_then(|d| d.head_ref.as_deref()),
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
@@ -1178,6 +1184,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                my_review_at_ms = CASE WHEN ?6 THEN ?8 ELSE my_review_at_ms END,
                my_review_known = CASE WHEN ?6 THEN ?6 ELSE my_review_known END,
                base_ref = coalesce(?9, base_ref),
+               head_ref = coalesce(?16, head_ref),
                approvals = CASE WHEN ?13 THEN ?14 ELSE approvals END,
                changes_requested = CASE WHEN ?13 THEN ?15 ELSE changes_requested END
              WHERE pk = ?1",
@@ -1197,6 +1204,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 opinions.0,
                 opinions.1,
                 opinions.2,
+                pr.details.as_ref().and_then(|d| d.head_ref.as_deref()),
             ],
         )
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;

@@ -1,8 +1,10 @@
-//! Copy a page's URL or ref to the clipboard (NEX-84). Only text ngt
-//! builds from checked parts (`web::url`, `web::label`): never host text,
-//! so a paste cannot carry a newline or an escape into a shell. The one
-//! text with lines is the doctor report (NEX-153): each line is cleaned
-//! (`text::clean`), so it holds no escape either.
+//! Copy a page's URL or ref to the clipboard (NEX-84). Text ngt builds
+//! from checked parts (`web::url`, `web::label`), so a paste cannot carry
+//! a newline or an escape into a shell. Host text only after a check or a
+//! clean (`web::copy_text`): a PR's title is cleaned, a branch name is
+//! copied only when it passes `web::checked_branch` (NEX-158, NEX-170).
+//! The one text with lines is the doctor report (NEX-153): each line is
+//! cleaned (`text::clean`), so it holds no escape either.
 //!
 //! The clipboard is where the user sits. On this machine: its tool first
 //! (pbcopy, wl-copy, xclip, xsel, clip.exe). Over SSH that would fill the

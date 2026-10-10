@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `y` offers the PR's head branch (NEX-170), when the branch is in the
+  PR's own repo (not a fork) and its name holds only ASCII letters,
+  digits and `/ . _ -`. ngt now stores each such PR's head branch name.
 - Merge, close and reopen, and a review request from anyone (NEX-167,
   ADR 0019). `m` in the PR view and the list merges the PR the repo's
   way, only when its merge line says ready: into the merge queue when
