@@ -14,18 +14,19 @@
 //! change since the tag (835 KB on cli/cli against 10 KB).
 
 use ngt_core::landed::{
-    CommitPr, MainCommit, MainHistory, MergedPr, MergedPrs, PrFacts, PrLink, RunsPage, Tag,
-    TagList, TagSource, WorkflowRun, reverted_oid,
+    CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs, PrFacts, PrLink, RunsPage,
+    Tag, TagList, TagSource, WorkflowRun, reverted_oid,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
 
 use crate::client::{Client, Conditional};
 use crate::since::is_oid;
-use crate::time::parse_ms;
+use crate::time::{format_ms, parse_ms};
 
 /// 1 point per page. The bodies are for revert links (NEX-69): same cost,
-/// about 5 times the bytes (59 KB for 100 cli/cli commits).
+/// about 5 times the bytes (59 KB for 100 cli/cli commits). The commit
+/// time tells a walk below the tip when to stop (NEX-175).
 pub const HISTORY: &str = "query ($id: ID!, $after: String) {
   node(id: $id) {
     __typename
@@ -38,7 +39,7 @@ pub const HISTORY: &str = "query ($id: ID!, $after: String) {
             history(first: 100, after: $after) {
               pageInfo { hasNextPage endCursor }
               nodes {
-                oid messageHeadline messageBody
+                oid committedDate messageHeadline messageBody
                 parents(first: 2) { nodes { oid messageBody } }
                 author { user { login } }
               }
@@ -46,6 +47,42 @@ pub const HISTORY: &str = "query ($id: ID!, $after: String) {
           }
         }
       }
+    }
+  }
+}";
+
+/// The same page from a stored commit down (NEX-175): 1 point, about
+/// 1.3 s and 200 KB a page on microsoft/vscode (2026-10-10).
+pub const HISTORY_FROM: &str = "query ($id: ID!, $oid: GitObjectID!, $after: String) {
+  node(id: $id) {
+    __typename
+    ... on Repository {
+      object(oid: $oid) {
+        __typename
+        ... on Commit {
+          history(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              oid committedDate messageHeadline messageBody
+              parents(first: 2) { nodes { oid messageBody } }
+              author { user { login } }
+            }
+          }
+        }
+      }
+    }
+  }
+}";
+
+/// PRs merged in a time window (NEX-175): 1 point and about 0.8 s per
+/// page of 50 on microsoft/vscode, where `merged_prs` (newest updated
+/// first) does not reach landings two weeks old.
+pub const MERGED_SEARCH: &str = "query ($q: String!, $after: String) {
+  search(type: ISSUE, query: $q, first: 50, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      __typename
+      ... on PullRequest { number baseRefName mergeCommit { oid } title author { login } }
     }
   }
 }";
@@ -106,6 +143,9 @@ const TAG_PAGES: usize = 4;
 
 /// Merged-PR pages read at most.
 const MERGED_PAGES: usize = 10;
+/// Search pages of merged PRs read at most: commits it does not match
+/// fall back to `commit_prs`.
+const SEARCH_PAGES: usize = 10;
 /// Commits asked in one `commit_prs` query: `associatedPullRequests` is
 /// the slow field (about 4 s for 50 commits on next.js).
 pub const COMMITS_PER_QUERY: usize = 25;
@@ -146,6 +186,21 @@ struct Tip {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct FromRepo {
+    #[serde(rename = "__typename")]
+    typename: String,
+    object: Option<FromCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FromCommit {
+    #[serde(rename = "__typename")]
+    typename: String,
+    history: Option<History>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct History {
     page_info: PageInfo,
     nodes: Vec<Option<HistoryCommit>>,
@@ -155,6 +210,7 @@ struct History {
 #[serde(rename_all = "camelCase")]
 struct HistoryCommit {
     oid: String,
+    committed_date: Option<String>,
     message_headline: String,
     message_body: String,
     parents: Nodes<Parent>,
@@ -221,7 +277,50 @@ pub async fn history(
         .ok_or_else(|| bad(client, "default branch"))?;
     let tip = branch.target.ok_or_else(|| bad(client, "branch tip"))?;
     let oid = tip.oid.ok_or_else(|| bad(client, "branch tip"))?;
-    let h = tip.history.ok_or_else(|| bad(client, "history"))?;
+    let page = page(client, tip.history.ok_or_else(|| bad(client, "history"))?)?;
+    Ok(MainHistory {
+        branch: branch.name,
+        tip: oid,
+        commits: page.commits,
+        next: page.next,
+    })
+}
+
+/// One page of the history from `oid` down (NEX-175). `None`: the repo
+/// has no such object.
+pub async fn history_from(
+    client: &Client,
+    repo_node_id: &str,
+    oid: &str,
+    after: Option<String>,
+) -> Result<Option<HistoryPage>> {
+    if !is_oid(oid) {
+        return Err(Error::Internal("a chain commit is not an object ID".into()));
+    }
+    let answer = client
+        .graphql::<NodeData<FromRepo>>(
+            HISTORY_FROM,
+            serde_json::json!({ "id": repo_node_id, "oid": oid, "after": after }),
+        )
+        .await?;
+    let repo = answer.data.node.ok_or_else(gone)?;
+    if repo.typename != "Repository" {
+        return Err(bad(client, "type"));
+    }
+    let Some(object) = repo.object else {
+        return Ok(None);
+    };
+    if object.typename != "Commit" {
+        return Err(bad(client, "commit"));
+    }
+    page(
+        client,
+        object.history.ok_or_else(|| bad(client, "history"))?,
+    )
+    .map(Some)
+}
+
+fn page(client: &Client, h: History) -> Result<HistoryPage> {
     let commits = h
         .nodes
         .into_iter()
@@ -230,6 +329,10 @@ pub async fn history(
             if !is_oid(&c.oid) {
                 return Err(bad(client, "commit ID"));
             }
+            let committed_at_ms = match c.committed_date {
+                Some(t) => Some(parse_ms(&t).ok_or_else(|| bad(client, "commit time"))?),
+                None => None,
+            };
             let parents: Vec<Parent> = c.parents.nodes.into_iter().flatten().collect();
             // A merge's revert is on its merged branch tip (cli/cli#14462).
             let reverts = reverted_oid(&c.message_body)
@@ -240,6 +343,7 @@ pub async fn history(
                 oid: c.oid,
                 headline: c.message_headline,
                 author_login: c.author.and_then(|a| a.user).map(|u| u.login),
+                committed_at_ms,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -248,12 +352,7 @@ pub async fn history(
         (true, Some(c)) => Some(c),
         (true, None) => return Err(bad(client, "history cursor")),
     };
-    Ok(MainHistory {
-        branch: branch.name,
-        tip: oid,
-        commits,
-        next,
-    })
+    Ok(HistoryPage { commits, next })
 }
 
 #[derive(Debug, Deserialize)]
@@ -330,6 +429,103 @@ pub async fn merged(
             page.page_info
                 .end_cursor
                 .ok_or_else(|| bad(client, "PR cursor"))?,
+        );
+    }
+    Ok(MergedPrs {
+        prs,
+        complete: false,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchData {
+    search: SearchPage,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchPage {
+    page_info: PageInfo,
+    nodes: Vec<Option<SearchNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchNode {
+    #[serde(rename = "__typename")]
+    typename: String,
+    number: Option<u64>,
+    base_ref_name: Option<String>,
+    merge_commit: Option<Oid>,
+    title: Option<String>,
+    author: Option<Login>,
+}
+
+/// A name the search query can hold as it is: a repo `owner/name` or a
+/// branch. Anything else is not searched.
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+}
+
+/// PRs merged into `branch` of `full_name` from `from_ms` to `to_ms`, by
+/// the host's search (NEX-175). Search results can lag and stop at 1,000:
+/// the caller matches them on their merge commit and asks `commit_prs`
+/// for the rest.
+pub async fn merged_between(
+    client: &Client,
+    full_name: &str,
+    branch: &str,
+    from_ms: i64,
+    to_ms: i64,
+) -> Result<MergedPrs> {
+    if !plain(full_name) || !plain(branch) || full_name.matches('/').count() != 1 {
+        return Ok(MergedPrs {
+            prs: Vec::new(),
+            complete: false,
+        });
+    }
+    let q = format!(
+        "repo:{full_name} is:pr is:merged base:{branch} merged:{}..{}",
+        format_ms(from_ms),
+        format_ms(to_ms)
+    );
+    let mut prs = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..SEARCH_PAGES {
+        let answer = client
+            .graphql::<SearchData>(MERGED_SEARCH, serde_json::json!({ "q": q, "after": after }))
+            .await?;
+        let page = answer.data.search;
+        for pr in page.nodes.into_iter().flatten() {
+            if pr.typename != "PullRequest" || pr.base_ref_name.as_deref() != Some(branch) {
+                continue;
+            }
+            let (Some(number), Some(m), Some(title)) = (pr.number, pr.merge_commit, pr.title)
+            else {
+                continue;
+            };
+            prs.push(MergedPr {
+                number,
+                merge_oid: m.oid,
+                facts: PrFacts {
+                    title,
+                    author_login: pr.author.map(|a| a.login),
+                },
+            });
+        }
+        if !page.page_info.has_next_page {
+            return Ok(MergedPrs {
+                prs,
+                complete: true,
+            });
+        }
+        after = Some(
+            page.page_info
+                .end_cursor
+                .ok_or_else(|| bad(client, "search cursor"))?,
         );
     }
     Ok(MergedPrs {

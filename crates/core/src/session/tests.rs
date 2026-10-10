@@ -122,6 +122,12 @@ struct State {
     activity_delay: Mutex<Duration>,
     merged: Mutex<VecDeque<Result<crate::landed::MergedPrs>>>,
     merged_calls: Mutex<Vec<i64>>,
+    /// Answers for `history_from` and `merged_prs_between` (NEX-175),
+    /// and what each asked for: the commit and cursor, the window.
+    below: Mutex<VecDeque<Result<Option<crate::landed::HistoryPage>>>>,
+    below_calls: Mutex<Vec<(String, Option<String>)>>,
+    between: Mutex<VecDeque<Result<crate::landed::MergedPrs>>>,
+    between_calls: Mutex<Vec<(String, String, i64, i64)>>,
     commit_prs: Mutex<VecDeque<Result<CommitLinks>>>,
     commit_pr_calls: Mutex<Vec<Vec<String>>>,
     runs: Mutex<VecDeque<Result<crate::landed::RunsPage>>>,
@@ -452,6 +458,38 @@ impl Provider for Fake {
         }
         let next = self.0.history.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no history answer".into())))
+    }
+
+    async fn history_from(
+        &self,
+        _repo_node_id: &str,
+        oid: &str,
+        after: Option<String>,
+    ) -> Result<Option<crate::landed::HistoryPage>> {
+        self.0
+            .below_calls
+            .lock()
+            .unwrap()
+            .push((oid.to_owned(), after));
+        let next = self.0.below.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no history below answer".into())))
+    }
+
+    async fn merged_prs_between(
+        &self,
+        full_name: &str,
+        branch: &str,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Result<crate::landed::MergedPrs> {
+        self.0.between_calls.lock().unwrap().push((
+            full_name.to_owned(),
+            branch.to_owned(),
+            from_ms,
+            to_ms,
+        ));
+        let next = self.0.between.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no merged search answer".into())))
     }
 
     async fn merged_prs(
@@ -5939,6 +5977,7 @@ mod landed {
             headline: format!("commit {oid}"),
             author_login: Some("lena".into()),
             reverts: None,
+            committed_at_ms: None,
         }
     }
 
@@ -6347,6 +6386,642 @@ mod landed {
         let etags: Vec<Option<String>> = calls[6..].iter().map(|c| c.4.clone()).collect();
         assert_eq!(etags, [None, None], "read in full");
         assert_eq!(feed(&cache).await.rows[0].ci, Ci::Pass, "the re-run shows");
+    }
+
+    /// NEX-175: a first sync whose walk from the tip stops at the page cap.
+    /// The push of `b` lies below the ten pages (`f` down to `4`): it is
+    /// unreached, and `4` is where a later sync reads on.
+    fn deep_first_sync(state: &State) {
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![
+                    ev(2, "push", "refs/heads/main", 'e', 'f', 60 * MIN),
+                    ev(1, "push", "refs/heads/main", 'a', 'b', 120 * MIN),
+                ],
+                next: None,
+                etag: Some("E".into()),
+            }));
+        let chain = ['f', 'e', 'd', 'c', '9', '8', '7', '6', '5', '4', '3'];
+        state
+            .history
+            .lock()
+            .unwrap()
+            .extend(chain.windows(2).map(|w| {
+                Ok(MainHistory {
+                    branch: "main".into(),
+                    tip: o('f'),
+                    commits: vec![commit(w[0], w[1])],
+                    next: Some("older".into()),
+                })
+            }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('f'), PrLink::None)]));
+        quiet_runs(state);
+    }
+
+    /// Both runs lists, unchanged.
+    fn quiet_runs(state: &State) {
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+    }
+
+    /// The history below `4`: `b` and the push before it.
+    fn below_four() -> crate::landed::HistoryPage {
+        crate::landed::HistoryPage {
+            commits: vec![
+                commit('4', '3'),
+                commit('3', 'b'),
+                commit('b', 'a'),
+                commit('a', '0'),
+            ],
+            next: Some("deeper".into()),
+        }
+    }
+
+    /// The stored chain, newest first, and the frontier.
+    async fn chain_of(cache: &Cache) -> (Vec<char>, Option<char>) {
+        let path = cache.path().to_owned();
+        tokio::task::spawn_blocking(move || {
+            let c = rusqlite::Connection::open(path).unwrap();
+            let chain = c
+                .prepare("SELECT oid FROM main_chain WHERE repo_db_id = 7 ORDER BY seq DESC")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|o| o.unwrap().chars().next().unwrap())
+                .collect();
+            let frontier: Option<String> = c
+                .query_row(
+                    "SELECT frontier_oid FROM landed_sync WHERE repo_db_id = 7",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            (chain, frontier.map(|f| f.chars().next().unwrap()))
+        })
+        .await
+        .unwrap()
+    }
+
+    fn rows(f: &crate::landed::Feed) -> Vec<char> {
+        f.rows
+            .iter()
+            .map(|r| r.oid.chars().next().unwrap())
+            .collect()
+    }
+
+    /// NEX-175: a landing below the first walk's ten pages is mapped by a
+    /// later sync, which reads on below the stored frontier. Its PR comes
+    /// from a search over its merge time, and the chain grows under the
+    /// stored one, so its release can be placed. Then nothing is left to
+    /// read below.
+    #[tokio::test(start_paused = true)]
+    async fn a_landing_below_the_first_walk_is_mapped_by_a_later_sync() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-below").await;
+        deep_first_sync(&state);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let f = feed(&cache).await;
+        assert_eq!(rows(&f), ['f']);
+        assert_eq!(f.unreached, 1);
+        let (chain, frontier) = chain_of(&cache).await;
+        assert_eq!(chain.len(), 10);
+        assert_eq!(frontier, Some('4'));
+
+        // A later sync: no new event. It reads below `4` and maps `b`.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .below
+            .lock()
+            .unwrap()
+            .push_back(Ok(Some(below_four())));
+        state.between.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![MergedPr {
+                number: 7,
+                merge_oid: o('b'),
+                facts: crate::landed::PrFacts {
+                    title: "Old fix".into(),
+                    author_login: Some("lena".into()),
+                },
+            }],
+            complete: true,
+        }));
+        quiet_runs(&state);
+        // Releases are read again: from the tip, which meets the chain.
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('f'),
+            commits: vec![commit('f', 'e')],
+            next: Some("older".into()),
+        }));
+        tokio::time::sleep(5 * MIN).await;
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(*state.below_calls.lock().unwrap(), [(o('4'), None)]);
+        let between = state.between_calls.lock().unwrap().clone();
+        let landed = clock() - ms_of(5 * MIN) - ms_of(120 * MIN);
+        let overlap = ms_of(crate::events::OVERLAP);
+        assert_eq!(between.len(), 1);
+        assert_eq!(
+            (between[0].1.as_str(), between[0].2, between[0].3),
+            ("main", landed - overlap, landed + overlap)
+        );
+        assert!(!between[0].0.is_empty(), "the repo's name");
+        assert_eq!(
+            state.commit_pr_calls.lock().unwrap().len(),
+            1,
+            "all matched"
+        );
+        let f = feed(&cache).await;
+        assert_eq!(rows(&f), ['f', 'b']);
+        assert_eq!(f.rows[1].pr, PrLink::Pr(7));
+        assert_eq!(f.rows[1].pr_facts.as_ref().unwrap().title, "Old fix");
+        assert_eq!(f.unreached, 0);
+        // The chain goes on under `4` down to `b`, the oldest landing.
+        let (chain, frontier) = chain_of(&cache).await;
+        assert_eq!(
+            chain,
+            ['f', 'e', 'd', 'c', '9', '8', '7', '6', '5', '4', '3', 'b']
+        );
+        assert_eq!(frontier, None);
+
+        // Nothing waits below: no more reads there.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        quiet_runs(&state);
+        tokio::time::sleep(5 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(state.below_calls.lock().unwrap().len(), 1);
+        assert_eq!(rows(&feed(&cache).await), ['f', 'b']);
+    }
+
+    /// NEX-175, as seen live on microsoft/vscode: the first sync maps every
+    /// landing it has, and the chain is stored down to the oldest. Older
+    /// events come later (the events read goes back 30 days over several
+    /// syncs). The walk for them from the tip stops at the page cap below
+    /// the stored chain: the chain goes on under it down to the frontier,
+    /// so the frontier is stored, and the sync after maps the push below.
+    #[tokio::test(start_paused = true)]
+    async fn an_older_event_read_later_is_mapped_below_the_stored_chain() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-below-later").await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(2, "push", "refs/heads/main", 'e', 'f', 60 * MIN)],
+                next: None,
+                etag: Some("E".into()),
+            }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('f'),
+            commits: vec![commit('f', 'e'), commit('e', 'd')],
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('f'), PrLink::None)]));
+        quiet_runs(&state);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(chain_of(&cache).await, (vec!['f'], None), "pruned to `f`");
+
+        // The older push of `b` arrives; the walk from the tip stops at
+        // ten pages, at `4`.
+        cache
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: 7,
+                    events: vec![ev(1, "push", "refs/heads/main", 'a', 'b', 120 * MIN)],
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                clock(),
+                clock(),
+            )
+            .await
+            .unwrap();
+        deep_first_sync(&state);
+        {
+            let mut a = state.activity.lock().unwrap();
+            a.clear();
+            a.push_back(Ok(ActivityPage::NotModified));
+        }
+        state.merged.lock().unwrap().clear();
+        state.commit_prs.lock().unwrap().clear();
+        tokio::time::sleep(5 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let f = feed(&cache).await;
+        assert_eq!((rows(&f), f.unreached), (vec!['f'], 1));
+        let (chain, frontier) = chain_of(&cache).await;
+        assert_eq!(chain, ['f', 'e', 'd', 'c', '9', '8', '7', '6', '5', '4']);
+        assert_eq!(frontier, Some('4'));
+
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state
+            .below
+            .lock()
+            .unwrap()
+            .push_back(Ok(Some(below_four())));
+        state.between.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('b'), PrLink::None)]));
+        quiet_runs(&state);
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('f'),
+            commits: vec![commit('f', 'e')],
+            next: Some("older".into()),
+        }));
+        tokio::time::sleep(5 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let f = feed(&cache).await;
+        assert_eq!((rows(&f), f.unreached), (vec!['f', 'b'], 0));
+    }
+
+    /// NEX-175: a failed read of releases on the first sync leaves no
+    /// chain from releases. The walk's own chain is stored instead, so
+    /// the frontier is kept and a later sync reads on.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_read_of_releases_still_keeps_the_frontier() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-below-tags").await;
+        deep_first_sync(&state);
+        state.tags.lock().unwrap().push_back(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let (chain, frontier) = chain_of(&cache).await;
+        assert_eq!((chain.len(), frontier), (10, Some('4')));
+    }
+
+    /// The chain below `from`, one commit a page: `from` on the first
+    /// page, then each next char.
+    fn pages_below(chars: &[char]) -> Vec<Result<Option<crate::landed::HistoryPage>>> {
+        chars
+            .windows(2)
+            .map(|w| {
+                Ok(Some(crate::landed::HistoryPage {
+                    commits: vec![commit(w[0], w[1])],
+                    next: Some("deeper".into()),
+                }))
+            })
+            .collect()
+    }
+
+    /// NEX-175: a push whose `before` is off the chain (a merge with the
+    /// old tip as its second parent) runs off every read. The frontier
+    /// moves on below it rather than reading the same pages each sync;
+    /// the push stays unreached.
+    #[tokio::test(start_paused = true)]
+    async fn a_walk_that_never_ends_does_not_pin_the_frontier() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-below-pinned").await;
+        deep_first_sync(&state);
+        {
+            let mut a = state.activity.lock().unwrap();
+            let Some(Ok(ActivityPage::Page { events, .. })) = a.back_mut() else {
+                unreachable!()
+            };
+            events[1] = ev(1, "push", "refs/heads/main", 'z', 'b', 120 * MIN);
+        }
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let chars = ['4', '3', 'b', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n'];
+        for (from, then) in [(0, 'b'), (2, 'o')] {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            quiet_runs(&state);
+            let mut pages: Vec<char> = chars[from..].to_vec();
+            pages.extend(['o', 'p', 'q']);
+            state
+                .below
+                .lock()
+                .unwrap()
+                .extend(pages_below(&pages[..=MAX_PAGES]));
+            tokio::time::sleep(5 * MIN).await;
+            crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+                .await
+                .unwrap();
+            state.below.lock().unwrap().clear();
+            assert_eq!(chain_of(&cache).await.1, Some(then));
+        }
+        let f = feed(&cache).await;
+        assert_eq!((rows(&f), f.unreached), (vec!['f'], 1));
+    }
+
+    const MAX_PAGES: usize = crate::landed::MAX_HISTORY_PAGES;
+
+    /// NEX-175: a sync that only reads below finds `b`, then reads the tip
+    /// to check the frontier, even in a repo with no release to place. A
+    /// force push replaced the whole chain: nothing found below is stored.
+    /// A failed read of releases also leaves the finds for a later sync.
+    #[tokio::test(start_paused = true)]
+    async fn finds_below_are_checked_against_the_tip() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-below-check").await;
+        deep_first_sync(&state);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let tip = |page: MainHistory| {
+            state.history.lock().unwrap().push_back(Ok(page));
+        };
+        let again = || {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state
+                .below
+                .lock()
+                .unwrap()
+                .push_back(Ok(Some(below_four())));
+            state.between.lock().unwrap().push_back(Ok(MergedPrs {
+                prs: vec![],
+                complete: true,
+            }));
+            state
+                .commit_prs
+                .lock()
+                .unwrap()
+                .push_back(Ok(vec![(o('b'), PrLink::None)]));
+            quiet_runs(&state);
+        };
+        // The releases read fails: `b` waits, the frontier stays.
+        again();
+        tip(MainHistory {
+            branch: "main".into(),
+            tip: o('f'),
+            commits: vec![commit('f', 'e')],
+            next: Some("older".into()),
+        });
+        state.tags.lock().unwrap().push_back(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        tokio::time::sleep(5 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let f = feed(&cache).await;
+        assert_eq!((rows(&f), f.unreached), (vec!['f'], 1));
+        assert_eq!(chain_of(&cache).await.1, Some('4'));
+
+        // The tip no longer meets the chain: a force push replaced it.
+        again();
+        tip(MainHistory {
+            branch: "main".into(),
+            tip: o('2'),
+            commits: vec![
+                commit('2', '1'),
+                MainCommit {
+                    parent: None,
+                    ..commit('1', '0')
+                },
+            ],
+            next: None,
+        });
+        tokio::time::sleep(20 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(state.below_calls.lock().unwrap().len(), 2);
+        let f = feed(&cache).await;
+        assert_eq!((rows(&f), f.unreached), (vec!['f'], 1));
+        assert_eq!(chain_of(&cache).await, (vec!['2', '1'], None));
+    }
+
+    /// NEX-175: a failed read below the frontier fails the repo's landed
+    /// sync, which the feed shows, and keeps everything: the event stays
+    /// unreached, the frontier stays, and the next sync reads there again.
+    /// A rate limit stops the whole sync and changes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_read_below_the_walk_keeps_the_frontier() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-below-fail").await;
+        deep_first_sync(&state);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let before = (feed(&cache).await, chain_of(&cache).await);
+        for error in [
+            Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 502".into(),
+            },
+            Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 300,
+            },
+        ] {
+            let stops = error.stops_all();
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state.below.lock().unwrap().push_back(Err(error));
+            tokio::time::sleep(5 * MIN).await;
+            let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock).await;
+            assert_eq!(w.is_err(), stops);
+            if let Ok(w) = w {
+                assert_eq!(w.failed.len(), 1, "the repo's landed sync failed");
+            }
+            let f = feed(&cache).await;
+            assert_eq!(rows(&f), rows(&before.0));
+            assert_eq!((f.unreached, f.failing), (1, 1));
+            assert_eq!(chain_of(&cache).await, before.1);
+        }
+        assert_eq!(state.below_calls.lock().unwrap().len(), 2);
+    }
+
+    /// NEX-175: below the frontier, a page whose first parents were all
+    /// committed over a day before the oldest unreached landing ends the
+    /// walk: that push is not on the branch. It stays unreached, and no
+    /// later sync reads there again.
+    #[tokio::test(start_paused = true)]
+    async fn a_walk_below_stops_at_commits_older_than_its_landings() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-below-old").await;
+        deep_first_sync(&state);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let old = clock() - ms_of(120 * MIN) - ms_of(crate::landed::DEEP_SLACK) - 1;
+        let page = |at: i64| crate::landed::HistoryPage {
+            commits: ['4', '3', '2']
+                .windows(2)
+                .map(|w| MainCommit {
+                    committed_at_ms: Some(at),
+                    ..commit(w[0], w[1])
+                })
+                .collect(),
+            next: Some("deeper".into()),
+        };
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        quiet_runs(&state);
+        // One day before the landing: it could still be the push's.
+        state
+            .below
+            .lock()
+            .unwrap()
+            .extend([Ok(Some(page(old + 2))), Ok(Some(page(old)))]);
+        tokio::time::sleep(5 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        let calls = state.below_calls.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            [(o('4'), None), (o('4'), Some("deeper".into()))],
+            "two pages, then the stop"
+        );
+        let f = feed(&cache).await;
+        assert_eq!((rows(&f), f.unreached), (vec!['f'], 1));
+        assert_eq!(chain_of(&cache).await.1, None);
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        quiet_runs(&state);
+        tokio::time::sleep(5 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(state.below_calls.lock().unwrap().len(), 2);
+    }
+
+    /// NEX-175: a force push that replaced the whole stored chain also
+    /// replaced the frontier. What the walk below it found is not on the
+    /// branch: nothing of it is stored, and the push stays unreached.
+    #[tokio::test(start_paused = true)]
+    async fn a_force_push_past_the_frontier_drops_what_was_found_below() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-below-force").await;
+        deep_first_sync(&state);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(3, "force_push", "refs/heads/main", 'f', '2', 30 * MIN)],
+                next: None,
+                etag: Some("E2".into()),
+            }));
+        // The new branch: `2` on `1`, a root. It meets no stored commit.
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('2'),
+            commits: vec![
+                commit('2', '1'),
+                MainCommit {
+                    parent: None,
+                    ..commit('1', '0')
+                },
+            ],
+            next: None,
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('2'), PrLink::None)]));
+        state
+            .below
+            .lock()
+            .unwrap()
+            .push_back(Ok(Some(below_four())));
+        state.between.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('b'), PrLink::None)]));
+        quiet_runs(&state);
+        tokio::time::sleep(5 * MIN).await;
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(state.below_calls.lock().unwrap().len(), 1, "it read below");
+        let f = feed(&cache).await;
+        assert_eq!(rows(&f), ['2', 'f']);
+        assert_eq!(f.unreached, 1);
+        assert_eq!(chain_of(&cache).await, (vec!['2'], None));
     }
 
     /// A repo where nothing landed in reach is read, not waiting: the

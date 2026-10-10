@@ -258,6 +258,26 @@ pub trait Provider {
         after: Option<String>,
     ) -> impl Future<Output = Result<crate::landed::MainHistory>> + Send;
 
+    /// One page of the history from `oid`, a commit of the repo: the
+    /// commit and its ancestors, newest first (NEX-175). `after`: the
+    /// cursor of an older page. `None`: the repo has no such commit.
+    fn history_from(
+        &self,
+        repo_node_id: &str,
+        oid: &str,
+        after: Option<String>,
+    ) -> impl Future<Output = Result<Option<crate::landed::HistoryPage>>> + Send;
+
+    /// PRs merged into `branch` from `from_ms` to `to_ms`, by the host's
+    /// search (NEX-175). The list may stop before the last match.
+    fn merged_prs_between(
+        &self,
+        full_name: &str,
+        branch: &str,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> impl Future<Output = Result<crate::landed::MergedPrs>> + Send;
+
     /// PRs merged into `branch`, newest updated first, back to `since_ms`.
     fn merged_prs(
         &self,
@@ -504,6 +524,26 @@ impl<P: Provider> Provider for Guarded<P> {
         after: Option<String>,
     ) -> impl Future<Output = Result<crate::landed::MainHistory>> + Send {
         self.inner.main_history(repo_node_id, after)
+    }
+
+    fn history_from(
+        &self,
+        repo_node_id: &str,
+        oid: &str,
+        after: Option<String>,
+    ) -> impl Future<Output = Result<Option<crate::landed::HistoryPage>>> + Send {
+        self.inner.history_from(repo_node_id, oid, after)
+    }
+
+    fn merged_prs_between(
+        &self,
+        full_name: &str,
+        branch: &str,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> impl Future<Output = Result<crate::landed::MergedPrs>> + Send {
+        self.inner
+            .merged_prs_between(full_name, branch, from_ms, to_ms)
     }
 
     fn merged_prs(

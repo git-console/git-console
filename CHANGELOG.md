@@ -102,6 +102,12 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- `:landed` reaches 30 days on busy repos too (NEX-175). A sync read at
+  most 1,000 commits from the tip, so older landings stayed "too deep in
+  the history" for good. Later syncs now read on below where the last
+  walk stopped, within the same 10 pages per repo, and their PRs come
+  from one search by merge time: 0.8 s per 50 PRs, against 6 s per 25
+  commits before. vscode's 30 days take about 3 syncs.
 - On a first run, an open activity or landed feed syncs your world as
   soon as your sections show a repo (NEX-185): the first events came at
   6.6 s, not 26 s (cli/cli, median of 3). Before, the world sync waited for the section's whole

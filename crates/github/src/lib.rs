@@ -249,6 +249,25 @@ impl Provider for GitHub {
         landed::history(&self.client, repo_node_id, after).await
     }
 
+    async fn history_from(
+        &self,
+        repo_node_id: &str,
+        oid: &str,
+        after: Option<String>,
+    ) -> Result<Option<ngt_core::landed::HistoryPage>> {
+        landed::history_from(&self.client, repo_node_id, oid, after).await
+    }
+
+    async fn merged_prs_between(
+        &self,
+        full_name: &str,
+        branch: &str,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Result<ngt_core::landed::MergedPrs> {
+        landed::merged_between(&self.client, full_name, branch, from_ms, to_ms).await
+    }
+
     async fn merged_prs(
         &self,
         repo_node_id: &str,

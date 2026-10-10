@@ -2293,6 +2293,7 @@ mod landed {
                 headline: "Merge pull request #14517 from cli/bagtoad/readme-seo".into(),
                 author_login: None,
                 reverts: None,
+                committed_at_ms: None,
             }
         );
     }
@@ -2329,6 +2330,112 @@ mod landed {
             h.commits[0].parent.as_deref(),
             Some("9eb4db2ba89017ea9dbcaed4f712dc4881f7f37b")
         );
+    }
+
+    /// NEX-175: the history from a stored commit down, with each commit's
+    /// time (cli/cli, 2026-10-10, cut to 3). A commit the repo does not
+    /// have is `None`, as GitHub answers it: `object: null`.
+    #[tokio::test]
+    async fn history_from_a_commit_is_read_with_commit_times() {
+        let (server, gh) = setup().await;
+        let from = "1863cb7c0f1d27e9479a95edb30ba97fcc6c01b1";
+        let answer: Value =
+            serde_json::from_str(include_str!("fixtures/history_from_cli.json")).unwrap();
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "oid": from, "after": null } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let page = gh.history_from("R_1", from, None).await.unwrap().unwrap();
+        let commits: Vec<(&str, Option<&str>, Option<i64>)> = page
+            .commits
+            .iter()
+            .map(|c| {
+                (
+                    &c.oid[..7],
+                    c.parent.as_deref().map(|p| &p[..7]),
+                    c.committed_at_ms,
+                )
+            })
+            .collect();
+        // 2026-09-29T17:42:56Z and 16:33:57Z.
+        assert_eq!(
+            commits,
+            [
+                ("1863cb7", Some("0706fa4"), Some(1_790_703_776_000)),
+                ("b628904", Some("3bc352e"), Some(1_790_699_637_000)),
+                ("3bc352e", Some("0706fa4"), Some(1_790_699_637_000)),
+            ]
+        );
+        assert_eq!(page.next.as_deref(), Some(format!("{from} 2").as_str()));
+
+        let missing = "0".repeat(40);
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "oid": missing } }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "__typename": "Repository", "object": null } } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(gh.history_from("R_1", &missing, None).await.unwrap(), None);
+        // Not an object ID: never sent.
+        assert!(gh.history_from("R_1", "trunk", None).await.is_err());
+    }
+
+    /// NEX-175: PRs merged in a time window come from one search (cli/cli,
+    /// 2026-10-10). The window goes out as UTC times; a PR into another
+    /// branch is left out. A name the query cannot hold as it is is not
+    /// searched: the caller asks per commit.
+    #[tokio::test]
+    async fn merged_prs_in_a_window_come_from_a_search() {
+        let (server, gh) = setup().await;
+        let answer: Value =
+            serde_json::from_str(include_str!("fixtures/merged_search_cli.json")).unwrap();
+        let q = "repo:cli/cli is:pr is:merged base:trunk \
+                 merged:2026-09-29T12:00:00Z..2026-09-30T18:00:00Z";
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "q": q, "after": null } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // 2026-09-29T12:00:00Z to 2026-09-30T18:00:00Z, and a fraction.
+        let got = gh
+            .merged_prs_between("cli/cli", "trunk", 1_790_683_200_000, 1_790_791_200_999)
+            .await
+            .unwrap();
+        let prs: Vec<(u64, &str)> = got
+            .prs
+            .iter()
+            .map(|p| (p.number, &p.merge_oid[..7]))
+            .collect();
+        assert_eq!(
+            prs,
+            [(14553, "1863cb7"), (14540, "0f6de7b"), (14519, "0706fa4")]
+        );
+        assert!(got.complete);
+        assert_eq!(got.prs[0].facts.author_login.as_deref(), Some("BagToad"));
+
+        for (repo, branch) in [
+            ("cli/cli", "main base:x"),
+            ("cli/cli is:open", "trunk"),
+            ("cli", "trunk"),
+        ] {
+            let got = gh
+                .merged_prs_between(repo, branch, 1_790_683_200_000, 1_790_791_200_000)
+                .await
+                .unwrap();
+            assert!(got.prs.is_empty() && !got.complete, "{repo} {branch}");
+        }
     }
 
     /// Pages go on until a PR was updated before the time asked for; that
@@ -2694,6 +2801,8 @@ mod landed {
                 runs_full: true,
                 chain: None,
                 releases: None,
+                frontier: ngt_core::landed::Frontier::Keep,
+                chain_below: None,
             };
             cache.record_landed(landed, at, at).await.unwrap();
         }

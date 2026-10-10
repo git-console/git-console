@@ -2666,11 +2666,11 @@ pub(super) fn landed_work(
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let node_id: String = tx
+    let (node_id, full_name): (String, String) = tx
         .query_row(
-            "SELECT node_id FROM repos WHERE repo_db_id = ?1",
+            "SELECT node_id, full_name FROM repos WHERE repo_db_id = ?1",
             [repo],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|e| Error::cache("read repo for landed", e))?;
     let (
@@ -2700,22 +2700,35 @@ pub(super) fn landed_work(
         .optional()
         .map_err(|e| Error::cache("read landed sync", e))?
         .unwrap_or_default();
+    let branch: Option<String> = branch;
+    let frontier: Option<String> = tx
+        .query_row(
+            "SELECT frontier_oid FROM landed_sync WHERE repo_db_id = ?1",
+            [repo],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the landed frontier", e))?
+        .flatten();
     let kinds =
         serde_json::to_string(&LANDING_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
+    // Not mapped yet (`state` NULL), or not reached (NEX-175): those only
+    // on the known default branch.
     let mut stmt = tx
         .prepare(
             "SELECT e.event_key, e.kind, e.git_ref, e.before_oid, e.after_oid, e.actor_login,
                     e.actor_db_id, e.occurred_at, e.occurred_at_ms
              FROM events e
+             LEFT JOIN landed_events l ON l.event_key = e.event_key
              WHERE e.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
                AND e.kind IN (SELECT value FROM json_each(?3))
                AND (?4 IS NULL OR e.git_ref = 'refs/heads/' || ?4)
-               AND NOT EXISTS (SELECT 1 FROM landed_events l WHERE l.event_key = e.event_key)
+               AND l.state IS ?5
              ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC",
         )
         .map_err(|e| Error::cache("prepare landed work", e))?;
-    let unmapped = stmt
-        .query_map(params![repo, from_ms, kinds, branch], |r| {
+    let mut events = |state: Option<&str>| {
+        stmt.query_map(params![repo, from_ms, kinds, branch, state], |r| {
             Ok(crate::events::EventRecord {
                 key: r.get(0)?,
                 repo_db_id,
@@ -2731,7 +2744,14 @@ pub(super) fn landed_work(
         })
         .map_err(|e| Error::cache("read landed work", e))?
         .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| Error::cache("read landed work row", e))?;
+        .map_err(|e| Error::cache("read landed work row", e))
+    };
+    let unmapped = events(None)?;
+    let unreached = if branch.is_some() {
+        events(Some(crate::landed::EventState::Unreached.as_str()))?
+    } else {
+        Vec::new()
+    };
     drop(stmt);
     let active: bool = tx
         .query_row(
@@ -2775,12 +2795,15 @@ pub(super) fn landed_work(
         .map_err(|e| Error::cache("read unsettled runs", e))?;
     Ok(LandedWork {
         node_id,
+        full_name,
         branch,
         push_etag,
         queue_etag,
         push_since_ms,
         queue_since_ms,
         unmapped,
+        unreached,
+        frontier,
         active,
         landed_oids,
         chain,

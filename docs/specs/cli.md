@@ -377,7 +377,8 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   what makes the feed partial, in the TUI's words (NEX-110): repos that
   failed to sync, releases that failed to sync, repos not synced yet, a
   history complete only from some time, landings not read yet, and
-  landings too deep in the history. A whole feed has no such line.
+  landings too deep in the history (later syncs read on below, NEX-175).
+  A whole feed has no such line.
 - **Untrusted text:** host text is cleaned of control, bidi and invisible
   characters, and of text hidden in Unicode Tags and the Variation
   Selectors Supplement (NEX-77). `meta.untrusted_fields` names the fields

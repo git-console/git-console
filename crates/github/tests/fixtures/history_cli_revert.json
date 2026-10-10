@@ -14,6 +14,7 @@
       "nodes": [
        {
         "oid": "0cf1092493af067646fc5f3db9421c6a6ec9c938",
+        "committedDate": "2026-09-15T14:11:20Z",
         "messageHeadline": "Merge pull request #14462 from cli/revert-14437-williammartin-apple-c\u2026",
         "messageBody": "\u2026odesign-action\n\nRevert \"Use internal Apple codesign action\"",
         "parents": {
@@ -36,6 +37,7 @@
        },
        {
         "oid": "189706bccb1686c68fb73c5bd9013358320a9e71",
+        "committedDate": "2026-09-15T14:00:36Z",
         "messageHeadline": "Revert \"Use internal Apple codesign action (#14437)\"",
         "messageBody": "This reverts commit 38316c1c4f275030e3df6666382922e75410d68b.",
         "parents": {
@@ -54,6 +56,7 @@
        },
        {
         "oid": "9eb4db2ba89017ea9dbcaed4f712dc4881f7f37b",
+        "committedDate": "2026-09-15T13:30:23Z",
         "messageHeadline": "Merge pull request #14461 from cli/bump-go-gh",
         "messageBody": "Bump github.com/cli/go-gh/v2 to v2.16.1",
         "parents": {

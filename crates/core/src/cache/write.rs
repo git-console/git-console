@@ -2472,14 +2472,43 @@ pub(super) fn record_landed(
             .map_err(|e| Error::cache("store releases state", e))?;
         }
     }
-    // Chain rows below the oldest commit landed in reach: no answer needs
-    // them any more.
+    if let Some(b) = &l.chain_below {
+        record_chain_below(&tx, repo, b)?;
+    }
+    match &l.frontier {
+        crate::landed::Frontier::Keep => {}
+        crate::landed::Frontier::Clear => {
+            tx.execute(
+                "UPDATE landed_sync SET frontier_oid = NULL WHERE repo_db_id = ?1",
+                [repo],
+            )
+            .map_err(|e| Error::cache("clear the landed frontier", e))?;
+        }
+        // Only a commit the stored chain holds: without the chain (a
+        // failed read of releases) the frontier stays where it was.
+        crate::landed::Frontier::Set(oid) => {
+            tx.execute(
+                "UPDATE landed_sync SET frontier_oid = ?2
+                 WHERE repo_db_id = ?1
+                   AND EXISTS (SELECT 1 FROM main_chain WHERE repo_db_id = ?1 AND oid = ?2)",
+                params![repo, oid],
+            )
+            .map_err(|e| Error::cache("store the landed frontier", e))?;
+        }
+    }
+    // Chain rows below the oldest commit landed in reach, and below the
+    // frontier (NEX-175): no answer needs them any more.
     tx.execute(
         "DELETE FROM main_chain WHERE repo_db_id = ?1 AND seq < (
-           SELECT min(mc.seq) FROM main_chain mc
-           JOIN landed_commits c ON c.repo_db_id = mc.repo_db_id AND c.oid = mc.oid
-           JOIN events e ON e.event_key = c.event_key
-           WHERE mc.repo_db_id = ?1 AND e.occurred_at_ms >= ?2)",
+           SELECT min(seq) FROM (
+             SELECT mc.seq FROM main_chain mc
+             JOIN landed_commits c ON c.repo_db_id = mc.repo_db_id AND c.oid = mc.oid
+             JOIN events e ON e.event_key = c.event_key
+             WHERE mc.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+             UNION ALL
+             SELECT mc.seq FROM main_chain mc
+             JOIN landed_sync s ON s.repo_db_id = mc.repo_db_id AND s.frontier_oid = mc.oid
+             WHERE mc.repo_db_id = ?1))",
         params![repo, now_ms - crate::landed::REACH.as_millis() as i64],
     )
     .map_err(|e| Error::cache("remove old chain rows", e))?;
@@ -2572,6 +2601,63 @@ fn record_chain(
             .execute(params![repo, oid, seq])
             .map_err(|e| Error::cache(format!("store chain commit {oid}"), e))?;
     }
+    Ok(())
+}
+
+/// Put the chain read below the stored chain under its lowest row
+/// (NEX-175), if that row is still the lowest. Numbers stay above 0: when
+/// they would not, every row and every placed tag moves up first. Tags
+/// placed below the chain may sit on the new rows: they are placed again.
+fn record_chain_below(
+    tx: &rusqlite::Transaction<'_>,
+    repo: i64,
+    b: &crate::landed::ChainBelow,
+) -> Result<()> {
+    let (bottom, low, top): (Option<String>, Option<i64>, Option<i64>) = tx
+        .query_row(
+            "SELECT (SELECT oid FROM main_chain WHERE repo_db_id = ?1 ORDER BY seq LIMIT 1),
+                    min(seq), max(seq)
+             FROM main_chain WHERE repo_db_id = ?1",
+            [repo],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|e| Error::cache("read the chain's lowest row", e))?;
+    let (Some(bottom), Some(mut low), Some(top)) = (bottom, low, top) else {
+        return Ok(());
+    };
+    if bottom != b.bottom {
+        return Ok(());
+    }
+    let n = i64::try_from(b.rows.len()).map_err(|_| Error::Internal("chain too long".into()))?;
+    if low - n < 1 {
+        // Every new number is above every old one: no two rows meet.
+        let shift = top + n;
+        tx.execute(
+            "UPDATE main_chain SET seq = seq + ?2 WHERE repo_db_id = ?1",
+            params![repo, shift],
+        )
+        .map_err(|e| Error::cache("move the branch chain up", e))?;
+        tx.execute(
+            "UPDATE release_tags SET base_seq = base_seq + ?2
+             WHERE repo_db_id = ?1 AND base_seq > 0",
+            params![repo, shift],
+        )
+        .map_err(|e| Error::cache("move release places up", e))?;
+        low += shift;
+    }
+    let mut insert = tx
+        .prepare_cached("INSERT INTO main_chain (repo_db_id, oid, seq) VALUES (?1, ?2, ?3)")
+        .map_err(|e| Error::cache("prepare the branch chain", e))?;
+    for (i, oid) in (1..).zip(&b.rows) {
+        insert
+            .execute(params![repo, oid, low - i])
+            .map_err(|e| Error::cache(format!("store chain commit {oid}"), e))?;
+    }
+    tx.execute(
+        "UPDATE release_tags SET base_seq = NULL WHERE repo_db_id = ?1 AND base_seq = 0",
+        [repo],
+    )
+    .map_err(|e| Error::cache("reset release places below the chain", e))?;
     Ok(())
 }
 

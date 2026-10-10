@@ -2145,6 +2145,153 @@ async fn the_release_schema_rejects_bad_rows() {
     }
 }
 
+/// NEX-175: the chain read below goes under the stored chain's lowest
+/// row. When numbers would reach 0, every row and placed tag moves up
+/// first; a tag placed below the chain is placed again. A read that began
+/// at another lowest row adds nothing. The frontier is always a chain
+/// commit: the schema refuses another, and it goes with its row.
+#[tokio::test]
+async fn a_chain_read_below_goes_under_the_lowest_row() {
+    use crate::landed::{ChainBelow, Frontier, RepoLanded};
+    let dir = Dir::new("chain-below");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let path = cache.path().to_owned();
+    let o = |c: char| c.to_string().repeat(40);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys = ON;
+         INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1), (8, 'R_8', 'o/s', 0, 1);
+         INSERT INTO main_chain (repo_db_id, oid, seq)
+           VALUES (7, '{c}', 3), (7, '{b}', 2), (7, '{a}', 1);
+         INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
+           VALUES (7, 'v1', '{b}', 1, 0, 0, 2), (7, 'v0', '{d}', 1, 0, 0, 0);
+         INSERT INTO landed_sync (repo_db_id, last_attempt_ms) VALUES (7, 1);",
+        a = o('a'),
+        b = o('b'),
+        c = o('c'),
+        d = o('d'),
+    ))
+    .unwrap();
+    let below = |bottom: char, rows: &[char], frontier: Frontier| RepoLanded {
+        repo_db_id: 7,
+        branch: Some("main".into()),
+        commits: vec![],
+        events: vec![],
+        runs: vec![],
+        push: None,
+        queue: None,
+        runs_full: false,
+        chain: None,
+        releases: None,
+        frontier,
+        chain_below: Some(ChainBelow {
+            bottom: o(bottom),
+            rows: rows.iter().map(|c| o(*c)).collect(),
+        }),
+    };
+    let state = || {
+        let chain: Vec<(char, i64)> = conn
+            .prepare("SELECT oid, seq FROM main_chain WHERE repo_db_id = 7 ORDER BY seq DESC")
+            .unwrap()
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.map(|(o, s)| (o.chars().next().unwrap(), s)).unwrap())
+            .collect();
+        let tags: Vec<(String, Option<i64>)> = conn
+            .prepare("SELECT name, base_seq FROM release_tags WHERE repo_db_id = 7 ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let frontier: Option<String> = conn
+            .query_row(
+                "SELECT frontier_oid FROM landed_sync WHERE repo_db_id = 7",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (chain, tags, frontier.map(|f| f.chars().next().unwrap()))
+    };
+    cache
+        .record_landed(below('a', &['9', '8'], Frontier::Set(o('8'))), 2, 2)
+        .await
+        .unwrap();
+    let moved = (
+        vec![('c', 8), ('b', 7), ('a', 6), ('9', 5), ('8', 4)],
+        vec![("v0".to_owned(), None), ("v1".to_owned(), Some(7))],
+        Some('8'),
+    );
+    assert_eq!(state(), moved);
+    // `a` is no longer the lowest row; `7` is not a chain commit.
+    cache
+        .record_landed(below('a', &['7'], Frontier::Set(o('7'))), 3, 3)
+        .await
+        .unwrap();
+    assert_eq!(state(), moved);
+    for sql in [
+        format!("UPDATE landed_sync SET frontier_oid = '{}'", o('7')),
+        "UPDATE landed_sync SET frontier_oid = 'short'".into(),
+        format!(
+            "INSERT INTO landed_sync (repo_db_id, last_attempt_ms, frontier_oid)
+             VALUES (8, 1, '{}')",
+            o('c')
+        ),
+    ] {
+        assert!(conn.execute(&sql, []).is_err(), "accepted: {sql}");
+    }
+    conn.execute("DELETE FROM main_chain WHERE seq = 4", [])
+        .unwrap();
+    assert_eq!(state().2, None, "it went with its row");
+}
+
+/// NEX-175: a cache from before step 39 holds unreached events with no
+/// frontier, which no sync would read again. The upgrade forgets that
+/// they were not reached, so the next sync maps them again; done events
+/// stay done.
+#[tokio::test]
+async fn unreached_events_are_mapped_again_after_the_upgrade() {
+    let dir = Dir::new("unreached-upgrade");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1);
+         INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, occurred_at,
+                             occurred_at_ms, fetched_at_ms, seq)
+           VALUES ('activity:1', 7, 'push', 'refs/heads/main', '{a}', 't', 1, 1, 1),
+                  ('activity:2', 7, 'push', 'refs/heads/main', '{a}', 't', 2, 2, 2);
+         INSERT INTO landed_events (event_key, state)
+           VALUES ('activity:1', 'unreached'), ('activity:2', 'done');
+         DROP TRIGGER main_chain_frontier_goes; DROP TRIGGER landed_frontier_stays_on_chain;
+         DROP TRIGGER landed_frontier_on_chain; ALTER TABLE landed_sync DROP COLUMN frontier_oid;
+         PRAGMA user_version = 38;",
+        a = "a".repeat(40)
+    ))
+    .unwrap();
+    drop(conn);
+    drop(Cache::open(&dir.0, &owner(1, "repo")).unwrap());
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let states: Vec<(String, String)> = conn
+        .prepare("SELECT event_key, state FROM landed_events ORDER BY event_key")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(states, [("activity:2".to_owned(), "done".to_owned())]);
+    let events: i64 = conn
+        .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(events, 2, "the events stay");
+}
+
 /// NEX-59: a failed sync of a section changes its members and PR rows in
 /// no way; only the attempt and the error are new.
 #[tokio::test]
@@ -2196,10 +2343,12 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 38 to 3, as a cache from an older release would be.
+    // Undo steps 39 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP INDEX pr_head; DROP INDEX pr_commits_oid;
+        "DROP TRIGGER main_chain_frontier_goes; DROP TRIGGER landed_frontier_stays_on_chain;
+         DROP TRIGGER landed_frontier_on_chain; ALTER TABLE landed_sync DROP COLUMN frontier_oid;
+         DROP INDEX pr_head; DROP INDEX pr_commits_oid;
          ALTER TABLE workflow_runs DROP COLUMN failed_attempt;
          ALTER TABLE workflow_runs DROP COLUMN updated_at_ms;
          ALTER TABLE workflow_runs DROP COLUMN started_at_ms;
@@ -3827,6 +3976,8 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
         runs_full: false,
         chain: None,
         releases: None,
+        frontier: crate::landed::Frontier::Keep,
+        chain_below: None,
     };
     cache
         .record_landed(landed("completed", 1), t, t)
@@ -3892,6 +4043,8 @@ fn runs_landed(runs: Vec<crate::landed::WorkflowRun>, etag: &str) -> crate::land
         runs_full: false,
         chain: None,
         releases: None,
+        frontier: crate::landed::Frontier::Keep,
+        chain_below: None,
     }
 }
 
@@ -4458,6 +4611,8 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
                 runs_full: false,
                 chain: None,
                 releases: None,
+                frontier: crate::landed::Frontier::Keep,
+                chain_below: None,
             },
             at + 10,
             at + 10,
@@ -4770,6 +4925,8 @@ mod search_more {
             runs_full: false,
             chain: None,
             releases: None,
+            frontier: crate::landed::Frontier::Keep,
+            chain_below: None,
         };
         cache.record_landed(landed, now, now).await.unwrap();
     }
@@ -5818,6 +5975,8 @@ async fn an_old_busy_cache_reads_fast() {
                     runs_full: true,
                     chain: None,
                     releases: None,
+                    frontier: crate::landed::Frontier::Keep,
+                    chain_below: None,
                 },
                 NOW,
                 NOW,
@@ -5971,6 +6130,8 @@ mod flow_rows {
             runs_full: false,
             chain: None,
             releases: None,
+            frontier: crate::landed::Frontier::Keep,
+            chain_below: None,
         }
     }
 

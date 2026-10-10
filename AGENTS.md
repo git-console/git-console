@@ -912,6 +912,16 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   each runtime through `block_on` in `main.rs`, which calls
   `child::stop_all` first: a dropped tokio runtime waits for its
   blocking tasks, and a gh on a locked keyring held the exit for 60 s.
+- Landed history (NEX-175, 2026-10-10): a busy branch holds more than
+  one sync's 1,000 commits in 30 days (vscode 2,450, nixpkgs 16,475).
+  `object(oid:) { history }` reads below a stored commit at 1 point a
+  page, the same answer in every sync. `landed_sync.frontier_oid` must
+  be a `main_chain` row (triggers): a walk that sets it must also put
+  its chain under the stored one, which is pruned to the oldest landing.
+  A test whose first sync starts with an empty chain hides that; the
+  live run found it. Merged PRs ordered by update time do not reach
+  two-week-old merges there; search `merged:<from>..<to>` takes UTC
+  times (0.8 s per 50 PRs), `associatedPullRequests` 6 s per 25 commits.
 - `mergeStateStatus` never says DRAFT (deprecated since 2021): a draft
   that no rule blocks reads CLEAN or UNSTABLE (2 and 10 of 16 public
   drafts, 2026-10-08). A merged or closed PR reads UNKNOWN for good:

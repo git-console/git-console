@@ -1,0 +1,79 @@
+{
+ "data": {
+  "node": {
+   "__typename": "Repository",
+   "object": {
+    "__typename": "Commit",
+    "history": {
+     "pageInfo": {
+      "hasNextPage": true,
+      "endCursor": "1863cb7c0f1d27e9479a95edb30ba97fcc6c01b1 2"
+     },
+     "nodes": [
+      {
+       "oid": "1863cb7c0f1d27e9479a95edb30ba97fcc6c01b1",
+       "committedDate": "2026-09-29T17:42:56Z",
+       "messageHeadline": "Merge pull request #14553 from cli/bagtoad/remove-host-versions-from-\u2026",
+       "messageBody": "\u2026help\n\nRemove host versions from `gh project item-list` help",
+       "parents": {
+        "nodes": [
+         {
+          "oid": "0706fa4d513426c0961720732198d6e0f7b54cdd",
+          "messageBody": "\u2026pport\n\nDocument search operator support in `gh search` help"
+         },
+         {
+          "oid": "b6289046c5b1db0220ffdd472e480387534d01c3",
+          "messageBody": "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
+         }
+        ]
+       },
+       "author": {
+        "user": {
+         "login": "BagToad"
+        }
+       }
+      },
+      {
+       "oid": "b6289046c5b1db0220ffdd472e480387534d01c3",
+       "committedDate": "2026-09-29T16:33:57Z",
+       "messageHeadline": "Remove extra blank line in search issues help",
+       "messageBody": "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+       "parents": {
+        "nodes": [
+         {
+          "oid": "3bc352e06367cdae0dc8e708b1f7ddf0aa24c7eb",
+          "messageBody": "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
+         }
+        ]
+       },
+       "author": {
+        "user": {
+         "login": "BagToad"
+        }
+       }
+      },
+      {
+       "oid": "3bc352e06367cdae0dc8e708b1f7ddf0aa24c7eb",
+       "committedDate": "2026-09-29T16:33:57Z",
+       "messageHeadline": "Remove host versions from project item-list help",
+       "messageBody": "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+       "parents": {
+        "nodes": [
+         {
+          "oid": "0706fa4d513426c0961720732198d6e0f7b54cdd",
+          "messageBody": "\u2026pport\n\nDocument search operator support in `gh search` help"
+         }
+        ]
+       },
+       "author": {
+        "user": {
+         "login": "BagToad"
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

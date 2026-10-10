@@ -872,6 +872,33 @@ ALTER TABLE workflow_runs ADD COLUMN failed_attempt INTEGER
 CREATE INDEX pr_commits_oid ON pr_commits (oid);
 CREATE INDEX pr_head ON pull_requests (repo_db_id, head_sha);
 "#,
+    // Step 39 (NEX-175): the chain commit a later landed sync reads the
+    // history on from, below what it read so far. It must be a row of the
+    // repo's stored chain; when that row goes (a force push, a prune), it
+    // goes too. NULL: nothing waits below. Events stored as unreached
+    // before this step have no frontier: they are mapped again, once.
+    r#"
+DELETE FROM landed_events WHERE state = 'unreached';
+ALTER TABLE landed_sync ADD COLUMN frontier_oid TEXT
+  CHECK (frontier_oid IS NULL OR length(frontier_oid) IN (40, 64));
+CREATE TRIGGER landed_frontier_on_chain BEFORE INSERT ON landed_sync
+  WHEN new.frontier_oid IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM main_chain WHERE repo_db_id = new.repo_db_id AND oid = new.frontier_oid)
+BEGIN
+  SELECT RAISE(ABORT, 'landed_sync.frontier_oid is not a chain commit');
+END;
+CREATE TRIGGER landed_frontier_stays_on_chain BEFORE UPDATE OF frontier_oid ON landed_sync
+  WHEN new.frontier_oid IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM main_chain WHERE repo_db_id = new.repo_db_id AND oid = new.frontier_oid)
+BEGIN
+  SELECT RAISE(ABORT, 'landed_sync.frontier_oid is not a chain commit');
+END;
+CREATE TRIGGER main_chain_frontier_goes AFTER DELETE ON main_chain
+BEGIN
+  UPDATE landed_sync SET frontier_oid = NULL
+  WHERE repo_db_id = old.repo_db_id AND frontier_oid = old.oid;
+END;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

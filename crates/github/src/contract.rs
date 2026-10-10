@@ -220,6 +220,29 @@ fn cases() -> Vec<Case> {
                 json!({ "id": CLI_REPO, "after": null }),
             ),
         },
+        // NEX-175: the history below a stored commit, cut to 3, and the
+        // PRs merged in a past window. Neither answer changes.
+        Case {
+            fixtures: &["history_from_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::HISTORY_FROM.into(),
+                json!({
+                    "id": CLI_REPO,
+                    "oid": "1863cb7c0f1d27e9479a95edb30ba97fcc6c01b1",
+                    "after": null,
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["merged_search_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::MERGED_SEARCH.into(),
+                json!({
+                    "q": "repo:cli/cli is:pr is:merged base:trunk merged:2026-09-29T12:00:00Z..2026-09-30T18:00:00Z",
+                    "after": null,
+                }),
+            ),
+        },
         // NEX-162: merged PRs with their title and author, cut to 5.
         Case {
             fixtures: &["merged_cli_trunk.json"],

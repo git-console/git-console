@@ -1,0 +1,48 @@
+{
+ "data": {
+  "search": {
+   "pageInfo": {
+    "hasNextPage": false,
+    "endCursor": "Y3Vyc29yOjM="
+   },
+   "nodes": [
+    {
+     "__typename": "PullRequest",
+     "number": 14553,
+     "baseRefName": "trunk",
+     "mergeCommit": {
+      "oid": "1863cb7c0f1d27e9479a95edb30ba97fcc6c01b1"
+     },
+     "title": "Remove host versions from `gh project item-list` help",
+     "author": {
+      "login": "BagToad"
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14540,
+     "baseRefName": "trunk",
+     "mergeCommit": {
+      "oid": "0f6de7b4f0aef53a94505efc2d57e87c578196f7"
+     },
+     "title": "Allow repo set-default --unset without an argument",
+     "author": {
+      "login": "williammartin"
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14519,
+     "baseRefName": "trunk",
+     "mergeCommit": {
+      "oid": "0706fa4d513426c0961720732198d6e0f7b54cdd"
+     },
+     "title": "Document search operator support in `gh search` help",
+     "author": {
+      "login": "waldyrious"
+     }
+    }
+   ]
+  }
+ }
+}

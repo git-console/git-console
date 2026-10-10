@@ -1,6 +1,13 @@
 //! GitHub timestamps (`2026-09-24T10:00:00Z`) to Unix milliseconds (ADR 0004).
 //! Strict: anything else is an error, never a guessed time.
 
+/// Unix milliseconds as `YYYY-MM-DDTHH:MM:SSZ`, UTC; the fraction is cut.
+pub fn format_ms(ms: i64) -> String {
+    let (day, start) = ngt_core::landed::utc_day(ms);
+    let s = (ms - start) / 1000;
+    format!("{day}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
+}
+
 /// Parse `YYYY-MM-DDTHH:MM:SS[.fff]Z` as UTC.
 pub fn parse_ms(text: &str) -> Option<i64> {
     let b = text.as_bytes();

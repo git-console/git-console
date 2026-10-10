@@ -441,8 +441,8 @@ and the records say `"unknown"`. The next detail fetch fills them.
     mapped once to the commits it put there: the first-parent chain from
     its `after` back to its `before`. A force push lands only its `after`.
     `landed_events` records each mapped event as `done`, `gone` (its
-    commit left the branch) or `unreached` (deeper than 10 history
-    pages). `landed_commits` holds one row per commit (the newest event
+    commit left the branch) or `unreached` (not reached yet: deeper than
+    the history read so far; rule 39). `landed_commits` holds one row per commit (the newest event
     wins) with its PR: `pr` with a number, `none` (a direct push) or
     `unknown`. `workflow_runs` holds the Actions runs of `push` (default
     branch only) and `merge_group` (its queue branches), upserted by run
@@ -461,7 +461,8 @@ and the records say `"unknown"`. The next detail fetch fills them.
     complete (`landed_sync.tags_complete_from_ms`), and where it came from
     (`releases`, `tags`, or `none`: the repo has neither).
     `main_chain` numbers the default branch's first-parent chain, older is
-    lower, from the tip down to the oldest commit landed in reach. Each
+    lower, from the tip down to the oldest commit landed in reach (or the
+    landed frontier, rule 39, if that is lower). Each
     sync that reads history numbers the new commits above the commit
     where the read meets the stored chain. A force push drops the rows
     above that commit; a read that meets nothing starts the chain again.
@@ -853,6 +854,63 @@ and the records say `"unknown"`. The next detail fetch fills them.
     only evidence for "passed on retry": the runs list shows only the
     newest attempt. Indexes `pr_commits (oid)` and `pull_requests
     (repo_db_id, head_sha)` link an event to its PR by the pushed commit.
+39. Landings deeper than one walk (schema step 39, NEX-175). One sync of
+    a repo reads at most 10 history pages (100 commits each). A busy
+    branch holds more in 30 days (vscode 2,450 commits, nixpkgs 16,475;
+    2026-10-10), so a walk from the tip can stop above older landings.
+    `landed_sync.frontier_oid` is where a later sync reads on: the
+    commit of the event whose walk ran off the read, or else the
+    oldest first parent read. The history below a commit never changes,
+    so a later read from it (`object(oid:) { history }`, 1 point a page)
+    is the same in every sync.
+    - Each sync uses the pages the walk from the tip left (a walk that
+      left events behind used all 10) to read below the frontier and map
+      the `unreached` events in reach. A mapped event becomes `done` or
+      `gone`; the frontier moves to where this read stopped. If the
+      event this read began at runs off it again, the frontier moves to
+      the last commit read, and that event stays `unreached`. The read
+      of releases after it may read from the tip as before; those pages
+      are outside the 10.
+    - An event whose `before` is not on the first-parent chain (a merge
+      pushed with the old tip as its second parent) lands its commits
+      down to the next older landing, never past it.
+    - The read stops, and the frontier is cleared, when every first
+      parent of a page was committed more than a day
+      (`landed::DEEP_SLACK`) before the oldest unreached landing: such
+      events are not on the branch, and stay `unreached`. It is also
+      cleared when no unreached event is left in reach, and when the repo
+      no longer has the commit.
+    - The schema allows only a commit of the repo's `main_chain`
+      (triggers on insert and update); deleting that row (a force push,
+      a reset, a prune) clears it. The prune keeps the frontier's row.
+    - The first-parent chain read below the stored chain goes under its
+      lowest row, if that row is still the lowest. When the numbers
+      would reach 0, every row and every placed tag (`base_seq > 0`)
+      moves up first, above the old top. Tags placed below the chain
+      (`base_seq = 0`) are placed again at the next read of releases.
+    - What the read below finds is checked against the tip in the same
+      sync: the read of releases then reads from the tip, even with no
+      release to place. A sync whose read resets the chain, or cuts it
+      above the frontier, stores nothing it found below: those commits
+      may not be on the branch any more. The frontier goes with its row.
+      If the read of releases fails, the finds wait for a later sync.
+    - PRs of these landings come from one search over their merge time
+      (`is:merged base:<branch> merged:<from>..<to>`, 1 point and about
+      0.8 s per 50 PRs), matched on the merge commit; the rest from each
+      commit's associated PRs. The merged list (newest updated first)
+      does not reach two weeks back on a busy repo.
+    - A failed read below fails the repo's landed sync, as any other
+      read there does: the feed counts the repo as failing, nothing of
+      that sync is stored, and the next sync reads there again. A rate
+      limit or a refused token stops the whole sync.
+    - A walk from the tip that leaves events behind also puts its chain
+      under the stored one (pruned to the oldest landing), so its
+      frontier is a chain row. Without a chain from the read of releases
+      (it failed, or was not due), the walk's own chain is stored. While older events still arrive (the
+      events read goes back 30 days over several syncs), each such walk
+      uses every page; the read below starts after that.
+    - Step 39 drops the `unreached` marks stored before it (they have no
+      frontier): the next sync maps those events again, once.
 
 ## Tests the implementation must have
 

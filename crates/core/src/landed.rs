@@ -26,8 +26,15 @@ use crate::events::EventRecord;
 /// Landings are mapped this far back (and `:landed` shows at most this).
 pub const REACH: Duration = Duration::from_secs(30 * 24 * 3600);
 
-/// History pages (100 commits each) read in one sync of one repo.
+/// History pages (100 commits each) read in one sync of one repo: from
+/// the tip first, then below the stored frontier (NEX-175).
 pub const MAX_HISTORY_PAGES: usize = 10;
+
+/// A walk below the frontier stops when every first parent of its last
+/// page was committed this long before the oldest unreached landing
+/// (NEX-175). A commit is committed before it lands; the margin covers
+/// clocks that are off.
+pub const DEEP_SLACK: Duration = Duration::from_secs(24 * 3600);
 
 /// The event kinds that move a default branch.
 pub const LANDING_KINDS: [&str; 4] = ["push", "pr_merge", "merge_queue_merge", "force_push"];
@@ -43,6 +50,9 @@ pub struct MainCommit {
     /// The commit it reverts, from its message or, for a merge, from its
     /// merged branch tip's (NEX-69). See `reverted_oid`.
     pub reverts: Option<String>,
+    /// Its committer time, as the host reported it (NEX-175). `None`: the
+    /// host gave none.
+    pub committed_at_ms: Option<i64>,
 }
 
 /// The commit a message reverts: the object ID after "This reverts commit"
@@ -77,6 +87,14 @@ pub struct MainHistory {
     /// The branch name, for example `main`.
     pub branch: String,
     pub tip: String,
+    pub commits: Vec<MainCommit>,
+    /// The cursor of the next, older page.
+    pub next: Option<String>,
+}
+
+/// One page of the history below a commit, newest first (NEX-175).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryPage {
     pub commits: Vec<MainCommit>,
     /// The cursor of the next, older page.
     pub next: Option<String>,
@@ -268,8 +286,19 @@ pub fn landings(chain: &[MainCommit], events: &[EventRecord], chain_complete: bo
         .map(|(i, c)| (c.oid.as_str(), i))
         .collect();
     let mut taken: HashSet<usize> = HashSet::new();
+    // The oldest event that put each commit there (NEX-175): a walk whose
+    // `before` is off the first-parent chain (a merge pushed with the old
+    // tip as its second parent) stops at an older landing instead of
+    // taking its commits. A branch creation (no `before`) still lands its
+    // chain.
+    let mut landed_by: HashMap<&str, usize> = HashMap::new();
+    for (k, e) in events.iter().enumerate() {
+        if let Some(a) = e.after_oid.as_deref().filter(|a| !is_zero(a)) {
+            landed_by.insert(a, k);
+        }
+    }
     let mut out = Mapped::default();
-    for e in events {
+    for (k, e) in events.iter().enumerate() {
         let after = e.after_oid.as_deref().filter(|a| !is_zero(a));
         let Some(&start) = after.and_then(|a| index.get(a)) else {
             if after.is_none() || chain_complete {
@@ -286,7 +315,12 @@ pub fn landings(chain: &[MainCommit], events: &[EventRecord], chain_complete: bo
             if i >= chain.len() {
                 break chain_complete;
             }
-            if Some(chain[i].oid.as_str()) == before || taken.contains(&i) {
+            if Some(chain[i].oid.as_str()) == before
+                || taken.contains(&i)
+                || (before.is_some()
+                    && position > 0
+                    && landed_by.get(chain[i].oid.as_str()).is_some_and(|o| *o > k))
+            {
                 break true;
             }
             taken.insert(i);
@@ -661,6 +695,8 @@ impl EventState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LandedWork {
     pub node_id: String,
+    /// `owner/name`, for the host's search.
+    pub full_name: String,
     /// The default branch, once known.
     pub branch: Option<String>,
     pub push_etag: Option<String>,
@@ -670,6 +706,11 @@ pub struct LandedWork {
     /// Landing events in reach not mapped yet, newest first: on the
     /// default branch once it is known, on any ref before.
     pub unmapped: Vec<EventRecord>,
+    /// Landing events in reach on the default branch that a walk did not
+    /// reach yet, newest first (NEX-175).
+    pub unreached: Vec<EventRecord>,
+    /// The stored chain commit a later walk reads on from (NEX-175).
+    pub frontier: Option<String>,
     /// Commits landed in reach: their CI may still change.
     pub active: bool,
     /// Landed commits in reach, newest first (NEX-65).
@@ -704,6 +745,33 @@ pub struct RepoLanded {
     pub chain: Option<ChainUpdate>,
     /// The releases read in this sync, if any.
     pub releases: Option<ReleasesRead>,
+    /// Where a later sync reads on below the chain (NEX-175).
+    pub frontier: Frontier,
+    /// The chain read below the stored chain, if any (NEX-175).
+    pub chain_below: Option<ChainBelow>,
+}
+
+/// The commit a later sync reads the history on from, below the commits
+/// read so far (NEX-175). It is always a row of the stored chain: the
+/// cache refuses any other, and drops it when its row goes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Frontier {
+    #[default]
+    Keep,
+    /// Set it, if the stored chain holds this commit after the sync.
+    Set(String),
+    /// Nothing is left to read below.
+    Clear,
+}
+
+/// First-parent commits under the stored chain's lowest row, newest
+/// first (NEX-175).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainBelow {
+    /// The lowest stored row when the walk began. The rows go under it
+    /// only if it is still the lowest.
+    pub bottom: String,
+    pub rows: Vec<String>,
 }
 
 /// One read of a repo's releases.
@@ -1014,6 +1082,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         Some(b) => !on(b).is_empty(),
         None => !work.unmapped.is_empty(),
     };
+    let needs_deep = work.frontier.is_some() && !work.unreached.is_empty();
     let mut out = RepoLanded {
         repo_db_id,
         branch: work.branch.clone(),
@@ -1025,13 +1094,22 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         runs_full: false,
         chain: None,
         releases: None,
+        frontier: Frontier::Keep,
+        chain_below: None,
     };
+    // No landing in reach waits below it: rows above it need not stay.
+    if work.frontier.is_some() && work.unreached.is_empty() {
+        out.frontier = Frontier::Clear;
+    }
     // Nothing landed in reach: record the sync, so the view knows this
     // repo is read and not waiting.
-    if !needs_history && !work.active {
+    if !needs_history && !needs_deep && !work.active {
         return Ok(out);
     }
     let mut reader = None;
+    let mut pages = 0;
+    // The chain of a walk from the tip that left events behind.
+    let mut cut_chain = None;
     if needs_history {
         let mut r = Reader::start(provider, &work.node_id).await?;
         let events = on(&r.branch);
@@ -1058,33 +1136,46 @@ pub async fn sync_repo<P: crate::provider::Provider>(
                 .min()
                 .unwrap_or(now_ms);
             let since = oldest - crate::events::OVERLAP.as_millis() as i64;
-            pr_links(provider, &work.node_id, &r.branch, since, &landed).await?
+            let merged = provider.merged_prs(&work.node_id, &r.branch, since).await?;
+            pr_links(provider, &work.node_id, &r.branch, &merged, &landed).await?
         };
         for l in landed {
-            let c = by[l.oid.as_str()];
-            let (pr, pr_facts) = prs
-                .get(l.oid.as_str())
-                .cloned()
-                .unwrap_or((PrLink::Unknown, None));
-            out.commits.push(LandedCommit {
-                oid: l.oid.clone(),
-                event_key: l.event_key.clone(),
-                position: l.position,
-                headline: c.headline.clone(),
-                author_login: c.author_login.clone(),
-                pr,
-                pr_facts,
-                reverts: c.reverts.clone(),
-            });
+            out.commits.push(landed_commit(l, by[l.oid.as_str()], &prs));
         }
         out.events
             .extend(m.done.into_iter().map(|k| (k, EventState::Done)));
         out.events
             .extend(m.gone.into_iter().map(|k| (k, EventState::Gone)));
+        // NEX-175: a later sync reads on from where this walk stopped. The
+        // stored chain may end above it (pruned to the oldest landing):
+        // it goes on under, so the frontier is one of its rows.
+        if !m.cut.is_empty() {
+            out.frontier = frontier(&chain, &events, &m.cut).map_or(Frontier::Keep, Frontier::Set);
+            out.chain_below = under(&work.chain, &chain);
+            cut_chain = Some(chain.clone());
+        }
         out.events
             .extend(m.cut.into_iter().map(|k| (k, EventState::Unreached)));
         out.branch = Some(r.branch.clone());
+        pages = r.pages;
         reader = Some(r);
+    }
+    // NEX-175: read on below the frontier with the pages left. A walk from
+    // the tip that left events behind used every page.
+    let mut deep = None;
+    if let (true, Some(from), Some(branch)) = (needs_deep, &work.frontier, &out.branch)
+        && out.frontier == Frontier::Keep
+        && pages < MAX_HISTORY_PAGES
+    {
+        // A failure fails the repo's sync, as any other read here does.
+        let b = below(provider, &work, from, branch, MAX_HISTORY_PAGES - pages).await?;
+        if !b.commits.is_empty() && reader.is_none() {
+            // Releases then read from the tip, which shows whether a force
+            // push replaced the frontier.
+            reader = Some(Reader::start(provider, &work.node_id).await?);
+        }
+        out.commits.extend(b.commits.iter().cloned());
+        deep = Some(b);
     }
     if let Some(branch) = out.branch.clone()
         && (work.active || !out.commits.is_empty())
@@ -1124,6 +1215,21 @@ pub async fn sync_repo<P: crate::provider::Provider>(
             .await
             {
                 Ok((chain, read)) => {
+                    // The chain no longer holds where the walk below began:
+                    // a force push replaced it. What it found is not the
+                    // branch's.
+                    let moved = |from: &str| {
+                        chain.reset
+                            || chain
+                                .cut_above
+                                .is_some_and(|c| work.chain.get(from).is_none_or(|s| *s > c))
+                    };
+                    if let Some(b) = deep.take_if(|b| moved(&b.from)) {
+                        let gone: HashSet<&str> =
+                            b.commits.iter().map(|c| c.oid.as_str()).collect();
+                        out.commits.retain(|c| !gone.contains(c.oid.as_str()));
+                        out.frontier = Frontier::Clear;
+                    }
                     out.chain = Some(chain);
                     out.releases = Some(read);
                 }
@@ -1135,11 +1241,188 @@ pub async fn sync_repo<P: crate::provider::Provider>(
                         e.log_text()
                     );
                     out.releases = Some(ReleasesRead::Failed(e.to_string()));
+                    // Unchecked against the tip: what the walk below found
+                    // waits for the next sync.
+                    if let Some(b) = deep.take() {
+                        let found: HashSet<&str> =
+                            b.commits.iter().map(|c| c.oid.as_str()).collect();
+                        out.commits.retain(|c| !found.contains(c.oid.as_str()));
+                    }
                 }
             }
         }
     }
+    // NEX-175: without the chain from releases, the walk's own chain makes
+    // the frontier a chain row.
+    if out.chain.is_none()
+        && let Some(chain) = &cut_chain
+    {
+        out.chain = Some(extend_chain(&work.chain, work.chain_top, chain));
+    }
+    if let Some(b) = deep {
+        out.events.extend(b.events);
+        out.frontier = b.frontier;
+        out.chain_below = b.chain_below;
+    }
     Ok(out)
+}
+
+/// The commit a later walk reads on from (NEX-175): the commit of the cut
+/// event whose walk ran off the chain's end, or else the chain's last.
+fn frontier(chain: &[MainCommit], events: &[EventRecord], cut: &[String]) -> Option<String> {
+    let index: HashMap<&str, usize> = chain
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.oid.as_str(), i))
+        .collect();
+    let cut: HashSet<&str> = cut.iter().map(String::as_str).collect();
+    events
+        .iter()
+        .filter(|e| cut.contains(e.key.as_str()))
+        .filter_map(|e| e.after_oid.as_deref().and_then(|a| index.get(a)))
+        .min()
+        .map(|i| &chain[*i])
+        .or(chain.last())
+        .map(|c| c.oid.clone())
+}
+
+/// The part of `chain` (first parents, newest first) under the stored
+/// chain's lowest row, if `chain` holds that row (NEX-175).
+fn under(stored: &HashMap<String, i64>, chain: &[MainCommit]) -> Option<ChainBelow> {
+    let (bottom, _) = stored.iter().min_by_key(|(_, s)| **s)?;
+    let at = chain.iter().position(|c| &c.oid == bottom)?;
+    let rows: Vec<String> = chain[at + 1..].iter().map(|c| c.oid.clone()).collect();
+    (!rows.is_empty()).then(|| ChainBelow {
+        bottom: bottom.clone(),
+        rows,
+    })
+}
+
+/// What a walk below the frontier found (NEX-175).
+struct Below {
+    /// The frontier it began at.
+    from: String,
+    commits: Vec<LandedCommit>,
+    events: Vec<(String, EventState)>,
+    frontier: Frontier,
+    chain_below: Option<ChainBelow>,
+}
+
+/// Read the history below the frontier `from`, at most `budget` pages,
+/// and map the unreached landing events (NEX-175). The history below a
+/// commit never changes, so these pages are the same in every sync.
+async fn below<P: crate::provider::Provider>(
+    provider: &P,
+    work: &LandedWork,
+    from: &str,
+    branch: &str,
+    budget: usize,
+) -> crate::Result<Below> {
+    let events = &work.unreached;
+    let oldest = events.iter().map(|e| e.occurred_at_ms).min().unwrap_or(0);
+    let bound = oldest - DEEP_SLACK.as_millis() as i64;
+    let mut history: Vec<MainCommit> = Vec::new();
+    let mut next = None;
+    let mut pages = 0;
+    let (m, chain, old) = loop {
+        let Some(page) = provider
+            .history_from(&work.node_id, from, next.take())
+            .await?
+        else {
+            // The repo has no such commit any more: nothing to read below.
+            return Ok(Below {
+                from: from.to_owned(),
+                commits: Vec::new(),
+                events: Vec::new(),
+                frontier: Frontier::Clear,
+                chain_below: None,
+            });
+        };
+        pages += 1;
+        let read: HashSet<String> = page.commits.iter().map(|c| c.oid.clone()).collect();
+        history.extend(page.commits);
+        next = page.next;
+        let chain = first_parents(from, &history);
+        let m = landings(&chain, events, next.is_none());
+        // Every first parent of this page is older than any unreached
+        // landing could be: those events are not on the branch.
+        let mut firsts = chain.iter().filter(|c| read.contains(&c.oid)).peekable();
+        let old =
+            firsts.peek().is_some() && firsts.all(|c| c.committed_at_ms.is_some_and(|t| t < bound));
+        if m.cut.is_empty() || next.is_none() || old || pages == budget {
+            break (m, chain, old);
+        }
+    };
+    let by: HashMap<&str, &MainCommit> = chain.iter().map(|c| (c.oid.as_str(), c)).collect();
+    let cut: HashSet<&str> = m.cut.iter().map(String::as_str).collect();
+    let landed: Vec<&Landing> = m
+        .landings
+        .iter()
+        .filter(|l| !cut.contains(l.event_key.as_str()))
+        .collect();
+    let prs = match (
+        landed.iter().map(|l| l.landed_at_ms).min(),
+        landed.iter().map(|l| l.landed_at_ms).max(),
+    ) {
+        (Some(first), Some(last)) => {
+            let overlap = crate::events::OVERLAP.as_millis() as i64;
+            let merged = provider
+                .merged_prs_between(&work.full_name, branch, first - overlap, last + overlap)
+                .await?;
+            pr_links(provider, &work.node_id, branch, &merged, &landed).await?
+        }
+        _ => HashMap::new(),
+    };
+    let commits = landed
+        .iter()
+        .map(|l| landed_commit(l, by[l.oid.as_str()], &prs))
+        .collect();
+    let frontier = if m.cut.is_empty() || old {
+        Frontier::Clear
+    } else {
+        match frontier(&chain, events, &m.cut) {
+            Some(f) if f != from => Frontier::Set(f),
+            // The event this read began at ran off it too: read on below
+            // it; that event stays unreached.
+            _ => chain
+                .last()
+                .filter(|c| c.oid != from)
+                .map_or(Frontier::Clear, |c| Frontier::Set(c.oid.clone())),
+        }
+    };
+    let chain_below = under(&work.chain, &chain);
+    let mut done: Vec<(String, EventState)> = Vec::new();
+    done.extend(m.done.into_iter().map(|k| (k, EventState::Done)));
+    done.extend(m.gone.into_iter().map(|k| (k, EventState::Gone)));
+    Ok(Below {
+        from: from.to_owned(),
+        commits,
+        events: done,
+        frontier,
+        chain_below,
+    })
+}
+
+/// A landed commit to store, with its PR as found.
+fn landed_commit(
+    l: &Landing,
+    c: &MainCommit,
+    prs: &HashMap<String, (PrLink, Option<PrFacts>)>,
+) -> LandedCommit {
+    let (pr, pr_facts) = prs
+        .get(l.oid.as_str())
+        .cloned()
+        .unwrap_or((PrLink::Unknown, None));
+    LandedCommit {
+        oid: l.oid.clone(),
+        event_key: l.event_key.clone(),
+        position: l.position,
+        headline: c.headline.clone(),
+        author_login: c.author_login.clone(),
+        pr,
+        pr_facts,
+        reverts: c.reverts.clone(),
+    }
 }
 
 /// Read the repo's releases, bring the stored chain up to the branch tip,
@@ -1272,16 +1555,15 @@ async fn releases<P: crate::provider::Provider>(
     ))
 }
 
-/// The PR of each landed commit: merged PRs matched on their merge
+/// The PR of each landed commit: `merged` PRs matched on their merge
 /// commit, then the host's association for the rest.
 async fn pr_links<P: crate::provider::Provider>(
     provider: &P,
     node_id: &str,
     branch: &str,
-    since_ms: i64,
+    merged: &MergedPrs,
     landed: &[&Landing],
 ) -> crate::Result<HashMap<String, (PrLink, Option<PrFacts>)>> {
-    let merged = provider.merged_prs(node_id, branch, since_ms).await?;
     let by_merge: HashMap<&str, &MergedPr> = merged
         .prs
         .iter()
@@ -1417,6 +1699,7 @@ mod tests {
             headline: format!("commit {oid}"),
             author_login: None,
             reverts: None,
+            committed_at_ms: None,
         }
     }
 
@@ -1515,6 +1798,45 @@ mod tests {
         let m = landings(&chain, &events, true);
         assert_eq!(m.gone, ["activity:2"]);
         assert_eq!(m.done, ["activity:4", "activity:3", "activity:1"]);
+    }
+
+    /// NEX-175: a merge pushed with the old tip as its second parent has
+    /// its `before` off the first-parent chain. Its walk stops at the
+    /// next older landing, which keeps its own commits; it never runs on
+    /// to the end of the read.
+    #[test]
+    fn a_walk_whose_before_is_off_the_chain_stops_at_an_older_landing() {
+        let chain = first_parents(
+            "m",
+            &[
+                c("m", Some("f")),
+                c("f", Some("d")),
+                c("d", Some("c")),
+                c("c", Some("b")),
+            ],
+        );
+        let events = [
+            // The old tip `x` is the merge's second parent, not on the chain.
+            ev("activity:3", "push", "x", "m", 30),
+            ev("activity:2", "push", "c", "d", 20),
+            ev("activity:1", "push", "a", "b", 10),
+        ];
+        let m = landings(&chain, &events, false);
+        let got: Vec<(&str, &str)> = m
+            .landings
+            .iter()
+            .map(|l| (l.oid.as_str(), l.event_key.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("m", "activity:3"),
+                ("f", "activity:3"),
+                ("d", "activity:2")
+            ]
+        );
+        assert_eq!(m.done, ["activity:3", "activity:2"]);
+        assert_eq!(m.cut, ["activity:1"], "`b` is below the read");
     }
 
     /// A force push lands only its `after`. A branch creation (zero
