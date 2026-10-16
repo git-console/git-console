@@ -18,7 +18,9 @@ Every write has three steps (`ngt_core::review`):
 2. **Confirm.** The front-end shows the action, the PR, the head commit and
    what else happens (a pending review is submitted; a reply joins it). The
    default is No; only `y` sends. A text comes from `$VISUAL`, `$EDITOR` or
-   `vi`, in a 0600 temporary file; it is kept if the write fails.
+   `vi`, in a 0600 temporary file that ngt deletes when the editor exits.
+   The TUI keeps the text as a draft for that PR and write, so a write
+   that fails opens the editor with it again.
 3. **Send once.** `Client::mutate` never retries. The session sends only a
    write it prepared, for the same account, one at a time. After every
    attempt the PR is fetched again; the view shows what the host says.

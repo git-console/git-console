@@ -16,6 +16,9 @@ maintainer, @torbenlabs97 on GitHub, directly, not in a shared channel.
   a dry-run.
 - Requests sent with the token to a host other than the configured one.
 
+The threat model, with each control and its known limits, is in
+`docs/specs/threat-model.md`.
+
 ## No telemetry
 
 ngt sends no usage data, crash reports or analytics. It gets its token from

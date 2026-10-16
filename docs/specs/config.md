@@ -177,7 +177,7 @@ read_only = true
 
 Read-only mode (NEX-82) refuses every write before it is sent: the review
 actions (approve, request changes, comment, reply, resolve or unresolve,
-re-request a review, draft or ready) and CI re-runs. The CLI stops with
+re-request a review, draft or ready), merge, close, reopen and CI re-runs. The CLI stops with
 `read_only` (exit 8); the TUI says "read-only mode" and opens no dialog.
 Reads and dry runs work as before.
 

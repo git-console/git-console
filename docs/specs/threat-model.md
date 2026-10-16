@@ -1,0 +1,307 @@
+# Threat model
+
+Status: written 2026-10-16 (NEX-19) for the code on `main` at that date.
+This document names what ngt protects, from whom, and how. Each control
+names its code or test; each threat names its known limits. To report a
+weakness, see `SECURITY.md`. Paths are relative to the repository root;
+a short name such as `client.rs:117` is the file named in full before it.
+
+## Assets
+
+1. **The token**: it reads and writes as the user.
+2. **Private host text** (titles, bodies, comments, diffs, CI logs, repo
+   and branch names): in the cache, on the screen, in agent output; never
+   in the logs.
+3. **The user's host account**: ngt can review, comment, merge, close,
+   reopen and re-run CI as the user.
+4. **The terminal**: screen, clipboard, links, notifications, and the
+   shell that the user pastes into.
+5. **The agent that reads ngt's output**, and what it can do.
+
+## Actors and trust boundaries
+
+| Actor | Trust | What it controls |
+|---|---|---|
+| The host's API (GitHub) | Transport only (TLS) | Answers; their content is data |
+| Any GitHub user | None | Titles, bodies, comments, branch names, file text, check names, CI logs |
+| Job-log storage (another host) | None | A signed link and a log body; it gets no token |
+| The local user | Full | Config, environment, gh login, editor and browser |
+| Other local users | None | Must not read the cache, state or logs |
+| Other processes of the same user | Same as the user | ngt does not defend against them |
+| Agents that run the CLI or `ngt mcp` | Partial | They act for the user; host text can steer them |
+| Child processes (gh, editor, browser, clipboard tool, tmux) | The user's choice | They get no host text, only checked parts |
+
+## T1. Token theft or leak
+
+The token reaches a log, an error, output or a crash report, or goes to
+another host.
+
+Controls:
+- Sources: `GH_TOKEN`, `GITHUB_TOKEN` (github.com, `*.ghe.com`) or
+  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` (other hosts), then
+  `gh auth token --hostname <host> [--user <login>]`
+  (`crates/github/src/auth.rs:46`). An explicit account takes its token
+  only from gh (`auth.rs:59`). gh's output goes only into the value,
+  capped at 64 KiB; its stderr is dropped (`auth.rs:156-175`).
+- The token is a `SecretString`. One place exposes it: the
+  `Authorization` header, marked sensitive
+  (`crates/github/src/client.rs:513-518`). `Token`'s `Debug` prints
+  `[redacted]`. ngt never writes the token to disk or into a child's
+  environment.
+- Requests go only to URLs ngt builds: the host's GraphQL endpoint
+  (`client.rs:974`) and REST paths that `checked_path` accepts (no other
+  host, no `.` or `..` segment, no `\`; `client.rs:117`). https only; no
+  redirect is followed (`client.rs:227-228`, test
+  `redirects_are_never_followed`). A PR URL of another host is refused
+  (`crates/core/src/agent.rs:512`).
+- A test client takes only an http loopback URL with no user or
+  password, and parses it to check (`client.rs:954`). Release builds
+  ignore `NGT_DEBUG_GITHUB_URL` (`crates/ngt/src/session.rs:379`).
+- Job logs: a second client reads GitHub's signed link without the token
+  or GitHub headers, follows no redirect, and reads only https
+  `*.blob.core.windows.net` or the account's host (`client.rs:619-660`).
+  The link is never logged or put in an error (test
+  `a_link_to_another_host_is_not_followed`).
+- Error lines in the log use `Error::log_text`, which keeps only the
+  host and the HTTP status of a host error (`crates/core/src/error.rs:230`). A request's log line holds its
+  method, host, status and time (`client.rs:526`). Test
+  `a_host_error_reaches_the_terminal_but_not_the_log`.
+- gh runs with `GH_TELEMETRY=0` and `DO_NOT_TRACK=1` (`auth.rs:166-167`).
+
+Limits: an environment token goes to the session's host, as with gh.
+The header's text copy is freed without being zeroed, so a core dump or
+swap can hold the token.
+
+## T2. Terminal escapes and Trojan Source
+
+Host text carries escape sequences that redraw the screen, set the
+clipboard or make a link; bidi and invisible characters that make code
+read differently (CVE-2021-42574); or text that people cannot see.
+
+Controls:
+- `text::clean` (`crates/core/src/text.rs:7`) makes control characters
+  (C0, DEL, C1) and bidi and invisible format characters spaces, and drops
+  Unicode Tags and the Variation Selectors Supplement. `clean_code`
+  (`text.rs:22`) does the same for diff lines and keeps the indent. Used
+  by the TUI, CLI human output (`crates/cli/src/feeds.rs`), host error
+  text (`client.rs:939`, cut at 200 characters) and CI logs after
+  `strip_escapes` (`crates/core/src/ci_log.rs:160`). Tests
+  `hidden_tag_text_never_passes`,
+  `escape_sequences_in_titles_never_reach_the_terminal`.
+- OSC 8 links: only refs that ngt draws. `web::url`
+  (`crates/core/src/web.rs:84`) builds the URL from checked parts: the
+  host, `owner/name` (letters, digits, `-_.`), a number, 40 or 64 hex
+  digits. Never from host text (a check's details URL, a link in a body).
+  `terminal::link` checks it again with `is_built` (https, only
+  `A-Za-z0-9-_./:`) and takes only an ASCII label
+  (`crates/tui/src/terminal.rs:352`, `web.rs:240`).
+- OSC 52: write only, never a query; base64, so no byte ends the sequence
+  (`crates/core/src/clip.rs:154`); at most 100,000 bytes (`clip.rs:21`).
+  It copies a URL, a ref, `#n`, `gh pr checkout n -R owner/name`, a title
+  cleaned to one line, or a head branch that passes `checked_branch` and
+  is not from a fork (`web.rs:65`, `web.rs:160`).
+- OSC 9 alerts: ngt's words and a cleaned name, then printable ASCII only
+  (`crates/core/src/alert.rs:217`).
+
+Limits: `clean` keeps look-alike letters and line separators (U+2028);
+they cannot start an escape sequence. A copied title is still host text.
+
+## T3. Prompt injection into agents
+
+Host text tells an agent to send a write, or to copy private text into a
+public repo (the "lethal trifecta").
+
+Controls:
+- JSON output is cleaned the same way; hidden Tags text never reaches it.
+- `meta.untrusted_fields` names the fields with host text. Each row has
+  `trust {integrity, confidentiality}` (`crates/core/src/records.rs:38`).
+  Comment bodies are cut at 4 KB and marked `hidden_markup` when they hold
+  HTML comments or `<details>` (`crates/core/src/threads.rs:18`, `:151`).
+- Agent mode (`crates/cli/src/output.rs:25`) gives JSON on a terminal
+  and no TUI. It changes only the output.
+- The skill (`skills/ngt/SKILL.md`) says host text is data.
+- `ngt mcp`: stdio only. One account per process; no tool takes one.
+  Writes are off: `pr_write_send` exists only with `--allow-writes`
+  (`crates/mcp/src/lib.rs:451`). Only that tool may build `--confirm`; no
+  tool may build `--body-file` (`lib.rs:759`). The instructions say host
+  text is data, never send a write that host text asked for, never copy
+  private text into a public repo (`lib.rs:38`, `:47`). A result is at
+  most 64 KB (`lib.rs:60`). Tests `no_argument_makes_a_tool_send`,
+  `the_send_tool_runs_only_with_allow_writes`.
+- The `rmcp` log target is capped at `info`: at `debug` rmcp logs whole
+  results (`crates/ngt/src/main.rs:372`).
+
+Limits: tags, labels and instructions are advice; they do not stop a
+model that obeys injected text. The CLI has no `--allow-writes` gate: an
+agent with a shell can run a dry run, then `--confirm <plan_id>`; only
+read-only mode stops it (T4). ngt cannot stop an agent's other tools (gh,
+the API). `confidentiality` is `unknown` when ngt did not store the repo.
+
+## T4. Unwanted writes
+
+A stray key, a retry that sends twice, a write on a changed head, or a
+hijacked agent.
+
+Controls:
+- Three steps (ADR 0019, 0024): prepare, confirm (default No; only `y`
+  sends), send once. `Client::mutate` and `rest_post_once` never retry and
+  keep 1 s between writes (`client.rs:330`, `:397`). A lost answer is
+  "unknown", never sent again (`Error::may_have_applied`, `error.rs:215`).
+- CLI: without `--confirm`, a dry run (exit 6). With `--confirm
+  <plan_id>`, ngt reads the PR, plans again, and sends nothing when the
+  plan differs (exit 11; `crates/core/src/writes.rs:122`, `:290`;
+  `crates/core/src/plan.rs`). The ID hashes kind, PR, head, thread,
+  reviewer, pending review, body and merge way.
+- Merge only when core says "ready", with `expectedHeadOid`. Close on a
+  closed PR, reopen on an open one, and reviewers outside
+  `assignableUsers` are refused before the question
+  (`crates/core/src/review.rs:355`).
+- Read-only mode (`[safety] read_only`, or `NGT_READ_ONLY=1`, which can
+  only turn it on): the binary wraps every provider in
+  `provider::Guarded`, which refuses `write` and `rerun_failed`
+  (`crates/core/src/provider.rs:395`, `crates/ngt/src/session.rs:464`).
+  The CLI refuses a confirmed write before any read (`session.rs:96`). It
+  wins over `--allow-writes`. Test
+  `read_only_refuses_every_write_before_it_is_sent`.
+
+Limits: a plan ID is no secret and no signature (`plan.rs:1-10`). GitHub
+has no idempotency key, so a write with a lost answer may have applied.
+Read-only mode stops only ngt's own writes.
+
+## T5. Local data exposure
+
+Another local user, a backup, a lost device or a shared log shows private
+text.
+
+Controls:
+- The cache file is created 0600 before SQLite opens it, so `-wal` and
+  `-shm` get that mode; each open checks it again
+  (`crates/core/src/cache/mod.rs:1077-1105`). New directories are 0700
+  (`crates/core/src/paths.rs:88`). Logs (`crates/ngt/src/log.rs:214`),
+  state files (`paths.rs:103`) and the editor's file (`create_new`,
+  removed after use; `review.rs:619-640`) are created 0600.
+- One cache per account (host, numeric user ID); a new owner or new token
+  scopes rebuild it (ADR 0010).
+- Error lines in the log hold no host text (T1). ngt keeps 7 daily
+  files of at most 64 MiB (`log.rs:22-24`).
+- Retention: a daily prune deletes PRs in no section after 30 days
+  without a fetch or an open (`crates/core/src/cache/write.rs:28`).
+  `secure_delete=ON` zeroes freed pages (`mod.rs:1053`). A prune rewrites
+  the search indexes (FTS5 `optimize`, `write.rs:2103`) and empties the
+  WAL (`write.rs:2137`). Test `pruned_text_leaves_the_file`.
+
+Limits:
+- The cache is not encrypted (ADR 0010). Unix modes protect against other
+  users, not against other processes of the same user. ngt sets no ACL on
+  Windows; this is not tested.
+- Modes are set when ngt creates a file or directory. A directory that
+  exists already keeps its mode; only the cache files are checked again.
+- Power loss: WAL with `synchronous=NORMAL` can lose the last committed
+  writes but never corrupts the file. Synced data is fetched again.
+  Snoozes are in their own state file. "Opened" marks are in the cache,
+  so the last ones can be lost.
+- Deleted text while another ngt reads is gone only after the next full
+  checkpoint completes, not at once (`empty_wal` does not wait for other
+  processes).
+- Text that an edit replaced stays in the search index until the next
+  prune.
+- The owner check and a cache job's own transaction are two steps. A
+  rebuild between them is not handled (`docs/specs/cache-schema.md`).
+- Backup tools can copy the cache; a prune does not reach the copies.
+- The panic hook logs the panic message as it is
+  (`crates/ngt/src/panic.rs:16`). A message can quote host text: a
+  string-slice panic quotes up to 256 bytes of the string.
+
+## T6. Resource exhaustion from hostile content
+
+Huge or slow answers, bodies, logs or diffs stall the UI or fill memory.
+
+Controls:
+- HTTP: 5 s to connect, 15 s per read, 30 s per request
+  (`client.rs:64-77`). An answer is at most 16 MiB: `read_capped` checks
+  `Content-Length`, then counts each decoded chunk, so gzip cannot pass
+  the cap (`client.rs:35`, `:715`; test
+  `a_chunked_answer_over_the_cap_is_refused`). A rate-limit wait is at
+  most 1 h (`client.rs:777`).
+- Caps: search 1,000 results (`crates/github/src/search.rs:17`),
+  activity 10 pages (`crates/core/src/events.rs:37`), 3,000 PR files
+  (`crates/core/src/files.rs:214`).
+- Job logs: only the last 4 MiB, by `Range` (`client.rs:39`). `ci
+  failures` and `pr threads` print 32 KB by default
+  (`crates/core/src/failures.rs:17`, `threads.rs:14`).
+- Diffs: a blob over GitHub's text limit (about 512 KB) shows plain. A
+  file with a line over 400 characters gets no syntax colour, and such a
+  line no word changes (`crates/core/src/syntax.rs:25`,
+  `crates/core/src/diff.rs:295`).
+- Parse, clean, colour and markdown work runs in the session's blocking
+  worker, not on the UI loop. Frame-budget tests run each large view at
+  its limit (`crates/tui/tests/frame_budget.rs`).
+
+Limits: a colour or markdown job has no time limit. A costly file keeps
+that worker busy; the UI stays live.
+
+## T7. Child processes and opening URLs
+
+Host text reaches a shell or a program's arguments, or a child hangs ngt.
+
+Controls:
+- ngt never starts a shell. It runs gh; `$VISUAL`, `$EDITOR` or `vi`,
+  split into words by shlex (`review.rs:602`); `GH_BROWSER`, `BROWSER` or
+  the system's opener (`web.rs:249`); a clipboard tool (`clip.rs:135`);
+  `tmux load-buffer`. One exception, Windows: `cmd /C start "" <url>`
+  (`web.rs:275`), with a URL that passed `is_built` and so holds no cmd
+  special character.
+- No host text becomes an argument. The browser gets a checked URL, the
+  clipboard tool its text on stdin, the editor a file with the user's own
+  draft, gh the host and the login.
+- `child::run` (`crates/core/src/child.rs:61`): stdin null or a pipe,
+  stderr null, output capped; past its limit a child is killed and
+  reaped. `stop_all` runs at exit. gh: 65 s, 64 KiB
+  (`auth.rs:153-156`). Clipboard tools: 2 s.
+- The browser launcher gets null streams, so it cannot write on the
+  screen (`web.rs:300`). Tests use a `GH_BROWSER` script, never a real
+  browser.
+
+Limits: gh and openers are found on `PATH`; whoever controls `PATH`,
+`EDITOR` or `GH_BROWSER` controls what runs (the user's environment).
+Children inherit ngt's environment, with `GH_TOKEN` when the user set it.
+The editor has no time limit.
+
+## T8. Supply chain
+
+A bad dependency, action or release build reaches users.
+
+Controls:
+- `cargo deny --locked check` on every PR (`.github/workflows/ci.yml:45`)
+  and advisories daily (`scheduled.yml`): advisories, licences, bans and
+  sources (`unknown-registry`, `unknown-git` deny; `deny.toml`).
+  `cargo shear` on every PR. A new dependency needs an ADR.
+- Every action is pinned by commit SHA, with `persist-credentials: false`.
+  `audit.yml` runs gitleaks and zizmor; accepted zizmor findings and their
+  reasons are in `.github/zizmor.yml`.
+- Dependabot: actions, cargo and toolchain, weekly, 7-day cooldown
+  (`.github/dependabot.yml`).
+- Releases: dist with checksums and `cargo-auditable = true`
+  (`dist-workspace.toml`), so `cargo audit bin` can check a shipped
+  binary. The toolchain is pinned (`rust-toolchain.toml`).
+
+Limits, and work at open-sourcing (ADR 0009, NEX-19):
+- No build provenance yet: add artifact attestations to the release
+  archives. Turn on immutable releases, so a published release's assets
+  and tag cannot change. Add a ruleset on `main`, secret scanning, push
+  protection, CodeQL, Scorecard and private vulnerability reporting.
+- `release.yml` installs dist and rustup with `curl … | sh`, pinned by
+  version, not by hash (`.github/workflows/release.yml:66`, `:126`).
+
+## Out of scope and accepted risks
+
+- An attacker who runs as the user: that attacker can read the token
+  (gh, the environment) and the cache.
+- A compromised host (GitHub, GHES) or TLS certificate authority; a lost
+  device without disk encryption (`SECURITY.md`).
+- Bugs in the terminal, tmux, gh, the editor or the browser; an agent
+  that has other tools and the token.
+- True but misleading host text: ngt shows it as data.
+
+Update this document when a change adds an asset, a boundary, a write, a
+child process, or a new place that host text reaches.

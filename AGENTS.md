@@ -201,6 +201,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   reader still creates empty `-wal` and `-shm` files; that changes no data.
 - The config is documented in `docs/specs/config.md`. Update it with every
   config change.
+- The threat model is `docs/specs/threat-model.md`. Update it when a change
+  adds an asset, a trust boundary, a write, a child process, or a new place
+  that host text reaches.
 - The CLI contract (output, exit statuses, doctor JSON) is in
   `docs/specs/cli.md`. Update it with every CLI change.
 - End-to-end tests set `PATH` to an empty directory. A cleared environment

@@ -382,9 +382,9 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 - **Untrusted text:** host text is cleaned of control, bidi and invisible
   characters, and of text hidden in Unicode Tags and the Variation
   Selectors Supplement (NEX-77). `meta.untrusted_fields` names the fields
-  that hold it. No record carries a PR or comment body yet; the first one
-  that does must say when the body holds HTML comments or `<details>`
-  (`hidden_markup: true`), as prompt-injection payloads hide there.
+  that hold it. A record that carries a body (`pr threads` comments) says
+  when the body holds HTML comments or `<details>` (`hidden_markup:
+  true`), as prompt-injection payloads hide there.
 - **Trust labels** (NEX-82): every row record has `trust: {integrity,
   confidentiality}`, in the shape of GitHub's MCP labels. `integrity` is
   `untrusted` when the row holds host text, in private repos too
