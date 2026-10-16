@@ -1013,3 +1013,8 @@ tool copies the matching section into the GitHub release notes.
   ("Trojan Source"); tabs in diff lines keep their indentation.
 - `r` in the PR view syncs and fetches the PR's detail now; scrolling stops at
   the end of the content.
+
+### Security
+- rustls 0.23.46 (NEX-189): fixes RUSTSEC-2026-0346 to 0349. ngt does
+  not use ECH or Brotli certificate compression, and it never logs TLS
+  session values; the update removes the advisories all the same.
