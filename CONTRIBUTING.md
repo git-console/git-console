@@ -6,6 +6,7 @@ place when it opens.
 ## Before you start
 - Every change is tied to an accepted Linear issue. PRs without one are closed.
 - Read `AGENTS.md` and `docs/handoff-brief.md`.
+- Everyone in the project follows `CODE_OF_CONDUCT.md` (Contributor Covenant 3.0).
 - Requests for local git features, deployment control or AI review quality are
   out of scope and are declined.
 
