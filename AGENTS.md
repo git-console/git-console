@@ -1031,6 +1031,9 @@ refactor, test, perf, build, ci, chore. Reference the Linear issue.
   `Cargo.toml` equal to it.
 - Every action in `.github/workflows` is pinned by commit SHA. `release.yml`
   is generated: edit `dist-workspace.toml`, then run `dist generate`.
+  Dependabot bumps the SHAs in `release.yml` itself: put the same SHAs in
+  `[dist.github-action-commits]` on its PR, then check that `dist generate`
+  changes nothing.
 
 ## Git safety
 Never lose committed work. Do not force-push, hard-reset or overwrite shared
