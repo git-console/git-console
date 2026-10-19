@@ -1,165 +1,131 @@
-# next-gen tui (working title)
+# ngt (working title)
 
-A keyboard-driven terminal UI, in the style of k9s, for navigating repositories,
-pull requests, commits, review threads and CI across code hosts. A local cache
-means navigation never waits on the network. A headless CLI and an MCP server
-share the same core, so coding agents can use it too.
+What waits on you, what is red, and what landed, across all your repos,
+in the terminal. A local cache shows every view at once and keeps working
+while GitHub is slow or down. Coding agents get the same data as JSON.
+
+<!-- The demo GIF goes here after the rename (NEX-86, NEX-7): see docs/demo/README.md. -->
 
 **Status:** private pre-alpha. It works for daily use on GitHub, but
 names, keys and output can still change before 1.0.
 
-What works (see `CHANGELOG.md`):
-- The review queue and your own sections, from a local cache: the first
-  frame shows cached data before any network call.
-- The PR view: checks, reviews, review threads, what changed since your
-  review, and the diff. Approve, request changes and comment, each
-  confirmed before it is sent.
-- `:ci` alone: what is red in your work, whatever section is on screen:
-  your PRs whose CI fails, runs or waits, the default branches that are
-  red now and since when, and your PRs in a merge queue.
-- `:ci <pr>` (`C`): a PR's checks, grouped by workflow, worst first; `l`
-  opens a job's log at its first error; `R` re-runs failed jobs after
-  you confirm.
-- `:search <terms>`: the cached PRs whose title, body, review comments or
-  commit messages hold every term, and the landed commits whose headline does, as you
-  type: words, parts of names like `refresh_token`, and text inside words.
-  Local only, in milliseconds.
-- `:next`: the PRs that wait on you, each with its reasons, others' PRs
-  first. `z` snoozes a PR until it changes; the snoozed PRs have their
-  own tab.
-- `:activity` (`A`): what happened in your repos since you last looked.
-- `:landed` (`L`): what landed on the default branches, with each commit's
-  PR, the CI on it, the first release that holds it, and what changed
-  since a red workflow was last green.
-- A `:` command bar, `/` filter and `?` help.
-- For agents and scripts: JSON records from `ngt next`, `activity`,
-  `landed`, `search`, `pr status`, `pr threads` and `ci failures`, and
-  `ngt watch pr` to wait for a PR without polling (`ngt schema` prints
-  their JSON Schema). The skill (`skills/ngt/SKILL.md`, and
-  `references/babysit.md` to take a PR to green) installs with
-  `gh skill install torbenlabs97/next-gen-tui ngt`. `NGT_READ_ONLY=1`
-  keeps an unattended agent from writing.
-- `ngt doctor` checks the setup and prints what a bug report needs.
+## Install
 
-## Why
-Agentic coding multiplies pull requests. Human review capacity does not grow.
-Reviewers lose the overview of what needs them, what fails and what is flowing.
-Existing terminal tools are GitHub-only, fragmented and block on network calls.
+Until the first release, build from source (Rust 1.99.0, pinned in
+`rust-toolchain.toml`):
+
+```sh
+cargo build --release --locked
+./target/release/ngt
+```
+
+From the first release on: binaries with checksums for macOS, Linux and
+Windows, and a Homebrew tap. A shell installer is one choice, never the
+only one.
+The macOS binaries are not notarized. Homebrew and the installer are not
+affected; after a download in a browser, clear the quarantine flag first:
+`xattr -d com.apple.quarantine ./ngt`.
+
+ngt needs no config file and no Nerd Font. It takes the token from the
+GitHub CLI: sign in with `gh auth login` first (or set `GH_TOKEN`). ngt
+never stores the token, and sends it only to the account's GitHub host. With several accounts, pick one with
+`--account login@host` or `NGT_ACCOUNT`. `ngt doctor` checks the setup.
+
+## What it does
+
+- **Your queue, from the cache.** The review queue and your own sections
+  paint from the local cache before any network call. `:next` lists the
+  PRs that wait on you, each with its reasons; `z` snoozes a PR until it
+  changes.
+- **The PR view.** Checks, reviews, review threads, what changed since
+  your last review (also after a force push), and the diff with word
+  changes and syntax colour.
+- **CI that is true.** `:ci` shows what is red in your work: your PRs whose
+  CI fails, runs or waits, and the default branches that are red now and
+  since when. `:ci <pr>` (`C`) groups a PR's checks by workflow; `l` opens
+  a job's log at its first error; `R` re-runs failed jobs after you
+  confirm. Unknown CI says "unknown", never "passing".
+- **What landed.** `:landed` (`L`) lists the commits on the default
+  branches, each with its PR, the CI on it, the first release that holds
+  it, and what changed since a red workflow was last green. `:activity`
+  (`A`) shows what happened in your repos since you last looked.
+- **Search, local and instant.** `:search <terms>` finds cached PRs by
+  title, body, review comments and commit messages, and landed commits by
+  headline, as you type.
+- **Confirmed writes.** Approve, request changes, comment, reply,
+  resolve, merge, close and re-run, each shown and confirmed before it is
+  sent, and sent once. `NGT_READ_ONLY=1` turns all writes off.
+- **For agents and scripts.** `ngt next`, `activity`, `landed`, `search`,
+  `pr status`, `pr threads` and `ci failures` print JSON or NDJSON records
+  with stable IDs (`ngt schema` prints their JSON Schema). `ngt watch pr`
+  waits for a PR without polling. `ngt mcp` serves the same commands as
+  MCP tools, read-only unless you allow writes. `ngt skill install` adds
+  the agent skill for Claude Code, Codex and Copilot.
+- **A k9s-style UI.** A `:` command bar with completion, a `/` filter,
+  `?` help, breadcrumbs, back and forward.
+
+## Why ngt when gh, gh-dash and lazygit exist
+
+- **GitHub's PR dashboard** gives you a queue in the browser. ngt follows
+  a change across repos and past the merge: is main green, what broke it,
+  which release holds a commit, what changed since your last review.
+- **gh-dash** is a good PR and issue dashboard. ngt adds the change flow
+  after the merge, a cache you can search, data marked stale when it is,
+  and writes that ask first.
+- **lazygit and gitui** work on your local repository. ngt does not touch
+  it: it shows what happens on the code host.
+- **gh** is the command line for GitHub. ngt uses gh's sign-in and adds a
+  view that stays open and up to date.
+- **Agent tools** (GitHub's MCP server, CI watching in coding agents) read
+  one PR live. ngt answers across repos and past the merge, from its
+  cache, without spending rate limit, and says "unknown" when it does not
+  know.
+
+Measured, not claimed (release build, Apple silicon, 2026-10): a warm
+start shows cached rows in about 3 ms; a key reaches the screen in under
+4 ms at p95, also while a sync runs.
+
+## Hosts
+
+github.com and GHE.com, through the accounts `gh auth` knows. GitHub
+Enterprise Server comes next (NEX-193). Other hosts come later through a
+provider protocol.
+
+## Privacy and safety
+
+- **No telemetry.** ngt sends no usage data, crash reports or analytics.
+  It runs gh with telemetry off.
+- **One daily check for a new version**, from the TUI only: one GET with
+  no token and no identifiers. Off with `NGT_NO_UPDATE_NOTIFIER` or
+  `DO_NOT_TRACK`; never in the CLI or CI.
+- **Reads change nothing.** Every write is shown and confirmed first.
+- **Host text is data.** Titles, bodies, comments and logs are cleaned of
+  escape sequences and hidden characters before they reach the screen,
+  and tagged as untrusted in agent output.
+- **Your data stays local.** The cache holds text of the repos you can
+  read, in files only you can read (0600). It is not encrypted; use disk
+  encryption. See `SECURITY.md` and `docs/specs/threat-model.md`.
 
 ## Scope
-Everything about the code host: PR lists, detail, diffs, review threads, checks
-and CI logs, notifications, search and bulk actions. GitHub first; other hosts
-through a provider protocol.
 
-**Not in scope:** local git operations (lazygit and gitui do that well),
-deployment control, competing with AI review services on review quality,
-terminal image protocols in v1, a paid tier for the TUI.
+Everything about the code host: PRs, reviews, checks and CI logs, what
+landed, activity and search. Not in scope: local git operations (lazygit
+and gitui do that well), deployment control, AI review, and a paid tier.
 
-## Layout
-```
-crates/ngt    the one binary: TUI on a terminal, headless CLI otherwise
-crates/core   state, cache (SQLite WAL + FTS5), sync, providers, command grammar
-crates/proto  shared types and stable IDs
-crates/github GitHub provider and HTTP client
-crates/tui    ratatui + crossterm front-end
-crates/cli    JSON / NDJSON front-end, same grammar as the TUI `:` bar
-crates/mcp    small MCP tool set over core (empty until the MCP milestone)
-docs/         handoff brief, research reports, ADRs
-```
+## Built with AI
 
-## Use
-```
-cargo build --release
-./target/release/ngt            # the TUI, on a terminal
-./target/release/ngt doctor     # check the setup
-./target/release/ngt landed --ndjson --since 1d   # records for an agent
-```
-Sign in with `gh auth login` first: ngt takes the token from the GitHub CLI
-(or `GH_TOKEN`) and never stores it. With several accounts, pick one with
-`--account login@host` or `NGT_ACCOUNT`.
-
-Files live in XDG directories (`~/.config/ngt`, `~/.cache/ngt`,
-`~/.local/state/ngt`); `NGT_CONFIG_DIR`, `NGT_CACHE_DIR` and `NGT_STATE_DIR`
-override them. Logs are in the state directory; `NGT_LOG=debug` raises the
-level. The config is described in `docs/specs/config.md`; the CLI, its JSON
-and its exit statuses in `docs/specs/cli.md` and `ngt --help`. What the TUI
-needs from a terminal, and known terminal issues, are in
-`docs/specs/terminals.md`.
-
-Requires Rust 1.99.0 (pinned in `rust-toolchain.toml`).
-
-## Test a checkout
-
-Pulling and building updates the code. It keeps your ngt files, so a normal
-launch tests a returning user. Choose the setup you want to test:
-
-| Mode | Use it to test | Config | Cached GitHub data | Saved local state |
-|---|---|---|---|---|
-| `cached` (default) | Normal use by a returning user | Your existing config | Your existing cache | Your existing state |
-| `cold` | First fetch with your own settings | Your existing config | Starts empty | Starts empty |
-| `fresh` | A first ngt run with the default config | Defaults; no config file | Starts empty | Starts empty |
-
-Config includes your sections, extra repos, aliases and UI settings. The
-cache holds fetched PRs, checks, activity and commits. Local state includes
-command history, snoozes, read markers, the last account, logs and run times.
-`cold` therefore resets more than the cache: it also starts with no saved
-local state. `fresh` adds the default config and ignores `NGT_ACCOUNT`.
-If you have no config file and no `NGT_ACCOUNT`, `cold` and `fresh` use the
-same setup.
-
-All three modes sync with GitHub as usual. `cached` can show saved rows at
-once. `cold` and `fresh` must fetch data first, so lists can start empty
-while the first sync runs.
-
-Use these commands from the main checkout:
-
-```sh
-git pull --ff-only origin main
-./scripts/run-ngt cached   # returning user: use all existing ngt files
-./scripts/run-ngt cold     # first fetch: keep your config, start with no saved data
-./scripts/run-ngt fresh    # first ngt run: default config and no saved data
-```
-
-Each command builds this checkout in release mode with `--locked` before
-launching it. A failed build stops the command. Run one mode at a time.
-Use `git pull --ff-only origin main && ./scripts/run-ngt fresh` to update,
-build and test a fresh setup in one command. The helper does not update Git;
-omit the pull to test local changes on a branch. `cargo clean` is not needed
-to reset ngt data: it removes build output, not config, cache or state.
-
-`cold` and `fresh` create a new private temporary folder on each run. They
-leave your normal files unchanged. `cached` uses and updates your normal
-cache and state. `cold` keeps `NGT_ACCOUNT`, but has no saved last account.
-`fresh` ignores `NGT_ACCOUNT` and uses first-run account selection. You can
-pass `--account login@host` in any mode.
-
-All modes reuse your GitHub authentication: your gh sign-in or token
-variables. They also keep other environment settings, including
-`NGT_READ_ONLY` and `NGT_KITTY_KEYBOARD`. Thus `fresh` tests a new ngt setup
-for your GitHub account, with any remaining environment overrides still
-active. It does not create a new GitHub user or sign you out of gh.
-
-The helper prints the temporary folder and keeps it after exit for logs
-and cache checks. These files can hold private repo data. Delete the printed
-folder when you no longer need it. To repeat a run with the data it saved,
-use that folder's absolute path:
-
-```sh
-NGT_CONFIG_DIR=/absolute/path/to/ngt-fresh.XXXXXX/config \
-NGT_CACHE_DIR=/absolute/path/to/ngt-fresh.XXXXXX/cache \
-NGT_STATE_DIR=/absolute/path/to/ngt-fresh.XXXXXX/state \
-./scripts/run-ngt cached
-```
-
-Arguments after the mode go to ngt. For example,
-`./scripts/run-ngt fresh doctor --json` checks a fresh setup without opening
-the TUI. It uses a new folder, separate from any earlier fresh run.
-The helper requires a POSIX shell (Linux, macOS or WSL).
+ngt is built by one person with coding agents (Claude Code and Codex).
+Every change goes through review, tests and speed gates in CI; the
+contribution rules in `CONTRIBUTING.md` apply to agents too.
 
 ## Read next
-- `docs/handoff-brief.md` — decisions, non-negotiables, architecture, roadmap.
-- `AGENTS.md` — rules for contributors and coding agents.
-- `docs/adr/` — architecture decision records.
+
+- `docs/specs/config.md`: the config. `docs/specs/cli.md`: the CLI, its
+  JSON and exit statuses. `docs/specs/terminals.md`: what ngt needs from a
+  terminal.
+- `CONTRIBUTING.md`: how to build, test a checkout and contribute.
+- `docs/handoff-brief.md` and `docs/adr/`: decisions and architecture.
 
 ## Licence
+
 Not decided yet. All rights reserved until a licence is chosen.

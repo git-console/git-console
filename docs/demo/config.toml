@@ -1,0 +1,18 @@
+# Demo config (NEX-86): public repos only.
+[[sections]]
+title = "cli/cli"
+query = "repo:cli/cli is:open"
+
+[[sections]]
+title = "ratatui"
+query = "repo:ratatui/ratatui is:open"
+
+[[sections]]
+title = "helix"
+query = "repo:helix-editor/helix is:open"
+
+[changes]
+repos = ["cli/cli", "ratatui/ratatui", "helix-editor/helix"]
+
+[alerts]
+on = []
