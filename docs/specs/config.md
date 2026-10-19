@@ -239,3 +239,21 @@ repo over the last 30 days, so a quiet repo's first red alerts too. With `main_r
 waits for you, as it does without alerts after 30 minutes.
 
 How the terminal is told is in `docs/specs/terminals.md`.
+
+## Update notice (no key)
+
+Once a day, the TUI asks GitHub whether a newer ngt was released
+(NEX-191): one GET of
+`https://api.github.com/repos/torbenlabs97/next-gen-tui/releases/latest`,
+with no token, no cookie and no identifiers. The result and its time are
+in `<state dir>/update-check.json`; a start within 24 hours sends nothing.
+A failed check also waits a day.
+
+A newer release shows in the header for a few seconds (never over a
+failure), and as a line on the terminal after the TUI quits. Homebrew
+installs get `brew upgrade ngt`; others get the release page. Pre-releases
+are never offered. ngt never updates itself.
+
+Off with `NGT_NO_UPDATE_NOTIFIER` or `DO_NOT_TRACK` (any value but empty
+or `0`), and in CI (`CI`, `BUILD_NUMBER` or `RUN_ID` set). The CLI, JSON,
+`ngt mcp` and agent mode never check.

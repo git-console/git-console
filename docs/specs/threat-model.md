@@ -67,6 +67,12 @@ Controls:
   method, host, status and time (`client.rs:526`). Test
   `a_host_error_reaches_the_terminal_but_not_the_log`.
 - gh runs with `GH_TELEMETRY=0` and `DO_NOT_TRACK=1` (`auth.rs:166-167`).
+- The update check (NEX-191) is the one request that is not for the
+  account: a GET of ngt's latest release on `api.github.com` only, with
+  no token, cookie or identifier, no redirect and a 1 MiB cap
+  (`client.rs`, `latest_release_tag`). Its words come from the parsed
+  version and a fixed URL, never from the release's text
+  (`crates/core/src/update.rs`).
 
 Limits: an environment token goes to the session's host, as with gh.
 The header's text copy is freed without being zeroed, so a core dump or

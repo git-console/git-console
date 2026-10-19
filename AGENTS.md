@@ -121,7 +121,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (`http://127.0.0.1:<port>/graphql`) sends a debug build's GitHub
   requests to a fake host, with no waits or retries: the `FakeGitHub`
   in `crates/ngt/tests/cli.rs` serves writes and failures end to end
-  (NEX-174).
+  (NEX-174). `NGT_DEBUG_RELEASES_URL` does the same for the update
+  check (NEX-191; `release_server` in `crates/ngt/tests/terminal.rs`).
 - Speed gates (ADR 0014): `crates/ngt/tests/terminal.rs` (cold start, smoke,
   tmux), `crates/tui/tests/frame_budget.rs` (release only:
   `cargo test --release -p ngt-tui --test frame_budget`) and
@@ -161,6 +162,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   is gone; compare its length with the host's total before deleting.
 - The terminal slow-frame test uses a debug-only budget override. It is
   ignored in release; the release startup and key timing tests still run.
+  Any test that needs an `NGT_DEBUG_*` override gets the same
+  `cfg_attr(not(debug_assertions), ignore)`: the speed gates job runs
+  `terminal.rs` in release (NEX-191).
 - Snooze fingerprints use CI at its stored read time, including waiting
   workflows. The host rollup alone can stay green while shown CI changes.
 - SQLite gives its `-wal` and `-shm` files the main file's mode. Create the

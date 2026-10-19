@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The TUI says when a newer ngt was released (NEX-191): once a day it
+  asks GitHub for the latest release (one GET, no token). A newer one
+  shows in the header and as a line after you quit, with `brew upgrade
+  ngt` for Homebrew installs. Off with `NGT_NO_UPDATE_NOTIFIER` or
+  `DO_NOT_TRACK`; never in the CLI, agent mode or CI.
 - `y` offers the PR's head branch (NEX-170), when the branch is in the
   PR's own repo (not a fork) and its name holds only ASCII letters,
   digits and `/ . _ -`. ngt now stores each such PR's head branch name.

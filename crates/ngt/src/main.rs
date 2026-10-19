@@ -213,6 +213,28 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                 config::kitty_keyboard(loaded.config.ui.kitty_keyboard, |k| std::env::var(k).ok())?;
             ngt_core::timing::phase("config");
             let rt = runtime(true)?;
+            // NEX-191: at most once a day; off with NGT_NO_UPDATE_NOTIFIER,
+            // DO_NOT_TRACK or in CI. The TUI never runs in agent mode.
+            let check = ngt_core::update::enabled(|k| std::env::var(k).ok());
+            let notice = std::sync::Arc::new(std::sync::OnceLock::new());
+            let session = session::start(
+                dirs.clone(),
+                account.clone(),
+                loaded.sections.clone(),
+                loaded.config.changes.repos.clone(),
+                loaded.config.alerts.kinds().0,
+                read_only,
+                doctor_runner(dirs.clone(), account),
+            );
+            let start = {
+                let (state, notice) = (dirs.state.clone(), notice.clone());
+                move |updates: tokio::sync::mpsc::Sender<_>, commands| {
+                    if check {
+                        tokio::spawn(session::check_for_update(state, updates.clone(), notice));
+                    }
+                    session(updates, commands)
+                }
+            };
             let exit = rt.block_on(ngt_tui::run(
                 ngt_tui::Options {
                     icons: loaded.config.ui.icons,
@@ -226,15 +248,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                 },
                 loaded.sections.clone(),
                 loaded.config.aliases.clone(),
-                session::start(
-                    dirs.clone(),
-                    account.clone(),
-                    loaded.sections.clone(),
-                    loaded.config.changes.repos.clone(),
-                    loaded.config.alerts.kinds().0,
-                    read_only,
-                    doctor_runner(dirs.clone(), account),
-                ),
+                start,
             ));
             // A dropped runtime waits for its blocking tasks. A hung `gh`
             // must not keep the process alive after the user quit, nor
@@ -247,6 +261,12 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             log_run(&run);
             if let Err(e) = ngt_core::timing::save(&dirs.state, &run) {
                 tracing::warn!("cannot store the run's times: {}", e.log_text());
+            }
+            // The terminal is the shell's again: say it there, as gh does.
+            // A closed stderr is not an error.
+            // Only after a normal end: an error stays the last line.
+            if let (Some(n), Ok(_)) = (notice.get(), &exit) {
+                let _ = writeln!(std::io::stderr(), "{}", n.after_quit());
             }
             match exit? {
                 ngt_tui::Exit::Quit => Ok(0),

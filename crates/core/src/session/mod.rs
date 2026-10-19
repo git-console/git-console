@@ -345,6 +345,11 @@ pub enum Update {
         id: PrId,
         message: String,
     },
+    /// A newer ngt was released (NEX-191): the header's words for it,
+    /// built from version numbers, never from the release's text.
+    NewVersion {
+        text: String,
+    },
     /// The browser is starting on this page (NEX-70).
     Browsing {
         url: String,
@@ -448,6 +453,7 @@ impl Update {
             Self::Rerun { .. } => "Rerun",
             Self::Colours { .. } => "Colours",
             Self::ColoursFailed { .. } => "ColoursFailed",
+            Self::NewVersion { .. } => "NewVersion",
             Self::Browsing { .. } => "Browsing",
             Self::BrowseFailed { .. } => "BrowseFailed",
             Self::Copied { .. } => "Copied",

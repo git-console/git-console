@@ -466,3 +466,77 @@ async fn connect(
         label: label(&owner),
     })
 }
+
+/// The update check (NEX-191): at most once a day, in the background,
+/// never on the render path. A newer release goes to the header now and
+/// into `notice`, which the binary prints after the TUI quits.
+pub async fn check_for_update(
+    state_dir: std::path::PathBuf,
+    updates: mpsc::Sender<Update>,
+    notice: std::sync::Arc<std::sync::OnceLock<ngt_core::update::Notice>>,
+) {
+    use ngt_core::update::{self, Channel, Checked, Notice, Version};
+    let now = ngt_core::time::now_ms();
+    // File reads and the client's TLS setup block: not on a worker (NEX-78).
+    let read = {
+        let dir = state_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let last = update::load(&dir);
+            if !update::due(last.as_ref(), now) {
+                return None;
+            }
+            // macOS gives the path as started, often Homebrew's symlink
+            // in `bin`; its target is in the Cellar.
+            let channel = std::env::current_exe()
+                .and_then(std::fs::canonicalize)
+                .map_or(Channel::Release, |e| Channel::of(&e));
+            let api = debug_releases_url().unwrap_or_else(|| "https://api.github.com".to_owned());
+            let releases = ngt_github::client::Releases::new(&api, &ngt_github::Pacing::default());
+            Some((last, channel, releases))
+        })
+    };
+    let Ok(Some((last, channel, releases))) = read.await else {
+        return;
+    };
+    let asked = match releases {
+        Ok(r) => r.latest_tag(update::RELEASES_REPO).await,
+        Err(e) => Err(e),
+    };
+    let latest = match asked {
+        Ok(tag) => tag
+            .as_deref()
+            .and_then(Version::parse)
+            .filter(|v| !v.pre)
+            .map(|v| v.to_string()),
+        Err(e) => {
+            tracing::warn!("cannot check for a new ngt: {}", e.log_text());
+            last.and_then(|c| c.latest)
+        }
+    };
+    // A failed check counts too: at most one request a day.
+    let checked = Checked {
+        checked_at_ms: now,
+        latest: latest.clone(),
+    };
+    let save = tokio::task::spawn_blocking(move || update::save(&state_dir, &checked));
+    if let Ok(Err(e)) = save.await {
+        tracing::warn!("cannot store the update check: {}", e.log_text());
+    }
+    if let Some(n) = latest.and_then(|l| Notice::new(&l, env!("CARGO_PKG_VERSION"), channel)) {
+        tracing::info!(latest = %n.latest, "a newer ngt was released");
+        let text = n.header();
+        let _ = notice.set(n);
+        let _ = updates.send(Update::NewVersion { text }).await;
+    }
+}
+
+/// Development-only: the release check asks a fake on a loopback address
+/// (NEX-191). `latest_release_tag` refuses any other address; a release
+/// build ignores the variable.
+fn debug_releases_url() -> Option<String> {
+    if cfg!(debug_assertions) {
+        std::env::var("NGT_DEBUG_RELEASES_URL").ok()
+    } else {
+        None
+    }
+}

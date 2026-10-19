@@ -10386,3 +10386,30 @@ mod feed_filters {
         }
     }
 }
+
+/// NEX-191: a newer release shows in the header, but never over a
+/// failure the user has not seen yet.
+#[test]
+fn a_new_release_shows_in_the_header_but_not_over_a_failure() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    // Both texts fit whole in an 80-column header (review of #211).
+    for text in [
+        "ngt 10.20.30 is out: brew upgrade ngt",
+        "ngt 10.20.30 is out; quit to see the link",
+    ] {
+        h.app.update(&Update::NewVersion { text: text.into() });
+        assert!(h.screen(80, 24).contains(text), "{}", h.screen(80, 24));
+    }
+    let text = "ngt 0.4.0 is out: brew upgrade ngt";
+    h.app.update(&Update::NewVersion { text: text.into() });
+    h.press(KeyCode::Char('j'));
+    assert!(!h.screen(120, 24).contains("0.4.0 is out"));
+
+    h.app.update(&Update::BrowseFailed {
+        message: "cannot open the browser: no browser opener found (xdg-open)".into(),
+    });
+    h.app.update(&Update::NewVersion { text: text.into() });
+    let screen = h.screen(120, 24);
+    assert!(screen.contains("cannot open the browser"), "{screen}");
+    assert!(!screen.contains("0.4.0 is out"), "{screen}");
+}

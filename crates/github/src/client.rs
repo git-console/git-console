@@ -970,6 +970,104 @@ fn is_loopback_http(endpoint: &str) -> bool {
     url.scheme() == "http" && url.username().is_empty() && url.password().is_none() && host_ok
 }
 
+/// The largest latest-release answer read: its notes are host text of any
+/// length, and only the tag is used.
+const RELEASE_CAP: usize = 1024 * 1024;
+
+/// Reads ngt's latest release (NEX-191) with no token, no cookie and no
+/// other header than the user agent. GitHub never gives a draft or a
+/// pre-release as the latest. No redirect is followed and nothing is
+/// retried: the next check comes a day later.
+pub struct Releases {
+    http: reqwest::Client,
+    api: String,
+}
+
+impl Releases {
+    /// For `api`: `https://api.github.com`, or in tests an http loopback
+    /// URL. Slow (TLS setup): build it on the blocking pool (NEX-78).
+    pub fn new(api: &str, pacing: &Pacing) -> Result<Self> {
+        let https = api == "https://api.github.com";
+        if !https && !is_loopback_http(api) {
+            return Err(Error::Internal(
+                "the release check reads only api.github.com".into(),
+            ));
+        }
+        install_crypto_provider();
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .https_only(https)
+            .connect_timeout(pacing.connect_timeout)
+            .read_timeout(pacing.read_timeout)
+            .timeout(pacing.request_timeout)
+            .build()
+            .map_err(|e| Error::Internal(format!("cannot build HTTP client: {e}")))?;
+        Ok(Self {
+            http,
+            api: api.to_owned(),
+        })
+    }
+
+    /// The tag of `repo`'s latest release. `None`: the repo has no
+    /// release, or cannot be seen without a token (404).
+    pub async fn latest_tag(&self, repo: &str) -> Result<Option<String>> {
+        latest_release_tag(&self.http, &self.api, repo).await
+    }
+}
+
+async fn latest_release_tag(
+    http: &reqwest::Client,
+    api: &str,
+    repo: &str,
+) -> Result<Option<String>> {
+    let network = |what: &str| Error::Network {
+        host: "api.github.com".into(),
+        message: what.into(),
+    };
+    let send_error = |e: reqwest::Error| {
+        network(if e.is_timeout() {
+            "timed out"
+        } else if e.is_connect() {
+            "connection failed"
+        } else {
+            "request failed"
+        })
+    };
+    let resp = http
+        .get(format!("{api}/repos/{repo}/releases/latest"))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(USER_AGENT, concat!("ngt/", env!("CARGO_PKG_VERSION")))
+        .send()
+        .await
+        .map_err(send_error)?;
+    let status = resp.status();
+    tracing::debug!(%status, "GET latest release");
+    match status {
+        StatusCode::OK => {}
+        StatusCode::NOT_FOUND => return Ok(None),
+        s => {
+            return Err(Error::Host {
+                host: "api.github.com".into(),
+                message: format!("the release check answered HTTP {}", s.as_u16()),
+            });
+        }
+    }
+    let bytes = read_capped(resp, RELEASE_CAP).await.map_err(|e| match e {
+        ReadError::TooLarge => network("the release answer is too large"),
+        ReadError::Network(e) => send_error(e),
+    })?;
+    #[derive(serde::Deserialize)]
+    struct Release {
+        tag_name: String,
+    }
+    serde_json::from_slice::<Release>(&bytes)
+        .map(|r| Some(r.tag_name))
+        .map_err(|_| Error::Host {
+            host: "api.github.com".into(),
+            message: "the release answer is not the expected JSON".into(),
+        })
+}
+
 /// The GraphQL URL for a host.
 pub(crate) fn graphql_endpoint(host: &Host) -> String {
     if host.is_github_com() {

@@ -26,6 +26,10 @@ ngt sends no usage data, crash reports or analytics. It gets its token from
 command with `GH_TELEMETRY=0` and `DO_NOT_TRACK=1`, so gh sends none either
 (see `gh help environment`).
 
+The TUI asks GitHub once a day whether a newer ngt was released: one GET
+with no token and no identifiers, off with `NGT_NO_UPDATE_NOTIFIER` or
+`DO_NOT_TRACK`, never in the CLI or CI (`docs/specs/config.md`).
+
 ## Local data
 - The cache stores titles and bodies of private repos you can read. It lives in
   `${XDG_CACHE_HOME:-~/.cache}/ngt` (Linux and macOS) or

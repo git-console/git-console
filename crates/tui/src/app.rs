@@ -1994,6 +1994,13 @@ impl App {
             Update::History(lines) => self.history.clone_from(lines),
             Update::Values(values) => self.values = values.clone(),
             // What `o` did (NEX-70): the view on top asked.
+            // Never over a failure: why a read failed matters more. The
+            // line after quit still says it (NEX-191).
+            Update::NewVersion { text } => {
+                if self.message().is_none_or(|m| m.tone != Tone::Failure) {
+                    self.say(Message::info(text.clone()));
+                }
+            }
             Update::Browsing { url } => self.say(Message::info(format!("opening {url}"))),
             Update::BrowseFailed { message } => self.say(Message::failure(message.clone())),
             // What `y` and `Y` did (NEX-84). OSC 52 has no answer: say

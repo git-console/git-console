@@ -4159,3 +4159,105 @@ mod actions {
             .unwrap();
     }
 }
+
+/// NEX-191: the update check reads the latest release's tag with no token
+/// and no cookie, follows no redirect, and says `None` for a repo without
+/// a release or one that needs a token.
+mod latest_release {
+    use super::*;
+    use ngt_github::client::Releases;
+
+    async fn latest_release_tag(
+        api: &str,
+        repo: &str,
+        pacing: &Pacing,
+    ) -> ngt_core::Result<Option<String>> {
+        Releases::new(api, pacing)?.latest_tag(repo).await
+    }
+
+    #[tokio::test]
+    async fn reads_the_tag_with_no_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/releases/latest"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "tag_name": "v0.4.0", "draft": false, "prerelease": false,
+                "body": "Notes are host text and are never read."
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let tag = latest_release_tag(&server.uri(), "o/r", &fast())
+            .await
+            .unwrap();
+        assert_eq!(tag.as_deref(), Some("v0.4.0"));
+        let sent = &server.received_requests().await.unwrap()[0];
+        for h in ["authorization", "cookie", "x-github-next-global-id"] {
+            assert!(!sent.headers.contains_key(h), "{h} sent");
+        }
+        assert!(
+            sent.headers
+                .get("user-agent")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("ngt/")
+        );
+    }
+
+    #[tokio::test]
+    async fn no_release_and_failures() {
+        let server = MockServer::start().await;
+        let answer = |path_: &'static str, r: ResponseTemplate| {
+            Mock::given(method("GET")).and(path(path_)).respond_with(r)
+        };
+        answer("/repos/o/none/releases/latest", ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        answer("/repos/o/down/releases/latest", ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        answer(
+            "/repos/o/moved/releases/latest",
+            ResponseTemplate::new(301).insert_header("location", "https://example.com/x"),
+        )
+        .mount(&server)
+        .await;
+        answer(
+            "/repos/o/odd/releases/latest",
+            ResponseTemplate::new(200).set_body_string("{\"name\": 1}"),
+        )
+        .mount(&server)
+        .await;
+        answer(
+            "/repos/o/huge/releases/latest",
+            ResponseTemplate::new(200).set_body_string("x".repeat(2 * 1024 * 1024)),
+        )
+        .mount(&server)
+        .await;
+        let read = |repo: &'static str| {
+            let uri = server.uri();
+            async move { latest_release_tag(&uri, repo, &fast()).await }
+        };
+        assert_eq!(read("o/none").await.unwrap(), None);
+        for repo in ["o/down", "o/moved", "o/odd", "o/huge"] {
+            assert!(read(repo).await.is_err(), "{repo}");
+        }
+        // Each asked once: nothing is retried, no redirect followed.
+        assert_eq!(server.received_requests().await.unwrap().len(), 5);
+    }
+
+    #[tokio::test]
+    async fn reads_only_github_or_a_loopback_test_server() {
+        for api in [
+            "http://example.com",
+            "https://evil.example",
+            "http://localhost:1@evil.example",
+        ] {
+            assert!(
+                latest_release_tag(api, "o/r", &fast()).await.is_err(),
+                "{api}"
+            );
+        }
+    }
+}

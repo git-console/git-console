@@ -82,6 +82,9 @@ impl Sandbox {
             ("NGT_CACHE_DIR", self.root.join("cache")),
             ("NGT_STATE_DIR", self.root.join("state")),
             ("TERM", "xterm-256color".into()),
+            // No real request to GitHub in a timing test (NEX-191); the
+            // update test turns the check on again.
+            ("NGT_NO_UPDATE_NOTIFIER", "1".into()),
         ]
     }
 }
@@ -116,6 +119,11 @@ impl Pty {
 
     /// `ngt` with `args`, and `env` as in `spawn_with`.
     fn spawn_args(sb: &Sandbox, args: &[&str], env: &[(&str, &str)]) -> Self {
+        Self::spawn_program(Path::new(env!("CARGO_BIN_EXE_ngt")), sb, args, env)
+    }
+
+    /// `program` (a copy of ngt, or a link to one) as in `spawn_args`.
+    fn spawn_program(program: &Path, sb: &Sandbox, args: &[&str], env: &[(&str, &str)]) -> Self {
         let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         // Neither end may pass to the app: with its own copy of the master
         // it never sees a hang-up, and outlives a failed test (NEX-113).
@@ -142,7 +150,7 @@ impl Pty {
         .unwrap();
         // The app finds its terminal through stdin and stdout; it does not
         // need the pty as its controlling terminal.
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ngt"));
+        let mut cmd = Command::new(program);
         cmd.args(args);
         // Its own process group, as a shell gives each job: Ctrl-Z stops
         // the group, and must never stop the test runner.
@@ -953,4 +961,125 @@ fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     p.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// A fake `api.github.com` that answers every request with `tag` as the
+/// latest release, and counts the requests.
+fn release_server(tag: &str) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let body = format!("{{\"tag_name\":\"{tag}\",\"draft\":false,\"prerelease\":false}}");
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            if find(
+                &request,
+                b"GET /repos/torbenlabs97/next-gen-tui/releases/latest",
+            )
+            .is_some()
+            {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (url, asked)
+}
+
+/// NEX-191: a newer release shows in the header and, after quit, on the
+/// shell's terminal. A start within a day asks nothing, nor does a start
+/// with `NGT_NO_UPDATE_NOTIFIER`.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "release builds ignore NGT_DEBUG_RELEASES_URL"
+)]
+fn a_new_release_is_told_once_a_day() {
+    use std::sync::atomic::Ordering;
+    let _serial = serial();
+    let sb = Sandbox::new("update");
+    let (url, asked) = release_server("v9.9.9");
+    let env = [
+        ("NGT_DEBUG_RELEASES_URL", url.as_str()),
+        ("NGT_NO_UPDATE_NOTIFIER", ""),
+    ];
+    let told = "ngt 9.9.9 is out (you have 0.0.0). Get it from \
+                https://github.com/torbenlabs97/next-gen-tui/releases/tag/v9.9.9";
+
+    let mut pty = Pty::spawn_with(&sb, &env);
+    assert!(
+        pty.until(Duration::from_secs(10), |s| row(s, 0)
+            .contains("ngt 9.9.9 is out")),
+        "{}",
+        pty.screen.screen().contents()
+    );
+    let (status, bytes) = pty.quit();
+    assert_eq!(status, Some(0));
+    let left = find(&bytes, b"\x1b[?1049l").expect("left the alternate screen");
+    assert!(
+        find(&bytes[left..], told.as_bytes()).is_some(),
+        "{}",
+        String::from_utf8_lossy(&bytes[left..])
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    // Within a day: no request, no notice.
+    let mut pty = Pty::spawn_with(&sb, &env);
+    assert!(pty.until(Duration::from_secs(10), shows_the_list));
+    std::thread::sleep(Duration::from_millis(500));
+    let (_, bytes) = pty.quit();
+    assert!(find(&bytes, b"9.9.9 is out").is_none());
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    // Turned off: no request even when a check is due.
+    std::fs::remove_file(sb.root.join("state/update-check.json")).unwrap();
+    let mut pty = Pty::spawn_with(&sb, &[env[0]]);
+    assert!(pty.until(Duration::from_secs(10), shows_the_list));
+    std::thread::sleep(Duration::from_millis(500));
+    let (_, bytes) = pty.quit();
+    assert!(find(&bytes, b"9.9.9 is out").is_none());
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+/// NEX-191 review: Homebrew starts ngt through a link in `bin` to its
+/// copy in the Cellar, and macOS gives the link's path. The notice still
+/// says `brew upgrade ngt`.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "release builds ignore NGT_DEBUG_RELEASES_URL"
+)]
+fn a_homebrew_install_is_told_to_brew_upgrade() {
+    let _serial = serial();
+    let sb = Sandbox::new("update-brew");
+    let cellar = sb.root.join("homebrew/Cellar/ngt/0.0.0/bin");
+    std::fs::create_dir_all(&cellar).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_ngt"), cellar.join("ngt")).unwrap();
+    std::fs::create_dir_all(sb.root.join("homebrew/bin")).unwrap();
+    let link = sb.root.join("homebrew/bin/ngt");
+    std::os::unix::fs::symlink("../Cellar/ngt/0.0.0/bin/ngt", &link).unwrap();
+    let (url, _) = release_server("v9.9.9");
+    let env = [
+        ("NGT_DEBUG_RELEASES_URL", url.as_str()),
+        ("NGT_NO_UPDATE_NOTIFIER", ""),
+    ];
+    let mut pty = Pty::spawn_program(&link, &sb, &[], &env);
+    // A fresh copy is scanned on its first start on macOS (about 1 s).
+    assert!(
+        pty.until(Duration::from_secs(20), |s| row(s, 0)
+            .contains("ngt 9.9.9 is out: brew upgrade ngt")),
+        "{}",
+        pty.screen.screen().contents()
+    );
+    let (_, bytes) = pty.quit();
+    assert!(find(&bytes, b"Update: brew upgrade ngt").is_some());
 }
