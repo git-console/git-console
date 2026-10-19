@@ -195,7 +195,8 @@ Limits:
   users, not against other processes of the same user. ngt sets no ACL on
   Windows; this is not tested.
 - Modes are set when ngt creates a file or directory. A directory that
-  exists already keeps its mode; only the cache files are checked again.
+  exists already keeps its mode; only the cache files are checked again
+  The files in it are 0600, so a loose directory shows only file names.
 - Power loss: WAL with `synchronous=NORMAL` can lose the last committed
   writes but never corrupts the file. Synced data is fetched again.
   Snoozes are in their own state file. "Opened" marks are in the cache,
@@ -208,9 +209,11 @@ Limits:
 - The owner check and a cache job's own transaction are two steps. A
   rebuild between them is not handled (`docs/specs/cache-schema.md`).
 - Backup tools can copy the cache; a prune does not reach the copies.
-- The panic hook logs the panic message as it is
-  (`crates/ngt/src/panic.rs:16`). A message can quote host text: a
-  string-slice panic quotes up to 256 bytes of the string.
+- A crash log holds the panic's place and only a literal message from
+  the code (`crates/ngt/src/panic.rs`, NEX-190): a formatted message can
+  quote host text, as a string-slice panic quotes up to 256 bytes of the
+  string. Test `a_crash_keeps_quoted_text_out_of_the_log`. Debug builds
+  also print the standard message to stderr.
 
 ## T6. Resource exhaustion from hostile content
 

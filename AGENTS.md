@@ -112,7 +112,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - New CLI command: golden JSON test, exit codes documented, readable `--help`.
 - End-to-end tests run the real binary (`CARGO_BIN_EXE_ngt`) with a cleared
   environment and temporary `NGT_*_DIR`s; see `crates/ngt/tests/cli.rs`.
-  Debug builds panic on purpose when `NGT_DEBUG_PANIC` is set, to test the crash path,
+  Debug builds panic on purpose when `NGT_DEBUG_PANIC` is set, to test the crash path
+  (`1`: a literal message; any other value: a message that quotes it, which
+  must stay out of the log),
   and fail with a host error whose message is `NGT_DEBUG_HOST_ERROR`, to test
   that host text stays out of the log. `NGT_DEBUG_FRAME_BUDGET_MS` sets the
   slow-frame budget (0 logs every frame). `NGT_DEBUG_GITHUB_URL`

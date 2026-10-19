@@ -21,7 +21,8 @@ Decisions: ADRs 0004, 0006, 0007, 0010. Research: `docs/research/engineering/10-
 | config | `${XDG_CONFIG_HOME:-~/.config}/ngt` | `%APPDATA%\ngt` |
 
   Overrides: `NGT_CACHE_DIR`, `NGT_STATE_DIR`, `NGT_CONFIG_DIR`.
-- Permissions: directories 0700. The DB file is created 0600 before SQLite opens
+- Permissions: ngt creates its directories 0700; a directory that exists
+  already keeps its mode (the files in it are 0600). The DB file is created 0600 before SQLite opens
   it, so the WAL and SHM files inherit the mode. The mode is checked on every open.
 - No encryption at rest. Anyone who can read the file runs as the user and can
   already run `gh auth token`. Disk encryption covers a lost laptop.

@@ -411,10 +411,17 @@ fn log_run(run: &ngt_core::timing::LastRun) {
     }
 }
 
-/// Development-only way to test the crash path end to end.
+/// Development-only way to test the crash path end to end. `1` panics
+/// with a literal message; any other value panics with a message that
+/// quotes it, as a string-slice panic quotes a title (NEX-190).
 fn debug_panic_switch() {
-    if cfg!(debug_assertions) && std::env::var_os("NGT_DEBUG_PANIC").is_some() {
-        panic!("NGT_DEBUG_PANIC is set");
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    match std::env::var("NGT_DEBUG_PANIC").ok().as_deref() {
+        None => {}
+        Some("1") => panic!("NGT_DEBUG_PANIC is set"),
+        Some(data) => panic!("NGT_DEBUG_PANIC quotes {data}"),
     }
 }
 

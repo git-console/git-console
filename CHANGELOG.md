@@ -1015,6 +1015,9 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- A crash log keeps the panic's place and only a message written in the
+  code (NEX-190). A formatted message can quote a private title, so it
+  stays out of the log and the crash line.
 - rustls 0.23.46 (NEX-189): fixes RUSTSEC-2026-0346 to 0349. ngt does
   not use ECH or Brotli certificate compression, and it never logs TLS
   session values; the update removes the advisories all the same.

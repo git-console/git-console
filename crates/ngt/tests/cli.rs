@@ -218,6 +218,21 @@ fn a_crash_is_logged_and_points_to_the_log() {
     );
 }
 
+/// NEX-190: a panic message that quotes data (a string-slice panic quotes
+/// the title) stays out of the log; the place of the panic is in it.
+#[test]
+fn a_crash_keeps_quoted_text_out_of_the_log() {
+    let sb = Sandbox::new("panic-data");
+    let out = sb.run(
+        &["pr", "list"],
+        &[("NGT_DEBUG_PANIC", "Private title 7f3a")],
+    );
+    assert_eq!(out.status.code(), Some(101));
+    let log = sb.log_text();
+    assert!(!log.contains("Private title 7f3a"), "{log}");
+    assert!(log.contains("main.rs") && log.contains("left out"), "{log}");
+}
+
 #[cfg(unix)]
 #[test]
 fn state_directory_is_private() {
