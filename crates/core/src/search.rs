@@ -312,17 +312,65 @@ pub struct Found {
 /// typed (a word that differs by accents, say): the title stands in.
 pub fn snippet(title: &str, body: &str, terms: &[Term]) -> (Option<Field>, Snippet) {
     let needles = needles(terms);
-    for (field, text) in [(Field::Title, title), (Field::Body, body)] {
-        if let Some(parts) = window(text, &needles) {
-            return (Some(field), parts);
-        }
+    if let Some(parts) = window(title, &needles) {
+        return (Some(Field::Title), parts);
     }
-    (None, Snippet::default())
+    match window(&without_tags(body), &needles) {
+        Some(parts) => (Some(Field::Body), parts),
+        None => (None, Snippet::default()),
+    }
 }
 
-/// A window of one text around the first term in it, if one shows.
+/// A window of a body or comment around the first term in it, if one
+/// shows.
 pub fn snippet_of(text: &str, terms: &[Term]) -> Option<Snippet> {
-    window(text, &needles(terms))
+    window(&without_tags(text), &needles(terms))
+}
+
+/// `text` without HTML tags (`<p>`, `</summary>`, `<a href="…">`), each
+/// one a space: bot bodies are full of them, and a snippet showed
+/// `<details> <summary>` (NEX-194). Comments (`<!-- … -->`) stay: hidden
+/// text is shown as hidden, never as if it were visible. A `<` that
+/// starts no tag (`a < b`, `Vec<T>`) stays too.
+fn without_tags(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('<') {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let name = after.strip_prefix('/').unwrap_or(after);
+        // `Vec<T>`: right after a word, an opening `<` is code, not a tag.
+        let after_word = rest[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        // A closing tag often follows a word (`notes</summary>`).
+        let closing = after.starts_with('/');
+        let starts_tag =
+            (closing || !after_word) && name.starts_with(|c: char| c.is_ascii_alphabetic());
+        let end = after
+            .char_indices()
+            .take_while(|&(_, c)| c != '<' && c != '\n')
+            .find(|&(_, c)| c == '>')
+            .map(|(j, _)| j);
+        match end.filter(|_| starts_tag) {
+            Some(j) => {
+                if !out.is_empty() && !out.ends_with(char::is_whitespace) {
+                    out.push(' ');
+                }
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push('<');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_owned().into()
 }
 
 /// Each term and, for `refresh_token`, its words: the index split them.
@@ -335,7 +383,9 @@ fn needles(terms: &[Term]) -> Vec<Vec<char>> {
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
             .collect();
-        if words.len() > 1 {
+        // `refresh_token` has two words; `release?` one that is not the
+        // term: the index matched the word without the `?` (NEX-194).
+        if words.len() > 1 || words.first().is_some_and(|w| *w != t.text) {
             needles.extend(words.iter().map(|w| w.chars().collect()));
         }
     }
@@ -559,6 +609,27 @@ mod tests {
         assert!(s.starts_with("...") && s.ends_with("..."), "cut: {s}");
         assert!(s.contains(" the [token] [31m path "), "{s}");
         assert!(parts.parts.iter().all(|p| !p.text.contains('\u{1b}')));
+    }
+
+    /// NEX-194: a body snippet shows text, not HTML tags; a comment and
+    /// a `<` that starts no tag stay. A term with punctuation (`release?`)
+    /// still finds its word, as the index did.
+    #[test]
+    fn a_snippet_shows_text_not_tags_and_finds_a_word_with_punctuation() {
+        let body = "<details> <summary>Release notes</summary> <p><em>Sourced from \
+                    <a href=\"https://example.com/x\">dep</a></em></p>";
+        let (field, parts) = snippet("Bump dep", body, &terms("release"));
+        assert_eq!(field, Some(Field::Body));
+        assert_eq!(shown(&parts), "[Release] notes Sourced from dep");
+        let (_, parts) = snippet(
+            "Bump dep",
+            "a <!-- note --> if a < b, Vec<T>",
+            &terms("note"),
+        );
+        assert_eq!(shown(&parts), "a <!-- [note] --> if a < b, Vec<T>");
+        let (field, parts) = snippet("Fix it", "the release notes", &terms("release?"));
+        assert_eq!(field, Some(Field::Body));
+        assert_eq!(shown(&parts), "the [release] notes");
     }
 
     /// `refresh_token` also marks `refresh-token`: the index matched its

@@ -613,6 +613,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The PR view's header says how old the summary on screen is while the
+  checks and threads load, not "no data yet" (NEX-194).
+- `:search` snippets show text, not HTML tags (`<details>`, `<a href=…>`),
+  and a term with punctuation such as `release?` still shows where it
+  matched (NEX-194).
 - Windows (NEX-165): `ngt doctor` and `:doctor` show each path with
   `\` only; the part below the home folder read `~/AppData\Local\…`.
   Usage and help say `ngt`, not `ngt.exe`.

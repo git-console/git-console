@@ -1742,8 +1742,15 @@ impl Component for PrDetailView {
     /// the detail read runs, STALE after two missed polls, red when the
     /// last read failed.
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        // Before the detail comes, the list's summary is on screen with
+        // its age, so "no data yet" was not true (NEX-194). A detail read
+        // stores the summary too, so then the detail's age is the oldest.
         Fresh {
-            at_ms: self.detail.as_ref().map(|d| d.fetched_at_ms),
+            at_ms: Some(
+                self.detail
+                    .as_ref()
+                    .map_or(self.pr.fetched_at_ms, |d| d.fetched_at_ms),
+            ),
             reading: self.reading,
             connecting: false,
             failed: self.detail_error.as_ref().map(|_| "sync failed"),
