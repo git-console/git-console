@@ -333,12 +333,32 @@ fn online_checks_judge_the_token() {
     assert!(run(r).ok);
 }
 
+/// NEX-165: paths show with the system's separator only. Windows
+/// showed the log folder as `~/AppData\Local\ngt\state\logs`.
+#[test]
+fn paths_use_one_separator() {
+    let home = std::env::temp_dir().join("u");
+    let state = home.join("local").join("ngt");
+    let mut r = base();
+    r.paths = Paths::new(&home.join("config.toml"), &home, &state);
+    let text = human(&r, Some(&home), "ngt doctor");
+    let sep = std::path::MAIN_SEPARATOR;
+    let logs = format!("  logs   ~{sep}local{sep}ngt{sep}logs\n");
+    assert!(text.contains(&logs), "{text}");
+    assert!(
+        text.contains(&format!("  config ~{sep}config.toml")),
+        "{text}"
+    );
+}
+
 #[test]
 fn the_json_uses_stable_names() {
     let r = run(base());
     let v = serde_json::to_value(&r).unwrap();
     assert_eq!(v["checks"][0]["status"], "ok");
-    assert_eq!(v["paths"]["log_dir"], "/state/logs");
+    // The logs folder is inside the state folder, in the system's form.
+    let logs = Path::new("/state").join("logs");
+    assert_eq!(v["paths"]["log_dir"], logs.display().to_string());
     let mut r = base();
     r.config.error = Some(problem(ErrorCode::Config, "bad"));
     let v = serde_json::to_value(run(r)).unwrap();

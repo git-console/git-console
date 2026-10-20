@@ -261,14 +261,20 @@ impl Cache {
         // Core's tests run the session on tokio's paused clock, which jumps
         // to the next timer whenever the runtime is idle, also while this
         // thread works. A blocking wait holds the clock still, as real time
-        // would. Only core's own test build does this.
+        // would. Then the caller yields once, which makes it likely, not
+        // certain, that a test an update woke runs before the session's
+        // next step. Without it the session ran ahead of the test on
+        // Windows: the blocking pool answered before the runtime turned to
+        // the test (NEX-165). Only core's own test build does this.
         #[cfg(test)]
-        return tokio::task::spawn_blocking(move || answer.blocking_recv())
-            .await
-            .map_err(|_| dropped())?
-            .map_err(|_| dropped())?;
+        let answer = {
+            let answer = tokio::task::spawn_blocking(move || answer.blocking_recv()).await;
+            tokio::task::yield_now().await;
+            answer.map_err(|_| dropped())?
+        };
         #[cfg(not(test))]
-        answer.await.map_err(|_| dropped())?
+        let answer = answer.await;
+        answer.map_err(|_| dropped())?
     }
 
     /// Store one search page of a section's first sync (NEX-169). See

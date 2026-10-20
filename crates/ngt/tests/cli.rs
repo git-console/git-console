@@ -10,6 +10,32 @@ struct Sandbox {
     root: PathBuf,
 }
 
+/// What a cleared environment must keep on Windows: without `SYSTEMROOT`
+/// a process cannot open a socket, so every request fails (NEX-165).
+fn windows_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    ["SYSTEMROOT"]
+        .into_iter()
+        .filter(|_| cfg!(windows))
+        .filter_map(|k| Some((k, std::env::var_os(k)?)))
+        .collect()
+}
+
+/// `text` as it appears inside a JSON string: Windows paths hold `\`.
+fn json_text(text: &str) -> String {
+    let quoted = serde_json::to_string(text).unwrap();
+    quoted[1..quoted.len() - 1].to_owned()
+}
+
+/// JSON text with `/` for Windows' separator, so one golden file holds
+/// for every system. ngt prints native paths (NEX-165).
+fn json_slashes(text: &str) -> String {
+    if cfg!(windows) {
+        text.replace(r"\\", "/")
+    } else {
+        text.to_owned()
+    }
+}
+
 impl Sandbox {
     fn new(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!("ngt-it-{name}-{}", std::process::id()));
@@ -29,6 +55,7 @@ impl Sandbox {
         cmd.current_dir(dir)
             .args(args)
             .env_clear()
+            .envs(windows_env())
             .env("HOME", &self.root)
             .env("NGT_CONFIG_DIR", self.root.join("config"))
             .env("NGT_CACHE_DIR", self.root.join("cache"))
@@ -203,7 +230,7 @@ fn a_crash_is_logged_and_points_to_the_log() {
     let out = sb.run(&["pr", "list"], &[("NGT_DEBUG_PANIC", "1")]);
     assert_eq!(out.status.code(), Some(101));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let logs = sb.root.join("state/logs");
+    let logs = sb.root.join("state").join("logs");
     assert!(
         stderr.contains(&format!(
             "ngt crashed. Details are in the log in {}",
@@ -433,9 +460,10 @@ fn a_gh_that_never_answers_is_stopped() {
 /// Doctor's JSON with the parts that change between runs replaced.
 fn doctor_json(sb: &Sandbox, out: &Output) -> serde_json::Value {
     let text = String::from_utf8(out.stdout.clone()).unwrap();
-    let root = sb.root.display().to_string();
-    let mut v: serde_json::Value = serde_json::from_str(&text.replace(&root, "[root]"))
-        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {text}"));
+    let root = json_text(sb.root.to_str().unwrap());
+    let mut v: serde_json::Value =
+        serde_json::from_str(&json_slashes(&text.replace(&root, "[root]")))
+            .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {text}"));
     v["os"] = "[os]".into();
     v["arch"] = "[arch]".into();
     v["version"] = "[version]".into();
@@ -1731,8 +1759,9 @@ fn skill_install_writes_where_agents_read_and_keeps_changed_files() {
     let golden = |out: &Output| -> serde_json::Value {
         let text = String::from_utf8(out.stdout.clone()).unwrap();
         let text = text
-            .replace(real.to_str().unwrap(), "<root>")
-            .replace(sb.root.to_str().unwrap(), "<root>");
+            .replace(&json_text(real.to_str().unwrap()), "<root>")
+            .replace(&json_text(sb.root.to_str().unwrap()), "<root>");
+        let text = json_slashes(&text);
         serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("{e}: {text}"))
     };
 
@@ -1819,6 +1848,7 @@ mod mcp {
                 .arg("mcp")
                 .args(args)
                 .env_clear()
+                .envs(windows_env())
                 .env("HOME", &sb.root)
                 .env("NGT_CONFIG_DIR", sb.root.join("config"))
                 .env("NGT_CACHE_DIR", sb.root.join("cache"))

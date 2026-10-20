@@ -1,0 +1,3 @@
+# One line ending everywhere: a Windows checkout would otherwise get
+# CRLF, and the skill files built into the binary would change (NEX-165).
+* text=auto eol=lf

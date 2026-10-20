@@ -159,6 +159,9 @@ mod tests {
     #[test]
     fn human_text_for_a_bug_report() {
         let text = render(&report(), OutputMode::Human, Some(Path::new("/home/u")));
+        // One text on every system: Windows shows `~\.config\ngt`. Core
+        // tests the separators (`paths_use_one_separator`).
+        let text = text.replace(std::path::MAIN_SEPARATOR, "/");
         assert!(text.contains("~/.config/ngt/config.toml"), "{text}");
         assert!(!text.contains("/home/u"), "home is shown as ~: {text}");
         assert!(text.contains("1 check failed."), "{text}");

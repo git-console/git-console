@@ -613,6 +613,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Windows (NEX-165): `ngt doctor` and `:doctor` show each path with
+  `\` only; the part below the home folder read `~/AppData\Local\…`.
+  Usage and help say `ngt`, not `ngt.exe`.
 - A rate limit stops the world sync in every ngt (NEX-183). Before,
   only the process that met it waited; another ngt, or `r` in a feed
   after a section's limit, sent a request GitHub refused again. `r` in

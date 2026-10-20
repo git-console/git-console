@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: "17 6 * * *" # daily: new advisories appear between PRs
     # cargo-shear runs on every PR (ci.yml), so it needs no schedule.
-    - cron: "41 6 * * 1" # Mondays: the Windows build
+    - cron: "41 6 * * 1" # Mondays: the Windows tests
   workflow_dispatch:
 
 permissions:
@@ -23,11 +23,12 @@ jobs:
         with:
           command: check advisories
 
-  # Releases include Windows, which no other job compiles (NEX-54). macOS
-  # is left out: its minutes cost 10x on private repos, and local builds
-  # run on macOS.
+  # Releases include Windows, which no other job builds (NEX-54). The
+  # tests run weekly, not per PR: Windows minutes cost 2x (NEX-165).
+  # macOS is left out: its minutes cost 10x on private repos, and local
+  # builds run on macOS.
   windows:
-    name: cargo check on Windows
+    name: tests on Windows
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 6 * * 1'
     runs-on: windows-latest
     steps:
@@ -35,7 +36,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: cargo check --workspace --all-targets --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
   # The fixture contract (NEX-92): replay the query behind each recorded
   # answer on public repos and compare the shapes. A difference opens one

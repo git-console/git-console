@@ -961,6 +961,20 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   view on top. A new user-action `Command` goes into `Sent::of`'s kept
   list; anything else counts as a read. Cache reads use `Cache::read`,
   which skips a job whose caller left; writes use `call`.
+- Windows (NEX-165): the tests run only in the `Scheduled` workflow
+  (weekly, or `gh workflow run Scheduled --ref <branch>`; about 25 min,
+  2x minutes). `/home/u` is not absolute there (no drive): path tests
+  build absolute paths per system. Build shown paths with `Path::join`;
+  doctor snapshots replace `MAIN_SEPARATOR` with `/`. Windows cannot
+  delete an open file, and a dropped `Cache` closes its file later, on
+  its threads: a test rebuilds a cache in place, never deletes it.
+- On Windows the blocking pool often answers before the runtime turns
+  to the test: the session ran several cache steps ahead of a test that
+  an update woke (NEX-165). Core's test build yields once after each
+  cache job (`Cache::run`), so a test sees each update before the
+  session's next step. To reproduce the Windows order on macOS, wait
+  for the cache inline (a `std::thread` joined in `Cache::run`) without
+  that yield.
 
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,

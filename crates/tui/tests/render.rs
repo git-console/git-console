@@ -8942,10 +8942,16 @@ mod doctor_view {
         h
     }
 
+    /// The screen with `/` for the system's separator: Windows shows
+    /// `~\.config\ngt`. Core tests the separators (NEX-165).
+    fn screen(h: &Harness, w: u16, height: u16) -> String {
+        h.screen(w, height).replace(std::path::MAIN_SEPARATOR, "/")
+    }
+
     #[test]
     fn doctor_80x24() {
         let h = harness(IconSet::Unicode);
-        let screen = h.screen(80, 24);
+        let screen = screen(&h, 80, 24);
         assert!(screen.contains("checks ran 2m ago"), "{screen}");
         assert!(screen.contains("never a token"), "{screen}");
         insta::assert_snapshot!(screen);
@@ -8953,7 +8959,7 @@ mod doctor_view {
 
     #[test]
     fn doctor_200x50() {
-        let screen = harness(IconSet::Unicode).screen(200, 50);
+        let screen = screen(&harness(IconSet::Unicode), 200, 50);
         assert!(
             screen
                 .contains("ok    token test for github.com and torben@github.com: the token works"),
@@ -8972,7 +8978,7 @@ mod doctor_view {
 
     #[test]
     fn doctor_ascii_80x24() {
-        insta::assert_snapshot!(harness(IconSet::Ascii).screen(80, 24));
+        insta::assert_snapshot!(screen(&harness(IconSet::Ascii), 80, 24));
     }
 
     /// `r` runs it again, once until it answers; `y` copies the text.

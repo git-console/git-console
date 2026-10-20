@@ -131,43 +131,56 @@ mod tests {
         move |k| map.get(k).cloned()
     }
 
+    /// An absolute path on this system: `/home/u`, or `C:\home\u` on
+    /// Windows, where a path without a drive is not absolute (NEX-165).
+    fn abs(parts: &[&str]) -> PathBuf {
+        let mut p = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" });
+        p.extend(parts);
+        p
+    }
+
+    fn var(parts: &[&str]) -> String {
+        abs(parts).display().to_string()
+    }
+
     #[test]
     fn unix_defaults_follow_xdg_fallbacks() {
-        let d = Dirs::resolve(env(&[("HOME", "/home/u")]), false).unwrap();
-        assert_eq!(d.config, PathBuf::from("/home/u/.config/ngt"));
-        assert_eq!(d.cache, PathBuf::from("/home/u/.cache/ngt"));
-        assert_eq!(d.state, PathBuf::from("/home/u/.local/state/ngt"));
+        let home = var(&["home", "u"]);
+        let d = Dirs::resolve(env(&[("HOME", &home)]), false).unwrap();
+        assert_eq!(d.config, abs(&["home", "u", ".config", "ngt"]));
+        assert_eq!(d.cache, abs(&["home", "u", ".cache", "ngt"]));
+        assert_eq!(d.state, abs(&["home", "u", ".local", "state", "ngt"]));
     }
 
     #[test]
     fn xdg_vars_and_overrides_win_in_order() {
         let d = Dirs::resolve(
             env(&[
-                ("HOME", "/home/u"),
-                ("XDG_CACHE_HOME", "/x/cache"),
-                ("NGT_STATE_DIR", "/o/state"),
+                ("HOME", &var(&["home", "u"])),
+                ("XDG_CACHE_HOME", &var(&["x", "cache"])),
+                ("NGT_STATE_DIR", &var(&["o", "state"])),
             ]),
             false,
         )
         .unwrap();
-        assert_eq!(d.cache, PathBuf::from("/x/cache/ngt"));
-        assert_eq!(d.state, PathBuf::from("/o/state"));
-        assert_eq!(d.config, PathBuf::from("/home/u/.config/ngt"));
+        assert_eq!(d.cache, abs(&["x", "cache", "ngt"]));
+        assert_eq!(d.state, abs(&["o", "state"]));
+        assert_eq!(d.config, abs(&["home", "u", ".config", "ngt"]));
     }
 
     #[test]
     fn relative_paths_are_ignored() {
         let d = Dirs::resolve(
             env(&[
-                ("HOME", "/home/u"),
+                ("HOME", &var(&["home", "u"])),
                 ("XDG_CONFIG_HOME", "rel"),
                 ("NGT_CACHE_DIR", "."),
             ]),
             false,
         )
         .unwrap();
-        assert_eq!(d.config, PathBuf::from("/home/u/.config/ngt"));
-        assert_eq!(d.cache, PathBuf::from("/home/u/.cache/ngt"));
+        assert_eq!(d.config, abs(&["home", "u", ".config", "ngt"]));
+        assert_eq!(d.cache, abs(&["home", "u", ".cache", "ngt"]));
     }
 
     #[test]
@@ -182,14 +195,33 @@ mod tests {
             env(&[
                 ("APPDATA", r"C:\Users\u\AppData\Roaming"),
                 ("LOCALAPPDATA", r"C:\Users\u\AppData\Local"),
+                ("NGT_STATE_DIR", r"C:\o\state"),
+                ("NGT_CACHE_DIR", "."),
             ]),
             true,
         );
         // Windows paths are not absolute on Unix hosts; only check on Windows.
         if cfg!(windows) {
             let d = d.unwrap();
-            assert!(d.cache.ends_with(r"ngt\cache"));
-            assert!(d.state.ends_with(r"ngt\state"));
+            assert_eq!(d.config, PathBuf::from(r"C:\Users\u\AppData\Roaming\ngt"));
+            assert_eq!(
+                d.cache,
+                PathBuf::from(r"C:\Users\u\AppData\Local\ngt\cache")
+            );
+            assert_eq!(d.state, PathBuf::from(r"C:\o\state"), "the override wins");
+            // Without the override, the state is under the local folder.
+            let d = Dirs::resolve(
+                env(&[
+                    ("APPDATA", r"C:\Users\u\AppData\Roaming"),
+                    ("LOCALAPPDATA", r"C:\Users\u\AppData\Local"),
+                ]),
+                true,
+            )
+            .unwrap();
+            assert_eq!(
+                d.state,
+                PathBuf::from(r"C:\Users\u\AppData\Local\ngt\state")
+            );
         }
     }
 

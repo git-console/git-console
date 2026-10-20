@@ -52,6 +52,8 @@ Environment:
 #[derive(Debug, Parser)]
 #[command(
     name = "ngt",
+    // Not argv[0]: Windows names the binary `ngt.exe` there (NEX-165).
+    bin_name = "ngt",
     version,
     about = "Pull requests, reviews and CI in the terminal",
     long_about = "Pull requests, reviews and CI in the terminal.\n\n\
@@ -523,4 +525,23 @@ where
 
 fn world(sync: bool) -> Fetch {
     if sync { Fetch::World } else { Fetch::Nothing }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Windows starts the binary as `ngt.exe`; usage and help still say
+    /// `ngt` (NEX-165).
+    #[test]
+    fn usage_names_ngt_whatever_the_file_is_called() {
+        let e = Cli::try_parse_from(["C:\\bin\\ngt.exe", "pr", "show"]).unwrap_err();
+        assert_eq!(
+            ngt_core::grammar::usage_error(&e),
+            "missing argument: <PR>; usage: ngt pr show <PR>"
+        );
+        let help = Cli::try_parse_from(["ngt.exe", "--help"]).unwrap_err();
+        assert!(help.render().to_string().contains("Usage: ngt [OPTIONS]"));
+        assert!(!help.render().to_string().contains("ngt.exe"));
+    }
 }

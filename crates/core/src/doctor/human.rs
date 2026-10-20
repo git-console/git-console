@@ -12,9 +12,11 @@ use crate::time::ago;
 /// `command` is how the user runs doctor here: `ngt doctor` in a shell,
 /// `:doctor` in the TUI.
 pub fn human(r: &Report, home: Option<&Path>, command: &str) -> String {
+    // The rest keeps the system's separator: `~\AppData\Local\ngt` on
+    // Windows, never `~/AppData\Local\ngt` (NEX-165).
     let tilde = |p: &str| -> String {
         match home.and_then(|h| Path::new(p).strip_prefix(h).ok()) {
-            Some(rest) => format!("~/{}", rest.display()),
+            Some(rest) => Path::new("~").join(rest).display().to_string(),
             None => p.to_owned(),
         }
     };

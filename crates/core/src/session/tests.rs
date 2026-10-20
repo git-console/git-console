@@ -5905,13 +5905,16 @@ mod activity {
         run.until(|u| feed(u).is_some()).await;
         drop(run);
 
-        // The cache is rebuilt (a new version, a new owner): new file, new
-        // sequence. One event arrives.
-        let path = cache.path().to_owned();
+        // The cache is rebuilt in place, as `Cache::open` does for other
+        // token scopes, and back: new tables, new sequence. One event
+        // arrives. Not by deleting the file: Windows cannot delete a file
+        // that is open, and the old session may still hold it (NEX-165).
         drop(cache);
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
-        }
+        let other = Owner {
+            scopes: "read:org".into(),
+            ..owner()
+        };
+        drop(Cache::open(&dir.0, &other).unwrap());
         let rebuilt = Cache::open(&dir.0, &owner()).unwrap();
         seed(&rebuilt, vec![pr(1)], MIN).await;
         store(&rebuilt, 9, MIN).await;
