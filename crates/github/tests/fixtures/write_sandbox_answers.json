@@ -1,5 +1,5 @@
 {
-  "about": "GitHub's answers to ngt's write mutations on a private sandbox repo (torbenlabs97/ngt-write-sandbox-20261007, Free plan), 2026-10-07, NEX-167. Cut from real answers; no tokens.",
+  "about": "GitHub's answers to ngt's write mutations on a private sandbox repo (torbenlabs97/ngt-write-sandbox-20261007, Free plan), 2026-10-07, NEX-167. Cut from real answers; no tokens. merge_stacked: 2026-10-19, NEX-192 (the bottom layer of a native stack).",
   "auto_not_allowed": {
     "data": {
       "enablePullRequestAutoMerge": null
@@ -273,5 +273,25 @@
         }
       }
     }
+  },
+  "merge_stacked": {
+    "data": {
+      "mergePullRequest": null
+    },
+    "errors": [
+      {
+        "type": "UNPROCESSABLE",
+        "path": [
+          "mergePullRequest"
+        ],
+        "locations": [
+          {
+            "line": 1,
+            "column": 43
+          }
+        ],
+        "message": "This pull request is part of a stack and must be merged using the asynchronous merge REST API. For more information, see https://docs.github.com/rest/pulls/pulls#merge-a-pull-request-asynchronously"
+      }
+    ]
   }
 }

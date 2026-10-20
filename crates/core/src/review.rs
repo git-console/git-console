@@ -300,6 +300,8 @@ pub struct MergeLine {
     pub blockers: Vec<Blocker>,
     /// ngt saw every blocker it can know (`merge::sees_all`, NEX-180).
     pub sees_all: bool,
+    /// The PR is a layer of a native stack (NEX-39); `None`: not read.
+    pub in_stack: Option<bool>,
 }
 
 impl MergeLine {
@@ -311,6 +313,12 @@ impl MergeLine {
             verdict,
             blockers,
             sees_all: crate::merge::sees_all(&pr.summary, pr.detail.as_ref()),
+            in_stack: pr
+                .summary
+                .details
+                .as_ref()
+                .and_then(|d| d.stack.as_ref())
+                .map(Option::is_some),
         }
     }
 }
@@ -375,6 +383,24 @@ pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
         return Err(
             "the merge line is for another head than GitHub's now: read the PR again (r)".into(),
         );
+    }
+    // GitHub merges a stack only through its asynchronous REST merge API,
+    // and answers the merge mutations with UNPROCESSABLE (NEX-192, seen
+    // live on 2026-10-19).
+    match line.in_stack {
+        Some(false) => {}
+        Some(true) => {
+            return Err(
+                "GitHub merges a PR in a stack only through its new merge API, \
+                        which ngt does not use yet: merge it in the browser"
+                    .into(),
+            );
+        }
+        None => {
+            return Err(
+                "ngt could not read whether the PR is in a stack: read the PR again".into(),
+            );
+        }
     }
     let said = crate::merge::words(&line.verdict, &line.blockers);
     let method = || {
@@ -804,6 +830,7 @@ mod tests {
                 verdict,
                 blockers,
                 sees_all: true,
+                in_stack: Some(false),
             }),
             ..ctx()
         }
@@ -813,6 +840,26 @@ mod tests {
     /// queue when the base has one, else a merge with the viewer's method.
     /// Required checks that still run take auto-merge, if the repo allows
     /// it. Everything else is refused with the merge line's words.
+    /// NEX-192: GitHub refuses the merge mutations for a PR in a native
+    /// stack ("must be merged using the asynchronous merge REST API",
+    /// seen live). A ready layer is refused before the dialog, and so is
+    /// a PR whose stack ngt did not read.
+    #[test]
+    fn a_stacked_pr_is_never_sent_a_merge() {
+        let mut stacked = mergeable(Verdict::Ready, vec![]);
+        stacked.line.as_mut().unwrap().in_stack = Some(true);
+        let why = merge_how(&stacked).unwrap_err();
+        assert!(
+            why.contains("stack") && why.contains("in the browser"),
+            "{why}"
+        );
+        assert!(refusal(WriteKind::Merge, &stacked).is_some());
+        stacked.line.as_mut().unwrap().in_stack = None;
+        assert!(merge_how(&stacked).unwrap_err().contains("in a stack"));
+        stacked.line.as_mut().unwrap().in_stack = Some(false);
+        assert!(merge_how(&stacked).is_ok());
+    }
+
     #[test]
     fn a_merge_takes_the_repos_way_and_only_when_ready() {
         let ready = mergeable(Verdict::Ready, vec![]);

@@ -3238,6 +3238,8 @@ mod writes {
         let answer = |merge_state: &str| {
             let mut d = detail_of(1, "SUCCESS");
             d.pr = waiting_pr(1);
+            // A detail read always reads the stack: here, none (NEX-192).
+            d.pr.details.as_mut().unwrap().stack = Some(None);
             d.merge = Some(MergeFacts {
                 state: Some(merge_state.into()),
                 mergeable: Some("MERGEABLE".into()),
@@ -9473,6 +9475,8 @@ async fn a_cli_merge_goes_only_when_ready_and_as_planned() {
     let detail = |merge_state: &str| {
         let mut d = detail_of(1, "SUCCESS");
         d.pr = waiting_pr(1);
+        // A detail read always reads the stack: here, none (NEX-192).
+        d.pr.details.as_mut().unwrap().stack = Some(None);
         d.merge = Some(MergeFacts {
             state: Some(merge_state.into()),
             mergeable: Some("MERGEABLE".into()),

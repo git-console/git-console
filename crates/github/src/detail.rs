@@ -1571,6 +1571,40 @@ mod conversation_tests {
         view
     }
 
+    /// NEX-192: a real stacked PR (cli/cli#14453, layer 4 of 7) stored and
+    /// read back has a merge line that knows it is stacked, so a merge is
+    /// refused before the dialog. A PR in no stack still merges.
+    #[tokio::test]
+    async fn a_stored_stack_layer_is_never_sent_a_merge() {
+        use ngt_core::review::{MergeContext, MergeLine, MergeMethod, WriteContext, merge_how};
+        let ctx = |line: MergeLine| WriteContext {
+            head_oid: line.head.clone().unwrap(),
+            state: Some(ngt_proto::PrState::Open),
+            merge: Some(MergeContext {
+                default_method: Some(MergeMethod::Squash),
+                allowed: vec![MergeMethod::Squash],
+                ..MergeContext::default()
+            }),
+            line: Some(MergeLine {
+                verdict: ngt_core::merge::Verdict::Ready,
+                blockers: vec![],
+                ..line
+            }),
+            ..WriteContext::default()
+        };
+        let stacked = record(include_str!(
+            "../tests/fixtures/pr_detail_cli_14453_stack.json"
+        ));
+        let line = MergeLine::of(&stored("merge-stacked", stacked).await);
+        assert_eq!(line.in_stack, Some(true));
+        let why = merge_how(&ctx(line)).unwrap_err();
+        assert!(why.contains("in a stack"), "{why}");
+
+        let line = MergeLine::of(&stored("merge-alone", conversation()).await);
+        assert_eq!(line.in_stack, Some(false));
+        assert!(merge_how(&ctx(line)).is_ok());
+    }
+
     #[test]
     fn the_conversation_keeps_hidden_comments_with_their_reason() {
         let d = conversation();

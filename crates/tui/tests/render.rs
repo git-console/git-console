@@ -10096,6 +10096,7 @@ mod merge_writes {
                 verdict: Verdict::Ready,
                 blockers: vec![],
                 sees_all: true,
+                in_stack: Some(false),
             }),
             ..context(vec![])
         }

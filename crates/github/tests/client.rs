@@ -1315,6 +1315,7 @@ mod writes {
             verdict,
             blockers,
             sees_all: true,
+            in_stack: Some(false),
         });
         w
     }
@@ -1411,6 +1412,11 @@ mod writes {
                 "Head branch was modified",
             ),
             (WriteKind::Merge, "merge_again", "not mergeable"),
+            (
+                WriteKind::Merge,
+                "merge_stacked",
+                "part of a stack and must be merged using the asynchronous merge REST API",
+            ),
             (WriteKind::Merge, "merge_method_off", "not allowed"),
             (
                 WriteKind::Merge,

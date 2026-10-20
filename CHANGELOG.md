@@ -613,6 +613,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `m` and `ngt pr merge` refuse a PR in a native stack before the dialog
+  (NEX-192). GitHub merges a stack only through its new asynchronous merge
+  API and refused ngt's merge after you confirmed. Merge it in the browser.
 - The PR view's header says how old the summary on screen is while the
   checks and threads load, not "no data yet" (NEX-194).
 - `:search` snippets show text, not HTML tags (`<details>`, `<a href=…>`),
