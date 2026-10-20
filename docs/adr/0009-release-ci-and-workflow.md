@@ -1,7 +1,7 @@
 # 0009. Release tooling, CI baseline and change workflow
 
 Date: 2026-09-24
-Status: Accepted. Scheduled checks changed by 0011 (daily advisories). CI jobs and budget changed by NEX-54 (see "CI minutes"). Amended 2026-09-27 (NEX-57): the distributed crate is `crates/ngt` (ADR 0011); releases run on version tags; Pro was declined (NEX-17).
+Status: Accepted. Scheduled checks changed by 0011 (daily advisories). CI jobs and budget changed by NEX-54 (see "CI minutes"). Amended 2026-09-27 (NEX-57): the distributed crate is `crates/ngt` (ADR 0011); releases run on version tags; Pro was declined (NEX-17). Amended 2026-10-20 (NEX-193): the weekly GraphQL schema check.
 
 ## Context
 We need release builds for five targets, a CI baseline that protects the
@@ -60,6 +60,17 @@ PR title `type(scope): description (NEX-n)`. PR body starts with
   Simplified Technical English and allow a generated changelog later.
 
 Details: `docs/research/engineering/09-release-ci-and-repo-hygiene.md`.
+
+Amended by NEX-193 (2026-10-20): the weekly `contract` job also checks
+every GraphQL document ngt sends against the schemas of github.com,
+GHE.com and each supported GitHub Enterprise Server, read from one
+commit of github/docs `main`. A document a host cannot run opens a NEX
+issue. The check is `scripts/check_graphql_schemas.py`, with
+graphql-core 3.3.0 (the reference GraphQL validator for Python, no
+dependencies), pinned by version and hash and installed as a wheel in a
+venv. It runs only in CI. A Rust validator (`apollo-compiler`) with a
+vendored schema was the other choice: it needs a new crate, and a
+vendored schema would not see a new GHES release.
 
 ## Consequences
 - zizmor findings in the generated `release.yml` are accepted with reasons

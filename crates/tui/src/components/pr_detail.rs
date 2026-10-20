@@ -952,7 +952,9 @@ impl PrDetailView {
     ) -> Option<Line<'static>> {
         let t = ctx.theme;
         let words = match &d.stack {
-            None => "unknown (not read yet)".to_owned(),
+            // Not "not read yet": GitHub Enterprise Server has no stacks, so
+            // there it stays unknown for good (NEX-193).
+            None => "unknown".to_owned(),
             Some(None) => return None,
             Some(Some(place)) => {
                 // The layers come from the last detail read: say how old.

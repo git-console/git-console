@@ -271,6 +271,25 @@ async fn walk(client: &Client, repo_id: &str, a: &str, b: &str) -> Result<(Vec<F
     Ok((files, complete))
 }
 
+/// The query for `pairs` pairs of trees: pair `i` is `a{i}` and `b{i}`.
+pub(crate) fn trees_query(pairs: usize) -> String {
+    let mut vars = vec!["$repo: ID!".to_owned()];
+    let mut fields = String::new();
+    for i in 0..pairs {
+        for side in ["a", "b"] {
+            let name = format!("{side}{i}");
+            vars.push(format!("${name}: GitObjectID!"));
+            fields.push_str(&format!(
+                "{name}: object(oid: ${name}) {{ ... on Tree {{ entries {{ name type oid }} }} }}\n"
+            ));
+        }
+    }
+    format!(
+        "query ({}) {{ node(id: $repo) {{ ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
+
 /// Read both trees of each pair in one query.
 async fn read_trees(
     client: &Client,
@@ -282,8 +301,6 @@ async fn read_trees(
         host: host.to_string(),
         message: "a tree in the review changes answer is missing".into(),
     };
-    let mut vars = vec!["$repo: ID!".to_owned()];
-    let mut fields = String::new();
     let mut values = serde_json::Map::new();
     values.insert("repo".into(), repo_id.into());
     for (i, (_, a, b)) in batch.iter().enumerate() {
@@ -291,18 +308,10 @@ async fn read_trees(
             if !is_oid(oid) {
                 return Err(bad());
             }
-            let name = format!("{side}{i}");
-            vars.push(format!("${name}: GitObjectID!"));
-            fields.push_str(&format!(
-                "{name}: object(oid: ${name}) {{ ... on Tree {{ entries {{ name type oid }} }} }}\n"
-            ));
-            values.insert(name, oid.as_str().into());
+            values.insert(format!("{side}{i}"), oid.as_str().into());
         }
     }
-    let query = format!(
-        "query ({}) {{ node(id: $repo) {{ ... on Repository {{\n{fields}}} }} }}",
-        vars.join(", ")
-    );
+    let query = trees_query(batch.len());
     let answer = client
         .graphql::<serde_json::Value>(&query, serde_json::Value::Object(values))
         .await?;

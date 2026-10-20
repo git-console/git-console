@@ -39,11 +39,14 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
 
   # The fixture contract (NEX-92): replay the query behind each recorded
-  # answer on public repos and compare the shapes. A difference opens one
-  # NEX issue in Linear. The job fails only when it cannot run. No
-  # rust-cache: a cache unused for 7 days is gone, so weekly runs miss it.
+  # answer on public repos and compare the shapes. The schema check
+  # (NEX-193): validate every GraphQL document ngt sends against the
+  # schemas of github.com, GHE.com and each supported GitHub Enterprise
+  # Server. A difference opens one NEX issue in Linear for each check.
+  # The job fails only when a check cannot run. No rust-cache: a cache
+  # unused for 7 days is gone, so weekly runs miss it.
   contract:
-    name: fixture contract
+    name: fixture contract and GraphQL schemas
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 6 * * 1'
     runs-on: ubuntu-latest
     steps:
@@ -56,37 +59,63 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           NGT_CONTRACT_REPORT: ${{ runner.temp }}/contract.md
         run: cargo test -p ngt-github --lib --locked -- --ignored --exact contract::tests::fixtures_match_github --nocapture
+      - name: Write the GraphQL documents
+        if: ${{ !cancelled() }}
+        env:
+          NGT_QUERY_DIR: ${{ runner.temp }}/queries
+        run: cargo test -p ngt-github --lib --locked -- --ignored --exact documents::tests::write_every_document
+      - name: Check the documents against GitHub's schemas
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          QUERIES: ${{ runner.temp }}/queries
+          REPORT: ${{ runner.temp }}/schemas.md
+          VENV: ${{ runner.temp }}/venv
+        run: |
+          set -euo pipefail
+          python3 -m venv "$VENV"
+          "$VENV/bin/pip" install --quiet --disable-pip-version-check \
+            --require-hashes --only-binary :all: --no-deps -r scripts/requirements-graphql.txt
+          "$VENV/bin/python" -I scripts/check_graphql_schemas.py "$QUERIES" "$REPORT"
       - name: Open a Linear issue for a difference
+        if: ${{ !cancelled() }}
         env:
           # A Linear key limited to Read and Create issues (NEX-92).
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-          REPORT: ${{ runner.temp }}/contract.md
+          CONTRACT_REPORT: ${{ runner.temp }}/contract.md
+          SCHEMA_REPORT: ${{ runner.temp }}/schemas.md
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          if [ ! -f "$REPORT" ]; then echo "No differences."; exit 0; fi
-          if [ -z "$LINEAR_API_KEY" ]; then
-            echo "::error::The secret LINEAR_API_KEY is not set. The report is in the step above."
-            exit 1
-          fi
           linear() {
             curl -sS --fail-with-body https://api.linear.app/graphql \
               -H "Authorization: $LINEAR_API_KEY" -H "Content-Type: application/json" -d @-
           }
-          title="Fixture contract: GitHub's answers differ from the fixtures"
-          open=$(jq -n --arg t "$title" '{
-            query: "query($t: String!) { issues(filter: { team: { key: { eq: \"NEX\" } }, title: { eq: $t }, state: { type: { nin: [\"completed\", \"canceled\"] } } }) { nodes { identifier } } }",
-            variables: { t: $t }
-          }' | linear)
-          echo "$open" | jq -e '.data.issues' > /dev/null
-          existing=$(echo "$open" | jq -r '.data.issues.nodes[0].identifier // empty')
-          if [ -n "$existing" ]; then echo "$existing is still open: no new issue."; exit 0; fi
-          jq -n --arg t "$title" --rawfile report "$REPORT" --arg run "$RUN_URL" '{
-            query: "mutation($i: IssueCreateInput!) { issueCreate(input: $i) { success issue { identifier } } }",
-            variables: { i: {
-              teamId: "10c94d73-e4e5-40f9-bdc0-211785aa405d",
-              projectId: "5931367d-dcd9-4a1e-9f97-7cf500c0eaa5",
-              title: $t,
-              description: ($report + "\nRun: " + $run + "\n")
-            } }
-          }' | linear | jq -e -r '.data.issueCreate.issue.identifier'
+          # One open issue per check: a report while its issue is open adds none.
+          report_issue() {
+            local report=$1 title=$2
+            if [ ! -f "$report" ]; then echo "No report, no issue: $title"; return 0; fi
+            if [ -z "$LINEAR_API_KEY" ]; then
+              echo "::error::The secret LINEAR_API_KEY is not set. The report is in the steps above."
+              return 1
+            fi
+            local open existing
+            open=$(jq -n --arg t "$title" '{
+              query: "query($t: String!) { issues(filter: { team: { key: { eq: \"NEX\" } }, title: { eq: $t }, state: { type: { nin: [\"completed\", \"canceled\"] } } }) { nodes { identifier } } }",
+              variables: { t: $t }
+            }' | linear)
+            echo "$open" | jq -e '.data.issues' > /dev/null
+            existing=$(echo "$open" | jq -r '.data.issues.nodes[0].identifier // empty')
+            if [ -n "$existing" ]; then echo "$existing is still open: no new issue."; return 0; fi
+            jq -n --arg t "$title" --rawfile report "$report" --arg run "$RUN_URL" '{
+              query: "mutation($i: IssueCreateInput!) { issueCreate(input: $i) { success issue { identifier } } }",
+              variables: { i: {
+                teamId: "10c94d73-e4e5-40f9-bdc0-211785aa405d",
+                projectId: "5931367d-dcd9-4a1e-9f97-7cf500c0eaa5",
+                title: $t,
+                description: ($report + "\nRun: " + $run + "\n")
+              } }
+            }' | linear | jq -e -r '.data.issueCreate.issue.identifier'
+          }
+          report_issue "$CONTRACT_REPORT" "Fixture contract: GitHub's answers differ from the fixtures"
+          report_issue "$SCHEMA_REPORT" "GraphQL schemas: a query ngt sends is not valid on a GitHub host"

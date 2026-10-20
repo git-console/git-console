@@ -10,6 +10,8 @@ pub mod client;
 #[cfg(test)]
 mod contract;
 pub mod detail;
+#[cfg(test)]
+mod documents;
 pub mod file_lists;
 pub mod files;
 mod gate;
@@ -28,8 +30,53 @@ use serde::Deserialize;
 
 pub use client::{Client, Pacing};
 
+/// The queries that differ by host (NEX-193). GitHub Enterprise Server
+/// has no native stacks, and refuses a whole query that names `stack`:
+/// its queries leave the stack fragments out, so its stacks stay unknown.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Queries {
+    pub search: &'static str,
+    pub by_ids: &'static str,
+    pub detail: &'static str,
+    pub by_number: &'static str,
+    /// The host has native stacks: the queries ask for them.
+    pub stacks: bool,
+}
+
+/// github.com and GHE.com: with stacks.
+pub(crate) static WITH_STACKS: Queries = Queries {
+    search: search::QUERY,
+    by_ids: search::BY_IDS,
+    detail: detail::QUERY,
+    by_number: detail::BY_NUMBER,
+    stacks: true,
+};
+
+/// GitHub Enterprise Server: without stacks.
+pub(crate) static NO_STACKS: Queries = Queries {
+    search: search::QUERY_NO_STACK,
+    by_ids: search::BY_IDS_NO_STACK,
+    detail: detail::QUERY_NO_STACK,
+    by_number: detail::BY_NUMBER_NO_STACK,
+    stacks: false,
+};
+
+impl Queries {
+    /// Every host that is not github.com or GHE.com is a GitHub
+    /// Enterprise Server (`client::graphql_endpoint`).
+    pub(crate) fn of(host: &ngt_proto::Host) -> &'static Queries {
+        if host.is_github_com() || client::is_ghe_com(host) {
+            &WITH_STACKS
+        } else {
+            &NO_STACKS
+        }
+    }
+}
+
 pub struct GitHub {
     client: Client,
+    /// Picked once from the client's host.
+    queries: &'static Queries,
     /// The host has no `ISSUE_ADVANCED` search (NEX-76), learned once.
     basic_search: std::sync::atomic::AtomicBool,
 }
@@ -37,6 +84,7 @@ pub struct GitHub {
 impl GitHub {
     pub fn new(client: Client) -> Self {
         Self {
+            queries: Queries::of(client.host()),
             client,
             basic_search: std::sync::atomic::AtomicBool::new(false),
         }
@@ -55,7 +103,7 @@ impl GitHub {
         if !self.basic_search.load(Ordering::Relaxed) {
             match self
                 .client
-                .graphql_partial::<search::SearchData>(search::QUERY, vars.clone())
+                .graphql_partial::<search::SearchData>(self.queries.search, vars.clone())
                 .await
             {
                 Err(Error::Host { message, .. }) if message.contains("ISSUE_ADVANCED") => {
@@ -73,7 +121,7 @@ impl GitHub {
             ));
         }
         self.client
-            .graphql_partial::<search::SearchData>(&search::basic_query(), vars)
+            .graphql_partial::<search::SearchData>(&search::basic_query(self.queries.search), vars)
             .await
     }
 }
@@ -119,7 +167,10 @@ impl Provider for GitHub {
     async fn pr_detail(&self, node_id: &str) -> Result<ngt_core::cache::PrDetailRecord> {
         let answer = self
             .client
-            .graphql::<detail::DetailData>(detail::QUERY, serde_json::json!({ "id": node_id }))
+            .graphql::<detail::DetailData>(
+                self.queries.detail,
+                serde_json::json!({ "id": node_id }),
+            )
             .await?;
         let stack = detail::stack_id(&answer.data);
         let (d, read) = detail::to_record(self.client.host(), answer.data)?;
@@ -138,7 +189,7 @@ impl Provider for GitHub {
         let answer = self
             .client
             .graphql::<detail::ByNumberData>(
-                detail::BY_NUMBER,
+                self.queries.by_number,
                 serde_json::json!({ "owner": owner, "name": name, "number": number }),
             )
             .await?;
@@ -157,7 +208,7 @@ impl Provider for GitHub {
     }
 
     async fn prs_by_id(&self, node_ids: &[String]) -> Result<Vec<ngt_core::cache::PrRecord>> {
-        search::by_ids(&self.client, node_ids).await
+        search::by_ids(&self.client, self.queries.by_ids, node_ids).await
     }
 
     async fn pr_states(
@@ -229,7 +280,7 @@ impl Provider for GitHub {
                 serde_json::json!({ "id": node_id, "login": login }),
             )
             .await?;
-        write::to_context(self.client.host(), answer.data)
+        write::to_context(self.client.host(), self.queries.stacks, answer.data)
     }
 
     async fn write(&self, w: &ngt_core::review::Write) -> Result<()> {
@@ -462,5 +513,204 @@ impl Provider for GitHub {
             hidden: denied.first().map(|d| d.hidden(&host, denied.len() as u64)),
             read_all,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use ngt_core::provider::Provider;
+    use ngt_proto::Host;
+    use secrecy::SecretString;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// NEX-193: github.com and GHE.com have native stacks; every other
+    /// host is a GitHub Enterprise Server, which has none.
+    #[test]
+    fn the_host_picks_its_queries() {
+        for (name, want) in [
+            ("github.com", &WITH_STACKS),
+            ("acme.ghe.com", &WITH_STACKS),
+            ("git.corp:8443", &NO_STACKS),
+            ("github.corp.example", &NO_STACKS),
+            ("ghe.com.corp.example", &NO_STACKS),
+        ] {
+            let host = Host::parse(name).unwrap();
+            let client = Client::new(host, SecretString::from("t".to_owned())).unwrap();
+            let gh = GitHub::new(client);
+            assert!(std::ptr::eq(gh.queries, want), "{name}");
+        }
+    }
+
+    /// The queries without stacks are the others less the stack fragment
+    /// and its spread, and nothing else: both kinds of host get the same
+    /// fields otherwise (NEX-193).
+    #[test]
+    fn the_queries_without_stacks_lack_only_the_stack() {
+        let place = include_str!("stack_place.graphql");
+        let layers = include_str!("stack_layers.graphql");
+        for (with, without, name, fragment) in [
+            (WITH_STACKS.search, NO_STACKS.search, "StackPlace", place),
+            (WITH_STACKS.by_ids, NO_STACKS.by_ids, "StackPlace", place),
+            (WITH_STACKS.detail, NO_STACKS.detail, "StackLayers", layers),
+            (
+                WITH_STACKS.by_number,
+                NO_STACKS.by_number,
+                "StackLayers",
+                layers,
+            ),
+        ] {
+            let spread = format!(" ...{name}");
+            assert_eq!(with.matches(&spread).count(), 1, "{with}");
+            assert_eq!(with.matches(fragment).count(), 1, "{with}");
+            assert_eq!(with.replace(&spread, "").replace(fragment, ""), without);
+        }
+    }
+
+    fn fixture(name: &str) -> Value {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// Answers each request with a real answer and keeps its query. For a
+    /// host without stacks (`stacks: false`) the answers have none.
+    struct Host_ {
+        stacks: bool,
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Host_ {
+        fn pr(&self, mut pr: Value) -> Value {
+            if !self.stacks {
+                let pr = pr.as_object_mut().unwrap();
+                pr.remove("stack").unwrap();
+                pr.remove("stackEntry").unwrap();
+            }
+            pr
+        }
+    }
+
+    impl wiremock::Respond for Host_ {
+        fn respond(&self, req: &wiremock::Request) -> wiremock::ResponseTemplate {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            let q = body["query"].as_str().unwrap().to_owned();
+            self.seen.lock().unwrap().push(q.clone());
+            // cli/cli#14453: layer 4 of a native stack of 7.
+            let stacked = || {
+                let a = fixture("pr_detail_cli_14453_stack.json");
+                self.pr(a["data"]["repository"]["pullRequest"].clone())
+            };
+            let listed = || {
+                let a = fixture("list_mergeable_states.json");
+                let nodes = a["data"]["nodes"].as_array().unwrap().clone();
+                Value::Array(nodes.into_iter().map(|n| self.pr(n)).collect())
+            };
+            let data = if q.contains("search(") {
+                json!({ "search": { "issueCount": 3, "nodes": listed(),
+                    "pageInfo": { "hasNextPage": false, "endCursor": null } } })
+            } else if q.contains("nodes(ids:") {
+                json!({ "nodes": listed() })
+            } else if q.contains("pullRequest(number:") {
+                json!({ "repository": { "pullRequest": stacked() } })
+            } else if q.contains("assignableUsers") {
+                let a = fixture("write_sandbox_answers.json");
+                a["context_squash_only"]["data"].clone()
+            } else if q.contains("...Detail") {
+                json!({ "node": stacked() })
+            } else if q.contains("PullRequestStack") {
+                fixture("stack_base_cli_14457.json")["data"].clone()
+            } else {
+                return wiremock::ResponseTemplate::new(400);
+            };
+            wiremock::ResponseTemplate::new(200).set_body_json(json!({ "data": data }))
+        }
+    }
+
+    /// Every read that names a stack, on `host`: the stack each one
+    /// stored, whether the write context says the host has no stacks,
+    /// and the queries sent.
+    async fn read_all(
+        host: Option<&str>,
+    ) -> (
+        Vec<Option<Option<ngt_core::stack::Place>>>,
+        bool,
+        Vec<String>,
+    ) {
+        let server = wiremock::MockServer::start().await;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(Host_ {
+                stacks: host.is_none(),
+                seen: seen.clone(),
+            })
+            .mount(&server)
+            .await;
+        let pacing = Pacing {
+            min_gap: std::time::Duration::ZERO,
+            retries: 0,
+            mutation_gap: std::time::Duration::ZERO,
+            ..Pacing::default()
+        };
+        let endpoint = format!("{}/graphql", server.uri());
+        let token = SecretString::from("t".to_owned());
+        let client = match host {
+            None => Client::for_local_test(&endpoint, token, pacing),
+            Some(h) => Client::for_local_test_as(Host::parse(h).unwrap(), &endpoint, token, pacing),
+        };
+        let gh = GitHub::new(client.unwrap());
+        let stack = |d: &ngt_core::cache::PrRecord| d.details.as_ref().unwrap().stack.clone();
+        let mut stacks = Vec::new();
+        let listed = gh.search_prs("is:pr").await.unwrap().prs;
+        stacks.extend(listed.iter().map(stack));
+        let ids: Vec<String> = listed.iter().map(|p| p.node_id.clone()).collect();
+        stacks.extend(gh.prs_by_id(&ids).await.unwrap().iter().map(stack));
+        let d = gh.pr_detail("PR_kwDODKw3uc8AAAABGLgDqw").await.unwrap();
+        stacks.push(stack(&d.pr));
+        let d = gh.pr_by_number("cli/cli", 14453).await.unwrap();
+        stacks.push(stack(&d.pr));
+        let ctx = gh
+            .write_context("PR_kwDODKw3uc8AAAABGLgDqw", None)
+            .await
+            .unwrap();
+        let queries = seen.lock().unwrap().clone();
+        (stacks, ctx.merge.unwrap().no_stacks, queries)
+    }
+
+    /// NEX-193: GitHub Enterprise Server refuses a whole query that names
+    /// `stack`, `stackEntry` or `PullRequestStack`. ngt never sends one
+    /// there: the list, the detail and a merge load, and each stack stays
+    /// unknown, never "not in a stack". The stack base is never asked.
+    #[tokio::test]
+    async fn a_server_is_never_asked_for_stacks() {
+        let (stacks, no_stacks, queries) = read_all(Some("git.corp:8443")).await;
+        assert_eq!(queries.len(), 5, "{queries:#?}");
+        for q in &queries {
+            // Comments are not fields: drop them.
+            let fields: String = q.lines().map(|l| l.split('#').next().unwrap()).collect();
+            assert!(!fields.to_lowercase().contains("stack"), "{q}");
+        }
+        assert_eq!(stacks.len(), 8);
+        assert!(stacks.iter().all(Option::is_none), "{stacks:?}");
+        assert!(no_stacks);
+    }
+
+    /// github.com is asked what it was asked before NEX-193: each stack,
+    /// and the stack base of a layer above it.
+    #[tokio::test]
+    async fn github_com_is_asked_for_stacks() {
+        let (stacks, no_stacks, queries) = read_all(None).await;
+        assert!(!no_stacks);
+        assert!(stacks.iter().all(Option::is_some), "{stacks:?}");
+        let has = |s: &str| queries.iter().filter(|q| q.contains(s)).count();
+        assert_eq!(has("...StackPlace"), 2, "the search and BY_IDS");
+        assert_eq!(has("...StackLayers"), 2, "the detail by ID and by number");
+        assert_eq!(
+            has("... on PullRequestStack"),
+            2,
+            "each detail's stack base"
+        );
     }
 }

@@ -39,7 +39,6 @@ macro_rules! pr_fields {
         commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
         viewerLatestReview { submittedAt commit { oid } }
         baseRefName
-        stack { number size baseRefName } stackEntry { position }
         isReadByViewer
         additions deletions changedFiles mergeable
         "
@@ -49,8 +48,25 @@ macro_rules! pr_fields {
 /// `ISSUE_ADVANCED` reads `OR` and parentheses; `ISSUE` returns 0 rows
 /// for such a query, with no error (NEX-76, tested 2026-09-27: 316 against
 /// 0 on cli/cli). The default sections give the same rows in the same
-/// order under both, at the same cost.
+/// order under both, at the same cost. With each PR's stack, for
+/// github.com and GHE.com (NEX-193).
 pub const QUERY: &str = concat!(
+    "query ($q: String!, $first: Int!, $after: String) {\n",
+    "  search(query: $q, type: ISSUE_ADVANCED, first: $first, after: $after) {\n",
+    "    issueCount\n",
+    "    pageInfo { hasNextPage endCursor }\n",
+    "    nodes { __typename ... on PullRequest {",
+    pr_fields!(),
+    "} ...StackPlace }\n",
+    "  }\n",
+    "}\n",
+    include_str!("stack_place.graphql")
+);
+
+/// `QUERY` for a host without native stacks (GitHub Enterprise Server):
+/// it refuses a whole query that names `stack` (NEX-193). The stack stays
+/// unknown, never "not in a stack".
+pub const QUERY_NO_STACK: &str = concat!(
     "query ($q: String!, $first: Int!, $after: String) {\n",
     "  search(query: $q, type: ISSUE_ADVANCED, first: $first, after: $after) {\n",
     "    issueCount\n",
@@ -65,6 +81,16 @@ pub const QUERY: &str = concat!(
 /// PRs by node ID with the list's own fields (NEX-92): `doctor --verify`
 /// compares them with what the list stored.
 pub const BY_IDS: &str = concat!(
+    "query ($ids: [ID!]!) {\n",
+    "  nodes(ids: $ids) { __typename ... on PullRequest {",
+    pr_fields!(),
+    "} ...StackPlace }\n",
+    "}\n",
+    include_str!("stack_place.graphql")
+);
+
+/// `BY_IDS` for a host without native stacks (NEX-193).
+pub const BY_IDS_NO_STACK: &str = concat!(
     "query ($ids: [ID!]!) {\n",
     "  nodes(ids: $ids) { __typename ... on PullRequest {",
     pr_fields!(),
@@ -249,10 +275,10 @@ struct Rollup {
     state: String,
 }
 
-/// The search for a host without `ISSUE_ADVANCED` (an older GitHub
+/// `search` for a host without `ISSUE_ADVANCED` (an older GitHub
 /// Enterprise Server, not verified).
-pub fn basic_query() -> String {
-    QUERY.replace("type: ISSUE_ADVANCED,", "type: ISSUE,")
+pub fn basic_query(search: &str) -> String {
+    search.replace("type: ISSUE_ADVANCED,", "type: ISSUE,")
 }
 
 /// A query the basic search would answer with 0 rows and no error.
@@ -264,7 +290,11 @@ pub fn is_boolean(query: &str) -> bool {
 /// PRs by node ID with the list's fields (NEX-92). GitHub fails a whole
 /// batch when one PR is gone: such a batch is read in halves, and a PR it
 /// cannot find is left out.
-pub async fn by_ids(client: &crate::client::Client, node_ids: &[String]) -> Result<Vec<PrRecord>> {
+pub async fn by_ids(
+    client: &crate::client::Client,
+    query: &str,
+    node_ids: &[String],
+) -> Result<Vec<PrRecord>> {
     let host = client.host().clone();
     let mut out = Vec::new();
     let mut todo = vec![node_ids];
@@ -273,7 +303,7 @@ pub async fn by_ids(client: &crate::client::Client, node_ids: &[String]) -> Resu
             continue;
         }
         match client
-            .graphql::<NodesData>(BY_IDS, serde_json::json!({ "ids": ids }))
+            .graphql::<NodesData>(query, serde_json::json!({ "ids": ids }))
             .await
         {
             Ok(answer) => {

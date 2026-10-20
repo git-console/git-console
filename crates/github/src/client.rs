@@ -203,6 +203,20 @@ impl Client {
         )
     }
 
+    /// `for_local_test`, but the client says it talks to `host`: a test
+    /// of what ngt sends to another kind of host (NEX-193).
+    #[cfg(test)]
+    pub(crate) fn for_local_test_as(
+        host: Host,
+        endpoint: &str,
+        token: SecretString,
+        pacing: Pacing,
+    ) -> Result<Self> {
+        let mut client = Self::for_local_test(endpoint, token, pacing)?;
+        client.host = host;
+        Ok(client)
+    }
+
     fn build(
         host: Host,
         endpoint: String,

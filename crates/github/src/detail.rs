@@ -20,14 +20,32 @@ use crate::checks::{self, HeadCi};
 use crate::search;
 use crate::time::parse_ms;
 
-/// One PR by its node ID: the refresh of an open PR.
+/// The fragments every detail query uses; the stack's are apart.
+macro_rules! detail_fragments {
+    () => {
+        concat!(
+            include_str!("detail.graphql"),
+            include_str!("base_rules.graphql"),
+            include_str!("ci.graphql"),
+            include_str!("context.graphql"),
+            include_str!("waiting.graphql")
+        )
+    };
+}
+
+/// One PR by its node ID: the refresh of an open PR. With its stack, for
+/// github.com and GHE.com (NEX-193).
 pub const QUERY: &str = concat!(
+    "query ($id: ID!) { node(id: $id) { __typename ...Detail ...StackLayers } }\n",
+    detail_fragments!(),
+    include_str!("stack_layers.graphql")
+);
+
+/// `QUERY` for a host without native stacks (GitHub Enterprise Server):
+/// it refuses a whole query that names `stack` (NEX-193).
+pub const QUERY_NO_STACK: &str = concat!(
     "query ($id: ID!) { node(id: $id) { __typename ...Detail } }\n",
-    include_str!("detail.graphql"),
-    include_str!("base_rules.graphql"),
-    include_str!("ci.graphql"),
-    include_str!("context.graphql"),
-    include_str!("waiting.graphql")
+    detail_fragments!()
 );
 
 /// One PR by owner, name and number: `:pr show owner/repo#123` when the
@@ -35,19 +53,27 @@ pub const QUERY: &str = concat!(
 pub const BY_NUMBER: &str = concat!(
     "query ($owner: String!, $name: String!, $number: Int!) {\n",
     "  repository(owner: $owner, name: $name) {\n",
+    "    pullRequest(number: $number) { __typename ...Detail ...StackLayers }\n",
+    "  }\n",
+    "}\n",
+    detail_fragments!(),
+    include_str!("stack_layers.graphql")
+);
+
+/// `BY_NUMBER` for a host without native stacks (NEX-193).
+pub const BY_NUMBER_NO_STACK: &str = concat!(
+    "query ($owner: String!, $name: String!, $number: Int!) {\n",
+    "  repository(owner: $owner, name: $name) {\n",
     "    pullRequest(number: $number) { __typename ...Detail }\n",
     "  }\n",
     "}\n",
-    include_str!("detail.graphql"),
-    include_str!("base_rules.graphql"),
-    include_str!("ci.graphql"),
-    include_str!("context.graphql"),
-    include_str!("waiting.graphql")
+    detail_fragments!()
 );
 
 /// For a layer of a native stack above its base (NEX-131): the stack
 /// base's rules, which GitHub applies to every layer, and each layer's
-/// state. One query, only for such a PR.
+/// state. One query, only for such a PR: never on a host without stacks,
+/// whose detail has no stack (NEX-193).
 pub const STACK_BASE: &str = concat!(
     "query ($owner: String!, $name: String!, $base: String!, $stack: ID!) {\n",
     "  repository(owner: $owner, name: $name) { ref(qualifiedName: $base) { ...BaseRules } }\n",

@@ -288,6 +288,10 @@ pub struct MergeContext {
     pub default_method: Option<MergeMethod>,
     /// The methods the repo allows.
     pub allowed: Vec<MergeMethod>,
+    /// The host has no native stacks (GitHub Enterprise Server, NEX-193),
+    /// so no PR on it is in one. The PR's stack stays unknown in the
+    /// cache; only the merge rule for stacks (NEX-192) may read this.
+    pub no_stacks: bool,
 }
 
 /// The PR's merge line for one head (NEX-79), from the PR as read just
@@ -389,6 +393,9 @@ pub fn merge_how(ctx: &WriteContext) -> Result<MergeHow, String> {
     // live on 2026-10-19).
     match line.in_stack {
         Some(false) => {}
+        // GitHub Enterprise Server has no stacks, so ngt never reads one
+        // there; the stack stays unknown, but no stack can block (NEX-193).
+        None if m.no_stacks => {}
         Some(true) => {
             return Err(
                 "GitHub merges a PR in a stack only through its new merge API, \
@@ -858,6 +865,13 @@ mod tests {
         assert!(merge_how(&stacked).unwrap_err().contains("in a stack"));
         stacked.line.as_mut().unwrap().in_stack = Some(false);
         assert!(merge_how(&stacked).is_ok());
+        // A host without stacks (GitHub Enterprise Server, NEX-193): an
+        // unread stack does not block, a read one still would.
+        stacked.merge.as_mut().unwrap().no_stacks = true;
+        stacked.line.as_mut().unwrap().in_stack = None;
+        assert!(merge_how(&stacked).is_ok());
+        stacked.line.as_mut().unwrap().in_stack = Some(true);
+        assert!(merge_how(&stacked).is_err());
     }
 
     #[test]

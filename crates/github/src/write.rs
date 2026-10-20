@@ -142,7 +142,8 @@ struct GqlActor {
     id: Option<String>,
 }
 
-pub fn to_context(host: &Host, data: ContextData) -> Result<WriteContext> {
+/// `stacks`: the host has native stacks (`Queries::stacks`, NEX-193).
+pub fn to_context(host: &Host, stacks: bool, data: ContextData) -> Result<WriteContext> {
     let bad = |what: &str| Error::Host {
         host: host.to_string(),
         message: format!("write context answer is missing or has an invalid {what}"),
@@ -229,6 +230,7 @@ pub fn to_context(host: &Host, data: ContextData) -> Result<WriteContext> {
                 can_auto_merge,
                 default_method: MergeMethod::parse(&r.viewer_default_merge_method),
                 allowed,
+                no_stacks: !stacks,
             })
         }
         _ => None,

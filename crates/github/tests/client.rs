@@ -1347,6 +1347,7 @@ mod writes {
                 can_auto_merge: false,
                 default_method: Some(MergeMethod::Squash),
                 allowed: vec![MergeMethod::Squash],
+                no_stacks: false,
             })
         );
         assert!(ctx.candidates.is_empty(), "{:?}", ctx.candidates);

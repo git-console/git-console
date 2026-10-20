@@ -562,7 +562,12 @@ mod tests {
     /// through the alias `ci`.
     #[test]
     fn the_detail_asks_for_the_rollup_alone() {
-        for q in [crate::detail::QUERY, crate::detail::BY_NUMBER] {
+        for q in [
+            crate::detail::QUERY,
+            crate::detail::BY_NUMBER,
+            crate::detail::QUERY_NO_STACK,
+            crate::detail::BY_NUMBER_NO_STACK,
+        ] {
             let q: String = q
                 .lines()
                 .filter(|l| !l.trim_start().starts_with('#'))
@@ -583,7 +588,9 @@ mod tests {
         }
     }
 
-    /// GitHub rejects a query that defines a fragment it does not use.
+    /// GitHub rejects a query that defines a fragment it does not use,
+    /// or uses one it does not define. The variants without stacks
+    /// leave out both (NEX-193).
     #[test]
     fn every_query_uses_each_fragment_it_defines() {
         for q in [
@@ -591,11 +598,27 @@ mod tests {
             WAITING,
             crate::detail::QUERY,
             crate::detail::BY_NUMBER,
+            crate::detail::QUERY_NO_STACK,
+            crate::detail::BY_NUMBER_NO_STACK,
             crate::detail::STACK_BASE,
+            crate::search::QUERY,
+            crate::search::QUERY_NO_STACK,
+            crate::search::BY_IDS,
+            crate::search::BY_IDS_NO_STACK,
         ] {
             for def in q.lines().filter_map(|l| l.strip_prefix("fragment ")) {
                 let name = def.split_whitespace().next().unwrap();
                 assert!(q.contains(&format!("...{name}")), "`{name}` unused in {q}");
+            }
+            for (i, _) in q.match_indices("...") {
+                let name: String = q[i + 3..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() && name != "on" {
+                    let def = format!("fragment {name} on ");
+                    assert!(q.contains(&def), "`{name}` not defined in {q}");
+                }
             }
         }
     }

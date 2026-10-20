@@ -1,0 +1,11 @@
+# A PR's place in its native stack, and the layers (NEX-39; a public
+# preview), for the detail. `position` 1 is next to the stack's base.
+# GitHub Enterprise Server has no stacks (NEX-193): its queries leave
+# out this fragment and its spread.
+fragment StackLayers on PullRequest {
+  stack {
+    id number size baseRefName
+    entries(first: 50) { totalCount nodes { position pullRequest { number state isDraft } } }
+  }
+  stackEntry { position }
+}

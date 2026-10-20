@@ -1,5 +1,6 @@
 # The fields of one PR's detail (ADR 0017). `detail.rs` puts this
 # fragment into a query by node ID and a query by owner, name and number.
+# Its stack is in `stack_layers.graphql` (NEX-193).
 fragment Detail on PullRequest {
   id number title body isDraft state createdAt updatedAt
   author { login __typename }
@@ -20,13 +21,6 @@ fragment Detail on PullRequest {
   headRefOid
   headRefName
   isCrossRepository
-  # Its place in a native stack, and the layers (NEX-39; a public
-  # preview). `position` 1 is next to the stack's base.
-  stack {
-    id number size baseRefName
-    entries(first: 50) { totalCount nodes { position pullRequest { number state isDraft } } }
-  }
-  stackEntry { position }
   mergeCommit { oid }
   # Why it waits (NEX-79). `mergeStateStatus` is slow in batches: only
   # here, never in the list.

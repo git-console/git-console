@@ -87,9 +87,12 @@ start shows cached rows in about 3 ms; a key reaches the screen in under
 
 ## Hosts
 
-github.com and GHE.com, through the accounts `gh auth` knows. GitHub
-Enterprise Server comes next (NEX-193). Other hosts come later through a
-provider protocol.
+github.com, GHE.com and GitHub Enterprise Server, through the accounts
+`gh auth` knows. Each week CI checks every query ngt sends against the
+schemas of github.com, GHE.com and each supported GitHub Enterprise
+Server. GitHub Enterprise Server has no native stacks, so a PR's stack
+shows as unknown there. ngt is not yet tested on a live GitHub Enterprise
+Server. Other hosts come later through a provider protocol.
 
 ## Privacy and safety
 

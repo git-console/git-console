@@ -24,3 +24,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7 # let the ecosystem catch a bad release first
+  # The weekly GraphQL schema check (NEX-193): graphql-core, pinned by hash.
+  - package-ecosystem: pip
+    directory: /scripts
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7 # let the ecosystem catch a bad release first

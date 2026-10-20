@@ -8182,7 +8182,10 @@ mod stacked {
         v.summary.details.as_mut().unwrap().stack = None;
         h.app.update(&Update::Pr(Box::new(v)));
         let screen = h.screen(120, 30);
-        assert!(screen.contains("Stack  unknown (not read yet)"), "{screen}");
+        // Never "not in a stack", and never "not read yet": on GitHub
+        // Enterprise Server it is never read (NEX-193).
+        assert!(screen.contains("Stack  unknown"), "{screen}");
+        assert!(!screen.contains("not read yet"), "{screen}");
         assert!(
             !harness(IconSet::Unicode)
                 .screen(120, 30)

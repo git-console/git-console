@@ -550,6 +550,22 @@ struct AssocPr {
     author: Option<Login>,
 }
 
+/// The query for the PRs of `commits` commits: commit `i` is `c{i}`.
+pub(crate) fn commit_prs_query(commits: usize) -> String {
+    let mut vars = vec!["$id: ID!".to_owned()];
+    let mut fields = String::new();
+    for i in 0..commits {
+        vars.push(format!("$o{i}: GitObjectID!"));
+        fields.push_str(&format!(
+            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName title author {{ login }} }} }} }} }}\n"
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
+
 /// The merged PR into `branch` of each commit, with its title and author.
 /// A commit with no merged PR into the branch was pushed directly; a
 /// commit the host does not find is unknown.
@@ -561,8 +577,6 @@ pub async fn commit_prs(
 ) -> Result<Vec<CommitPr>> {
     let mut out = Vec::new();
     for chunk in oids.chunks(COMMITS_PER_QUERY) {
-        let mut vars = vec!["$id: ID!".to_owned()];
-        let mut fields = String::new();
         let mut values = serde_json::Map::new();
         values.insert("id".into(), repo_node_id.into());
         for (i, oid) in chunk.iter().enumerate() {
@@ -571,16 +585,9 @@ pub async fn commit_prs(
                     "a landed commit is not an object ID".into(),
                 ));
             }
-            vars.push(format!("$o{i}: GitObjectID!"));
-            fields.push_str(&format!(
-                "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName title author {{ login }} }} }} }} }}\n"
-            ));
             values.insert(format!("o{i}"), oid.as_str().into());
         }
-        let query = format!(
-            "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
-            vars.join(", ")
-        );
+        let query = commit_prs_query(chunk.len());
         let answer = client
             .graphql::<NodeData<serde_json::Map<String, serde_json::Value>>>(
                 &query,

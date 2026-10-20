@@ -687,6 +687,17 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - GraphQL refuses a query that defines a fragment it does not use
   (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
   file; `every_query_uses_each_fragment_it_defines` checks the queries.
+- GitHub Enterprise Server (3.19 to 3.22) has no native stacks (NEX-193).
+  A host refuses a whole query that names a field it does not have, and
+  `@include(if:)` does not help: validation runs first. Queries that
+  differ by host are in `Queries` (`github/src/lib.rs`), picked once from
+  the host: github.com and `*.ghe.com` ask for stacks, any other host is
+  GHES and does not. A stack not asked stays unknown; only the merge
+  rule may read `MergeContext::no_stacks`. Each week `scheduled.yml`
+  validates every document of `github/src/documents.rs` against the
+  github.com, GHE.com and supported GHES schemas from github/docs
+  (`scripts/check_graphql_schemas.py`). A new query or a built one goes
+  into `documents()`, with the hosts it is for.
 
 - Writes from the CLI bind to their dry run (NEX-45): the dry run prints
   a `plan_id` (`plan.rs`), and `--confirm <plan_id>` sends only when the
@@ -1026,7 +1037,8 @@ refactor, test, perf, build, ci, chore. Reference the Linear issue.
    Merge only after `gh pr checks <n>` itself exits 0: never through a
    pipe (`| tail` hides the status), and read the exit line of a
    background watch, not the task's status. A red test job once merged
-   that way (NEX-79).
+   that way (NEX-79), and again when a one-line loop guarded only an
+   `echo` with the check (NEX-192): write `gh pr checks N && gh pr merge N`.
    `gh pr checks` can exit 0 while the CI run of a new push is still
    queued: it lists only the jobs that exist, such as the finished
    audit. Watch the CI run of the head commit itself (`gh run list

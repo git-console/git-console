@@ -290,6 +290,11 @@ Controls:
   reasons are in `.github/zizmor.yml`.
 - Dependabot: actions, cargo and toolchain, weekly, 7-day cooldown
   (`.github/dependabot.yml`).
+- The weekly GraphQL schema check (NEX-193) installs graphql-core from
+  PyPI, pinned by version and hash, wheels only
+  (`scripts/requirements-graphql.txt`). It never reaches users. It reads
+  GitHub's schemas from github/docs as data and runs nothing from them.
+  Dependabot updates the pin (`pip` in `.github/dependabot.yml`).
 - Releases: dist with checksums and `cargo-auditable = true`
   (`dist-workspace.toml`), so `cargo audit bin` can check a shipped
   binary. The toolchain is pinned (`rust-toolchain.toml`).

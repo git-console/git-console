@@ -613,6 +613,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- GitHub Enterprise Server: sections, `:next` and the PR view load again
+  (NEX-193). GitHub Enterprise Server has no native stacks, and it
+  refused every list and PR query because they asked for them. ngt now
+  leaves the stack out of its queries there; the stack of a PR shows as
+  unknown. Each week CI checks every query ngt sends against the
+  schemas of github.com, GHE.com and each supported GitHub Enterprise
+  Server.
 - `m` and `ngt pr merge` refuse a PR in a native stack before the dialog
   (NEX-192). GitHub merges a stack only through its new asynchronous merge
   API and refused ngt's merge after you confirmed. Merge it in the browser.
