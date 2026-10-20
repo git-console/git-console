@@ -24,8 +24,9 @@ older run, never a run on `main`):
 - `ci.yml`, skipped for changes to docs only: one `check` job (fmt,
   cargo-shear, cargo-deny, clippy, test) and the `speed` job (ADR 0014).
 - `audit.yml`, always: one job with gitleaks and zizmor.
-- `scheduled.yml`: advisories daily; on Mondays `cargo check` on Windows
-  and the fixture contract (NEX-92), which opens a Linear issue when
+- `scheduled.yml`: advisories daily; on Mondays the whole test suite on
+  Windows (`--no-fail-fast`, NEX-165: Windows minutes cost 2x, so weekly,
+  not per PR) and the fixture contract (NEX-92), which opens a Linear issue when
   GitHub's answers no longer match `crates/github/tests/fixtures`.
 Dependabot for actions, cargo and the toolchain.
 
