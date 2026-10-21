@@ -3161,6 +3161,141 @@ mod writes {
         assert_eq!(kind, WriteKind::Unresolve, "the next thread is resolved");
     }
 
+    /// NEX-200: the messages of a write name its PR: the verbs ("resolve a
+    /// thread on") take it as their object.
+    #[test]
+    fn write_messages_name_the_pr() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('s'));
+        prepared(&mut h, context(vec![]));
+        h.press(KeyCode::Char('y'));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("sending: resolve a thread on org/api-gateway#4812"),
+            "{screen}"
+        );
+        let w = writes(&mut h).pop().expect("sent");
+        h.app.update(&Update::Written {
+            target: w.target,
+            kind: w.kind,
+            refresh_failed: None,
+        });
+        let screen = h.screen(200, 50);
+        assert!(
+            screen
+                .contains("done: resolve a thread on org/api-gateway#4812; the PR below is fresh"),
+            "{screen}"
+        );
+    }
+
+    /// NEX-200 review: a write that fails after it was sent names its PR
+    /// in the header too, after the reason.
+    #[test]
+    fn a_failed_write_names_the_pr() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('s'));
+        prepared(&mut h, context(vec![]));
+        h.press(KeyCode::Char('y'));
+        let w = writes(&mut h).pop().expect("sent");
+        h.app.update(&Update::WriteFailed {
+            target: w.target,
+            kind: w.kind,
+            message: "github.com returned an error: Head branch was modified".into(),
+            unknown: false,
+            refresh_failed: None,
+        });
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Head branch was modified (org/api-gateway#4812)"),
+            "{screen}"
+        );
+    }
+
+    /// NEX-200: a resolve moves its thread below the open ones. The marker
+    /// goes with the thread, so the next `s` acts on the thread the user
+    /// just changed; the dialog names it by file and line.
+    #[test]
+    fn the_marker_stays_on_its_thread_after_a_resolve() {
+        let two_open = |second_resolved: bool| {
+            let mut v = seen("0123456789abcdef");
+            let d = v.detail.as_mut().unwrap();
+            let mut th = d.threads[0].clone();
+            th.node_id = "T_3".into();
+            th.path = "src/cache.rs".into();
+            th.line = Some(7);
+            th.is_resolved = second_resolved;
+            d.threads.push(th);
+            d.threads_total = 3;
+            v
+        };
+        let mut h = opened_with(two_open(false));
+        let _ = commands_of(&mut h);
+        // Open threads first: T_1, T_3, then the resolved T_2.
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Char('s'));
+        prepared(&mut h, context(vec![]));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("thread at src/cache.rs:7"), "{screen}");
+        h.press(KeyCode::Char('y'));
+        let w = writes(&mut h).pop().expect("sent");
+        assert_eq!(w.target.thread.as_deref(), Some("T_3"));
+        // The PR read after the write: T_3 is resolved and now last.
+        h.app.update(&Update::Pr(Box::new(two_open(true))));
+        h.app.update(&Update::Written {
+            target: w.target,
+            kind: w.kind,
+            refresh_failed: None,
+        });
+        h.press(KeyCode::Char('s'));
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Prepare { target, kind } => Some((target, kind)),
+                _ => None,
+            })
+            .expect("a prepare");
+        assert_eq!(target.0.thread.as_deref(), Some("T_3"));
+        assert_eq!(target.1, WriteKind::Unresolve);
+    }
+
+    /// NEX-200 review: a thread the user never chose does not hold the
+    /// marker. Another reviewer resolves the first thread while the user
+    /// reads the description: the next read keeps the view where it is,
+    /// and the marker stays on the first open thread, not on the resolved
+    /// one.
+    #[test]
+    fn a_default_choice_never_follows_a_thread_away() {
+        let with = |first_resolved: bool| {
+            let mut v = seen("0123456789abcdef");
+            let d = v.detail.as_mut().unwrap();
+            let mut th = d.threads[0].clone();
+            th.node_id = "T_3".into();
+            th.path = "src/cache.rs".into();
+            th.line = Some(7);
+            d.threads.push(th);
+            d.threads[0].is_resolved = first_resolved;
+            d.threads_total = 3;
+            v
+        };
+        let mut h = opened_with(with(false));
+        let _ = commands_of(&mut h);
+        let before = h.screen(80, 24);
+        assert!(before.contains("Fix token refresh race"), "{before}");
+        h.app.update(&Update::Pr(Box::new(with(true))));
+        let after = h.screen(80, 24);
+        assert!(after.contains("Fix token refresh race"), "{after}");
+        h.press(KeyCode::Char('s'));
+        let (target, kind) = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Prepare { target, kind } => Some((target, kind)),
+                _ => None,
+            })
+            .expect("a prepare");
+        assert_eq!(target.thread.as_deref(), Some("T_3"));
+        assert_eq!(kind, WriteKind::Resolve);
+    }
+
     /// NEX-154: `v` draws its dialog in the next frame, from what the view
     /// shows, while the head is checked. `y` sends nothing until the check
     /// answers, and says why.
@@ -6873,7 +7008,14 @@ mod ci_view {
             pr: queue()[0].id.clone(),
             message: "the run has not ended yet; re-run it when it has".into(),
         });
-        assert!(h.screen(120, 24).contains("the run has not ended yet"));
+        let screen = h.screen(200, 24);
+        assert!(
+            screen.contains(
+                "the run has not ended yet; re-run it when it has (org/api-gateway#4812); \
+                 nothing was sent"
+            ),
+            "{screen}"
+        );
         let mut h = asked();
         h.press(KeyCode::Char('y'));
         h.app.update(&Update::Rerun {
@@ -10150,7 +10292,11 @@ mod merge_writes {
             kind: WriteKind::Merge,
             refresh_failed: None,
         });
-        assert!(h.screen(120, 24).contains("merged; the PR below is fresh"));
+        let screen = h.screen(120, 24);
+        assert!(
+            screen.contains("merged org/api-gateway#4812; the PR below is fresh"),
+            "{screen}"
+        );
     }
 
     /// A merge the session refused shows why in the dialog; nothing can

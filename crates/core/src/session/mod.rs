@@ -1453,6 +1453,14 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// Send a PR just read from the host and stored, then the section on
+    /// screen as stored now (NEX-200): the read can change the PR's row
+    /// (closed, ready, CI), and the list must not show the old one until
+    /// the next sync.
+    async fn show_fresh_pr(&self, pr: Box<crate::cache::PrView>) -> bool {
+        self.send(Update::Pr(pr)).await && self.show_section().await
+    }
+
     /// The schedule other processes share. `None` when the cache cannot
     /// be read (NEX-107): "no claim, no wait" would be a guess that could
     /// sync over another process's claim or a rate-limit wait.
@@ -2093,7 +2101,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         // The PR view shows the merge line the dialog acts on.
         if let Some(pr) = pr
-            && !self.send(Update::Pr(pr)).await
+            && !self.show_fresh_pr(pr).await
         {
             return false;
         }
@@ -2276,7 +2284,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let refresh_failed = match read {
             Ok(Some(pr)) => {
-                if !self.send(Update::Pr(Box::new(pr))).await {
+                if !self.show_fresh_pr(Box::new(pr)).await {
                     return false;
                 }
                 None
@@ -2307,7 +2315,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let refresh_failed = match read {
             Ok(Some(pr)) => {
-                if !self.send(Update::Pr(Box::new(pr))).await {
+                if !self.show_fresh_pr(Box::new(pr)).await {
                     return false;
                 }
                 None
@@ -3700,7 +3708,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                         } else if verdict != crate::merge::Verdict::Unknown {
                             self.merge_unknown = 0;
                         }
-                        return self.send(Update::Pr(Box::new(pr))).await;
+                        return self.show_fresh_pr(Box::new(pr)).await;
                     }
                 }
                 true

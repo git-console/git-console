@@ -156,7 +156,8 @@ enum Flow {
     /// PR's ref; `true`: `y` was pressed too early (NEX-169).
     PreparingRerun(PrId, String, bool),
     ConfirmingRerun(Box<ngt_core::rerun::RerunPlan>),
-    SendingRerun(PrId),
+    /// Sent; the PR's ref names it in the outcome (NEX-200).
+    SendingRerun(PrId, String),
 }
 
 /// A review write from the `:` bar (NEX-45). The bar finds the PR and
@@ -843,7 +844,7 @@ impl App {
                         format!("sending: re-run failed jobs{}", self.theme.icons.ellipsis),
                         false,
                     );
-                    self.flow = Some(Flow::SendingRerun(plan.pr.clone()));
+                    self.flow = Some(Flow::SendingRerun(plan.pr.clone(), plan.pr_ref.to_string()));
                     self.send_write(Command::Rerun(plan));
                 }
                 KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
@@ -857,7 +858,12 @@ impl App {
             Some(Flow::Confirming(w)) => match key.code {
                 KeyCode::Char('y' | 'Y') if plain => {
                     self.notify(
-                        format!("sending: {}{}", w.kind.verb(), self.theme.icons.ellipsis),
+                        format!(
+                            "sending: {} {}{}",
+                            w.kind.verb(),
+                            w.target.pr_ref,
+                            self.theme.icons.ellipsis
+                        ),
                         false,
                     );
                     self.merge_sent = (w.kind == WriteKind::Merge)
@@ -1888,15 +1894,16 @@ impl App {
                 self.drafts
                     .remove(&(target.pr.clone(), *kind, target.thread.clone()));
                 // A merge says how it went (NEX-167): queued and
-                // auto-merge are not merged yet.
+                // auto-merge are not merged yet. Each names its PR: the
+                // verbs take it as their object (NEX-200).
+                let pr = &target.pr_ref;
                 let done = match self.merge_sent.take().filter(|_| *kind == WriteKind::Merge) {
-                    Some(review::MergeHow::Queue) => "added to the merge queue".to_owned(),
-                    Some(review::MergeHow::Auto(_)) => {
-                        "auto-merge is on: GitHub merges it when its required checks pass"
-                            .to_owned()
-                    }
-                    Some(review::MergeHow::Now(_)) => "merged".to_owned(),
-                    None => format!("done: {}", kind.verb()),
+                    Some(review::MergeHow::Queue) => format!("added {pr} to the merge queue"),
+                    Some(review::MergeHow::Auto(_)) => format!(
+                        "auto-merge is on for {pr}: GitHub merges it when its required checks pass"
+                    ),
+                    Some(review::MergeHow::Now(_)) => format!("merged {pr}"),
+                    None => format!("done: {} {pr}", kind.verb()),
                 };
                 // "Fresh" only when the PR was fetched again (NEX-105).
                 match refresh_failed {
@@ -1934,7 +1941,9 @@ impl App {
                          before you try again"
                     ),
                 };
-                self.notify(text.clone(), true);
+                // The header names the PR (NEX-200), after the reason: a
+                // narrow header cuts the end. The dialog's heading names it.
+                self.notify(format!("{text} ({})", target.pr_ref), true);
                 if preparing {
                     self.flow = Some(Flow::Stopped(
                         target.clone(),
@@ -1947,18 +1956,24 @@ impl App {
             {
                 self.flow = Some(Flow::ConfirmingRerun(plan.clone()));
             }
-            Update::RerunRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingRerun(p, ..) | Flow::SendingRerun(p)) if p == pr) =>
+            Update::RerunRefused { pr, message } if matches!(&self.flow, Some(Flow::PreparingRerun(p, ..) | Flow::SendingRerun(p, _)) if p == pr) =>
             {
-                self.flow = None;
-                self.notify(format!("{message}; nothing was sent"), true);
+                let pr_ref = match self.flow.take() {
+                    Some(Flow::PreparingRerun(_, r, _) | Flow::SendingRerun(_, r)) => r,
+                    _ => String::new(),
+                };
+                self.notify(format!("{message} ({pr_ref}); nothing was sent"), true);
             }
             Update::Rerun {
                 pr,
                 outcome,
                 refresh_failed,
-            } if matches!(&self.flow, Some(Flow::SendingRerun(p)) if p == pr) => {
+            } if matches!(&self.flow, Some(Flow::SendingRerun(p, _)) if p == pr) => {
                 use ngt_core::rerun::RerunOutcome;
-                self.flow = None;
+                let pr_ref = match self.flow.take() {
+                    Some(Flow::SendingRerun(_, r)) => r,
+                    _ => String::new(),
+                };
                 // "Fresh" only when the PR was fetched again (NEX-105).
                 let checks = match refresh_failed {
                     None => "the checks below are fresh".to_owned(),
@@ -1979,11 +1994,16 @@ impl App {
                     ),
                     RerunOutcome::Unknown(why) => (
                         // What is known first: a narrow header cuts the end.
-                        format!("{why}; {checks}; check the run on GitHub before you try again"),
+                        format!(
+                            "{why}; {checks}; check the run on GitHub before you try again \
+                             ({pr_ref})"
+                        ),
                         true,
                     ),
-                    RerunOutcome::Failed(why) => (format!("re-run failed: {why}"), true),
-                    RerunOutcome::NotSent(why) => (format!("re-run not sent: {why}"), true),
+                    RerunOutcome::Failed(why) => (format!("re-run failed ({pr_ref}): {why}"), true),
+                    RerunOutcome::NotSent(why) => {
+                        (format!("re-run not sent ({pr_ref}): {why}"), true)
+                    }
                 };
                 self.say(if bad {
                     Message::failure(text)
@@ -2335,12 +2355,12 @@ impl App {
                     })
                     .collect();
                 // Who sends it: a narrow header leaves the account out (NEX-55).
+                let mut at = title_rows;
                 if let Some(account) = &self.account {
-                    lines.insert(
-                        title_rows,
-                        Line::styled(format!(" as {}", clean(account)), t.dim),
-                    );
+                    lines.insert(at, Line::styled(format!(" as {}", clean(account)), t.dim));
+                    at += 1;
                 }
+                lines.splice(at..at, self.thread_lines(&w.target, room));
                 // The text it sends, wrapped here: the box counts these
                 // rows, so the text never runs out of it unsaid and the keys
                 // below always show. A small screen gives up text rows
@@ -2484,7 +2504,29 @@ impl App {
                 self.theme.dim,
             ));
         }
+        lines.extend(self.thread_lines(target, room));
         lines
+    }
+
+    /// The thread a thread write acts on, by file and line (NEX-200):
+    /// "a thread" alone does not say which. Its ID when no view shows it.
+    fn thread_lines(&self, target: &WriteTarget, room: usize) -> Vec<Line<'static>> {
+        let Some(id) = target.thread.as_deref() else {
+            return Vec::new();
+        };
+        let words = self
+            .stack
+            .iter()
+            .rev()
+            .find_map(|v| v.thread_place(&target.pr, id))
+            .map_or_else(
+                || format!("thread {}", clean(id)),
+                |p| format!("thread at {p}"),
+            );
+        wrap(&words, room)
+            .into_iter()
+            .map(|part| Line::raw(format!(" {part}")))
+            .collect()
     }
 
     /// The `?` overlay over the view: a filter line, then the view's keys

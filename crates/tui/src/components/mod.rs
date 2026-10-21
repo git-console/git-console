@@ -202,6 +202,13 @@ pub trait Component {
         None
     }
 
+    /// Where review thread `thread` of PR `pr` sits, as "path:line",
+    /// cleaned, if this view shows it: a thread write's dialog names it
+    /// (NEX-200).
+    fn thread_place(&self, _pr: &ngt_proto::PrId, _thread: &str) -> Option<String> {
+        None
+    }
+
     /// What to ask the session when new events arrive, if this view shows
     /// them (the activity feed).
     fn on_events_changed(&self) -> Option<ngt_core::session::Command> {

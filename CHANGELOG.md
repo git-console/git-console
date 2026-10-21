@@ -620,6 +620,14 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- After a write in the TUI (NEX-200), the list shows the PR as read
+  again at once (closed, ready, draft), not only after the next sync.
+  Each detail read of the open PR does the same. A thread you chose
+  (`n`, `p`, the outline or a thread write) stays chosen when a resolve
+  or unresolve changes the order; the dialog of a thread write names
+  the thread by file and line. Write messages name the PR again ("done:
+  comment on org/app#12", not "done: comment on"), and so do the
+  failures of writes and re-runs, after the reason.
 - `ngt ci rerun --confirm` says `sent: false` when no request went out: no
   failed run, or every run held back after a rate limit (NEX-201). The PR
   view says "1 comment", not "1 comments".

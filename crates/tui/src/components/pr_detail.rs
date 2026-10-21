@@ -211,6 +211,9 @@ pub struct PrDetailView {
     follow: std::cell::Cell<bool>,
     /// The chosen thread, in the order the view lists them.
     thread: usize,
+    /// The user chose `thread` (`n`, `p`, the outline or a thread write):
+    /// it then stays on its thread when the order changes (NEX-200).
+    picked: bool,
     /// The host's node ID, once the PR is loaded: writes need it.
     node_id: Option<String>,
     /// The open PR's detail read runs now (NEX-157).
@@ -321,6 +324,7 @@ impl PrDetailView {
             scroll: std::cell::Cell::new(0),
             follow: std::cell::Cell::new(false),
             thread: 0,
+            picked: false,
             node_id: None,
             reading: false,
             since_review: None,
@@ -549,10 +553,15 @@ impl PrDetailView {
         })
     }
 
-    fn prepare(&self, kind: WriteKind) -> Action {
+    fn prepare(&mut self, kind: WriteKind) -> Action {
         let thread = if kind.on_thread() {
             match self.threads().get(self.thread) {
-                Some(th) => Some(th.node_id.clone()),
+                Some(th) => {
+                    // The write is on this thread: it stays chosen.
+                    let id = th.node_id.clone();
+                    self.picked = true;
+                    Some(id)
+                }
                 None => return Action::None,
             }
         } else {
@@ -1394,6 +1403,7 @@ impl PrDetailView {
             Step::Chosen(row) => {
                 if let Some(i) = row.and_then(|r| self.outlined(o.query()).get(r).copied()) {
                     self.thread = i;
+                    self.picked = true;
                     self.follow.set(true);
                 }
             }
@@ -1692,13 +1702,19 @@ fn conversation_comment(c: &ConversationComment, full: bool, ctx: &Ctx<'_>) -> V
     out
 }
 
-/// A thread in the outline: its place, who started it, how many replies,
-/// and what state it is in.
-fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) -> Line<'static> {
+/// Where a thread sits: its file and line, cleaned (`src/a.rs:12`). An
+/// outdated thread gives the line it was made on.
+fn place(th: &ThreadRecord) -> String {
     let line = th
         .line
         .or(th.original_line)
         .map_or(String::new(), |l| format!(":{l}"));
+    format!("{}{line}", clean(&th.path))
+}
+
+/// A thread in the outline: its place, who started it, how many replies,
+/// and what state it is in.
+fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) -> Line<'static> {
     let first = th.comments.first();
     let who = first
         .and_then(|c| c.author_login.as_deref())
@@ -1721,8 +1737,8 @@ fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) 
         Span::raw(" "),
         Span::styled(glyph, style),
         Span::raw(format!(
-            " {}{line} · {who} · {}",
-            clean(&th.path),
+            " {} · {who} · {}",
+            place(th),
             count(replies, "reply")
         )),
     ];
@@ -1773,6 +1789,11 @@ impl Component for PrDetailView {
 
     fn chosen_pr(&self) -> Option<&PrSummary> {
         Some(&self.pr)
+    }
+
+    fn thread_place(&self, pr: &ngt_proto::PrId, thread: &str) -> Option<String> {
+        let d = self.detail.as_ref().filter(|_| *pr == self.pr.id)?;
+        d.threads.iter().find(|th| th.node_id == thread).map(place)
     }
 
     fn reopen(&self) -> Option<Command> {
@@ -1864,6 +1885,7 @@ impl Component for PrDetailView {
                     (false, true) => n - 1,
                     (false, false) => 0,
                 };
+                self.picked = true;
                 self.follow.set(true);
             }
             ANY_THREAD => {
@@ -1873,6 +1895,7 @@ impl Component for PrDetailView {
                 } else {
                     (self.thread + 1) % n
                 };
+                self.picked = true;
                 self.follow.set(true);
             }
             OUTLINE => self.outline = Some(Filter::default()),
@@ -1937,12 +1960,30 @@ impl Component for PrDetailView {
                 {
                     self.detail_error = None;
                 }
+                // A thread the user chose stays chosen, not its place: a
+                // resolve moves the thread down the order (NEX-200). The
+                // default choice keeps its place, and the view never
+                // scrolls to a thread the user did not choose.
+                let chosen = self
+                    .threads()
+                    .get(self.thread)
+                    .filter(|_| self.picked)
+                    .map(|th| th.node_id.clone());
                 self.detail = view.detail.clone();
                 self.thread_order = thread_order(self.detail.as_ref());
                 self.threads_generation = self.threads_generation.wrapping_add(1);
                 self.missing = false;
+                let threads = self.threads();
                 // Threads can come and go: keep the choice on one that exists.
-                self.thread = self.thread.min(self.threads().len().saturating_sub(1));
+                let thread = chosen
+                    .and_then(|id| threads.iter().position(|th| th.node_id == id))
+                    .unwrap_or_else(|| self.thread.min(threads.len().saturating_sub(1)));
+                // A moved thread takes the view with it, so the marker
+                // stays in sight.
+                if thread != self.thread {
+                    self.follow.set(true);
+                }
+                self.thread = thread;
             }
             Update::DetailFailed { id, message, .. } if *id == self.pr.id => {
                 self.detail_error = Some(message.clone());

@@ -639,6 +639,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   Back to it. Otherwise it shows "not read yet" for a PR the next view
   just read. GitHub search's `status:` filter lags the real rollup (3
   vs 5 failing on cli/cli); compare with `statusCheckRollup` instead.
+- The PR list changes only on `Update::Section` (NEX-200). A session
+  step that stores a PR read from the host (the open PR's detail, a
+  write, a re-run, a merge prepare) sends it through `show_fresh_pr`:
+  the PR, then the section as stored. Else the list keeps the old row
+  until the next sync. A thread the user chose stays chosen by its ID,
+  never by its place: a resolve moves it down the order. Only a choice
+  the user made follows its thread (and scrolls); the default choice
+  keeps its place, or each 60 s refresh could scroll the view.
 - `ngt` prints one JSON line when stdout is not a terminal, so `tail -1`
   or `head` prints all of it. In live checks on the founder's account,
   read counts and states with python; never print the output (NEX-64

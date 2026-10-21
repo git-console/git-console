@@ -2282,6 +2282,22 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
     }
 }
 
+/// PR 1's state in a section update.
+fn row_state(u: &Update) -> Option<PrState> {
+    match u {
+        Update::Section(v) => v.prs.iter().find(|p| p.id == pr_id(1)).map(|p| p.state),
+        _ => None,
+    }
+}
+
+/// PR 1's detail as the host reads it after someone closed it.
+fn closed_detail() -> PrDetailRecord {
+    let mut d = detail_of(1, "SUCCESS");
+    d.pr.state = PrState::Closed;
+    d.pr.updated_at_ms = 100;
+    d
+}
+
 fn conclusion(u: &Update) -> Option<String> {
     match u {
         Update::Pr(p) => p.detail.as_ref()?.checks[0].conclusion.clone(),
@@ -3226,6 +3242,64 @@ mod writes {
         assert_eq!(*state.writes.lock().unwrap(), [WriteKind::Comment]);
     }
 
+    /// NEX-200: the PR read after a write changes its row in the store,
+    /// and the section on screen shows that row before the write is
+    /// reported, not only after the next sync.
+    #[tokio::test(start_paused = true)]
+    async fn the_section_shows_the_row_read_after_a_write() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("write-section").await;
+        assert_eq!(
+            run.seen.iter().rev().find_map(row_state),
+            Some(PrState::Open)
+        );
+        state.contexts.lock().unwrap().push_back(Ok(WriteContext {
+            state: Some(PrState::Open),
+            ..context(false)
+        }));
+        state.details.lock().unwrap().push_back(Ok(closed_detail()));
+        run.send(Command::Prepare {
+            target: target(),
+            kind: WriteKind::Close,
+        })
+        .await;
+        let u = run.until(is_write_answer).await;
+        assert!(matches!(u, Update::Prepared { .. }), "{u:?}");
+        let from = run.seen.len();
+        run.send(Command::Write(write(WriteKind::Close))).await;
+        let u = run.until(is_write_answer).await;
+        assert!(matches!(u, Update::Written { .. }), "{u:?}");
+        let after = &run.seen[from..];
+        assert_eq!(
+            after.iter().find_map(row_state),
+            Some(PrState::Closed),
+            "{:?}",
+            kinds(after)
+        );
+    }
+
+    /// NEX-200 review: the open PR's detail read changes its row too
+    /// (another reviewer closed it): the section follows it at once.
+    #[tokio::test(start_paused = true)]
+    async fn the_section_shows_the_row_the_detail_read_stored() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("detail-section").await;
+        state.details.lock().unwrap().push_back(Ok(closed_detail()));
+        run.send(Command::Open(pr_id(1))).await;
+        run.until(|u| conclusion(u).is_some()).await;
+        let from = run.seen.len();
+        // The read ends: "updating" goes off.
+        run.until(|u| matches!(u, Update::Reading(r) if r.pr.is_none()))
+            .await;
+        let after = &run.seen[from..];
+        assert_eq!(
+            after.iter().find_map(row_state),
+            Some(PrState::Closed),
+            "{:?}",
+            kinds(after)
+        );
+    }
+
     /// NEX-167: preparing a merge reads the PR again first and shows it,
     /// so the dialog acts on the merge line the view shows. A blocked PR
     /// is refused with the line's words; a ready one is prepared with it.
@@ -3270,9 +3344,18 @@ mod writes {
             }
             other => panic!("{other:?}"),
         }
+        let pr = run
+            .seen
+            .iter()
+            .position(|u| matches!(u, Update::Pr(_)))
+            .expect("the PR read for the merge is shown");
+        // NEX-200: and the section with its row as read.
         assert!(
-            run.seen.iter().any(|u| matches!(u, Update::Pr(_))),
-            "the PR read for the merge is shown"
+            run.seen[pr..]
+                .iter()
+                .any(|u| matches!(u, Update::Section(_))),
+            "{:?}",
+            kinds(&run.seen[pr..])
         );
         answer("CLEAN");
         run.send(prepare).await;
@@ -8491,6 +8574,9 @@ mod rerun {
             .lock()
             .unwrap()
             .push_back(Ok(run("queued", 2)));
+        // NEX-200: the PR read after the re-run shows in the section.
+        state.details.lock().unwrap().push_back(Ok(closed_detail()));
+        let from = run_.seen.len();
         run_.send(Command::Rerun(plan)).await;
         let u = outcome(&mut run_).await;
         assert!(
@@ -8504,6 +8590,13 @@ mod rerun {
             "{u:?}"
         );
         assert_eq!(*state.reruns.lock().unwrap(), [42]);
+        let after = &run_.seen[from..];
+        assert_eq!(
+            after.iter().find_map(row_state),
+            Some(PrState::Closed),
+            "{:?}",
+            kinds(after)
+        );
     }
 
     /// GitHub shows the new attempt a moment after its 201 (seen live on
