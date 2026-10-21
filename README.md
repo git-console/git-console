@@ -11,7 +11,7 @@ names, keys and output can still change before 1.0.
 
 ## Install
 
-Until the first release, build from source (Rust 1.99.0, pinned in
+Until the first release, build from source (Rust 1.99.1, pinned in
 `rust-toolchain.toml`):
 
 ```sh

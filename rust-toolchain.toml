@@ -1,5 +1,5 @@
 # Exact version for reproducible builds. Dependabot proposes bumps.
 # Keep `rust-version` in Cargo.toml equal to this (no separate MSRV job).
 [toolchain]
-channel = "1.99.0"
+channel = "1.99.1"
 components = ["rustfmt", "clippy"]
