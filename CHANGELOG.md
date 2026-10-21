@@ -1038,6 +1038,10 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- rustls-webpki 0.103.16 and webpki-root-certs 1.0.10 (NEX-198): fix
+  RUSTSEC-2026-0382 (certificate verification could accept distrusted
+  intermediates) and RUSTSEC-2026-0383 (bundled roots trusted distrusted
+  emSign intermediates).
 - A crash log keeps the panic's place and only a message written in the
   code (NEX-190). A formatted message can quote a private title, so it
   stays out of the log and the crash line.
