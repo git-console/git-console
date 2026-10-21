@@ -24,6 +24,10 @@ older run, never a run on `main`):
 - `ci.yml`, skipped for changes to docs only: one `check` job (fmt,
   cargo-shear, cargo-deny, clippy, test) and the `speed` job (ADR 0014).
 - `audit.yml`, always: one job with gitleaks and zizmor.
+- `security.yml` (NEX-19): CodeQL for Rust (pushes, PRs, weekly) and
+  OpenSSF Scorecard (`main`, weekly). Both jobs skip while the repository
+  is private (code scanning is paid there), so they cost nothing until
+  open-sourcing day.
 - `scheduled.yml`: advisories daily; on Mondays the whole test suite on
   Windows (`--no-fail-fast`, NEX-165: Windows minutes cost 2x, so weekly,
   not per PR) and the fixture contract (NEX-92), which opens a Linear issue when
@@ -78,7 +82,8 @@ vendored schema would not see a new GHES release.
 - Rules on `main` are kept by discipline while private: rulesets need GitHub
   Pro or a public repo. Decided (NEX-17): stay on Free until open-sourcing.
 - At open-sourcing: ruleset on `main`, secret scanning, push protection,
-  CodeQL, Scorecard, private vulnerability reporting, attestations,
+  private vulnerability reporting, attestations (CodeQL and Scorecard
+  start by themselves once the repository is public),
   immutable releases, Homebrew tap once named.
 - Not doing: release-plz, cargo-udeps, feature powerset, MSRV job, sccache,
   signed commits, Renovate, macOS or Windows on PRs, `dist plan` on PRs.

@@ -35,3 +35,9 @@ workspace = true
 # The workspace sets `publish = false`. dist skips such crates unless told.
 [package.metadata.dist]
 dist = true
+
+# cargo-binstall (NEX-165): no QuickInstall fallback. It can send the crate
+# name, version and target to a telemetry endpoint, and ngt sends none.
+# The release archives already have the names binstall tries by default.
+[package.metadata.binstall]
+disabled-strategies = ["quick-install"]

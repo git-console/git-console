@@ -295,6 +295,9 @@ Controls:
   (`scripts/requirements-graphql.txt`). It never reaches users. It reads
   GitHub's schemas from github/docs as data and runs nothing from them.
   Dependabot updates the pin (`pip` in `.github/dependabot.yml`).
+- cargo-binstall's QuickInstall fallback is off
+  (`disabled-strategies` in `crates/ngt/Cargo.toml`): it can send the
+  crate and target to a telemetry endpoint.
 - Releases: dist with checksums and `cargo-auditable = true`
   (`dist-workspace.toml`), so `cargo audit bin` can check a shipped
   binary. The toolchain is pinned (`rust-toolchain.toml`).
@@ -303,7 +306,8 @@ Limits, and work at open-sourcing (ADR 0009, NEX-19):
 - No build provenance yet: add artifact attestations to the release
   archives. Turn on immutable releases, so a published release's assets
   and tag cannot change. Add a ruleset on `main`, secret scanning, push
-  protection, CodeQL, Scorecard and private vulnerability reporting.
+  protection and private vulnerability reporting. CodeQL and Scorecard
+  (`security.yml`) start once the repository is public.
 - `release.yml` installs dist and rustup with `curl … | sh`, pinned by
   version, not by hash (`.github/workflows/release.yml:66`, `:126`).
 
