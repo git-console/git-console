@@ -798,10 +798,10 @@ impl PrDetailView {
         }
         lines.push(Line::styled(
             format!(
-                " Updated {} · opened {} · {} comments · data from {}",
+                " Updated {} · opened {} · {} · data from {}",
                 ago(now, p.updated_at_ms),
                 ago(now, p.created_at_ms),
-                p.comments_count,
+                super::status::count(p.comments_count, "comment", "comments"),
                 ago(now, p.fetched_at_ms)
             ),
             t.dim,

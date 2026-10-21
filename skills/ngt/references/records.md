@@ -101,7 +101,7 @@ nothing is sent and the exit status is 11 (`plan_stale`) (NEX-45).
 |---|---|
 | `meta` | `schema`, `command` (`"ci rerun"`), `account`, `read_at_ms`, `pr`, `head`, `confirm`, `plan_id`, `untrusted_fields` |
 | `rerun` | `run_id`, `workflow`, `attempt` (before), `commit`, `jobs` (the jobs that did not pass), `outcome` (`would_rerun`, `started`, `accepted`, `unknown`, `failed`, `not_sent`: an earlier re-run hit a rate limit or a refused token, so the rest was not sent), `new_attempt` (for `started`), `message` (for `unknown`, `failed` and `not_sent`) |
-| `end` | `runs`, `sent` |
+| `end` | `runs`, `sent` (a re-run request went out: false for a dry run, when no run failed, or when every run was `not_sent`) |
 
 ## `ngt pr approve|request-changes|comment|reply|resolve|unresolve|ready|draft|request-review|merge|close|reopen` (NEX-45, NEX-167, ADR 0019)
 

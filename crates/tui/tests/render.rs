@@ -10426,3 +10426,16 @@ fn a_new_release_shows_in_the_header_but_not_over_a_failure() {
     assert!(screen.contains("cannot open the browser"), "{screen}");
     assert!(!screen.contains("0.4.0 is out"), "{screen}");
 }
+
+/// NEX-201: the PR view counts comments in words that are true: one
+/// comment, not "1 comments".
+#[test]
+fn one_comment_is_one_comment() {
+    let mut view = with_detail(60_000);
+    view.summary.comments_count = 1;
+    let screen = opened_with(view).screen(120, 30);
+    assert!(screen.contains("· 1 comment ·"), "{screen}");
+    let mut view = with_detail(60_000);
+    view.summary.comments_count = 3;
+    assert!(opened_with(view).screen(120, 30).contains("· 3 comments ·"));
+}

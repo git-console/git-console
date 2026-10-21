@@ -1641,9 +1641,17 @@ pub fn rerun_records(
             trust: label(plan),
         }));
     }
+    // Sent means a request went out: not for a confirm with no failed
+    // run, nor when every run was held back (NEX-201).
+    let sent = report.runs.iter().any(|(_, o)| {
+        matches!(
+            o,
+            Some(O::Started { .. } | O::Accepted | O::Unknown(_) | O::Failed(_))
+        )
+    });
     out.push(RerunRecord::End(r::RerunEnd {
         runs: report.runs.len(),
-        sent: report.confirm,
+        sent,
     }));
     out.into_iter().map(value).collect()
 }
@@ -2104,6 +2112,30 @@ mod rerun_tests {
             report(true, &[started, Some(RerunOutcome::Unknown("x".into()))]).exit_status(),
             1
         );
+    }
+
+    /// NEX-201: `end.sent` says whether a re-run request went out. A
+    /// confirm with no failed run, or with every run held back after a
+    /// rate limit, sent nothing.
+    #[test]
+    fn the_end_says_sent_only_when_a_request_went_out() {
+        let end = |r: &RerunReport| {
+            rerun_records("me@github.com", r, 5, &Visibility::default())
+                .last()
+                .unwrap()["sent"]
+                .clone()
+        };
+        assert_eq!(end(&report(true, &[])), json!(false));
+        assert_eq!(end(&report(false, &[None])), json!(false));
+        let held = Some(RerunOutcome::NotSent("rate limited".into()));
+        assert_eq!(
+            end(&report(true, std::slice::from_ref(&held))),
+            json!(false)
+        );
+        let failed = Some(RerunOutcome::Failed("refused".into()));
+        assert_eq!(end(&report(true, &[failed, held])), json!(true));
+        let started = Some(RerunOutcome::Started { attempt: 2 });
+        assert_eq!(end(&report(true, &[started])), json!(true));
     }
 
     /// NEX-82: the meta names the PR, so a private repo's dry run with no

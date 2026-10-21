@@ -620,6 +620,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `ngt ci rerun --confirm` says `sent: false` when no request went out: no
+  failed run, or every run held back after a rate limit (NEX-201). The PR
+  view says "1 comment", not "1 comments".
 - `ngt pr unresolve` (and MCP `pr_write_plan` with `unresolve`) works on
   a resolved thread again (NEX-199). It refused every one with "GitHub
   does not let you resolve this thread": GitHub says
