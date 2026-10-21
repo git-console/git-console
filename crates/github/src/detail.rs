@@ -541,6 +541,8 @@ struct GqlThread {
     diff_side: Option<String>,
     /// Missing (not asked): `None`, never `false`.
     viewer_can_resolve: Option<bool>,
+    /// NEX-199. Missing (not asked): `None`, never `false`.
+    viewer_can_unresolve: Option<bool>,
     comments: Page<GqlComment>,
 }
 
@@ -754,6 +756,7 @@ fn thread(t: GqlThread) -> Result<ThreadRecord, String> {
         comments,
         comments_total: t.comments.total_count,
         viewer_can_resolve: t.viewer_can_resolve,
+        viewer_can_unresolve: t.viewer_can_unresolve,
     })
 }
 
@@ -1710,5 +1713,31 @@ mod conversation_tests {
         got.sort_by_key(|c| c.db_id);
         want.sort_by_key(|c| c.db_id);
         assert_eq!(got, want);
+    }
+
+    /// NEX-199: a real answer from the write sandbox (private, test text
+    /// only; saved 2026-10-21, after `ngt pr resolve` on one thread).
+    /// GitHub gives one permission for each direction. Stored and read
+    /// back, the resolved thread can be unresolved and the open one
+    /// resolved, each only that way.
+    #[tokio::test]
+    async fn a_stored_thread_keeps_the_permission_of_each_direction() {
+        use ngt_core::review::{WriteKind, thread_refusal};
+        let d = record(include_str!(
+            "../tests/fixtures/pr_detail_sandbox_9_resolved_thread.json"
+        ));
+        let view = stored("thread-permissions", d).await;
+        let threads = &view.detail.as_ref().unwrap().threads;
+        let find = |id: &str| threads.iter().find(|t| t.node_id == id).unwrap();
+        let (resolved, open) = (find("PRRT_kwDOU-ySdc6ux9VE"), find("PRRT_kwDOU-ySdc6ux9SS"));
+        let facts = |t: &ngt_core::cache::ThreadRecord| {
+            (t.is_resolved, t.viewer_can_resolve, t.viewer_can_unresolve)
+        };
+        assert_eq!(facts(resolved), (true, Some(false), Some(true)));
+        assert_eq!(facts(open), (false, Some(true), Some(false)));
+        assert_eq!(thread_refusal(WriteKind::Unresolve, resolved), None);
+        assert_eq!(thread_refusal(WriteKind::Resolve, open), None);
+        assert!(thread_refusal(WriteKind::Resolve, resolved).is_some());
+        assert!(thread_refusal(WriteKind::Unresolve, open).is_some());
     }
 }

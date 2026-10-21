@@ -1605,6 +1605,7 @@ mod tests {
             comments: vec![],
             comments_total: 0,
             viewer_can_resolve: None,
+            viewer_can_unresolve: None,
         };
         let marked = |threads: &[ThreadRecord]| {
             let mut v = DiffView::new(pr(), threads);
@@ -1845,6 +1846,7 @@ mod tests {
             comments: vec![],
             comments_total: 0,
             viewer_can_resolve: None,
+            viewer_can_unresolve: None,
         };
         let mut v = DiffView::new(pr(), &[thread("src/a/x.rs"), thread("src/b.rs")]);
         v.set_diff(

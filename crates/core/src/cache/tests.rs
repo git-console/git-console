@@ -1611,6 +1611,7 @@ fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
             .collect(),
         comments_total: comment_ids.len() as u64,
         viewer_can_resolve: None,
+        viewer_can_unresolve: None,
     }
 }
 
@@ -2273,6 +2274,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
                   ('activity:2', 7, 'push', 'refs/heads/main', '{a}', 't', 2, 2, 2);
          INSERT INTO landed_events (event_key, state)
            VALUES ('activity:1', 'unreached'), ('activity:2', 'done');
+         ALTER TABLE review_threads DROP COLUMN viewer_can_unresolve;
          ALTER TABLE pull_requests DROP COLUMN head_ref;
          DROP TRIGGER main_chain_frontier_goes; DROP TRIGGER landed_frontier_stays_on_chain;
          DROP TRIGGER landed_frontier_on_chain; ALTER TABLE landed_sync DROP COLUMN frontier_oid;
@@ -2349,10 +2351,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 40 to 3, as a cache from an older release would be.
+    // Undo steps 41 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE pull_requests DROP COLUMN head_ref;
+        "ALTER TABLE review_threads DROP COLUMN viewer_can_unresolve;
+         ALTER TABLE pull_requests DROP COLUMN head_ref;
          DROP TRIGGER main_chain_frontier_goes; DROP TRIGGER landed_frontier_stays_on_chain;
          DROP TRIGGER landed_frontier_on_chain; ALTER TABLE landed_sync DROP COLUMN frontier_oid;
          DROP INDEX pr_head; DROP INDEX pr_commits_oid;

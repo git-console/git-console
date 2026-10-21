@@ -2027,6 +2027,24 @@ impl<P: Provider + Send + Sync> Session<P> {
         // The user waits for each write step (NEX-154).
         Ok(Box::pin(as_user(async move {
             let path = cache.path().to_owned();
+            // A resolve or an unresolve keeps the rule of `pr resolve`
+            // (NEX-199), on the stored thread that the view shows.
+            if let (Some(thread), WriteKind::Resolve | WriteKind::Unresolve) =
+                (target.thread.clone(), kind)
+            {
+                let stored = match cache.get_pr(target.pr.clone()).await {
+                    Ok(pr) => pr,
+                    Err(e) => return Done::Prepared(target, kind, path, Err(e), None),
+                };
+                let why = stored
+                    .as_ref()
+                    .and_then(|pr| pr.detail.as_ref())
+                    .and_then(|d| d.threads.iter().find(|t| t.node_id == thread))
+                    .and_then(|t| review::thread_refusal(kind, t));
+                if let Some(why) = why {
+                    return Done::Prepared(target, kind, path, Err(Error::Usage(why)), None);
+                }
+            }
             // A merge goes only when the merge line says ready (NEX-167):
             // read the PR again first, so the line is the host's now.
             let pr = if kind == WriteKind::Merge {

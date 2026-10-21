@@ -620,6 +620,14 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `ngt pr unresolve` (and MCP `pr_write_plan` with `unresolve`) works on
+  a resolved thread again (NEX-199). It refused every one with "GitHub
+  does not let you resolve this thread": GitHub says
+  `viewerCanResolve: false` on a resolved thread, and ngt read that
+  field for both directions. ngt now also reads `viewerCanUnresolve`
+  and checks the field of the write's own direction. `s` in the PR view
+  now keeps the same rule. `ngt pr threads` gives `viewer_can_unresolve`
+  for each thread.
 - GitHub Enterprise Server: sections, `:next` and the PR view load again
   (NEX-193). GitHub Enterprise Server has no native stacks, and it
   refused every list and PR query because they asked for them. ngt now

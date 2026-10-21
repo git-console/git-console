@@ -1828,6 +1828,9 @@ pub fn threads_records(
             viewer_can_resolve: th
                 .viewer_can_resolve
                 .map_or(OrUnknown::UNKNOWN, OrUnknown::Known),
+            viewer_can_unresolve: th
+                .viewer_can_unresolve
+                .map_or(OrUnknown::UNKNOWN, OrUnknown::Known),
             comments_total: th.comments_total,
             comments_left_out: t.comments_left_out,
             comments: t
@@ -2686,6 +2689,7 @@ mod golden {
                 }],
                 comments_total: 3,
                 viewer_can_resolve: None,
+                viewer_can_unresolve: None,
             };
             let shown = crate::threads::select(
                 std::slice::from_ref(&thread),

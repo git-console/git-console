@@ -929,6 +929,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                     ],
                     comments_total: 2,
                     viewer_can_resolve: Some(true),
+                    viewer_can_unresolve: Some(false),
                 },
                 ThreadRecord {
                     node_id: "T_2".into(),
@@ -942,6 +943,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                     comments: vec![comment(3, "lena-s", "nit", 2 * HOUR)],
                     comments_total: 1,
                     viewer_can_resolve: Some(true),
+                    viewer_can_unresolve: Some(true),
                 },
             ],
             threads_total: 2,
@@ -9153,6 +9155,7 @@ mod readable_pr {
             comments_total: comments.len() as u64,
             comments,
             viewer_can_resolve: Some(true),
+            viewer_can_unresolve: Some(false),
         }
     }
 

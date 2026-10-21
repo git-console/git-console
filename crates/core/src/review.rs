@@ -554,6 +554,25 @@ pub fn refusal(kind: WriteKind, ctx: &WriteContext) -> Option<String> {
     }
 }
 
+/// Why a resolve or an unresolve of the stored thread `t` cannot go
+/// ahead. `None`: it can, or the kind is not one of the two. GitHub
+/// gives one permission for each direction: a resolved thread says
+/// `viewerCanResolve: false` and `viewerCanUnresolve: true` (NEX-199).
+/// An unknown permission (stored before it was asked) refuses nothing.
+pub fn thread_refusal(kind: WriteKind, t: &crate::cache::ThreadRecord) -> Option<String> {
+    match kind {
+        WriteKind::Resolve if t.is_resolved => Some("the thread is already resolved".into()),
+        WriteKind::Unresolve if !t.is_resolved => Some("the thread is not resolved".into()),
+        WriteKind::Resolve if t.viewer_can_resolve == Some(false) => {
+            Some("GitHub does not let you resolve this thread".into())
+        }
+        WriteKind::Unresolve if t.viewer_can_unresolve == Some(false) => {
+            Some("GitHub does not let you unresolve this thread".into())
+        }
+        _ => None,
+    }
+}
+
 /// A body the host will take: not blank, not too long. Returns the text
 /// to send.
 pub fn check_body(text: &str) -> Result<String, String> {
@@ -757,6 +776,7 @@ mod tests {
             comments_total: comments.len() as u64,
             comments,
             viewer_can_resolve: None,
+            viewer_can_unresolve: None,
         };
         let threads = vec![
             th(vec![c("lena", 10), c("me", 120), c("jdoe", 130)]),
@@ -785,6 +805,53 @@ mod tests {
         cut.comments_total = 60;
         assert_eq!(waits(&cut, None), None);
         assert_eq!(waits_on_me(&threads[0], None, None), None);
+    }
+
+    /// NEX-199: GitHub gives one permission for each direction. Live, a
+    /// resolved thread said `viewerCanResolve: false` and
+    /// `viewerCanUnresolve: true`; an open one the other way round.
+    #[test]
+    fn a_thread_write_checks_the_permission_of_its_own_direction() {
+        let th = |resolved, can_resolve, can_unresolve| crate::cache::ThreadRecord {
+            node_id: "PRRT_1".into(),
+            path: "p".into(),
+            line: Some(1),
+            original_line: Some(1),
+            start_line: None,
+            diff_side: Some("RIGHT".into()),
+            is_resolved: resolved,
+            is_outdated: false,
+            comments: vec![],
+            comments_total: 0,
+            viewer_can_resolve: can_resolve,
+            viewer_can_unresolve: can_unresolve,
+        };
+        let (resolve, unresolve) = (WriteKind::Resolve, WriteKind::Unresolve);
+        let resolved = th(true, Some(false), Some(true));
+        let open = th(false, Some(true), Some(false));
+        assert_eq!(thread_refusal(unresolve, &resolved), None);
+        assert_eq!(thread_refusal(resolve, &open), None);
+        assert_eq!(
+            thread_refusal(resolve, &resolved).as_deref(),
+            Some("the thread is already resolved")
+        );
+        assert_eq!(
+            thread_refusal(unresolve, &open).as_deref(),
+            Some("the thread is not resolved")
+        );
+        // Where GitHub says no, nothing is sent.
+        assert_eq!(
+            thread_refusal(resolve, &th(false, Some(false), Some(false))).as_deref(),
+            Some("GitHub does not let you resolve this thread")
+        );
+        assert_eq!(
+            thread_refusal(unresolve, &th(true, Some(false), Some(false))).as_deref(),
+            Some("GitHub does not let you unresolve this thread")
+        );
+        // Not known (stored before it was asked): GitHub decides.
+        assert_eq!(thread_refusal(unresolve, &th(true, None, None)), None);
+        assert_eq!(thread_refusal(resolve, &th(false, None, None)), None);
+        assert_eq!(thread_refusal(WriteKind::Reply, &resolved), None);
     }
 
     #[test]

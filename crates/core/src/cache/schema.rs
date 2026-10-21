@@ -907,6 +907,13 @@ END;
 ALTER TABLE pull_requests ADD COLUMN head_ref TEXT
   CHECK (head_ref IS NULL OR (head_ref <> '' AND detail_fetched_at_ms IS NOT NULL));
 "#,
+    // Step 41 (NEX-199): whether the viewer may unresolve a thread.
+    // GitHub gives one permission for each direction. NULL for rows
+    // stored before: not known.
+    r#"
+ALTER TABLE review_threads ADD COLUMN viewer_can_unresolve INTEGER
+  CHECK (viewer_can_unresolve IN (0, 1));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

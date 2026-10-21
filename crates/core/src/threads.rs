@@ -236,6 +236,7 @@ mod tests {
             comments_total: comments.len() as u64,
             comments,
             viewer_can_resolve: Some(false),
+            viewer_can_unresolve: Some(false),
         }
     }
 

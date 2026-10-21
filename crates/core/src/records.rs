@@ -1100,8 +1100,12 @@ pub struct ReviewThread {
     pub side: Option<String>,
     pub resolved: bool,
     pub outdated: bool,
-    /// Whether the token's user may resolve it.
+    /// Whether the token's user may resolve it. GitHub says `false` for
+    /// a thread that is resolved already.
     pub viewer_can_resolve: OrUnknown<bool>,
+    /// Whether the token's user may unresolve it (NEX-199). GitHub says
+    /// `false` for a thread that is not resolved.
+    pub viewer_can_unresolve: OrUnknown<bool>,
     pub comments_total: u64,
     /// Older comments left out: the thread alone did not fit the budget.
     pub comments_left_out: usize,

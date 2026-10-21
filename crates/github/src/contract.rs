@@ -34,6 +34,10 @@ const SKIPPED: &[(&str, &str)] = &[
         "a private repo that the Actions token cannot read; REST answers are versioned",
     ),
     (
+        "pr_detail_sandbox_9_resolved_thread.json",
+        "a private repo that the Actions token cannot read (NEX-199)",
+    ),
+    (
         "write_sandbox_answers.json",
         "mutation answers: a write is never replayed (NEX-167)",
     ),

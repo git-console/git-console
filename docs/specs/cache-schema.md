@@ -262,6 +262,12 @@ viewer's own unsent review), verbatim, and each thread's
 `viewer_can_resolve` (0 or 1). Rows stored before are NULL: not known,
 and the records say `"unknown"`. The next detail fetch fills them.
 
+Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
+or 1). GitHub gives one permission for each direction: a resolved
+thread has `viewer_can_resolve` 0 and `viewer_can_unresolve` 1. Rows
+stored before are NULL: not known. A resolve or an unresolve is refused
+only when the stored field of its own direction is 0.
+
 ## Rules
 
 1. One section fetch is one transaction (`Cache::record_section_fetch`). A
@@ -930,6 +936,12 @@ and the records say `"unknown"`. The next detail fetch fills them.
     fetch that did not ask keeps it (`coalesce`). NULL: not read yet, or
     stored before this step. It is host text: the copy menu offers it
     only after `web::checked_branch`.
+41. Whether the viewer may unresolve a review thread (schema step 41,
+    NEX-199). `review_threads.viewer_can_unresolve`: GitHub's
+    `viewerCanUnresolve`, asked in the detail read with
+    `viewerCanResolve`, at no extra point. NULL: stored before this
+    step. Threads are replaced whole at each detail read, so the INSERT
+    sets it.
 
 ## Tests the implementation must have
 

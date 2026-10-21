@@ -2217,7 +2217,8 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let mut stmt = conn
         .prepare(
             "SELECT thread_node_id, path, line, original_line, start_line, diff_side,
-                    is_resolved, is_outdated, comments_total, viewer_can_resolve
+                    is_resolved, is_outdated, comments_total, viewer_can_resolve,
+                    viewer_can_unresolve
              FROM review_threads WHERE pr_pk = ?1
              ORDER BY path, coalesce(line, original_line), thread_node_id",
         )
@@ -2235,6 +2236,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                 r.get::<_, bool>(7)?,
                 r.get::<_, i64>(8)?,
                 r.get::<_, Option<bool>>(9)?,
+                r.get::<_, Option<bool>>(10)?,
             ))
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
@@ -2252,7 +2254,9 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
             .transpose()
     };
     let mut threads = Vec::with_capacity(rows.len());
-    for (node_id, path, l, ol, sl, side, resolved, outdated, total, can_resolve) in rows {
+    for (node_id, path, l, ol, sl, side, resolved, outdated, total, can_resolve, can_unresolve) in
+        rows
+    {
         let list = comments
             .query_map([&node_id], |r| {
                 Ok(CommentRecord {
@@ -2282,6 +2286,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
             comments: list,
             comments_total: count(total)?,
             viewer_can_resolve: can_resolve,
+            viewer_can_unresolve: can_unresolve,
         });
     }
     Ok(Some(PrDetailView {

@@ -358,6 +358,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `mutate` or `rest_post_once`. Reads keep `host`. Every refusal in
   `write_sandbox_answers.json` is `UNPROCESSABLE`; a re-run's 403 stays
   `host` (it can be a missing permission).
+- Review threads have one permission per direction (NEX-199): a
+  resolved thread says `viewerCanResolve: false` and
+  `viewerCanUnresolve: true`. Check a thread write with
+  `review::thread_refusal`; the CLI and the TUI's prepare both use it.
 - GitHub facts from `:landed` (NEX-50): `associatedPullRequests` is the slow
   field (about 4 s for 50 commits); match merged PRs on `mergeCommit.oid`
   first. Merge-queue runs sit on `gh-readonly-queue/<branch>/…` with the

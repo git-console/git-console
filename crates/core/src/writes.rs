@@ -244,24 +244,11 @@ pub async fn run<P: Provider>(
                     ),
                 });
             }
-            (WriteKind::Resolve, Some(t)) if t.is_resolved => {
-                return Err(Error::Usage(
-                    "the thread is already resolved; nothing was sent".into(),
-                ));
+            (kind, Some(t)) => {
+                if let Some(why) = review::thread_refusal(kind, t) {
+                    return Err(Error::Usage(format!("{why}; nothing was sent")));
+                }
             }
-            (WriteKind::Unresolve, Some(t)) if !t.is_resolved => {
-                return Err(Error::Usage(
-                    "the thread is not resolved; nothing was sent".into(),
-                ));
-            }
-            (WriteKind::Resolve | WriteKind::Unresolve, Some(t))
-                if t.viewer_can_resolve == Some(false) =>
-            {
-                return Err(Error::Usage(
-                    "GitHub does not let you resolve this thread; nothing was sent".into(),
-                ));
-            }
-            _ => {}
         }
     }
     let mut context = provider

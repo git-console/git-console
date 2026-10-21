@@ -3316,6 +3316,77 @@ mod writes {
         assert_eq!(state.lanes_of("pr_detail"), [User]);
     }
 
+    /// NEX-199: the `s` key keeps the rule of `pr resolve`, on the
+    /// stored thread. A resolved thread is prepared for an unresolve and an
+    /// open one for a resolve; where GitHub says no, the prepare is refused
+    /// before the host is asked.
+    #[tokio::test(start_paused = true)]
+    async fn a_thread_write_from_the_view_checks_the_permission_of_its_direction() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("write-unresolve").await;
+        let mut detail = detail_of(1, "SUCCESS");
+        detail.threads = threads_both_ways();
+        detail.threads_total = 4;
+        state.details.lock().unwrap().push_back(Ok(detail));
+        run.send(Command::Open(pr_id(1))).await;
+        run.until(|u| {
+            matches!(u, Update::Pr(p) if p.detail.as_ref().is_some_and(|d| d.threads.len() == 4))
+        })
+        .await;
+        let on = |thread: &str| WriteTarget {
+            thread: Some(thread.into()),
+            ..target()
+        };
+        for (kind, thread) in [
+            (WriteKind::Unresolve, "PRRT_done"),
+            (WriteKind::Resolve, "PRRT_open"),
+        ] {
+            state.contexts.lock().unwrap().push_back(Ok(context(false)));
+            run.send(Command::Prepare {
+                target: on(thread),
+                kind,
+            })
+            .await;
+            let u = run.until(is_write_answer).await;
+            assert!(matches!(u, Update::Prepared { .. }), "{kind:?}: {u:?}");
+        }
+        let asked = state.lanes_of("write_context").len();
+        for (kind, thread, why) in [
+            (
+                WriteKind::Unresolve,
+                "PRRT_locked",
+                "GitHub does not let you unresolve this thread",
+            ),
+            (
+                WriteKind::Resolve,
+                "PRRT_shut",
+                "GitHub does not let you resolve this thread",
+            ),
+            (
+                WriteKind::Resolve,
+                "PRRT_done",
+                "the thread is already resolved",
+            ),
+        ] {
+            run.send(Command::Prepare {
+                target: on(thread),
+                kind,
+            })
+            .await;
+            let u = run.until(is_write_answer).await;
+            assert!(
+                matches!(&u, Update::WriteFailed { message, .. } if message == why),
+                "{thread}: {u:?}"
+            );
+        }
+        assert_eq!(
+            state.lanes_of("write_context").len(),
+            asked,
+            "the host was asked"
+        );
+        assert!(state.writes.lock().unwrap().is_empty());
+    }
+
     /// Approving your own PR is refused before any question.
     #[tokio::test(start_paused = true)]
     async fn a_refusal_comes_at_prepare() {
@@ -9371,6 +9442,7 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
         comments_total: 0,
         comments: vec![],
         viewer_can_resolve: Some(true),
+        viewer_can_unresolve: Some(false),
     }];
     detail.threads_total = 1;
     let context = |head: &str| WriteContext {
@@ -9458,6 +9530,129 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
         .unwrap_err();
     assert_eq!(err.code(), crate::ErrorCode::NotFound);
     assert_eq!(state.writes.lock().unwrap().len(), 2);
+}
+
+/// A stored review thread with GitHub's two permissions (NEX-199).
+fn thread_with(
+    id: &str,
+    resolved: bool,
+    can_resolve: Option<bool>,
+    can_unresolve: Option<bool>,
+) -> crate::cache::ThreadRecord {
+    crate::cache::ThreadRecord {
+        node_id: id.into(),
+        path: "src/lib.rs".into(),
+        line: Some(9),
+        original_line: Some(9),
+        start_line: None,
+        diff_side: Some("RIGHT".into()),
+        is_resolved: resolved,
+        is_outdated: false,
+        comments_total: 0,
+        comments: vec![],
+        viewer_can_resolve: can_resolve,
+        viewer_can_unresolve: can_unresolve,
+    }
+}
+
+/// The threads of NEX-199, as GitHub gave their permissions live: a
+/// resolved one may only be unresolved, an open one only resolved, and
+/// one where GitHub refuses both.
+fn threads_both_ways() -> Vec<crate::cache::ThreadRecord> {
+    vec![
+        thread_with("PRRT_done", true, Some(false), Some(true)),
+        thread_with("PRRT_open", false, Some(true), Some(false)),
+        thread_with("PRRT_locked", true, Some(false), Some(false)),
+        thread_with("PRRT_shut", false, Some(false), Some(false)),
+    ]
+}
+
+/// NEX-199: `pr unresolve` on a resolved thread is planned and sent (it
+/// was refused: core read `viewerCanResolve`, which GitHub sets to false
+/// on every resolved thread). `pr resolve` on an open thread still goes;
+/// where GitHub says no, nothing is sent and the host is not asked.
+#[tokio::test(start_paused = true)]
+async fn a_cli_thread_write_checks_the_permission_of_its_direction() {
+    use crate::review::{WriteContext, WriteKind};
+    use crate::writes::{Outcome, Request};
+    fresh_clock();
+    let dir = Dir::new("cli-unresolve");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    let mut detail = detail_of(1, "SUCCESS");
+    detail.threads = threads_both_ways();
+    detail.threads_total = 4;
+    let answer = |with_context: bool| {
+        state
+            .by_number
+            .lock()
+            .unwrap()
+            .extend((0..4).map(|_| Ok(detail.clone())));
+        if with_context {
+            state.contexts.lock().unwrap().push_back(Ok(WriteContext {
+                head_oid: "a".repeat(40),
+                ..WriteContext::default()
+            }));
+        }
+    };
+    let target = crate::grammar::PrTarget::parse("org/app#1").unwrap();
+    let fake = Fake(state.clone());
+    let req = |kind, thread: &str| Request {
+        kind,
+        thread: Some(thread.into()),
+        login: None,
+        body: None,
+    };
+    let run = |req: Request, confirm: Option<String>| {
+        let (fake, cache, target) = (&fake, &cache, &target);
+        async move { crate::writes::run(fake, cache, target, &req, confirm.as_deref(), clock).await }
+    };
+
+    for (kind, thread) in [
+        (WriteKind::Unresolve, "PRRT_done"),
+        (WriteKind::Resolve, "PRRT_open"),
+    ] {
+        answer(true);
+        let dry = run(req(kind, thread), None).await.unwrap();
+        assert_eq!(dry.outcome, None, "{kind:?}");
+        answer(true);
+        let sent = run(req(kind, thread), Some(dry.plan_id)).await.unwrap();
+        assert_eq!(sent.outcome, Some(Outcome::Sent), "{kind:?}");
+    }
+    assert_eq!(
+        *state.writes.lock().unwrap(),
+        [WriteKind::Unresolve, WriteKind::Resolve]
+    );
+
+    state.contexts.lock().unwrap().clear();
+    for (kind, thread, why) in [
+        (
+            WriteKind::Unresolve,
+            "PRRT_locked",
+            "GitHub does not let you unresolve this thread",
+        ),
+        (
+            WriteKind::Resolve,
+            "PRRT_shut",
+            "GitHub does not let you resolve this thread",
+        ),
+        (
+            WriteKind::Resolve,
+            "PRRT_done",
+            "the thread is already resolved",
+        ),
+        (
+            WriteKind::Unresolve,
+            "PRRT_open",
+            "the thread is not resolved",
+        ),
+    ] {
+        answer(false);
+        let err = run(req(kind, thread), None).await.unwrap_err();
+        assert_eq!(err.code(), crate::ErrorCode::Usage, "{thread}");
+        assert_eq!(err.to_string(), format!("{why}; nothing was sent"));
+    }
+    assert_eq!(state.writes.lock().unwrap().len(), 2, "a refusal sends");
 }
 
 /// NEX-167: `pr merge` from the command line. Only a ready merge line

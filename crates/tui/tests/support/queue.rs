@@ -268,6 +268,7 @@ pub fn app_with_every_thread_and(
                 .collect(),
             comments_total: 50,
             viewer_can_resolve: None,
+            viewer_can_unresolve: None,
         })
         .collect();
     let checks = (0..100)

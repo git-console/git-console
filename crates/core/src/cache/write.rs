@@ -212,8 +212,12 @@ pub struct ThreadRecord {
     /// Comments the host reported; can exceed `comments.len()`.
     pub comments_total: u64,
     /// Whether the token's user may resolve the thread; `None`: stored
-    /// before NEX-81.
+    /// before NEX-81. GitHub says `false` for a resolved thread.
     pub viewer_can_resolve: Option<bool>,
+    /// Whether the token's user may unresolve the thread; `None`: not
+    /// asked, or stored before NEX-199. GitHub says `false` for a thread
+    /// that is not resolved.
+    pub viewer_can_unresolve: Option<bool>,
 }
 
 /// The latest review of one reviewer.
@@ -855,8 +859,9 @@ pub(super) fn record_pr_detail(
         tx.execute(
             "INSERT INTO review_threads (thread_node_id, pr_pk, path, line, original_line,
                                          start_line, diff_side, is_resolved, is_outdated,
-                                         comments_total, viewer_can_resolve)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                         comments_total, viewer_can_resolve,
+                                         viewer_can_unresolve)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 t.node_id,
                 pk,
@@ -869,6 +874,7 @@ pub(super) fn record_pr_detail(
                 t.is_outdated,
                 to_i64(t.comments_total, "comment total")?,
                 t.viewer_can_resolve,
+                t.viewer_can_unresolve,
             ],
         )
         .map_err(|e| Error::cache("store thread", e))?;

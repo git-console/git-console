@@ -3240,7 +3240,11 @@
             },
             "viewer_can_resolve": {
               "$ref": "#/$defs/OrUnknown",
-              "description": "Whether the token's user may resolve it."
+              "description": "Whether the token's user may resolve it. GitHub says `false` for\na thread that is resolved already."
+            },
+            "viewer_can_unresolve": {
+              "$ref": "#/$defs/OrUnknown",
+              "description": "Whether the token's user may unresolve it (NEX-199). GitHub says\n`false` for a thread that is not resolved."
             }
           },
           "required": [
@@ -3253,6 +3257,7 @@
             "resolved",
             "outdated",
             "viewer_can_resolve",
+            "viewer_can_unresolve",
             "comments_total",
             "comments_left_out",
             "comments",
