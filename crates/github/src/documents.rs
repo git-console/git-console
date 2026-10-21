@@ -150,6 +150,135 @@ mod tests {
         }
     }
 
+    /// Each place that sends a document, by file and first argument, and
+    /// the `documents()` entry that holds what it sends (NEX-197). A new
+    /// call site, or one that sends another query, fails the test below
+    /// until it is listed here and its document is in `documents()`.
+    const SENT: &[(&str, &str, &str)] = &[
+        ("lib.rs", "self.queries.search", "search"),
+        (
+            "lib.rs",
+            "&search::basic_query(self.queries.search)",
+            "search_basic",
+        ),
+        ("lib.rs", "VIEWER", "viewer"),
+        ("lib.rs", "self.queries.detail", "detail"),
+        ("lib.rs", "self.queries.by_number", "detail_by_number"),
+        ("lib.rs", "write::CONTEXT", "write_context"),
+        // `write::mutation`: every mutation literal of `write.rs`.
+        ("lib.rs", "query", "write_mergePullRequest"),
+        // `by_ids` is called only with `self.queries.by_ids`.
+        ("search.rs", "query", "search_by_ids"),
+        ("detail.rs", "STACK_BASE", "detail_stack_base"),
+        ("checks.rs", "PAGE", "checks_page"),
+        ("checks.rs", "WAITING", "checks_waiting"),
+        ("states.rs", "STATES", "states"),
+        ("file_lists.rs", "QUERY", "file_lists"),
+        ("viewed.rs", "QUERY", "viewed"),
+        ("since.rs", "START", "since_start"),
+        ("since.rs", "&query", "since_trees"),
+        ("landed.rs", "HISTORY", "landed_history"),
+        ("landed.rs", "HISTORY_FROM", "landed_history_from"),
+        ("landed.rs", "MERGED_SEARCH", "landed_merged_search"),
+        ("landed.rs", "MERGED", "landed_merged"),
+        ("landed.rs", "&query", "landed_commit_prs"),
+        ("landed.rs", "RELEASES", "landed_releases"),
+        ("landed.rs", "TAGS", "landed_tags"),
+        ("blobs.rs", "&query", "blobs"),
+    ];
+
+    /// The first argument of each `.graphql`, `.graphql_partial` and
+    /// `.mutate` call in `text`.
+    fn first_arguments(text: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for method in [".graphql", ".graphql_partial", ".mutate"] {
+            for (at, _) in text.match_indices(method) {
+                let rest = &text[at + method.len()..];
+                // `.graphql_partial` also matches `.graphql`: skip it there.
+                if rest.starts_with('_') {
+                    continue;
+                }
+                let mut chars = rest.char_indices().peekable();
+                // A turbofish: `::<…>`, with nested `<…>`.
+                if rest.starts_with("::<") {
+                    let mut depth = 0;
+                    for (_, c) in chars.by_ref() {
+                        match c {
+                            '<' => depth += 1,
+                            '>' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let Some((open, '(')) = chars.next() else {
+                    continue;
+                };
+                let args = &rest[open + 1..];
+                let mut depth = 0;
+                let end = args
+                    .char_indices()
+                    .find(|&(_, c)| match c {
+                        '(' | '[' | '{' => {
+                            depth += 1;
+                            false
+                        }
+                        ')' | ']' | '}' if depth > 0 => {
+                            depth -= 1;
+                            false
+                        }
+                        ',' | ')' => depth == 0,
+                        _ => false,
+                    })
+                    .map_or(args.len(), |(i, _)| i);
+                out.push(args[..end].split_whitespace().collect::<String>());
+            }
+        }
+        out
+    }
+
+    /// NEX-197: every place the crate sends a GraphQL document sends one
+    /// of `documents()`, so the weekly schema check sees it. The client
+    /// (which defines the methods), this file and the weekly contract
+    /// (which replays fixtures in CI, never for users) are not senders.
+    #[test]
+    fn every_call_site_sends_a_listed_document() {
+        let names: Vec<String> = documents().into_iter().map(|(_, n, _)| n).collect();
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&src).unwrap() {
+            let path = entry.unwrap().path();
+            let file = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if !file.ends_with(".rs")
+                || ["client.rs", "documents.rs", "contract.rs"].contains(&file.as_str())
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for arg in first_arguments(&text) {
+                let listed = SENT.iter().find(|(f, a, _)| *f == file && *a == arg);
+                let Some((_, _, doc)) = listed else {
+                    panic!("{file} sends `{arg}`: add it to SENT and its document to documents()");
+                };
+                assert!(
+                    names.iter().any(|n| n == doc),
+                    "{doc} is not in documents()"
+                );
+                found.push((file.clone(), arg));
+            }
+        }
+        for (file, arg, _) in SENT {
+            assert!(
+                found.iter().any(|(f, a)| f == file && a == arg),
+                "SENT lists `{arg}` in {file}, which no longer sends it"
+            );
+        }
+    }
+
     /// Writes each document to `NGT_QUERY_DIR`, one file each:
     /// `<hosts>.<name>.graphql`.
     #[test]

@@ -697,7 +697,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   validates every document of `github/src/documents.rs` against the
   github.com, GHE.com and supported GHES schemas from github/docs
   (`scripts/check_graphql_schemas.py`). A new query or a built one goes
-  into `documents()`, with the hosts it is for.
+  into `documents()`, with the hosts it is for, and its call site into
+  `SENT` (`every_call_site_sends_a_listed_document`, NEX-197).
 
 - Writes from the CLI bind to their dry run (NEX-45): the dry run prints
   a `plan_id` (`plan.rs`), and `--confirm <plan_id>` sends only when the
