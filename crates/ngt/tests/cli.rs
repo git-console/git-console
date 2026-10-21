@@ -2569,6 +2569,59 @@ mod mcp {
         );
     }
 
+    /// NEX-196: a write GitHub refuses as it is (`UNPROCESSABLE`, cut
+    /// from the sandbox's stale-head merge) is `host_refused`, exit 12,
+    /// with advice that is not "again later". The host's words reach the
+    /// error line, never the log.
+    #[test]
+    fn a_write_github_refuses_is_host_refused() {
+        let sb = Sandbox::new("cli-host-refused");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let args = ["--json", "pr", "comment", PR, "--body", "Hi."];
+        let dry = sb.run(&args, &env);
+        assert_eq!(dry.status.code(), Some(6), "{dry:?}");
+        let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+        let plan_id = plan["meta"]["plan_id"].as_str().unwrap().to_owned();
+        gh.fail_next(
+            "mutation",
+            200,
+            None,
+            serde_json::json!({
+                "data": { "addComment": null },
+                "errors": [{
+                    "type": "UNPROCESSABLE",
+                    "path": ["addComment"],
+                    "locations": [{ "line": 2, "column": 3 }],
+                    "message": "Head branch was modified. Review and try the merge again."
+                }]
+            }),
+        );
+        let mut confirmed = args.to_vec();
+        confirmed.extend(["--confirm", plan_id.as_str()]);
+        let out = sb.run(&confirmed, &env);
+        assert_eq!(out.status.code(), Some(12), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert_eq!(
+            json_error(&out),
+            serde_json::json!({ "error": {
+                "code": "host_refused",
+                "message": "github.com refused the write: Head branch was modified. Review and try the merge again.",
+                "remediation": "GitHub refused this write as it is; the same write gets the same answer until the PR changes. Read the PR again before another try, and change what the message names."
+            } })
+        );
+        assert_eq!(
+            gh.requests().iter().filter(|k| **k == "mutation").count(),
+            1,
+            "sent once: {:?}",
+            gh.requests()
+        );
+        let log = sb.log_text();
+        assert!(log.contains("host_refused"), "{log}");
+        assert!(!log.contains("Head branch"), "host text in the log: {log}");
+    }
+
     /// Read-only mode wins over --allow-writes: the send tool is listed
     /// and refuses every call before anything is read; a plan still works.
     #[test]

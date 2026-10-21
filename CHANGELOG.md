@@ -110,6 +110,13 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- A write that GitHub refuses as it is (NEX-196) now fails with the new
+  error code `host_refused` (exit 12), not `host` with "Run the command
+  again later". This covers a GraphQL `UNPROCESSABLE` error on a
+  mutation (a moved head, a merge method or merge queue the repo does
+  not have, a merged PR) and HTTP 422 on a write. The advice says that
+  the same write gets the same answer: read the PR again before another
+  try. An outage stays `host`.
 - Searches and opening a PR no longer wait for the cache's writes
   (NEX-187, ADR 0029). A second, read-only connection answers them. The
   daily prune had held them about 0.5 s at 10,000 PRs, right after the

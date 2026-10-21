@@ -352,6 +352,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   into both feeds. A problem that only reaches the log is a silent failure.
 - `Error::may_have_applied()` decides "unknown" after a failed write;
   `Error::log_text()` is the only form of an error for the log.
+- A write GitHub refuses as it is is `Error::HostRefused` (`host_refused`,
+  exit 12, NEX-196): a mutation's first GraphQL error of type
+  `UNPROCESSABLE` (`decode` with `Asked::Mutation`), or HTTP 422 from
+  `mutate` or `rest_post_once`. Reads keep `host`. Every refusal in
+  `write_sandbox_answers.json` is `UNPROCESSABLE`; a re-run's 403 stays
+  `host` (it can be a missing permission).
 - GitHub facts from `:landed` (NEX-50): `associatedPullRequests` is the slow
   field (about 4 s for 50 commits); match merged PRs on `mergeCommit.oid`
   first. Merge-queue runs sit on `gh-readonly-queue/<branch>/…` with the

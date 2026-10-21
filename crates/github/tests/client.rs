@@ -1402,7 +1402,8 @@ mod writes {
 
     /// NEX-167: GitHub's refusals of a merge, close and reopen, cut from
     /// the sandbox: the host's words reach the user. A refused merge is
-    /// never sent.
+    /// never sent. Each is `UNPROCESSABLE`: `host_refused`, whose advice
+    /// is not "again later" (NEX-196).
     #[tokio::test]
     async fn merge_close_and_reopen_refusals_carry_the_hosts_words() {
         use ngt_core::merge::{Blocker, Verdict};
@@ -1448,8 +1449,18 @@ mod writes {
                 _ => write(kind, None),
             };
             let err = gh.write(&w).await.unwrap_err();
-            assert_eq!(err.code(), ErrorCode::Host, "{answer}: {err}");
+            assert_eq!(err.code(), ErrorCode::HostRefused, "{answer}: {err}");
             assert!(err.to_string().contains(words), "{answer}: {err}");
+            let hint = err.remediation().unwrap();
+            assert!(
+                hint.contains("refused this write as it is"),
+                "{answer}: {hint}"
+            );
+            assert!(!hint.contains("later"), "{answer}: {hint}");
+            assert!(!err.may_have_applied(), "{answer}");
+            let logged = err.log_text();
+            assert!(logged.ends_with(" refused the write"), "{answer}: {logged}");
+            assert!(!logged.contains(words), "{answer}: {logged}");
         }
         // Close and reopen answer the PR, also when nothing changed.
         let (server, gh) = setup().await;
@@ -1498,6 +1509,8 @@ mod writes {
     }
 
     /// GitHub's refusals, as it sends them: the message reaches the user.
+    /// `UNPROCESSABLE` and HTTP 422 are `host_refused` (NEX-196); another
+    /// error type stays `host`.
     #[tokio::test]
     async fn refusals_carry_the_hosts_words() {
         for (status, body, code) in [
@@ -1506,6 +1519,13 @@ mod writes {
                 json!({ "data": { "addPullRequestReview": null }, "errors": [{
                     "type": "UNPROCESSABLE", "path": ["addPullRequestReview"],
                     "message": "Review Can not approve your own pull request" }] }),
+                ErrorCode::HostRefused,
+            ),
+            (
+                200,
+                json!({ "data": { "addPullRequestReview": null }, "errors": [{
+                    "type": "INTERNAL", "path": ["addPullRequestReview"],
+                    "message": "Review Something went wrong while executing your query" }] }),
                 ErrorCode::Host,
             ),
             (
@@ -1521,7 +1541,7 @@ mod writes {
             (
                 422,
                 json!({ "message": "Validation Failed" }),
-                ErrorCode::Host,
+                ErrorCode::HostRefused,
             ),
         ] {
             let (server, gh) = setup().await;
@@ -1537,7 +1557,7 @@ mod writes {
             };
             let err = gh.write(&write(kind, None)).await.unwrap_err();
             assert_eq!(err.code(), code, "{status}: {err}");
-            if status == 200 && kind == WriteKind::Approve {
+            if status == 200 && code == ErrorCode::HostRefused {
                 assert!(err.to_string().contains("approve your own"), "{err}");
             }
         }
@@ -4149,6 +4169,76 @@ mod actions {
             .await
             .unwrap_err();
         assert!(err.may_have_applied(), "{err}");
+    }
+
+    /// NEX-196: a REST write that GitHub refuses as it is (422) is
+    /// `host_refused`: nothing ran, and the same POST gets the same
+    /// answer. A read's 422 stays `host`. A 403 stays `host` too: it can
+    /// be a missing permission (ADR 0024).
+    #[tokio::test]
+    async fn a_refused_rerun_is_host_refused_and_a_read_is_not() {
+        let (server, client) = client().await;
+        Mock::given(method("POST"))
+            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
+            .respond_with(
+                ResponseTemplate::new(422).set_body_json(json!({ "message": "Validation Failed" })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/repos/o/r/actions/runs/43/rerun-failed-jobs"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({ "message": "Resource not accessible by integration" })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42"))
+            .respond_with(
+                ResponseTemplate::new(422).set_body_json(json!({ "message": "Validation Failed" })),
+            )
+            .mount(&server)
+            .await;
+        let err = ngt_github::actions::rerun_failed(&client, "o/r", 42)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::HostRefused, "{err}");
+        assert!(
+            err.to_string().contains("HTTP 422: Validation Failed"),
+            "{err}"
+        );
+        assert!(!err.may_have_applied(), "{err}");
+        let denied = ngt_github::actions::rerun_failed(&client, "o/r", 43)
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code(), ErrorCode::Host, "{denied}");
+        let read = client
+            .rest_get::<Value>("/repos/o/r/actions/runs/42")
+            .await
+            .unwrap_err();
+        assert_eq!(read.code(), ErrorCode::Host, "{read}");
+    }
+
+    /// NEX-196: an `UNPROCESSABLE` error on a query is not a refused
+    /// write: it stays `host`.
+    #[tokio::test]
+    async fn an_unprocessable_query_stays_host() {
+        let (server, client) = client().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{ "type": "UNPROCESSABLE", "message": "Something is wrong" }]
+            })))
+            .mount(&server)
+            .await;
+        let err = client
+            .graphql::<Value>("query { viewer { login } }", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host, "{err}");
     }
 
     #[tokio::test]

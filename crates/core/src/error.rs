@@ -34,6 +34,9 @@ pub enum ErrorCode {
     WatchTimeout,
     /// A write's plan ID does not match what it would send now (NEX-45).
     PlanStale,
+    /// The host refused a write as it is (NEX-196): the same write gets
+    /// the same answer. Nothing was applied.
+    HostRefused,
 }
 
 impl schemars::JsonSchema for ErrorCode {
@@ -74,6 +77,7 @@ impl ErrorCode {
         Self::WatchEnded,
         Self::WatchTimeout,
         Self::PlanStale,
+        Self::HostRefused,
     ];
 
     /// The name agents match on.
@@ -97,6 +101,7 @@ impl ErrorCode {
             Self::WatchEnded => "watch_ended",
             Self::WatchTimeout => "watch_timeout",
             Self::PlanStale => "plan_stale",
+            Self::HostRefused => "host_refused",
         }
     }
 
@@ -119,6 +124,7 @@ impl ErrorCode {
             Self::WatchEnded => 9,
             Self::WatchTimeout => 10,
             Self::PlanStale => 11,
+            Self::HostRefused => 12,
             Self::Interrupted => 130,
             Self::Config
             | Self::Io
@@ -172,6 +178,13 @@ pub enum Error {
     /// instructions; shortened and stripped of control characters.
     #[error("{host} returned an error: {message}")]
     Host { host: String, message: String },
+
+    /// The host refused a write as it is (NEX-196): a GraphQL
+    /// `UNPROCESSABLE` error on a mutation, or HTTP 422 on a write. The
+    /// same write gets the same answer, and nothing was applied.
+    /// `message` is host text, as for `Host`.
+    #[error("{host} refused the write: {message}")]
+    HostRefused { host: String, message: String },
 
     /// The host has no such thing, or the token cannot see it.
     #[error("not found: {what}")]
@@ -240,6 +253,7 @@ impl Error {
                 }
             }
             Self::Network { host, .. } => format!("cannot reach {host}"),
+            Self::HostRefused { host, .. } => format!("{host} refused the write"),
             Self::NotFound { .. } => "not found".into(),
             other => other.to_string(),
         }
@@ -255,6 +269,7 @@ impl Error {
             Self::RateLimited { .. } => ErrorCode::RateLimited,
             Self::Network { .. } => ErrorCode::Network,
             Self::Host { .. } => ErrorCode::Host,
+            Self::HostRefused { .. } => ErrorCode::HostRefused,
             Self::NotFound { .. } => ErrorCode::NotFound,
             Self::NotImplemented(_) => ErrorCode::NotImplemented,
             Self::Internal(_) => ErrorCode::Internal,
@@ -316,6 +331,14 @@ impl Error {
             Self::Host { .. } => Some(
                 "Run the command again later. If the error stays, check \
                  https://www.githubstatus.com, then `ngt doctor --online`."
+                    .into(),
+            ),
+            // Not "again later": the same write gets the same answer until
+            // the PR changes (mergeability, the base, the head).
+            Self::HostRefused { .. } => Some(
+                "GitHub refused this write as it is; the same write gets the same answer \
+                 until the PR changes. Read the PR again before another try, and change \
+                 what the message names."
                     .into(),
             ),
             Self::NotFound { .. } => Some(
@@ -385,6 +408,7 @@ mod tests {
             (ErrorCode::WatchEnded, "watch_ended", 9),
             (ErrorCode::WatchTimeout, "watch_timeout", 10),
             (ErrorCode::PlanStale, "plan_stale", 11),
+            (ErrorCode::HostRefused, "host_refused", 12),
         ];
         for (code, name, status) in table {
             assert_eq!(code.as_str(), name);
@@ -424,6 +448,10 @@ mod tests {
                 host: "github.com".into(),
                 message: "HTTP 500".into(),
             },
+            Error::HostRefused {
+                host: "github.com".into(),
+                message: "Head branch was modified. Review and try the merge again.".into(),
+            },
             Error::NotFound {
                 what: "o/r#1".into(),
             },
@@ -444,6 +472,7 @@ mod tests {
                 | Error::RateLimited { .. }
                 | Error::Network { .. }
                 | Error::Host { .. }
+                | Error::HostRefused { .. }
                 | Error::NotFound { .. }
                 | Error::NotImplemented(_)
                 | Error::Internal(_)
@@ -511,6 +540,11 @@ mod write_outcome_tests {
         assert!(host("answer larger than 8192 KiB").may_have_applied());
         assert!(!host("HTTP 422: Validation Failed").may_have_applied());
         assert!(!host("GraphQL error: could not resolve").may_have_applied());
+        let refused = Error::HostRefused {
+            host: "github.com".into(),
+            message: "HTTP 502: bad gateway".into(),
+        };
+        assert!(!refused.may_have_applied(), "a refusal applied nothing");
         assert!(!Error::Usage("no".into()).may_have_applied());
     }
 }
@@ -543,6 +577,11 @@ mod log_tests {
             message: "error sending request for url (…/org/secret)".into(),
         };
         assert_eq!(net.log_text(), "cannot reach github.com");
+        let refused = Error::HostRefused {
+            host: "github.com".into(),
+            message: "Merge queues are not enabled for org/secret.".into(),
+        };
+        assert_eq!(refused.log_text(), "github.com refused the write");
         let limited = Error::RateLimited {
             host: "github.com".into(),
             retry_after_secs: 30,

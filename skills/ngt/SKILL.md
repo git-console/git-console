@@ -168,7 +168,9 @@ ngt next      --ndjson [--sync]
   `read_only`: writes are off, nothing was sent; do not try another way;
   9 and 10: a `watch` ended without its state (see its `end` record);
   11 `plan_stale`: the write changed since its dry run, nothing was
-  sent. Errors are one JSON object on stderr, with `code`,
+  sent; 12 `host_refused`: GitHub refused the write as it is, nothing
+  was applied, and the same write gets the same answer until the PR
+  changes: read the PR again first. Errors are one JSON object on stderr, with `code`,
   `message` and `remediation`: the next step. Take it before you try
   another way.
 

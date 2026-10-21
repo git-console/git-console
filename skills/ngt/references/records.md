@@ -111,7 +111,10 @@ GitHub. Without `--confirm` nothing is sent and the exit status is 6;
 exit status is 0 when GitHub said it was done, 1 when the answer was lost
 (`unknown`). When the head, the text, the thread, the reviewer or the
 pending review changed since the dry run, nothing is sent and the exit
-status is 11 (`plan_stale`). `ngt schema "pr write"` prints the records.
+status is 11 (`plan_stale`). When GitHub refuses the write as it is (a
+moved head, a merge method the repo does not allow), nothing was applied
+and the exit status is 12 (`host_refused`) (NEX-196). `ngt schema "pr
+write"` prints the records.
 
 | Record | Fields |
 |---|---|

@@ -291,8 +291,9 @@ impl Client {
                     attempt += 1;
                 }
                 other => {
-                    return other
-                        .and_then(|(headers, bytes)| decode(&self.host, &headers, &bytes, false));
+                    return other.and_then(|(headers, bytes)| {
+                        decode(&self.host, &headers, &bytes, Asked::Query)
+                    });
                 }
             }
         }
@@ -318,8 +319,9 @@ impl Client {
                     attempt += 1;
                 }
                 other => {
-                    return other
-                        .and_then(|(headers, bytes)| decode(&self.host, &headers, &bytes, true));
+                    return other.and_then(|(headers, bytes)| {
+                        decode(&self.host, &headers, &bytes, Asked::Partial)
+                    });
                 }
             }
         }
@@ -350,8 +352,8 @@ impl Client {
         let mut last = self.space_mutation().await;
         let sent = self.send_once(&body).await;
         *last = Some(Instant::now());
-        let (headers, bytes) = sent?;
-        decode(&self.host, &headers, &bytes, false)
+        let (headers, bytes) = sent.map_err(refused_write)?;
+        decode(&self.host, &headers, &bytes, Asked::Mutation)
     }
 
     /// Wait until `mutation_gap` has passed since the last write ended.
@@ -407,7 +409,8 @@ impl Client {
 
     /// One REST POST, sent once and never retried (ADR 0019, ADR 0024): a
     /// lost answer may have applied it. `path` as for `rest_get`. A 404 is
-    /// `NotFound`; the answer's body is not read further.
+    /// `NotFound`, a 422 `HostRefused`; the answer's body is not read
+    /// further.
     pub async fn rest_post_once(&self, path: &str, body: &serde_json::Value) -> Result<()> {
         checked_path(path)?;
         let url = format!("{}{path}", self.rest_base);
@@ -429,7 +432,7 @@ impl Client {
                     what: format!("{path} on {}", self.host),
                 })
             }
-            other => other.map(|_| ()),
+            other => other.map(|_| ()).map_err(refused_write),
         }
     }
 
@@ -831,6 +834,17 @@ pub fn asked_too_much(e: &Error) -> bool {
         if message.starts_with(TIMED_OUT) || message.starts_with(TOO_MUCH))
 }
 
+/// HTTP 422 on a write: the host refused it as it is (NEX-196). Sending
+/// the same write again gets the same answer; nothing was applied.
+fn refused_write(e: Error) -> Error {
+    match e {
+        Error::Host { host, message } if message.starts_with("HTTP 422") => {
+            Error::HostRefused { host, message }
+        }
+        other => other,
+    }
+}
+
 fn retryable(e: &Error) -> bool {
     match e {
         Error::Network { .. } => true,
@@ -856,12 +870,24 @@ struct GqlError {
     extensions: Option<serde_json::Value>,
 }
 
+/// What a request asked, for `decode`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// A query: any error fails it.
+    Query,
+    /// A query that takes the nodes organizations let through (NEX-63).
+    Partial,
+    /// A mutation: an `UNPROCESSABLE` error is a refusal (NEX-196).
+    Mutation,
+}
+
 fn decode<T: DeserializeOwned>(
     host: &Host,
     headers: &HeaderMap,
     bytes: &[u8],
-    partial: bool,
+    asked: Asked,
 ) -> Result<Answer<T>> {
+    let partial = asked == Asked::Partial;
     let bad = |what: String| Error::Host {
         host: host.to_string(),
         message: what,
@@ -915,6 +941,15 @@ fn decode<T: DeserializeOwned>(
             // A node that is gone, or that this token cannot see.
             return Err(Error::NotFound {
                 what: host_text(&first.message),
+            });
+        }
+        if asked == Asked::Mutation && first.kind.as_deref() == Some("UNPROCESSABLE") {
+            // GitHub refused the write as it is: a stale head, a merge
+            // method or queue the repo does not have, a merged PR
+            // (`write_sandbox_answers.json`). Retrying gives the same.
+            return Err(Error::HostRefused {
+                host: host.to_string(),
+                message: host_text(&first.message),
             });
         }
         return Err(bad(host_text(&first.message)));

@@ -31,6 +31,7 @@ Exit status:
   9    watch_ended: the PR closed or merged before the watched state
   10   watch_timeout: the watched state had not come at --timeout
   11   plan_stale: the write changed since its dry run; nothing was sent
+  12   host_refused: GitHub refused the write as it is; nothing was applied
   101  crash; the message names the log
   128+n  the TUI stopped by signal n
 Errors are one JSON object on stderr when stdout is not a terminal.
