@@ -1,0 +1,29 @@
++    let on_by = |var: &str| -> Result<bool> {
++    // The old name too (NEX-7): `ZZRENAME_READ_ONLY=0` must not undo `NGT_READ_ONLY=1`.
++    let old = crate::env::old_name(VAR).unwrap_or_default();
++    Ok(config || on_by(VAR)? || on_by(&old)?)
++pub mod env;
+-//! known folders. `NGT_CONFIG_DIR`, `NGT_CACHE_DIR` and `NGT_STATE_DIR`
++//! known folders. `ZZRENAME_CONFIG_DIR`, `ZZRENAME_CACHE_DIR` and `ZZRENAME_STATE_DIR`
+-        Self::resolve(|key| std::env::var_os(key), cfg!(windows))
++        Self::resolve(crate::env::var_os, cfg!(windows))
+-        let base = std::env::temp_dir().join(format!("ngt-paths-{}", std::process::id()));
++        let base = std::env::temp_dir().join(format!("zzrename-paths-{}", std::process::id()));
++    let args: Vec<OsString> = std::env::args_os().collect();
++    let agent = output::agent(|k| std::env::var(k).ok());
++    let env_account = env::var("ZZRENAME_ACCOUNT");
++    for old in env::old_names_used() {
++        tracing::warn!("{old} is an old name; it stops working in the next release");
++        let cwd = std::env::current_dir()
++    let read_only = config::read_only(loaded.config.safety.read_only, env::var)?;
++            let term = std::env::var("TERM").ok();
++            let kitty = config::kitty_keyboard(loaded.config.ui.kitty_keyboard, env::var)?;
++            let check = zzrename_core::update::enabled(env::var);
++                    color: std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
++        env: env::var,
++    std::env::var_os("HOME")
++        .or_else(|| std::env::var_os("USERPROFILE"))
++            env: env::var,
++    let filter: Targets = env::var("ZZRENAME_LOG")
++    match std::env::var("ZZRENAME_DEBUG_PANIC").ok().as_deref() {
++    match std::env::var("ZZRENAME_DEBUG_HOST_ERROR") {

@@ -325,7 +325,9 @@ mod tests {
         left.sort();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(left.len(), 8, "{left:?}");
-        assert_eq!(left[0], "ngt.2026-09-03.log");
+        // The oldest log left, whatever the name sorts against `other`.
+        let logs: Vec<&String> = left.iter().filter(|n| n.ends_with(".log")).collect();
+        assert_eq!(logs[0], "ngt.2026-09-03.log");
         assert!(left.contains(&"other.txt".to_owned()));
     }
 

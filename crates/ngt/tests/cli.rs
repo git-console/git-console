@@ -1701,13 +1701,14 @@ fn the_agent_skill_is_valid_and_names_real_commands() {
                 fenced = !fenced;
                 continue;
             }
-            for (i, _) in line.match_indices("ngt ") {
+            const BIN: &str = "ngt ";
+            for (i, _) in line.match_indices(BIN) {
                 let before = line[..i].chars().last();
                 let code = matches!(before, Some('`' | '(')) || (fenced && i == 0);
                 if !code {
                     continue;
                 }
-                let words: Vec<&str> = line[i + 4..]
+                let words: Vec<&str> = line[i + BIN.len()..]
                     .split(|c: char| c.is_whitespace() || c == '`' || c == ':' || c == ')')
                     .take_while(|w| {
                         !w.is_empty()

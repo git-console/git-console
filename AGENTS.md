@@ -979,6 +979,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   view on top. A new user-action `Command` goes into `Sent::of`'s kept
   list; anything else counts as a read. Cache reads use `Cache::read`,
   which skips a job whose caller left; writes use `call`.
+- The rename of `ngt` is rehearsed (doc 29): `scripts/rename/rename.py`
+  renames the checkout mechanically, and the suite passes after it. Keep
+  it so: never hardcode the placeholder's length (`"ngt ".len()`, not 4)
+  or its sort order against other names in a test. A name of 4 letters or
+  more changes the header layout (doc 29).
 - Windows (NEX-165): the tests run only in the `Scheduled` workflow
   (weekly, or `gh workflow run Scheduled --ref <branch>`; about 25 min,
   2x minutes). `/home/u` is not absolute there (no drive): path tests

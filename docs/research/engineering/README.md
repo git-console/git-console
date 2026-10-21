@@ -31,6 +31,7 @@ the founder are tracked in Linear, not here.
 | `23-syntax-colour-options.md` | Diff syntax colour: syntect, giallo, tree-sitter, arborium measured; a hunk needs the file | NEX-71, NEX-72 |
 | `25-speed-and-accuracy-patterns.md` | How Codex, Claude Code, helix, yazi, lazygit, k9s, fzf, client-go, Replicache and others stay fast and true; ngt's gaps | NEX-90 to NEX-94 |
 | `26-review-feedback-research.md` | The founder's review: speed, accuracy, command bar, navigation, filters, PR and diff views, CI, correlation, agents, platforms, hosts | NEX-87, NEX-151 to NEX-166 |
+| `29-rename-rehearsal.md` | A rename of `ngt` rehearsed on a scratch copy: inventory, the script in `scripts/rename/`, name length and the TUI header, env-var compatibility, manual steps | NEX-7, NEX-19 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in
