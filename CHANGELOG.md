@@ -620,6 +620,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A PR that leaves the list while its view is open is reported after
+  Back ("… is no longer in this list"), not dropped (NEX-202).
 - After a write in the TUI (NEX-200), the list shows the PR as read
   again at once (closed, ready, draft), not only after the next sync.
   Each detail read of the open PR does the same. A thread you chose

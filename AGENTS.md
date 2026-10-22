@@ -754,7 +754,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Messages and freshness are in the header row (NEX-157, founder
   2026-10-06: every body row stays the view's). Views never draw
   messages: they return them from `take_message` (`status::Message`
-  info, success or failure); the app shows one in place of the key
+  info, success or failure). The app takes it only from the view on
+  top; a view below keeps it until it is on top again (NEX-202). It shows
+  one in place of the key
   hints, never over the breadcrumb or the freshness, and drops it at
   the next key or after `MESSAGE_MS` (a failure only at a key). A view
   says how fresh it is in `status()` with `status::Fresh` (synced,

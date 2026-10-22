@@ -2708,6 +2708,35 @@ fn a_selected_pr_that_leaves_the_list_is_reported() {
     assert!(!h.screen(80, 24).contains(&note), "said once");
 }
 
+/// NEX-202: the open PR leaves the list while its view is on top (a sync,
+/// or the read after a write): the list says so after Back, not never.
+/// If the PR is listed again before Back, nothing is said.
+#[test]
+fn a_pr_that_left_the_list_under_its_view_is_reported_after_back() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Enter);
+    let mut view = normal();
+    let gone = view.prs.remove(1);
+    h.app.update(&Update::Section(view));
+    let note = format!("{} is no longer in this list", gone.pr_ref);
+    assert!(!h.screen(80, 24).contains(&note), "not over the PR view");
+    h.press(KeyCode::Esc);
+    let screen = h.screen(80, 24);
+    assert!(screen.contains(&note), "{screen}");
+
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Enter);
+    let mut view = normal();
+    view.prs.remove(1);
+    h.app.update(&Update::Section(view));
+    h.app.update(&Update::Section(normal()));
+    h.press(KeyCode::Esc);
+    let screen = h.screen(80, 24);
+    assert!(!screen.contains("no longer in this list"), "{screen}");
+}
+
 mod writes {
     use super::*;
     use ngt_core::review::{Reviewer, WriteContext, WriteKind};

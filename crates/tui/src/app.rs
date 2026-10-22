@@ -660,16 +660,10 @@ impl App {
     /// Move the top view's message to the header. Views below the
     /// top are not on screen: what they would say is dropped.
     fn take_view_messages(&mut self) {
-        let top = self.stack.len() - 1;
-        let mut said = None;
-        for (i, view) in self.stack.iter_mut().enumerate() {
-            if let Some(m) = view.take_message()
-                && i == top
-            {
-                said = Some(m);
-            }
-        }
-        if let Some(m) = said {
+        // Only the view on top speaks. A view below keeps its message for
+        // when it is on top again: the list's "… is no longer in this
+        // list" after Back from the PR view (NEX-202).
+        if let Some(m) = self.stack.last_mut().and_then(|v| v.take_message()) {
             self.say(m);
         }
     }

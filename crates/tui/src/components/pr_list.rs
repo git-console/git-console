@@ -224,9 +224,10 @@ pub struct PrListView {
     syncing: bool,
     /// The session connects: it reads the token (NEX-182).
     connecting: bool,
-    /// The selected PR left the list in the last update: said once in the
-    /// header (NEX-157).
-    left: Option<Message>,
+    /// The selected PR left the list in an update: said once in the
+    /// header (NEX-157), also after Back when the PR view was on top
+    /// (NEX-202). Dropped if the PR is listed again first.
+    left: Option<(PrId, Message)>,
     blocked: Option<(String, Option<String>)>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
@@ -627,13 +628,20 @@ impl PrListView {
             .map(|p| (p.id.clone(), p.pr_ref.to_string()));
         self.view = Some(view);
         self.refilter(keep.as_ref().map(|(id, _)| id.clone()), false);
+        // A PR back in the list before the message was shown: it is no
+        // longer true.
+        if self
+            .left
+            .as_ref()
+            .is_some_and(|(id, _)| self.prs().iter().any(|p| &p.id == id))
+        {
+            self.left = None;
+        }
         if let Some((id, name)) = keep
             && self.selected().is_none_or(|p| p.id != id)
         {
-            self.left = Some(Message::info(format!(
-                "{} is no longer in this list",
-                clean(&name)
-            )));
+            let said = Message::info(format!("{} is no longer in this list", clean(&name)));
+            self.left = Some((id, said));
         }
     }
 
@@ -1101,7 +1109,7 @@ impl Component for PrListView {
     }
 
     fn take_message(&mut self) -> Option<Message> {
-        self.left.take()
+        self.left.take().map(|(_, m)| m)
     }
 
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
