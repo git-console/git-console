@@ -12,8 +12,9 @@ use tui_input::{Input, InputRequest};
 
 use super::text::width;
 
-/// Longest text a paste may leave in the input. Host text never reaches the
-/// input, but a huge paste would still be slow and pointless here.
+/// Longest text a paste may leave in the input. Host text reaches the input
+/// only through completion, and only text that cleaning leaves as it is
+/// (NEX-179); a huge paste would still be slow and pointless here.
 pub const MAX_CHARS: usize = 1_024;
 
 /// What a key did to the input.
@@ -50,6 +51,34 @@ impl LineInput {
     /// Replace the text; the cursor goes to the end.
     pub fn set(&mut self, text: &str) {
         *self = Self::with_value(text);
+    }
+
+    /// Replace the text; the cursor goes after `cursor` characters.
+    pub fn set_at(&mut self, text: &str, cursor: usize) {
+        self.set(text);
+        self.inner = std::mem::take(&mut self.inner).with_cursor(cursor);
+    }
+
+    /// The text before the cursor.
+    pub fn before_cursor(&self) -> &str {
+        let at = self
+            .value()
+            .char_indices()
+            .nth(self.inner.cursor())
+            .map_or(self.value().len(), |(i, _)| i);
+        &self.value()[..at]
+    }
+
+    /// The cursor ends a word: a character that is not a space before it,
+    /// and a space or the end after it (NEX-179).
+    pub fn at_word_end(&self) -> bool {
+        let before = self.before_cursor();
+        let after = &self.value()[before.len()..];
+        before
+            .chars()
+            .next_back()
+            .is_some_and(|c| !c.is_whitespace())
+            && after.chars().next().is_none_or(char::is_whitespace)
     }
 
     /// The cursor is after the last character.

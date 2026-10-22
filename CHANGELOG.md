@@ -13,7 +13,9 @@ tool copies the matching section into the GitHub release notes.
   popup above the input lists them and the best one shows as ghost
   text, as in the `:` bar: ↑ and ↓ choose, Tab or → accepts. A token
   with no value yet (`repo:`) keeps every row, and an unknown name
-  with no value (`nope:`) is an error.
+  with no value (`nope:`) is an error. In the filter and the `:` bar,
+  the word before the cursor completes also in the middle of the line,
+  when the cursor is at its end; Tab replaces only that word.
 - The TUI says when a newer ngt was released (NEX-191): once a day it
   asks GitHub for the latest release (one GET, no token). A newer one
   shows in the header and as a line after you quit, with `brew upgrade

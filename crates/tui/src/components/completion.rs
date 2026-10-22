@@ -81,12 +81,22 @@ impl Completer {
         })
     }
 
-    /// `line` with the word replaced by the chosen completion and a
-    /// space; `None` when there is none to take. An argument's name only
-    /// says what to type (NEX-153).
-    pub fn accepted(&self, line: &str, c: &Completion) -> Option<String> {
+    /// The line with the word before the cursor replaced by the chosen
+    /// completion and a space, and where the cursor goes (in characters,
+    /// after that space); `None` when there is none to take. `before` is
+    /// the text before the cursor, which `c` completes, and `after` the
+    /// rest, which stays (NEX-179). An argument's name only says what to
+    /// type (NEX-153).
+    pub fn accepted(&self, before: &str, after: &str, c: &Completion) -> Option<(String, usize)> {
         let cand = c.candidates.get(self.chosen).filter(|k| !k.placeholder)?;
-        Some(format!("{}{} ", &line[..start(c, cand)], cand.text))
+        let head = format!("{}{}", &before[..start(c, cand)], cand.text);
+        let space = if after.starts_with(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        let cursor = head.chars().count() + 1;
+        Some((format!("{head}{space}{after}"), cursor))
     }
 
     /// The popup's rows that fit in `space`, with the title: `keys`, and

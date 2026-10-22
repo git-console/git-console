@@ -2656,6 +2656,88 @@ fn the_filter_completes_a_token_as_the_bar_does() {
     );
 }
 
+/// The input row of a screen: the last row that starts with ` /` or ` :`,
+/// without its trailing spaces.
+fn input_row(screen: &str) -> String {
+    screen
+        .lines()
+        .rev()
+        .find(|l| l.starts_with("\" /") || l.starts_with("\" :"))
+        .map(|l| l.trim_matches('"').trim_end().to_owned())
+        .unwrap_or_default()
+}
+
+/// NEX-179 (founder): with the cursor at the end of a word in the middle
+/// of the `/` line, the popup offers values for that word, and Tab
+/// replaces only it. No ghost text there: it would cover the rest. Inside
+/// a word nothing is offered.
+#[test]
+fn the_filter_completes_the_word_before_the_cursor() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "repo:bi stripe");
+    for _ in 0.." stripe".len() {
+        h.press(KeyCode::Left);
+    }
+    let screen = h.screen(200, 20);
+    assert_eq!(
+        input_row(&screen),
+        " /repo:bi stripe",
+        "no ghost text mid-line"
+    );
+    assert!(
+        screen
+            .lines()
+            .any(|l| l.contains("org/billing") && l.contains("repo")),
+        "the popup: {screen}"
+    );
+    h.press(KeyCode::Tab);
+    let screen = h.screen(200, 20);
+    assert_eq!(input_row(&screen), " /repo:org/billing stripe", "{screen}");
+    assert_eq!(numbers_on(&screen), vec![1204], "{screen}");
+    // The cursor is after the space: a letter typed now starts the next word.
+    type_text(&mut h, "x");
+    assert_eq!(input_row(&h.screen(200, 20)), " /repo:org/billing xstripe");
+
+    // Inside a word: no popup.
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "repo:bi");
+    h.press(KeyCode::Left);
+    assert!(!h.screen(200, 20).contains("tab accepts"));
+}
+
+/// NEX-179 (founder): the `:` bar completes the word before the cursor in
+/// the middle of the line too, and keeps the rest. A recent line, which
+/// replaces the whole line, is offered only at the end.
+#[test]
+fn the_bar_completes_the_word_before_the_cursor() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&bar_values());
+    h.app.update(&Update::History(vec![
+        // Starts with the text before the cursor: at the end it would be
+        // offered.
+        "activity --repo bil --since 30d".into(),
+    ]));
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "activity --repo bil --since 7d");
+    for _ in 0.." --since 7d".len() {
+        h.press(KeyCode::Left);
+    }
+    let screen = h.screen(120, 24);
+    assert!(screen.contains("org/billing"), "{screen}");
+    assert!(
+        !screen.contains("recent"),
+        "no recent line mid-line: {screen}"
+    );
+    h.press(KeyCode::Tab);
+    assert_eq!(
+        input_row(&h.screen(120, 24)),
+        " :activity --repo org/billing --since 7d"
+    );
+}
+
 /// NEX-179: a feed opened after the values came still offers them: the
 /// app gives a new view the values it has.
 #[test]

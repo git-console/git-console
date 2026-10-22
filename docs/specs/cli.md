@@ -108,7 +108,10 @@ and Tab complete the word (`pr s` gives `pr show `); then, marked
 `recent`, the 5 newest history lines that start with the typed text
 (each once, not the typed text itself). A recent row replaces the whole
 line. The chosen row has the cursor
-glyph; `n of m` shows when not all rows fit. With no popup (under an
+glyph; `n of m` shows when not all rows fit. Completion follows the
+cursor at the end of the line, or at the end of a word in it (NEX-179):
+there Tab replaces only that word and the rest of the line stays; the
+ghost text and the recent rows show only at the end of the line. With no popup (under an
 error or help), ↑ and ↓ walk the history by prefix. Text inputs
 take the readline keys and, with the kitty keyboard protocol, Cmd keys
 (`docs/specs/terminals.md`).
@@ -187,7 +190,9 @@ line, and so does Enter after ↑ or ↓. A `-` before the term and the
 choices before the last `|` stay; a value with a space is quoted
 (`label:"good first issue"`). A value with a control, bidi or invisible
 character is not offered; it can still be typed. With no popup, ↑ and ↓
-move the list. The lists are the bar's: the session sends them, and a
+move the list. As in the bar, the word before the cursor completes at
+the end of the line or of a word in it, and Tab replaces only that
+word. The lists are the bar's: the session sends them, and a
 key never reads the cache. The feeds offer values for their own fields
 in the same way.
 

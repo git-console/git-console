@@ -84,24 +84,34 @@ impl CommandBar {
     }
 
     pub fn completion(&self, ctx: Context<'_>) -> Completion {
-        // Completion follows the cursor only at the end, as in fish.
-        if !self.input.at_end() || self.note != Note::None {
+        // Completion follows the cursor at the end of the line, or at the
+        // end of a word in it (NEX-179).
+        let at_end = self.input.at_end();
+        if !(at_end || self.input.at_word_end()) || self.note != Note::None {
             return Completion::default();
         }
-        complete::complete(self.input.value(), ctx)
+        let mut c = complete::complete(self.input.before_cursor(), ctx);
+        // A recent line replaces the whole line: only at its end.
+        if !at_end {
+            c.candidates.retain(|k| !k.whole_line);
+        }
+        c
     }
 
     /// The rest of the chosen completion, shown as ghost text.
     fn ghost(&self, c: &Completion) -> Option<String> {
-        self.completer.ghost(self.input.value(), c)
+        self.completer.ghost(self.input.before_cursor(), c)
     }
 
-    /// Replace the word with the chosen completion and a space.
+    /// Replace the word before the cursor with the chosen completion and
+    /// a space; the rest of the line stays.
     fn accept(&mut self, c: &Completion) -> bool {
-        let Some(line) = self.completer.accepted(self.input.value(), c) else {
+        let before = self.input.before_cursor();
+        let after = &self.input.value()[before.len()..];
+        let Some((line, cursor)) = self.completer.accepted(before, after, c) else {
             return false;
         };
-        self.input.set(&line);
+        self.input.set_at(&line, cursor);
         self.edited();
         true
     }

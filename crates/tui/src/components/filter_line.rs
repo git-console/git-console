@@ -98,21 +98,26 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         self.parse()
     }
 
-    /// The values for the word at the cursor: only while typing, with the
-    /// cursor at the end, as in the bar.
+    /// The values for the word before the cursor: only while typing, with
+    /// the cursor at the end of the line or of a word, as in the bar.
     fn completion(&self, values: &Values) -> Completion {
-        if !self.editing || !self.input.at_end() {
+        if !self.editing || !(self.input.at_end() || self.input.at_word_end()) {
             return Completion::default();
         }
-        ngt_core::filter::complete::<R>(self.input.value(), values)
+        ngt_core::filter::complete::<R>(self.input.before_cursor(), values)
     }
 
-    /// Put the chosen value in the line.
+    /// Put the chosen value in the line, in place of the word before the
+    /// cursor; the rest of the line stays.
     fn accept(&mut self, c: &Completion) -> Step {
-        let Some(line) = self.completer.accepted(self.input.value(), c) else {
+        let before = self.input.before_cursor();
+        let after = &self.input.value()[before.len()..];
+        let Some((line, cursor)) = self.completer.accepted(before, after, c) else {
             return Step::Kept;
         };
-        if self.set_text(&line) {
+        self.input.set_at(&line, cursor);
+        self.completer.reset();
+        if self.parse() {
             Step::Changed
         } else {
             Step::Kept
@@ -154,7 +159,10 @@ impl<R: Fields + ?Sized> FilterLine<R> {
             KeyCode::Right | KeyCode::Char('f')
                 if self.input.at_end()
                     && (key.code == KeyCode::Right || ctrl)
-                    && self.completer.ghost(self.input.value(), &c).is_some() =>
+                    && self
+                        .completer
+                        .ghost(self.input.before_cursor(), &c)
+                        .is_some() =>
             {
                 return self.accept(&c);
             }
@@ -255,7 +263,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         let c = self.completion(values);
         let ghost = self
             .completer
-            .ghost(self.input.value(), &c)
+            .ghost(self.input.before_cursor(), &c)
             .map(|g| Span::styled(clean(&g), t.dim));
         self.input
             .render_with_ghost(frame, field, Span::styled(" /", t.key), Style::new(), ghost);
