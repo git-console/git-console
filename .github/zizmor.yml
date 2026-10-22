@@ -1,17 +1,22 @@
 # Accepted findings. Each one is scoped to the dist-generated release.yml
-# and has a reason. Review again at open-sourcing (see NEX-6).
+# and has a reason. Reviewed again for open-sourcing on 2026-10-22 with
+# zizmor 1.30.1 (NEX-19): all three still hold.
 rules:
   template-injection:
     ignore:
-      # Inputs are the tag name and dist's own plan output. Only accounts
-      # with push access can create tags, so no outside input reaches the shell.
+      # Inputs are the tag name and dist's own plan output. release.yml
+      # runs only on a pushed version tag (`pr-run-mode = "skip"` in
+      # dist-workspace.toml), and only accounts with push access can
+      # create tags, so no outside input reaches the shell.
       - release.yml
   excessive-permissions:
     ignore:
-      # dist needs `contents: write` to create the GitHub release. PRs only
-      # run `dist plan`, and fork PRs get a read-only token anyway.
+      # dist needs `contents: write` to create the GitHub release. The
+      # workflow never runs on a pull request, so no fork code gets the
+      # token.
       - release.yml
   unpinned-images:
     ignore:
-      # False positive: no job in our build matrix uses a container.
+      # False positive: `dist plan` gives no container to any of the five
+      # build jobs, so the `container:` line is always null.
       - release.yml
