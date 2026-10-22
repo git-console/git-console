@@ -220,6 +220,19 @@ pub struct ThreadRecord {
     pub viewer_can_unresolve: Option<bool>,
 }
 
+impl ThreadRecord {
+    /// Where the thread is, for people: `src/session.rs:84`, the path
+    /// cleaned (host text), the line of the diff or else the original
+    /// line (an outdated thread).
+    pub fn place(&self) -> String {
+        let line = self
+            .line
+            .or(self.original_line)
+            .map_or(String::new(), |l| format!(":{l}"));
+        format!("{}{line}", crate::text::clean(&self.path))
+    }
+}
+
 /// The latest review of one reviewer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewRecord {

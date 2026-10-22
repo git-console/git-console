@@ -225,6 +225,8 @@ pub async fn run<P: Provider>(
 ) -> Result<Report> {
     crate::agent::fetch_pr(provider, cache, target, clock).await?;
     let pr = crate::agent::pr_for_status(cache, target).await?;
+    // Where the thread is, for the dry run's lines (NEX-203).
+    let mut place = None;
     if let Some(thread) = &req.thread {
         let detail = pr.detail.as_ref();
         let found = detail.and_then(|d| d.threads.iter().find(|t| t.node_id == *thread));
@@ -248,6 +250,7 @@ pub async fn run<P: Provider>(
                 if let Some(why) = review::thread_refusal(kind, t) {
                     return Err(Error::Usage(format!("{why}; nothing was sent")));
                 }
+                place = Some(t.place());
             }
         }
     }
@@ -305,7 +308,14 @@ pub async fn run<P: Provider>(
         merge: (write.kind == WriteKind::Merge)
             .then(|| review::merge_how(&write.context).ok())
             .flatten(),
-        lines: review::describe(&write),
+        lines: {
+            let mut lines = review::describe(&write);
+            // As the TUI's dialog says it, after the action line.
+            if let Some(place) = place {
+                lines.insert(1, format!("thread at {place}"));
+            }
+            lines
+        },
         plan_id,
         outcome,
     })

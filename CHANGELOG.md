@@ -620,6 +620,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The dry run of `pr reply`, `pr resolve` and `pr unresolve` names the
+  thread's file and line ("thread at src/lib.rs:9"), as the TUI's
+  dialog does (NEX-203). Before, it named only the PR.
 - A PR body that starts with its own "Description" heading shows the word
   once, under the view's label (NEX-194).
 - A PR that leaves the list while its view is open is reported after

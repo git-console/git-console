@@ -9577,6 +9577,9 @@ async fn a_cli_write_is_sent_only_with_its_dry_runs_plan() {
         dry.plan_id
     );
     assert!(state.writes.lock().unwrap().is_empty(), "a dry run sends");
+    // The dry run names the thread's place, as the TUI's dialog does
+    // (NEX-203): the PR alone does not say which thread.
+    assert_eq!(dry.lines[1], "thread at src/lib.rs:9", "{:?}", dry.lines);
 
     // The head moved: nothing is sent.
     answer(&state, "b");

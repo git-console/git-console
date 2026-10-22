@@ -1705,11 +1705,7 @@ fn conversation_comment(c: &ConversationComment, full: bool, ctx: &Ctx<'_>) -> V
 /// Where a thread sits: its file and line, cleaned (`src/a.rs:12`). An
 /// outdated thread gives the line it was made on.
 fn place(th: &ThreadRecord) -> String {
-    let line = th
-        .line
-        .or(th.original_line)
-        .map_or(String::new(), |l| format!(":{l}"));
-    format!("{}{line}", clean(&th.path))
+    th.place()
 }
 
 /// A thread in the outline: its place, who started it, how many replies,
