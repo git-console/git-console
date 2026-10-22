@@ -10614,3 +10614,21 @@ fn one_comment_is_one_comment() {
     view.summary.comments_count = 3;
     assert!(opened_with(view).screen(120, 30).contains("· 3 comments ·"));
 }
+
+/// NEX-194: a body that starts with its own "Description" heading (PR
+/// templates) shows the word once, under ngt's label. Another heading
+/// stays.
+#[test]
+fn a_description_heading_is_not_shown_twice() {
+    let view = |body: &str| {
+        let mut v = with_detail(60_000);
+        v.body = body.into();
+        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(body));
+        v
+    };
+    let screen = opened_with(view("## Description\n\nAdds a mutex.")).screen(120, 40);
+    assert_eq!(screen.matches("Description").count(), 1, "{screen}");
+    assert!(screen.contains("Adds a mutex."), "{screen}");
+    let screen = opened_with(view("## Summary\n\nAdds a mutex.")).screen(120, 40);
+    assert!(screen.contains("Summary"), "{screen}");
+}

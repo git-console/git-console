@@ -54,7 +54,8 @@ fn clip(text: &str, room: usize, t: &Theme) -> (String, bool) {
 /// (`full` false), a closed fold shows its header only.
 pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -> Shown {
     let mut out: Vec<Line<'static>> = Vec::new();
-    for (i, l) in doc.lines.iter().enumerate() {
+    let skip = repeated_label(doc);
+    for (i, l) in doc.lines.iter().enumerate().skip(skip) {
         if !full && l.hidden_by.is_some() {
             continue;
         }
@@ -171,4 +172,27 @@ fn clip_chars(line: &Line<'static>, n: usize) -> Line<'static> {
         }
     }
     Line::from(spans)
+}
+
+/// How many first lines say only what the view's own label says: a body
+/// that starts with a "Description" heading (PR templates do), and the
+/// blank lines after it (NEX-194). The view draws that label already.
+/// The doc itself keeps the lines, so its folds stay as they are.
+fn repeated_label(doc: &Doc) -> usize {
+    let Some(first) = doc.lines.first() else {
+        return 0;
+    };
+    let text: String = first.spans.iter().map(|s| s.text.as_str()).collect();
+    let label = matches!(first.kind, Kind::Text)
+        && first.hidden_by.is_none()
+        && !first.spans.is_empty()
+        && first.spans.iter().all(|s| s.mark == Mark::Heading)
+        && text
+            .trim()
+            .trim_end_matches(':')
+            .eq_ignore_ascii_case("description");
+    if !label {
+        return 0;
+    }
+    1 + doc.lines[1..].iter().take_while(|l| l.is_blank()).count()
 }

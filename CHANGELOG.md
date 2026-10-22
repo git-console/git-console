@@ -620,6 +620,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- A PR body that starts with its own "Description" heading shows the word
+  once, under the view's label (NEX-194).
 - A PR that leaves the list while its view is open is reported after
   Back ("… is no longer in this list"), not dropped (NEX-202).
 - After a write in the TUI (NEX-200), the list shows the PR as read
