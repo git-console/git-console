@@ -139,6 +139,7 @@ fn a_bar_keystroke_with_full_values_repaints_within_budget() {
                 )
             })
             .collect(),
+        labels: Vec::new(),
     };
     app.update(&ngt_core::session::Update::Values(std::sync::Arc::new(
         values,
@@ -165,6 +166,46 @@ fn a_bar_keystroke_with_full_values_repaints_within_budget() {
     eprintln!("bar values key to frame: median {median:?}, p99 {p99:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// NEX-179: the `/` popup ranks the most values the session sends
+/// (1,000 repos, 500 logins, 500 labels: `cache::read`'s limits) on each
+/// key over the full list, with Tab and the arrows, within the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_filter_keystroke_with_full_values_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let values = ngt_core::complete::Values {
+        repos: (0..1_000)
+            .map(|n| format!("example-org/service-{n}"))
+            .collect(),
+        logins: (0..500).map(|n| format!("author-{n}")).collect(),
+        prs: Vec::new(),
+        labels: (0..500).map(|n| format!("area: service {n}")).collect(),
+    };
+    app.update(&ngt_core::session::Update::Values(std::sync::Arc::new(
+        values,
+    )));
+    let mut times = typed_filter(&mut app, &mut term, "repo:service-9 label:serv @author-4");
+    let mut timed = |app: &mut ngt_tui::app::App, key: KeyEvent| {
+        let start = Instant::now();
+        app.handle_key(key);
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+    };
+    for _ in 0..10 {
+        timed(&mut app, KeyEvent::from(KeyCode::Char('/')));
+        for c in "label:".chars() {
+            timed(&mut app, KeyEvent::from(KeyCode::Char(c)));
+        }
+        for _ in 0..20 {
+            timed(&mut app, KeyEvent::from(KeyCode::Down));
+        }
+        timed(&mut app, KeyEvent::from(KeyCode::Tab));
+        timed(&mut app, KeyEvent::from(KeyCode::Esc));
+    }
+    within_budget("filter values key to frame", times);
 }
 
 /// NEX-42: each letter typed into the `:` bar completes, ranks by a full

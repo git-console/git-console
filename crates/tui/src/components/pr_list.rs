@@ -204,6 +204,8 @@ pub struct PrListView {
     host: String,
     view: Option<SectionView>,
     filter: Option<FilterLine<PrSummary>>,
+    /// The values the session sent, for the filter's popup (NEX-179).
+    values: std::sync::Arc<ngt_core::complete::Values>,
     /// Positions in `prs()` of the rows that pass the filter, in the
     /// section's order.
     shown: Vec<usize>,
@@ -246,6 +248,7 @@ impl PrListView {
             host: "github.com".into(),
             view: None,
             filter: None,
+            values: std::sync::Arc::default(),
             shown: Vec::new(),
             hide_drafts: false,
             order: Order::default(),
@@ -359,13 +362,14 @@ impl PrListView {
         Action::Consumed
     }
 
-    /// Keys while the filter input has focus. Up and Down still move the
-    /// selection, so a match can be picked without leaving the input.
+    /// Keys while the filter input has focus. With no value popup, Up and
+    /// Down still move the selection, so a match can be picked without
+    /// leaving the input; while it shows, they choose a value (NEX-179).
     fn filter_key(&mut self, key: KeyEvent) -> Action {
         let Some(f) = self.filter.as_mut() else {
             return Action::None;
         };
-        let step = f.key(key);
+        let step = f.key(key, &self.values);
         self.filter_step(step)
     }
 
@@ -1276,6 +1280,9 @@ impl Component for PrListView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        if let Update::Values(values) = event {
+            self.values = values.clone();
+        }
         match event {
             // Only the section on screen: a late view of another section
             // must never show under this title.
@@ -1325,6 +1332,16 @@ impl Component for PrListView {
         }
     }
 
+    fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        if let Some(f) = &self.filter {
+            let above = Rect {
+                height: area.height.saturating_sub(1),
+                ..area
+            };
+            f.render_popup(frame, above, ctx.theme, &self.values);
+        }
+    }
+
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
@@ -1336,7 +1353,7 @@ impl Component for PrListView {
         .areas(area);
         frame.render_widget(self.title_line(ctx, title.width), title);
         match &self.filter {
-            Some(f) if f.editing() => f.render_input(frame, status, t),
+            Some(f) if f.editing() => f.render_input(frame, status, t, &self.values),
             _ => {
                 let line = self.status_line(ctx);
                 // A narrow header leaves the account out; it goes at the

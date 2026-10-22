@@ -121,6 +121,8 @@ pub struct ActivityView {
     pinned: Option<Option<ngt_core::events::Look>>,
     /// The `/` filter over the events read (NEX-159), and how many pass.
     query: Option<FilterLine<FeedRow>>,
+    /// The values the session sent, for the filter's popup (NEX-179).
+    values: std::sync::Arc<ngt_core::complete::Values>,
     passing: usize,
 }
 
@@ -171,6 +173,7 @@ impl ActivityView {
             tz,
             pinned: None,
             query: None,
+            values: std::sync::Arc::default(),
             passing: 0,
         }
     }
@@ -516,7 +519,7 @@ impl Component for ActivityView {
     fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
-                let step = q.key(key);
+                let step = q.key(key, &self.values);
                 self.filter_step(step)
             }
             None => crate::keys::dispatch(self, key),
@@ -624,6 +627,9 @@ impl Component for ActivityView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        if let Update::Values(values) = event {
+            self.values = values.clone();
+        }
         match event {
             // Only the answer to this view's own request (NEX-149): a late
             // answer for a view that was replaced has another filter.
@@ -643,6 +649,16 @@ impl Component for ActivityView {
         }
     }
 
+    fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        if let Some(q) = self.query.as_ref().filter(|_| self.feed.is_some()) {
+            let above = Rect {
+                height: area.height.saturating_sub(1),
+                ..area
+            };
+            q.render_popup(frame, above, ctx.theme, &self.values);
+        }
+    }
+
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let (summary, notes) = self.header(ctx);
         let head_rows = if notes.is_some() { 2 } else { 1 };
@@ -657,7 +673,13 @@ impl Component for ActivityView {
             (Some(q), Some(feed)) if q.shown() => {
                 let [body, row] =
                     Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
-                q.render_row(frame, row, ctx.theme, self.passing, feed.rows.len());
+                q.render_row(
+                    frame,
+                    row,
+                    ctx.theme,
+                    &self.values,
+                    (self.passing, feed.rows.len()),
+                );
                 body
             }
             _ => body,

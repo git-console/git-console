@@ -3077,20 +3077,27 @@ mod events {
     /// NEX-159: the bar's values come from the cache: every repo, the
     /// logins of PR authors and of event actors of the last 30 days
     /// (newest first, once each), and PRs, the one opened last first,
-    /// then the newest updated.
+    /// then the newest updated. Labels once each, the newest updated
+    /// PR's first (NEX-179).
     #[tokio::test]
     async fn completion_values_come_from_rows_and_events() {
         let dir = Dir::new("events-values");
         let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
         let mut old = pr(2, 7, "Old one", 5);
         old.author_login = Some("mkoenig".into());
+        old.labels.push(Label {
+            name: "good first issue".into(),
+            color: "7057ff".into(),
+        });
+        let mut second = pr(1, 2, "Second", 20);
+        second.labels = vec![Label {
+            name: "wip".into(),
+            color: "ededed".into(),
+        }];
+        let mut first = pr(1, 1, "First", 10);
+        first.labels.clear();
         cache
-            .record_section_fetch(fetch(
-                "s",
-                100,
-                true,
-                vec![pr(1, 1, "First", 10), pr(1, 2, "Second", 20), old],
-            ))
+            .record_section_fetch(fetch("s", 100, true, vec![first, second, old]))
             .await
             .unwrap();
         let mut late = ev(1, NOW - 10);
@@ -3118,6 +3125,8 @@ mod events {
         let v = cache.completion_values(NOW).await.unwrap();
         assert_eq!(v.repos, ["org/repo1", "org/repo2"]);
         assert_eq!(v.logins, ["lena", "octocat", "mkoenig"]);
+        // NEX-179: each label once, the newest updated PR's first.
+        assert_eq!(v.labels, ["wip", "bug", "good first issue"]);
         assert_eq!(
             v.prs,
             [

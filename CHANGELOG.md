@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The `/` filter in the list and the feeds completes values after a
+  token (NEX-179): `repo:`, `org:`, `author:`, `actor:`, `@`, `label:`
+  and the values of `is:`, `ci:`, `review:`, `kind:` and `reason:`. A
+  popup above the input lists them and the best one shows as ghost
+  text, as in the `:` bar: ↑ and ↓ choose, Tab or → accepts. A token
+  with no value yet (`repo:`) keeps every row, and an unknown name
+  with no value (`nope:`) is an error.
 - The TUI says when a newer ngt was released (NEX-191): once a day it
   asks GitHub for the latest release (one GET, no token). A newer one
   shows in the header and as a line after you quit, with `brew upgrade

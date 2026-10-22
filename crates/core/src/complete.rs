@@ -80,6 +80,9 @@ pub struct Values {
     /// PRs as `owner/name#123` with their titles (host text): the ones
     /// opened last first, then the newest updated.
     pub prs: Vec<(String, String)>,
+    /// Label names of stored PRs (host text), the ones on the newest
+    /// updated PRs first: the `/` filter's `label:` (NEX-179).
+    pub labels: Vec<String>,
 }
 
 /// `--since` presets with their help: `:activity` also takes `last`.
@@ -659,6 +662,7 @@ mod tests {
                 ("org/api#12".into(), "Fix token refresh".into()),
                 ("cli/cli#7".into(), "Add a flag".into()),
             ],
+            labels: vec!["bug".into(), "good first issue".into()],
         }
     }
 

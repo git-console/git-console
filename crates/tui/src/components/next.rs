@@ -138,6 +138,8 @@ pub struct NextView {
     /// The `/` filter (NEX-159), and the positions in the tab's rows
     /// that pass it.
     query: Option<FilterLine<NextRow>>,
+    /// The values the session sent, for the filter's popup (NEX-179).
+    values: std::sync::Arc<ngt_core::complete::Values>,
     passing: Vec<usize>,
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: Cell<i64>,
@@ -159,6 +161,7 @@ impl NextView {
             sel: 0,
             top: Cell::new(0),
             query: None,
+            values: std::sync::Arc::default(),
             passing: Vec::new(),
             now_ms: Cell::new(0),
         }
@@ -453,7 +456,7 @@ impl Component for NextView {
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
-                let step = q.key(key);
+                let step = q.key(key, &self.values);
                 self.filter_step(step)
             }
             None => crate::keys::dispatch(self, key),
@@ -547,6 +550,9 @@ impl Component for NextView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        if let Update::Values(values) = event {
+            self.values = values.clone();
+        }
         if let Update::Next {
             shown,
             syncing,
@@ -562,6 +568,16 @@ impl Component for NextView {
         if let Update::NextFailed { problem } = event {
             self.syncing = false;
             self.problem = Some(problem.clone());
+        }
+    }
+
+    fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        if let Some(q) = self.query.as_ref().filter(|_| self.shown.is_some()) {
+            let above = Rect {
+                height: area.height.saturating_sub(1),
+                ..area
+            };
+            q.render_popup(frame, above, ctx.theme, &self.values);
         }
     }
 
@@ -589,7 +605,13 @@ impl Component for NextView {
             Some(q) if q.shown() => {
                 let [body, row] =
                     Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
-                q.render_row(frame, row, t, self.passing.len(), self.tab_rows().len());
+                q.render_row(
+                    frame,
+                    row,
+                    t,
+                    &self.values,
+                    (self.passing.len(), self.tab_rows().len()),
+                );
                 body
             }
             _ => body,

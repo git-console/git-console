@@ -3,14 +3,23 @@
 //! (activity, landed, `:next`, `:ci`) share it, so the keys, the error and
 //! the count of hidden rows are the same in each. The grammar is
 //! `ngt_core::filter`; each kind of row names its own fields.
+//!
+//! After a field's token (`repo:`, `@`, `is:`, …) a popup above the
+//! line offers values, from the lists the session sent (NEX-179). It
+//! works as in the `:` bar: ↑ and ↓ (or Ctrl-P and Ctrl-N) choose while
+//! it shows, Tab, or → and Ctrl-F at the end, accept the ghost text, and
+//! Enter after ↑ or ↓ accepts the chosen row. With no popup, ↑ and ↓
+//! move the list.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ngt_core::complete::{Completion, Values};
 use ngt_core::filter::{Fields, Query, shown_words};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+use super::completion::{Completer, draw_panel};
 use super::input::{LineInput, Outcome};
 use super::text::{clean, width};
 use crate::theme::Theme;
@@ -37,6 +46,8 @@ pub struct FilterLine<R: ?Sized> {
     applied: Query<R>,
     /// The input has focus: keys type into it.
     editing: bool,
+    /// The value completion's chosen row (NEX-179).
+    completer: Completer,
 }
 
 impl<R: Fields + ?Sized> Default for FilterLine<R> {
@@ -53,6 +64,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
             error: None,
             applied: Query::default(),
             editing: true,
+            completer: Completer::default(),
         }
     }
 
@@ -82,7 +94,29 @@ impl<R: Fields + ?Sized> FilterLine<R> {
     /// filter changed.
     pub fn set_text(&mut self, text: &str) -> bool {
         self.input.set(text);
+        self.completer.reset();
         self.parse()
+    }
+
+    /// The values for the word at the cursor: only while typing, with the
+    /// cursor at the end, as in the bar.
+    fn completion(&self, values: &Values) -> Completion {
+        if !self.editing || !self.input.at_end() {
+            return Completion::default();
+        }
+        ngt_core::filter::complete::<R>(self.input.value(), values)
+    }
+
+    /// Put the chosen value in the line.
+    fn accept(&mut self, c: &Completion) -> Step {
+        let Some(line) = self.completer.accepted(self.input.value(), c) else {
+            return Step::Kept;
+        };
+        if self.set_text(&line) {
+            Step::Changed
+        } else {
+            Step::Kept
+        }
     }
 
     /// Parse the text; on success it is the filter.
@@ -102,9 +136,36 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         }
     }
 
-    /// A key while the input has focus.
-    pub fn key(&mut self, key: KeyEvent) -> Step {
-        match self.input.handle_key(key) {
+    /// A key while the input has focus; `values` complete a token.
+    pub fn key(&mut self, key: KeyEvent, values: &Values) -> Step {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let plain = key.modifiers - KeyModifiers::SHIFT == KeyModifiers::NONE;
+        let c = self.completion(values);
+        let n = c.candidates.len();
+        let down = (plain && key.code == KeyCode::Down) || (ctrl && key.code == KeyCode::Char('n'));
+        let up = (plain && key.code == KeyCode::Up) || (ctrl && key.code == KeyCode::Char('p'));
+        // The popup takes ↑ and ↓ while it shows (founder, NEX-179).
+        if (up || down) && n > 0 {
+            self.completer.choose(down, n);
+            return Step::Kept;
+        }
+        match key.code {
+            KeyCode::Tab if plain => return self.accept(&c),
+            KeyCode::Right | KeyCode::Char('f')
+                if self.input.at_end()
+                    && (key.code == KeyCode::Right || ctrl)
+                    && self.completer.ghost(self.input.value(), &c).is_some() =>
+            {
+                return self.accept(&c);
+            }
+            KeyCode::Enter if self.completer.moved() && n > 0 => return self.accept(&c),
+            _ => {}
+        }
+        let outcome = self.input.handle_key(key);
+        if outcome == Outcome::Changed {
+            self.completer.reset();
+        }
+        match outcome {
             Outcome::Changed if self.parse() => Step::Changed,
             Outcome::Changed | Outcome::Moved => Step::Kept,
             Outcome::Submit if self.input.value().trim().is_empty() => Step::Cleared,
@@ -122,7 +183,11 @@ impl<R: Fields + ?Sized> FilterLine<R> {
 
     /// Pasted text while the input has focus.
     pub fn paste(&mut self, text: &str) -> Step {
-        if self.input.paste(text) == Outcome::Changed && self.parse() {
+        if self.input.paste(text) != Outcome::Changed {
+            return Step::Kept;
+        }
+        self.completer.reset();
+        if self.parse() {
             Step::Changed
         } else {
             Step::Kept
@@ -177,8 +242,9 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         )]
     }
 
-    /// The input on one row, with the error after it.
-    pub fn render_input(&self, frame: &mut Frame, area: Rect, t: &Theme) {
+    /// The input on one row, with the error after it, and the ghost text
+    /// of a value from `values`.
+    pub fn render_input(&self, frame: &mut Frame, area: Rect, t: &Theme, values: &Values) {
         let err = self.error.as_deref().map(|e| format!("  {e}"));
         let err_cells = err.as_deref().map_or(0, width);
         let [field, note] = Layout::horizontal([
@@ -186,8 +252,13 @@ impl<R: Fields + ?Sized> FilterLine<R> {
             Constraint::Length(u16::try_from(err_cells).unwrap_or(0)),
         ])
         .areas(area);
+        let c = self.completion(values);
+        let ghost = self
+            .completer
+            .ghost(self.input.value(), &c)
+            .map(|g| Span::styled(clean(&g), t.dim));
         self.input
-            .render(frame, field, Span::styled(" /", t.key), Style::new());
+            .render_with_ghost(frame, field, Span::styled(" /", t.key), Style::new(), ghost);
         if let Some(err) = err {
             frame.render_widget(Line::styled(err, t.alert), note);
         }
@@ -195,14 +266,38 @@ impl<R: Fields + ?Sized> FilterLine<R> {
 
     /// The row a feed gives its filter (NEX-159): the input while typing,
     /// else the chips and the count, and how to clear it.
-    pub fn render_row(&self, frame: &mut Frame, area: Rect, t: &Theme, shown: usize, total: usize) {
+    pub fn render_row(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        t: &Theme,
+        values: &Values,
+        (shown, total): (usize, usize),
+    ) {
         if self.editing {
-            self.render_input(frame, area, t);
+            self.render_input(frame, area, t, values);
             return;
         }
         let mut spans = vec![Span::raw(" ")];
         spans.extend(self.chips(t, shown, total));
         spans.push(Span::styled("· esc clears", t.dim));
         frame.render_widget(Line::from(spans), area);
+    }
+
+    /// The values offered for the token at the cursor, in a popup at the
+    /// bottom of `area` (the rows above the input). Draw it after the
+    /// rows, so it covers them.
+    pub fn render_popup(&self, frame: &mut Frame, area: Rect, t: &Theme, values: &Values) {
+        let c = self.completion(values);
+        let room = usize::from(area.width).saturating_sub(2);
+        let space = usize::from(area.height).saturating_sub(1);
+        let (title, rows) = self.completer.popup(
+            &c,
+            room,
+            space,
+            t,
+            "up/down choose · tab accepts · esc clears",
+        );
+        draw_panel(frame, area, &title, rows, t);
     }
 }

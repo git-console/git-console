@@ -1526,23 +1526,27 @@ impl App {
                 Some(menu) => self.copy = Some(menu),
                 None => self.say(Message::info("nothing to copy: the item has no page")),
             },
-            Action::Push(view) => {
+            Action::Push(mut view) => {
                 self.forward.clear();
                 if let Some(cmd) = view.reopen() {
                     self.send(cmd);
                 }
+                // The values that came before it, for its `/` popup
+                // (NEX-179).
+                view.update(&Update::Values(self.values.clone()));
                 self.stack.push(view);
             }
             Action::Back => {
                 self.pop_to(self.stack.len() - 1, None);
             }
             Action::Forward => {
-                if let Some(view) = self.forward.pop() {
+                if let Some(mut view) = self.forward.pop() {
                     // Its data may be old: ask for it again. It shows what
                     // it had, with its age, until the answer comes.
                     if let Some(cmd) = view.reopen() {
                         self.send(cmd);
                     }
+                    view.update(&Update::Values(self.values.clone()));
                     self.stack.push(view);
                 }
             }
@@ -2109,6 +2113,7 @@ impl App {
         // never moves the view's rows.
         self.render_header(frame, header, &ctx);
         self.top().render(frame, body, &ctx);
+        self.top().render_over(frame, body, &ctx);
         // An overlay covers the view's refs: no links under it.
         if self.bar.is_some() || self.help.is_some() || self.flow.is_some() || self.copy.is_some() {
             self.links.take();

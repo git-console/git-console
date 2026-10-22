@@ -108,6 +108,11 @@ Controls:
   is not from a fork (`web.rs:65`, `web.rs:160`).
 - OSC 9 alerts: ngt's words and a cleaned name, then printable ASCII only
   (`crates/core/src/alert.rs:217`).
+- `/` value completion (NEX-179) puts host text (labels, logins, repo
+  names) into the filter's input. `filter::complete` offers only a value
+  that `text::clean` leaves as it is, so no control, bidi or invisible
+  character reaches the input through it; the popup and the ghost text
+  are cleaned when drawn. Test `a_token_completes_its_values`.
 
 Limits: `clean` keeps look-alike letters and line separators (U+2028);
 they cannot start an escape sequence. A copied title is still host text.

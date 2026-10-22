@@ -264,6 +264,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Popups that filter a list (help, file picker) use `popup::Filter`;
   a list with a chosen row uses `popup::Choice` (NEX-135). A new popup
   uses them too, so keys, paste, clamp and scroll stay the same.
+- Completion under a line input (ghost text, chosen row, popup) is
+  `components/completion.rs`; the `:` bar and the `/` filter share it
+  (NEX-179). A popup over a view's rows draws in
+  `Component::render_over`, which the app calls after `render`. A view
+  with `/` keeps the `Update::Values` it gets and passes them to its
+  `FilterLine`; the app gives each pushed view the current ones.
 - Text inputs use `components/input.rs` (ADR 0018), never tui-input's own
   crossterm key map. A view that captures keys returns `Action::Consumed`, so
   global keys (`q`) never fire while the user types.

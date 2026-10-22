@@ -1447,13 +1447,17 @@ pub const VALUE_REPOS: usize = 1_000;
 pub const VALUE_LOGINS: usize = 500;
 /// PRs, at most this many: the ones opened last, then the newest updated.
 pub const VALUE_PRS: usize = 200;
+/// Label names of stored PRs, at most this many: the ones on the newest
+/// updated PRs first (NEX-179).
+pub const VALUE_LABELS: usize = 500;
 
 /// Event actors of this many days count as logins: older ones cost a
 /// scan of every stored event (55 ms on a busy cache, NEX-159).
 pub const VALUE_ACTOR_DAYS: i64 = 30;
 
-/// What the `:` bar completes values from (NEX-159). One read
-/// transaction; the session sends the result, so a key never reads.
+/// What the `:` bar and the `/` filter complete values from (NEX-159,
+/// NEX-179). One read transaction; the session sends the result, so a
+/// key never reads.
 pub(super) fn completion_values(conn: &Connection, now_ms: i64) -> Result<crate::complete::Values> {
     let tx = conn
         .unchecked_transaction()
@@ -1483,6 +1487,13 @@ pub(super) fn completion_values(conn: &Connection, now_ms: i64) -> Result<crate:
          GROUP BY login ORDER BY max(at) DESC, login LIMIT ?1",
         &[&i64::try_from(VALUE_LOGINS).unwrap_or(i64::MAX), &since],
     )?;
+    let labels = strings(
+        "SELECT json_extract(l.value, '$.name') AS name
+           FROM pull_requests p, json_each(p.labels_json) l
+          WHERE p.labels_json <> '[]'
+          GROUP BY name ORDER BY max(p.updated_at_ms) DESC, name LIMIT ?1",
+        &[&i64::try_from(VALUE_LABELS).unwrap_or(i64::MAX)],
+    )?;
     let mut stmt = tx
         .prepare_cached(
             "SELECT r.full_name, p.number, p.title FROM pull_requests p
@@ -1503,7 +1514,12 @@ pub(super) fn completion_values(conn: &Connection, now_ms: i64) -> Result<crate:
         .map_err(|e| Error::cache("read completion PR", e))?;
     drop(stmt);
     tx.commit().map_err(|e| Error::cache("end read", e))?;
-    Ok(crate::complete::Values { repos, logins, prs })
+    Ok(crate::complete::Values {
+        repos,
+        logins,
+        prs,
+        labels,
+    })
 }
 
 pub(super) fn section_repos(conn: &Connection) -> Result<Vec<u64>> {

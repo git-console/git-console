@@ -9,6 +9,7 @@ mod checks;
 pub mod ci;
 pub mod ci_board;
 pub mod command_bar;
+pub mod completion;
 pub mod diff;
 mod doc;
 pub mod doctor;
@@ -244,4 +245,9 @@ pub trait Component {
 
     /// Draw the view into `area`.
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>);
+
+    /// Draw over the view, after `render`: the `/` filter's value popup,
+    /// above its input on the last row (NEX-179). The app calls it for
+    /// the view on top.
+    fn render_over(&self, _frame: &mut Frame, _area: Rect, _ctx: &Ctx<'_>) {}
 }

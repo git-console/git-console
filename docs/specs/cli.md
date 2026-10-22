@@ -154,7 +154,10 @@ PR is in neither `review:required` nor `-review:required`. There is no
 `review:none`: only the PR view reads the base's rules that say "no
 review required". `ci:unknown` and `review:unknown` find the rows ngt
 does not know. An unknown field or value is an error under the input;
-the last good result stays. The header says `/text (n of m)`.
+the last good result stays. The header says `/text (n of m)`. A known
+field with no value yet (`repo:`, `@`, `-is:`) is no term: every row
+passes while you choose its value. An unknown name is an error with or
+without a value (`nope:`) (NEX-179).
 
 Ctrl-D in the list hides drafts or shows them again (NEX-159). While
 the `/` input has the keys, Ctrl-D deletes a character there. The header
@@ -169,6 +172,24 @@ quote with no closing one is text. While a filter is set, the header
 shows each field term as a chip in brackets, then the count:
 `/[repo:cli/cli] [-is:draft] fix (12 of 347)`. Where the words do not
 fit, the count stays: `/… (12 of 347)`.
+
+After a field's token the `/` input offers values in a popup above
+it, as the bar does (NEX-179): `repo:` the repos the cache knows,
+`org:` their owners, `author:`, `actor:` and `@` the logins (PR authors
+and the actors of the last 30 days of events), `label:` the labels of
+stored PRs (those of the newest updated PRs first, at most 500), and a
+state field (`is:`, `ci:`, `review:`, `kind:`, `reason:`) its fixed
+values. A typed value keeps the ones that hold it: exact first, then
+those that start with it, then the rest. The best one shows as ghost
+text after the cursor. While the popup shows, ↑ and ↓ (or Ctrl-P and
+Ctrl-N) choose a value; Tab, or → and Ctrl-F at the end, put it in the
+line, and so does Enter after ↑ or ↓. A `-` before the term and the
+choices before the last `|` stay; a value with a space is quoted
+(`label:"good first issue"`). A value with a control, bidi or invisible
+character is not offered; it can still be typed. With no popup, ↑ and ↓
+move the list. The lists are the bar's: the session sends them, and a
+key never reads the cache. The feeds offer values for their own fields
+in the same way.
 
 `f` in the list opens the facets (NEX-159): the repos, orgs, authors and
 labels of the rows on screen, each with how many of them its term would

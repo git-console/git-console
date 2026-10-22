@@ -144,6 +144,8 @@ pub struct LandedView {
     tz: TimeZone,
     /// The `/` filter over the commits read (NEX-159), and how many pass.
     query: Option<FilterLine<LandedRow>>,
+    /// The values the session sent, for the filter's popup (NEX-179).
+    values: std::sync::Arc<ngt_core::complete::Values>,
     passing: usize,
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: std::cell::Cell<i64>,
@@ -215,6 +217,7 @@ impl LandedView {
             focus: None,
             tz,
             query: None,
+            values: std::sync::Arc::default(),
             passing: 0,
             now_ms: std::cell::Cell::new(0),
         }
@@ -688,7 +691,7 @@ impl Component for LandedView {
     fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
-                let step = q.key(key);
+                let step = q.key(key, &self.values);
                 self.filter_step(step)
             }
             None => crate::keys::dispatch(self, key),
@@ -796,6 +799,9 @@ impl Component for LandedView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        if let Update::Values(values) = event {
+            self.values = values.clone();
+        }
         match event {
             // Only the answer to this view's own request (NEX-149).
             Update::Landed(feed) if feed.filter == self.filter => {
@@ -824,6 +830,16 @@ impl Component for LandedView {
         }
     }
 
+    fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        if let Some(q) = self.query.as_ref().filter(|_| self.feed.is_some()) {
+            let above = Rect {
+                height: area.height.saturating_sub(1),
+                ..area
+            };
+            q.render_popup(frame, above, ctx.theme, &self.values);
+        }
+    }
+
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let (summary, notes) = self.header(ctx);
         let head_rows = if notes.is_some() { 2 } else { 1 };
@@ -842,7 +858,13 @@ impl Component for LandedView {
             Some(q) if q.shown() => {
                 let [body, row] =
                     Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
-                q.render_row(frame, row, ctx.theme, self.passing, feed.rows.len());
+                q.render_row(
+                    frame,
+                    row,
+                    ctx.theme,
+                    &self.values,
+                    (self.passing, feed.rows.len()),
+                );
                 body
             }
             _ => body,

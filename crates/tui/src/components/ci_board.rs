@@ -155,6 +155,8 @@ pub struct CiBoardView {
     tz: TimeZone,
     /// The `/` filter (NEX-159), and the items that pass it of all.
     query: Option<FilterLine<BoardItem<'static>>>,
+    /// The values the session sent, for the filter's popup (NEX-179).
+    values: std::sync::Arc<ngt_core::complete::Values>,
     passing: (usize, usize),
 }
 
@@ -171,6 +173,7 @@ impl CiBoardView {
             now_ms: Cell::new(0),
             tz,
             query: None,
+            values: std::sync::Arc::default(),
             passing: (0, 0),
         }
     }
@@ -687,7 +690,7 @@ impl Component for CiBoardView {
     fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
-                let step = q.key(key);
+                let step = q.key(key, &self.values);
                 self.filter_step(step)
             }
             None => crate::keys::dispatch(self, key),
@@ -792,6 +795,9 @@ impl Component for CiBoardView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        if let Update::Values(values) = event {
+            self.values = values.clone();
+        }
         match event {
             Update::CiBoard(board) => {
                 let before = self.chosen().and_then(|r| self.key_of(r));
@@ -803,6 +809,16 @@ impl Component for CiBoardView {
             Update::Next { syncing, .. } => self.next_syncing = *syncing,
             Update::Reading(r) => self.feeds_reading = r.feeds,
             _ => {}
+        }
+    }
+
+    fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        if let Some(q) = self.query.as_ref().filter(|_| self.board.is_some()) {
+            let above = Rect {
+                height: area.height.saturating_sub(1),
+                ..area
+            };
+            q.render_popup(frame, above, ctx.theme, &self.values);
         }
     }
 
@@ -824,7 +840,7 @@ impl Component for CiBoardView {
             Some(q) if q.shown() && self.board.is_some() => {
                 let [body, row] =
                     Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
-                q.render_row(frame, row, ctx.theme, self.passing.0, self.passing.1);
+                q.render_row(frame, row, ctx.theme, &self.values, self.passing);
                 body
             }
             _ => body,

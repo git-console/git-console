@@ -24,6 +24,8 @@
 //!   not known, and `-ci:fail` never shows unknown CI as "not failing".
 //!   `ci:unknown` and `review:unknown` find such rows.
 //! - An unknown `name:` prefix or value is an error, not a silent literal.
+//! - A known `name:` or `@` with no value yet is no term: every row
+//!   passes while a value is chosen (NEX-179).
 
 use std::marker::PhantomData;
 
@@ -31,6 +33,7 @@ use ngt_proto::{CiState, Mergeable, PrState, ReviewDecision};
 
 use crate::cache::PrSummary;
 use crate::ci::CiNow;
+use crate::complete::{Candidate, Completion};
 use crate::review::ReviewNow;
 
 /// What a field takes.
@@ -311,12 +314,23 @@ impl<R: Fields + ?Sized> Query<R> {
                 Some(rest) if !rest.is_empty() => (true, rest),
                 _ => (false, word.as_str()),
             };
-            let test = if let Some(rest) = word.strip_prefix('@').filter(|r| has_choice(r)) {
+            let test = if let Some(rest) = word.strip_prefix('@') {
+                // A token with no value yet is no term: every row passes
+                // while a value is chosen (NEX-179).
+                if !has_choice(rest) {
+                    continue;
+                }
                 Test::Text(R::AT, needles(rest))
-            } else if let Some((name, value)) = word.split_once(':').filter(|(n, v)| {
-                !n.is_empty() && has_choice(v) && n.bytes().all(|b| b.is_ascii_lowercase())
-            }) {
-                field::<R>(name, value)?
+            } else if let Some((name, value)) = word
+                .split_once(':')
+                .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase()))
+            {
+                // An unknown name is an error, with a value or without.
+                let test = field::<R>(name, value)?;
+                if !has_choice(value) {
+                    continue;
+                }
+                test
             } else if has_choice(word) {
                 Test::Plain(needles(word))
             } else {
@@ -1060,10 +1074,218 @@ pub fn toggle_word(line: &str, word: &str) -> String {
     ws.join(" ")
 }
 
+/// Values for the word at the end of a `/` line (NEX-179), as the `:`
+/// bar completes them: only after a field's `name:` or `@`, from the
+/// values the session sent, never from the cache. `repo:` takes repos,
+/// `org:` their owners, `author:`, `actor:` and `@` logins, `label:`
+/// labels; a state field (`is:`, `ci:`, …) its fixed values. A `-`
+/// before the term and the choices before the last `|` stay. Ranked
+/// exact, prefix, then part, each in the order of its list. A value
+/// with a space is quoted, as [`quote`] writes it. A value with a
+/// character that `text::clean` changes is not offered.
+pub fn complete<R: Fields + ?Sized>(line: &str, values: &crate::complete::Values) -> Completion {
+    let none = Completion::default();
+    // The last word starts after the last space outside quotes; an open
+    // quote runs to the end.
+    let mut start = None;
+    let mut quoted = false;
+    for (i, c) in line.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        if c.is_whitespace() && !quoted {
+            start = None;
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    let Some(start) = start else {
+        return none;
+    };
+    let word = &line[start..];
+    let bare = word.strip_prefix('-').unwrap_or(word);
+    let (field, value) = if let Some(rest) = bare.strip_prefix('@') {
+        (R::AT, rest)
+    } else {
+        match bare.split_once(':') {
+            Some((name, rest)) => match R::FIELDS.iter().find(|f| f.name == name) {
+                Some(f) => (f.name, rest),
+                None => return none,
+            },
+            None => return none,
+        }
+    };
+    // The choice being typed is after the last `|`.
+    let typed = value.rsplit('|').next().unwrap_or(value);
+    let at = line.len() - typed.len();
+    let needle = typed.trim_matches('"').to_lowercase();
+    let kind = R::FIELDS
+        .iter()
+        .find(|f| f.name == field)
+        .map_or(Kind::Text, |f| f.kind);
+    let offered: Vec<&str> = match (kind, field) {
+        (Kind::Values(known), _) => known.to_vec(),
+        (Kind::Text, "repo") => values.repos.iter().map(String::as_str).collect(),
+        (Kind::Text, "org") => {
+            let mut owners: Vec<&str> = Vec::new();
+            for o in values.repos.iter().filter_map(|r| owner(r)) {
+                if !owners.contains(&o) {
+                    owners.push(o);
+                }
+            }
+            owners
+        }
+        (Kind::Text, "author" | "actor") => values.logins.iter().map(String::as_str).collect(),
+        (Kind::Text, "label") => values.labels.iter().map(String::as_str).collect(),
+        _ => Vec::new(),
+    };
+    let mut ranked: Vec<(u8, Candidate)> = offered
+        .into_iter()
+        // Host text that cleaning would change (control, bidi, invisible
+        // characters) never goes into the line; it can still be typed.
+        .filter(|v| crate::text::clean(v) == *v)
+        .filter_map(|v| {
+            let lower = v.to_lowercase();
+            let tier = if lower == needle {
+                0
+            } else if lower.starts_with(&needle) {
+                1
+            } else if lower.contains(&needle) {
+                2
+            } else {
+                return None;
+            };
+            let text = if v.chars().any(char::is_whitespace) {
+                format!("\"{v}\"")
+            } else {
+                v.to_owned()
+            };
+            Some((
+                tier,
+                Candidate {
+                    text,
+                    help: field.to_owned(),
+                    whole_line: false,
+                    tag: None,
+                    placeholder: false,
+                },
+            ))
+        })
+        .collect();
+    ranked.sort_by_key(|(tier, _)| *tier);
+    Completion {
+        start: at,
+        word: typed.to_owned(),
+        candidates: ranked.into_iter().map(|(_, c)| c).collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cache::{Label, PrDetailsView};
+
+    /// NEX-179: what `/` offers for the word at the end, as `(start, texts)`.
+    fn offered<R: Fields + ?Sized>(line: &str) -> (usize, Vec<String>) {
+        let values = crate::complete::Values {
+            repos: vec!["cli/cli".into(), "org/api".into(), "org/web".into()],
+            logins: vec!["lena".into(), "mkoenig".into()],
+            prs: vec![],
+            labels: vec![
+                "wip".into(),
+                "good first issue".into(),
+                "bug".into(),
+                // A bidi override: host text that is never offered.
+                "fix\u{202e}gub".into(),
+            ],
+        };
+        let c = complete::<R>(line, &values);
+        (c.start, c.candidates.into_iter().map(|c| c.text).collect())
+    }
+
+    /// NEX-179: values come only after a field's token, from the lists the
+    /// session sent: repos, their owners once each, logins, labels (quoted
+    /// when they hold a space; none that cleaning changes) and the fixed
+    /// values of a state field.
+    /// Exact, then prefix, then part; each in its list's order.
+    #[test]
+    fn a_token_completes_its_values() {
+        assert_eq!(
+            offered::<PrSummary>("fix repo:"),
+            (
+                9,
+                vec!["cli/cli".into(), "org/api".into(), "org/web".into()]
+            )
+        );
+        assert_eq!(
+            offered::<PrSummary>("repo:w").1,
+            ["org/web"],
+            "a part of the name"
+        );
+        assert_eq!(offered::<PrSummary>("org:").1, ["cli", "org"]);
+        assert_eq!(offered::<PrSummary>("author:m").1, ["mkoenig"]);
+        assert_eq!(offered::<PrSummary>("@le").1, ["lena"], "@ is the author");
+        assert_eq!(
+            offered::<PrSummary>("label:").1,
+            ["wip", "\"good first issue\"", "bug"],
+            "never a label that cleaning changes"
+        );
+        assert_eq!(offered::<PrSummary>("ci:").1, CI);
+        // Exact first, then prefix, then part.
+        assert_eq!(
+            offered::<PrSummary>("is:dr").1,
+            ["draft"],
+            "a state field's values"
+        );
+        assert_eq!(offered::<PrSummary>("ci:pass").1, ["pass"]);
+        assert_eq!(
+            offered::<PrSummary>("ci:n").1,
+            ["none", "pending", "unknown"]
+        );
+    }
+
+    /// NEX-179: `-` and the choices before `|` stay; only the last choice
+    /// is replaced. An open quote is part of the value being typed.
+    #[test]
+    fn completion_replaces_only_the_choice_being_typed() {
+        assert_eq!(offered::<PrSummary>("-repo:a").0, 6);
+        assert_eq!(
+            offered::<PrSummary>("repo:cli/cli|or"),
+            (13, vec!["org/api".into(), "org/web".into()])
+        );
+        assert_eq!(
+            offered::<PrSummary>("x label:\"good f"),
+            (8, vec!["\"good first issue\"".into()])
+        );
+    }
+
+    /// NEX-179: no values for a plain word, a word after a space, an
+    /// unknown field or a field of another kind of row; the feeds take
+    /// their own fields (`actor:`, `kind:`; `@` is the actor there).
+    #[test]
+    fn only_a_known_token_completes() {
+        for line in ["fix", "repo:x ", "nope:", "kind:", "reason:", ""] {
+            assert_eq!(
+                offered::<PrSummary>(line).1,
+                Vec::<String>::new(),
+                "{line:?}"
+            );
+        }
+        assert_eq!(offered::<crate::events::FeedRow>("@m").1, ["mkoenig"]);
+        assert_eq!(offered::<crate::events::FeedRow>("actor:l").1, ["lena"]);
+        assert_eq!(
+            offered::<crate::events::FeedRow>("kind:force").1,
+            ["force-push"]
+        );
+        assert_eq!(
+            offered::<crate::events::FeedRow>("label:").1,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            offered::<crate::next::NextRow>("reason:ci").1,
+            ["ci-failed"]
+        );
+    }
     use crate::ci::{DAY_MS, Retention};
     use crate::review::Opinions;
     use ngt_proto::{Host, PrId, PrRef};
@@ -1354,8 +1576,21 @@ mod tests {
         // Not a prefix: text with a colon, a lone dash, an empty value.
         assert!(Filter::parse("fix(api): race").is_ok());
         assert!(Filter::parse("- author:").is_ok());
-        assert!(Filter::parse("ci:|").is_ok(), "only bars: text");
+        assert!(Filter::parse("ci:|").is_ok(), "only bars");
         assert_eq!(hits("Fix: "), Vec::<u64>::new());
+    }
+
+    /// NEX-179 (founder): a known token with no value yet is no term, so
+    /// the list stays while the popup offers values. An unknown name is
+    /// an error with no value too, not a search for its text.
+    #[test]
+    fn a_token_with_no_value_yet_matches_every_row() {
+        for line in ["repo:", "@", "-is:", "ci:|", "-@"] {
+            assert_eq!(hits(line), [12, 34, 56], "{line:?}");
+        }
+        assert_eq!(hits("label: api"), hits("api"));
+        let err = Filter::parse("nope:").unwrap_err();
+        assert!(err.contains("unknown filter `nope:`"), "{err}");
     }
 
     #[test]

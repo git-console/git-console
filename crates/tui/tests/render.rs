@@ -2496,6 +2496,7 @@ fn bar_values() -> Update {
                 "Fix token refresh race in session middleware".into(),
             ),
         ],
+        labels: vec!["bug".into(), "needs review".into()],
     }))
 }
 
@@ -2558,6 +2559,124 @@ fn the_bar_completes_repos_and_logins_from_the_session() {
     );
     assert!(!screen.contains("--repo  "), "a used flag: {screen}");
     assert!(screen.contains("--since"), "{screen}");
+}
+
+/// NEX-179: `/repo:` in the list offers the repos the session sent, in a
+/// popup above the input, with the best one as ghost text.
+fn filter_values_popup(icons: IconSet) -> Harness {
+    let mut h = Harness::new(icons).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "repo:");
+    h
+}
+
+#[test]
+fn filter_values_80x24() {
+    let screen = filter_values_popup(IconSet::Unicode).screen(80, 24);
+    let rows: Vec<&str> = screen
+        .lines()
+        .filter(|l| l.ends_with("repo") || l.contains("  repo "))
+        .collect();
+    assert_eq!(rows.len(), 2, "{screen}");
+    assert!(
+        rows[0].contains("org/api-gateway"),
+        "the best first: {screen}"
+    );
+    assert!(rows[1].contains("org/billing"), "{screen}");
+    assert!(
+        screen.contains("/repo:org/api-gateway"),
+        "the ghost text: {screen}"
+    );
+    insta::assert_snapshot!(screen);
+}
+
+#[test]
+fn filter_values_200x50() {
+    insta::assert_snapshot!(filter_values_popup(IconSet::Unicode).screen(200, 50));
+}
+
+#[test]
+fn filter_values_ascii_80x24() {
+    insta::assert_snapshot!(filter_values_popup(IconSet::Ascii).screen(80, 24));
+}
+
+/// NEX-179: the `/` popup works as the bar's (founder): Tab accepts the
+/// best value; while it shows, ↑ and ↓ choose and Enter takes the
+/// chosen one; with no popup, ↓ moves the list. `-` stays, and a value
+/// with a space is quoted.
+#[test]
+fn the_filter_completes_a_token_as_the_bar_does() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "repo:bil");
+    h.press(KeyCode::Tab);
+    let screen = h.screen(200, 20);
+    assert!(screen.contains("/repo:org/billing "), "{screen}");
+    assert_eq!(numbers_on(&screen), vec![1204], "{screen}");
+
+    // ↓ chooses the second repo; Enter takes it and keeps the input.
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "repo:");
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Enter);
+    let screen = h.screen(200, 20);
+    assert!(screen.contains("/repo:org/billing "), "{screen}");
+    assert_eq!(numbers_on(&screen), vec![1204], "{screen}");
+    // After the space there is no popup: Enter leaves the input.
+    h.press(KeyCode::Enter);
+    assert!(h.screen(200, 20).contains("/[repo:org/billing]"));
+
+    // No token, no popup: ↓ moves the list, as before.
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "api");
+    h.press(KeyCode::Down);
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Enter);
+    assert_eq!(h.opened_id().map(|id| id.number), Some(4807));
+    h.press(KeyCode::Esc);
+
+    // `-` stays; a label with a space is quoted; `@` is the author.
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "-label:nee");
+    h.press(KeyCode::Tab);
+    type_text(&mut h, "@j");
+    let screen = h.screen(200, 20);
+    assert!(screen.contains("jdoe"), "a login: {screen}");
+    h.press(KeyCode::Right);
+    assert!(
+        h.screen(200, 20)
+            .contains("/-label:\"needs review\" @jdoe "),
+        "{}",
+        h.screen(200, 20)
+    );
+}
+
+/// NEX-179: a feed opened after the values came still offers them: the
+/// app gives a new view the values it has.
+#[test]
+fn a_feed_opened_later_offers_the_values() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Char('A'));
+    h.app
+        .update(&Update::Activity(Box::new(activity_view::feed())));
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "@mk");
+    let screen = h.screen(200, 50);
+    assert!(screen.contains("/@mkoenig"), "the ghost text: {screen}");
+    assert!(
+        screen
+            .lines()
+            .any(|l| l.contains("mkoenig") && l.contains("actor")),
+        "the popup: {screen}"
+    );
+    h.press(KeyCode::Tab);
+    assert!(h.screen(200, 50).contains("/@mkoenig "));
 }
 
 /// NEX-153: Enter on a row chosen with the arrow keys runs it.

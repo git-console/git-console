@@ -24,14 +24,14 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::Clear;
 
+use super::completion::{Completer, draw_panel};
 use super::input::{LineInput, Outcome};
-use super::text::{clean, fit, width, wrap};
+use super::text::{clean, width, wrap};
 use crate::theme::Theme;
 
-/// Rows of completions the popup shows at most.
-pub const POPUP_ROWS: usize = 8;
+pub use super::completion::POPUP_ROWS;
 
 /// What the bar shows under the line instead of completions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,13 +54,9 @@ pub enum BarEvent {
 
 pub struct CommandBar {
     input: LineInput,
-    /// The chosen completion; 0 is the best.
-    chosen: usize,
-    /// ↑ or ↓ chose the row since the last edit: Enter runs it.
-    moved: bool,
-    /// The first popup row on screen. The frame moves it so that the
-    /// chosen row shows.
-    top: Cell<usize>,
+    /// The chosen row and the popup's scroll; ↑ or ↓ since the last edit
+    /// makes Enter run the chosen row.
+    completer: Completer,
     note: Note,
     /// History walk: the text typed before the first ↑, and how many
     /// matching lines back the walk is (1 is the newest).
@@ -75,9 +71,7 @@ impl CommandBar {
     pub fn new() -> Self {
         Self {
             input: LineInput::default(),
-            chosen: 0,
-            moved: false,
-            top: Cell::new(0),
+            completer: Completer::default(),
             note: Note::None,
             walk: None,
             scroll: 0,
@@ -97,42 +91,23 @@ impl CommandBar {
         complete::complete(self.input.value(), ctx)
     }
 
-    /// The rest of the chosen completion, if the typed word is its start:
-    /// shown as ghost text. A quoted value matches with or without its
-    /// opening quote typed; accepting adds the quote.
+    /// The rest of the chosen completion, shown as ghost text.
     fn ghost(&self, c: &Completion) -> Option<String> {
-        let cand = c.candidates.get(self.chosen).filter(|k| !k.placeholder)?;
-        let raw = &self.input.value()[start(c, cand)..];
-        let cand = &cand.text;
-        let rest = |text: &str| {
-            let n = raw.chars().count();
-            let head: String = text.chars().take(n).collect();
-            (text.chars().count() > n && head.to_lowercase() == raw.to_lowercase())
-                .then(|| text.chars().skip(n).collect::<String>())
-        };
-        rest(cand).or_else(|| {
-            cand.strip_prefix('\'')
-                .filter(|_| !raw.is_empty())
-                .and_then(rest)
-        })
+        self.completer.ghost(self.input.value(), c)
     }
 
     /// Replace the word with the chosen completion and a space.
     fn accept(&mut self, c: &Completion) -> bool {
-        // An argument's name only says what to type (NEX-153).
-        let Some(cand) = c.candidates.get(self.chosen).filter(|k| !k.placeholder) else {
+        let Some(line) = self.completer.accepted(self.input.value(), c) else {
             return false;
         };
-        let line = format!("{}{} ", &self.input.value()[..start(c, cand)], cand.text);
         self.input.set(&line);
         self.edited();
         true
     }
 
     fn edited(&mut self) {
-        self.chosen = 0;
-        self.moved = false;
-        self.top.set(0);
+        self.completer.reset();
         self.note = Note::None;
         self.walk = None;
     }
@@ -183,7 +158,7 @@ impl CommandBar {
             n => matches[n - 1].clone(),
         };
         self.input.set(&text);
-        self.chosen = 0;
+        self.completer.first();
         self.note = Note::None;
         if back > 0 || older {
             self.walk = Some((typed, back));
@@ -200,9 +175,7 @@ impl CommandBar {
         // The popup takes ↑ and ↓ while it shows. A walk through the
         // history goes on until the next edit.
         if (up || down) && n > 0 && self.walk.is_none() {
-            let at = self.chosen.min(n - 1);
-            self.chosen = if down { (at + 1) % n } else { (at + n - 1) % n };
-            self.moved = true;
+            self.completer.choose(down, n);
             return BarEvent::None;
         }
         match key.code {
@@ -233,7 +206,7 @@ impl CommandBar {
                 return BarEvent::None;
             }
             // Enter on a row chosen with ↑ or ↓ runs that row.
-            KeyCode::Enter if self.moved && self.accept(&c) => {
+            KeyCode::Enter if self.completer.moved() && self.accept(&c) => {
                 return BarEvent::Run(self.input.value().to_owned());
             }
             _ => {}
@@ -268,7 +241,7 @@ impl CommandBar {
         };
         frame.render_widget(Clear, line);
         let c = self.completion(ctx);
-        let ghost = self.ghost(&c).map(|g| Span::styled(g, theme.dim));
+        let ghost = self.ghost(&c).map(|g| Span::styled(clean(&g), theme.dim));
         self.input.render_with_ghost(
             frame,
             line,
@@ -296,24 +269,20 @@ impl CommandBar {
                     theme.dim,
                 )],
             ),
-            Note::None => self.popup(&c, room, space, theme),
+            Note::None => self.completer.popup(
+                &c,
+                room,
+                space,
+                theme,
+                "up/down choose · tab accepts · enter runs · esc closes",
+            ),
         };
         rows.truncate(space);
-        if rows.is_empty() {
-            return;
-        }
-        let height = u16::try_from(rows.len() + 1).unwrap_or(u16::MAX);
-        let panel = Rect {
-            y: line.y - height,
-            height,
+        let above = Rect {
+            height: area.height - 1,
             ..area
         };
-        frame.render_widget(Clear, panel);
-        let block = Block::new()
-            .borders(Borders::TOP)
-            .border_set(theme.icons.border)
-            .title(Line::styled(format!(" {title} "), theme.title));
-        frame.render_widget(Paragraph::new(rows).block(block), panel);
+        draw_panel(frame, above, &title, rows, theme);
     }
 
     /// The help's title and the rows that fit in `space`, from its scroll.
@@ -344,89 +313,12 @@ impl CommandBar {
             .collect();
         (title, rows)
     }
-
-    /// The popup's title and rows. The chosen row has the cursor glyph,
-    /// not only a colour; "n of m" says where it is when rows are hidden.
-    fn popup(
-        &self,
-        c: &Completion,
-        room: usize,
-        space: usize,
-        theme: &Theme,
-    ) -> (String, Vec<Line<'static>>) {
-        let n = c.candidates.len();
-        let shown = n.min(POPUP_ROWS).min(space);
-        if shown == 0 {
-            return (String::new(), Vec::new());
-        }
-        let chosen = self.chosen.min(n - 1);
-        let mut top = self.top.get().min(n - shown);
-        if chosen < top {
-            top = chosen;
-        } else if chosen >= top + shown {
-            top = chosen + 1 - shown;
-        }
-        self.top.set(top);
-        // A long recent line leaves room for the help column.
-        let name_w = c
-            .candidates
-            .iter()
-            .map(|k| width(&k.text))
-            .max()
-            .unwrap_or(0)
-            .min(room / 2);
-        // A tag column (`write`, NEX-153) when a row has one.
-        let tag_w = c
-            .candidates
-            .iter()
-            .filter_map(|k| k.tag.map(width))
-            .max()
-            .unwrap_or(0);
-        let rows = c
-            .candidates
-            .iter()
-            .enumerate()
-            .skip(top)
-            .take(shown)
-            .map(|(i, k)| {
-                let mark = if i == chosen { theme.icons.cursor } else { " " };
-                let name = if k.placeholder { theme.dim } else { theme.key };
-                let mut spans = vec![
-                    Span::styled(format!(" {mark} "), theme.key),
-                    Span::styled(fit(&k.text, name_w, theme.icons.ellipsis), name),
-                ];
-                if tag_w > 0 {
-                    let tag = k.tag.unwrap_or("");
-                    spans.push(Span::styled(format!("  {tag:<tag_w$}"), theme.warn));
-                }
-                spans.push(Span::styled(format!("  {}", clean(&k.help)), theme.dim));
-                let row = Line::from(spans);
-                if i == chosen {
-                    row.style(theme.selected)
-                } else {
-                    row
-                }
-            })
-            .collect();
-        let keys = "up/down choose · tab accepts · enter runs · esc closes";
-        let title = if shown < n {
-            format!("{} of {n} · {keys}", chosen + 1)
-        } else {
-            keys.to_owned()
-        };
-        (title, rows)
-    }
 }
 
 impl Default for CommandBar {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Where a candidate goes in the line: a recent line replaces all of it.
-fn start(c: &Completion, cand: &complete::Candidate) -> usize {
-    if cand.whole_line { 0 } else { c.start }
 }
 
 /// How a lookup is shown while it runs.
@@ -582,14 +474,18 @@ mod tests {
         assert_eq!(rows[0].text, "pr show o/r#1");
         assert_eq!(rows[0].help, "recent");
         bar.handle_key(key(KeyCode::Down), w.ctx());
-        assert_eq!(bar.chosen, 1);
+        assert_eq!(bar.completer.chosen(), 1);
         bar.handle_key(key(KeyCode::Up), w.ctx());
         bar.handle_key(key(KeyCode::Up), w.ctx());
-        assert_eq!(bar.chosen, rows.len() - 1, "wraps to the last row");
+        assert_eq!(
+            bar.completer.chosen(),
+            rows.len() - 1,
+            "wraps to the last row"
+        );
         bar.handle_key(ctrl('n'), w.ctx());
         bar.handle_key(ctrl('n'), w.ctx());
         bar.handle_key(ctrl('p'), w.ctx());
-        assert_eq!(bar.chosen, 0);
+        assert_eq!(bar.completer.chosen(), 0);
         bar.handle_key(key(KeyCode::Down), w.ctx());
         assert_eq!(bar.value(), "", "choosing changes no text");
         assert_eq!(
