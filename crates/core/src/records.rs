@@ -1128,6 +1128,94 @@ pub struct ThreadsEnd {
     pub next: Option<String>,
 }
 
+// `ngt xray pr` (NEX-33)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum XrayRecord {
+    Meta(XrayMeta),
+    Commit(Box<XrayCommit>),
+    Gone(XrayThreads),
+    NotKnown(XrayThreads),
+    End(OneEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    pub pr: String,
+    /// When the PR's detail (with its threads) was read.
+    pub synced_at_ms: Option<i64>,
+    /// When the commit list was read.
+    pub commits_read_at_ms: i64,
+    /// The PR's head the commit list was read for.
+    pub commits_head: String,
+    /// Whether that is the PR's head as last read; `unknown` when the
+    /// stored PR names no head.
+    pub commits_current: OrUnknown<bool>,
+    /// The commits GitHub counts, and how many it listed (at most 250).
+    pub commits_total: u64,
+    pub commits_listed: usize,
+    pub commits_complete: bool,
+    /// The review threads the host counts, and those stored (at most
+    /// 100); the records place only the stored ones.
+    pub threads_total: u64,
+    pub threads_stored: usize,
+    pub threads_complete: bool,
+    /// Stored threads that are not resolved.
+    pub open_threads: usize,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// One commit of the PR, oldest first, with the threads written on it.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayCommit {
+    /// Its place in the list, from 1 (the oldest).
+    pub position: usize,
+    pub oid: String,
+    /// The first line of its message.
+    pub headline: String,
+    /// The git author's name; `null`: none given.
+    pub author: Option<String>,
+    /// The GitHub account GitHub links to the author; `null`: none.
+    pub author_login: Option<String>,
+    pub authored_at_ms: Option<i64>,
+    pub committed_at_ms: i64,
+    pub additions: u64,
+    pub deletions: u64,
+    /// The files it changes, as GitHub counts them; `unknown` when it
+    /// does not.
+    pub files: OrUnknown<u64>,
+    pub threads: usize,
+    pub open_threads: usize,
+    /// The node IDs (`PRRT_…`) of its threads.
+    pub thread_ids: Vec<String>,
+    pub trust: Trust,
+}
+
+/// Threads that are under no listed commit: `gone`, written on a commit
+/// that is no longer in the PR (a force push); `not_known`, written on a
+/// commit ngt does not know.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayThreads {
+    /// `gone`: the commit's oid. `null` for `not_known`.
+    pub oid: Option<String>,
+    /// `not_known` only: `not_read` (stored before ngt read thread
+    /// commits; `--sync` tells), `no_commit` (GitHub names none),
+    /// `beyond_list` (GitHub cut the list at 250 commits) or `old_list`
+    /// (the commits were read for an older head, or the PR's head is not
+    /// known). `null` for `gone`.
+    pub why: Option<&'static str>,
+    pub threads: usize,
+    pub open_threads: usize,
+    pub thread_ids: Vec<String>,
+    pub trust: Trust,
+}
+
 // `ngt watch pr`
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -1211,6 +1299,7 @@ pub const COMMANDS: &[&str] = &[
     "pr status",
     "pr overlap",
     "pr threads",
+    "xray pr",
     "ci rerun",
     "ci failures",
     "sync",
@@ -1267,6 +1356,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "pr status" => generator().into_root_schema_for::<PrStatusRecord>(),
         "pr overlap" => generator().into_root_schema_for::<OverlapRecord>(),
         "pr threads" => generator().into_root_schema_for::<ThreadsRecord>(),
+        "xray pr" => generator().into_root_schema_for::<XrayRecord>(),
         "ci rerun" => generator().into_root_schema_for::<RerunRecord>(),
         "ci failures" => generator().into_root_schema_for::<FailuresRecord>(),
         "watch pr" => generator().into_root_schema_for::<WatchRecord>(),

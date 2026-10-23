@@ -237,6 +237,25 @@ pub trait Provider {
         reviewed: &crate::review::ReviewedAt,
     ) -> impl Future<Output = Result<crate::review::SinceReview>> + Send;
 
+    /// A PR's commits, oldest first, by the PR's node ID (NEX-33): every
+    /// page, up to the host's cap (`xray::MAX_COMMITS`), as one snapshot
+    /// of its head. `started_ms` is when the read started.
+    fn pr_commits(
+        &self,
+        node_id: &str,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::xray::CommitList>> + Send;
+
+    /// The files one commit of a repo changes (NEX-33), up to the host's
+    /// cap (`xray::MAX_COMMIT_FILES`). `started_ms` is when the read
+    /// started.
+    fn commit_files(
+        &self,
+        full_name: &str,
+        oid: &str,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::xray::CommitFiles>> + Send;
+
     /// What a write on this PR depends on, read just before it (NEX-37).
     /// `login`: a person to ask for a review; the people the repo can
     /// assign are then searched for it, not only the first page (NEX-167).
@@ -498,6 +517,23 @@ impl<P: Provider> Provider for Guarded<P> {
         reviewed: &crate::review::ReviewedAt,
     ) -> impl Future<Output = Result<crate::review::SinceReview>> + Send {
         self.inner.since_review(node_id, reviewed)
+    }
+
+    fn pr_commits(
+        &self,
+        node_id: &str,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::xray::CommitList>> + Send {
+        self.inner.pr_commits(node_id, started_ms)
+    }
+
+    fn commit_files(
+        &self,
+        full_name: &str,
+        oid: &str,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::xray::CommitFiles>> + Send {
+        self.inner.commit_files(full_name, oid, started_ms)
     }
 
     fn write_context(

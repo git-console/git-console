@@ -4358,3 +4358,299 @@ mod latest_release {
         }
     }
 }
+
+/// NEX-33: a PR's commits and a commit's files, against the real client.
+/// Every failed read leaves the stored tree as it was.
+mod xray {
+    use super::*;
+    use ngt_core::cache::{Cache, Owner};
+    use ngt_core::xray::Stored;
+    use wiremock::matchers::query_param;
+
+    const PR_NODE: &str = "PR_kwDOI9DLB86fmbyr";
+    const COMMIT: &str = "d383856fdf7fca8583bfcc551182a88ed8cbfdfa";
+    const COMMIT_PATH: &str =
+        "/repos/ratatui/ratatui/commits/d383856fdf7fca8583bfcc551182a88ed8cbfdfa";
+
+    fn fixture(name: &str) -> Value {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn clock() -> i64 {
+        1_000
+    }
+
+    fn client(server: &MockServer, pacing: Pacing) -> GitHub {
+        GitHub::new(
+            Client::for_local_test(
+                &format!("{}/graphql", server.uri()),
+                SecretString::from(TOKEN.to_owned()),
+                pacing,
+            )
+            .unwrap(),
+        )
+    }
+
+    /// The commit list's answer split after `first` commits: page one
+    /// with a cursor, page two without; `head` replaces page two's head.
+    fn pages(first: usize, head: Option<&str>) -> (Value, Value) {
+        let all = fixture("pr_commits_ratatui_1997.json");
+        let node = &all["data"]["node"];
+        let nodes = node["commits"]["nodes"].as_array().unwrap();
+        let page = |part: &[Value], next: Option<&str>, head: &Value| {
+            json!({ "data": { "node": {
+                "__typename": "PullRequest", "headRefOid": head,
+                "commits": { "totalCount": nodes.len(),
+                    "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next },
+                    "nodes": part } } } })
+        };
+        let head2 = head.map_or(node["headRefOid"].clone(), |h| json!(h));
+        (
+            page(&nodes[..first], Some("Y3Vyc29yOjU= 1"), &node["headRefOid"]),
+            page(&nodes[first..], None, &head2),
+        )
+    }
+
+    async fn mount_pages(server: &MockServer, one: Value, two: ResponseTemplate) {
+        Mock::given(method("POST"))
+            .and(body_string_contains("changedFilesIfAvailable"))
+            .and(body_partial_json(json!({ "variables": { "after": null } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(one))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("changedFilesIfAvailable"))
+            .and(body_partial_json(
+                json!({ "variables": { "id": PR_NODE, "after": "Y3Vyc29yOjU= 1" } }),
+            ))
+            .respond_with(two)
+            .mount(server)
+            .await;
+    }
+
+    /// Two pages are one list, oldest first; the cursor goes only as a
+    /// variable (it holds a space).
+    #[tokio::test]
+    async fn commit_pages_are_one_list() {
+        let (server, gh) = setup().await;
+        let (one, two) = pages(5, None);
+        mount_pages(&server, one, ResponseTemplate::new(200).set_body_json(two)).await;
+        let list = gh.pr_commits(PR_NODE, 7).await.unwrap();
+        assert_eq!((list.commits.len(), list.total), (8, 8));
+        assert!(list.complete());
+        assert_eq!(list.commits.last().unwrap().oid, list.head_oid);
+        assert_eq!(list.fetched_at_ms, 7);
+    }
+
+    /// A push while the pages are read would mix two lists: it fails.
+    #[tokio::test]
+    async fn a_push_between_pages_fails_the_read() {
+        let (server, gh) = setup().await;
+        let (one, two) = pages(5, Some(&"f".repeat(40)));
+        mount_pages(&server, one, ResponseTemplate::new(200).set_body_json(two)).await;
+        let err = gh.pr_commits(PR_NODE, 7).await.unwrap_err();
+        assert!(err.to_string().contains("changed while"), "{err}");
+    }
+
+    /// A commit's files over two pages; a page for another commit fails;
+    /// a list that reaches GitHub's 10 pages is cut, never whole.
+    #[tokio::test]
+    async fn commit_files_are_paged_and_cut_at_the_cap() {
+        let (server, gh) = setup().await;
+        let mut answer = fixture("commit_files_ratatui_d383856.json");
+        let all = answer["files"].as_array().unwrap().clone();
+        answer["files"] = Value::Array(all[..3].to_vec());
+        Mock::given(method("GET"))
+            .and(path(COMMIT_PATH))
+            .and(query_param("page", "1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("link", format!("<{COMMIT_PATH}?page=2>; rel=\"next\""))
+                    .set_body_json(answer.clone()),
+            )
+            .mount(&server)
+            .await;
+        answer["files"] = Value::Array(all[3..].to_vec());
+        Mock::given(method("GET"))
+            .and(path(COMMIT_PATH))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer.clone()))
+            .mount(&server)
+            .await;
+        let files = gh.commit_files("ratatui/ratatui", COMMIT, 7).await.unwrap();
+        assert!(files.complete);
+        let paths: Vec<&str> = files.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths.len(), 5);
+        assert_eq!(paths[0], "examples/apps/demo2/src/tabs/about.rs");
+        assert_eq!(paths[4], "examples/apps/popup/src/main.rs");
+
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path(COMMIT_PATH))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("link", format!("<{COMMIT_PATH}?page=9>; rel=\"next\""))
+                    .set_body_json(answer.clone()),
+            )
+            .expect(10)
+            .mount(&server)
+            .await;
+        let files = gh.commit_files("ratatui/ratatui", COMMIT, 7).await.unwrap();
+        assert!(!files.complete, "a 10th page with a next link is cut");
+
+        // GitHub stops at 3,000 files and may say no more: still cut.
+        let (server, gh) = setup().await;
+        let mut full = answer.clone();
+        let one = all[0].clone();
+        full["files"] = Value::Array(vec![one; 3_000]);
+        Mock::given(method("GET"))
+            .and(path(COMMIT_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(full))
+            .mount(&server)
+            .await;
+        let files = gh.commit_files("ratatui/ratatui", COMMIT, 7).await.unwrap();
+        assert_eq!(files.files.len(), 3_000);
+        assert!(!files.complete, "the cap proves nothing");
+
+        let (server, gh) = setup().await;
+        answer["sha"] = json!("e".repeat(40));
+        Mock::given(method("GET"))
+            .and(path(COMMIT_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let err = gh
+            .commit_files("ratatui/ratatui", COMMIT, 7)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("another commit"), "{err}");
+    }
+
+    /// A scratch cache with ratatui#1997, its commits and one commit's
+    /// files stored from real answers.
+    async fn stored_tree(name: &str) -> (std::path::PathBuf, Cache, ngt_proto::PrId, Stored) {
+        let dir = std::env::temp_dir().join(format!("ngt-xray-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: ngt_proto::Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "reader".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("fragment Detail"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("pr_detail_ratatui_1997.json")),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("changedFilesIfAvailable"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("pr_commits_ratatui_1997.json")),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(COMMIT_PATH))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(fixture("commit_files_ratatui_d383856.json")),
+            )
+            .mount(&server)
+            .await;
+        let target = ngt_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
+        // The CLI's `--sync` (detail, then commits) stores a PR the cache
+        // did not hold.
+        ngt_core::agent::read_xray(&gh, &cache, &target, clock)
+            .await
+            .unwrap();
+        let id = ngt_core::agent::find_pr(&cache, &target)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            ngt_core::xray::read_files(&gh, &cache, &id, "ratatui/ratatui", COMMIT, clock)
+                .await
+                .unwrap()
+        );
+        let stored = cache.xray(id.clone()).await.unwrap();
+        assert_eq!(stored.commits.as_ref().unwrap().commits.len(), 8);
+        assert_eq!(stored.files[COMMIT].files.len(), 5);
+        (dir, cache, id, stored)
+    }
+
+    /// AGENTS.md's failure paths for both reads: a second page that
+    /// fails, 403, 429, a timeout and malformed JSON. Each is an error
+    /// with its code, and the stored commits and files stay as they were.
+    #[tokio::test]
+    async fn failed_reads_keep_the_stored_tree() {
+        let (dir, cache, id, before) = stored_tree("failures").await;
+        let fast_timeout = Pacing {
+            request_timeout: Duration::from_millis(150),
+            ..fast()
+        };
+        let slow = ResponseTemplate::new(200)
+            .set_body_json(json!({}))
+            .set_delay(Duration::from_secs(1));
+        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Pacing)> = vec![
+            (
+                "403",
+                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                ErrorCode::Host,
+                fast(),
+            ),
+            (
+                "429",
+                ResponseTemplate::new(429).set_body_string("slow down"),
+                ErrorCode::RateLimited,
+                fast(),
+            ),
+            ("timeout", slow, ErrorCode::Network, fast_timeout),
+            (
+                "malformed",
+                ResponseTemplate::new(200).set_body_string("{\"data\": {\"node\": "),
+                ErrorCode::Host,
+                fast(),
+            ),
+        ];
+        for (name, answer, code, pacing) in cases {
+            let server = MockServer::start().await;
+            Mock::given(wiremock::matchers::any())
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+            let gh = client(&server, pacing);
+            let e = ngt_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code(), code, "commits, {name}: {e}");
+            let e = ngt_core::xray::read_files(&gh, &cache, &id, "ratatui/ratatui", COMMIT, clock)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code(), code, "files, {name}: {e}");
+            assert_eq!(cache.xray(id.clone()).await.unwrap(), before, "{name}");
+        }
+        // A second page that fails after the first was read.
+        let server = MockServer::start().await;
+        let (one, _) = pages(5, None);
+        mount_pages(&server, one, ResponseTemplate::new(502)).await;
+        let gh = client(&server, fast());
+        let e = ngt_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Host, "{e}");
+        assert_eq!(
+            cache.xray(id.clone()).await.unwrap(),
+            before,
+            "partial page"
+        );
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

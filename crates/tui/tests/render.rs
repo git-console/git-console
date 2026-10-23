@@ -879,6 +879,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         detail: Some(PrDetailView {
             stack_layers: None,
             pr_updated_at_ms: None,
+            thread_commits: Default::default(),
             merge_oid: Some(None),
             head_sha: None,
             fetched_at_ms: NOW - fetched_ago,
@@ -2461,7 +2462,7 @@ fn bar_popup(icons: IconSet) -> Harness {
 fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
-    assert!(screen.contains(" 9 of 11 · up/down choose"), "{screen}");
+    assert!(screen.contains(" 9 of 12 · up/down choose"), "{screen}");
     assert!(screen.contains("› ci"), "{screen}");
     insta::assert_snapshot!(screen);
 }
@@ -6205,6 +6206,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ("activity", activity_view::opened(IconSet::Unicode)),
         ("landed", landed_view::opened(IconSet::Unicode)),
         ("overlap", change_areas::shown(IconSet::Unicode)),
+        ("tree", xray_view::unfolded(IconSet::Unicode)),
         ("confirm", {
             let mut h = writes::loaded();
             h.press(KeyCode::Char('v'));
@@ -11019,4 +11021,338 @@ fn a_description_heading_is_not_shown_twice() {
     assert!(screen.contains("Adds a mutex."), "{screen}");
     let screen = opened_with(view("## Summary\n\nAdds a mutex.")).screen(120, 40);
     assert!(screen.contains("Summary"), "{screen}");
+}
+
+/// NEX-33: `:xray pr` and `T`: the PR as a tree of commits, files and
+/// threads, each node with its open threads.
+mod xray_view {
+    use super::*;
+    use ngt_core::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
+
+    pub(super) fn oid(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn commit(c: char, headline: &str, files: Option<u64>) -> Commit {
+        Commit {
+            oid: oid(c),
+            headline: headline.into(),
+            author_name: Some("Lena S".into()),
+            author_login: (c != 'c').then(|| "lena-s".into()),
+            authored_at_ms: Some(NOW - 3 * DAY),
+            committed_at_ms: NOW - 2 * DAY,
+            additions: 12,
+            deletions: 3,
+            changed_files: files,
+        }
+    }
+
+    /// The queue's first PR with three threads: one on commit b, one on a
+    /// commit a force push removed, one stored before thread commits.
+    fn pr() -> PrView {
+        let mut v = with_detail(MIN);
+        let d = v.detail.as_mut().unwrap();
+        let mut old = d.threads[0].clone();
+        old.node_id = "T_3".into();
+        old.path = "src/old.rs".into();
+        old.comments.truncate(1);
+        // A suggestion: its row shows the words after the fence.
+        old.comments[0].body = "```suggestion\nlet guard = lock.lock();\n```".into();
+        d.threads.push(old);
+        d.threads_total = 3;
+        d.thread_commits = [
+            ("T_1".to_owned(), Some(oid('b'))),
+            ("T_2".to_owned(), Some(oid('9'))),
+        ]
+        .into();
+        if let Some(x) = v.summary.details.as_mut() {
+            x.head_sha = Some(oid('c'));
+        }
+        v
+    }
+
+    pub(super) fn stored() -> Stored {
+        let file = |path: &str, status: &str, adds| CommitFile {
+            path: path.into(),
+            previous_path: None,
+            status: ngt_core::diff::FileStatus::parse(status),
+            additions: adds,
+            deletions: 1,
+        };
+        Stored {
+            commits: Some(CommitList {
+                head_oid: oid('c'),
+                commits: vec![
+                    commit('a', "Add the session lock", Some(2)),
+                    commit('b', "Hold the lock only across the read", Some(2)),
+                    commit('c', "Say why in the docs", None),
+                ],
+                total: 3,
+                fetched_at_ms: NOW - MIN,
+            }),
+            files: [(
+                oid('b'),
+                CommitFiles {
+                    files: vec![
+                        file("src/session.rs", "modified", 2),
+                        file("src/lock.rs", "added", 3),
+                    ],
+                    complete: true,
+                    fetched_at_ms: NOW - MIN,
+                },
+            )]
+            .into(),
+        }
+    }
+
+    /// The PR view, `T`, and the session's answer.
+    pub(super) fn tree(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(pr())));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('T'));
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Xray { id, refresh: false } => Some(id),
+                _ => None,
+            })
+            .expect("T asks for the tree");
+        h.app.update(&Update::Xray {
+            id,
+            stored: std::sync::Arc::new(stored()),
+            reading: false,
+            files_of: None,
+        });
+        h
+    }
+
+    /// Commit b, the gone commit and the unknown threads unfolded.
+    pub(super) fn unfolded(icons: IconSet) -> Harness {
+        let mut h = tree(icons);
+        for k in "jl"
+            .chars()
+            .chain("jjjjj".chars())
+            .chain("lG".chars())
+            .chain(['l'])
+        {
+            h.press(KeyCode::Char(k));
+        }
+        h
+    }
+
+    #[test]
+    fn tree_80x24() {
+        insta::assert_snapshot!(unfolded(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn tree_200x50() {
+        insta::assert_snapshot!(unfolded(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn tree_ascii_80x24() {
+        insta::assert_snapshot!(unfolded(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// Folded, each commit counts its open threads; the gone commit and
+    /// the unknown ones are their own nodes, never under another commit.
+    #[test]
+    fn every_node_counts_its_open_threads() {
+        let screen = tree(IconSet::Unicode).screen(120, 24);
+        let line = |text: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(text))
+                .unwrap_or_else(|| panic!("no `{text}` in\n{screen}"))
+                .to_owned()
+        };
+        assert!(line("3 commits · 3 threads, 2 open").contains("#4812"));
+        assert!(line("Hold the lock").contains("◉ 1 open"));
+        assert!(!line("Add the session lock").contains('◉'));
+        assert!(line("no longer in the PR").contains("✓ 1"));
+        assert!(line("commit not known").contains("◉ 1 open"));
+        assert!(
+            line("Say why in the docs").contains("? files"),
+            "unknown, never 0"
+        );
+        assert!(line("commits read 1m ago").starts_with("\" commits read"));
+    }
+
+    /// The first unfold of a commit reads its files, once; a failure says
+    /// so under the commit and Enter tries again.
+    #[test]
+    fn unfolding_a_commit_reads_its_files() {
+        let mut h = tree(IconSet::Unicode);
+        h.press(KeyCode::Char('l'));
+        let asked = |h: &mut Harness| {
+            commands_of(h)
+                .into_iter()
+                .filter(|c| matches!(c, Command::CommitFiles { .. }))
+                .count()
+        };
+        assert_eq!(asked(&mut h), 1);
+        assert!(h.screen(100, 24).contains("reading files"));
+        h.press(KeyCode::Char('h'));
+        h.press(KeyCode::Char('l'));
+        assert_eq!(asked(&mut h), 0, "read once while it runs");
+        let id = with_detail(MIN).summary.id;
+        h.app.update(&Update::XrayFailed {
+            id,
+            oid: Some(oid('a')),
+            message: "rate limited by github.com".into(),
+        });
+        assert!(
+            h.screen(120, 24)
+                .contains("reading files failed: rate limited")
+        );
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert_eq!(asked(&mut h), 1, "enter tries again");
+    }
+
+    /// Enter on a thread opens the diff at its line with the thread open
+    /// and chosen; Enter on a file opens the diff at the file.
+    #[test]
+    fn enter_opens_the_diff_at_a_thread_or_file() {
+        let mut h = unfolded(IconSet::Unicode);
+        // Back to commit b's first thread: b, its file, the thread.
+        h.press(KeyCode::Char('g'));
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "Diff");
+        let id = with_detail(MIN).summary.id;
+        h.app.update(&Update::Diff {
+            id: id.clone(),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            current: true,
+        });
+        let screen = h.screen(120, 30);
+        // The reply shows only in an open thread; its folded row has the
+        // first words alone.
+        assert!(
+            screen.contains("Good catch, moving it."),
+            "the thread is open:\n{screen}"
+        );
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), xray_name());
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "Diff");
+    }
+
+    fn xray_name() -> &'static str {
+        ngt_tui::components::xray::NAME
+    }
+
+    /// `o` opens the commit under the cursor, also one that left the PR;
+    /// on threads whose commit is not known, the PR's Commits tab.
+    #[test]
+    fn o_opens_the_commit_or_the_pr() {
+        let mut h = tree(IconSet::Unicode);
+        let _ = browsed(&mut h);
+        h.press(KeyCode::Char('o'));
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Char('o'));
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('o'));
+        let repo = "org/api-gateway".to_owned();
+        assert_eq!(
+            browsed(&mut h),
+            [
+                ngt_core::web::Page::Commit {
+                    repo: repo.clone(),
+                    oid: oid('a')
+                },
+                ngt_core::web::Page::PrCommits {
+                    repo: repo.clone(),
+                    number: 4812,
+                },
+                ngt_core::web::Page::Commit {
+                    repo,
+                    oid: oid('9')
+                },
+            ]
+        );
+    }
+
+    /// A failed read of the commits stays on screen when a commit's
+    /// files arrive; only the commits' own answer clears it.
+    #[test]
+    fn a_files_answer_keeps_the_commits_error() {
+        let mut h = tree(IconSet::Unicode);
+        let id = with_detail(MIN).summary.id;
+        h.app.update(&Update::XrayFailed {
+            id: id.clone(),
+            oid: None,
+            message: "rate limited by github.com".into(),
+        });
+        let files = |reading: bool| Update::Xray {
+            id: id.clone(),
+            stored: std::sync::Arc::new(stored()),
+            reading,
+            files_of: Some(oid('a')),
+        };
+        h.app.update(&files(false));
+        let screen = h.screen(120, 24);
+        assert!(screen.contains("reading the commits failed"), "{screen}");
+        assert!(
+            screen.lines().next().unwrap().contains("failed"),
+            "{screen}"
+        );
+        h.app.update(&files(true));
+        assert!(h.screen(120, 24).contains("reading the commits failed"));
+        h.app.update(&Update::Xray {
+            id,
+            stored: std::sync::Arc::new(stored()),
+            reading: false,
+            files_of: None,
+        });
+        let screen = h.screen(120, 24);
+        assert!(!screen.contains("reading the commits failed"), "{screen}");
+    }
+
+    /// Back from the tree tells the session, so a new head of the PR no
+    /// longer reads its commits.
+    #[test]
+    fn leaving_the_tree_tells_the_session() {
+        let mut h = tree(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        let id = with_detail(MIN).summary.id;
+        assert!(commands_of(&mut h).contains(&Command::XrayLeft(id)));
+    }
+
+    /// `:xray pr` finds the PR, then opens its tree.
+    #[test]
+    fn the_bar_opens_the_tree() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(':'));
+        for c in "xray pr org/api-gateway#4812".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Find(t) => Some(t),
+                _ => None,
+            })
+            .expect("the bar finds the PR");
+        h.app.update(&Update::Found {
+            target,
+            pr: Box::new(queue()[0].clone()),
+        });
+        assert_eq!(h.app.view_name(), xray_name());
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Xray { refresh: false, .. }))
+        );
+        assert!(h.screen(100, 24).contains("reading commits"));
+    }
 }

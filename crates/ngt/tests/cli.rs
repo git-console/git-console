@@ -1252,6 +1252,68 @@ mod agent {
         }
     }
 
+    /// NEX-33: `xray pr` from a real stored detail and commit list
+    /// (ratatui/ratatui#1997): 8 commits with their threads, 3 threads
+    /// whose commit a force push removed, headlines cleaned.
+    #[test]
+    fn xray_pr_json_is_golden() {
+        let sb = Sandbox::new("agent-xray");
+        let store = events(&sb);
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_ratatui_1997.json"
+        ));
+        store.store_commits(
+            "ratatui/ratatui",
+            1997,
+            include_str!("../../github/tests/fixtures/pr_commits_ratatui_1997.json"),
+        );
+        let out = sb.run(&["xray", "pr", "ratatui/ratatui#1997", "--json"], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for key in ["read_at_ms", "synced_at_ms", "commits_read_at_ms"] {
+            v["meta"][key] = "[time]".into();
+        }
+        insta::assert_json_snapshot!(v);
+    }
+
+    /// Without a stored detail, or without stored commits: `not_found`
+    /// with the hint to sync. Paging flags are usage errors.
+    #[test]
+    fn xray_pr_says_what_to_do() {
+        let sb = Sandbox::new("agent-xray-wrong");
+        let store = events(&sb);
+        let out = sb.run(&["xray", "pr", "ratatui/ratatui#1997", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_ratatui_1997.json"
+        ));
+        let out = sb.run(&["xray", "pr", "ratatui/ratatui#1997", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        let message = json_error(&out)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            message.contains("commits") && message.contains("--sync"),
+            "{message}"
+        );
+        for args in [
+            &["xray", "pr", "ratatui/ratatui#1997", "--limit", "5"][..],
+            &["xray", "pr", "ratatui/ratatui#1997", "--fields", "oid"],
+            &["xray", "pr", "ratatui/ratatui#1997", "--after", "x"],
+            &["xray", "pr", "not a pr"],
+            &["xray", "pr"],
+        ] {
+            let out = sb.run(args, &[]);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        }
+    }
+
     /// Without a stored detail: `not_found` with the hint to sync. Paging
     /// flags, and a PR on another host, are refused.
     #[test]
@@ -2336,6 +2398,8 @@ mod mcp {
         let vars = &body["variables"];
         let kind = if query.trim_start().starts_with("mutation") {
             "mutation"
+        } else if query.contains("changedFilesIfAvailable") {
+            "commits"
         } else if vars.get("number").is_some() {
             "pr"
         } else if vars.get("id").is_some() {
@@ -2359,6 +2423,17 @@ mod mcp {
                 );
             }
             "pr" => serde_json::json!({ "repository": { "pullRequest": s.node } }),
+            // NEX-33: one commit, the head.
+            "commits" => serde_json::json!({ "node": {
+                "__typename": "PullRequest", "headRefOid": s.head,
+                "commits": { "totalCount": 1,
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [ { "commit": {
+                        "oid": s.head, "messageHeadline": "Fix the build",
+                        "committedDate": "2026-10-01T10:00:00Z",
+                        "authoredDate": "2026-10-01T09:00:00Z",
+                        "additions": 3, "deletions": 1, "changedFilesIfAvailable": null,
+                        "author": { "name": "Octo Cat", "user": { "login": "octocat" } } } } ] } } }),
             "context" => serde_json::json!({
                 "viewer": { "login": fixture::LOGIN },
                 "node": {
@@ -2398,6 +2473,46 @@ mod mcp {
             v[k] = x.clone();
         }
         v
+    }
+
+    /// NEX-33: `xray pr --sync` reads the PR and its commits; a read that
+    /// fails says so with its exit status, and the stored commits stay.
+    #[test]
+    fn xray_pr_syncs_and_a_failed_sync_keeps_the_cache() {
+        let sb = Sandbox::new("xray-sync");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let pr = "cli/cli#13798";
+        let out = sb.run(&["xray", "pr", pr, "--sync", "--json"], &env);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["items"][0]["oid"], gh.head().as_str());
+        assert_eq!(v["items"][0]["files"], "unknown");
+        assert_eq!(v["meta"]["commits_current"], true);
+        assert!(gh.requests().contains(&"commits"), "{:?}", gh.requests());
+        let cached = || {
+            let out = sb.run(&["xray", "pr", pr, "--json"], &[]);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            (v["items"].clone(), v["meta"]["commits_read_at_ms"].clone())
+        };
+        let before = cached();
+        for (status, header, code, exit) in [
+            (429, Some(("retry-after", "30")), "rate_limited", 5),
+            (502, None, "host", 1),
+        ] {
+            gh.fail_next(
+                "commits",
+                status,
+                header,
+                serde_json::json!({ "message": "no" }),
+            );
+            let out = sb.run(&["xray", "pr", pr, "--sync", "--json"], &env);
+            assert_eq!(out.status.code(), Some(exit), "{out:?}");
+            assert_eq!(json_error(&out)["error"]["code"], code);
+            assert_eq!(cached(), before, "{code}: the stored commits stay");
+        }
     }
 
     /// NEX-174 phase 2: `pr_write_send` exists only with

@@ -182,6 +182,11 @@ pub async fn source(
                 .await?;
                 tracing::info!("PR detail read once for a command");
             }
+            ngt_cli::Fetch::Xray(target) => {
+                ngt_core::agent::read_xray(&c.provider, &c.cache, target, ngt_core::time::now_ms)
+                    .await?;
+                tracing::info!("PR detail and commits read for a command");
+            }
             ngt_cli::Fetch::Pr(target) => {
                 ngt_core::agent::fetch_pr(&c.provider, &c.cache, target, ngt_core::time::now_ms)
                     .await?;

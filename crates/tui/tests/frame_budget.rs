@@ -1300,6 +1300,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
             requested_total: 0,
             threads: vec![],
             threads_total: 0,
+            thread_commits: Default::default(),
             merge_oid: None,
             opinions: None,
             conversation: None,
@@ -1503,6 +1504,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         requested_total: 0,
         threads: vec![],
         threads_total: 0,
+        thread_commits: Default::default(),
         merge_oid: None,
         opinions: None,
         conversation: None,
@@ -1695,6 +1697,7 @@ fn job_log_budget(text: String) {
                 requested_total: 0,
                 threads: vec![],
                 threads_total: 0,
+                thread_commits: Default::default(),
                 merge_oid: None,
                 opinions: None,
                 conversation: None,
@@ -2039,6 +2042,186 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
          median {median:?}, p99 {p99:?}",
         map.groups.len()
     );
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// NEX-33: the tree at its limits: 250 commits (GitHub lists no more),
+/// 300 threads with long first comments spread over them, a gone commit
+/// and unknown ones, every commit's files read (one commit with 3,000,
+/// GitHub's cap, the others 30), every commit unfolded. The arrival (a
+/// new tree built) and each key, folds too, stay inside the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_tree_repaints_within_budget() {
+    use ngt_core::cache::{CommentRecord, PrView, ThreadRecord};
+    use ngt_core::session::Update;
+    use ngt_core::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_every_thread_arrived();
+    let oid = |c: u64| format!("{c:040x}");
+    let threads: Vec<ThreadRecord> = (0..300)
+        .map(|t| ThreadRecord {
+            node_id: format!("PRRT_{t}"),
+            path: format!("src/module_{}/file_{}.rs", t % 7, t % 30),
+            line: Some(10 + t),
+            original_line: Some(10 + t),
+            start_line: None,
+            diff_side: Some("RIGHT".into()),
+            is_resolved: t % 3 == 0,
+            is_outdated: t % 5 == 0,
+            comments: vec![CommentRecord {
+                db_id: t + 1,
+                author_login: Some(format!("reviewer{}", t % 5)),
+                author_is_bot: false,
+                body: "This needs a lock around the refresh, or the token races. ".repeat(40),
+                created_at_ms: queue::NOW - t as i64 * 60_000,
+                diff_hunk: String::new(),
+                author_association: None,
+                state: None,
+                minimized: None,
+                minimized_reason: None,
+            }],
+            comments_total: 4,
+            viewer_can_resolve: None,
+            viewer_can_unresolve: None,
+        })
+        .collect();
+    // Most on a listed commit; some on a gone one, some not asked.
+    let thread_commits = threads
+        .iter()
+        .enumerate()
+        .filter(|(t, _)| t % 50 != 7)
+        .map(|(t, th)| {
+            let c = if t % 40 == 3 { 9_999 } else { t as u64 % 250 };
+            (th.node_id.clone(), Some(oid(c)))
+        })
+        .collect();
+    let mut pr = PrView {
+        summary: queue::pr(0),
+        body: String::new(),
+        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
+        node_id: "PR_0".into(),
+        detail: None,
+        since_review: None,
+        landing: None,
+        files: None,
+        overlap: None,
+    };
+    let mut detail = ngt_core::cache::PrDetailView {
+        stack_layers: None,
+        pr_updated_at_ms: None,
+        fetched_at_ms: queue::NOW,
+        head_sha: Some(oid(249)),
+        checks: vec![],
+        checks_total: 0,
+        events_known: true,
+        merge: None,
+        reviews: vec![],
+        requested_reviewers: vec![],
+        requested_total: 0,
+        threads,
+        threads_total: 300,
+        thread_commits,
+        merge_oid: Some(None),
+        checks_at_ms: queue::NOW,
+        opinions: None,
+        conversation: None,
+    };
+    detail.head_sha = Some(oid(249));
+    pr.detail = Some(detail);
+    app.update(&Update::Pr(Box::new(pr.clone())));
+    app.handle_key(KeyEvent::from(KeyCode::Char('T')));
+    let commits: Vec<Commit> = (0..250)
+        .map(|c| Commit {
+            oid: oid(c),
+            headline: format!("Commit {c}: move the refresh lock out of the hot path, again"),
+            author_name: Some("Lena Schmidt".into()),
+            author_login: Some(format!("author{}", c % 4)),
+            authored_at_ms: Some(queue::NOW - c as i64 * 3_600_000),
+            committed_at_ms: queue::NOW,
+            additions: c * 3,
+            deletions: c,
+            changed_files: Some(if c == 0 { 3_000 } else { 30 }),
+        })
+        .collect();
+    let files = (0..250)
+        .map(|c| {
+            (
+                oid(c),
+                CommitFiles {
+                    files: (0..if c == 0 { 3_000 } else { 30 })
+                        .map(|f| CommitFile {
+                            path: format!("src/module_{}/file_{f}.rs", f % 7),
+                            previous_path: None,
+                            status: ngt_core::diff::FileStatus::Modified,
+                            additions: f,
+                            deletions: 1,
+                        })
+                        .collect(),
+                    complete: true,
+                    fetched_at_ms: queue::NOW,
+                },
+            )
+        })
+        .collect();
+    let stored = std::sync::Arc::new(Stored {
+        commits: Some(CommitList {
+            head_oid: oid(249),
+            commits,
+            total: 250,
+            fetched_at_ms: queue::NOW,
+        }),
+        files,
+    });
+    let arrive = Update::Xray {
+        id: pr.summary.id.clone(),
+        stored,
+        reading: false,
+        files_of: None,
+    };
+    app.update(&arrive);
+    // Unfold every group from the last one up: a folded group above is
+    // one row.
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    app.handle_key(KeyEvent::from(KeyCode::Char('G')));
+    for _ in 0..260 {
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+    }
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(&arrive);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('h'),
+        KeyCode::Char('l'),
+        KeyCode::Char('g'),
+        KeyCode::Char('l'),
+        KeyCode::Char('h'),
+    ];
+    let mut times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!("tree: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");

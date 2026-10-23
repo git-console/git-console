@@ -287,6 +287,9 @@ pub struct App {
     /// The PR that `:ci` looks up: when found, its CI view opens instead
     /// of the PR view (NEX-31).
     ci_target: Option<PrTarget>,
+    /// The PR `:xray pr` looks up: its tree opens when it is found
+    /// (NEX-33).
+    xray_target: Option<PrTarget>,
     /// `:ci rerun`: say how to re-run once the checks open.
     ci_rerun_hint: bool,
     /// A review write from the bar, until its dialog opens (NEX-45).
@@ -369,6 +372,10 @@ impl Sent {
             | Command::Copy { .. }
             | Command::CopyText(_)
             | Command::DiffLeft(_)
+            | Command::XrayLeft(_)
+            // A commit's files the user unfolded (NEX-33): the view
+            // waits for them, and `reopen` would not ask again.
+            | Command::CommitFiles { .. }
             | Command::Context { .. }
             | Command::Next { sync: true } => Self::Kept,
             _ => Self::Read,
@@ -407,6 +414,7 @@ impl App {
             flow: None,
             finding: None,
             ci_target: None,
+            xray_target: None,
             ci_rerun_hint: false,
             bar_write: None,
             merge_sent: None,
@@ -1099,6 +1107,7 @@ impl App {
                     bar.finding(target.clone());
                 }
                 self.ci_target = None;
+                self.xray_target = None;
                 self.bar_write = Some(BarWrite {
                     target: target.clone(),
                     pr: None,
@@ -1155,6 +1164,7 @@ impl App {
                     bar.finding(target.clone());
                 }
                 self.ci_target = None;
+                self.xray_target = None;
                 self.send(Command::Find(target));
             }
             grammar::Command::Pr(PrCommand::Show(args) | PrCommand::Status(args)) => {
@@ -1163,6 +1173,17 @@ impl App {
                     bar.finding(target.clone());
                 }
                 self.ci_target = None;
+                self.xray_target = None;
+                self.send(Command::Find(target));
+            }
+            // NEX-33: the tree opens when the PR is found.
+            grammar::Command::Xray(grammar::XrayCommand::Pr(args)) => {
+                let target = self.bar_target(&args.pr)?;
+                if let Some(bar) = self.bar.as_mut() {
+                    bar.finding(target.clone());
+                }
+                self.ci_target = None;
+                self.xray_target = Some(target.clone());
                 self.send(Command::Find(target));
             }
             grammar::Command::Search(args) => {
@@ -1200,6 +1221,7 @@ impl App {
                     bar.finding(target.clone());
                 }
                 self.ci_target = Some(target.clone());
+                self.xray_target = None;
                 self.send(Command::Find(target));
             }
         }
@@ -1255,6 +1277,7 @@ impl App {
                 crate::components::pr_detail::NAME,
                 crate::components::ci::NAME,
                 crate::components::diff::NAME,
+                crate::components::xray::NAME,
             ]
             .contains(&view.name());
             if staying != Some(view.name())
@@ -2064,7 +2087,11 @@ impl App {
                 if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
                     self.bar = None;
                     self.close_to_root();
-                    if self.ci_target.take().as_ref() == Some(target) {
+                    if self.xray_target.take().as_ref() == Some(target) {
+                        self.handle_action(Action::Push(Box::new(
+                            crate::components::xray::XrayView::new((**pr).clone(), None),
+                        )));
+                    } else if self.ci_target.take().as_ref() == Some(target) {
                         self.handle_action(Action::Ci(pr.clone()));
                         if std::mem::take(&mut self.ci_rerun_hint) {
                             self.say(Message::info(
@@ -2092,6 +2119,9 @@ impl App {
                 }
                 if self.ci_target.as_ref() == Some(target) {
                     self.ci_target = None;
+                }
+                if self.xray_target.as_ref() == Some(target) {
+                    self.xray_target = None;
                 }
                 if self.bar_write.as_ref().is_some_and(|w| w.target == *target) {
                     self.bar_write = None;
@@ -2938,6 +2968,47 @@ mod tests {
                 "landed, loaded",
                 Box::new(|| Box::new(landed_view()) as Box<dyn Component>),
             ),
+            // NEX-33.
+            (
+                "tree, empty",
+                Box::new(|| {
+                    Box::new(crate::components::xray::XrayView::new(fixture_pr(), None))
+                        as Box<dyn Component>
+                }),
+            ),
+            (
+                "tree, loaded",
+                Box::new(|| {
+                    let pr = fixture_pr();
+                    let mut view = crate::components::xray::XrayView::new(pr.clone(), None);
+                    let commit = ngt_core::xray::Commit {
+                        oid: "a".repeat(40),
+                        headline: "Fix".into(),
+                        author_name: None,
+                        author_login: None,
+                        authored_at_ms: None,
+                        committed_at_ms: 1,
+                        additions: 1,
+                        deletions: 1,
+                        changed_files: None,
+                    };
+                    view.update(&Update::Xray {
+                        id: pr.id,
+                        stored: std::sync::Arc::new(ngt_core::xray::Stored {
+                            commits: Some(ngt_core::xray::CommitList {
+                                head_oid: "a".repeat(40),
+                                commits: vec![commit],
+                                total: 1,
+                                fetched_at_ms: 1,
+                            }),
+                            files: Default::default(),
+                        }),
+                        reading: false,
+                        files_of: None,
+                    });
+                    Box::new(view) as Box<dyn Component>
+                }),
+            ),
             (
                 "ci, loading",
                 Box::new(|| Box::new(ci_view(false)) as Box<dyn Component>),
@@ -3197,6 +3268,7 @@ mod tests {
                     requested_total: 0,
                     threads: vec![],
                     threads_total: 0,
+                    thread_commits: Default::default(),
                     merge_oid: None,
                     opinions: None,
                     conversation: None,

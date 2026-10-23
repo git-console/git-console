@@ -51,5 +51,6 @@ pub mod verify;
 pub mod watch;
 pub mod web;
 pub mod writes;
+pub mod xray;
 
 pub use error::{Error, ErrorCode, Result};

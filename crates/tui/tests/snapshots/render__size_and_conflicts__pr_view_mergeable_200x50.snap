@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com   <j/k> scroll  <:> command  <r> sync  <d> diff  <A> activity  <L> landed  <v> approve  <c> comment  <esc> back  <?> help +4  <q> quit                           synced 1m ago "
+" ngt · torben@github.com   <j/k> scroll  <:> command  <r> sync  <d> diff  <A> activity  <L> landed  <v> approve  <c> comment  <esc> back  <?> help +5  <q> quit                           synced 1m ago "
 " Fix token refresh race in session middleware                                                                                                                                                           "
 " org/api-gateway#4812 · open · by mkoenig · head abc                                                                                                                                                    "
 " +12 −3 in 1 file                                                                                                                                                                                       "

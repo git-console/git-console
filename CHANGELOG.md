@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:xray pr <PR>` and `T` in the PR view show the PR as a tree
+  (NEX-33): its commits, oldest first, each commit's files and the
+  review threads written on it, each node with its open threads. The
+  first unfold of a commit reads its files. A thread whose commit a
+  force push took out of the PR shows under that commit's own node; one
+  whose commit is not known says why. Enter on a file opens the diff
+  there; on a thread, the diff at its line with the thread open. `o`
+  opens the commit on GitHub, else the PR's Commits tab. `ngt xray pr <PR> [--sync]` prints the
+  same as records: one per commit with its thread IDs, and the gone and
+  unknown ones. The PR's detail read now asks for each thread's commit
+  (schema step 42).
 - The diff says how many unchanged lines come before each hunk, with
   GitHub's section (often the function around it): `⋯ 39 unchanged
   lines · fn render` (NEX-206). `e`, or Enter on such a row, shows 20

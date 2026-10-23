@@ -7,6 +7,7 @@ pub mod auth;
 pub mod blobs;
 pub mod checks;
 pub mod client;
+pub mod commits;
 #[cfg(test)]
 mod contract;
 pub mod detail;
@@ -266,6 +267,23 @@ impl Provider for GitHub {
         reviewed: &ngt_core::review::ReviewedAt,
     ) -> Result<ngt_core::review::SinceReview> {
         since::since_review(&self.client, node_id, reviewed).await
+    }
+
+    async fn pr_commits(
+        &self,
+        node_id: &str,
+        started_ms: i64,
+    ) -> Result<ngt_core::xray::CommitList> {
+        commits::pr_commits(&self.client, node_id, started_ms).await
+    }
+
+    async fn commit_files(
+        &self,
+        full_name: &str,
+        oid: &str,
+        started_ms: i64,
+    ) -> Result<ngt_core::xray::CommitFiles> {
+        commits::commit_files(&self.client, full_name, oid, started_ms).await
     }
 
     async fn write_context(

@@ -1634,6 +1634,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
         requested_reviewers: vec!["org/team".into()],
         requested_total: 1,
         threads_total: threads.len() as u64,
+        thread_commits: Default::default(),
         commits: None,
         threads,
         opinions: None,
@@ -2274,6 +2275,10 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
                   ('activity:2', 7, 'push', 'refs/heads/main', '{a}', 't', 2, 2, 2);
          INSERT INTO landed_events (event_key, state)
            VALUES ('activity:1', 'unreached'), ('activity:2', 'done');
+         DROP TABLE commit_files; DROP TABLE commit_file_lists;
+         DROP TABLE pr_commit_list_commits; DROP TABLE pr_commit_lists;
+         ALTER TABLE review_threads DROP COLUMN commit_oid;
+         ALTER TABLE review_threads DROP COLUMN commit_known;
          ALTER TABLE review_threads DROP COLUMN viewer_can_unresolve;
          ALTER TABLE pull_requests DROP COLUMN head_ref;
          DROP TRIGGER main_chain_frontier_goes; DROP TRIGGER landed_frontier_stays_on_chain;
@@ -2351,10 +2356,14 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 41 to 3, as a cache from an older release would be.
+    // Undo steps 42 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE review_threads DROP COLUMN viewer_can_unresolve;
+        "DROP TABLE commit_files; DROP TABLE commit_file_lists;
+         DROP TABLE pr_commit_list_commits; DROP TABLE pr_commit_lists;
+         ALTER TABLE review_threads DROP COLUMN commit_oid;
+         ALTER TABLE review_threads DROP COLUMN commit_known;
+         ALTER TABLE review_threads DROP COLUMN viewer_can_unresolve;
          ALTER TABLE pull_requests DROP COLUMN head_ref;
          DROP TRIGGER main_chain_frontier_goes; DROP TRIGGER landed_frontier_stays_on_chain;
          DROP TRIGGER landed_frontier_on_chain; ALTER TABLE landed_sync DROP COLUMN frontier_oid;
@@ -7123,4 +7132,274 @@ async fn a_read_whose_caller_left_never_runs_but_a_write_does() {
         1,
         "a `call` whose caller left"
     );
+}
+
+/// NEX-33: `:xray pr`. A PR's commit list, its commits' files, and each
+/// thread's commit.
+mod xray {
+    use super::*;
+    use crate::xray::{Commit, CommitFile, CommitFiles, CommitList};
+
+    fn oid(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn commit(c: char) -> Commit {
+        Commit {
+            oid: oid(c),
+            headline: format!("commit {c}"),
+            author_name: Some("Lena".into()),
+            author_login: None,
+            authored_at_ms: None,
+            committed_at_ms: 5,
+            additions: 1,
+            deletions: 2,
+            changed_files: None,
+        }
+    }
+
+    fn list(cs: &[char], total: u64, at: i64) -> CommitList {
+        CommitList {
+            head_oid: oid(*cs.last().unwrap()),
+            commits: cs.iter().map(|c| commit(*c)).collect(),
+            total,
+            fetched_at_ms: at,
+        }
+    }
+
+    fn files(paths: &[&str], complete: bool) -> CommitFiles {
+        CommitFiles {
+            files: paths
+                .iter()
+                .map(|p| CommitFile {
+                    path: (*p).into(),
+                    previous_path: None,
+                    status: crate::diff::FileStatus::Modified,
+                    additions: 1,
+                    deletions: 0,
+                })
+                .collect(),
+            complete,
+            fetched_at_ms: 9,
+        }
+    }
+
+    async fn seeded(name: &str) -> (Dir, Cache) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        (dir, cache)
+    }
+
+    /// A list round-trips with an unknown file count kept unknown. An
+    /// older read never replaces a newer one, and a cut read never
+    /// replaces a longer one for the same head; a new head does.
+    #[tokio::test]
+    async fn a_commit_list_is_replaced_only_by_newer_news() {
+        let (_dir, cache) = seeded("xray-list").await;
+        assert_eq!(cache.xray(id(1, 1)).await.unwrap().commits, None);
+        let good = list(&['a', 'b'], 2, 1_000);
+        assert!(
+            cache
+                .record_pr_commits(id(1, 1), good.clone())
+                .await
+                .unwrap()
+        );
+        let stored = cache.xray(id(1, 1)).await.unwrap().commits.unwrap();
+        assert_eq!(stored, good);
+        assert_eq!(stored.commits[0].changed_files, None, "unknown, never 0");
+
+        let older = list(&['a', 'c'], 2, 500);
+        assert!(!cache.record_pr_commits(id(1, 1), older).await.unwrap());
+        let mut shorter = list(&['a', 'b'], 2, 2_000);
+        shorter.commits.pop();
+        assert!(!cache.record_pr_commits(id(1, 1), shorter).await.unwrap());
+        assert_eq!(cache.xray(id(1, 1)).await.unwrap().commits.unwrap(), good);
+
+        let pushed = list(&['a', 'b', 'c'], 3, 3_000);
+        assert!(
+            cache
+                .record_pr_commits(id(1, 1), pushed.clone())
+                .await
+                .unwrap()
+        );
+        assert_eq!(cache.xray(id(1, 1)).await.unwrap().commits.unwrap(), pushed);
+        // A PR the cache does not hold stores nothing.
+        assert!(!cache.record_pr_commits(id(1, 9), pushed).await.unwrap());
+    }
+
+    /// The schema refuses what the code must never write: more commits
+    /// than GitHub counts, an oid that is not one.
+    #[tokio::test]
+    async fn the_schema_refuses_a_bad_commit_list() {
+        let (_dir, cache) = seeded("xray-schema").await;
+        cache
+            .record_pr_commits(id(1, 1), list(&['a'], 1, 1))
+            .await
+            .unwrap();
+        let conn = Connection::open(cache.path()).unwrap();
+        assert!(
+            conn.execute_batch("UPDATE pr_commit_lists SET total = 0")
+                .is_err()
+        );
+        assert!(
+            conn.execute_batch("UPDATE pr_commit_list_commits SET oid = 'HEAD'")
+                .is_err()
+        );
+    }
+
+    /// A commit's files are kept only for a commit a stored list names; a
+    /// whole list stays for good, a cut one gives way to a longer one.
+    #[tokio::test]
+    async fn commit_files_stay_whole_and_belong_to_a_listed_commit() {
+        let (_dir, cache) = seeded("xray-files").await;
+        assert!(
+            !cache
+                .record_commit_files(1, oid('a'), files(&["a.rs"], true))
+                .await
+                .unwrap(),
+            "no list names the commit yet"
+        );
+        cache
+            .record_pr_commits(id(1, 1), list(&['a', 'b'], 2, 1))
+            .await
+            .unwrap();
+        let cut = files(&["a.rs"], false);
+        assert!(cache.record_commit_files(1, oid('a'), cut).await.unwrap());
+        let whole = files(&["a.rs", "b.rs"], true);
+        assert!(
+            cache
+                .record_commit_files(1, oid('a'), whole.clone())
+                .await
+                .unwrap()
+        );
+        assert!(
+            !cache
+                .record_commit_files(1, oid('a'), files(&["c.rs"], true))
+                .await
+                .unwrap(),
+            "a commit never changes"
+        );
+        let stored = cache.xray(id(1, 1)).await.unwrap();
+        assert_eq!(stored.files.get(&oid('a')), Some(&whole));
+        assert!(!stored.files.contains_key(&oid('b')));
+    }
+
+    /// The daily prune drops a commit's files, and their paths leave the
+    /// file, once no stored list names the commit; files of a listed
+    /// commit stay.
+    #[tokio::test]
+    async fn the_prune_drops_files_no_list_names() {
+        for daily in [false, true] {
+            let (_dir, cache) = seeded(if daily {
+                "xray-prune-daily"
+            } else {
+                "xray-prune"
+            })
+            .await;
+            cache
+                .record_pr_commits(id(1, 1), list(&['a', 'b'], 2, 1))
+                .await
+                .unwrap();
+            for (c, path) in [('a', "src/zqxkeptpath.rs"), ('b', "src/wvbgonepath.rs")] {
+                cache
+                    .record_commit_files(1, oid(c), files(&[path], true))
+                    .await
+                    .unwrap();
+            }
+            // A force push: `b` left the PR.
+            cache
+                .record_pr_commits(id(1, 1), list(&['a', 'c'], 2, 2))
+                .await
+                .unwrap();
+            let now = 1_000;
+            if daily {
+                cache.prune_if_due(now, vec!["s".into()]).await.unwrap();
+            } else {
+                cache.prune(now, vec!["s".into()]).await.unwrap();
+            }
+            let stored = cache.xray(id(1, 1)).await.unwrap();
+            assert!(stored.files.contains_key(&oid('a')), "listed: kept");
+            let conn = Connection::open(cache.path()).unwrap();
+            let left: i64 = conn
+                .query_row("SELECT count(*) FROM commit_file_lists", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(left, 1);
+            drop(conn);
+            let bytes = file_bytes(&cache);
+            assert!(holds(&bytes, "zqxkeptpath"));
+            assert!(!holds(&bytes, "wvbgonepath"), "pruned text left the file");
+        }
+    }
+
+    /// Each thread's commit round-trips: an oid, "GitHub names none", and
+    /// not asked, which reads as missing.
+    #[tokio::test]
+    async fn a_threads_commit_keeps_not_asked_apart_from_none() {
+        let (_dir, cache) = seeded("xray-thread-commits").await;
+        let mut d = detail(
+            vec![],
+            vec![
+                thread("T_1", false, &[1]),
+                thread("T_2", false, &[2]),
+                thread("T_3", true, &[3]),
+            ],
+        );
+        d.thread_commits = [("T_1".to_owned(), Some(oid('a'))), ("T_2".to_owned(), None)].into();
+        cache.record_pr_detail(200, d).await.unwrap();
+        let got = stored(&cache).await.thread_commits;
+        assert_eq!(
+            got,
+            [("T_1".to_owned(), Some(oid('a'))), ("T_2".to_owned(), None)].into()
+        );
+        // The schema keeps an oid only with "asked", and only an oid.
+        let conn = Connection::open(cache.path()).unwrap();
+        assert!(
+            conn.execute_batch(
+                "UPDATE review_threads SET commit_oid = 'x' WHERE thread_node_id = 'T_2'"
+            )
+            .is_err()
+        );
+        assert!(
+            conn.execute_batch(
+                "UPDATE review_threads SET commit_known = 0 WHERE thread_node_id = 'T_1'"
+            )
+            .is_err()
+        );
+    }
+
+    /// A thread stored before step 42 reads as not known after the
+    /// upgrade: never as "GitHub named no commit".
+    #[tokio::test]
+    async fn a_thread_from_before_the_step_has_no_known_commit() {
+        let dir = Dir::new("xray-upgrade");
+        let path = {
+            let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+                .await
+                .unwrap();
+            let mut d = detail(vec![], vec![thread("T_1", false, &[1])]);
+            d.thread_commits = [("T_1".to_owned(), None)].into();
+            c.record_pr_detail(200, d).await.unwrap();
+            c.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "DROP TABLE commit_files; DROP TABLE commit_file_lists;
+             DROP TABLE pr_commit_list_commits; DROP TABLE pr_commit_lists;
+             ALTER TABLE review_threads DROP COLUMN commit_oid;
+             ALTER TABLE review_threads DROP COLUMN commit_known;
+             PRAGMA user_version = 41;",
+        )
+        .unwrap();
+        drop(conn);
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let d = stored(&c).await;
+        assert_eq!(d.threads.len(), 1);
+        assert_eq!(d.thread_commits.get("T_1"), None, "not known");
+    }
 }

@@ -26,6 +26,7 @@ pub mod pr_list;
 pub mod search;
 pub mod status;
 pub(crate) mod text;
+pub mod xray;
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;

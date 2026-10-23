@@ -392,6 +392,7 @@ mod board_tests {
             requested_total: 0,
             threads: vec![],
             threads_total: 0,
+            thread_commits: Default::default(),
             merge_oid: None,
             stack_layers: None,
             conversation: None,

@@ -276,6 +276,25 @@ fn cases() -> Vec<Case> {
                 ] }),
             ),
         },
+        // NEX-33: a PR's commits; its detail, whose threads name their
+        // commit, 3 of them one a force push removed; a commit's files.
+        Case {
+            fixtures: &["pr_commits_ratatui_1997.json"],
+            replay: Replay::Graphql(
+                crate::commits::QUERY.into(),
+                json!({ "id": "PR_kwDOI9DLB86fmbyr", "after": null }),
+            ),
+        },
+        Case {
+            fixtures: &["pr_detail_ratatui_1997.json"],
+            replay: by_number("ratatui", "ratatui", 1997),
+        },
+        Case {
+            fixtures: &["commit_files_ratatui_d383856.json"],
+            replay: Replay::Rest(
+                "/repos/ratatui/ratatui/commits/d383856fdf7fca8583bfcc551182a88ed8cbfdfa?page=1",
+            ),
+        },
         Case {
             fixtures: &["blobs_cli.json"],
             replay: Replay::Graphql(blob_query, blob_vars),

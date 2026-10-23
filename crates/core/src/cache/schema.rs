@@ -914,6 +914,69 @@ ALTER TABLE pull_requests ADD COLUMN head_ref TEXT
 ALTER TABLE review_threads ADD COLUMN viewer_can_unresolve INTEGER
   CHECK (viewer_can_unresolve IN (0, 1));
 "#,
+    // Step 42 (NEX-33): `:xray pr`. Each thread's commit, the first
+    // comment's `originalCommit`: `commit_known` 0 on rows stored before
+    // this step (not asked), 1 with no oid when GitHub named none. A PR's
+    // commit list, oldest first, for the head it was read for, ordered
+    // by its own fetch start; `listed` fewer than `total`: GitHub cut it.
+    // A commit's files, read when the user unfolds it, kept while a
+    // stored commit list of its repo names the commit (the daily prune).
+    r#"
+ALTER TABLE review_threads ADD COLUMN commit_known INTEGER NOT NULL DEFAULT 0
+  CHECK (commit_known IN (0, 1));
+ALTER TABLE review_threads ADD COLUMN commit_oid TEXT
+  CHECK (commit_oid IS NULL OR (commit_known = 1 AND length(commit_oid) IN (40, 64)
+                                AND commit_oid NOT GLOB '*[^0-9a-f]*'));
+
+CREATE TABLE pr_commit_lists (
+  pr_pk         INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  head_oid      TEXT NOT NULL
+                CHECK (length(head_oid) IN (40, 64) AND head_oid NOT GLOB '*[^0-9a-f]*'),
+  listed        INTEGER NOT NULL CHECK (listed >= 0),
+  total         INTEGER NOT NULL CHECK (total >= listed),
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE pr_commit_list_commits (
+  pr_pk           INTEGER NOT NULL REFERENCES pr_commit_lists (pr_pk) ON DELETE CASCADE,
+  position        INTEGER NOT NULL CHECK (position >= 0),
+  oid             TEXT NOT NULL
+                  CHECK (length(oid) IN (40, 64) AND oid NOT GLOB '*[^0-9a-f]*'),
+  headline        TEXT NOT NULL,
+  author_name     TEXT,
+  author_login    TEXT CHECK (author_login <> ''),
+  authored_at_ms  INTEGER,
+  committed_at_ms INTEGER NOT NULL,
+  additions       INTEGER NOT NULL CHECK (additions >= 0),
+  deletions       INTEGER NOT NULL CHECK (deletions >= 0),
+  changed_files   INTEGER CHECK (changed_files >= 0),
+  PRIMARY KEY (pr_pk, position),
+  UNIQUE (pr_pk, oid)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX pr_commit_list_commits_oid ON pr_commit_list_commits (oid);
+
+CREATE TABLE commit_file_lists (
+  repo_db_id    INTEGER NOT NULL REFERENCES repos (repo_db_id) ON DELETE CASCADE,
+  oid           TEXT NOT NULL CHECK (length(oid) IN (40, 64) AND oid NOT GLOB '*[^0-9a-f]*'),
+  listed        INTEGER NOT NULL CHECK (listed >= 0),
+  complete      INTEGER NOT NULL CHECK (complete IN (0, 1)),
+  fetched_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (repo_db_id, oid)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE commit_files (
+  repo_db_id    INTEGER NOT NULL,
+  oid           TEXT NOT NULL,
+  position      INTEGER NOT NULL CHECK (position >= 0),
+  path          TEXT NOT NULL CHECK (path <> ''),
+  previous_path TEXT CHECK (previous_path <> ''),
+  status        TEXT NOT NULL CHECK (status <> ''),
+  additions     INTEGER NOT NULL CHECK (additions >= 0),
+  deletions     INTEGER NOT NULL CHECK (deletions >= 0),
+  PRIMARY KEY (repo_db_id, oid, position),
+  FOREIGN KEY (repo_db_id, oid) REFERENCES commit_file_lists (repo_db_id, oid) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

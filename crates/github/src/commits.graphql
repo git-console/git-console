@@ -1,0 +1,19 @@
+query ($id: ID!, $after: String) {
+  node(id: $id) {
+    __typename
+    ... on PullRequest {
+      headRefOid
+      commits(first: 100, after: $after) {
+        totalCount
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          commit {
+            oid messageHeadline committedDate authoredDate additions deletions
+            changedFilesIfAvailable
+            author { name user { login } }
+          }
+        }
+      }
+    }
+  }
+}

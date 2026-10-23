@@ -132,7 +132,9 @@ pub fn dispatch<C: Component + ?Sized>(view: &mut C, key: KeyEvent) -> Action {
 /// `page` is `pr`'s page or its checks: the menu may offer its title.
 fn names(page: &Page, pr: &ngt_core::cache::PrSummary) -> bool {
     match page {
-        Page::Pr { repo, number, .. } | Page::Checks { repo, number, .. } => {
+        Page::Pr { repo, number, .. }
+        | Page::Checks { repo, number, .. }
+        | Page::PrCommits { repo, number } => {
             *repo == pr.pr_ref.full_name && *number == pr.pr_ref.number
         }
         Page::Commit { .. } | Page::Compare { .. } => false,

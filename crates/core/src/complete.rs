@@ -430,8 +430,8 @@ mod tests {
         assert_eq!(
             texts("", &[]),
             [
-                "pr", "doctor", "sync", "activity", "landed", "next", "ci", "search", "quit",
-                "mine", "sh"
+                "pr", "doctor", "sync", "activity", "landed", "next", "ci", "search", "xray",
+                "quit", "mine", "sh"
             ]
         );
         // Prefix, then alias prefix; substring last.

@@ -148,6 +148,22 @@ comment came; pass `end.next` to `--after` for only what is new since.
 | `comments[]` | `id`, `author` (`null`: a deleted account), `author_kind` (`user`, `bot`, `unknown`), `association` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, … verbatim, or `"unknown"`), `created_at_ms`, `new` (after the cursor), `body` (at most 4 KB), `body_truncated`, `hidden_markup` |
 | `end` | `count`, `matched`, `bytes`, `more` (a thread did not fit: call again with `--after next`), `next` (the cursor) |
 
+## `ngt xray pr <PR>` (NEX-33)
+
+A PR's commits, each with the review threads written on it, from the
+cache (`--sync` reads GitHub first): `meta`, one `commit` each (oldest
+first), a `gone` record per commit a force push took out of the PR, a
+`not_known` record per reason a thread's commit is not known, `end`.
+Each thread is in exactly one record.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"xray pr"`), `account`, `read_at_ms`, `pr`, `synced_at_ms` (the threads' read), `commits_read_at_ms`, `commits_head`, `commits_current` (`true`, `false`: the PR has a newer head, or `"unknown"`), `commits_total`, `commits_listed`, `commits_complete` (`false`: GitHub lists at most 250), `threads_total`, `threads_stored`, `threads_complete`, `open_threads`, `untrusted_fields`, `trust` |
+| `commit` | `position` (from 1), `oid`, `headline`, `author` (the git name), `author_login` (`null`: no linked account), `authored_at_ms`, `committed_at_ms`, `additions`, `deletions`, `files` (a count, or `"unknown"`), `threads`, `open_threads`, `thread_ids` (`PRRT_…`), `trust` |
+| `gone` | `oid` (no longer in the PR), `why` (`null`), `threads`, `open_threads`, `thread_ids`, `trust` |
+| `not_known` | `oid` (`null`), `why` (`not_read`: stored before ngt read thread commits, `--sync` tells; `no_commit`: GitHub names none; `beyond_list`: the list was cut at 250; `old_list`: the commits were read for an older head, or the PR's head is not known, so a commit pushed since may be the thread's; `--sync` tells), `threads`, `open_threads`, `thread_ids`, `trust` |
+| `end` | `count`, `more` (`false`), `next` (`null`) |
+
 ## `ngt watch pr <PR> --until <state>` (NEX-81)
 
 A stream, one record per line, flushed as they come: `meta`, a `state`

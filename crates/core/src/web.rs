@@ -41,6 +41,11 @@ pub enum Page {
         before: String,
         after: String,
     },
+    /// A PR's Commits tab (NEX-33): `o` on the tree's PR-level rows.
+    PrCommits {
+        repo: String,
+        number: u64,
+    },
 }
 
 /// `owner/name` with only the characters the host allows in them.
@@ -108,6 +113,10 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
             is_oid(oid).then_some(())?;
             Some(format!("{}/commit/{oid}", base(repo)?))
         }
+        Page::PrCommits { repo, number } => {
+            (*number > 0).then_some(())?;
+            Some(format!("{}/pull/{number}/commits", base(repo)?))
+        }
         Page::Compare {
             repo,
             before,
@@ -125,7 +134,9 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
 pub fn label(page: &Page) -> Option<String> {
     let short = |oid: &str| is_oid(oid).then(|| oid[..12].to_owned());
     match page {
-        Page::Pr { repo, number, .. } | Page::Checks { repo, number, .. } => {
+        Page::Pr { repo, number, .. }
+        | Page::Checks { repo, number, .. }
+        | Page::PrCommits { repo, number } => {
             (*number > 0).then_some(())?;
             Some(format!("{}#{number}", checked_repo(repo)?))
         }
@@ -146,7 +157,11 @@ pub fn label(page: &Page) -> Option<String> {
 /// The PR a page names: its checked `owner/name` and number.
 fn pr_of(page: &Page) -> Option<(&str, u64)> {
     match page {
-        Page::Pr { repo, number, .. } | Page::Checks { repo, number, .. } if *number > 0 => {
+        Page::Pr { repo, number, .. }
+        | Page::Checks { repo, number, .. }
+        | Page::PrCommits { repo, number }
+            if *number > 0 =>
+        {
             Some((checked_repo(repo)?, *number))
         }
         _ => None,
@@ -358,6 +373,10 @@ mod tests {
                 before: OID.into(),
                 after: OID.into(),
             },
+            Page::PrCommits {
+                repo: repo(),
+                number: 1,
+            },
         ];
         let env = Env {
             gh_browser: Some("log-it".into()),
@@ -500,6 +519,21 @@ mod tests {
         assert_eq!(
             url(&pr("cli/cli", true), &gh).as_deref(),
             Some("https://github.com/cli/cli/pull/14437/files")
+        );
+        // NEX-33: the Commits tab, from the same checked parts.
+        let commits = |repo: &str, number| Page::PrCommits {
+            repo: repo.into(),
+            number,
+        };
+        assert_eq!(
+            url(&commits("cli/cli", 14437), &gh).as_deref(),
+            Some("https://github.com/cli/cli/pull/14437/commits")
+        );
+        assert_eq!(url(&commits("cli/../x", 14437), &gh), None);
+        assert_eq!(url(&commits("cli/cli", 0), &gh), None);
+        assert_eq!(
+            label(&commits("cli/cli", 14437)).as_deref(),
+            Some("cli/cli#14437")
         );
         let checks = |check_run| Page::Checks {
             repo: "cli/cli".into(),

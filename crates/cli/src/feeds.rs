@@ -410,6 +410,116 @@ pub async fn threads(
     })
 }
 
+/// `ngt xray pr` (NEX-33): a PR's commits with the threads written on
+/// each, from the cache. Without a stored detail or commit list:
+/// `not_found`, with the hint to pass `--sync`.
+pub async fn xray(
+    target: &ngt_core::grammar::PrTarget,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let pr = agent::pr_for_status(&src.cache, target).await?;
+    let stored = src.cache.xray(pr.summary.id.clone()).await?;
+    let vis = src.cache.visibility().await?;
+    let records = agent::xray_records(&src.account, &pr, &stored, src.now_ms, &vis)?;
+    let (meta, end) = (&records[0], &records[records.len() - 1]);
+    let rows = records[1..records.len() - 1].to_vec();
+    if out != OutputMode::Human {
+        return Ok(render(out, meta.clone(), rows, end.clone(), None));
+    }
+    Ok(xray_human(meta, &rows, src.now_ms, &src.account))
+}
+
+/// `xray pr` for people: a line per commit, gone commit and unknown
+/// group, then how old the data is. Values are cleaned already
+/// (`agent::xray_records`).
+fn xray_human(meta: &Value, rows: &[Value], now_ms: i64, account: &str) -> String {
+    let ids = |r: &Value| r["thread_ids"].as_array().map_or(0, Vec::len);
+    let threads = |r: &Value| match (ids(r), r["open_threads"].as_u64().unwrap_or(0)) {
+        (0, _) => String::new(),
+        (n, open) => format!(
+            " · {n} {}, {open} open",
+            if n == 1 { "thread" } else { "threads" }
+        ),
+    };
+    let mut lines = vec![format!(
+        "{} · {} commits{} · {} threads, {} open",
+        meta["pr"].as_str().unwrap_or_default(),
+        meta["commits_total"],
+        if meta["commits_complete"] == true {
+            String::new()
+        } else {
+            format!(" (first {})", meta["commits_listed"])
+        },
+        meta["threads_stored"],
+        meta["open_threads"],
+    )];
+    for r in rows {
+        let short = |v: &Value| {
+            v.as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(7)
+                .collect::<String>()
+        };
+        match r["type"].as_str().unwrap_or_default() {
+            "commit" => {
+                let files = match r["files"].as_u64() {
+                    Some(1) => "1 file".to_owned(),
+                    Some(n) => format!("{n} files"),
+                    None => "files unknown".to_owned(),
+                };
+                let who = r["author_login"]
+                    .as_str()
+                    .or(r["author"].as_str())
+                    .unwrap_or("unknown author");
+                let at = r["authored_at_ms"]
+                    .as_i64()
+                    .unwrap_or_else(|| r["committed_at_ms"].as_i64().unwrap_or_default());
+                lines.push(format!(
+                    "{:>3} {}  {}  {who} · {} · +{} −{} · {files}{}",
+                    r["position"].as_u64().unwrap_or_default(),
+                    short(&r["oid"]),
+                    r["headline"].as_str().unwrap_or_default(),
+                    ngt_core::time::ago(now_ms, at),
+                    r["additions"],
+                    r["deletions"],
+                    threads(r)
+                ));
+            }
+            "gone" => lines.push(format!(
+                "    {}  no longer in the PR{}",
+                short(&r["oid"]),
+                threads(r)
+            )),
+            _ => {
+                let why = match r["why"].as_str().unwrap_or_default() {
+                    "not_read" => "stored before ngt read thread commits; --sync tells",
+                    "no_commit" => "GitHub names none",
+                    "old_list" => "the commits were read for an older head; --sync tells",
+                    _ => "beyond the 250 commits GitHub lists",
+                };
+                lines.push(format!("    commit not known ({why}){}", threads(r)));
+            }
+        }
+    }
+    let synced = meta["synced_at_ms"]
+        .as_i64()
+        .map_or("threads not read".to_owned(), |at| {
+            format!("threads read {}", ngt_core::time::ago(now_ms, at))
+        });
+    let head = if meta["commits_current"] == false {
+        " · the PR has a newer head: run with --sync"
+    } else {
+        ""
+    };
+    lines.push(format!(
+        "commits read {} · {synced}{head} · {account}",
+        ngt_core::time::ago(now_ms, meta["commits_read_at_ms"].as_i64().unwrap_or(0)),
+    ));
+    lines.join("\n")
+}
+
 /// Why one PR waits (NEX-101), from the stored detail: GitHub's merge
 /// state and what blocks it. Without a stored detail: `not_found`, with
 /// the hint to pass `--sync`.
@@ -962,6 +1072,44 @@ mod tests {
             end,
             gaps(&meta, since_ms),
         )
+    }
+
+    /// NEX-33: `xray pr` for people: each commit with its author, age,
+    /// size and threads; a gone commit and unknown threads say so; the
+    /// footer says how old the commits and threads are.
+    #[test]
+    fn xray_says_each_commit_and_what_is_not_known() {
+        let meta = serde_json::json!({
+            "pr": "o/r#8", "commits_total": 300, "commits_listed": 250,
+            "commits_complete": false, "threads_stored": 3, "open_threads": 2,
+            "commits_read_at_ms": NOW - HOUR, "synced_at_ms": NOW - 2 * HOUR,
+            "commits_current": false,
+        });
+        let rows = vec![
+            serde_json::json!({ "type": "commit", "position": 1, "oid": "a".repeat(40),
+                "headline": "Fix the lock", "author": "Lena", "author_login": "lena",
+                "authored_at_ms": NOW - 3 * HOUR, "committed_at_ms": NOW - HOUR,
+                "additions": 4, "deletions": 5, "files": "unknown", "open_threads": 1,
+                "thread_ids": ["PRRT_a"] }),
+            serde_json::json!({ "type": "commit", "position": 2, "oid": "b".repeat(40),
+                "headline": "Docs", "author": "Lena", "author_login": null,
+                "authored_at_ms": null, "committed_at_ms": NOW - HOUR,
+                "additions": 1, "deletions": 0, "files": 1, "open_threads": 0,
+                "thread_ids": [] }),
+            serde_json::json!({ "type": "gone", "oid": "9".repeat(40), "open_threads": 0,
+                "thread_ids": ["PRRT_g"] }),
+            serde_json::json!({ "type": "not_known", "why": "not_read", "open_threads": 1,
+                "thread_ids": ["PRRT_o"] }),
+        ];
+        assert_eq!(
+            xray_human(&meta, &rows, NOW, "me@github.com"),
+            "o/r#8 · 300 commits (first 250) · 3 threads, 2 open\n\
+             \x20 1 aaaaaaa  Fix the lock  lena · 3h ago · +4 −5 · files unknown · 1 thread, 1 open\n\
+             \x20 2 bbbbbbb  Docs  Lena · 1h ago · +1 −0 · 1 file\n\
+             \x20   9999999  no longer in the PR · 1 thread, 0 open\n\
+             \x20   commit not known (stored before ngt read thread commits; --sync tells) · 1 thread, 1 open\n\
+             commits read 1h ago · threads read 2h ago · the PR has a newer head: run with --sync · me@github.com"
+        );
     }
 
     /// NEX-110: the human footer says what the JSON `meta` says about a

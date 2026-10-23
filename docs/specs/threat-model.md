@@ -115,6 +115,12 @@ Controls:
   that `text::clean` leaves as it is, so no control, bidi or invisible
   character reaches the input through it; the popup and the ghost text
   are cleaned when drawn. Test `a_token_completes_its_values`.
+- `:xray pr` (NEX-33): the tree cleans commit headlines, author names
+  and logins, paths and each thread's first words when it draws them
+  (`crates/tui/src/components/xray.rs`); `ngt xray pr` cleans them in
+  its records, which its human output prints (`agent::xray_records`).
+  `o` opens a commit page that `web::url` builds from a checked oid.
+  Test `every_record_shape_is_golden` (a bidi character in a headline).
 
 Limits: `clean` keeps look-alike letters and line separators (U+2028);
 they cannot start an escape sequence. A copied title is still host text.
@@ -202,6 +208,10 @@ Controls:
   `secure_delete=ON` zeroes freed pages (`mod.rs:1053`). A prune rewrites
   the search indexes (FTS5 `optimize`, `write.rs:2103`) and empties the
   WAL (`write.rs:2137`). Test `pruned_text_leaves_the_file`.
+- A commit's file paths (NEX-33, `commit_files`) are kept only while a
+  stored commit list of their repo names the commit; the daily prune
+  deletes the others and empties the WAL. Test
+  `the_prune_drops_files_no_list_names`.
 
 Limits:
 - The cache is not encrypted (ADR 0010). Unix modes protect against other
@@ -241,7 +251,8 @@ Controls:
   most 1 h (`client.rs:777`).
 - Caps: search 1,000 results (`crates/github/src/search.rs:17`),
   activity 10 pages (`crates/core/src/events.rs:37`), 3,000 PR files
-  (`crates/core/src/files.rs:214`).
+  (`crates/core/src/files.rs:214`), 250 commits of a PR (3 pages) and
+  3,000 files of a commit (10 pages; `crates/core/src/xray.rs`).
 - Job logs: only the last 4 MiB, by `Range` (`client.rs:39`). `ci
   failures` and `pr threads` print 32 KB by default
   (`crates/core/src/failures.rs:17`, `threads.rs:14`).

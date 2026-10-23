@@ -216,6 +216,38 @@ CREATE TRIGGER pr_ai AFTER INSERT ON pull_requests BEGIN
   INSERT INTO pr_trigram (rowid, title, body) VALUES (new.pk, new.title, new.body);
 END;
 -- pr_ad and pr_au delete from and write to both indexes the same way.
+
+-- Schema step 42 (NEX-33): `:xray pr`. CHECKs as in `schema.rs`.
+ALTER TABLE review_threads ADD COLUMN commit_known INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE review_threads ADD COLUMN commit_oid TEXT;
+CREATE TABLE pr_commit_lists (
+  pr_pk         INTEGER PRIMARY KEY REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  head_oid      TEXT NOT NULL,
+  listed        INTEGER NOT NULL,
+  total         INTEGER NOT NULL,       -- total >= listed
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+CREATE TABLE pr_commit_list_commits (
+  pr_pk INTEGER NOT NULL REFERENCES pr_commit_lists (pr_pk) ON DELETE CASCADE,
+  position INTEGER NOT NULL, oid TEXT NOT NULL, headline TEXT NOT NULL,
+  author_name TEXT, author_login TEXT, authored_at_ms INTEGER,
+  committed_at_ms INTEGER NOT NULL, additions INTEGER NOT NULL,
+  deletions INTEGER NOT NULL, changed_files INTEGER,  -- NULL: not counted
+  PRIMARY KEY (pr_pk, position), UNIQUE (pr_pk, oid)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE commit_file_lists (
+  repo_db_id INTEGER NOT NULL REFERENCES repos (repo_db_id) ON DELETE CASCADE,
+  oid TEXT NOT NULL, listed INTEGER NOT NULL, complete INTEGER NOT NULL,
+  fetched_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (repo_db_id, oid)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE commit_files (
+  repo_db_id INTEGER NOT NULL, oid TEXT NOT NULL, position INTEGER NOT NULL,
+  path TEXT NOT NULL, previous_path TEXT, status TEXT NOT NULL,
+  additions INTEGER NOT NULL, deletions INTEGER NOT NULL,
+  PRIMARY KEY (repo_db_id, oid, position),
+  FOREIGN KEY (repo_db_id, oid) REFERENCES commit_file_lists (repo_db_id, oid) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -261,6 +293,11 @@ Schema step 28 (NEX-81) adds, for `pr threads`, each comment's
 viewer's own unsent review), verbatim, and each thread's
 `viewer_can_resolve` (0 or 1). Rows stored before are NULL: not known,
 and the records say `"unknown"`. The next detail fetch fills them.
+
+Schema step 42 (NEX-33) adds, for `:xray pr`, each thread's commit
+(`commit_known`, `commit_oid`), a PR's commit list (`pr_commit_lists`,
+`pr_commit_list_commits`) and commits' files (`commit_file_lists`,
+`commit_files`); rule 42 says how they are written and read.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
@@ -323,8 +360,10 @@ only when the stored field of its own direction is 0.
    (NEX-36). Then delete PRs that are in no section and
    were neither fetched nor opened in the last 30 days, and `world` rows
    older than 14 days. Then delete blobs no stored diff names (NEX-107),
-   and repos that no PR, event or `world` row references. A failed prune
-   keeps every row and does not fail the sync.
+   commits' files that no stored commit list of their repo names (NEX-33),
+   and repos that no PR, event or `world` row references. A prune that
+   deleted PRs or commit files empties the WAL, so their text leaves the
+   file. A failed prune keeps every row and does not fail the sync.
 8. A PR shown outside any section shows its fetch age and refreshes on open.
 9. The stable ID `pr:gh:<repo_db_id>:<number>` and the `ref` are built in `proto`
    from these columns. `pk` never leaves the database.
@@ -942,6 +981,49 @@ only when the stored field of its own direction is 0.
     `viewerCanResolve`, at no extra point. NULL: stored before this
     step. Threads are replaced whole at each detail read, so the INSERT
     sets it.
+42. `:xray pr` (schema step 42, NEX-33): a PR as a tree of commits,
+    files and threads.
+    - `review_threads.commit_known` and `commit_oid`: the commit the
+      thread's first comment was written on (`originalCommit`, asked
+      in the detail read at no extra point). `commit_known` 0: stored
+      before this step, or an answer that did not ask; not known, and
+      the next detail read tells. 1 with no oid: GitHub names none. The
+      schema refuses an oid without `commit_known`, and an oid that is
+      not 40 or 64 lower-case hex digits.
+    - `pr_commit_lists` and `pr_commit_list_commits`: the PR's commits,
+      oldest first (`position` from 0), for the head (`head_oid`) the
+      read saw on every page, with the read's start time. GitHub lists
+      at most 250: `listed` below `total` is a cut list. Per commit its
+      `headline` (host text), git author name, linked `author_login`,
+      times, `additions`, `deletions` and `changed_files`
+      (`changedFilesIfAvailable`; NULL: GitHub does not count them, not
+      known, never 0). Measured on ratatui/ratatui#1997 (2026-10-23):
+      1 point and 0.6 to 0.9 s for 8 commits.
+    - A list replaces the stored one in one transaction, unless the
+      stored one was read later (and the clock did not step back), or
+      is longer for the same head: a cut read never replaces a longer
+      one. A failed read (a page that fails, a push between pages, 403,
+      429, a timeout, malformed JSON) stores nothing.
+    - The TUI reads the list when the tree opens and the stored list is
+      not for the PR's head or is older than 30 s, on `r`, and when a
+      fresh detail of the open tree's PR names a new head. All in the
+      user lane.
+    - `commit_file_lists` and `commit_files`: one commit's files
+      (REST `commits/{sha}`, 300 a page, at most 3,000), by repo and oid,
+      read when the user first unfolds the commit. Path, previous path,
+      GitHub's `status` verbatim, `additions`, `deletions`; no patch.
+      `complete` 0: the read reached GitHub's cap, so the list may be
+      cut. A commit never changes: a whole stored list stays, and a cut
+      one gives way only to one at least as long. Only a commit that a
+      stored commit list of its repo names is kept; the daily prune
+      (rule 7) deletes the others.
+    - Reads: the tree is built from the stored list, the files read so
+      far, and the detail's threads. Each thread is in exactly one node:
+      under its commit and file; under a commit that is no longer in the
+      PR (a force push) when the list is whole and for the PR's head; or
+      under "commit not known" with why (no list yet, not asked, GitHub
+      names none, the commit is not in a cut list, or the list is for an
+      older head).
 
 ## Tests the implementation must have
 

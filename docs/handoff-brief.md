@@ -124,7 +124,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:ci` (built for the section on screen, NEX-31) / `:ci --failed --since 24h` | `tool ci failures <id> --json` (built for one PR, NEX-81) | `ci_failures` (built, NEX-174) | read |
 | `l` on a job | `tool ci log <run-id> --tail` (NDJSON stream) | `ci_log` | stream |
 | `:search <q>` (built, NEX-32; `/` stays the list filter) | `tool search <q> --json` (built) | `search` (built, NEX-174) | read, local FTS5 |
-| `:xray pr <id>` | `tool pr tree <id> --json` | `pr_tree` | read |
+| `:xray pr <id>` / `T` in PR view (built, NEX-33) | `tool xray pr <id> --json` (built, NEX-33; the shared grammar replaced the planned `pr tree`) | — | read |
 | `:next` (view: NEX-64 part 2) | `tool next --json` (built, NEX-64) | `next` (built, NEX-174) | read |
 | `:pulse` | `tool pulse --json` | `pulse` | read |
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
@@ -183,7 +183,7 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 - `ngt activity|landed --ndjson` with a cursor, and an agent skill (NEX-62)
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)
 - FTS5 search over titles, bodies, comments and commit messages (NEX-32), after the change-flow work
-- `:xray pr` tree: deferred until after dogfooding (NEX-33). Checkout: P2 with worktree-per-PR (NEX-34)
+- `:xray pr` tree: built (NEX-33; founder decision 2026-10-23). Checkout: P2 with worktree-per-PR (NEX-34)
 - Core API shaped so the CLI can be added after launch without rework (stable IDs, serializable state)
 - Plain-Unicode fallback, no Nerd Font requirement
 

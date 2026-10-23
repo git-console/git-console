@@ -291,4 +291,20 @@ impl Events {
             )
             .unwrap();
     }
+
+    /// Store a PR's commit list from a real answer (`xray pr`, NEX-33),
+    /// read now. The PR must be stored.
+    pub fn store_commits(&self, full_name: &str, number: u64, answer: &str) {
+        let list = ngt_github::commits::from_answer(answer, ngt_core::time::now_ms()).unwrap();
+        let id = self
+            .rt
+            .block_on(self.cache.find_pr(full_name.into(), number))
+            .unwrap()
+            .expect("the PR is stored");
+        assert!(
+            self.rt
+                .block_on(self.cache.record_pr_commits(id, list))
+                .unwrap()
+        );
+    }
 }

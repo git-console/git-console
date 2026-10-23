@@ -719,6 +719,31 @@ impl Cache {
             .await
     }
 
+    /// Store a PR's commit list (NEX-33), unless the stored one is newer,
+    /// or longer for the same head. Returns whether it was stored.
+    pub async fn record_pr_commits(&self, id: PrId, list: crate::xray::CommitList) -> Result<bool> {
+        let host = self.account.host.clone();
+        self.call(move |conn| write::record_pr_commits(conn, &host, &id, &list))
+            .await
+    }
+
+    /// Store one commit's files (NEX-33). See [`write::record_commit_files`].
+    pub async fn record_commit_files(
+        &self,
+        repo_db_id: u64,
+        oid: String,
+        files: crate::xray::CommitFiles,
+    ) -> Result<bool> {
+        self.call(move |conn| write::record_commit_files(conn, repo_db_id, &oid, &files))
+            .await
+    }
+
+    /// A PR's stored commit list and its commits' files (NEX-33).
+    pub async fn xray(&self, id: PrId) -> Result<crate::xray::Stored> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::xray(conn, &host, &id)).await
+    }
+
     /// Why a section's last file-list read failed; `None` after a good
     /// read (NEX-173).
     pub async fn record_files_error(

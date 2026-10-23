@@ -155,6 +155,13 @@ const KEYS: &[Entry] = &[
         label: "close / reopen",
         priority: HELP_ONLY,
     },
+    // NEX-33: Shift and a letter opens a view (NEX-158).
+    Entry {
+        keys: &[Key::char('T')],
+        hint: "T",
+        label: "tree: commits, files, threads",
+        priority: 7,
+    },
     crate::keys::COPY,
 ];
 
@@ -177,6 +184,7 @@ const BROWSE: usize = 15;
 const CI: usize = 16;
 const MERGE: usize = 17;
 const CLOSE: usize = 18;
+const TREE: usize = 19;
 
 /// Areas the Areas line names; the rest are counted (NEX-173).
 const AREAS_SHOWN: usize = 6;
@@ -1910,6 +1918,12 @@ impl Component for PrDetailView {
                 }));
             }
             CI => return Action::Ci(Box::new(self.pr.clone())),
+            TREE => {
+                return Action::Push(Box::new(super::xray::XrayView::new(
+                    self.pr.clone(),
+                    self.detail.as_ref(),
+                )));
+            }
             DIFF => {
                 let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
                 return Action::Push(Box::new(super::diff::DiffView::new(

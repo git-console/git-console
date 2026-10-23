@@ -90,8 +90,8 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "N")]
     pub limit: Option<usize>,
 
-    /// activity, landed, next, pr status: read the host first. Default:
-    /// the cache only.
+    /// activity, landed, next, pr status, pr threads, xray pr: read the
+    /// host first. Default: the cache only.
     #[arg(long, global = true)]
     pub sync: bool,
 
@@ -136,6 +136,8 @@ pub enum Fetch {
     Pr(ngt_core::grammar::PrTarget),
     /// One PR's detail, read once (`pr threads`, NEX-81).
     Detail(ngt_core::grammar::PrTarget),
+    /// One PR's detail and its commits (`xray pr`, NEX-33).
+    Xray(ngt_core::grammar::PrTarget),
     /// Every section and my world (`sync`, NEX-92); with `--full` also
     /// the resync.
     All(ngt_core::grammar::SyncArgs),
@@ -260,6 +262,14 @@ where
                 .into(),
         ));
     }
+    let xray = matches!(command, Command::Xray(_));
+    if xray && paging {
+        return Err(Error::Usage(
+            "`xray pr` prints every commit of the PR: it takes --json, --ndjson and --sync; \
+             --after, --fields and --limit work only with `activity`, `landed` and `search`"
+                .into(),
+        ));
+    }
     let threads = matches!(command, Command::Pr(PrCommand::Threads(_)));
     if threads && (cli.fields.is_some() || cli.limit.is_some()) {
         return Err(Error::Usage(
@@ -342,11 +352,20 @@ where
                 .into(),
         ));
     }
-    if !feed && !status && !threads && !rerun && !search && !next && !overlap && cli.feed_flags() {
+    if !feed
+        && !status
+        && !threads
+        && !rerun
+        && !search
+        && !next
+        && !overlap
+        && !xray
+        && cli.feed_flags()
+    {
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
              print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr threads`, \
-             `pr overlap`, `ci rerun`, `ci failures`, `sync` and the review writes"
+             `pr overlap`, `xray pr`, `ci rerun`, `ci failures`, `sync` and the review writes"
                 .into(),
         ));
     }
@@ -436,6 +455,16 @@ where
         Command::Pr(PrCommand::Overlap(args)) => {
             let src = source(Fetch::Nothing).await?;
             feeds::overlap(args, out, &src).await.map(Printed::from)
+        }
+        Command::Xray(ngt_core::grammar::XrayCommand::Pr(args)) => {
+            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            let src = source(if cli.sync {
+                Fetch::Xray(target.clone())
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            feeds::xray(&target, out, &src).await.map(Printed::from)
         }
         Command::Pr(PrCommand::Status(args)) => {
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;

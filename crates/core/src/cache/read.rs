@@ -264,6 +264,10 @@ pub struct PrDetailView {
     pub requested_total: u64,
     pub threads: Vec<ThreadRecord>,
     pub threads_total: u64,
+    /// The commit each thread was written on, by its node ID (NEX-33):
+    /// `None` when GitHub named none. A thread missing here was stored
+    /// before ngt asked: not known.
+    pub thread_commits: std::collections::BTreeMap<String, Option<String>>,
     /// The merge commit the host gave (NEX-51). `None`: not asked (a
     /// snapshot from before NEX-51); `Some(None)`: the host gave none.
     pub merge_oid: Option<Option<String>>,
@@ -2234,7 +2238,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         .prepare(
             "SELECT thread_node_id, path, line, original_line, start_line, diff_side,
                     is_resolved, is_outdated, comments_total, viewer_can_resolve,
-                    viewer_can_unresolve
+                    viewer_can_unresolve, commit_known, commit_oid
              FROM review_threads WHERE pr_pk = ?1
              ORDER BY path, coalesce(line, original_line), thread_node_id",
         )
@@ -2253,6 +2257,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                 r.get::<_, i64>(8)?,
                 r.get::<_, Option<bool>>(9)?,
                 r.get::<_, Option<bool>>(10)?,
+                (r.get::<_, bool>(11)?, r.get::<_, Option<String>>(12)?),
             ))
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
@@ -2270,9 +2275,26 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
             .transpose()
     };
     let mut threads = Vec::with_capacity(rows.len());
-    for (node_id, path, l, ol, sl, side, resolved, outdated, total, can_resolve, can_unresolve) in
-        rows
+    let mut thread_commits = std::collections::BTreeMap::new();
+    for (
+        node_id,
+        path,
+        l,
+        ol,
+        sl,
+        side,
+        resolved,
+        outdated,
+        total,
+        can_resolve,
+        can_unresolve,
+        (commit_known, commit_oid),
+    ) in rows
     {
+        // NEX-33: a row stored before step 42 was not asked.
+        if commit_known {
+            thread_commits.insert(node_id.clone(), commit_oid);
+        }
         let list = comments
             .query_map([&node_id], |r| {
                 Ok(CommentRecord {
@@ -2322,6 +2344,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         requested_total: count(requested_total)?,
         threads,
         threads_total: count(threads_total)?,
+        thread_commits,
         merge_oid: merge_known.then_some(merge_oid),
         stack_layers: stack_json.map(|j| layers(&j)).transpose()?,
         conversation,
@@ -3516,6 +3539,150 @@ pub(super) fn retention_due(
         Ok((positive(id, "repo ID")?, name))
     })
     .collect()
+}
+
+/// A PR's stored commit list and the files read for its commits (NEX-33),
+/// in one read transaction. A PR that is not stored has neither.
+pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::xray::Stored> {
+    use crate::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
+    if &id.host != host {
+        return Ok(Stored::default());
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let count = |v: i64, what: &str| u64::try_from(v).map_err(|_| corrupt(what, &v.to_string()));
+    let list = tx
+        .query_row(
+            "SELECT l.pr_pk, l.head_oid, l.total, l.fetched_at_ms
+             FROM pr_commit_lists l JOIN pull_requests p ON p.pk = l.pr_pk
+             WHERE p.repo_db_id = ?1 AND p.number = ?2",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read a commit list", e))?;
+    let Some((pk, head_oid, total, fetched_at_ms)) = list else {
+        tx.commit().map_err(|e| Error::cache("end read", e))?;
+        return Ok(Stored::default());
+    };
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT oid, headline, author_name, author_login, authored_at_ms, committed_at_ms,
+                    additions, deletions, changed_files
+             FROM pr_commit_list_commits WHERE pr_pk = ?1 ORDER BY position",
+        )
+        .map_err(|e| Error::cache("prepare a commit list", e))?;
+    let rows = stmt
+        .query_map([pk], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, Option<i64>>(8)?,
+            ))
+        })
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(|e| Error::cache("read a commit list", e))?;
+    let mut commits = Vec::with_capacity(rows.len());
+    for (oid, headline, name, login, authored, committed, adds, dels, files) in rows {
+        commits.push(Commit {
+            oid,
+            headline,
+            author_name: name,
+            author_login: login,
+            authored_at_ms: authored,
+            committed_at_ms: committed,
+            additions: count(adds, "additions")?,
+            deletions: count(dels, "deletions")?,
+            changed_files: files.map(|n| count(n, "changed files")).transpose()?,
+        });
+    }
+    drop(stmt);
+    // The files of the listed commits, read so far.
+    let mut files: std::collections::BTreeMap<String, CommitFiles> = Default::default();
+    let mut lists = tx
+        .prepare_cached(
+            "SELECT f.oid, f.complete, f.fetched_at_ms FROM commit_file_lists f
+             JOIN pr_commit_list_commits c ON c.oid = f.oid AND c.pr_pk = ?1
+             WHERE f.repo_db_id = ?2",
+        )
+        .map_err(|e| Error::cache("prepare commit files", e))?;
+    let read = lists
+        .query_map(params![pk, to_i64(id.repo_db_id, "repo ID")?], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, bool>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(|e| Error::cache("read commit files", e))?;
+    drop(lists);
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT path, previous_path, status, additions, deletions FROM commit_files
+             WHERE repo_db_id = ?1 AND oid = ?2 ORDER BY position",
+        )
+        .map_err(|e| Error::cache("prepare commit files", e))?;
+    for (oid, complete, fetched_at_ms) in read {
+        let rows = stmt
+            .query_map(params![to_i64(id.repo_db_id, "repo ID")?, oid], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })
+            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+            .map_err(|e| Error::cache("read commit files", e))?;
+        let mut list = Vec::with_capacity(rows.len());
+        for (path, previous_path, status, adds, dels) in rows {
+            list.push(CommitFile {
+                path,
+                previous_path,
+                status: crate::diff::FileStatus::parse(&status),
+                additions: count(adds, "additions")?,
+                deletions: count(dels, "deletions")?,
+            });
+        }
+        files.insert(
+            oid,
+            CommitFiles {
+                files: list,
+                complete,
+                fetched_at_ms,
+            },
+        );
+    }
+    drop(stmt);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Stored {
+        commits: Some(CommitList {
+            head_oid,
+            commits,
+            total: count(total, "commit total")?,
+            fetched_at_ms,
+        }),
+        files,
+    })
 }
 
 /// Open PRs of a section whose file list is due (NEX-173): none stored

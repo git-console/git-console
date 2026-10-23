@@ -1040,6 +1040,21 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   for the cache inline (a `std::thread` joined in `Cache::run`) without
   that yield.
 
+- `:xray pr` (NEX-33): a thread's first comment's `originalCommit` can
+  name a commit a force push removed (3 of 12 threads on
+  ratatui/ratatui#1997). Call it "no longer in the PR" only when the
+  commit list is whole and for the PR's head: GitHub lists at most 250
+  commits, and a list read before a push lacks the new commit; both are
+  "not known" (`beyond_list`, `old_list`). REST `commits/{sha}` pages its files
+  with `?page=` (300 a page without `per_page`, at most 3,000); at the
+  cap the list may be cut without a `next` link, so a list that reaches
+  it is never whole.
+- `serde_json::Value`'s `Display` ignores width and alignment:
+  `format!("{:>3}", v["n"])` does not pad. Take the number out first.
+- The CLI's `FakeGitHub` (`crates/ngt/tests/cli.rs`) tells requests
+  apart by their query and variables; a new query with an `id`
+  variable is answered as the write context until it gets its own kind.
+
 ## Writing
 Use Simplified Technical English. Short sentences, one idea each, active voice,
 plain words, no jargon or invented process labels. This applies to commit

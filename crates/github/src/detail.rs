@@ -559,6 +559,14 @@ struct GqlComment {
     /// NEX-161. Missing (not asked): `None`, never `false`.
     is_minimized: Option<bool>,
     minimized_reason: Option<String>,
+    /// NEX-33. Missing (not asked) apart from `null` (GitHub names none).
+    #[serde(default, deserialize_with = "search::present")]
+    original_commit: Option<Option<GqlOid>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GqlOid {
+    oid: String,
 }
 
 /// Convert the answer for one PR. The checks hold the first page; `Read`
@@ -670,13 +678,8 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
             .filter_map(|r| r.login.or(r.combined_slug))
             .collect(),
         requested_total: requests.total_count,
-        threads: threads
-            .nodes
-            .into_iter()
-            .flatten()
-            .map(thread)
-            .collect::<Result<Vec<_>, String>>()
-            .map_err(|what| bad(&what))?,
+        threads: Vec::new(),
+        thread_commits: Default::default(),
         threads_total: threads.total_count,
         // Not asked (an answer shape from before): keep what is stored.
         commits: extra
@@ -703,6 +706,14 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
             .transpose()
             .map_err(|what: &str| bad(what))?,
     };
+    let mut record = record;
+    for t in threads.nodes.into_iter().flatten() {
+        let (th, commit) = thread(t).map_err(|what| bad(&what))?;
+        if let Some(commit) = commit {
+            record.thread_commits.insert(th.node_id.clone(), commit);
+        }
+        record.threads.push(th);
+    }
     Ok((record, read))
 }
 
@@ -720,10 +731,21 @@ pub async fn more_checks(
     Ok(d)
 }
 
-fn thread(t: GqlThread) -> Result<ThreadRecord, String> {
+/// One thread, and the commit its first comment was written on: `None`
+/// when not asked, `Some(None)` when GitHub names none (NEX-33).
+fn thread(t: GqlThread) -> Result<(ThreadRecord, Option<Option<String>>), String> {
     if t.id.is_empty() {
         return Err("thread ID".into());
     }
+    let commit = match t.comments.nodes.iter().flatten().next() {
+        Some(first) => match &first.original_commit {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(c)) if crate::since::is_oid(&c.oid) => Some(Some(c.oid.to_ascii_lowercase())),
+            Some(Some(_)) => return Err("thread commit".into()),
+        },
+        None => None,
+    };
     let comments = t
         .comments
         .nodes
@@ -744,7 +766,7 @@ fn thread(t: GqlThread) -> Result<ThreadRecord, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    Ok(ThreadRecord {
+    let record = ThreadRecord {
         node_id: t.id,
         path: t.path,
         line: t.line,
@@ -757,7 +779,8 @@ fn thread(t: GqlThread) -> Result<ThreadRecord, String> {
         comments_total: t.comments.total_count,
         viewer_can_resolve: t.viewer_can_resolve,
         viewer_can_unresolve: t.viewer_can_unresolve,
-    })
+    };
+    Ok((record, commit))
 }
 
 #[cfg(test)]
@@ -1713,6 +1736,74 @@ mod conversation_tests {
         got.sort_by_key(|c| c.db_id);
         want.sort_by_key(|c| c.db_id);
         assert_eq!(got, want);
+    }
+
+    /// NEX-33: ratatui/ratatui#1997 (2026-10-23). Each thread names the
+    /// commit its first comment was written on; stored and read back, 3
+    /// of 12 name a commit a force push took out of the PR, so the tree
+    /// puts them under their own node, never under another commit. A
+    /// `null` stays "GitHub names none"; an answer from before NEX-33
+    /// names nothing: not asked.
+    #[tokio::test]
+    async fn each_thread_names_its_commit_and_old_answers_say_not_asked() {
+        use ngt_core::xray::{Kind, Tree, Unknown};
+        let text = include_str!("../tests/fixtures/pr_detail_ratatui_1997.json");
+        let view = stored("thread-commits", record(text)).await;
+        let d = view.detail.as_ref().unwrap();
+        assert_eq!((d.threads.len(), d.thread_commits.len()), (12, 12));
+        let list = {
+            let answer = include_str!("../tests/fixtures/pr_commits_ratatui_1997.json");
+            crate::commits::from_answer(answer, 7).unwrap()
+        };
+        let tree = Tree::build(
+            &d.threads,
+            &d.thread_commits,
+            Some(&list),
+            &Default::default(),
+            Some(&list.head_oid),
+        );
+        let gone: Vec<(&Kind, usize, usize)> = tree
+            .groups
+            .iter()
+            .filter(|g| matches!(g.kind, Kind::Gone(_)))
+            .map(|g| (&g.kind, g.threads, g.open))
+            .collect();
+        assert_eq!(
+            gone,
+            [(
+                &Kind::Gone("9428c2a438aad89269e7be3b8d254f57aca92dad".into()),
+                3,
+                0
+            )]
+        );
+        let per_commit: Vec<usize> = tree.groups[..8].iter().map(|g| g.threads).collect();
+        assert_eq!(per_commit, [0, 1, 4, 0, 0, 2, 2, 0]);
+        assert_eq!((tree.threads, tree.open), (12, 4));
+
+        let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+        v["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"][0]["comments"]["nodes"]
+            [0]["originalCommit"] = serde_json::Value::Null;
+        let view = stored("thread-commit-null", record(&v.to_string())).await;
+        let d = view.detail.as_ref().unwrap();
+        assert_eq!(d.thread_commits.get("PRRT_kwDOI9DLB85VDSp3"), Some(&None));
+        let tree = Tree::build(
+            &d.threads,
+            &d.thread_commits,
+            Some(&list),
+            &Default::default(),
+            Some(&list.head_oid),
+        );
+        assert!(
+            tree.groups
+                .iter()
+                .any(|g| g.kind == Kind::NotKnown(Unknown::NoCommit) && g.threads == 1)
+        );
+
+        let old = include_str!("../tests/fixtures/pr_detail_abacus_8074_open_threads.json");
+        let view = stored("thread-commits-old", record(old)).await;
+        let d = view.detail.as_ref().unwrap();
+        assert!(!d.threads.is_empty(), "the fixture has threads");
+        assert!(d.thread_commits.is_empty(), "not asked, never none");
     }
 
     /// NEX-199: a real answer from the write sandbox (private, test text

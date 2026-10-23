@@ -1879,6 +1879,132 @@ pub fn threads_records(
     out.into_iter().map(value).collect()
 }
 
+/// Host text in `xray pr` records (NEX-33).
+pub const UNTRUSTED_XRAY: &[&str] = &["headline", "author", "author_login"];
+
+/// `ngt xray pr --sync` (NEX-33): read the PR's detail (its threads with
+/// their commits) and its commits from the host, and store both. The
+/// detail goes first: a failure stops before the commits are asked.
+pub async fn read_xray<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+    clock: crate::session::Clock,
+) -> Result<()> {
+    let (name, number) = name_and_number(cache, target).await?;
+    let pr = read_pr(provider, cache, &name, number, clock).await?;
+    crate::xray::read_commits(provider, cache, &pr.summary.id, &pr.node_id, clock).await?;
+    Ok(())
+}
+
+/// The records of `ngt xray pr`: `meta`, one `commit` per listed commit,
+/// one `gone` per commit threads name that left the PR, one `not_known`
+/// per reason a thread's commit is not known, and `end`. A PR whose
+/// commits were never read is `not_found`, with the hint to pass
+/// `--sync`.
+pub fn xray_records(
+    account: &str,
+    pr: &crate::cache::PrView,
+    stored: &crate::xray::Stored,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Result<Vec<Value>> {
+    use crate::records::XrayRecord as X;
+    use crate::xray::{Kind, Tree};
+    let list = stored.commits.as_ref().ok_or_else(|| Error::NotFound {
+        what: "this PR's commits in the local cache; run the command with --sync".into(),
+    })?;
+    let detail = pr.detail.as_ref();
+    let threads = detail.map_or(&[][..], |d| d.threads.as_slice());
+    let empty = Default::default();
+    let commits_of = detail.map_or(&empty, |d| &d.thread_commits);
+    let trust = Trust::host_text(vis.of_id(pr.summary.id.repo_db_id));
+    let head = pr
+        .summary
+        .details
+        .as_ref()
+        .and_then(|d| d.head_sha.as_ref());
+    let tree = Tree::build(
+        threads,
+        commits_of,
+        Some(list),
+        &stored.files,
+        head.map(String::as_str),
+    );
+    let mut out = vec![X::Meta(r::XrayMeta {
+        schema: SCHEMA,
+        command: "xray pr",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        pr: pr.summary.pr_ref.to_string(),
+        synced_at_ms: detail.map(|d| d.fetched_at_ms),
+        commits_read_at_ms: list.fetched_at_ms,
+        commits_head: list.head_oid.clone(),
+        commits_current: head.map_or(OrUnknown::UNKNOWN, |h| {
+            OrUnknown::Known(*h == list.head_oid)
+        }),
+        commits_total: list.total,
+        commits_listed: list.commits.len(),
+        commits_complete: list.complete(),
+        threads_total: detail.map_or(0, |d| d.threads_total),
+        threads_stored: threads.len(),
+        threads_complete: detail.is_some_and(|d| d.threads.len() as u64 >= d.threads_total),
+        open_threads: tree.open,
+        untrusted_fields: UNTRUSTED_XRAY,
+        trust,
+    })];
+    for g in &tree.groups {
+        let ids: Vec<String> = g
+            .files
+            .iter()
+            .flat_map(|f| f.threads.iter().map(|&t| threads[t].node_id.clone()))
+            .collect();
+        out.push(match &g.kind {
+            Kind::Commit(i) => {
+                let c = &list.commits[*i];
+                X::Commit(Box::new(r::XrayCommit {
+                    position: i + 1,
+                    oid: c.oid.clone(),
+                    headline: clean(&c.headline),
+                    author: c.author_name.as_deref().map(clean),
+                    author_login: c.author_login.as_deref().map(clean),
+                    authored_at_ms: c.authored_at_ms,
+                    committed_at_ms: c.committed_at_ms,
+                    additions: c.additions,
+                    deletions: c.deletions,
+                    files: c.changed_files.map_or(OrUnknown::UNKNOWN, OrUnknown::Known),
+                    threads: g.threads,
+                    open_threads: g.open,
+                    thread_ids: ids,
+                    trust,
+                }))
+            }
+            Kind::Gone(oid) => X::Gone(r::XrayThreads {
+                oid: Some(oid.clone()),
+                why: None,
+                threads: g.threads,
+                open_threads: g.open,
+                thread_ids: ids,
+                trust,
+            }),
+            Kind::NotKnown(why) => X::NotKnown(r::XrayThreads {
+                oid: None,
+                why: Some(why.as_str()),
+                threads: g.threads,
+                open_threads: g.open,
+                thread_ids: ids,
+                trust,
+            }),
+        });
+    }
+    out.push(X::End(r::OneEnd {
+        count: out.len() - 1,
+        more: false,
+        next: None,
+    }));
+    Ok(out.into_iter().map(value).collect())
+}
+
 /// Host text in `ci failures` records (NEX-81).
 pub const UNTRUSTED_FAILURES: &[&str] = &[
     "check", "workflow", "url", "path", "title", "message", "text",
@@ -2756,6 +2882,92 @@ mod golden {
             ] {
                 out.push(watch_end(Until::Review, outcome, 3, 60_000));
             }
+        }
+        // `xray pr` (NEX-33): a commit with an open thread and an unknown
+        // file count, one with none, a gone commit, and a thread stored
+        // before ngt read thread commits. The list is for the PR's head;
+        // then the PR has a newer head: the commit 9 is not known, never
+        // gone (`old_list`).
+        {
+            use crate::cache::{PrDetailView, ThreadRecord};
+            use crate::xray::{Commit, CommitList, Stored};
+            let thread = |id: &str, resolved: bool| ThreadRecord {
+                node_id: id.into(),
+                path: "src/lib.rs".into(),
+                line: Some(3),
+                original_line: Some(3),
+                start_line: None,
+                diff_side: Some("RIGHT".into()),
+                is_resolved: resolved,
+                is_outdated: false,
+                comments: vec![],
+                comments_total: 1,
+                viewer_can_resolve: None,
+                viewer_can_unresolve: None,
+            };
+            let mut with = view.clone();
+            with.detail = Some(PrDetailView {
+                fetched_at_ms: 9,
+                pr_updated_at_ms: None,
+                checks_at_ms: 9,
+                head_sha: None,
+                checks: vec![],
+                checks_total: 0,
+                events_known: true,
+                merge: None,
+                reviews: vec![],
+                opinions: None,
+                requested_reviewers: vec![],
+                requested_total: 0,
+                threads: vec![
+                    thread("PRRT_a", false),
+                    thread("PRRT_gone", true),
+                    thread("PRRT_old", false),
+                ],
+                threads_total: 4,
+                thread_commits: [
+                    ("PRRT_a".to_owned(), Some("a".repeat(40))),
+                    ("PRRT_gone".to_owned(), Some("9".repeat(40))),
+                ]
+                .into(),
+                merge_oid: None,
+                stack_layers: None,
+                conversation: None,
+            });
+            let commit = |c: char, files: Option<u64>| Commit {
+                oid: c.to_string().repeat(40),
+                headline: "Fix\u{202e} the lock".into(),
+                author_name: Some("Lena".into()),
+                author_login: (c == 'a').then(|| "lena".into()),
+                authored_at_ms: Some(2),
+                committed_at_ms: 3,
+                additions: 4,
+                deletions: 5,
+                changed_files: files,
+            };
+            let stored = Stored {
+                commits: Some(CommitList {
+                    head_oid: "b".repeat(40),
+                    commits: vec![commit('a', None), commit('b', Some(2))],
+                    total: 2,
+                    fetched_at_ms: 8,
+                }),
+                files: Default::default(),
+            };
+            let at_head = |head: char| {
+                let mut v = with.clone();
+                v.summary.details = summary(8, true).details;
+                if let Some(d) = v.summary.details.as_mut() {
+                    d.head_sha = Some(head.to_string().repeat(40));
+                }
+                v
+            };
+            out.extend(xray_records("me@github.com", &at_head('b'), &stored, 10, &vis).unwrap());
+            let newer = xray_records("me@github.com", &at_head('c'), &stored, 10, &vis).unwrap();
+            out.extend(newer.into_iter().filter(|r| r["type"] != "commit"));
+            let none = Stored::default();
+            let err = xray_records("me@github.com", &with, &none, 10, &vis).unwrap_err();
+            assert_eq!(err.code(), crate::ErrorCode::NotFound);
         }
         // One line per record, as `--ndjson` prints them: the bytes count.
         let lines: Vec<String> = out.iter().map(Value::to_string).collect();

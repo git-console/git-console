@@ -280,6 +280,10 @@ pub struct PrDetailRecord {
     pub threads: Vec<ThreadRecord>,
     /// Threads the host reported; can exceed `threads.len()`.
     pub threads_total: u64,
+    /// The commit each thread was written on, by its node ID: its first
+    /// comment's `originalCommit` (NEX-33). `None` when GitHub named
+    /// none. A thread missing here: not asked.
+    pub thread_commits: std::collections::BTreeMap<String, Option<String>>,
     /// The PR's commits' messages, for search (NEX-32). `None`: not asked;
     /// the stored ones stay.
     pub commits: Option<PrCommits>,
@@ -869,12 +873,14 @@ pub(super) fn record_pr_detail(
     tx.execute("DELETE FROM review_threads WHERE pr_pk = ?1", [pk])
         .map_err(|e| Error::cache("replace threads", e))?;
     for t in &d.threads {
+        // NEX-33: not asked stays apart from "GitHub named none".
+        let commit = d.thread_commits.get(&t.node_id);
         tx.execute(
             "INSERT INTO review_threads (thread_node_id, pr_pk, path, line, original_line,
                                          start_line, diff_side, is_resolved, is_outdated,
                                          comments_total, viewer_can_resolve,
-                                         viewer_can_unresolve)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                         viewer_can_unresolve, commit_known, commit_oid)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 t.node_id,
                 pk,
@@ -888,6 +894,8 @@ pub(super) fn record_pr_detail(
                 to_i64(t.comments_total, "comment total")?,
                 t.viewer_can_resolve,
                 t.viewer_can_unresolve,
+                commit.is_some(),
+                commit.cloned().flatten(),
             ],
         )
         .map_err(|e| Error::cache("store thread", e))?;
@@ -1780,6 +1788,177 @@ pub(super) fn record_files_error(
     Ok(())
 }
 
+/// Store a PR's commit list (NEX-33), replacing the stored one unless that
+/// is newer (by fetch start), or longer for the same head: a cut read
+/// never replaces a longer one. Returns whether it was stored; a PR not
+/// in the cache stores nothing.
+pub(super) fn record_pr_commits(
+    conn: &mut Connection,
+    host: &Host,
+    id: &PrId,
+    list: &crate::xray::CommitList,
+) -> Result<bool> {
+    if &id.host != host {
+        return Ok(false);
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let pk: Option<i64> = tx
+        .query_row(
+            "SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?
+            ],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("look up PR for its commits", e))?;
+    let Some(pk) = pk else {
+        return Ok(false);
+    };
+    let changed = tx
+        .execute(
+            "INSERT INTO pr_commit_lists (pr_pk, head_oid, listed, total, fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               head_oid = excluded.head_oid, listed = excluded.listed,
+               total = excluded.total, fetched_at_ms = excluded.fetched_at_ms
+             WHERE (excluded.fetched_at_ms >= pr_commit_lists.fetched_at_ms
+                    OR pr_commit_lists.fetched_at_ms > excluded.fetched_at_ms + ?6)
+               AND NOT (excluded.head_oid = pr_commit_lists.head_oid
+                        AND excluded.listed < pr_commit_lists.listed)",
+            params![
+                pk,
+                list.head_oid,
+                to_i64(list.commits.len() as u64, "commit count")?,
+                to_i64(list.total, "commit total")?,
+                list.fetched_at_ms,
+                CLOCK_STEP_MS
+            ],
+        )
+        .map_err(|e| Error::cache("store a commit list", e))?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    tx.execute("DELETE FROM pr_commit_list_commits WHERE pr_pk = ?1", [pk])
+        .map_err(|e| Error::cache("replace a commit list", e))?;
+    {
+        let mut insert = tx
+            .prepare_cached(
+                "INSERT INTO pr_commit_list_commits
+                   (pr_pk, position, oid, headline, author_name, author_login, authored_at_ms,
+                    committed_at_ms, additions, deletions, changed_files)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )
+            .map_err(|e| Error::cache("prepare a commit list", e))?;
+        for (i, c) in list.commits.iter().enumerate() {
+            insert
+                .execute(params![
+                    pk,
+                    to_i64(i as u64, "commit position")?,
+                    c.oid,
+                    c.headline,
+                    c.author_name,
+                    c.author_login,
+                    c.authored_at_ms,
+                    c.committed_at_ms,
+                    to_i64(c.additions, "additions")?,
+                    to_i64(c.deletions, "deletions")?,
+                    c.changed_files
+                        .map(|n| to_i64(n, "changed files"))
+                        .transpose()?,
+                ])
+                .map_err(|e| Error::cache("store a commit", e))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit a commit list", e))?;
+    Ok(true)
+}
+
+/// Store one commit's files (NEX-33). A commit never changes: a whole
+/// stored list stays, and a cut one is replaced only by one at least as
+/// long. Only a commit that a stored commit list of the repo names is
+/// kept: the daily prune would remove it at once. Returns whether it was
+/// stored.
+pub(super) fn record_commit_files(
+    conn: &mut Connection,
+    repo_db_id: u64,
+    oid: &str,
+    files: &crate::xray::CommitFiles,
+) -> Result<bool> {
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let named: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pr_commit_list_commits c
+                            JOIN pull_requests p ON p.pk = c.pr_pk
+                            WHERE c.oid = ?2 AND p.repo_db_id = ?1)",
+            params![repo, oid],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("look up a commit", e))?;
+    if !named {
+        return Ok(false);
+    }
+    let changed = tx
+        .execute(
+            "INSERT INTO commit_file_lists (repo_db_id, oid, listed, complete, fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (repo_db_id, oid) DO UPDATE SET
+               listed = excluded.listed, complete = excluded.complete,
+               fetched_at_ms = excluded.fetched_at_ms
+             WHERE commit_file_lists.complete = 0
+               AND excluded.listed >= commit_file_lists.listed",
+            params![
+                repo,
+                oid,
+                to_i64(files.files.len() as u64, "file count")?,
+                files.complete,
+                files.fetched_at_ms
+            ],
+        )
+        .map_err(|e| Error::cache("store a commit's files", e))?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    tx.execute(
+        "DELETE FROM commit_files WHERE repo_db_id = ?1 AND oid = ?2",
+        params![repo, oid],
+    )
+    .map_err(|e| Error::cache("replace a commit's files", e))?;
+    {
+        let mut insert = tx
+            .prepare_cached(
+                "INSERT INTO commit_files (repo_db_id, oid, position, path, previous_path,
+                                           status, additions, deletions)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )
+            .map_err(|e| Error::cache("prepare a commit's files", e))?;
+        for (i, f) in files.files.iter().enumerate() {
+            insert
+                .execute(params![
+                    repo,
+                    oid,
+                    to_i64(i as u64, "file position")?,
+                    f.path,
+                    f.previous_path,
+                    f.status.as_str(),
+                    to_i64(f.additions, "additions")?,
+                    to_i64(f.deletions, "deletions")?,
+                ])
+                .map_err(|e| Error::cache("store a commit's file", e))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit a commit's files", e))?;
+    Ok(true)
+}
+
 /// Store blobs read for syntax colour (NEX-72), those a stored diff still
 /// names; a blob another fetch removed meanwhile is not kept. A stored
 /// blob never changes.
@@ -2112,9 +2291,9 @@ pub(super) fn prune(conn: &mut Connection, now_ms: i64, sections: &[String]) -> 
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin prune", e))?;
-    let deleted = prune_in(&tx, now_ms, sections)?;
+    let (deleted, others) = prune_in(&tx, now_ms, sections)?;
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
-    after_prune(conn, deleted);
+    after_prune(conn, deleted + others);
     Ok(deleted)
 }
 
@@ -2197,7 +2376,7 @@ pub(super) fn prune_if_due(
     if last.is_some_and(|at| now_ms - at < DAY_MS) {
         return Ok(None);
     }
-    let deleted = prune_in(&tx, now_ms, sections)?;
+    let (deleted, others) = prune_in(&tx, now_ms, sections)?;
     tx.execute(
         "INSERT INTO meta (key, value) VALUES ('last_prune_ms', CAST(?1 AS TEXT))
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -2205,11 +2384,17 @@ pub(super) fn prune_if_due(
     )
     .map_err(|e| Error::cache("store the last prune", e))?;
     tx.commit().map_err(|e| Error::cache("commit prune", e))?;
-    after_prune(conn, deleted);
+    after_prune(conn, deleted + others);
     Ok(Some(deleted))
 }
 
-fn prune_in(tx: &rusqlite::Transaction<'_>, now_ms: i64, sections: &[String]) -> Result<usize> {
+/// Returns the PRs deleted, and the other rows with host text deleted
+/// (commit files, NEX-33): either makes the WAL hold pruned text.
+fn prune_in(
+    tx: &rusqlite::Transaction<'_>,
+    now_ms: i64,
+    sections: &[String],
+) -> Result<(usize, usize)> {
     let cutoff = now_ms - RETENTION_MS;
     // Sections no longer configured (removed, or their query changed: the
     // key is the query) leave first, so their PRs age out below and their
@@ -2252,6 +2437,18 @@ fn prune_in(tx: &rusqlite::Transaction<'_>, now_ms: i64, sections: &[String]) ->
         [],
     )
     .map_err(|e| Error::cache("prune blobs", e))?;
+    // A commit's files live while a stored commit list of its repo names
+    // the commit (NEX-33): a PR that went, or a force push, frees them.
+    let commit_files = tx
+        .execute(
+            "DELETE FROM commit_file_lists WHERE NOT EXISTS (
+               SELECT 1 FROM pr_commit_list_commits c
+               JOIN pull_requests p ON p.pk = c.pr_pk
+               WHERE c.oid = commit_file_lists.oid
+                 AND p.repo_db_id = commit_file_lists.repo_db_id)",
+            [],
+        )
+        .map_err(|e| Error::cache("prune commit files", e))?;
     tx.execute(
         "DELETE FROM repos WHERE repo_db_id NOT IN (SELECT repo_db_id FROM pull_requests)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM events)
@@ -2265,7 +2462,7 @@ fn prune_in(tx: &rusqlite::Transaction<'_>, now_ms: i64, sections: &[String]) ->
         // About 1 s at 10,000 PRs, at most once a day in the session.
         rewrite_indexes(tx, super::schema::SEARCH_INDEXES)?;
     }
-    Ok(deleted)
+    Ok((deleted, commit_files))
 }
 
 fn labels_json(labels: &[Label]) -> String {

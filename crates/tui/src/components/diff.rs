@@ -508,6 +508,15 @@ impl DiffView {
         self
     }
 
+    /// Open with review thread `node_id` unfolded and chosen: Enter on a
+    /// thread in `:xray pr` (NEX-33).
+    pub fn with_open_thread(mut self, node_id: &str) -> Self {
+        self.unfolded.insert(node_id.to_owned());
+        self.chosen = Some(node_id.to_owned());
+        self.reshow();
+        self
+    }
+
     /// Put the goal's line on the third row, under its file's header.
     fn go_to_goal(&mut self) {
         let Some((path, right, line)) = self.goal.take() else {

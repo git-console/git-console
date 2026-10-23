@@ -66,3 +66,13 @@ expression: "lines.join(\"\\n\")"
 {"elapsed_ms":60000,"outcome":"pr_closed","polls":3,"type":"end","until":"review"}
 {"elapsed_ms":60000,"outcome":"pr_merged","polls":3,"type":"end","until":"review"}
 {"elapsed_ms":60000,"outcome":"timeout","polls":3,"type":"end","until":"review"}
+{"account":"me@github.com","command":"xray pr","commits_complete":true,"commits_current":true,"commits_head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","commits_listed":2,"commits_read_at_ms":8,"commits_total":2,"open_threads":2,"pr":"o/r#8","read_at_ms":10,"schema":1,"synced_at_ms":9,"threads_complete":false,"threads_stored":3,"threads_total":4,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"meta","untrusted_fields":["headline","author","author_login"]}
+{"additions":4,"author":"Lena","author_login":"lena","authored_at_ms":2,"committed_at_ms":3,"deletions":5,"files":"unknown","headline":"Fix  the lock","oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","open_threads":1,"position":1,"thread_ids":["PRRT_a"],"threads":1,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"commit"}
+{"additions":4,"author":"Lena","author_login":null,"authored_at_ms":2,"committed_at_ms":3,"deletions":5,"files":2,"headline":"Fix  the lock","oid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","open_threads":0,"position":2,"thread_ids":[],"threads":0,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"commit"}
+{"oid":"9999999999999999999999999999999999999999","open_threads":0,"thread_ids":["PRRT_gone"],"threads":1,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"gone","why":null}
+{"oid":null,"open_threads":1,"thread_ids":["PRRT_old"],"threads":1,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"not_known","why":"not_read"}
+{"count":4,"more":false,"next":null,"type":"end"}
+{"account":"me@github.com","command":"xray pr","commits_complete":true,"commits_current":false,"commits_head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","commits_listed":2,"commits_read_at_ms":8,"commits_total":2,"open_threads":2,"pr":"o/r#8","read_at_ms":10,"schema":1,"synced_at_ms":9,"threads_complete":false,"threads_stored":3,"threads_total":4,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"meta","untrusted_fields":["headline","author","author_login"]}
+{"oid":null,"open_threads":1,"thread_ids":["PRRT_old"],"threads":1,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"not_known","why":"not_read"}
+{"oid":null,"open_threads":0,"thread_ids":["PRRT_gone"],"threads":1,"trust":{"confidentiality":"private","integrity":"untrusted"},"type":"not_known","why":"old_list"}
+{"count":4,"more":false,"next":null,"type":"end"}

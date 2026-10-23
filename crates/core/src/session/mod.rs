@@ -267,6 +267,23 @@ pub enum Update {
         id: PrId,
         message: String,
     },
+    /// `:xray pr` (NEX-33): a PR's stored commits and the files read for
+    /// them. `reading`: a read of its commits from the host runs now.
+    /// `files_of`: the commit whose files this answers; `None`: it
+    /// answers the open or the read of the commits.
+    Xray {
+        id: PrId,
+        stored: std::sync::Arc<crate::xray::Stored>,
+        reading: bool,
+        files_of: Option<String>,
+    },
+    /// Reading a PR's commits (`oid` `None`) or one commit's files
+    /// failed. What is stored stays.
+    XrayFailed {
+        id: PrId,
+        oid: Option<String>,
+        message: String,
+    },
     /// The viewer's Viewed marks on a PR's files (NEX-156): the stored
     /// ones when the diff opens, then a fresh read.
     Viewed {
@@ -452,6 +469,8 @@ impl Update {
             Self::EventsChanged => "EventsChanged",
             Self::Diff { .. } => "Diff",
             Self::DiffFailed { .. } => "DiffFailed",
+            Self::Xray { .. } => "Xray",
+            Self::XrayFailed { .. } => "XrayFailed",
             Self::Viewed { .. } => "Viewed",
             Self::ViewedFailed { .. } => "ViewedFailed",
             Self::FilesFailed { .. } => "FilesFailed",
@@ -579,6 +598,19 @@ pub enum Command {
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
+    /// `:xray pr` (NEX-33): open the PR as `Open` does, send its stored
+    /// commits and files, then read its commits from the host, in the
+    /// user lane, when the stored list is not for its head or older than
+    /// 30 s. `refresh` (`r`): read them, and the PR's detail, now.
+    /// Answered with `Xray` or `XrayFailed`.
+    Xray { id: PrId, refresh: bool },
+    /// Read the files of commit `oid` of PR `id` (NEX-33), in the user
+    /// lane, one commit at a time in the order asked. Answered with
+    /// `Xray` or `XrayFailed`.
+    CommitFiles { id: PrId, oid: String },
+    /// The tree of PR `id` left the screen (NEX-33): a fresh detail no
+    /// longer reads its commits again.
+    XrayLeft(PrId),
     /// Prepare re-running the failed jobs of the run this job belongs to
     /// (NEX-31, ADR 0024): read the run and its jobs. Answered with
     /// `RerunPrepared` or `RerunRefused`.
@@ -1186,6 +1218,10 @@ enum Done<P> {
     Events(PathBuf, Result<crate::events::WorldSync>),
     /// A diff fetch, and the cache of the account it wrote to.
     Diffed(PrId, PathBuf, Result<(crate::diff::rows::DiffRows, bool)>),
+    /// A PR's commits read (NEX-33), and the cache it wrote to.
+    XrayRead(PrId, PathBuf, Result<()>),
+    /// One commit's files read (NEX-33), and the cache it wrote to.
+    CommitFilesRead(PrId, String, PathBuf, Result<()>),
     /// Syntax colour, and the cache of the account it read.
     Coloured(PrId, PathBuf, Result<Coloured>),
     /// A read of Viewed marks, and the cache of the account it wrote to.
@@ -1448,6 +1484,9 @@ struct Session<P> {
     /// The PR of that diff: a fetch of another diff that ends later reads
     /// no Viewed marks, so it never replaces this one's read.
     diff_pr: Option<PrId>,
+    /// The PR whose tree is on screen (NEX-33): a fresh detail with a new
+    /// head reads its commits again.
+    xray_pr: Option<PrId>,
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
@@ -3178,6 +3217,210 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(u).await
     }
 
+    /// `:xray pr` (NEX-33), after the PR opened: send the stored commits
+    /// and files, and read the commits when the stored list is not for
+    /// the PR's head, older than `DETAIL_ON_OPEN`, or `refresh` asks.
+    /// `running`: a read of commits started before runs still.
+    async fn open_xray<'a>(
+        &mut self,
+        id: PrId,
+        refresh: bool,
+        running: bool,
+    ) -> (bool, Option<Pending<'a, P>>)
+    where
+        P: 'a,
+    {
+        self.xray_pr = Some(id.clone());
+        let failed = |message: String| Update::XrayFailed {
+            id: id.clone(),
+            oid: None,
+            message,
+        };
+        let Some((cache, _)) = self.shown.clone() else {
+            return (self.send(failed("no account yet".into())).await, None);
+        };
+        // `open` said so already when the PR is not stored.
+        let pr = match cache.get_pr(id.clone()).await {
+            Ok(Some(pr)) => pr,
+            Ok(None) => return (true, None),
+            Err(e) => return (self.send(failed(e.to_string())).await, None),
+        };
+        let stored = match cache.xray(id.clone()).await {
+            Ok(stored) => stored,
+            Err(e) => return (self.send(failed(e.to_string())).await, None),
+        };
+        let now = (self.clock)();
+        let head = pr.summary.details.as_ref().and_then(|d| d.head_sha.clone());
+        let due = refresh
+            || stored.commits.as_ref().is_none_or(|l| {
+                now - l.fetched_at_ms >= ms(DETAIL_ON_OPEN)
+                    || head.as_ref().is_some_and(|h| *h != l.head_oid)
+            });
+        let read = if due {
+            self.read_commits(id.clone(), pr.node_id.clone(), true)
+        } else {
+            None
+        };
+        let alive = self
+            .send(Update::Xray {
+                id: id.clone(),
+                stored: std::sync::Arc::new(stored),
+                reading: read.is_some() || running,
+                files_of: None,
+            })
+            .await;
+        if due && read.is_none() {
+            return (
+                alive && self.send(failed("not connected to the host".into())).await,
+                None,
+            );
+        }
+        (alive, read)
+    }
+
+    /// A read of a PR's commits. `user`: the user waits for the tree, so
+    /// it goes in the user lane (NEX-154); else the background lane.
+    fn read_commits<'a>(&self, id: PrId, node_id: String, user: bool) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let (cache, _) = self.shown.clone()?;
+        let provider = self.provider.clone()?;
+        let clock = self.clock;
+        let read = async move {
+            let result = crate::xray::read_commits(&*provider, &cache, &id, &node_id, clock)
+                .await
+                .map(|_| ());
+            Done::XrayRead(id, cache.path().to_owned(), result)
+        };
+        Some(if user {
+            Box::pin(as_user(read))
+        } else {
+            Box::pin(read)
+        })
+    }
+
+    /// The tree's PR got a fresh detail (NEX-33): when its head is not the
+    /// one the stored commits are for, read them again, in the lane of
+    /// that detail read (`user`: the user's).
+    async fn xray_followup<'a>(&self, id: &PrId, user: bool) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        if self.xray_pr.as_ref() != Some(id) {
+            return None;
+        }
+        let (cache, _) = self.shown.clone()?;
+        let pr = cache.get_pr(id.clone()).await.ok()??;
+        let head = pr
+            .summary
+            .details
+            .as_ref()
+            .and_then(|d| d.head_sha.clone())?;
+        let stored = cache.xray(id.clone()).await.ok()?;
+        if stored.commits.is_some_and(|l| l.head_oid == head) {
+            return None;
+        }
+        self.read_commits(id.clone(), pr.node_id, user)
+    }
+
+    /// One commit's files, in the user lane: the user unfolded it.
+    fn read_commit_files<'a>(&self, id: PrId, oid: String) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let (cache, _) = self.shown.clone()?;
+        let provider = self.provider.clone()?;
+        let clock = self.clock;
+        Some(Box::pin(as_user(async move {
+            let result = async {
+                let pr = cache
+                    .get_pr(id.clone())
+                    .await?
+                    .ok_or_else(|| Error::NotFound {
+                        what: "the PR in the cache".into(),
+                    })?;
+                crate::xray::read_files(
+                    &*provider,
+                    &cache,
+                    &id,
+                    &pr.summary.pr_ref.full_name,
+                    &oid,
+                    clock,
+                )
+                .await
+                .map(|_| ())
+            }
+            .await;
+            Done::CommitFilesRead(id, oid, cache.path().to_owned(), result)
+        })))
+    }
+
+    /// Commit files that cannot be read now (NEX-33): no connection.
+    /// Each view that waits for them hears why.
+    async fn files_unread(&self, jobs: Vec<(PrId, String)>) -> bool {
+        for (id, oid) in jobs {
+            let failed = Update::XrayFailed {
+                id,
+                oid: Some(oid),
+                message: "not connected to the host".into(),
+            };
+            if !self.send(failed).await {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A read for a PR's tree ended (NEX-33): send what is stored now, or
+    /// why the read failed. `oid`: a commit's files. `list_running`: a
+    /// read of the commits runs still.
+    async fn xray_done(
+        &self,
+        id: PrId,
+        oid: Option<String>,
+        cache: PathBuf,
+        result: Result<()>,
+        list_running: bool,
+    ) -> bool {
+        let Some((shown, _)) = self.shown.clone().filter(|(c, _)| c.path() == cache) else {
+            return true; // for an account no longer on screen
+        };
+        if let Err(e) = result {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "reading a PR's commits or files failed: {}",
+                e.log_text()
+            );
+            return self
+                .send(Update::XrayFailed {
+                    id,
+                    oid,
+                    message: e.to_string(),
+                })
+                .await;
+        }
+        match shown.xray(id.clone()).await {
+            Ok(stored) => {
+                self.send(Update::Xray {
+                    id,
+                    stored: std::sync::Arc::new(stored),
+                    reading: list_running,
+                    files_of: oid,
+                })
+                .await
+            }
+            Err(e) => {
+                self.send(Update::XrayFailed {
+                    id,
+                    oid,
+                    message: e.to_string(),
+                })
+                .await
+            }
+        }
+    }
+
     /// Colour files of the stored diff (NEX-72) as one job. `user`: the
     /// files are on screen, and this is the turn the user asked with
     /// (NEX-154, NEX-169); `None`: they are read ahead, in the background
@@ -3941,6 +4184,7 @@ pub async fn run<P, C, F>(
         detail_user: None,
         diff_turn: 0,
         diff_pr: None,
+        xray_pr: None,
         merge_unknown: 0,
         prefetch_wanted: Vec::new(),
         prefetch_next_ms: None,
@@ -3986,6 +4230,13 @@ pub async fn run<P, C, F>(
     let mut find_pending: Option<Pending<'_, P>> = None;
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
+    // `:xray pr` (NEX-33): one commit-list read at a time, a newer one
+    // replaces it; commit files one at a time, in the order asked.
+    let mut xray_pending: Option<Pending<'_, P>> = None;
+    let mut files_pending: Option<Pending<'_, P>> = None;
+    let mut files_queue: std::collections::VecDeque<(PrId, String)> =
+        std::collections::VecDeque::new();
+    let mut files_for: Option<(PrId, String)> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
     let mut context_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
@@ -4022,6 +4273,38 @@ pub async fn run<P, C, F>(
     let mut events_pending: Option<Pending<'_, P>> = None;
     let events_progress = s.events_progress.clone();
     let mut due_ms: Option<i64> = None;
+    // `Open`, and `Xray`, which opens the PR the same way (NEX-33).
+    macro_rules! open_pr {
+        ($id:expr) => {{
+            let id = $id;
+            // Opening never waits behind another PR's fetch
+            // (NEX-94): that one is dropped. Its cache write is
+            // one transaction, done or not done.
+            if detail_for.as_ref().is_some_and(|f| *f != id) {
+                detail_pending = None;
+                detail_for = None;
+            }
+            let alive = s.activity(None).await && s.open(id).await;
+            // The user waits for this PR now: a background refresh
+            // of it must not hold the user's fetch (NEX-154).
+            if s.detail_user.is_some() && !detail_for_user {
+                detail_pending = None;
+                detail_for = None;
+            } else if detail_for_user && detail_for.is_some() {
+                // The user's fetch of this PR (another PR's was
+                // dropped above) still runs and
+                // answers this open: the next one is a scheduled
+                // refresh, in the background (NEX-169 review).
+                s.detail_user = None;
+            }
+            // Its whole file list, for its areas and overlap
+            // (NEX-173); a diff's read replaces it.
+            if viewed_pending.is_none() {
+                viewed_pending = s.read_open_files().await;
+            }
+            alive
+        }};
+    }
     loop {
         // Another ngt rebuilt the cache for other token scopes: this
         // handle refuses every job. Connect again (NEX-125).
@@ -4098,32 +4381,44 @@ pub async fn run<P, C, F>(
                     return;
                 }
                 Some(Command::Open(id)) => {
-                    // Opening never waits behind another PR's fetch
-                    // (NEX-94): that one is dropped. Its cache write is
-                    // one transaction, done or not done.
-                    if detail_for.as_ref().is_some_and(|f| *f != id) {
+                    if s.xray_pr.as_ref().is_some_and(|x| *x != id) {
+                        s.xray_pr = None;
+                    }
+                    open_pr!(id)
+                }
+                Some(Command::Xray { id, refresh }) => {
+                    let alive = open_pr!(id.clone());
+                    // `r`: the detail now too, as `Refresh` does.
+                    if refresh && s.open_pr.is_some() && (detail_pending.is_none() || !detail_for_user) {
                         detail_pending = None;
                         detail_for = None;
+                        s.detail_next_ms = Some(clock());
+                        s.detail_user = Some(crate::provider::next_turn());
                     }
-                    let alive = s.activity(None).await && s.open(id).await;
-                    // The user waits for this PR now: a background refresh
-                    // of it must not hold the user's fetch (NEX-154).
-                    if s.detail_user.is_some() && !detail_for_user {
-                        detail_pending = None;
-                        detail_for = None;
-                    } else if detail_for_user && detail_for.is_some() {
-                        // The user's fetch of this PR (another PR's was
-                        // dropped above) still runs and
-                        // answers this open: the next one is a scheduled
-                        // refresh, in the background (NEX-169 review).
-                        s.detail_user = None;
+                    let (sent, read) = s.open_xray(id, refresh, xray_pending.is_some()).await;
+                    if read.is_some() {
+                        xray_pending = read;
                     }
-                    // Its whole file list, for its areas and overlap
-                    // (NEX-173); a diff's read replaces it.
-                    if viewed_pending.is_none() {
-                        viewed_pending = s.read_open_files().await;
+                    alive && sent
+                }
+                Some(Command::CommitFiles { id, oid }) => {
+                    let job = (id, oid);
+                    if !files_queue.contains(&job) && files_for.as_ref() != Some(&job) {
+                        files_queue.push_back(job);
                     }
-                    alive
+                    let mut alive = true;
+                    if files_pending.is_none()
+                        && let Some((id, oid)) = files_queue.pop_front()
+                    {
+                        files_for = Some((id.clone(), oid.clone()));
+                        files_pending = s.read_commit_files(id.clone(), oid.clone());
+                        if files_pending.is_none() {
+                            files_for = None;
+                            let jobs = std::iter::once((id, oid)).chain(files_queue.drain(..));
+                            alive = s.files_unread(jobs.collect()).await;
+                        }
+                    }
+                    alive && s.activity(None).await
                 }
                 Some(Command::Resync(repo)) => {
                     if resync_pending.is_none() {
@@ -4147,6 +4442,8 @@ pub async fn run<P, C, F>(
                     // read blobs from the host (NEX-149).
                     colour_queue.clear();
                     ahead_queue.clear();
+                    files_queue.clear();
+                    s.xray_pr = None;
                     s.open_pr = None;
                     s.detail_next_ms = None;
                     s.detail_user = None;
@@ -4339,6 +4636,12 @@ pub async fn run<P, C, F>(
                     start_colours!();
                     true
                 }
+                Some(Command::XrayLeft(id)) => {
+                    if s.xray_pr.as_ref() == Some(&id) {
+                        s.xray_pr = None;
+                    }
+                    true
+                }
                 Some(Command::DiffLeft(id)) => {
                     colour_queue.retain(|(queued, ..)| *queued != id);
                     ahead_queue.retain(|(queued, _)| *queued != id);
@@ -4417,6 +4720,8 @@ pub async fn run<P, C, F>(
                     | Done::Prepared(..)
                     | Done::Written(..)
                     | Done::Diffed(..)
+                    | Done::XrayRead(..)
+                    | Done::CommitFilesRead(..)
                     | Done::Coloured(..)
                     | Done::ViewedRead(..)
                     | Done::FilesRead(..)
@@ -4539,6 +4844,37 @@ pub async fn run<P, C, F>(
                     _ => unreachable!("only diffs run here"),
                 }
             },
+            done = async { xray_pending.as_mut().expect("guarded").await }, if xray_pending.is_some() => {
+                xray_pending = None;
+                match done {
+                    Done::XrayRead(id, cache, result) => s.xray_done(id, None, cache, result, false).await,
+                    _ => unreachable!("only commit lists run here"),
+                }
+            },
+            done = async { files_pending.as_mut().expect("guarded").await }, if files_pending.is_some() => {
+                let alive = match done {
+                    Done::CommitFilesRead(id, oid, cache, result) => {
+                        s.xray_done(id, Some(oid), cache, result, xray_pending.is_some()).await
+                    }
+                    _ => unreachable!("only commit files run here"),
+                };
+                files_for = files_queue.pop_front();
+                files_pending = files_for
+                    .clone()
+                    .and_then(|(id, oid)| s.read_commit_files(id, oid));
+                // No provider now: each job left waits for nobody, and
+                // its view must hear so, or it says "reading" for good.
+                let unread = match files_for.take() {
+                    Some(job) if files_pending.is_none() => {
+                        std::iter::once(job).chain(files_queue.drain(..)).collect()
+                    }
+                    other => {
+                        files_for = other;
+                        Vec::new()
+                    }
+                };
+                alive && s.files_unread(unread).await
+            },
             done = async { viewed_pending.as_mut().expect("guarded").await }, if viewed_pending.is_some() => {
                 viewed_pending = None;
                 match done {
@@ -4575,10 +4911,14 @@ pub async fn run<P, C, F>(
                 detail_for = None;
                 match done {
                     Done::Detail(id, cache, result) => {
-                        let alive = s.detail_done(id, cache, result).await;
+                        let alive = s.detail_done(id.clone(), cache, result).await;
                         // A new head wants its files (NEX-173).
                         if viewed_pending.is_none() {
                             viewed_pending = s.read_open_files().await;
+                        }
+                        // And the tree on screen its commits (NEX-33).
+                        if xray_pending.is_none() {
+                            xray_pending = s.xray_followup(&id, detail_for_user).await;
                         }
                         alive
                     }

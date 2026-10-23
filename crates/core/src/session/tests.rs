@@ -96,6 +96,16 @@ struct State {
     /// with none queued, the host returns no PR.
     files: Mutex<VecDeque<Result<FileLists>>>,
     file_calls: Mutex<Vec<Vec<String>>>,
+    /// Answers for `pr_commits` and `commit_files` (NEX-33), and what
+    /// each call asked for.
+    commit_lists: Mutex<VecDeque<Result<crate::xray::CommitList>>>,
+    commit_list_calls: Mutex<Vec<String>>,
+    commit_files: Mutex<VecDeque<Result<crate::xray::CommitFiles>>>,
+    commit_file_calls: Mutex<Vec<(String, String)>>,
+    /// Hold the next `pr_commits` or `commit_files` call until the sender
+    /// fires or drops.
+    commit_list_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    commit_files_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Answers for `blobs` (NEX-72), and the oids each call asked for.
     blobs: Mutex<VecDeque<Result<BlobAnswer>>>,
     blob_calls: Mutex<Vec<Vec<String>>>,
@@ -345,6 +355,41 @@ impl Provider for Fake {
         self.0.file_calls.lock().unwrap().push(node_ids.to_vec());
         let next = self.0.files.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Ok(Vec::new()))
+    }
+
+    async fn pr_commits(&self, node_id: &str, _started_ms: i64) -> Result<crate::xray::CommitList> {
+        self.0.request("pr_commits").await;
+        self.0
+            .commit_list_calls
+            .lock()
+            .unwrap()
+            .push(node_id.to_owned());
+        let gate = self.0.commit_list_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        let next = self.0.commit_lists.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no commit list answer".into())))
+    }
+
+    async fn commit_files(
+        &self,
+        full_name: &str,
+        oid: &str,
+        _started_ms: i64,
+    ) -> Result<crate::xray::CommitFiles> {
+        self.0.request("commit_files").await;
+        self.0
+            .commit_file_calls
+            .lock()
+            .unwrap()
+            .push((full_name.to_owned(), oid.to_owned()));
+        let gate = self.0.commit_files_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        let next = self.0.commit_files.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no commit files answer".into())))
     }
 
     async fn blobs(
@@ -2276,6 +2321,7 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
         requested_total: 0,
         threads: vec![],
         threads_total: 0,
+        thread_commits: Default::default(),
         commits: None,
         opinions: None,
         conversation: None,
@@ -10239,4 +10285,417 @@ async fn opening_a_pr_reads_its_whole_file_list() {
         run.quit().await;
     })
     .await;
+}
+
+/// NEX-33: `:xray pr`. The stored tree first, then the commits read in
+/// the user lane; a commit's files when the user unfolds it.
+mod xray {
+    use super::*;
+    use crate::provider::Lane;
+    use crate::xray::{Commit, CommitFile, CommitFiles, CommitList};
+
+    fn oid(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    fn list(cs: &[char]) -> CommitList {
+        CommitList {
+            head_oid: oid(*cs.last().unwrap()),
+            commits: cs
+                .iter()
+                .map(|c| Commit {
+                    oid: oid(*c),
+                    headline: format!("commit {c}"),
+                    author_name: None,
+                    author_login: None,
+                    authored_at_ms: None,
+                    committed_at_ms: 1,
+                    additions: 1,
+                    deletions: 1,
+                    changed_files: Some(1),
+                })
+                .collect(),
+            total: cs.len() as u64,
+            fetched_at_ms: clock(),
+        }
+    }
+
+    fn files(path: &str) -> CommitFiles {
+        CommitFiles {
+            files: vec![CommitFile {
+                path: path.into(),
+                previous_path: None,
+                status: crate::diff::FileStatus::Added,
+                additions: 1,
+                deletions: 0,
+            }],
+            complete: true,
+            fetched_at_ms: clock(),
+        }
+    }
+
+    fn with_head(head: &str) -> PrDetailRecord {
+        let mut d = detail_of(1, "SUCCESS");
+        d.pr.details = Some(PrDetails {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            head_ref: None,
+            my_review: Some(None),
+            review_decision: None,
+            ci_state: None,
+            head_sha: Some(head.into()),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+            opinions: None,
+            size: None,
+            mergeable: None,
+        });
+        d
+    }
+
+    /// The commit whose files an `Xray` answers, and whether a read of
+    /// the commits runs.
+    fn answer(u: &Update) -> Option<(Option<String>, bool)> {
+        match u {
+            Update::Xray {
+                files_of, reading, ..
+            } => Some((files_of.clone(), *reading)),
+            _ => None,
+        }
+    }
+
+    fn tree(u: &Update) -> Option<(Option<String>, bool, usize)> {
+        match u {
+            Update::Xray {
+                stored, reading, ..
+            } => Some((
+                stored.commits.as_ref().map(|l| l.head_oid.clone()),
+                *reading,
+                stored.files.len(),
+            )),
+            _ => None,
+        }
+    }
+
+    /// The stored tree comes at once, saying a read runs; the read is in
+    /// the user lane and its list comes next.
+    #[tokio::test(start_paused = true)]
+    async fn the_stored_tree_comes_then_the_commits() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("xray-open").await;
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(list(&['a', 'b'])));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let first = run.until(|u| tree(u).is_some()).await;
+        assert_eq!(tree(&first), Some((None, true, 0)));
+        let second = run.until(|u| tree(u).is_some()).await;
+        assert_eq!(tree(&second), Some((Some(oid('b')), false, 0)));
+        assert_eq!(*state.commit_list_calls.lock().unwrap(), ["PR_1"]);
+        assert_eq!(state.lanes_of("pr_commits"), [Lane::User]);
+    }
+
+    /// A list for the PR's head read less than 30 s ago is shown, not
+    /// read again; `r` reads it now.
+    #[tokio::test(start_paused = true)]
+    async fn a_fresh_list_for_the_head_is_not_read_again() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-fresh").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(&oid('b')))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let shown = run.until(|u| tree(u).is_some()).await;
+        assert_eq!(tree(&shown), Some((Some(oid('b')), false, 0)));
+        run.sync_done().await;
+        assert!(state.commit_list_calls.lock().unwrap().is_empty());
+
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(list(&['a', 'c'])));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: true,
+        })
+        .await;
+        let read = run
+            .until(|u| tree(u).is_some_and(|(_, r, _)| !r) && tree(u).unwrap().0 == Some(oid('c')))
+            .await;
+        assert!(tree(&read).is_some());
+        assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
+    }
+
+    /// A failed read says why; the stored list stays.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_read_keeps_the_stored_list() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-failed").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a']))
+            .await
+            .unwrap();
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 60,
+            }));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: true,
+        })
+        .await;
+        let u = run.until(|u| matches!(u, Update::XrayFailed { .. })).await;
+        assert!(
+            matches!(&u, Update::XrayFailed { oid: None, message, .. } if message.contains("rate")),
+            "{u:?}"
+        );
+        let stored = cache.xray(pr_id(1)).await.unwrap();
+        assert_eq!(stored.commits.unwrap().head_oid, oid('a'));
+    }
+
+    /// Unfolded commits read their files one at a time, in the user lane,
+    /// in the order asked; the same commit twice is read once. A failure
+    /// names its commit.
+    #[tokio::test(start_paused = true)]
+    async fn commit_files_are_read_one_at_a_time() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-files").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b', 'c']))
+            .await
+            .unwrap();
+        state.commit_files.lock().unwrap().extend([
+            Ok(files("a.rs")),
+            Ok(files("b.rs")),
+            Err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }),
+        ]);
+        for c in ['a', 'b', 'a', 'c'] {
+            run.send(Command::CommitFiles {
+                id: pr_id(1),
+                oid: oid(c),
+            })
+            .await;
+        }
+        run.until(|u| tree(u).is_some_and(|(_, _, n)| n == 2)).await;
+        let u = run.until(|u| matches!(u, Update::XrayFailed { .. })).await;
+        assert!(
+            matches!(&u, Update::XrayFailed { oid: Some(o), .. } if *o == oid('c')),
+            "{u:?}"
+        );
+        let calls: Vec<String> = state
+            .commit_file_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(repo, o)| format!("{repo}@{}", &o[..1]))
+            .collect();
+        assert_eq!(calls, ["org/app@a", "org/app@b", "org/app@c"]);
+        assert_eq!(state.lanes_of("commit_files"), [Lane::User; 3]);
+        assert_eq!(cache.xray(pr_id(1)).await.unwrap().files.len(), 2);
+    }
+
+    /// The tree is open and a fresh detail names a new head: the commits
+    /// are read again for it.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_head_reads_the_commits_again() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-new-head").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        // Older than 30 s: opening reads the detail again.
+        cache
+            .record_pr_detail(clock() - 60_000, with_head(&oid('b')))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(with_head(&oid('c'))));
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(list(&['a', 'b', 'c'])));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let shown = run.until(|u| tree(u).is_some()).await;
+        assert_eq!(tree(&shown), Some((Some(oid('b')), false, 0)));
+        let again = run.until(|u| tree(u).is_some()).await;
+        assert_eq!(tree(&again), Some((Some(oid('c')), false, 0)));
+        assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
+        // The open read the detail for the user: the follow-up is theirs.
+        assert_eq!(state.lanes_of("pr_commits"), [Lane::User]);
+    }
+
+    /// A commit's files that arrive while the commits are read again say
+    /// so: the view keeps "reading", and only the commits' answer ends it.
+    #[tokio::test(start_paused = true)]
+    async fn a_files_answer_names_its_commit_and_the_running_read() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-answers").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        let (open, gate) = oneshot::channel();
+        *state.commit_list_gate.lock().unwrap() = Some(gate);
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(list(&['a', 'b'])));
+        state
+            .commit_files
+            .lock()
+            .unwrap()
+            .push_back(Ok(files("a.rs")));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: true,
+        })
+        .await;
+        let first = run.until(|u| answer(u).is_some()).await;
+        assert_eq!(answer(&first), Some((None, true)));
+        run.send(Command::CommitFiles {
+            id: pr_id(1),
+            oid: oid('a'),
+        })
+        .await;
+        let files_in = run.until(|u| answer(u).is_some()).await;
+        assert_eq!(answer(&files_in), Some((Some(oid('a')), true)));
+        let _ = open.send(());
+        let done = run.until(|u| answer(u).is_some()).await;
+        assert_eq!(answer(&done), Some((None, false)));
+    }
+
+    /// The tree is open and a scheduled refresh of the PR (not the user's)
+    /// names a new head: its commits are read in the background lane.
+    /// Once the tree left, a new head reads nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_background_refresh_reads_commits_in_the_background() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-background").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        // Fresh: opening reads neither the detail nor the commits.
+        cache
+            .record_pr_detail(clock(), with_head(&oid('b')))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(with_head(&oid('c'))));
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(list(&['a', 'b', 'c'])));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let shown = run.until(|u| tree(u).is_some()).await;
+        assert_eq!(tree(&shown), Some((Some(oid('b')), false, 0)));
+        // The scheduled refresh comes, then the read it starts.
+        let again = run.until(|u| tree(u).is_some()).await;
+        assert_eq!(tree(&again), Some((Some(oid('c')), false, 0)));
+        assert_eq!(state.lanes_of("pr_commits"), [Lane::Background]);
+
+        run.send(Command::XrayLeft(pr_id(1))).await;
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(with_head(&oid('d'))));
+        run.until(|u| matches!(u, Update::Pr(p) if p.summary.details.as_ref().and_then(|d| d.head_sha.clone()) == Some(oid('d'))))
+            .await;
+        // Another refresh after it: a read the first started would be done.
+        run.until(|u| matches!(u, Update::DetailFailed { .. }))
+            .await;
+        assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
+    }
+
+    /// Commit files queued while the host is lost (a refused token) are
+    /// each answered: the view never waits for them for good.
+    #[tokio::test(start_paused = true)]
+    async fn queued_files_hear_why_when_the_host_is_gone() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-files-lost").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        let (open, gate) = oneshot::channel();
+        *state.commit_files_gate.lock().unwrap() = Some(gate);
+        state
+            .commit_files
+            .lock()
+            .unwrap()
+            .push_back(Ok(files("a.rs")));
+        for c in ['a', 'b'] {
+            run.send(Command::CommitFiles {
+                id: pr_id(1),
+                oid: oid(c),
+            })
+            .await;
+        }
+        // The next sync's token is refused: the session drops its host.
+        state.answers.lock().unwrap().push_back(Err(Error::Auth {
+            message: "refused".into(),
+            remediation: "log in".into(),
+        }));
+        run.send(Command::Refresh).await;
+        run.sync_done().await;
+        let _ = open.send(());
+        let u = run
+            .until(|u| matches!(u, Update::XrayFailed { oid: Some(o), .. } if *o == oid('b')))
+            .await;
+        assert!(
+            matches!(&u, Update::XrayFailed { message, .. } if message.contains("not connected")),
+            "{u:?}"
+        );
+    }
 }

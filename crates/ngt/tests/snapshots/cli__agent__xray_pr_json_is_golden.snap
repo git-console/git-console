@@ -1,0 +1,231 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 9,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "additions": 34,
+      "author": "Moreen",
+      "author_login": "quietpigeon",
+      "authored_at_ms": 1752891121000,
+      "committed_at_ms": 1752891121000,
+      "deletions": 0,
+      "files": 1,
+      "headline": "feat(block): enable clearing the area before rendering",
+      "oid": "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d",
+      "open_threads": 0,
+      "position": 1,
+      "thread_ids": [],
+      "threads": 0,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "additions": 35,
+      "author": "Moreen",
+      "author_login": "quietpigeon",
+      "authored_at_ms": 1752906259000,
+      "committed_at_ms": 1752906259000,
+      "deletions": 0,
+      "files": 1,
+      "headline": "code: add unit tests",
+      "oid": "10b05c4595c3ed19619bc84b3e3d1511e4e60de4",
+      "open_threads": 0,
+      "position": 2,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VEJob"
+      ],
+      "threads": 1,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "additions": 2,
+      "author": "Moreen",
+      "author_login": "quietpigeon",
+      "authored_at_ms": 1752906494000,
+      "committed_at_ms": 1752906494000,
+      "deletions": 2,
+      "files": 1,
+      "headline": "chore: appease clippy",
+      "oid": "cfa616e6cba31058f09c36cce84c432c40f129a6",
+      "open_threads": 2,
+      "position": 3,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VEKj0",
+        "PRRT_kwDOI9DLB85VEKdC",
+        "PRRT_kwDOI9DLB85VELKm",
+        "PRRT_kwDOI9DLB85VEKQv"
+      ],
+      "threads": 4,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "additions": 3,
+      "author": "Pigeon",
+      "author_login": "quietpigeon",
+      "authored_at_ms": 1752910293000,
+      "committed_at_ms": 1752910293000,
+      "deletions": 2,
+      "files": 1,
+      "headline": "docs: apply suggestions",
+      "oid": "ee7c78708da876ec52df2f053fdf89925e6274d8",
+      "open_threads": 0,
+      "position": 4,
+      "thread_ids": [],
+      "threads": 0,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "additions": 42,
+      "author": "Moreen",
+      "author_login": "quietpigeon",
+      "authored_at_ms": 1752914199000,
+      "committed_at_ms": 1752914199000,
+      "deletions": 9,
+      "files": 1,
+      "headline": "code: update unit test and add a complementary unit test",
+      "oid": "be6d2db4be850d77e4ed23c90a7359eb98605163",
+      "open_threads": 0,
+      "position": 5,
+      "thread_ids": [],
+      "threads": 0,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "additions": 22,
+      "author": "Moreen",
+      "author_login": "quietpigeon",
+      "authored_at_ms": 1752914252000,
+      "committed_at_ms": 1752914252000,
+      "deletions": 16,
+      "files": 5,
+      "headline": "code: update existing Clear usage to use clear_first()",
+      "oid": "d383856fdf7fca8583bfcc551182a88ed8cbfdfa",
+      "open_threads": 0,
+      "position": 6,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VEZcp",
+        "PRRT_kwDOI9DLB85VEZnw"
+      ],
+      "threads": 2,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "additions": 1,
+      "author": "Moreen",
+      "author_login": "quietpigeon",
+      "authored_at_ms": 1752927142000,
+      "committed_at_ms": 1752927142000,
+      "deletions": 2,
+      "files": 2,
+      "headline": "docs: fix comments",
+      "oid": "4c552612b5d97ec090b41d793393767ecb718598",
+      "open_threads": 2,
+      "position": 7,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VGVJV",
+        "PRRT_kwDOI9DLB85VGVed"
+      ],
+      "threads": 2,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "additions": 1949,
+      "author": "Orhun Parmaksız",
+      "author_login": "orhun",
+      "authored_at_ms": 1758749423000,
+      "committed_at_ms": 1758749423000,
+      "deletions": 655,
+      "files": 79,
+      "headline": "Merge branch 'main' into pgn/render_clear_first_block",
+      "oid": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d",
+      "open_threads": 0,
+      "position": 8,
+      "thread_ids": [],
+      "threads": 0,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "oid": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+      "open_threads": 0,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VDSp3",
+        "PRRT_kwDOI9DLB85VDTT8",
+        "PRRT_kwDOI9DLB85VDT-g"
+      ],
+      "threads": 3,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "gone",
+      "why": null
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "xray pr",
+    "commits_complete": true,
+    "commits_current": true,
+    "commits_head": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d",
+    "commits_listed": 8,
+    "commits_read_at_ms": "[time]",
+    "commits_total": 8,
+    "open_threads": 4,
+    "pr": "ratatui/ratatui#1997",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "threads_complete": true,
+    "threads_stored": 12,
+    "threads_total": 12,
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "headline",
+      "author",
+      "author_login"
+    ]
+  }
+}
