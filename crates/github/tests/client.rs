@@ -600,7 +600,7 @@ mod access {
             .mount(&server)
             .await;
         let graphql = gh.pr_detail("PR_x").await.unwrap_err();
-        let rest = gh.pr_diff("acme/app", 1, 7).await.unwrap_err();
+        let rest = gh.repo("acme/app").await.unwrap_err();
         for err in [graphql, rest] {
             assert_eq!(err.code(), ErrorCode::Auth, "{err}");
             assert!(
@@ -624,7 +624,7 @@ mod access {
             .expect(1)
             .mount(&server)
             .await;
-        let err = gh.pr_diff("acme/app", 1, 7).await.unwrap_err();
+        let err = gh.repo("acme/app").await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
     }
 }
@@ -1940,9 +1940,26 @@ mod files {
     use wiremock::matchers::query_param;
 
     const PULL: &str = "/repos/torbenlabs97/ngt-sandbox/pulls/2";
+    /// The head and base of cli/cli#14727 (NEX-217, 2026-10-23).
+    const HEAD_ANSWER: &str = include_str!("fixtures/diff_head_cli_14727.json");
+    const HEAD: &str = "1156f977ff6d12d592bc152987b9d9b378f6718d";
 
+    /// The real head answer, with the sandbox PR's 5 files and `head`.
     fn pull(head: &str) -> Value {
-        json!({ "head": { "sha": head }, "base": { "sha": "05e3f23fd5449f4c511d68442c76aeb9f1845322" }, "changed_files": 5 })
+        let text = HEAD_ANSWER
+            .replace(HEAD, head)
+            .replace("\"changedFiles\": 2", "\"changedFiles\": 5");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// The head query: the PR's head and base, before and after the pages.
+    fn head_query() -> wiremock::MockBuilder {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("baseRefOid"))
+            .and(body_partial_json(
+                json!({ "variables": { "owner": "torbenlabs97", "name": "ngt-sandbox", "number": 2 } }),
+            ))
     }
 
     /// The sandbox PR's answer (2026-09-25) split over two pages: every
@@ -1972,15 +1989,25 @@ mod files {
     #[tokio::test]
     async fn every_page_and_every_file_shape() {
         let (server, gh) = setup().await;
+        head_query()
+            .respond_with(ResponseTemplate::new(200).set_body_json(pull(HEAD)))
+            .expect(2)
+            .mount(&server)
+            .await;
+        // NEX-217: no REST read of the PR itself.
         Mock::given(method("GET"))
             .and(path(PULL))
-            .respond_with(ResponseTemplate::new(200).set_body_json(pull("2df5d14f")))
-            .expect(2)
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
             .mount(&server)
             .await;
         mount_files(&server).await;
         let d = gh.pr_diff("torbenlabs97/ngt-sandbox", 2, 7).await.unwrap();
-        assert_eq!(d.head_oid, "2df5d14f");
+        assert_eq!(d.head_oid, HEAD);
+        assert_eq!(d.base_oid, "fa92838bef95fe4a29c1587693885d5e9bdb6cf1");
+        assert_eq!(d.base_ref.as_deref(), Some("trunk"));
+        assert_eq!((d.files.len(), d.files_total), (5, 5));
+        assert_eq!(d.fetched_at_ms, 7);
         assert!(d.complete());
         let shapes: Vec<(&str, FileStatus, Option<String>)> = d
             .files
@@ -2023,36 +2050,55 @@ mod files {
         }
     }
 
-    /// A push while the pages are read: the snapshot would mix two heads.
+    /// A push or a retarget while the pages are read: the snapshot would
+    /// mix two versions of the PR.
     #[tokio::test]
-    async fn a_head_that_moves_during_the_fetch_fails_it() {
-        let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(path(PULL))
-            .respond_with(ResponseTemplate::new(200).set_body_json(pull("aaaa")))
-            .up_to_n_times(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path(PULL))
-            .respond_with(ResponseTemplate::new(200).set_body_json(pull("bbbb")))
-            .mount(&server)
-            .await;
-        mount_files(&server).await;
-        let err = gh
-            .pr_diff("torbenlabs97/ngt-sandbox", 2, 7)
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("changed while"), "{err}");
+    async fn a_head_or_base_that_moves_during_the_fetch_fails_it() {
+        let moved_base = HEAD_ANSWER.replace("fa92838b", "0000000b");
+        let retargeted = HEAD_ANSWER.replace("\"trunk\"", "\"release\"");
+        let moved_head = pull(&"b".repeat(40));
+        for after in [
+            moved_head,
+            serde_json::from_str(&moved_base).unwrap(),
+            serde_json::from_str(&retargeted).unwrap(),
+        ] {
+            let (server, gh) = setup().await;
+            head_query()
+                .respond_with(ResponseTemplate::new(200).set_body_json(pull(HEAD)))
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+            head_query()
+                .respond_with(ResponseTemplate::new(200).set_body_json(after))
+                .expect(1)
+                .mount(&server)
+                .await;
+            mount_files(&server).await;
+            let err = gh
+                .pr_diff("torbenlabs97/ngt-sandbox", 2, 7)
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("changed while"), "{err}");
+        }
     }
 
+    /// GitHub's real answer for a missing PR (cli/cli#999999,
+    /// 2026-10-23): `pullRequest: null` and a `NOT_FOUND` error.
     #[tokio::test]
     async fn a_missing_pr_is_not_found() {
         let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .respond_with(
-                ResponseTemplate::new(404).set_body_json(json!({ "message": "Not Found" })),
-            )
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "repository": { "pullRequest": null } },
+                "errors": [{
+                    "type": "NOT_FOUND",
+                    "path": ["repository", "pullRequest"],
+                    "locations": [{ "line": 3, "column": 5 }],
+                    "message": "Could not resolve to a PullRequest with the number of 999999."
+                }]
+            })))
+            .expect(1)
             .mount(&server)
             .await;
         let err = gh.pr_diff("o/r", 9, 7).await.unwrap_err();

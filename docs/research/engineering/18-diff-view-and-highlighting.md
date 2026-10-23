@@ -17,6 +17,20 @@ Date: 2026-09-25. For NEX-29. Evidence: **H** primary source or code,
 - The diff depends on the head and base commits: store it per pair, fetch
   again only when the pair changes. Read the head before and after the
   pages; a moved head fails the fetch instead of mixing two versions.
+- Requests of one diff (NEX-217, 2026-10-23): GraphQL
+  `repository.pullRequest(number:) { headRefOid baseRefOid baseRefName
+  changedFiles }` (1 point) before and after the file pages. It gave the
+  same values as REST `GET pulls/{n}` and is faster: a whole diff of a
+  small cli/cli PR took a median of 1,168 ms against 1,828 ms with two
+  REST reads (32 interleaved runs, 4 PRs). The fields are on every host,
+  GitHub Enterprise Server 3.19 to 3.22 too. **H**
+- The open PR's diff is fetched ahead, in the background lane, after its
+  detail read (or at once on open when the stored detail is fresh, as
+  the list's prefetch leaves it), never while the user's own fetch of it
+  runs, when it changes at most 100 files (one page) and no rate
+  limit holds (NEX-217, founder 2026-10-23: "prefetch on open"). `d` then
+  shows it in about 30 ms; a PR with more files (314 on cli/cli#14035)
+  waits for its pages (3.3 s). **H**
 
 ## 2. How other tools highlight diffs
 

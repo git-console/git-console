@@ -99,7 +99,8 @@ points a minute, and 60 s of GraphQL CPU time per minute. Two at once stay
 far below the first two. The CPU limit is the one to watch: a long walk
 of slow search pages comes near it even when serial, and two lanes can
 at most double the load. A rate limit holds the background schedule
-(sections, the world sync, prefetch); a request already in flight in the
+(sections, the world sync, prefetch, the open PR's diff fetched ahead:
+NEX-217); a request already in flight in the
 other lane finishes, and user reads are not held, as before.
 
 The founder chose this over smaller background pages, which cost about

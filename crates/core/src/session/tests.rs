@@ -77,6 +77,8 @@ struct State {
     detail_nodes: Mutex<Vec<String>>,
     /// Holds the next `pr_detail` call until the sender fires or drops.
     detail_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Holds the next `pr_diff` call, after it counts, the same way.
+    diff_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Answers for `pr_by_number`, and what each call asked for.
     by_number: Mutex<VecDeque<Result<PrDetailRecord>>>,
     by_number_calls: Mutex<Vec<(String, u64)>>,
@@ -328,6 +330,10 @@ impl Provider for Fake {
     ) -> Result<crate::diff::PrDiff> {
         self.0.request("pr_diff").await;
         self.0.diff_calls.fetch_add(1, Ordering::SeqCst);
+        let gate = self.0.diff_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         let next = self.0.diffs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no diff answer".into())))
     }
@@ -4889,6 +4895,183 @@ mod diffs {
         let second = run.until(|u| got(u).is_some()).await;
         assert_eq!(got(&second), Some((HEAD.to_owned(), true)));
         assert_eq!(state.diff_calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// PR 1's detail as the host reads it: head `HEAD`, `files` changed.
+    fn sized(files: u64) -> PrDetailRecord {
+        let mut d = with_head(HEAD);
+        d.pr.details.as_mut().unwrap().size = Some(Some(crate::cache::Size {
+            additions: 1,
+            deletions: 0,
+            changed_files: files,
+        }));
+        d
+    }
+
+    /// Wait until `n` diff fetches came, or fail after `within`.
+    async fn diff_calls_reach(state: &State, n: u32, within: Duration) {
+        let end = tokio::time::Instant::now() + within;
+        while state.diff_calls.load(Ordering::SeqCst) < n {
+            assert!(
+                tokio::time::Instant::now() < end,
+                "fewer than {n} diff fetches"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// NEX-217: after the open PR's detail read, its diff is fetched in
+    /// the background lane. `d` then shows it as current at once, with no
+    /// request.
+    #[tokio::test(start_paused = true)]
+    async fn the_open_prs_diff_is_fetched_ahead_in_the_background() {
+        use crate::provider::Lane::{Background, User};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("diff-ahead").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        state.details.lock().unwrap().push_back(Ok(sized(1)));
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        run.send(Command::Open(pr_id(1))).await;
+        diff_calls_reach(&state, 1, MIN).await;
+        assert_eq!(state.lanes_of("pr_detail"), [User]);
+        assert_eq!(state.lanes_of("pr_diff"), [Background]);
+        let end = tokio::time::Instant::now() + MIN;
+        while cache.get_pr_diff(pr_id(1)).await.unwrap().is_none() {
+            assert!(tokio::time::Instant::now() < end, "no diff stored");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Nothing the user did not ask for reaches the screen.
+        assert!(!run.seen.iter().any(|u| got(u).is_some()));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let u = run
+            .until(|u| got(u).is_some() || matches!(u, Update::DiffFailed { .. }))
+            .await;
+        assert_eq!(got(&u), Some((HEAD.to_owned(), true)), "{u:?}");
+        run.sync_done().await;
+        assert_eq!(state.diff_calls.load(Ordering::SeqCst), 1, "asked again");
+    }
+
+    /// NEX-217: a diff fetched ahead that fails says nothing on screen and
+    /// keeps the stored diff; `d` shows that one as not current and asks
+    /// the host itself.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_diff_ahead_is_silent_and_keeps_the_stored_diff() {
+        use crate::provider::Lane::{Background, User};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("diff-ahead-failed").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let old = "1".repeat(40);
+        cache
+            .record_pr_diff(pr_id(1), clock(), diff(&old))
+            .await
+            .unwrap();
+        state.details.lock().unwrap().push_back(Ok(sized(1)));
+        state.diffs.lock().unwrap().extend([
+            Err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }),
+            Ok(diff(HEAD)),
+        ]);
+        run.send(Command::Open(pr_id(1))).await;
+        diff_calls_reach(&state, 1, MIN).await;
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let first = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&first), Some((old, false)), "the stored diff stays");
+        let second = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&second), Some((HEAD.to_owned(), true)));
+        assert!(
+            !run.seen
+                .iter()
+                .any(|u| matches!(u, Update::DiffFailed { .. })),
+            "the failure ahead reached the screen"
+        );
+        assert_eq!(state.lanes_of("pr_diff"), [Background, User]);
+    }
+
+    /// NEX-217: no diff is fetched ahead while a rate limit holds the
+    /// account (stored by another process here), or when the PR changes
+    /// more files than one page holds.
+    #[tokio::test(start_paused = true)]
+    async fn a_rate_limit_or_a_big_pr_skips_the_diff_ahead() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("diff-ahead-held").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .hold_sections(Section::review_queue().key, clock() + 600_000)
+            .await
+            .unwrap();
+        state.details.lock().unwrap().push_back(Ok(sized(1)));
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        run.send(Command::Open(pr_id(1))).await;
+        detail_calls_reach(&state, 1, MIN).await;
+        run.until(|u| matches!(u, Update::Pr(p) if p.summary.details.as_ref().is_some_and(|d| d.size.is_some())))
+            .await;
+        tokio::time::sleep(10 * SEC).await;
+        assert_eq!(state.diff_calls.load(Ordering::SeqCst), 0, "held");
+
+        let (mut run, state, _big) = open_session("diff-ahead-big").await;
+        state.details.lock().unwrap().push_back(Ok(sized(101)));
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        run.send(Command::Open(pr_id(1))).await;
+        detail_calls_reach(&state, 1, MIN).await;
+        run.until(|u| matches!(u, Update::Pr(p) if p.summary.details.as_ref().is_some_and(|d| d.size.is_some())))
+            .await;
+        tokio::time::sleep(10 * SEC).await;
+        assert_eq!(state.diff_calls.load(Ordering::SeqCst), 0, "101 files");
+    }
+
+    /// NEX-217 review: a PR opened while its stored detail is fresh (the
+    /// list's prefetch, NEX-94, makes this common) reads no detail now.
+    /// Its diff is fetched ahead at once, not after the next refresh.
+    #[tokio::test(start_paused = true)]
+    async fn a_fresh_detail_fetches_the_diff_ahead_on_open() {
+        use crate::provider::Lane::Background;
+        fresh_clock();
+        let (run, state, dir) = open_session("diff-ahead-fresh").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache.record_pr_detail(clock(), sized(1)).await.unwrap();
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        run.send(Command::Open(pr_id(1))).await;
+        diff_calls_reach(&state, 1, 5 * SEC).await;
+        assert_eq!(state.lanes_of("pr_diff"), [Background]);
+        assert!(
+            state.lanes_of("pr_detail").is_empty(),
+            "the detail is fresh"
+        );
+    }
+
+    /// NEX-217 review: while the user's own fetch of the diff runs, the
+    /// detail read that ends does not fetch it again in the background.
+    #[tokio::test(start_paused = true)]
+    async fn the_users_diff_fetch_is_not_fetched_again_ahead() {
+        use crate::provider::Lane::User;
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("diff-ahead-asked").await;
+        let (open, gate) = oneshot::channel();
+        *state.detail_gate.lock().unwrap() = Some(gate);
+        let (answer, diff_gate) = oneshot::channel();
+        *state.diff_gate.lock().unwrap() = Some(diff_gate);
+        state.details.lock().unwrap().push_back(Ok(sized(1)));
+        // Two answers: a second fetch fails the lanes, not the wait.
+        state
+            .diffs
+            .lock()
+            .unwrap()
+            .extend([Ok(diff(HEAD)), Ok(diff(HEAD))]);
+        run.send(Command::Open(pr_id(1))).await;
+        detail_calls_reach(&state, 1, MIN).await;
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        diff_calls_reach(&state, 1, MIN).await;
+        // The detail read ends while the user's diff still runs.
+        let _ = open.send(());
+        run.until(|u| matches!(u, Update::Pr(p) if p.summary.details.as_ref().is_some_and(|d| d.size.is_some())))
+            .await;
+        tokio::time::sleep(SEC).await;
+        let _ = answer.send(());
+        run.until(|u| got(u).is_some()).await;
+        tokio::time::sleep(10 * SEC).await;
+        assert_eq!(state.lanes_of("pr_diff"), [User]);
     }
 
     /// NEX-154, NEX-169: a long section walk and a prefetch take turns in

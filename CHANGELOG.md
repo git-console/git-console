@@ -168,6 +168,12 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- `d` on a PR shows its diff at once when the PR changes at most 100
+  files (NEX-217): after the open PR's detail read, or at once when its
+  stored detail is fresh, ngt fetches its diff in the background. It does not when a rate limit holds; a
+  failure there is only logged. A diff fetch now reads the PR's head and
+  base with one GraphQL query, not REST: a small diff takes about 1.2 s,
+  was 1.8 s (cli/cli, median of 32).
 - Opening the cache no longer checks every reference and analyzes the
   search indexes each time (NEX-216). Only a new or changed schema does
   the check; the planner's statistics are taken again once a day or when

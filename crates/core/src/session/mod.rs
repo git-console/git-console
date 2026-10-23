@@ -1218,6 +1218,9 @@ enum Done<P> {
     Events(PathBuf, Result<crate::events::WorldSync>),
     /// A diff fetch, and the cache of the account it wrote to.
     Diffed(PrId, PathBuf, Result<(crate::diff::rows::DiffRows, bool)>),
+    /// The open PR's diff, fetched ahead (NEX-217), and the cache of the
+    /// account it wrote to.
+    DiffAhead(PathBuf, Result<()>),
     /// A PR's commits read (NEX-33), and the cache it wrote to.
     XrayRead(PrId, PathBuf, Result<()>),
     /// One commit's files read (NEX-33), and the cache it wrote to.
@@ -1421,6 +1424,22 @@ async fn context_text<P: Provider + Send + Sync>(
             .map_err(|e| Error::Internal(format!("the text worker stopped: {e}")))?;
     Ok((diff.head_oid, lines))
 }
+
+/// The stored diff is for the PR's head and base (NEX-60): a retargeted
+/// PR's files change although its head does not. An unknown base checks
+/// the head only. A diff stored before NEX-72 names no blobs: it is fetched
+/// again once, for syntax colour.
+fn diff_current(details: Option<&crate::cache::PrDetailsView>, diff: &crate::diff::PrDiff) -> bool {
+    let head = details.and_then(|d| d.head_sha.as_deref());
+    let base = details.and_then(|d| d.base_ref.as_ref());
+    head == Some(diff.head_oid.as_str())
+        && base.is_none_or(|b| diff.base_ref.as_ref() == Some(b))
+        && diff.blob_oids_known
+}
+
+/// The open PR's diff is fetched ahead only when its files fit one page
+/// of the host's file list (NEX-217): one request more, not thirty.
+const DIFF_AHEAD_FILES: u64 = 100;
 
 /// Lay a diff out as rows in a blocking worker (NEX-109): a big diff takes
 /// longer than a frame. The UI loop must not do it, and an async worker
@@ -2877,20 +2896,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
             Err(e) => return (self.send(failed(e.to_string())).await, None),
         };
-        let details = pr.summary.details.as_ref();
-        let head = details.and_then(|d| d.head_sha.clone());
-        let base = details.and_then(|d| d.base_ref.clone());
         match cache.get_pr_diff(id.clone()).await {
             Ok(Some(diff)) => {
-                // Head and base (NEX-60): a retargeted PR's files change
-                // although its head does not. An unknown base checks the
-                // head only. A diff stored before NEX-72 names no blobs:
-                // fetch it again once, for syntax colour.
-                let current = head.as_deref() == Some(diff.head_oid.as_str())
-                    && base
-                        .as_ref()
-                        .is_none_or(|b| diff.base_ref.as_ref() == Some(b))
-                    && diff.blob_oids_known;
+                let current = diff_current(pr.summary.details.as_ref(), &diff);
                 let rows = match rows_of(diff).await {
                     Ok(rows) => rows,
                     Err(e) => return (self.send(failed(e.to_string())).await, None),
@@ -3215,6 +3223,98 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         };
         self.send(u).await
+    }
+
+    /// Fetch the open PR's diff ahead (NEX-217), in the background lane,
+    /// so `d` shows it at once. Only when its files fit one page, no
+    /// current diff is stored, and no rate limit, backoff or refused token
+    /// holds the account. `open_diff` checks the stored diff against the
+    /// head as always: a diff fetched ahead shows as current only for it.
+    async fn diff_ahead<'a>(&self) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let provider = self.provider.clone()?;
+        let (cache, _) = self.shown.clone()?;
+        let (id, _) = self.open_pr.clone()?;
+        if self.blocked {
+            return None;
+        }
+        // This process's backoff, or a rate limit any process stored.
+        let now = (self.clock)();
+        let held = |t: Option<i64>| t.is_some_and(|t| t > now);
+        if held(self.backoff_until_ms) {
+            return None;
+        }
+        match cache.world_hold().await {
+            Ok(until) if held(until) => return None,
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!("cannot read the rate-limit wait: {}", e.log_text());
+                return None;
+            }
+        }
+        let pr = match cache.get_pr(id.clone()).await {
+            Ok(Some(pr)) => pr,
+            Ok(None) => return None,
+            Err(e) => {
+                tracing::warn!("cannot read the open PR: {}", e.log_text());
+                return None;
+            }
+        };
+        // An unknown size is not a small one.
+        let details = pr.summary.details.as_ref()?;
+        if details.head_sha.is_none()
+            || details
+                .size
+                .is_none_or(|s| s.changed_files > DIFF_AHEAD_FILES)
+        {
+            return None;
+        }
+        match cache.get_pr_diff(id.clone()).await {
+            Ok(Some(diff)) if diff_current(Some(details), &diff) => return None,
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!("cannot read the stored diff: {}", e.log_text());
+                return None;
+            }
+        }
+        let (full_name, number, clock) = (pr.summary.pr_ref.full_name, id.number, self.clock);
+        Some(Box::pin(async move {
+            let started = clock();
+            let result = match provider.pr_diff(&full_name, number, started).await {
+                Ok(diff) => cache.record_pr_diff(id.clone(), started, diff).await,
+                Err(e) => Err(e),
+            };
+            Done::DiffAhead(cache.path().to_owned(), result)
+        }))
+    }
+
+    /// A diff fetched ahead ended. The user did not ask for it: a failure
+    /// is only logged, and a stored diff stays. A rate limit binds the
+    /// account (NEX-52).
+    async fn diff_ahead_done(&mut self, cache: PathBuf, result: Result<()>) {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return; // for an account no longer on screen
+        }
+        let Err(e) = result else {
+            return;
+        };
+        tracing::warn!(
+            code = e.code().as_str(),
+            "fetching the diff ahead failed: {}",
+            e.log_text()
+        );
+        if let Error::RateLimited {
+            retry_after_secs, ..
+        } = &e
+        {
+            let until = (self.clock)().saturating_add(wait_ms(*retry_after_secs));
+            self.backoff_until_ms = Some(self.backoff_until_ms.unwrap_or(until).max(until));
+            if let Some((cache, _)) = &self.shown {
+                hold_on_rate_limit(cache, &self.section().key, &e, self.clock).await;
+            }
+        }
     }
 
     /// `:xray pr` (NEX-33), after the PR opened: send the stored commits
@@ -4248,6 +4348,9 @@ pub async fn run<P, C, F>(
     let mut find_pending: Option<Pending<'_, P>> = None;
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
+    // The open PR's diff, fetched ahead in the background (NEX-217).
+    let mut diff_ahead_pending: Option<Pending<'_, P>> = None;
+    let mut diff_ahead_for: Option<PrId> = None;
     // `:xray pr` (NEX-33): one commit-list read at a time, a newer one
     // replaces it; commit files one at a time, in the order asked.
     let mut xray_pending: Option<Pending<'_, P>> = None;
@@ -4302,7 +4405,11 @@ pub async fn run<P, C, F>(
                 detail_pending = None;
                 detail_for = None;
             }
-            let alive = s.activity(None).await && s.open(id).await;
+            if diff_ahead_for.as_ref().is_some_and(|f| *f != id) {
+                diff_ahead_pending = None;
+                diff_ahead_for = None;
+            }
+            let alive = s.activity(None).await && s.open(id.clone()).await;
             // The user waits for this PR now: a background refresh
             // of it must not hold the user's fetch (NEX-154).
             if s.detail_user.is_some() && !detail_for_user {
@@ -4319,6 +4426,15 @@ pub async fn run<P, C, F>(
             // (NEX-173); a diff's read replaces it.
             if viewed_pending.is_none() {
                 viewed_pending = s.read_open_files().await;
+            }
+            // A fresh stored detail starts no read now (prefetch, NEX-94,
+            // makes this the common case): fetch the diff ahead at once,
+            // not after the next refresh (NEX-217).
+            let detail_now =
+                detail_pending.is_some() || s.detail_wake_ms().is_some_and(|w| w <= (s.clock)());
+            if alive && !detail_now && diff_ahead_pending.is_none() {
+                diff_ahead_pending = s.diff_ahead().await;
+                diff_ahead_for = diff_ahead_pending.as_ref().map(|_| id.clone());
             }
             alive
         }};
@@ -4630,6 +4746,12 @@ pub async fn run<P, C, F>(
                         // A newer request replaces one still running. The
                         // Viewed marks are read after it (NEX-156).
                         diff_pending = fetch;
+                        // The user's fetch, in the user lane, replaces the
+                        // one ahead (NEX-217).
+                        if diff_ahead_for.as_ref() == Some(&id) {
+                            diff_ahead_pending = None;
+                            diff_ahead_for = None;
+                        }
                     } else if alive {
                         viewed_pending = s.read_viewed(id.clone());
                     }
@@ -4738,6 +4860,7 @@ pub async fn run<P, C, F>(
                     | Done::Prepared(..)
                     | Done::Written(..)
                     | Done::Diffed(..)
+                    | Done::DiffAhead(..)
                     | Done::XrayRead(..)
                     | Done::CommitFilesRead(..)
                     | Done::Coloured(..)
@@ -4862,6 +4985,15 @@ pub async fn run<P, C, F>(
                     _ => unreachable!("only diffs run here"),
                 }
             },
+            done = async { diff_ahead_pending.as_mut().expect("guarded").await }, if diff_ahead_pending.is_some() => {
+                diff_ahead_pending = None;
+                diff_ahead_for = None;
+                match done {
+                    Done::DiffAhead(cache, result) => s.diff_ahead_done(cache, result).await,
+                    _ => unreachable!("only diffs fetched ahead run here"),
+                }
+                true
+            },
             done = async { xray_pending.as_mut().expect("guarded").await }, if xray_pending.is_some() => {
                 xray_pending = None;
                 match done {
@@ -4929,7 +5061,16 @@ pub async fn run<P, C, F>(
                 detail_for = None;
                 match done {
                     Done::Detail(id, cache, result) => {
+                        let read = result.is_ok();
                         let alive = s.detail_done(id.clone(), cache, result).await;
+                        // Its diff, ahead of `d` (NEX-217).
+                        let open = s.open_pr.as_ref().is_some_and(|(o, _)| *o == id);
+                        // Not while the user's own fetch of it runs.
+                        let asked = diff_pending.is_some() && s.diff_pr.as_ref() == Some(&id);
+                        if read && open && !asked && diff_ahead_pending.is_none() {
+                            diff_ahead_pending = s.diff_ahead().await;
+                            diff_ahead_for = diff_ahead_pending.as_ref().map(|_| id.clone());
+                        }
                         // A new head wants its files (NEX-173).
                         if viewed_pending.is_none() {
                             viewed_pending = s.read_open_files().await;

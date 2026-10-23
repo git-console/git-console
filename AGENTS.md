@@ -1100,6 +1100,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   with `?page=` (300 a page without `per_page`, at most 3,000); at the
   cap the list may be cut without a `next` link, so a list that reaches
   it is never whole.
+- A rate limit another process stored reaches the session's own
+  `events_hold_ms` only after the world sync looked. Check a stored
+  limit of any process with `Cache::world_hold` (the diff fetched
+  ahead does, NEX-217). The client's debug log names no path: find a
+  request of a live run by the fetch start stored with its rows.
 - `serde_json::Value`'s `Display` ignores width and alignment:
   `format!("{:>3}", v["n"])` does not pad. Take the number out first.
 - The CLI's `FakeGitHub` (`crates/ngt/tests/cli.rs`) tells requests

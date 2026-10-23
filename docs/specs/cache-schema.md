@@ -468,7 +468,10 @@ only when the stored field of its own direction is 0.
     stored one (`base_ref`, schema step 7: a retargeted PR has a new diff
     on the same head). Each file keeps its blob at the head (`blob_oid`,
     schema step 13, NEX-72; none for a removed file). A diff stored before
-    that step has `blob_oids_known = 0` and is fetched again once.
+    that step has `blob_oids_known = 0` and is fetched again once. The
+    open PR's diff is fetched ahead after its detail read, or on open
+    when the stored detail is fresh (NEX-217), the same way; a failed
+    fetch ahead writes nothing.
 
 17. Events (schema step 6, NEX-48) come from each world repo's activity
     feed: `events` (key `activity:<host id>`; kind, ref and times verbatim;

@@ -1,0 +1,12 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "headRefOid": "1156f977ff6d12d592bc152987b9d9b378f6718d",
+    "baseRefOid": "fa92838bef95fe4a29c1587693885d5e9bdb6cf1",
+    "baseRefName": "trunk",
+    "changedFiles": 2
+   }
+  }
+ }
+}

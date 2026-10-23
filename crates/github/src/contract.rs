@@ -263,6 +263,15 @@ fn cases() -> Vec<Case> {
                 json!({ "owner": "cli", "name": "cli", "number": 14578, "after": null }),
             ),
         },
+        // NEX-217: the head and base a diff is for, read before and after
+        // its file pages.
+        Case {
+            fixtures: &["diff_head_cli_14727.json"],
+            replay: Replay::Graphql(
+                crate::files::HEAD.into(),
+                json!({ "owner": "cli", "name": "cli", "number": 14727 }),
+            ),
+        },
         // NEX-173: the first page of files of open PRs: one cut at 100
         // of 195 files, two whole.
         Case {

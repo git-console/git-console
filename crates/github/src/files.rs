@@ -1,30 +1,66 @@
 //! A PR's files and patches over REST (NEX-29). GraphQL has no patches.
 //!
-//! One diff is one snapshot: the PR's head is read before and after the
-//! pages, and a fetch during which the head moved fails instead of mixing
-//! two versions. GitHub lists at most 3,000 files (30 pages of 100).
+//! One diff is one snapshot: the PR's head and base are read before and
+//! after the pages, and a fetch during which either moved fails instead
+//! of mixing two versions. GitHub lists at most 3,000 files (30 pages of
+//! 100). The head and base come from one small GraphQL query (NEX-217,
+//! 1 point): on cli/cli it took 499 to 657 ms, REST `pulls/{n}` 832 to
+//! 1,015 ms, with the same values.
 
 use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
 use ngt_core::{Error, Result};
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::client::Client;
+
+pub const HEAD: &str = include_str!("diff_head.graphql");
 
 const PAGE: u32 = 100;
 const MAX_PAGES: u32 = 30;
 
 #[derive(Debug, Deserialize)]
-struct Pull {
-    head: Sha,
-    base: Sha,
-    changed_files: u64,
+struct HeadData {
+    repository: Option<HeadRepo>,
 }
 
 #[derive(Debug, Deserialize)]
-struct Sha {
-    sha: String,
-    #[serde(rename = "ref")]
-    git_ref: Option<String>,
+#[serde(rename_all = "camelCase")]
+struct HeadRepo {
+    pull_request: Option<Head>,
+}
+
+/// What a diff is for: the PR's head and base, and how many files it
+/// changes.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Head {
+    head_ref_oid: String,
+    base_ref_oid: String,
+    base_ref_name: String,
+    changed_files: u64,
+}
+
+impl Head {
+    /// The same version of the PR: its files are the same.
+    fn same(&self, other: &Head) -> bool {
+        (&self.head_ref_oid, &self.base_ref_oid, &self.base_ref_name)
+            == (
+                &other.head_ref_oid,
+                &other.base_ref_oid,
+                &other.base_ref_name,
+            )
+    }
+}
+
+async fn head(client: &Client, owner: &str, name: &str, number: u64) -> Result<Head> {
+    let vars = json!({ "owner": owner, "name": name, "number": number });
+    let data = client.graphql::<HeadData>(HEAD, vars).await?.data;
+    data.repository
+        .and_then(|r| r.pull_request)
+        .ok_or_else(|| Error::NotFound {
+            what: format!("pull request {owner}/{name}#{number}"),
+        })
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,8 +102,11 @@ pub async fn pr_diff(
     started_ms: i64,
 ) -> Result<PrDiff> {
     let name = checked_name(full_name)?;
+    let (owner, repo) = name
+        .split_once('/')
+        .ok_or_else(|| Error::Internal("not owner/repo".into()))?;
     let pull_path = format!("/repos/{name}/pulls/{number}");
-    let (before, _) = client.rest_get::<Pull>(&pull_path).await?;
+    let before = head(client, owner, repo, number).await?;
     let mut files = Vec::new();
     for page in 1..=MAX_PAGES {
         let (batch, next) = client
@@ -92,17 +131,17 @@ pub async fn pr_diff(
             break;
         }
     }
-    let (after, _) = client.rest_get::<Pull>(&pull_path).await?;
-    if after.head.sha != before.head.sha || after.base.sha != before.base.sha {
+    let after = head(client, owner, repo, number).await?;
+    if !after.same(&before) {
         return Err(Error::Host {
             host: client.host().to_string(),
             message: "the PR changed while its files were read; try again".into(),
         });
     }
     Ok(PrDiff {
-        head_oid: before.head.sha,
-        base_oid: before.base.sha,
-        base_ref: before.base.git_ref,
+        head_oid: before.head_ref_oid,
+        base_oid: before.base_ref_oid,
+        base_ref: Some(before.base_ref_name),
         files,
         files_total: before.changed_files,
         fetched_at_ms: started_ms,
