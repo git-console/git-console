@@ -145,6 +145,45 @@ pub fn colour_file(
     Ok(whole.then_some(colours))
 }
 
+/// The colours of every line of a whole file (NEX-206): `None` when its
+/// language is not known or a line cannot be coloured (one too long, or
+/// one after it), so the file keeps one look (NEX-155).
+pub fn colour_text(path: &str, lines: &[&str]) -> Option<Vec<LineColours>> {
+    let syntax = language(path, lines.first().copied())?;
+    let colours = colour_lines(syntax, lines, lines.len());
+    (colours.len() == lines.len() && colours.iter().all(Option::is_some)).then_some(colours)
+}
+
+/// Syntax colour runs of `raw` moved onto the chars of `text`, the line as
+/// shown (a tab shows as four chars). `None` if `text` is not `raw`
+/// cleaned: then the colours would land on the wrong chars.
+pub fn paint(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, u8)>> {
+    // Most lines: no tab and no dropped char, so each char stays in place.
+    let from: Vec<usize> = if !raw.contains('\t') && raw.chars().count() == text.chars().count() {
+        (0..raw.chars().count()).collect()
+    } else {
+        let (shown, from) = crate::text::clean_code_from(raw);
+        if shown != text {
+            return None;
+        }
+        from
+    };
+    let mut out: Vec<(usize, usize, u8)> = Vec::new();
+    // Runs come in order and `from` only grows: one walk (NEX-146).
+    let mut runs = runs.iter().peekable();
+    for (k, i) in from.into_iter().enumerate() {
+        while runs.next_if(|r| r.end as usize <= i).is_some() {}
+        let Some(run) = runs.peek().filter(|r| r.start as usize <= i) else {
+            continue;
+        };
+        match out.last_mut() {
+            Some(last) if last.1 == k && last.2 == run.colour => last.1 = k + 1,
+            _ => out.push((k, k + 1, run.colour)),
+        }
+    }
+    Some(out)
+}
+
 /// The colours of `lines[..upto]`, from the first line on.
 fn colour_lines(syntax: &SyntaxReference, lines: &[&str], upto: usize) -> Vec<LineColours> {
     let mut h = HighlightLines::new(syntax, &THEME);

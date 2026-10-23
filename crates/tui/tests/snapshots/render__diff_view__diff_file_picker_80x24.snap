@@ -2,10 +2,10 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <enter> open/fold a thread                                 synced 2m ago "
+" ngt   <enter> open/fold a thread, or show lines                  synced 2m ago "
 " org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f · unified (auto)   "
 "─ M src/session.rs  +2 -1 · 1 thread · file 1/5 ────────────────────────────────"
-" @@ -82,4 +82,5 @@ impl Session {                                               "
+"       ⋯ 81 unchanged lines · impl Session {                                    "
 " 82 82       fn refresh(&mut self) {                                            "
 " 83 83           let token = cache.get();                                       "
 " 84    -         let _guard = lock.lock();                                      "

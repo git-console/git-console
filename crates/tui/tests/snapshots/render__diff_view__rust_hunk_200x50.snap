@@ -2,12 +2,11 @@
 source: crates/tui/tests/render.rs
 expression: "painted(&h, 200, 50)"
 ---
- ngt · torben@github.com · Ne⋯f   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <A> activity  <esc> back  <?> help +7  <q> quit                          synced 2m ago
+ ngt · torben@github.com   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <A> activity  <esc> back  <?> help +10  <q> quit                                synced 2m ago
  org/api-gateway#4812 · 1 file · +3 -2 · on 3f7d57f · split (auto)
 .................................gg.rr
 ─ M src/block.rs  +3 -2 · file 1/1 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- @@ -5,14 +5,16 @@
-cccccccccccccccccc
+       ⋯ 4 unchanged lines
   5      and a title. */                                                                           │  5      and a title. */
 ......KKKKKKKKKKKKKKKKKK..................................................................................KKKKKKKKKKKKKKKKKK
   6   impl Widget for Block<'_> {                                                                  │  6   impl Widget for Block<'_> {

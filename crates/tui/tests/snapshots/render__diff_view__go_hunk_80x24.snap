@@ -2,12 +2,12 @@
 source: crates/tui/tests/render.rs
 expression: "painted(&h, 80, 24)"
 ---
- ngt   <j/k> scroll  <esc> back  <?> help +11  <q> quit           synced 2m ago
+ ngt   <j/k> scroll  <esc> back  <?> help +14  <q> quit           synced 2m ago
  org/api-gateway#4812 · 1 file · +3 -2 · on 3f7d57f · unified (auto)
 .................................gg.rr
 ─ M pkg/browse.go  +3 -2 · file 1/1 ────────────────────────────────────────────
- @@ -7,8 +7,9 @@ import (
-ccccccccccccccccccccccccc
+       ⋯ 6 unchanged lines · import (
+.............................cccccccc
   7  7
   8  8   // NewCmdBrowse shows the extension browser.
 .........KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK

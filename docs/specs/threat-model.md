@@ -88,7 +88,9 @@ Controls:
 - `text::clean` (`crates/core/src/text.rs:7`) makes control characters
   (C0, DEL, C1) and bidi and invisible format characters spaces, and drops
   Unicode Tags and the Variation Selectors Supplement. `clean_code`
-  (`text.rs:22`) does the same for diff lines and keeps the indent. Used
+  (`text.rs:22`) does the same for diff lines and keeps the indent; a
+  file's text shown around its hunks (NEX-206) goes through the same
+  `shown_code`, in the session's blocking worker. Used
   by the TUI, CLI human output (`crates/cli/src/feeds.rs`), host error
   text (`client.rs:939`, cut at 200 characters) and CI logs after
   `strip_escapes` (`crates/core/src/ci_log.rs:160`). Tests
@@ -243,7 +245,8 @@ Controls:
 - Job logs: only the last 4 MiB, by `Range` (`client.rs:39`). `ci
   failures` and `pr threads` print 32 KB by default
   (`crates/core/src/failures.rs:17`, `threads.rs:14`).
-- Diffs: a blob over GitHub's text limit (about 512 KB) shows plain. A
+- Diffs: a blob over GitHub's text limit (about 512 KB) shows plain and
+  shows no lines around its hunks (NEX-206). A
   file with a line over 400 characters gets no syntax colour, and such a
   line no word changes (`crates/core/src/syntax.rs:25`,
   `crates/core/src/diff.rs:295`).

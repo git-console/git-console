@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "thread_open(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · Needs my⋯2 › diff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <esc> back  <?> help +10  <q> quit                          synced 2m ago "
+" ngt · torben@github.com · Needs my⋯2 › diff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <esc> back  <?> help +12  <q> quit                          synced 2m ago "
 " org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f · split (auto)                                                                                                                             "
 "─ M src/session.rs  +2 -1 · 1 thread · file 1/5 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 "       ›▾ ◉ lena-s · 1h ago · 1 reply                                                                                                                                                                   "

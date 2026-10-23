@@ -369,6 +369,7 @@ impl Sent {
             | Command::Copy { .. }
             | Command::CopyText(_)
             | Command::DiffLeft(_)
+            | Command::Context { .. }
             | Command::Next { sync: true } => Self::Kept,
             _ => Self::Read,
         }

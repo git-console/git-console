@@ -4394,11 +4394,8 @@ mod diff_view {
             let screen = cells(&coloured(path, patch, text), 120, 30);
             // Line numbers are two digits wide: the sign sits in column 7
             // and the code starts in column 9.
-            let hunk = screen
-                .iter()
-                .find(|r| r[1].0 == "@")
-                .map(|r| r[1].1)
-                .unwrap();
+            // The hunk's colour (`Theme::hunk`), on its section or `@@`.
+            let hunk = Color::Cyan;
             let mut changed = 0;
             for row in &screen {
                 let sign = row[7].0.as_str();
@@ -4481,6 +4478,72 @@ mod diff_view {
     fn go_hunk_200x50() {
         let h = coloured("pkg/browse.go", BROWSE_GO_PATCH, BROWSE_GO);
         insta::assert_snapshot!(painted(&h, 200, 50));
+    }
+
+    /// NEX-206: `e` shows the lines above the hunk, from the file's text
+    /// at the head, with syntax colour; the gap row after the last hunk
+    /// says how many lines follow.
+    fn context(icons: IconSet, colour: bool) -> Harness {
+        let path = "src/block.rs";
+        let d = PrDiff {
+            files: vec![file(path, "modified", 3, 2, Some(BLOCK_RS_PATCH))],
+            files_total: 1,
+            ..sample()
+        };
+        let mut h = open_with(icons, colour, d);
+        if colour {
+            colour_arrives(&mut h, path, BLOCK_RS_PATCH, BLOCK_RS);
+        }
+        // A frame comes before each key: it tells the view the theme.
+        let _ = h.screen(80, 24);
+        let more = "\nimpl Default for Block<'_> {\n    fn default() -> Self {\n        Self::new()\n    }\n}\n";
+        h.press(KeyCode::Char('e'));
+        let (id, asked) = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Context {
+                    id,
+                    path: p,
+                    colour,
+                } if p == path => Some((id, colour)),
+                _ => None,
+            })
+            .expect("e asks for the file's text");
+        assert_eq!(asked, colour, "colour only when the screen shows it");
+        h.app.update(&Update::Context {
+            id,
+            head_oid: sample().head_oid,
+            path: path.into(),
+            text: std::sync::Arc::new(ngt_core::diff::FileText::new(
+                path,
+                &format!("{BLOCK_RS}{more}"),
+                asked,
+            )),
+        });
+        h
+    }
+
+    #[test]
+    fn context_80x24() {
+        let h = context(IconSet::Unicode, true);
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("  1  1   use ratatui::buffer::Buffer;"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(painted(&h, 80, 24));
+    }
+
+    #[test]
+    fn context_200x50() {
+        let screen = context(IconSet::Unicode, true).screen(200, 50);
+        assert!(screen.contains("⋯ 6 unchanged lines"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn context_ascii_80x24() {
+        insta::assert_snapshot!(context(IconSet::Ascii, false).screen(80, 24));
     }
 
     #[test]

@@ -30,6 +30,22 @@ pub fn shown_code(s: &str) -> String {
     same_on_every_terminal(&clean_code(s))
 }
 
+/// `shown_code`, and for each shown char the index of the raw char it
+/// comes from: syntax colour is found on the raw text (NEX-72). A tab
+/// shows as four chars; a dropped modifier as none.
+pub fn clean_code_from(s: &str) -> (String, Vec<usize>) {
+    let mut shown = String::with_capacity(s.len());
+    let mut from = Vec::with_capacity(s.len());
+    let mut buf = [0; 4];
+    for (i, c) in s.chars().enumerate() {
+        for d in shown_code(c.encode_utf8(&mut buf)).chars() {
+            shown.push(d);
+            from.push(i);
+        }
+    }
+    (shown, from)
+}
+
 /// Emoji sequences take one width on terminals that cluster graphemes and
 /// another on tmux, Terminal.app, Alacritty and xterm; ratatui assumes the
 /// first, so a row shifts on the rest (NEX-67). Skin-tone modifiers and
@@ -69,6 +85,21 @@ fn invisible(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-72: char by char, the text is the same as `shown_code` gives,
+    /// and each shown char knows its raw char.
+    #[test]
+    fn code_cleaned_char_by_char_matches_and_maps_back() {
+        let raw = "\tlet 👋🏽 = \u{202E}x;\u{1b}";
+        let (shown, from) = clean_code_from(raw);
+        assert_eq!(shown, shown_code(raw));
+        assert_eq!(from.len(), shown.chars().count());
+        // The tab is four shown chars from raw char 0; the skin tone is
+        // dropped: `=` is raw char 8 and shown char 10.
+        assert_eq!(&from[..5], [0, 0, 0, 0, 1]);
+        let eq = shown.chars().position(|c| c == '=').unwrap();
+        assert_eq!((eq, from[eq]), (10, 8));
+    }
 
     /// NEX-35: bidi overrides and invisible format characters can make code
     /// or a path read differently from what it is ("Trojan Source",

@@ -4046,6 +4046,92 @@ mod diffs {
         assert_eq!(*state.blob_calls.lock().unwrap(), [vec![OID.to_owned()]]);
     }
 
+    /// NEX-206: a file's text for the lines around its hunks comes from
+    /// the host once, then from the cache: split, cleaned and coloured. A
+    /// failed read says so and stores nothing; a removed file is refused
+    /// before the host is asked.
+    #[tokio::test(start_paused = true)]
+    async fn a_files_text_is_read_once_for_its_context() {
+        use crate::diff::Blob;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("context-once").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let mut d = named_diff();
+        d.files.push(FileDiff {
+            path: "gone.rs".into(),
+            previous_path: None,
+            status: FileStatus::Removed,
+            additions: 0,
+            deletions: 1,
+            patch: Some("@@ -1 +0,0 @@\n-x".into()),
+            blob_oid: Some("e".repeat(40)),
+        });
+        cache.record_pr_diff(pr_id(1), clock(), d).await.unwrap();
+        state.blobs.lock().unwrap().extend([
+            Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 60,
+            }),
+            Ok(vec![(
+                OID.into(),
+                Some(Blob::Text("fn a() {}\n\tlet x = 2;\n".into())),
+            )]),
+        ]);
+        let ask = |path: &str| Command::Context {
+            id: pr_id(1),
+            path: path.into(),
+            colour: true,
+        };
+        let answer =
+            |u: &Update| matches!(u, Update::Context { .. } | Update::ContextFailed { .. });
+        run.send(ask("a.rs")).await;
+        let u = run.until(answer).await;
+        assert!(
+            matches!(&u, Update::ContextFailed { path, .. } if path == "a.rs"),
+            "{u:?}"
+        );
+        assert!(
+            cache.get_blobs(vec![OID.into()]).await.unwrap().is_empty(),
+            "nothing stored"
+        );
+        for _ in 0..2 {
+            run.send(ask("a.rs")).await;
+            match run.until(answer).await {
+                Update::Context {
+                    head_oid,
+                    path,
+                    text,
+                    ..
+                } => {
+                    assert_eq!((head_oid.as_str(), path.as_str()), (HEAD, "a.rs"));
+                    assert_eq!(text.lines, ["fn a() {}", "    let x = 2;"]);
+                    assert_eq!(text.paint.as_ref().map(Vec::len), Some(2));
+                }
+                u => panic!("{u:?}"),
+            }
+        }
+        assert_eq!(
+            state.blob_calls.lock().unwrap().len(),
+            2,
+            "the failed read and one more"
+        );
+        run.send(ask("gone.rs")).await;
+        let u = run.until(answer).await;
+        assert!(
+            matches!(&u, Update::ContextFailed { path, .. } if path == "gone.rs"),
+            "{u:?}"
+        );
+        assert_eq!(
+            state.blob_calls.lock().unwrap().len(),
+            2,
+            "never asked for a removed file"
+        );
+    }
+
     /// NEX-149: colour jobs read ahead for a PR the user left are
     /// dropped: `Close` (back to the list) empties the queue, so the
     /// queued file's blob is never read.

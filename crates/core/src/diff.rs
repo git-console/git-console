@@ -582,6 +582,102 @@ pub struct Sides<'a> {
     pub new: Vec<&'a str>,
 }
 
+/// What a hunk's `@@` line says (NEX-206): where its lines start on each
+/// side and how many there are, and the text after the second `@@`
+/// (GitHub's section, often the function around the hunk; host text).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub old_start: u32,
+    pub old_len: u32,
+    pub new_start: u32,
+    pub new_len: u32,
+    pub section: String,
+}
+
+impl Span {
+    /// The `@@` line read; `None` when it does not parse.
+    pub fn of(header: &str) -> Option<Self> {
+        let ((old_start, old_len), (new_start, new_len)) = hunk_range(header)?;
+        let section = header
+            .strip_prefix("@@ ")
+            .and_then(|s| s.split_once(" @@"))
+            .map_or("", |(_, rest)| rest.trim())
+            .to_owned();
+        Some(Self {
+            old_start,
+            old_len,
+            new_start,
+            new_len,
+            section,
+        })
+    }
+
+    /// The last line of the hunk on the new side. With no new lines the
+    /// hunk sits after line `new_start`, so that line is the last before it.
+    pub fn new_end(&self) -> u32 {
+        end(self.new_start, self.new_len)
+    }
+
+    /// The same on the old side.
+    pub fn old_end(&self) -> u32 {
+        end(self.old_start, self.old_len)
+    }
+
+    /// The first line of the hunk on the new side; with no new lines, the
+    /// line after the place it sits.
+    pub fn new_first(&self) -> u32 {
+        if self.new_len == 0 {
+            self.new_start + 1
+        } else {
+            self.new_start
+        }
+    }
+}
+
+/// The last line of a range that starts at `start` and has `len` lines;
+/// an empty range sits after `start`.
+fn end(start: u32, len: u32) -> u32 {
+    if len == 0 { start } else { start + len - 1 }
+}
+
+/// Syntax colour of one shown line: `(start, end, colour)` over its chars.
+pub type Paint = Vec<(usize, usize, u8)>;
+
+/// A file's text at the head, for the lines around its hunks (NEX-206):
+/// each line as a terminal shows it, and the syntax colour of every line
+/// when the whole file takes colour (one look per file, NEX-155); `None`
+/// stays plain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileText {
+    pub lines: Vec<String>,
+    pub paint: Option<Vec<Paint>>,
+}
+
+impl FileText {
+    /// Split, clean and colour `text`: never on the UI loop (a file can
+    /// have thousands of lines). `colour`: the screen shows syntax colour.
+    pub fn new(path: &str, text: &str, colour: bool) -> Self {
+        let body = text.strip_suffix('\n').unwrap_or(text);
+        let raw: Vec<&str> = if text.is_empty() {
+            Vec::new()
+        } else {
+            body.split('\n').collect()
+        };
+        let lines: Vec<String> = raw.iter().map(|l| crate::text::shown_code(l)).collect();
+        let paint = colour
+            .then(|| crate::syntax::colour_text(path, &raw))
+            .flatten()
+            .and_then(|colours| {
+                raw.iter()
+                    .zip(&lines)
+                    .zip(colours)
+                    .map(|((raw, shown), runs)| crate::syntax::paint(raw, shown, &runs?))
+                    .collect()
+            });
+        Self { lines, paint }
+    }
+}
+
 fn hunk_range(line: &str) -> Option<((u32, u32), (u32, u32))> {
     let inner = line.strip_prefix("@@ ")?;
     let (ranges, _) = inner.split_once(" @@")?;
@@ -602,6 +698,51 @@ fn hunk_range(line: &str) -> Option<((u32, u32), (u32, u32))> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-206: a hunk's `@@` line gives where its lines start and end on
+    /// each side, and GitHub's section text. A side with no lines sits
+    /// after its start line.
+    #[test]
+    fn a_hunk_header_gives_its_span() {
+        let s = Span::of("@@ -47,8 +47,11 @@ fn render(area: Rect) {").unwrap();
+        assert_eq!(
+            (s.old_start, s.old_len, s.new_start, s.new_len),
+            (47, 8, 47, 11)
+        );
+        assert_eq!((s.old_end(), s.new_end()), (54, 57));
+        assert_eq!(s.section, "fn render(area: Rect) {");
+        let removed = Span::of("@@ -5,3 +4,0 @@").unwrap();
+        assert_eq!((removed.new_end(), removed.new_first()), (4, 5));
+        assert_eq!(removed.section, "");
+        assert_eq!(Span::of("@@ -1 +1 @@").unwrap().new_end(), 1);
+        assert_eq!(Span::of("not a header"), None);
+    }
+
+    /// NEX-206: a file's text splits into lines without a last empty one,
+    /// each cleaned for the screen next to the host's text; colour only
+    /// for a language ngt knows.
+    #[test]
+    fn a_file_text_splits_cleans_and_colours() {
+        let t = FileText::new("a.rs", "fn a() {\n\tlet x = 1;\n}\n", true);
+        assert_eq!(t.lines, ["fn a() {", "    let x = 1;", "}"]);
+        let paint = t.paint.expect("Rust takes colour");
+        assert_eq!(paint.len(), 3);
+        // `let` after the tab's four spaces: the colour is on the shown chars.
+        assert!(
+            paint[1].iter().any(|(a, b, _)| *a == 4 && *b == 7),
+            "{:?}",
+            paint[1]
+        );
+        assert_eq!(
+            FileText::new("a.rs", "x", false).paint,
+            None,
+            "no colour asked"
+        );
+        assert_eq!(FileText::new("notes.unknownext", "x\ny", true).paint, None);
+        assert_eq!(FileText::new("a.rs", "no end", true).lines.len(), 1);
+        assert!(FileText::new("a.rs", "", true).lines.is_empty());
+        assert_eq!(FileText::new("a.rs", "\n", true).lines, [""]);
+    }
 
     fn kinds(h: &Hunk) -> Vec<(LineKind, Option<u32>, Option<u32>)> {
         h.lines.iter().map(|l| (l.kind, l.old, l.new)).collect()

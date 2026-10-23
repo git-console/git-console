@@ -2,10 +2,10 @@
 source: crates/tui/tests/render.rs
 expression: "marked(&open_with(IconSet::Ascii, false, changed_in_place()), 80, 24)"
 ---
- ngt   <j/k> scroll  <esc> back  <?> help +11  <q> quit           synced 2m ago 
+ ngt   <j/k> scroll  <esc> back  <?> help +14  <q> quit           synced 2m ago 
  org/api-gateway#4812 · 1 file · +1 -1 · on 3f7d57f · unified (auto)            
 - M src/config.rs  +1 -1 · file 1/1 --------------------------------------------
- @@ -10,3 +10,3 @@ fn load() {                                                  
+       ~ 9 unchanged lines · fn load() {                                        
  10 10       let path = dir.join("config.toml");                                
  11    -     let text = [read](&path[, 4096])?;                                     
     11 +     let text = [read_to_string](&path)?;                                 

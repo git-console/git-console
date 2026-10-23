@@ -345,6 +345,19 @@ pub enum Update {
         id: PrId,
         message: String,
     },
+    /// The text of a file of the stored diff for `head_oid` (NEX-206).
+    Context {
+        id: PrId,
+        head_oid: String,
+        path: String,
+        text: Arc<crate::diff::FileText>,
+    },
+    /// Reading a file's text failed: no more lines show around its hunks.
+    ContextFailed {
+        id: PrId,
+        path: String,
+        message: String,
+    },
     /// A newer ngt was released (NEX-191): the header's words for it,
     /// built from version numbers, never from the release's text.
     NewVersion {
@@ -453,6 +466,8 @@ impl Update {
             Self::Rerun { .. } => "Rerun",
             Self::Colours { .. } => "Colours",
             Self::ColoursFailed { .. } => "ColoursFailed",
+            Self::Context { .. } => "Context",
+            Self::ContextFailed { .. } => "ContextFailed",
             Self::NewVersion { .. } => "NewVersion",
             Self::Browsing { .. } => "Browsing",
             Self::BrowseFailed { .. } => "BrowseFailed",
@@ -597,6 +612,16 @@ pub enum Command {
         id: PrId,
         paths: Vec<String>,
         ahead: Vec<String>,
+    },
+    /// The text of one file of the PR's stored diff, at the head, for the
+    /// lines around its hunks (NEX-206): stored, else from the host, in the
+    /// user lane. `colour`: the screen shows syntax colour. Answered with
+    /// `Context` or `ContextFailed`; a newer one replaces one still
+    /// running.
+    Context {
+        id: PrId,
+        path: String,
+        colour: bool,
     },
     /// The PR's diff left the screen (NEX-169): its queued colour jobs
     /// wait for nobody, and would hold the user lane. A job that runs
@@ -1169,6 +1194,8 @@ enum Done<P> {
     FilesRead(PrId, PathBuf, Result<()>),
     /// A job's log, laid out as rows.
     Logged(u64, Result<crate::ci_log::LogRows>),
+    /// A file's text for the lines around its hunks (NEX-206).
+    Context(PrId, String, Result<(String, crate::diff::FileText)>),
     /// A search, and the cache of the account it read.
     Searched(u64, PathBuf, Result<crate::search::Found>),
     /// `:next`'s sync, and the cache of the account it wrote.
@@ -1283,6 +1310,80 @@ async fn colour_files<P: Provider + Send + Sync>(
     .await
     .map_err(|e| Error::Internal(format!("the colour worker stopped: {e}")))?;
     Ok(Coloured { head_oid, files })
+}
+
+/// The text of `path` at the head of the stored diff of `id` (NEX-206),
+/// split, cleaned and coloured in a blocking worker. A stored blob is read
+/// from the cache; else from the host, then stored. A removed file has no
+/// text at the head; a binary or too large one has none to show.
+async fn context_text<P: Provider + Send + Sync>(
+    provider: Option<Arc<P>>,
+    cache: &Cache,
+    id: &PrId,
+    path: &str,
+    colour: bool,
+    clock: Clock,
+) -> Result<(String, crate::diff::FileText)> {
+    use crate::diff::{Blob, FileStatus};
+    let diff = cache
+        .get_pr_diff(id.clone())
+        .await?
+        .ok_or_else(|| Error::Internal("no stored diff".into()))?;
+    let file = diff
+        .files
+        .iter()
+        .find(|f| f.path == path)
+        .ok_or_else(|| Error::Internal("the file is not in the stored diff".into()))?;
+    if file.status == FileStatus::Removed {
+        return Err(Error::Usage(
+            "a removed file has no lines at the head".into(),
+        ));
+    }
+    let oid = file
+        .blob_oid
+        .clone()
+        .ok_or_else(|| Error::Usage("GitHub names no text for this file".into()))?;
+    let stored = cache.get_blobs(vec![oid.clone()]).await?;
+    let blob = match stored.into_iter().find(|(o, _)| *o == oid) {
+        Some((_, blob)) => blob,
+        None => {
+            let provider =
+                provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
+            let pr = cache
+                .get_pr(id.clone())
+                .await?
+                .ok_or_else(|| Error::Internal("the PR is not in the cache".into()))?;
+            let started = clock();
+            let read: Vec<(String, Blob)> = provider
+                .blobs(&pr.summary.pr_ref.full_name, std::slice::from_ref(&oid))
+                .await?
+                .into_iter()
+                .filter_map(|(o, b)| Some((o, b?)))
+                .collect();
+            cache.record_blobs(started, read.clone()).await?;
+            read.into_iter()
+                .find(|(o, _)| *o == oid)
+                .map(|(_, b)| b)
+                .ok_or_else(|| Error::NotFound {
+                    what: "the file's text".into(),
+                })?
+        }
+    };
+    let text = match blob {
+        Blob::Text(t) => t,
+        Blob::Binary => return Err(Error::Usage("a binary file has no lines to show".into())),
+        Blob::TooLarge => {
+            return Err(Error::Usage(
+                "the file is too large for GitHub to send as text".into(),
+            ));
+        }
+    };
+    let path = path.to_owned();
+    let lines =
+        tokio::task::spawn_blocking(move || crate::diff::FileText::new(&path, &text, colour))
+            .await
+            .map_err(|e| Error::Internal(format!("the text worker stopped: {e}")))?;
+    Ok((diff.head_oid, lines))
 }
 
 /// Lay a diff out as rows in a blocking worker (NEX-109): a big diff takes
@@ -3886,6 +3987,7 @@ pub async fn run<P, C, F>(
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
+    let mut context_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
     // One `:next` sync at a time (NEX-64).
     let mut next_pending: Option<Pending<'_, P>> = None;
@@ -4124,6 +4226,21 @@ pub async fn run<P, C, F>(
                     }
                     s.activity(None).await
                 }
+                Some(Command::Context { id, path, colour }) => {
+                    // The user waits for the lines (NEX-154). A newer
+                    // request replaces one still running.
+                    let (provider, shown, clock) = (s.provider.clone(), s.shown.clone(), s.clock);
+                    context_pending = Some(Box::pin(as_user(async move {
+                        let result = match shown {
+                            Some((cache, _)) => {
+                                context_text(provider, &cache, &id, &path, colour, clock).await
+                            }
+                            None => Err(Error::Internal("no account yet".into())),
+                        };
+                        Done::Context(id, path, result)
+                    })));
+                    true
+                }
                 Some(Command::JobLog { repo, job_id }) => match s.provider.clone() {
                     Some(provider) => {
                         // A newer request replaces one still running.
@@ -4304,6 +4421,7 @@ pub async fn run<P, C, F>(
                     | Done::ViewedRead(..)
                     | Done::FilesRead(..)
                     | Done::Logged(..)
+                    | Done::Context(..)
                     | Done::Searched(..)
                     | Done::NextSynced(..)
                     | Done::RerunPrepared(..)
@@ -4394,6 +4512,19 @@ pub async fn run<P, C, F>(
                         .await
                     }
                     _ => unreachable!("only logs run here"),
+                }
+            },
+            done = async { context_pending.as_mut().expect("guarded").await }, if context_pending.is_some() => {
+                context_pending = None;
+                match done {
+                    Done::Context(id, path, Ok((head_oid, text))) => {
+                        s.send(Update::Context { id, head_oid, path, text: Arc::new(text) }).await
+                    }
+                    Done::Context(id, path, Err(e)) => {
+                        tracing::warn!(code = e.code().as_str(), "file text failed: {}", e.log_text());
+                        s.send(Update::ContextFailed { id, path, message: e.to_string() }).await
+                    }
+                    _ => unreachable!("only file texts run here"),
                 }
             },
             done = async { diff_pending.as_mut().expect("guarded").await }, if diff_pending.is_some() => {

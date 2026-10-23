@@ -14,6 +14,11 @@
 //! its first words; Enter unfolds the chosen thread. `n`/`N` move between
 //! open threads across files, as in the PR view. The screen's rows are
 //! the layout's rows with the thread rows between them (`Shown`).
+//!
+//! NEX-206: each hunk starts with a row that says how many unchanged lines
+//! come before it, and GitHub's section (often the function around it).
+//! `e` (or Enter on it) shows 20 more of them, `E` the whole file; the
+//! lines come from the file's text at the head, read once.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -21,10 +26,12 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, ThreadRecord};
-use ngt_core::diff::rows::{DiffRows, Layout as Rows, LineRow, Row, TreeNode};
-use ngt_core::diff::{FileDiff, LineKind, Viewed, ViewedFiles};
+use ngt_core::diff::rows::{DiffRows, Layout as Rows, Row, TreeNode};
+use ngt_core::diff::{
+    FileDiff, FileStatus, FileText, LineKind, Span as HunkSpan, Viewed, ViewedFiles,
+};
 use ngt_core::session::{Command, Update};
-use ngt_core::syntax::{LineColours, Run};
+use ngt_core::syntax::{LineColours, paint};
 use ngt_core::web::Page;
 use ngt_proto::PrId;
 use ratatui::Frame;
@@ -35,7 +42,7 @@ use ratatui::widgets::Paragraph;
 
 use super::popup::{Filter, Look, Step};
 use super::status::{Fresh, Message};
-use super::text::{clean, clean_code_from, fit, fit_middle, visible, width, wrap};
+use super::text::{clean, fit, fit_middle, visible, width, wrap};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -149,7 +156,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
-        label: "open/fold a thread",
+        label: "open/fold a thread, or show lines",
         priority: 3,
     },
     // NEX-177.
@@ -164,6 +171,19 @@ const KEYS: &[Entry] = &[
         hint: "s",
         label: "split, unified or by width",
         priority: 4,
+    },
+    // NEX-206.
+    Entry {
+        keys: &[Key::char('e')],
+        hint: "e",
+        label: "20 more lines around a hunk",
+        priority: 4,
+    },
+    Entry {
+        keys: &[Key::char('E')],
+        hint: "E",
+        label: "whole file or hunks only",
+        priority: 5,
     },
     crate::keys::COPY,
 ];
@@ -185,6 +205,11 @@ const OPEN_THREAD: usize = 13;
 const UNFOLD: usize = 14;
 const WRAP: usize = 15;
 const LAYOUT: usize = 16;
+const MORE: usize = 17;
+const WHOLE: usize = 18;
+
+/// Lines `e` shows around a hunk (NEX-206), as GitHub's expand arrows.
+const MORE_LINES: u32 = 20;
 
 /// Columns `h` and `l` move.
 const SIDE_STEP: usize = 8;
@@ -220,12 +245,57 @@ enum Item {
     /// side's (a context line is on both), and the piece of a wrapped pair
     /// (0 first).
     Pair(Option<usize>, Option<usize>, usize),
+    /// Line `n` (new side) of a file's text, shown in gap `g`
+    /// (`DiffView::gaps`), and its piece (NEX-206).
+    Ctx(usize, u32, usize),
+    /// The row after a file's last hunk: how many lines follow (gap `g`).
+    Tail(usize),
+}
+
+/// A line that wraps: a row of the diff, or line `n` of file `i`'s text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum At {
+    Row(usize),
+    Ctx(usize, u32),
 }
 
 /// Where the rows of measured wrapped lines start (`Shown::starts`): the
 /// char and its byte, so a row is drawn without walking the line before
 /// it.
-type Starts = HashMap<(usize, usize), Vec<(usize, usize)>>;
+type Starts = HashMap<(At, usize), Vec<(usize, usize)>>;
+
+/// The unchanged lines before a hunk, or after a file's last hunk
+/// (NEX-206), from the hunks' `@@` lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Gap {
+    file: usize,
+    /// Its place in the file: 0 before the first hunk; the tail is last.
+    k: usize,
+    /// Its first line on the new side, and its last; the tail's last is
+    /// the file's last line, known only with the file's text.
+    from: u32,
+    to: Option<u32>,
+    /// A line's number on the old side is its new one plus this.
+    offset: i64,
+    /// GitHub's section text after the second `@@`, cleaned.
+    section: String,
+    /// The hunk it is before; `None` for the tail.
+    hunk: Option<usize>,
+}
+
+/// What one line row draws: its text, changed words, colour, kind and
+/// numbers, from the diff or from the file's text (NEX-206).
+struct Drawn<'a> {
+    at: At,
+    text: &'a str,
+    changed: &'a [std::ops::Range<usize>],
+    paint: Option<&'a [(usize, usize, u8)]>,
+    kind: LineKind,
+    old: Option<u32>,
+    new: Option<u32>,
+    /// A review thread is on this line.
+    thread: bool,
+}
 
 /// How the diff lays out its lines (NEX-177): `s` cycles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -280,6 +350,13 @@ struct Shown {
     starts: Starts,
     /// The width the texts were cut for.
     cols: usize,
+    /// The files whose lines show side by side, by index.
+    split_files: Vec<bool>,
+    /// Line numbers take this many columns: the diff's, or more when a
+    /// file's text shows lines past them (NEX-206).
+    num_w: usize,
+    /// Gap rows on screen with lines still hidden.
+    gaps: usize,
 }
 
 pub struct DiffView {
@@ -355,6 +432,22 @@ pub struct DiffView {
     /// Where to open, once the diff arrives: a path, the side (right:
     /// `true`) and a line; no line, the file (NEX-161).
     goal: Option<(String, bool, Option<u64>)>,
+    /// The gaps of the diff's files (NEX-206), the gap before each hunk
+    /// row, and each file's tail.
+    gaps: Vec<Gap>,
+    hunk_gap: HashMap<usize, usize>,
+    tails: HashMap<usize, usize>,
+    /// Files' text at the diff's head, by path: read once.
+    texts: HashMap<String, Arc<FileText>>,
+    /// Lines shown in a gap, by path and the gap's place in its file; the
+    /// files that show whole. A new diff of the same head keeps them.
+    opened: HashMap<(String, usize), u32>,
+    whole: HashSet<String>,
+    /// The file whose text is being read, and what to show when it comes:
+    /// more lines in a gap (its place), or the whole file (`None`).
+    reading: Option<(String, Option<usize>)>,
+    /// The last frame showed syntax colour.
+    syntax: Cell<bool>,
 }
 
 impl DiffView {
@@ -397,6 +490,14 @@ impl DiffView {
             colour_error: None,
             said: None,
             goal: None,
+            gaps: Vec::new(),
+            hunk_gap: HashMap::new(),
+            tails: HashMap::new(),
+            texts: HashMap::new(),
+            opened: HashMap::new(),
+            whole: HashSet::new(),
+            reading: None,
+            syntax: Cell::new(false),
         }
     }
 
@@ -458,6 +559,22 @@ impl DiffView {
             .file_at(self.top.get())
             .map(|i| self.files()[i].path.clone());
         self.mark_rows(&diff);
+        // A file's text is for one head: another head's lines would lie.
+        if self.diff.as_ref().map(|d| &d.diff.head_oid) != Some(&diff.diff.head_oid) {
+            self.texts.clear();
+            self.opened.clear();
+            self.whole.clear();
+            self.reading = None;
+        }
+        self.gaps = find_gaps(&diff);
+        self.hunk_gap.clear();
+        self.tails.clear();
+        for (g, gap) in self.gaps.iter().enumerate() {
+            match gap.hunk {
+                Some(r) => self.hunk_gap.insert(r, g),
+                None => self.tails.insert(gap.file, g),
+            };
+        }
         self.tree_rows = vec![0; diff.files().len()];
         for (k, t) in diff.tree.iter().enumerate() {
             if let TreeNode::File { index, .. } = t.node
@@ -647,7 +764,8 @@ impl DiffView {
         let Some(d) = self.diff.as_ref() else {
             return s;
         };
-        let num_w = d.number_width;
+        let num_w = self.number_width(d);
+        s.num_w = num_w;
         let room = cols.saturating_sub(text_indent(num_w) + 2);
         let unified_room = cols.saturating_sub(text_indent(num_w));
         let (left, right) = side_width(cols);
@@ -676,28 +794,60 @@ impl DiffView {
         } else {
             Vec::new()
         };
+        s.split_files.clone_from(&both);
         let line = |r: usize| match &d.rows[r] {
             Row::Line(l) => Some(l),
             _ => None,
         };
         let starts = RefCell::new(HashMap::new());
-        let count = |r: Option<usize>, width: usize| {
-            let Some((r, l)) = r.and_then(|r| line(r).map(|l| (r, l))) else {
-                return 1;
-            };
+        let measure = |at: At, text: &str, width: usize| {
             if !self.wrap {
                 return 1;
             }
-            match Pieces::of(&l.text, width) {
+            match Pieces::of(text, width) {
                 Pieces::Rows(n) => n,
-                Pieces::Measured(at) => {
-                    let n = at.len().min(WRAP_ROWS);
-                    starts.borrow_mut().insert((r, width), at);
+                Pieces::Measured(found) => {
+                    let n = found.len().min(WRAP_ROWS);
+                    starts.borrow_mut().insert((at, width), found);
                     n
                 }
             }
         };
+        let count = |r: Option<usize>, width: usize| match r.and_then(|r| line(r).map(|l| (r, l))) {
+            Some((r, l)) => measure(At::Row(r), &l.text, width),
+            None => 1,
+        };
+        // The lines of gap `g` that show (NEX-206), in order, each with
+        // its pieces; then, for the tail, its own row.
+        let gap_lines = |s: &mut Shown, g: usize| {
+            let gap = &self.gaps[g];
+            let Some(text) = self.text_of(gap.file) else {
+                return;
+            };
+            let paired = s.split_files.get(gap.file).copied().unwrap_or(false);
+            for n in self.shown_lines(g) {
+                let Some(l) = text.lines.get(n as usize - 1) else {
+                    break;
+                };
+                let at = At::Ctx(gap.file, n);
+                let pieces = if paired {
+                    measure(at, l, left_room).max(measure(at, l, right_room))
+                } else {
+                    measure(at, l, unified_room)
+                };
+                s.items.extend((0..pieces).map(|p| Item::Ctx(g, n, p)));
+            }
+            if gap.hunk.is_none() && self.hidden(g).is_some_and(|n| n > 0) {
+                s.items.push(Item::Tail(g));
+            }
+        };
+        let tail = |s: &mut Shown, file: Option<usize>| {
+            if let Some(&g) = file.and_then(|i| self.tails.get(&i)) {
+                gap_lines(s, g);
+            }
+        };
         let mut file = None;
+        let mut hunks_shown = false;
         let none: &[usize] = &[];
         // A run of removed lines, then of added ones, waiting for its pair.
         let (mut minus, mut plus): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
@@ -754,12 +904,16 @@ impl DiffView {
             flush(&mut s, &mut minus, &mut plus);
             let after = match &d.rows[r] {
                 Row::File(i) => {
+                    // The previous file's last lines, before this header.
+                    tail(&mut s, file.filter(|_| hunks_shown));
+                    hunks_shown = false;
                     s.files.push(s.items.len());
                     file = Some(*i);
                     self.off_lines.get(*i).map_or(none, Vec::as_slice)
                 }
                 Row::Hunk(_) => {
                     s.hunks.push(s.items.len());
+                    hunks_shown = true;
                     none
                 }
                 Row::Folded => file
@@ -767,16 +921,122 @@ impl DiffView {
                     .map_or(none, Vec::as_slice),
                 _ => after(r),
             };
-            s.items.push(Item::Row(r));
+            // A gap whose lines all show needs no row: the lines go on
+            // into the hunk (NEX-206).
+            let open = self.hunk_gap.get(&r).is_some_and(|&g| {
+                self.gap_len(g).is_some_and(|n| n > 0) && self.hidden(g) == Some(0)
+            });
+            if !open {
+                s.items.push(Item::Row(r));
+            }
             if line(r).is_some() {
                 let n = count(Some(r), unified_room);
                 s.items.extend((1..n).map(|p| Item::Wrap(r, p)));
             }
             threads(&mut s, after);
+            // The unchanged lines just above the hunk (NEX-206).
+            if let Some(&g) = self.hunk_gap.get(&r) {
+                gap_lines(&mut s, g);
+            }
         }
         flush(&mut s, &mut minus, &mut plus);
+        tail(&mut s, file.filter(|_| hunks_shown));
+        s.gaps = s
+            .items
+            .iter()
+            .filter(|it| match **it {
+                Item::Row(r) => self
+                    .hunk_gap
+                    .get(&r)
+                    .is_some_and(|&g| self.hidden(g) != Some(0)),
+                Item::Tail(_) => true,
+                _ => false,
+            })
+            .count();
         s.starts = starts.into_inner();
         s
+    }
+
+    /// Line numbers as wide as the largest shown: the diff's, or a line
+    /// of a file's text past them (NEX-206), on either side.
+    fn number_width(&self, d: &DiffRows) -> usize {
+        let most = self
+            .gaps
+            .iter()
+            .filter(|g| self.hidden_or_shown(g))
+            .filter_map(|g| {
+                let len = self.text_of(g.file)?.lines.len() as i64;
+                Some(len + g.offset.max(0))
+            })
+            .max()
+            .unwrap_or(0);
+        d.number_width.max(most.max(1).to_string().len())
+    }
+
+    /// Gap `g` shows some of its lines.
+    fn hidden_or_shown(&self, g: &Gap) -> bool {
+        let path = self.files().get(g.file).map(|f| f.path.as_str());
+        path.is_some_and(|p| {
+            self.whole.contains(p) || self.opened.contains_key(&(p.to_owned(), g.k))
+        })
+    }
+
+    /// The text of file `i`, when it was read.
+    fn text_of(&self, i: usize) -> Option<&Arc<FileText>> {
+        self.texts.get(&self.files().get(i)?.path)
+    }
+
+    /// The last line of gap `g`: the tail's is the file's last, known only
+    /// with its text.
+    fn gap_end(&self, g: usize) -> Option<u32> {
+        let gap = &self.gaps[g];
+        gap.to.or_else(|| {
+            let len = self.text_of(gap.file)?.lines.len();
+            Some(u32::try_from(len).unwrap_or(u32::MAX))
+        })
+    }
+
+    /// Lines gap `g` has: `None` while the tail's end is not known.
+    fn gap_len(&self, g: usize) -> Option<u32> {
+        let end = self.gap_end(g)?;
+        Some((end + 1).saturating_sub(self.gaps[g].from))
+    }
+
+    /// Lines gap `g` shows: as many as were opened, or all of them when
+    /// its file shows whole; none until the file's text is read.
+    fn opened_in(&self, g: usize) -> u32 {
+        let gap = &self.gaps[g];
+        let (Some(len), Some(f)) = (self.gap_len(g), self.files().get(gap.file)) else {
+            return 0;
+        };
+        if self.text_of(gap.file).is_none() {
+            return 0;
+        }
+        if self.whole.contains(&f.path) {
+            return len;
+        }
+        self.opened
+            .get(&(f.path.clone(), gap.k))
+            .copied()
+            .unwrap_or(0)
+            .min(len)
+    }
+
+    /// Lines of gap `g` still hidden; `None` when not known.
+    fn hidden(&self, g: usize) -> Option<u32> {
+        Some(self.gap_len(g)? - self.opened_in(g))
+    }
+
+    /// The lines gap `g` shows, by new line number: next to the hunk below
+    /// it, or for the tail, next to the hunk above it.
+    fn shown_lines(&self, g: usize) -> std::ops::Range<u32> {
+        let gap = &self.gaps[g];
+        let n = self.opened_in(g);
+        match (gap.hunk, self.gap_end(g)) {
+            (_, None) => 0..0,
+            (Some(_), Some(end)) => end + 1 - n..end + 1,
+            (None, Some(_)) => gap.from..gap.from + n,
+        }
     }
 
     /// The row at place `at` of the rows on screen; `None` for a thread.
@@ -894,35 +1154,168 @@ impl DiffView {
         }
     }
 
+    /// A key's work, and the command it sends, if any.
+    fn send(&mut self, work: fn(&mut Self) -> Option<Command>) -> Action {
+        work(self).map_or(Action::Consumed, Action::Send)
+    }
+
+    /// The places on screen a key acts on: from the first row the
+    /// file's header does not cover, to the last.
+    fn on_screen(&self) -> std::ops::Range<usize> {
+        let top = self.top.get();
+        let covered = usize::from(!matches!(self.row(top), Some(Row::File(_))));
+        let end = (top + self.page.get().max(1) + 1).min(self.shown().items.len());
+        (top + covered).min(end)..end
+    }
+
+    /// Gap `g` of a row: a hunk's gap with lines still hidden, or a tail.
+    fn gap_at(&self, item: Item) -> Option<usize> {
+        match item {
+            Item::Row(r) => self
+                .hunk_gap
+                .get(&r)
+                .copied()
+                .filter(|&g| self.hidden(g) != Some(0)),
+            Item::Tail(g) => Some(g),
+            _ => None,
+        }
+    }
+
     /// Enter (NEX-205): unfold or fold the chosen thread when it is on
-    /// screen, else the first thread on screen, which becomes the chosen
-    /// one.
-    fn toggle_thread(&mut self) {
-        let page = self.page.get().max(1);
+    /// screen; else the first thread on screen, which becomes the chosen
+    /// one, or 20 more lines of the first gap (NEX-206), whichever comes
+    /// first.
+    fn enter(&mut self) -> Option<Command> {
+        enum Found {
+            Thread(usize),
+            Gap(usize),
+        }
+        let found = {
+            let range = self.on_screen();
+            let shown = self.shown();
+            let chosen = self.chosen.as_deref();
+            let thread = |p: usize, id: Option<&str>| match shown.items[p] {
+                Item::Thread(k) if id.is_none_or(|id| self.list[k].node_id == id) => Some(k),
+                _ => None,
+            };
+            chosen
+                .and_then(|id| range.clone().find_map(|p| thread(p, Some(id))))
+                .map(Found::Thread)
+                .or_else(|| {
+                    range.clone().find_map(|p| {
+                        thread(p, None)
+                            .map(Found::Thread)
+                            .or_else(|| self.gap_at(shown.items[p]).map(Found::Gap))
+                    })
+                })
+        };
+        match found {
+            Some(Found::Thread(k)) => {
+                // Its text comes after its row: the row keeps its place.
+                let id = self.list[k].node_id.clone();
+                if !self.unfolded.remove(&id) {
+                    self.unfolded.insert(id.clone());
+                }
+                self.chosen = Some(id);
+                self.reshow();
+                None
+            }
+            Some(Found::Gap(g)) => self.more_lines(g),
+            None => {
+                self.note("no thread or hidden line on screen");
+                None
+            }
+        }
+    }
+
+    /// `e` (NEX-206): 20 more lines of the first gap on screen.
+    fn more_here(&mut self) -> Option<Command> {
+        let range = self.on_screen();
         let found = {
             let shown = self.shown();
-            let end = (self.top.get() + page + 1).min(shown.items.len());
-            let on_screen = |id: Option<&str>| {
-                (self.top.get()..end).find_map(|p| match shown.items[p] {
-                    Item::Thread(k) if id.is_none_or(|id| self.list[k].node_id == id) => {
-                        Some((p, k))
-                    }
-                    _ => None,
-                })
-            };
-            on_screen(self.chosen.as_deref()).or_else(|| on_screen(None))
+            range.into_iter().find_map(|p| self.gap_at(shown.items[p]))
         };
-        let Some((_, k)) = found else {
-            self.note("no thread on screen");
-            return;
-        };
-        // Its text comes after its row: the row keeps its place.
-        let id = self.list[k].node_id.clone();
-        if !self.unfolded.remove(&id) {
-            self.unfolded.insert(id.clone());
+        match found {
+            Some(g) => self.more_lines(g),
+            None => {
+                self.note("no hidden line on screen");
+                None
+            }
         }
-        self.chosen = Some(id);
+    }
+
+    /// 20 more lines of gap `g`; its file's text is read first.
+    fn more_lines(&mut self, g: usize) -> Option<Command> {
+        let (file, k) = (self.gaps[g].file, self.gaps[g].k);
+        let path = self.files()[file].path.clone();
+        if self.text_of(file).is_none() {
+            return self.read_text(path, Some(k));
+        }
+        let n = self.opened.entry((path, k)).or_insert(0);
+        *n = n.saturating_add(MORE_LINES);
         self.reshow();
+        None
+    }
+
+    /// `E` (NEX-206): the whole file on top, or only its hunks again.
+    fn toggle_whole(&mut self) -> Option<Command> {
+        let Some(i) = self.file_at(self.top.get()) else {
+            self.note("no file on screen");
+            return None;
+        };
+        let path = self.files()[i].path.clone();
+        if !self.gaps.iter().any(|g| g.file == i) {
+            self.note("this file has no lines around its hunks");
+            return None;
+        }
+        if self.whole.remove(&path) {
+            self.opened.retain(|(p, _), _| *p != path);
+            self.reshow();
+            self.top
+                .set(self.file_place(i).unwrap_or(0).min(self.max_top()));
+            self.note("only the hunks of this file");
+            return None;
+        }
+        if self.text_of(i).is_none() {
+            return self.read_text(path, None);
+        }
+        self.whole.insert(path);
+        self.reshow();
+        None
+    }
+
+    /// Ask for the text of `path`, to show `want` when it comes (a gap's
+    /// place, or the whole file). One read at a time: a newer one replaces
+    /// it in the session too. The header says "updating" meanwhile.
+    fn read_text(&mut self, path: String, want: Option<usize>) -> Option<Command> {
+        if self.reading.as_ref().is_some_and(|(p, _)| *p == path) {
+            self.reading = Some((path, want));
+            return None;
+        }
+        self.reading = Some((path.clone(), want));
+        Some(Command::Context {
+            id: self.id().clone(),
+            path,
+            colour: self.syntax.get(),
+        })
+    }
+
+    /// `text` is file `i`'s text at the diff's head: as long as its hunks
+    /// reach, and the same on every line the diff shows of it. Else the
+    /// lines around the hunks would be untrue.
+    fn text_fits(&self, i: usize, text: &FileText) -> bool {
+        let Some(d) = self.diff.as_ref() else {
+            return false;
+        };
+        let start = d.file_rows[i];
+        let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+        d.rows[start..end].iter().all(|r| match r {
+            Row::Line(l) if l.kind != LineKind::Removed && l.kind != LineKind::NoNewline => l
+                .new
+                .and_then(|n| text.lines.get((n as usize).checked_sub(1)?))
+                .is_some_and(|t| *t == l.text),
+            _ => true,
+        })
     }
 
     /// `n` (NEX-156): the next file not marked viewed on GitHub, or
@@ -1025,7 +1418,7 @@ impl DiffView {
             let paint = lines
                 .next()
                 .and_then(Option::as_deref)
-                .and_then(|runs| paint_of(&l.raw, &l.text, runs));
+                .and_then(|runs| paint(&l.raw, &l.text, runs));
             match paint {
                 Some(p) => painted.push((at, p)),
                 None if l.kind == LineKind::NoNewline => {}
@@ -1163,19 +1556,107 @@ impl DiffView {
             }
             Row::Folded => Line::styled("   generated file, folded", t.dim),
             Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.dim),
-            Row::Hunk(h) => Line::styled(format!(" {}", clean(h)), t.hunk),
-            Row::Line(l) => self.line_row(at, l, 0, ctx, num_w, cols, starts),
+            Row::Hunk(h) => match self.hunk_gap.get(&at) {
+                Some(&g) => self.gap_line(g, ctx, num_w),
+                None => Line::styled(format!(" {}", clean(h)), t.hunk),
+            },
+            Row::Line(_) => self.line_row(&self.drawn(at), 0, ctx, num_w, cols, starts),
         }
     }
 
-    /// Line row `at` in the unified view, or piece `piece` of it when long
-    /// lines wrap (NEX-177): the rest of a line has no numbers, and the
-    /// wrap mark in place of the sign.
-    #[allow(clippy::too_many_arguments)]
+    /// The row before a hunk (NEX-206): how many unchanged lines are
+    /// hidden above it, and GitHub's section. Once every line shows (or
+    /// none come before it), the section alone; `@@` when there is none.
+    /// The tail's row says how many lines follow the last hunk.
+    fn gap_line(&self, g: usize, ctx: &Ctx<'_>, num_w: usize) -> Line<'static> {
+        let t = ctx.theme;
+        let gap = &self.gaps[g];
+        let indent = " ".repeat(text_indent(num_w).saturating_sub(2));
+        let mut spans = vec![Span::raw(indent)];
+        match self.hidden(g) {
+            Some(n) if n > 0 => {
+                let lines = if n == 1 { "line" } else { "lines" };
+                spans.push(Span::styled(
+                    format!("{} {n} unchanged {lines}", t.icons.ellipsis),
+                    t.dim,
+                ));
+                if !gap.section.is_empty() {
+                    spans.push(Span::styled(" · ", t.dim));
+                }
+            }
+            // Nothing to say: the hunk's own line, as before.
+            _ if gap.section.is_empty() => {
+                if let Some(Row::Hunk(h)) = gap.hunk.and_then(|r| self.row_at(r)) {
+                    return Line::styled(format!(" {}", clean(h)), t.hunk);
+                }
+            }
+            _ => {}
+        }
+        spans.push(Span::styled(gap.section.clone(), t.hunk));
+        Line::from(spans)
+    }
+
+    /// Diff row `r`.
+    fn row_at(&self, r: usize) -> Option<&Row> {
+        self.diff.as_ref()?.rows.get(r)
+    }
+
+    /// What diff row `at` draws; a row that is not a line draws nothing.
+    fn drawn(&self, at: usize) -> Drawn<'_> {
+        let paint = self.paint.get(at).and_then(Option::as_deref);
+        match self.diff.as_ref().map(|d| &d.rows[at]) {
+            Some(Row::Line(l)) => Drawn {
+                at: At::Row(at),
+                text: &l.text,
+                changed: &l.changed,
+                paint,
+                kind: l.kind,
+                old: l.old,
+                new: l.new,
+                thread: self.threads.contains(&at),
+            },
+            _ => Drawn {
+                at: At::Row(at),
+                text: "",
+                changed: &[],
+                paint: None,
+                kind: LineKind::Context,
+                old: None,
+                new: None,
+                thread: false,
+            },
+        }
+    }
+
+    /// What line `n` of gap `g`'s file draws (NEX-206): an unchanged line,
+    /// numbered on both sides.
+    fn drawn_ctx(&self, g: usize, n: u32) -> Option<Drawn<'_>> {
+        let gap = &self.gaps[g];
+        let text = self.text_of(gap.file)?;
+        let at = n as usize - 1;
+        let old = u32::try_from(i64::from(n) + gap.offset).ok();
+        Some(Drawn {
+            at: At::Ctx(gap.file, n),
+            text: text.lines.get(at)?,
+            changed: &[],
+            paint: text
+                .paint
+                .as_ref()
+                .and_then(|p| p.get(at))
+                .map(Vec::as_slice),
+            kind: LineKind::Context,
+            old,
+            new: Some(n),
+            thread: false,
+        })
+    }
+
+    /// A line in the unified view, or piece `piece` of it when long lines
+    /// wrap (NEX-177): the rest of a line has no numbers, and the wrap mark
+    /// in place of the sign.
     fn line_row(
         &self,
-        at: usize,
-        l: &LineRow,
+        l: &Drawn<'_>,
         piece: usize,
         ctx: &Ctx<'_>,
         num_w: usize,
@@ -1187,7 +1668,7 @@ impl DiffView {
         let num = |n: Option<u32>| n.map_or(String::new(), |n| n.to_string());
         let room = cols.saturating_sub(text_indent(num_w));
         let mut spans = if piece == 0 {
-            let gutter = if self.threads.contains(&at) {
+            let gutter = if l.thread {
                 Span::styled(t.icons.pending, t.warn)
             } else {
                 Span::raw(" ")
@@ -1206,19 +1687,21 @@ impl DiffView {
                 Span::styled(format!("{} ", t.icons.wrapped), t.dim),
             ]
         };
-        let at_starts = starts.get(&(at, room)).map(Vec::as_slice);
-        spans.extend(self.code(at, l, piece, room, ctx, at_starts));
+        let at_starts = starts.get(&(l.at, room)).map(Vec::as_slice);
+        spans.extend(self.code(l, piece, room, ctx, at_starts));
         Line::from(spans)
     }
 
     /// A row of the split view (NEX-177): the old side's line, a bar, the
     /// new side's line; piece `piece` of each when long lines wrap. A side
-    /// with no line, or with fewer pieces, is blank.
+    /// with no line, or with fewer pieces, is blank. `same`: one unchanged
+    /// line on both sides.
     #[allow(clippy::too_many_arguments)]
     fn pair_row(
         &self,
-        old: Option<usize>,
-        new: Option<usize>,
+        old: Option<&Drawn<'_>>,
+        new: Option<&Drawn<'_>>,
+        same: bool,
         piece: usize,
         ctx: &Ctx<'_>,
         num_w: usize,
@@ -1228,19 +1711,15 @@ impl DiffView {
         let t = ctx.theme;
         let (left, right) = side_width(cols);
         // A thread's mark sits beside the side its line is on.
-        let mark = |r: Option<usize>| {
-            if piece == 0 && r.is_some_and(|r| self.threads.contains(&r)) {
+        let mark = |l: Option<&Drawn<'_>>| {
+            if piece == 0 && l.is_some_and(|l| l.thread) {
                 Span::styled(t.icons.pending, t.warn)
             } else {
                 Span::raw(" ")
             }
         };
         // A context line is on both sides: its mark once, on the left.
-        let new_mark = if new == old {
-            Span::raw(" ")
-        } else {
-            mark(new)
-        };
+        let new_mark = if same { Span::raw(" ") } else { mark(new) };
         let mut spans = vec![mark(old)];
         spans.extend(self.side(old, false, piece, left, ctx, num_w, starts));
         spans.push(Span::styled(t.icons.border.vertical_left, t.dim));
@@ -1254,7 +1733,7 @@ impl DiffView {
     #[allow(clippy::too_many_arguments)]
     fn side(
         &self,
-        row: Option<usize>,
+        line: Option<&Drawn<'_>>,
         new_side: bool,
         piece: usize,
         cols: usize,
@@ -1263,23 +1742,19 @@ impl DiffView {
         starts: &Starts,
     ) -> Vec<Span<'static>> {
         let t = ctx.theme;
-        let line = row.and_then(|at| match self.diff.as_ref().map(|d| &d.rows[at]) {
-            Some(Row::Line(l)) => Some((at, l)),
-            _ => None,
-        });
         let room = cols.saturating_sub(side_indent(num_w));
         let blank = vec![Span::raw(" ".repeat(cols))];
-        let Some((at, l)) = line else {
+        let Some(l) = line else {
             return blank;
         };
-        let at_starts = starts.get(&(at, room)).map(Vec::as_slice);
+        let at_starts = starts.get(&(l.at, room)).map(Vec::as_slice);
         // A side with fewer rows than its pair is blank below them. A
         // measured line has its starts; any other is counted without
         // measuring.
         if piece > 0 {
             let rows = match at_starts {
                 Some(s) => s.len().min(WRAP_ROWS),
-                None => match Pieces::of(&l.text, room) {
+                None => match Pieces::of(l.text, room) {
                     Pieces::Rows(n) => n,
                     Pieces::Measured(_) => 1,
                 },
@@ -1304,22 +1779,21 @@ impl DiffView {
                 Span::styled(format!("{} ", t.icons.wrapped), t.dim),
             ]
         };
-        let code = self.code(at, l, piece, room, ctx, at_starts);
+        let code = self.code(l, piece, room, ctx, at_starts);
         let used: usize = code.iter().map(Span::width).sum();
         spans.extend(code);
         spans.push(Span::raw(" ".repeat(room.saturating_sub(used))));
         spans
     }
 
-    /// The code of line `l` (row `at`) in at most `room` cells: piece
-    /// `piece` when long lines wrap (NEX-177), else from the sideways
-    /// scroll, with a mark where it is cut (NEX-55). Changed words in
-    /// reverse video, syntax colour, or the line's colour.
-    /// `starts`: where its rows start, when the line was measured.
+    /// The code of line `l` in at most `room` cells: piece `piece` when
+    /// long lines wrap (NEX-177), else from the sideways scroll, with a
+    /// mark where it is cut (NEX-55). Changed words in reverse video,
+    /// syntax colour, or the line's colour. `starts`: where its rows
+    /// start, when the line was measured.
     fn code(
         &self,
-        at: usize,
-        l: &LineRow,
+        l: &Drawn<'_>,
         piece: usize,
         room: usize,
         ctx: &Ctx<'_>,
@@ -1327,7 +1801,7 @@ impl DiffView {
     ) -> Vec<Span<'static>> {
         let t = ctx.theme;
         let (_, style, _) = line_style(l.kind, t);
-        let text = &l.text;
+        let text = l.text;
         // The last row of a line that goes on past `WRAP_ROWS` ends in the
         // cut mark.
         let last = piece + 1 == WRAP_ROWS;
@@ -1365,11 +1839,7 @@ impl DiffView {
         // Syntax colour replaces the line's colour in the code (NEX-72).
         // A file has it on every line or on none (`set_colours`): until it
         // arrives, the code takes the line's colour.
-        let paint = self
-            .paint
-            .get(at)
-            .and_then(Option::as_deref)
-            .filter(|_| t.syntax);
+        let paint = l.paint.filter(|_| t.syntax);
         // Changed words in reverse video, in the line's own colour: seen
         // without colour, in ascii, on light and dark backgrounds (NEX-47,
         // NEX-155).
@@ -1581,11 +2051,12 @@ impl DiffView {
             frame.render_widget(Line::styled("   No changed files.", ctx.theme.dim), area);
             return;
         }
-        // Line numbers as wide as the largest in the diff.
-        let num_w = d.number_width;
         let cols = usize::from(area.width);
         self.cols.set(cols);
+        self.syntax.set(ctx.theme.syntax);
         let shown = self.shown();
+        // Line numbers as wide as the largest shown.
+        let num_w = shown.num_w;
         let mut lines: Vec<Line> = Vec::new();
         for (n, item) in shown
             .items
@@ -1608,13 +2079,31 @@ impl DiffView {
                     .get(&k)
                     .and_then(|t| t.get(j))
                     .map_or_else(Line::default, |l| self.text_row(k, l, ctx, num_w)),
-                Item::Wrap(r, k) => match &d.rows[r] {
-                    Row::Line(l) => self.line_row(r, l, k, ctx, num_w, cols, &shown.starts),
-                    _ => Line::default(),
-                },
-                Item::Pair(old, new, k) => {
-                    self.pair_row(old, new, k, ctx, num_w, cols, &shown.starts)
+                Item::Wrap(r, k) => {
+                    self.line_row(&self.drawn(r), k, ctx, num_w, cols, &shown.starts)
                 }
+                Item::Pair(old, new, k) => {
+                    let (l, r) = (old.map(|r| self.drawn(r)), new.map(|r| self.drawn(r)));
+                    let same = old == new;
+                    self.pair_row(
+                        l.as_ref(),
+                        r.as_ref(),
+                        same,
+                        k,
+                        ctx,
+                        num_w,
+                        cols,
+                        &shown.starts,
+                    )
+                }
+                Item::Ctx(g, line, k) => match self.drawn_ctx(g, line) {
+                    Some(l) if shown.split_files.get(self.gaps[g].file) == Some(&true) => {
+                        self.pair_row(Some(&l), Some(&l), true, k, ctx, num_w, cols, &shown.starts)
+                    }
+                    Some(l) => self.line_row(&l, k, ctx, num_w, cols, &shown.starts),
+                    None => Line::default(),
+                },
+                Item::Tail(g) => self.gap_line(g, ctx, num_w),
             });
         }
         drop(shown);
@@ -1750,34 +2239,59 @@ impl DiffView {
     }
 }
 
-/// Syntax colour runs of `raw` moved onto the chars of `text`, the line as
-/// shown (a tab shows as four chars). `None` if `text` is not `raw`
-/// cleaned: then the colours would land on the wrong chars.
-fn paint_of(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, u8)>> {
-    // Most lines: no tab and no dropped char, so each char stays in place.
-    let from: Vec<usize> = if !raw.contains('\t') && raw.chars().count() == text.chars().count() {
-        (0..raw.chars().count()).collect()
-    } else {
-        let (shown, from) = clean_code_from(raw);
-        if shown != text {
-            return None;
+/// The gaps of each file (NEX-206): the unchanged lines before each hunk,
+/// from the end of the hunk above (or line 1), and the tail after the last
+/// hunk. A removed file has no lines at the head; a file with a hunk
+/// header that does not parse gets none, as its lines are not known.
+fn find_gaps(d: &DiffRows) -> Vec<Gap> {
+    let mut gaps = Vec::new();
+    for (i, f) in d.files().iter().enumerate() {
+        if f.status == FileStatus::Removed {
+            continue;
         }
-        from
-    };
-    let mut out: Vec<(usize, usize, u8)> = Vec::new();
-    // Runs come in order and `from` only grows: one walk (NEX-146).
-    let mut runs = runs.iter().peekable();
-    for (k, i) in from.into_iter().enumerate() {
-        while runs.next_if(|r| r.end as usize <= i).is_some() {}
-        let Some(run) = runs.peek().filter(|r| r.start as usize <= i) else {
+        let start = d.file_rows[i];
+        let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+        let mut found = Vec::new();
+        let mut last: Option<HunkSpan> = None;
+        let mut whole = true;
+        for (r, row) in d.rows.iter().enumerate().take(end).skip(start) {
+            let Row::Hunk(h) = row else { continue };
+            let Some(span) = HunkSpan::of(h) else {
+                whole = false;
+                break;
+            };
+            let from = last.as_ref().map_or(1, |l| l.new_end() + 1);
+            let old_first = if span.old_len == 0 {
+                span.old_start + 1
+            } else {
+                span.old_start
+            };
+            found.push(Gap {
+                file: i,
+                k: found.len(),
+                from,
+                to: Some(span.new_first().saturating_sub(1).max(from - 1)),
+                offset: i64::from(old_first) - i64::from(span.new_first()),
+                section: clean(&span.section),
+                hunk: Some(r),
+            });
+            last = Some(span);
+        }
+        let Some(l) = last.filter(|_| whole) else {
             continue;
         };
-        match out.last_mut() {
-            Some(last) if last.1 == k && last.2 == run.colour => last.1 = k + 1,
-            _ => out.push((k, k + 1, run.colour)),
-        }
+        found.push(Gap {
+            file: i,
+            k: found.len(),
+            from: l.new_end() + 1,
+            to: None,
+            offset: i64::from(l.old_end()) - i64::from(l.new_end()),
+            section: String::new(),
+            hunk: None,
+        });
+        gaps.extend(found);
     }
-    Some(out)
+    gaps
 }
 
 /// The column where code starts: the thread mark, two line numbers and
@@ -1806,6 +2320,12 @@ fn place_of(items: &[Item], a: Item) -> Option<usize> {
         Item::Thread(k) | Item::Text(k, _) => {
             return items.iter().position(|it| *it == Item::Thread(k));
         }
+        Item::Ctx(g, n, _) => {
+            return items
+                .iter()
+                .position(|it| matches!(*it, Item::Ctx(h, m, 0) if h == g && m == n));
+        }
+        Item::Tail(g) => return items.iter().position(|it| *it == Item::Tail(g)),
         Item::Row(r) | Item::Wrap(r, _) => r,
         Item::Pair(l, r, _) => l.or(r)?,
     };
@@ -1950,7 +2470,9 @@ impl Component for DiffView {
         let at_ms = self.diff.as_ref().map(|d| d.diff.fetched_at_ms);
         Fresh {
             at_ms,
-            reading: self.error.is_none() && (!self.current || at_ms.is_none()),
+            // A file's text for the lines around its hunks, too (NEX-206).
+            reading: self.reading.is_some()
+                || self.error.is_none() && (!self.current || at_ms.is_none()),
             connecting: false,
             failed: self.error.as_ref().map(|_| "update failed"),
             stale_after_ms: i64::MAX,
@@ -1987,10 +2509,13 @@ impl Component for DiffView {
     fn available(&self, index: usize) -> bool {
         match index {
             HUNK => !self.shown().hunks.is_empty(),
+            MORE => self.shown().gaps > 0,
+            WHOLE => !self.gaps.is_empty(),
             FILE | PICK | TREE => !self.files().is_empty(),
             UNVIEWED => self.viewed_known(),
             FOLD => self.has_generated(),
-            THREAD | UNFOLD => self.shown().threads > 0,
+            THREAD => self.shown().threads > 0,
+            UNFOLD => self.shown().threads > 0 || self.shown().gaps > 0,
             OPEN_THREAD => self.shown().open > 0,
             // A wrapped line shows whole: nothing to scroll (NEX-177).
             SIDEWAYS => !self.wrap,
@@ -2054,7 +2579,9 @@ impl Component for DiffView {
             (THREAD, _) => self.jump_thread(true, false),
             (OPEN_THREAD, KeyCode::Char('N')) => self.jump_thread(false, true),
             (OPEN_THREAD, _) => self.jump_thread(true, true),
-            (UNFOLD, _) => self.toggle_thread(),
+            (UNFOLD, _) => return self.send(Self::enter),
+            (MORE, _) => return self.send(Self::more_here),
+            (WHOLE, _) => return self.send(Self::toggle_whole),
             (WRAP, _) => {
                 self.wrap = !self.wrap;
                 self.left = 0;
@@ -2142,6 +2669,45 @@ impl Component for DiffView {
             }
             Update::ViewedFailed { id, message } if id == self.id() => {
                 self.viewed_error = Some(message.clone());
+            }
+            // A file's text for the lines around its hunks (NEX-206).
+            Update::Context {
+                id,
+                head_oid,
+                path,
+                text,
+            } if id == self.id()
+                && self
+                    .diff
+                    .as_ref()
+                    .is_some_and(|d| d.diff.head_oid == *head_oid) =>
+            {
+                let want = self.reading.take_if(|(p, _)| p == path).map(|(_, w)| w);
+                let Some(i) = self.files().iter().position(|f| f.path == *path) else {
+                    return;
+                };
+                if !self.text_fits(i, text) {
+                    self.said = Some(("the file's text does not match its diff".into(), true));
+                    return;
+                }
+                self.texts.insert(path.clone(), Arc::clone(text));
+                match want {
+                    Some(Some(k)) => {
+                        let n = self.opened.entry((path.clone(), k)).or_insert(0);
+                        *n = n.saturating_add(MORE_LINES);
+                    }
+                    Some(None) => {
+                        self.whole.insert(path.clone());
+                    }
+                    None => {}
+                }
+                self.reshow();
+            }
+            Update::ContextFailed { id, path, message } if id == self.id() => {
+                if self.reading.as_ref().is_some_and(|(p, _)| p == path) {
+                    self.reading = None;
+                }
+                self.said = Some((format!("lines not read: {}", clean(message)), true));
             }
             _ => {}
         }
@@ -2810,10 +3376,8 @@ mod tests {
                 })
                 .collect();
             assert_eq!(wraps.len(), WRAP_ROWS - 1, "{lead:?}");
-            let d = v.diff.as_ref().unwrap();
-            let Row::Line(l) = &d.rows[2] else {
-                panic!("the line")
-            };
+            let l = v.drawn(2);
+            assert_eq!(l.kind, LineKind::Added, "the line");
             let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
             let links = super::super::Links::default();
             let selection = Cell::new(None);
@@ -2826,7 +3390,7 @@ mod tests {
                 selection: &selection,
             };
             let text = |piece| {
-                let row = v.line_row(2, l, piece, &ctx, 1, 60, &shown.starts);
+                let row = v.line_row(&l, piece, &ctx, 1, 60, &shown.starts);
                 row.spans
                     .iter()
                     .map(|s| s.content.as_ref())
@@ -2925,7 +3489,7 @@ mod tests {
     #[test]
     fn a_file_takes_colour_on_every_line_or_none() {
         let run = || {
-            Some(vec![Run {
+            Some(vec![ngt_core::syntax::Run {
                 start: 0,
                 end: 1,
                 colour: 3,
@@ -3146,5 +3710,271 @@ mod tests {
         // src/, a/, x.rs, b.rs, z.rs
         assert_eq!(v.tree_threads, [2, 1, 1, 1, 0]);
         assert_eq!(v.tree_rows, [2, 3, 4]);
+    }
+
+    /// A file of 61 lines at the head, with two hunks: lines 30-32 (a
+    /// change in `fn mid`) and 50-52 (one line added).
+    const GAPPED: &str =
+        "@@ -30,3 +30,3 @@ fn mid\n l30\n-old31\n+l31\n l32\n@@ -50,2 +50,3 @@\n l50\n+l51\n l52";
+
+    fn head_text() -> String {
+        (1..=61).map(|n| format!("l{n}\n")).collect()
+    }
+
+    fn gapped(cols: usize) -> DiffView {
+        let mut v = DiffView::new(pr(), &[]);
+        v.cols.set(cols);
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![file("m.rs", GAPPED), {
+                    let mut f = file("new.rs", "@@ -0,0 +1,2 @@\n+a\n+b");
+                    f.status = FileStatus::Added;
+                    f
+                }],
+                files_total: 2,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        v
+    }
+
+    fn text_of(path: &str, text: &str) -> Update {
+        Update::Context {
+            id: pr().id,
+            head_oid: "a".repeat(40),
+            path: path.into(),
+            text: Arc::new(FileText::new(path, text, false)),
+        }
+    }
+
+    /// The new line numbers the view shows, in order: the diff's lines
+    /// and the file's.
+    fn new_lines(v: &DiffView) -> Vec<u32> {
+        let d = v.diff.clone().unwrap();
+        v.shown()
+            .items
+            .iter()
+            .filter_map(|it| match *it {
+                Item::Row(r) => match &d.rows[r] {
+                    Row::Line(l)
+                        if d.rows[..r]
+                            .iter()
+                            .filter(|r| matches!(r, Row::File(_)))
+                            .count()
+                            == 1 =>
+                    {
+                        l.new
+                    }
+                    _ => None,
+                },
+                Item::Ctx(_, n, 0) => Some(n),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// NEX-206: each hunk's first row says how many unchanged lines come
+    /// before it, from its `@@` line; an added file has none, and a
+    /// removed file has no lines at the head.
+    #[test]
+    fn gaps_are_found_from_the_hunk_lines() {
+        let v = gapped(80);
+        let g = |k: usize| {
+            let g = &v.gaps[k];
+            (g.file, g.k, g.from, g.to, g.offset, g.section.as_str())
+        };
+        assert_eq!(g(0), (0, 0, 1, Some(29), 0, "fn mid"));
+        assert_eq!(g(1), (0, 1, 33, Some(49), 0, ""));
+        // After the last hunk the old side is one line behind.
+        assert_eq!(g(2), (0, 2, 53, None, -1, ""));
+        assert_eq!(
+            (v.hidden(0), v.hidden(1), v.hidden(2)),
+            (Some(29), Some(17), None)
+        );
+        // The added file: nothing before its hunk.
+        assert_eq!(g(3), (1, 0, 1, Some(0), 0, ""));
+        assert_eq!(v.hidden(3), Some(0));
+        assert_eq!(v.shown().gaps, 2, "the tail shows once the file is read");
+        let mut removed = file("gone.rs", "@@ -1,2 +0,0 @@\n-a\n-b");
+        removed.status = FileStatus::Removed;
+        let d = rows(PrDiff {
+            head_oid: "a".repeat(40),
+            base_oid: "b".repeat(40),
+            base_ref: None,
+            files: vec![removed],
+            files_total: 1,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        });
+        assert!(find_gaps(&d).is_empty());
+    }
+
+    /// NEX-206: `e` reads the file's text once, then shows the 20 lines
+    /// next to the hunk below the gap, numbered on both sides; the gap's
+    /// row says how many stay hidden. The tail shows once the text is
+    /// known. Enter, with no thread on screen, does the same as `e`.
+    #[test]
+    fn e_shows_twenty_more_lines_after_reading_the_file() {
+        let mut v = gapped(80);
+        let ask = v.handle_key(KeyEvent::from(KeyCode::Char('e')));
+        let Action::Send(Command::Context { path, colour, .. }) = ask else {
+            panic!("{ask:?}")
+        };
+        assert_eq!((path.as_str(), colour), ("m.rs", false));
+        assert!(v.reading.is_some(), "the header says updating");
+        assert!(
+            matches!(
+                v.handle_key(KeyEvent::from(KeyCode::Enter)),
+                Action::Consumed
+            ),
+            "one read at a time"
+        );
+        assert_eq!(new_lines(&v), [30, 31, 32, 50, 51, 52], "no lines yet");
+        v.update(&text_of("m.rs", &head_text()));
+        let shown = new_lines(&v);
+        assert_eq!(shown[..20], (10..=29).collect::<Vec<_>>()[..]);
+        assert_eq!(shown[20..], [30, 31, 32, 50, 51, 52]);
+        assert_eq!(v.hidden(0), Some(9));
+        let l = v.drawn_ctx(0, 10).unwrap();
+        assert_eq!((l.text, l.old, l.new), ("l10", Some(10), Some(10)));
+        let tail = v.drawn_ctx(2, 53).map(|l| (l.old, l.new));
+        assert_eq!(
+            tail,
+            Some((Some(52), Some(53))),
+            "a line behind after the added one"
+        );
+        assert_eq!(v.hidden(2), Some(9));
+        assert!(v.shown().items.contains(&Item::Tail(2)));
+        // No read now: the text is known. The first gap on screen gets
+        // its last 9 lines; its row keeps only the section.
+        assert!(matches!(
+            v.handle_key(KeyEvent::from(KeyCode::Enter)),
+            Action::Consumed
+        ));
+        assert_eq!(v.hidden(0), Some(0));
+        assert_eq!(new_lines(&v)[..29], (1..=29).collect::<Vec<_>>()[..]);
+    }
+
+    /// NEX-206: `E` shows the whole file, each line once and in order, and
+    /// `E` again only its hunks, from the file's header.
+    #[test]
+    fn capital_e_shows_the_whole_file_and_folds_it_back() {
+        let mut v = gapped(80);
+        let ask = v.handle_key(KeyEvent::from(KeyCode::Char('E')));
+        assert!(
+            matches!(ask, Action::Send(Command::Context { .. })),
+            "{ask:?}"
+        );
+        v.update(&text_of("m.rs", &head_text()));
+        assert_eq!(new_lines(&v), (1..=61).collect::<Vec<_>>());
+        assert!(!v.shown().items.contains(&Item::Tail(2)), "nothing hidden");
+        assert_eq!(v.shown().gaps, 0);
+        press(&mut v, KeyCode::Char('j'));
+        press(&mut v, KeyCode::Char('E'));
+        assert_eq!(new_lines(&v), [30, 31, 32, 50, 51, 52]);
+        assert_eq!(
+            (v.top.get(), said(&v)),
+            (0, Some("only the hunks of this file"))
+        );
+    }
+
+    /// NEX-206: a file's lines past the diff's last number widen the line
+    /// numbers while they show, so the columns stay in line.
+    #[test]
+    fn line_numbers_widen_for_the_files_lines() {
+        let mut v = gapped(80);
+        assert_eq!(v.shown().num_w, 2);
+        press(&mut v, KeyCode::Char('E'));
+        let long: String = (1..=120).map(|n| format!("l{n}\n")).collect();
+        v.update(&text_of("m.rs", &long));
+        assert_eq!(v.shown().num_w, 3);
+        press(&mut v, KeyCode::Char('E'));
+        assert_eq!(v.shown().num_w, 2, "only the hunks again");
+    }
+
+    /// NEX-206: lines shown around hunks must be the file's lines at the
+    /// diff's head. A text that differs from the diff's lines, or one for
+    /// another head, shows nothing; a failed read says why and the next
+    /// key asks again. A new head forgets the text.
+    #[test]
+    fn only_the_heads_matching_text_shows() {
+        let mut v = gapped(80);
+        press(&mut v, KeyCode::Char('e'));
+        v.update(&text_of("m.rs", &head_text().replace("l31\n", "other\n")));
+        assert_eq!(new_lines(&v), [30, 31, 32, 50, 51, 52]);
+        assert!(v.texts.is_empty());
+        assert_eq!(
+            v.said.clone(),
+            Some(("the file's text does not match its diff".into(), true))
+        );
+        let mut other = text_of("m.rs", &head_text());
+        if let Update::Context { head_oid, .. } = &mut other {
+            *head_oid = "c".repeat(40);
+        }
+        v.update(&other);
+        assert!(v.texts.is_empty(), "another head");
+        v.update(&Update::ContextFailed {
+            id: pr().id,
+            path: "m.rs".into(),
+            message: "HTTP 502\u{1b}[31m".into(),
+        });
+        assert_eq!(
+            v.said.clone(),
+            Some(("lines not read: HTTP 502 [31m".into(), true))
+        );
+        let again = v.handle_key(KeyEvent::from(KeyCode::Char('e')));
+        assert!(
+            matches!(again, Action::Send(Command::Context { .. })),
+            "{again:?}"
+        );
+        v.update(&text_of("m.rs", &head_text()));
+        assert_eq!(v.hidden(0), Some(9));
+        let mut moved = v.diff.as_ref().unwrap().diff.clone();
+        moved.head_oid = "d".repeat(40);
+        v.set_diff(rows(moved), true);
+        assert!(v.texts.is_empty() && v.opened.is_empty());
+        assert_eq!(new_lines(&v), [30, 31, 32, 50, 51, 52]);
+    }
+
+    /// NEX-206: split, a file's own lines show on both sides, with the old
+    /// and the new number.
+    #[test]
+    fn shown_lines_are_on_both_sides_when_split() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let mut v = gapped(SPLIT_FROM);
+        press(&mut v, KeyCode::Char('E'));
+        v.update(&text_of("m.rs", &head_text()));
+        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let links = crate::components::Links::default();
+        let selection = Cell::new(None);
+        let ctx = Ctx {
+            theme: &theme,
+            now_ms: 0,
+            account: None,
+            narrow: false,
+            links: &links,
+            selection: &selection,
+        };
+        v.top.set(
+            v.shown()
+                .items
+                .iter()
+                .position(|i| *i == Item::Ctx(2, 55, 0))
+                .unwrap(),
+        );
+        let mut term = Terminal::new(TestBackend::new(160, 6)).unwrap();
+        term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let row: String = (0..160).map(|x| buf[(x, 2)].symbol().to_owned()).collect();
+        assert!(v.shown().split);
+        let sides: Vec<&str> = row.split('│').map(str::trim).collect();
+        // The file's header covers the row on top: this is line 56.
+        assert_eq!(sides, ["55   l56", "56   l56"], "{row:?}");
     }
 }

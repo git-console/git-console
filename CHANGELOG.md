@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff says how many unchanged lines come before each hunk, with
+  GitHub's section (often the function around it): `⋯ 39 unchanged
+  lines · fn render` (NEX-206). `e`, or Enter on such a row, shows 20
+  more of them; `E` shows the whole file, or only its hunks again. The
+  lines come from the file's text at the diff's head, read once and
+  checked against the diff's own lines; after the last hunk a row says
+  how many lines follow.
 - The diff wraps long lines and shows split from 160 columns (NEX-177).
   A wrapped line's further rows have no numbers and `↪` in place of the
   sign; a line wraps to at most 100 rows, then ends in the cut mark. `w`

@@ -2,11 +2,11 @@
 source: crates/tui/tests/render.rs
 expression: shot
 ---
-" ngt   <j/k> scroll  <esc> back  <?> help +15  <q> quit           synced 2m ago "
+" ngt   <j/k> scroll  <esc> back  <?> help +17  <q> quit           synced 2m ago "
 " org/api-gateway#4812 · 7 files · +40910 -40017 · 2/7 viewed, 1 not known · on 3"
 "   2 generated files folded · z shows them                                      "
 "─ M src/session.rs  +2 -1 · 1 thread · viewed · file 1/7 ───────────────────────"
-" @@ -82,4 +82,5 @@ impl Session {                                               "
+"       ⋯ 81 unchanged lines · impl Session {                                    "
 " 82 82       fn refresh(&mut self) {                                            "
 " 83 83           let token = cache.get();                                       "
 " 84    -         let _guard = lock.lock();                                      "

@@ -273,6 +273,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   cell per byte, a line that fits at two cells per char takes one row,
   and only long non-ASCII lines are measured, up to `WRAP_ROWS`, at
   build, with byte offsets (`Starts`). A 4 MiB line took 2.5 s before.
+  Lines around hunks (NEX-206) are `Item::Ctx` rows from the file's
+  text at the head (`diff::FileText`: cleaned and coloured in core).
+  Every line row draws through `Drawn`, so a new kind of line fills one
+  instead of a second drawing path. A text shows only when each line
+  the diff shows of the file matches it (`text_fits`).
 - VHS screenshots can show a mix of two frames after a jump (rows of
   the old frame below the new one), while tmux and the frame buffer are
   right. Check positions in tmux; use VHS for colour only.

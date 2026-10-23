@@ -180,6 +180,18 @@ up, a context line is on both sides, and a file that only adds or only
 removes stays unified. `s` cycles by width, unified and split; the
 diff's header says which, at its end.
 
+Each hunk of the diff starts with a row that says how many unchanged
+lines come before it, then GitHub's section text: `⋯ 39 unchanged lines
+· fn render` (NEX-206). `e`, or Enter on that row when no thread is
+above it on screen, shows the 20 lines next to the hunk; `E` shows the
+whole file, or only its hunks again. The lines are the file's text at
+the diff's head: ngt reads it once (from the cache, else from GitHub in
+the user's lane) and shows it only when every line the diff shows of the
+file matches it. Once a file's text is read, a row after its last hunk
+says how many lines follow. A removed file, a binary one, or one over
+GitHub's text limit (about 512 KB) shows no more lines; the header says
+why.
+
 Double quotes keep spaces in a value: `label:"good first issue"`. A
 quote with no closing one is text. While a filter is set, the header
 shows each field term as a chip in brackets, then the count:

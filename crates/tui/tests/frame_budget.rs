@@ -822,6 +822,102 @@ fn a_keystroke_in_a_diff_with_a_huge_line_repaints_within_budget() {
     );
 }
 
+/// NEX-206: a file of about 512 KB (GitHub's limit for a blob's text),
+/// 15,000 lines with a 100 KB non-ASCII line, shown whole around 50
+/// hunks. Its arrival and each key fit one frame.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_whole_file_around_its_hunks_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::rows::DiffRows;
+    use ngt_core::diff::{FileDiff, FileStatus, FileText, PrDiff};
+    use ngt_core::session::Update;
+    let line = |n: usize| {
+        if n == 7_000 {
+            format!("✓{}", "é".repeat(50_000))
+        } else {
+            format!("line {n} of a long file, with some code;")
+        }
+    };
+    let text: String = (1..=15_000).map(|n| format!("{}\n", line(n))).collect();
+    let patch: Vec<String> = (0..50)
+        .map(|k| {
+            let s = 300 * k + 150;
+            format!(
+                "@@ -{s},3 +{s},3 @@ fn f{k}\n {}\n-old\n+{}\n {}",
+                line(s),
+                line(s + 1),
+                line(s + 2)
+            )
+        })
+        .collect();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    app.update(&Update::Diff {
+        id: queue::pr(0).id,
+        diff: std::sync::Arc::new(DiffRows::new(PrDiff {
+            head_oid: "a".repeat(40),
+            base_oid: "b".repeat(40),
+            base_ref: None,
+            files: vec![FileDiff {
+                path: "src/long.rs".into(),
+                previous_path: None,
+                status: FileStatus::Modified,
+                additions: 50,
+                deletions: 50,
+                patch: Some(patch.join("\n")),
+                blob_oid: None,
+            }],
+            files_total: 1,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        })),
+        current: true,
+    });
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    // `E` asks for the text; it shows whole when it comes.
+    app.handle_key(KeyEvent::from(KeyCode::Char('E')));
+    let file = std::sync::Arc::new(FileText::new("src/long.rs", &text, true));
+    let start = Instant::now();
+    app.update(&Update::Context {
+        id: queue::pr(0).id,
+        head_oid: "a".repeat(40),
+        path: "src/long.rs".into(),
+        text: file,
+    });
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let arrival = start.elapsed();
+    eprintln!("whole file: arrival {arrival:?}");
+    assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+    let key = |c| KeyEvent::from(KeyCode::Char(c));
+    let keys = [
+        key('j'),
+        key(']'),
+        KeyEvent::from(KeyCode::PageDown),
+        key('G'),
+        key('g'),
+        key('w'),
+        key('s'),
+    ];
+    let times = (0..300)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(keys[i % keys.len()]);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("whole file", times);
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(
+        screen.contains("line 1 of a long file"),
+        "shown whole: {screen}"
+    );
+}
+
 /// NEX-146: the `f` file picker at GitHub's limit of 3,000 files. Each
 /// typed char, Backspace and Down fit one frame; only the rows that show
 /// are built.
