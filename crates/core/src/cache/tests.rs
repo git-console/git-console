@@ -1128,6 +1128,115 @@ async fn database_files_are_private() {
     assert_eq!(mode(db.parent().unwrap()), 0o700);
 }
 
+/// NEX-216: opening a current cache changes nothing in it. A foreign key
+/// check and an index analysis on every open were most of the cold start
+/// (busy cache, cold file: 218 ms against 8 ms).
+#[tokio::test]
+async fn opening_a_current_cache_writes_nothing() {
+    let dir = Dir::new("open-writes-nothing");
+    let me = owner(1, "repo");
+    {
+        let cache = Cache::open(&dir.0, &me).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+    }
+    // Another connection sees `data_version` change when one commits.
+    let watch = Connection::open(Cache::file_path(&dir.0, &me.account)).unwrap();
+    let version = |c: &Connection| {
+        c.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let before = version(&watch);
+    for _ in 0..3 {
+        let cache = Cache::open(&dir.0, &me).unwrap();
+        assert_eq!(cache.section("s".into(), 50).await.unwrap().prs.len(), 1);
+    }
+    assert_eq!(version(&watch), before, "an open wrote to a current cache");
+}
+
+/// NEX-216: the statistics are taken again once a day, and when the file
+/// has grown a lot since (a first sync fills an empty cache). Never the
+/// search indexes' own tables (NEX-32).
+#[tokio::test]
+async fn statistics_are_taken_again_when_due() {
+    let dir = Dir::new("open-statistics");
+    let me = owner(1, "repo");
+    let path = Cache::file_path(&dir.0, &me.account);
+    let meta = |key: &str| -> Option<i64> {
+        let conn = Connection::open(&path).unwrap();
+        conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| {
+            r.get::<_, String>(0)
+        })
+        .ok()
+        .map(|v| v.parse().unwrap())
+    };
+    // A dropped cache closes on its own threads: wait for it each time.
+    let open_close = || {
+        drop(Cache::open(&dir.0, &me).unwrap());
+        wait_until_closed(&path);
+    };
+    open_close();
+    let first = meta("optimized_at_ms").expect("a new cache takes statistics");
+    // Nothing changed: the next open takes none.
+    open_close();
+    assert_eq!(meta("optimized_at_ms"), Some(first));
+    // A day later it does.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        "UPDATE meta SET value = ?1 WHERE key = 'optimized_at_ms'",
+        [(first - 25 * 3_600_000).to_string()],
+    )
+    .unwrap();
+    drop(conn);
+    open_close();
+    let again = meta("optimized_at_ms").unwrap();
+    assert!(again >= first, "taken again: {again} after {first}");
+    // A stamp from after a backward clock step is taken again too.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        "UPDATE meta SET value = ?1 WHERE key = 'optimized_at_ms'",
+        [(again + 25 * 3_600_000).to_string()],
+    )
+    .unwrap();
+    drop(conn);
+    open_close();
+    assert!(meta("optimized_at_ms").unwrap() <= crate::time::now_ms());
+    // A file twice the size it had then takes them again too.
+    {
+        let cache = Cache::open(&dir.0, &me).unwrap();
+        let prs: Vec<PrRecord> = (1..=2_000)
+            .map(|n| pr(1 + n % 40, n, &"title ".repeat(20), n as i64))
+            .collect();
+        cache
+            .record_section_fetch(fetch("s", 100, true, prs))
+            .await
+            .unwrap();
+    }
+    wait_until_closed(&path);
+    let pages = meta("optimized_pages").unwrap();
+    open_close();
+    assert!(
+        meta("optimized_pages").unwrap() >= 2 * pages,
+        "the grown file took statistics again"
+    );
+    let conn = Connection::open(&path).unwrap();
+    let globs = schema::SEARCH_INDEXES
+        .iter()
+        .map(|i| format!("tbl GLOB '{i}_*'"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let shadows: i64 = conn
+        .query_row(
+            &format!("SELECT count(*) FROM sqlite_stat1 WHERE {globs}"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(shadows, 0, "no statistics of the search indexes' tables");
+}
+
 /// Wall clock: CI runs it alone, after the other tests (NEX-54). Beside
 /// them it shares the CPU, and shared runners vary.
 #[tokio::test]
@@ -2480,8 +2589,25 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
          DROP TABLE pr_detail_state; PRAGMA user_version = 2;",
     )
     .unwrap();
+    // Fresh statistics of a file far larger: only the migration makes
+    // them due (NEX-216). A new step's index has none yet.
+    conn.execute_batch(&format!(
+        "UPDATE meta SET value = '{}' WHERE key = 'optimized_at_ms';
+         UPDATE meta SET value = '999999999' WHERE key = 'optimized_pages';",
+        crate::time::now_ms()
+    ))
+    .unwrap();
     drop(conn);
     let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let pages: String = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'optimized_pages'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_ne!(pages, "999999999", "the migration took statistics again");
     assert_eq!(keys(&c, "s").await, vec![(1, 1)]);
     // NEX-38: an old row does not know the viewer's review: unknown, not
     // "never reviewed".

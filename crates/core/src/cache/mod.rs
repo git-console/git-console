@@ -1010,21 +1010,84 @@ fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Conne
         // The owner goes in with the new tables: another process must
         // never see a rebuilt cache without one (NEX-125).
         schema::rebuild(&mut conn, |tx| write_owner(tx, owner))?;
-    } else {
+    }
+    // A current cache skips the migration: its foreign key check reads
+    // every table (185 ms on a cold 44 MB file, NEX-216).
+    let migrated = !schema::is_current(&conn)?;
+    if migrated {
         schema::migrate(&mut conn)?;
     }
-    // Statistics only after the fit check: a cache that is refused stays
-    // as it was.
-    conn.execute_batch("PRAGMA optimize = 0x10002;")
-        .map_err(|e| Error::cache("optimize", e))?;
-    forget_index_statistics(&conn)?;
     write_owner(&conn, owner)?;
-    // FTS5 keeps its statements prepared with the plans `optimize` gave
-    // them; forgotten statistics count only on a new connection (NEX-32).
-    drop(conn);
-    // SQLite gives its WAL and SHM files the main file's mode (0600); the
-    // `database_files_are_private` test guards this.
-    connect(path)
+    // Statistics only after the fit check: a cache that is refused stays
+    // as it was. A new step's index has none yet.
+    if migrated || statistics_due(&conn)? {
+        // One transaction: another connection never loads the search
+        // indexes' statistics between `optimize` and the forget (NEX-32).
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| Error::cache("begin statistics", e))?;
+        tx.execute_batch("PRAGMA optimize = 0x10002;")
+            .map_err(|e| Error::cache("optimize", e))?;
+        forget_index_statistics(&tx)?;
+        record_statistics(&tx)?;
+        tx.commit()
+            .map_err(|e| Error::cache("commit statistics", e))?;
+        // FTS5 keeps its statements prepared with the plans `optimize`
+        // gave them; forgotten statistics count only on a new connection
+        // (NEX-32).
+        drop(conn);
+        // SQLite gives its WAL and SHM files the main file's mode (0600);
+        // the `database_files_are_private` test guards this.
+        return connect(path);
+    }
+    Ok(conn)
+}
+
+/// How old the planner's statistics may get before an open takes them
+/// again (NEX-216).
+const STATISTICS_MAX_AGE_MS: i64 = 24 * 3_600_000;
+
+/// Whether this open takes the planner's statistics again: a new or
+/// changed schema, statistics a day old (or from after a backward clock
+/// step), or a file twice the size it had then (a first sync fills an
+/// empty cache). Each run analyzes the search indexes again, because
+/// `forget_index_statistics` leaves them unanalyzed: 5 to 9 ms on every
+/// open, before the first read (NEX-216).
+fn statistics_due(conn: &Connection) -> Result<bool> {
+    let get = |key: &str| -> Result<Option<i64>> {
+        let value: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .or_else(schema::none_if_missing)
+            .map_err(|e| Error::cache("read statistics age", e))?;
+        Ok(value.and_then(|v| v.parse().ok()))
+    };
+    let (Some(at), Some(pages)) = (get("optimized_at_ms")?, get("optimized_pages")?) else {
+        return Ok(true);
+    };
+    let now = crate::time::now_ms();
+    Ok(now - at >= STATISTICS_MAX_AGE_MS
+        || at > now + crate::time::CLOCK_STEP_MS
+        || page_count(conn)? >= 2 * pages.max(1))
+}
+
+/// Note when and at what size the statistics were taken.
+fn record_statistics(conn: &Connection) -> Result<()> {
+    let pages = page_count(conn)?.to_string();
+    let now = crate::time::now_ms().to_string();
+    for (key, value) in [("optimized_at_ms", now), ("optimized_pages", pages)] {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [key, value.as_str()],
+        )
+        .map_err(|e| Error::cache("record statistics", e))?;
+    }
+    Ok(())
+}
+
+fn page_count(conn: &Connection) -> Result<i64> {
+    conn.query_row("PRAGMA page_count", [], |r| r.get(0))
+        .map_err(|e| Error::cache("read page count", e))
 }
 
 /// Keep the search indexes' own tables out of the planner's statistics.
@@ -1189,6 +1252,9 @@ fn has_meta(conn: &Connection) -> Result<bool> {
     .map_err(|e| Error::cache("inspect schema", e))
 }
 
+/// Write the owner's keys that differ. An open of a current cache then
+/// takes no write lock: it never waits behind another process's write
+/// (NEX-216).
 fn write_owner(conn: &Connection, owner: &Owner) -> Result<()> {
     let user_db_id = owner.account.user_db_id.to_string();
     for (key, value) in [
@@ -1197,6 +1263,13 @@ fn write_owner(conn: &Connection, owner: &Owner) -> Result<()> {
         ("login", owner.login.as_str()),
         ("scopes", owner.scopes.as_str()),
     ] {
+        let stored: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .or_else(schema::none_if_missing)
+            .map_err(|e| Error::cache("read owner", e))?;
+        if stored.as_deref() == Some(value) {
+            continue;
+        }
         conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",

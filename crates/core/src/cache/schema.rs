@@ -1016,16 +1016,17 @@ pub fn is_current(conn: &Connection) -> Result<bool> {
     Ok(user_version(conn)? == STEPS.len() && check_fit(conn)? == Fit::Migrate)
 }
 
-/// Apply pending steps in one transaction, then check foreign keys.
+/// Apply pending steps and check foreign keys, in one transaction: a
+/// broken reference rolls the steps back, so the next open tries again
+/// (an open skips a current cache, NEX-216).
 pub fn migrate(conn: &mut Connection) -> Result<()> {
     let applied = user_version(conn)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin migration", e))?;
     apply(&tx, applied)?;
-    tx.commit()
-        .map_err(|e| Error::cache("commit migration", e))?;
-    check_foreign_keys(conn)
+    check_foreign_keys(&tx)?;
+    tx.commit().map_err(|e| Error::cache("commit migration", e))
 }
 
 /// Empty the file in place and create this version's schema, in one

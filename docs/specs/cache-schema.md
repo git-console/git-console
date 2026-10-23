@@ -81,10 +81,23 @@ Design rules that keep the later step open:
   file. Opening a PR marks it opened in a write of its own, not awaited:
   the PR shows from the reader at once.
 - Pragmas on open: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`,
-  `busy_timeout=5000`, `temp_store=MEMORY`, then `optimize=0x10002` after
-  the version and owner check.
-- Migrations: `PRAGMA user_version` plus an ordered list of SQL steps in one
-  transaction (ADR 0011), then `PRAGMA foreign_key_check`.
+  `busy_timeout=5000`, `temp_store=MEMORY`. After the version and owner
+  check, `optimize=0x10002` runs only when the statistics are due: after
+  a rebuild or a migration, when the last run (`meta.optimized_at_ms`) is
+  a day old or later than a backward clock step allows, or when the file
+  has twice the pages it had then (`meta.optimized_pages`; a first sync
+  fills an empty cache). Each run analyzes the search indexes again, so
+  every open paid 5 to 9 ms before (NEX-216).
+- Migrations: `PRAGMA user_version` plus an ordered list of SQL steps and
+  `PRAGMA foreign_key_check`, in one transaction (ADR 0011): a broken
+  reference rolls the steps back. A current cache runs neither: the check
+  reads every table, 185 ms on a cold 44 MB file. The statistics run in
+  one transaction too (`optimize`, the forget, the stamp), so no other
+  connection loads the search indexes' statistics in between. The owner's
+  keys are written only when they differ, so an open takes no write lock.
+  Opening a current cache writes nothing
+  (`opening_a_current_cache_writes_nothing`, NEX-216). A busy 44 MB cache
+  opened in 218 ms from a cold file and 27 ms warm; now 8 ms and 4 ms.
 - `cache.db` may be rebuilt on an incompatible version, with the
   `meta.cache_version` key as the check, or for another owner or token
   scopes. A rebuild empties the file in place and never deletes it
@@ -131,7 +144,7 @@ code wins and this file must be fixed in the same change.
 
 ```sql
 CREATE TABLE meta (
-  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, cache_id, last_prune_ms
+  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, events_gone_seq, cache_id, last_prune_ms, optimized_at_ms, optimized_pages
   value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
@@ -262,10 +275,10 @@ Search (`Cache::search`, `crate::search`, NEX-32):
 - The snippet comes from the row, not from FTS5 `snippet()`: that read each
   body again and took 30 to 70 ms for 200 rows.
 - The indexes' shadow tables carry no planner statistics
-  (`forget_index_statistics`), and the connection opens again after
-  `PRAGMA optimize`. Statistics taken while an index was nearly empty made
-  every write of a new cache's first session 5 times slower, growing with
-  the index: a sync that changed 50 PRs in a 10,000-PR cache took 2.3 s.
+  (`forget_index_statistics`), and the connection opens again after each
+  `PRAGMA optimize` (only when due, see Connection). Statistics taken
+  while an index was nearly empty made every write of a new cache's first
+  session 5 times slower, growing with the index: a sync that changed 50 PRs in a 10,000-PR cache took 2.3 s.
 - Numbers (release, 10,000 PRs of 4 KB, `searching_ten_thousand_prs_is_fast`):
   a search 3 to 30 ms; a sync that changes 50 PRs 90 ms; both indexes add
   about 110 MB to 33 MB of rows.

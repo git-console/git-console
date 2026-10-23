@@ -168,6 +168,12 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- Opening the cache no longer checks every reference and analyzes the
+  search indexes each time (NEX-216). Only a new or changed schema does
+  the check; the planner's statistics are taken again once a day or when
+  the file has doubled. A busy 44 MB cache opens in 8 ms from a cold
+  file (218 ms before); the TUI shows a 2,000-PR list 6 ms sooner (median
+  14 ms from start). Every CLI and MCP command gains the same.
 - `b` (all text / folded) in a PR view at its limit of 100 threads
   takes under 1 ms after the first time; it built every thread again on
   each press, about 6 ms (NEX-208).
