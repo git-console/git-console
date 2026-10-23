@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff wraps long lines and shows split from 160 columns (NEX-177).
+  A wrapped line's further rows have no numbers and `↪` in place of the
+  sign; a line wraps to at most 100 rows, then ends in the cut mark. `w`
+  cuts long lines instead (h/l scroll) and remembers it per account. In
+  split view a hunk's removed and added lines pair up side by side; a
+  file that only adds or only removes stays unified. `s` cycles by
+  width, unified and split; the header says which. The line on top
+  stays on top when the width changes.
 - The diff shows each review thread under its line (NEX-205): one row
   with who started it, when, its first words, its replies, and whether
   it is open, resolved or outdated. Enter opens the chosen thread with

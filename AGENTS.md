@@ -265,10 +265,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   a list with a chosen row uses `popup::Choice` (NEX-135). A new popup
   uses them too, so keys, paste, clamp and scroll stay the same.
 - The diff view scrolls the rows on screen (`Shown`, NEX-205): the
-  layout's rows with thread rows and unfolded thread text between them.
-  `top`, files and hunks are places in it. A change to anything it shows
-  calls `reshow()`; it is rebuilt when read. Wrap and context rows go
-  into it too.
+  layout's rows with thread rows, unfolded thread text, wrapped pieces
+  and split pairs (NEX-177) between them. `top` (a `Cell`) is a place in
+  it; a rebuild (after `reshow()`, or a new width) moves `top` to the
+  same line (`place_of`), because wrapping changes the row count above
+  it. Never measure a whole line on the UI loop: ASCII lines are one
+  cell per byte, a line that fits at two cells per char takes one row,
+  and only long non-ASCII lines are measured, up to `WRAP_ROWS`, at
+  build, with byte offsets (`Starts`). A 4 MiB line took 2.5 s before.
 - VHS screenshots can show a mix of two frames after a jump (rows of
   the old frame below the new one), while tmux and the frame buffer are
   right. Check positions in tmux; use VHS for colour only.

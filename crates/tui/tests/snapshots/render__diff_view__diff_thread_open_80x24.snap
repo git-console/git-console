@@ -2,8 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt   <j/k> scroll  <esc> back  <?> help +12  <q> quit           synced 2m ago "
-" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f                    "
+" ngt   <j/k> scroll  <esc> back  <?> help +13  <q> quit           synced 2m ago "
+" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f · unified (auto)   "
 "─ M src/session.rs  +2 -1 · 1 thread · file 1/5 ────────────────────────────────"
 "◉   84 +         let guard = lock.lock();                                       "
 "       ›▾ ◉ lena-s · 1h ago · 1 reply                                           "

@@ -1,5 +1,6 @@
 //! How the user set up the views, one file per account (NEX-159):
-//! whether the PR list hides drafts, and each section's sort order.
+//! whether the PR list hides drafts, each section's sort order, and
+//! whether the diff wraps long lines (NEX-177).
 //!
 //! It lives in the state directory, next to the command-bar history: the
 //! cache can be rebuilt from the host, these choices cannot. The file is
@@ -26,6 +27,10 @@ pub struct Prefs {
     /// query). A section with no entry is newest update first.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sorts: BTreeMap<String, Saved>,
+    /// The diff cuts long lines instead of wrapping them (`w`, NEX-177).
+    /// Default: lines wrap.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub diff_no_wrap: bool,
 }
 
 impl Prefs {
@@ -120,6 +125,24 @@ mod tests {
         };
         assert_ne!(file(&d, &other), path, "one file per account");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NEX-177: the diff wraps unless the account chose to cut lines. The
+    /// default writes nothing, and a file from before has no key: wrap.
+    #[test]
+    fn the_diff_wraps_unless_cut_was_chosen() {
+        assert!(!Prefs::default().diff_no_wrap);
+        let cut = Prefs {
+            diff_no_wrap: true,
+            ..Prefs::default()
+        };
+        let text = serde_json::to_string(&cut).unwrap();
+        assert!(text.contains("\"diff_no_wrap\":true"), "{text}");
+        assert_eq!(serde_json::from_str::<Prefs>(&text).unwrap(), cut);
+        let default = serde_json::to_string(&Prefs::default()).unwrap();
+        assert!(!default.contains("diff_no_wrap"), "{default}");
+        let old: Prefs = serde_json::from_str(r#"{"hide_drafts":true}"#).unwrap();
+        assert!(!old.diff_no_wrap);
     }
 
     /// NEX-159: each section keeps its order. A newer ngt's order name

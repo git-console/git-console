@@ -63,6 +63,8 @@ pub struct Icons {
     /// Before a fold that hides lines, and one that shows them (NEX-161).
     pub folded: &'static str,
     pub unfolded: &'static str,
+    /// Before the rest of a wrapped line (NEX-177).
+    pub wrapped: &'static str,
 }
 
 impl Icons {
@@ -90,6 +92,7 @@ impl Icons {
             changed: "↻",
             folded: "▸",
             unfolded: "▾",
+            wrapped: "↪",
         };
         match set {
             IconSet::Unicode => unicode,
@@ -121,6 +124,7 @@ impl Icons {
                 changed: "c",
                 folded: ">",
                 unfolded: "v",
+                wrapped: ">",
             },
         }
     }

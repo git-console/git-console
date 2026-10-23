@@ -4513,11 +4513,80 @@ mod diff_view {
         ));
     }
 
+    /// NEX-177: a long line wraps; each further row has no numbers and
+    /// the wrap mark in place of the sign. From 160 columns the diff shows
+    /// split, and each side wraps in its own half.
+    fn wrapped(icons: IconSet) -> Harness {
+        let mut h = diff_open(icons);
+        let mut d = sample();
+        let long = format!(
+            "+let message = \"{}\";",
+            "the session token expired and the refresh path retries ".repeat(5)
+        );
+        d.files[0].patch = Some(format!(
+            "@@ -1,2 +1,2 @@\n fn refresh() {{\n-let message = \"expired\";\n{long}"
+        ));
+        h.app.update(&Update::Diff {
+            id: queue()[0].id.clone(),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+            current: true,
+        });
+        h
+    }
+
+    #[test]
+    fn diff_wrapped_80x24() {
+        let screen = wrapped(IconSet::Unicode).screen(80, 24);
+        assert!(screen.contains("↪"), "{screen}");
+        assert!(!screen.contains("⋯\""), "never cut: {screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn diff_wrapped_200x50() {
+        let screen = wrapped(IconSet::Unicode).screen(200, 50);
+        assert!(screen.contains("split (auto)"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn diff_wrapped_ascii_80x24() {
+        insta::assert_snapshot!(wrapped(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-177: the account's saved choice reaches a diff opened later:
+    /// `d` in the list after the session said "cut long lines".
+    #[test]
+    fn a_diff_opened_later_keeps_the_saved_wrap_choice() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+            diff_no_wrap: true,
+            ..ngt_core::prefs::Prefs::default()
+        }));
+        h.press(KeyCode::Char('d'));
+        let mut d = sample();
+        d.files[0].patch = Some(format!(
+            "@@ -1,0 +1,1 @@\n+let x = \"{}\";",
+            "y".repeat(150)
+        ));
+        h.app.update(&Update::Diff {
+            id: queue()[0].id.clone(),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
+            current: true,
+        });
+        // Wide enough for the header's end, narrow enough for one view.
+        let screen = h.screen(150, 24);
+        assert!(screen.contains("unified (auto), lines cut"), "{screen}");
+        assert!(screen.lines().any(|l| l.ends_with("⋯\"")), "{screen}");
+    }
+
     /// NEX-55: a line wider than the screen ends in the ellipsis glyph
-    /// instead of being cut silently.
+    /// instead of being cut silently. Lines are cut only with wrap off
+    /// (`w`, NEX-177).
     #[test]
     fn a_cut_diff_line_says_so() {
         let mut h = diff_open(IconSet::Unicode);
+        h.press(KeyCode::Char('w'));
         let mut d = sample();
         let long = format!("+let x = \"{}\";", "y".repeat(150));
         d.files[0].patch = Some(format!("@@ -1,0 +1,1 @@\n{long}"));
@@ -4741,10 +4810,11 @@ mod diff_view {
             diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
             current: true,
         });
-        let before = h.screen(200, 50);
+        // Narrower than the split view (NEX-177): one line per row.
+        let before = h.screen(150, 50);
         assert!(!before.contains("1 thread"), "{before}");
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
-        let after = h.screen(200, 50);
+        let after = h.screen(150, 50);
         assert!(after.contains("+2 -1 · 1 thread"), "{after}");
         assert!(
             after.lines().any(|l| l.starts_with("\"◉   84 +")),

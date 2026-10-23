@@ -277,6 +277,9 @@ pub struct App {
     /// What the bar completes values from, as the session read it
     /// (NEX-159).
     values: std::sync::Arc<ngt_core::complete::Values>,
+    /// The account's view choices, as the session last sent them: a view
+    /// opened later gets them too (NEX-177).
+    prefs: Option<ngt_core::prefs::Prefs>,
     flow: Option<Flow>,
     /// The PR a view asked to open (Enter in `:landed`), until it is found
     /// or fails. A newer ask replaces it.
@@ -357,6 +360,7 @@ impl Sent {
             | Command::Focus(_)
             | Command::Remember(_)
             | Command::HideDrafts(_)
+            | Command::DiffWrap(_)
             | Command::Sort { .. }
             | Command::Looked { .. }
             | Command::SyncEvents
@@ -398,6 +402,7 @@ impl App {
             aliases: BTreeMap::new(),
             history: Vec::new(),
             values: std::sync::Arc::default(),
+            prefs: None,
             flow: None,
             finding: None,
             ci_target: None,
@@ -1532,8 +1537,11 @@ impl App {
                     self.send(cmd);
                 }
                 // The values that came before it, for its `/` popup
-                // (NEX-179).
+                // (NEX-179), and the account's view choices (NEX-177).
                 view.update(&Update::Values(self.values.clone()));
+                if let Some(prefs) = &self.prefs {
+                    view.update(&Update::Prefs(prefs.clone()));
+                }
                 self.stack.push(view);
             }
             Action::Back => {
@@ -1547,6 +1555,9 @@ impl App {
                         self.send(cmd);
                     }
                     view.update(&Update::Values(self.values.clone()));
+                    if let Some(prefs) = &self.prefs {
+                        view.update(&Update::Prefs(prefs.clone()));
+                    }
                     self.stack.push(view);
                 }
             }
@@ -1610,9 +1621,12 @@ impl App {
             Action::Diff(pr) => {
                 self.forward.clear();
                 self.send(Command::Open(pr.id.clone()));
-                let view = crate::components::diff::DiffView::new(*pr, &[]);
+                let mut view = crate::components::diff::DiffView::new(*pr, &[]);
                 if let Some(cmd) = view.reopen() {
                     self.send(cmd);
+                }
+                if let Some(prefs) = &self.prefs {
+                    view.update(&Update::Prefs(prefs.clone()));
                 }
                 self.stack.push(Box::new(view));
             }
@@ -1697,6 +1711,7 @@ impl App {
                     (k, &cmd),
                     (Command::Focus(_), Command::Focus(_))
                         | (Command::HideDrafts(_), Command::HideDrafts(_))
+                        | (Command::DiffWrap(_), Command::DiffWrap(_))
                         | (Command::Show(_), Command::Show(_))
                 )
                 && !matches!(
@@ -2011,6 +2026,7 @@ impl App {
             }
             Update::History(lines) => self.history.clone_from(lines),
             Update::Values(values) => self.values = values.clone(),
+            Update::Prefs(prefs) => self.prefs = Some(prefs.clone()),
             // What `o` did (NEX-70): the view on top asked.
             // Never over a failure: why a read failed matters more. The
             // line after quit still says it (NEX-191).

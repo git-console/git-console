@@ -152,6 +152,19 @@ const KEYS: &[Entry] = &[
         label: "open/fold a thread",
         priority: 3,
     },
+    // NEX-177.
+    Entry {
+        keys: &[Key::char('w')],
+        hint: "w",
+        label: "wrap or cut long lines",
+        priority: 4,
+    },
+    Entry {
+        keys: &[Key::char('s')],
+        hint: "s",
+        label: "split, unified or by width",
+        priority: 4,
+    },
     crate::keys::COPY,
 ];
 
@@ -170,6 +183,8 @@ const BROWSE: usize = 11;
 const THREAD: usize = 12;
 const OPEN_THREAD: usize = 13;
 const UNFOLD: usize = 14;
+const WRAP: usize = 15;
+const LAYOUT: usize = 16;
 
 /// Columns `h` and `l` move.
 const SIDE_STEP: usize = 8;
@@ -199,7 +214,37 @@ enum Item {
     Thread(usize),
     /// Line `k` of an unfolded thread's text.
     Text(usize, usize),
+    /// Piece `k` (1, 2, …) of a wrapped line, by its row (NEX-177).
+    Wrap(usize, usize),
+    /// A row of the split view (NEX-177): the old side's row and the new
+    /// side's (a context line is on both), and the piece of a wrapped pair
+    /// (0 first).
+    Pair(Option<usize>, Option<usize>, usize),
 }
+
+/// Where the rows of measured wrapped lines start (`Shown::starts`): the
+/// char and its byte, so a row is drawn without walking the line before
+/// it.
+type Starts = HashMap<(usize, usize), Vec<(usize, usize)>>;
+
+/// How the diff lays out its lines (NEX-177): `s` cycles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Mode {
+    /// Split from `SPLIT_FROM` columns, else unified.
+    #[default]
+    Auto,
+    Unified,
+    Split,
+}
+
+/// From this many columns of diff, `Mode::Auto` shows the old and the new
+/// side by side: hunk measures 160, and most delta users pick it (doc 30).
+const SPLIT_FROM: usize = 160;
+
+/// A wrapped line takes at most this many rows; the last one then ends in
+/// the cut mark (NEX-177). A minified file can hold a line of megabytes:
+/// 45,000 rows of it help no reader, and `w` cuts it so h/l scroll it.
+const WRAP_ROWS: usize = 100;
 
 /// One line of an unfolded thread, cut to the screen's width.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +273,11 @@ struct Shown {
     /// Thread rows, and those of open threads, on screen.
     threads: usize,
     open: usize,
+    /// The lines show side by side (NEX-177).
+    split: bool,
+    /// Where the rows of a wrapped line start, by its row and the width it
+    /// wraps to: only for lines that had to be measured (`Pieces`).
+    starts: Starts,
     /// The width the texts were cut for.
     cols: usize,
 }
@@ -256,6 +306,12 @@ pub struct DiffView {
     chosen: Option<String>,
     /// The rows on screen, built when needed (`shown`).
     shown_cache: RefCell<Option<Shown>>,
+    /// Something they show changed: build them again.
+    dirty: Cell<bool>,
+    /// Long lines wrap (NEX-177); else they are cut and h/l scroll.
+    wrap: bool,
+    /// Unified, split, or by width (NEX-177).
+    mode: Mode,
     /// The width the last frame gave the rows.
     cols: Cell<usize>,
     /// Threads per file, by index.
@@ -271,7 +327,7 @@ pub struct DiffView {
     /// Generated files show their lines (`z`, NEX-156).
     open_generated: bool,
     /// The place, in the shown rows, of the first row on screen.
-    top: usize,
+    top: Cell<usize>,
     left: usize,
     /// Rows the last frame showed, for paging.
     page: Cell<usize>,
@@ -318,13 +374,16 @@ impl DiffView {
             unfolded: HashSet::new(),
             chosen: None,
             shown_cache: RefCell::new(None),
+            dirty: Cell::new(true),
+            wrap: true,
+            mode: Mode::Auto,
             cols: Cell::new(80),
             file_threads: Vec::new(),
             tree_threads: Vec::new(),
             tree_rows: Vec::new(),
             paint: Vec::new(),
             open_generated: false,
-            top: 0,
+            top: Cell::new(0),
             left: 0,
             page: Cell::new(20),
             picker: None,
@@ -378,13 +437,13 @@ impl DiffView {
         }
         let header = self.file_place(i).unwrap_or(0);
         match row.and_then(|r| self.place_of_row(r)) {
-            Some(at) => self.top = at.saturating_sub(2).max(header),
+            Some(at) => self.top.set(at.saturating_sub(2).max(header)),
             None => {
-                self.top = header;
+                self.top.set(header);
                 self.note("the thread's line is not in this diff (outdated)");
             }
         }
-        self.top = self.top.min(self.max_top());
+        self.top.set(self.top.get().min(self.max_top()));
     }
 
     fn id(&self) -> &PrId {
@@ -395,7 +454,9 @@ impl DiffView {
     /// are found here, in the files that have threads. The view keeps its
     /// place: the same file, as near the same row as the new diff allows.
     fn set_diff(&mut self, diff: Arc<DiffRows>, current: bool) {
-        let keep = self.file_at(self.top).map(|i| self.files()[i].path.clone());
+        let keep = self
+            .file_at(self.top.get())
+            .map(|i| self.files()[i].path.clone());
         self.mark_rows(&diff);
         self.tree_rows = vec![0; diff.files().len()];
         for (k, t) in diff.tree.iter().enumerate() {
@@ -417,10 +478,11 @@ impl DiffView {
         self.coloured.clear();
         self.colour_error = None;
         let at = keep.and_then(|p| self.files().iter().position(|f| f.path == p));
-        self.top = at
-            .and_then(|i| self.file_place(i))
-            .unwrap_or(0)
-            .min(self.max_top());
+        self.top.set(
+            at.and_then(|i| self.file_place(i))
+                .unwrap_or(0)
+                .min(self.max_top()),
+        );
         self.go_to_goal();
     }
 
@@ -523,17 +585,30 @@ impl DiffView {
     }
 
     /// The rows on screen (NEX-205): built again after a change, and when
-    /// the width changes while a thread is unfolded (its text wraps).
+    /// the width changes (lines and thread text wrap, NEX-177). The line on
+    /// top stays on top: `top` follows it into the new rows.
     fn shown(&self) -> Ref<'_, Shown> {
         let cols = self.cols.get();
-        let stale = self
-            .shown_cache
-            .borrow()
-            .as_ref()
-            .is_none_or(|s| s.cols != cols && !s.texts.is_empty());
+        let stale = self.dirty.get()
+            || self
+                .shown_cache
+                .borrow()
+                .as_ref()
+                .is_none_or(|s| s.cols != cols);
         if stale {
+            let anchor = self
+                .shown_cache
+                .borrow()
+                .as_ref()
+                .and_then(|s| s.items.get(self.top.get()).copied());
             let built = self.build_shown(cols);
+            if let Some(at) = anchor.and_then(|a| place_of(&built.items, a)) {
+                self.top.set(at);
+            }
+            self.top
+                .set(self.top.get().min(built.items.len().saturating_sub(1)));
             self.shown_cache.replace(Some(built));
+            self.dirty.set(false);
         }
         Ref::map(self.shown_cache.borrow(), |s| {
             s.as_ref().expect("the rows on screen were just built")
@@ -542,25 +617,141 @@ impl DiffView {
 
     /// Something the rows on screen depend on changed.
     fn reshow(&self) {
-        self.shown_cache.replace(None);
+        self.dirty.set(true);
+    }
+
+    /// The lines show side by side at `cols` columns (NEX-177).
+    fn splits(&self, cols: usize) -> bool {
+        match self.mode {
+            Mode::Auto => cols >= SPLIT_FROM,
+            Mode::Unified => false,
+            Mode::Split => true,
+        }
     }
 
     /// The layout's rows, each thread's row after the row of its line, and
     /// an unfolded thread's text after its row. A thread whose line is not
     /// in the diff shows under its file's header; the threads of a folded
     /// generated file under its fold, so no thread is ever hidden.
+    ///
+    /// NEX-177: a wrapped line adds a row per piece. Split, a hunk's
+    /// removed and added lines pair up side by side, and a context line is
+    /// on both sides; a file that only adds or only removes stays unified.
     fn build_shown(&self, cols: usize) -> Shown {
+        let split = self.splits(cols);
         let mut s = Shown {
             cols,
+            split,
             ..Shown::default()
         };
         let Some(d) = self.diff.as_ref() else {
             return s;
         };
-        let room = cols.saturating_sub(text_indent(d.number_width) + 2);
+        let num_w = d.number_width;
+        let room = cols.saturating_sub(text_indent(num_w) + 2);
+        let unified_room = cols.saturating_sub(text_indent(num_w));
+        let (left, right) = side_width(cols);
+        let (left_room, right_room) = (
+            left.saturating_sub(side_indent(num_w)),
+            right.saturating_sub(side_indent(num_w)),
+        );
+        // Files that have both removed and added lines show split.
+        let both: Vec<bool> = if split {
+            (0..d.file_rows.len())
+                .map(|i| {
+                    let start = d.file_rows[i];
+                    let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+                    let kinds = d.rows[start..end].iter().filter_map(|r| match r {
+                        Row::Line(l) => Some(l.kind),
+                        _ => None,
+                    });
+                    let (mut minus, mut plus) = (false, false);
+                    for k in kinds {
+                        minus |= k == LineKind::Removed;
+                        plus |= k == LineKind::Added;
+                    }
+                    minus && plus
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let line = |r: usize| match &d.rows[r] {
+            Row::Line(l) => Some(l),
+            _ => None,
+        };
+        let starts = RefCell::new(HashMap::new());
+        let count = |r: Option<usize>, width: usize| {
+            let Some((r, l)) = r.and_then(|r| line(r).map(|l| (r, l))) else {
+                return 1;
+            };
+            if !self.wrap {
+                return 1;
+            }
+            match Pieces::of(&l.text, width) {
+                Pieces::Rows(n) => n,
+                Pieces::Measured(at) => {
+                    let n = at.len().min(WRAP_ROWS);
+                    starts.borrow_mut().insert((r, width), at);
+                    n
+                }
+            }
+        };
         let mut file = None;
         let none: &[usize] = &[];
+        // A run of removed lines, then of added ones, waiting for its pair.
+        let (mut minus, mut plus): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+        let threads = |s: &mut Shown, after: &[usize]| {
+            for &k in after {
+                s.items.push(Item::Thread(k));
+                s.threads += 1;
+                s.open += usize::from(!self.list[k].is_resolved);
+                if self.unfolded.contains(&self.list[k].node_id) {
+                    let text = thread_text(&self.list[k], room);
+                    s.items.extend((0..text.len()).map(|j| Item::Text(k, j)));
+                    s.texts.insert(k, text);
+                }
+            }
+        };
+        let after = |r: usize| self.after_row.get(&r).map_or(none, Vec::as_slice);
+        let flush = |s: &mut Shown, minus: &mut Vec<usize>, plus: &mut Vec<usize>| {
+            for k in 0..minus.len().max(plus.len()) {
+                let (l, r) = (minus.get(k).copied(), plus.get(k).copied());
+                let n = count(l, left_room).max(count(r, right_room));
+                s.items.extend((0..n).map(|p| Item::Pair(l, r, p)));
+                for side in [l, r].into_iter().flatten() {
+                    threads(s, after(side));
+                }
+            }
+            minus.clear();
+            plus.clear();
+        };
         for &r in &self.layout().rows {
+            let paired =
+                split && file.is_some_and(|i: usize| both.get(i).copied().unwrap_or(false));
+            if paired && let Some(l) = line(r) {
+                match l.kind {
+                    LineKind::Removed if plus.is_empty() => minus.push(r),
+                    LineKind::Removed => {
+                        flush(&mut s, &mut minus, &mut plus);
+                        minus.push(r);
+                    }
+                    LineKind::Added => plus.push(r),
+                    LineKind::Context => {
+                        flush(&mut s, &mut minus, &mut plus);
+                        let n = count(Some(r), left_room).max(count(Some(r), right_room));
+                        s.items
+                            .extend((0..n).map(|p| Item::Pair(Some(r), Some(r), p)));
+                        threads(&mut s, after(r));
+                    }
+                    LineKind::NoNewline => {
+                        flush(&mut s, &mut minus, &mut plus);
+                        s.items.push(Item::Row(r));
+                    }
+                }
+                continue;
+            }
+            flush(&mut s, &mut minus, &mut plus);
             let after = match &d.rows[r] {
                 Row::File(i) => {
                     s.files.push(s.items.len());
@@ -574,28 +765,26 @@ impl DiffView {
                 Row::Folded => file
                     .and_then(|i| self.on_lines.get(i))
                     .map_or(none, Vec::as_slice),
-                _ => self.after_row.get(&r).map_or(none, Vec::as_slice),
+                _ => after(r),
             };
             s.items.push(Item::Row(r));
-            for &k in after {
-                s.items.push(Item::Thread(k));
-                s.threads += 1;
-                s.open += usize::from(!self.list[k].is_resolved);
-                if self.unfolded.contains(&self.list[k].node_id) {
-                    let text = thread_text(&self.list[k], room);
-                    s.items.extend((0..text.len()).map(|j| Item::Text(k, j)));
-                    s.texts.insert(k, text);
-                }
+            if line(r).is_some() {
+                let n = count(Some(r), unified_room);
+                s.items.extend((1..n).map(|p| Item::Wrap(r, p)));
             }
+            threads(&mut s, after);
         }
+        flush(&mut s, &mut minus, &mut plus);
+        s.starts = starts.into_inner();
         s
     }
 
     /// The row at place `at` of the rows on screen; `None` for a thread.
     fn row(&self, at: usize) -> Option<&Row> {
         let d = self.diff.as_ref()?;
-        match self.shown().items.get(at) {
-            Some(Item::Row(r)) => d.rows.get(*r),
+        match self.shown().items.get(at).copied() {
+            Some(Item::Row(r) | Item::Wrap(r, _)) => d.rows.get(r),
+            Some(Item::Pair(l, r, _)) => l.or(r).and_then(|r| d.rows.get(r)),
             _ => None,
         }
     }
@@ -616,7 +805,7 @@ impl DiffView {
 
     /// The place of diff row `r` on screen, if it shows.
     fn place_of_row(&self, r: usize) -> Option<usize> {
-        self.shown().items.iter().position(|it| *it == Item::Row(r))
+        place_of(&self.shown().items, Item::Row(r))
     }
 
     fn max_top(&self) -> usize {
@@ -638,14 +827,18 @@ impl DiffView {
     /// and the header says so.
     fn jump_file(&mut self, forward: bool) {
         let target = if forward {
-            self.shown().files.iter().copied().find(|&f| f > self.top)
+            self.shown()
+                .files
+                .iter()
+                .copied()
+                .find(|&f| f > self.top.get())
         } else {
-            self.file_at(self.top)
+            self.file_at(self.top.get())
                 .and_then(|i| i.checked_sub(1))
                 .and_then(|i| self.file_place(i))
         };
         match target {
-            Some(at) => self.top = at,
+            Some(at) => self.top.set(at),
             None if forward => self.note("this is the last file"),
             None => self.note("this is the first file"),
         }
@@ -658,13 +851,13 @@ impl DiffView {
         let target = {
             let hunks = &self.shown().hunks;
             if forward {
-                hunks.iter().copied().find(|&h| h > self.top + 1)
+                hunks.iter().copied().find(|&h| h > self.top.get() + 1)
             } else {
-                hunks.iter().rev().copied().find(|&h| h <= self.top)
+                hunks.iter().rev().copied().find(|&h| h <= self.top.get())
             }
         };
         match target {
-            Some(h) => self.top = h.saturating_sub(1),
+            Some(h) => self.top.set(h.saturating_sub(1)),
             None if forward => self.note("this is the last hunk"),
             None => self.note("this is the first hunk"),
         }
@@ -675,7 +868,7 @@ impl DiffView {
     /// across files, as in the PR view. Its row shows on the third line,
     /// and it is the one Enter opens.
     fn jump_thread(&mut self, forward: bool, open_only: bool) {
-        let here = self.top + 2;
+        let here = self.top.get() + 2;
         let target = {
             let shown = self.shown();
             let wanted = |p: &usize| match shown.items[*p] {
@@ -693,7 +886,7 @@ impl DiffView {
         let what = if open_only { "open thread" } else { "thread" };
         match target {
             Some((p, Item::Thread(k))) => {
-                self.top = p.saturating_sub(2).min(self.max_top());
+                self.top.set(p.saturating_sub(2).min(self.max_top()));
                 self.chosen = Some(self.list[k].node_id.clone());
             }
             _ if forward => self.note(&format!("no {what} below")),
@@ -708,9 +901,9 @@ impl DiffView {
         let page = self.page.get().max(1);
         let found = {
             let shown = self.shown();
-            let end = (self.top + page + 1).min(shown.items.len());
+            let end = (self.top.get() + page + 1).min(shown.items.len());
             let on_screen = |id: Option<&str>| {
-                (self.top..end).find_map(|p| match shown.items[p] {
+                (self.top.get()..end).find_map(|p| match shown.items[p] {
                     Item::Thread(k) if id.is_none_or(|id| self.list[k].node_id == id) => {
                         Some((p, k))
                     }
@@ -736,7 +929,7 @@ impl DiffView {
     /// changed since; after the last file, from the first.
     fn next_unviewed(&mut self) {
         let n = self.file_viewed.len();
-        let start = self.file_at(self.top).map_or(0, |i| i + 1);
+        let start = self.file_at(self.top.get()).map_or(0, |i| i + 1);
         let found = (0..n).map(|k| (start + k) % n).find(|&i| {
             matches!(
                 self.file_viewed[i],
@@ -744,7 +937,7 @@ impl DiffView {
             )
         });
         match found.and_then(|i| self.file_place(i)) {
-            Some(at) => self.top = at,
+            Some(at) => self.top.set(at),
             None => {
                 let unknown = self.file_viewed.iter().filter(|v| v.is_none()).count();
                 let text = if unknown > 0 {
@@ -760,18 +953,20 @@ impl DiffView {
     /// `z` (NEX-156): show or fold the lines of generated files. The row
     /// on top stays, or its file's header when it folds away.
     fn toggle_generated(&mut self) {
-        let row = match self.shown().items.get(self.top) {
-            Some(Item::Row(r)) => Some(*r),
+        let row = match self.shown().items.get(self.top.get()).copied() {
+            Some(Item::Row(r) | Item::Wrap(r, _)) => Some(r),
+            Some(Item::Pair(l, r, _)) => l.or(r),
             _ => None,
         };
-        let file = self.file_at(self.top);
+        let file = self.file_at(self.top.get());
         self.open_generated = !self.open_generated;
         self.reshow();
         let kept = row.and_then(|r| self.place_of_row(r));
-        self.top = kept
-            .or_else(|| file.and_then(|i| self.file_place(i)))
-            .unwrap_or(0)
-            .min(self.max_top());
+        self.top.set(
+            kept.or_else(|| file.and_then(|i| self.file_place(i)))
+                .unwrap_or(0)
+                .min(self.max_top()),
+        );
     }
 
     /// Files matching the picker's text, as indices.
@@ -797,7 +992,7 @@ impl DiffView {
                     .and_then(|r| self.picked(p.query()).get(r).copied())
                     .and_then(|i| self.file_place(i))
                 {
-                    self.top = at;
+                    self.top.set(at);
                 }
             }
         }
@@ -875,6 +1070,7 @@ impl DiffView {
             Span::styled(format!("-{dels}"), t.removed),
             Span::styled(format!(" · on {head}"), t.dim),
         ];
+
         if !d.complete() {
             spans.push(Span::styled(
                 format!(
@@ -923,6 +1119,17 @@ impl DiffView {
         } else if !self.current {
             spans.push(Span::styled(" · the PR has moved", t.warn));
         }
+        // How the lines show (NEX-177), last: a narrow header cuts it
+        // before any warning above.
+        let split = self.shown().split;
+        let layout = match (self.mode, split) {
+            (Mode::Auto, true) => "split (auto)",
+            (Mode::Auto, false) => "unified (auto)",
+            (_, true) => "split",
+            (_, false) => "unified",
+        };
+        let cut = if self.wrap { "" } else { ", lines cut" };
+        spans.push(Span::styled(format!(" · {layout}{cut}"), t.dim));
         Line::from(spans)
     }
 
@@ -934,6 +1141,7 @@ impl DiffView {
         ctx: &Ctx<'_>,
         num_w: usize,
         cols: usize,
+        starts: &Starts,
     ) -> Line<'static> {
         let t = ctx.theme;
         match row {
@@ -956,101 +1164,256 @@ impl DiffView {
             Row::Folded => Line::styled("   generated file, folded", t.dim),
             Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.dim),
             Row::Hunk(h) => Line::styled(format!(" {}", clean(h)), t.hunk),
-            Row::Line(LineRow {
-                kind,
-                old,
-                new,
-                text,
-                changed,
-                ..
-            }) => {
-                let num = |n: &Option<u32>| n.map_or(String::new(), |n| n.to_string());
-                let (mark, style) = match kind {
-                    LineKind::Added => ("+", t.added),
-                    LineKind::Removed => ("-", t.removed),
-                    LineKind::Context => (" ", Style::new()),
-                    LineKind::NoNewline => (" ", t.dim),
-                };
-                // A line wider than the screen says so; h/l scroll it
-                // (NEX-55).
-                let prefix = 1 + 2 * num_w + 2 + 2;
-                let room = cols.saturating_sub(prefix);
-                // Only the part the screen needs is measured (NEX-146).
-                let cut = room > 0 && width(visible(text, self.left, room)) > room;
-                let max = if cut { room - 1 } else { usize::MAX };
-                let gutter = if self.threads.contains(&at) {
-                    Span::styled(t.icons.pending, t.warn)
-                } else {
-                    Span::raw(" ")
-                };
-                // A changed line is marked outside its code: its numbers and
-                // sign take the line's colour, so syntax colour never hides
-                // it (NEX-155).
-                let numbers = match kind {
-                    LineKind::Added | LineKind::Removed => style,
-                    LineKind::Context | LineKind::NoNewline => t.dim,
-                };
-                let mut spans = vec![
-                    gutter,
-                    Span::styled(
-                        format!("{:>num_w$} {:>num_w$} ", num(old), num(new)),
-                        numbers,
-                    ),
-                    Span::styled(format!("{mark} "), style),
-                ];
-                // Syntax colour replaces the line's colour in the code
-                // (NEX-72). A file has it on every line or on none
-                // (`set_colours`): until it arrives, the code takes the
-                // line's colour.
-                let paint = self
-                    .paint
-                    .get(at)
-                    .and_then(Option::as_deref)
-                    .filter(|_| t.syntax);
-                // Changed words in reverse video, in the line's own colour:
-                // seen without colour, in ascii, on light and dark
-                // backgrounds (NEX-47, NEX-155).
-                let changed_style = style.add_modifier(Modifier::REVERSED);
-                let mut body: Vec<Span<'static>> = Vec::new();
-                let mut used = 0;
-                // Both lists are sorted and do not overlap: each is walked
-                // once per line, not once per char (NEX-146).
-                let (mut changes, mut colours) = (
-                    changed.iter().peekable(),
-                    paint.map(|p| p.iter().peekable()),
-                );
-                for (i, c) in text.chars().enumerate().skip(self.left) {
-                    let w = width(c.encode_utf8(&mut [0; 4]));
-                    if used + w > max {
-                        break;
-                    }
-                    used += w;
-                    while changes.next_if(|r| r.end <= i).is_some() {}
-                    let want = if changes.peek().is_some_and(|r| r.contains(&i)) {
-                        changed_style
-                    } else {
-                        match colours.as_mut() {
-                            None => style,
-                            Some(p) => {
-                                while p.next_if(|(_, b, _)| *b <= i).is_some() {}
-                                p.peek()
-                                    .filter(|(a, _, _)| *a <= i)
-                                    .map_or(Style::new(), |(_, _, c)| t.syntax_colour(*c))
-                            }
-                        }
-                    };
-                    match body.last_mut() {
-                        Some(last) if last.style == want => last.content.to_mut().push(c),
-                        _ => body.push(Span::styled(c.to_string(), want)),
-                    }
-                }
-                spans.extend(body);
-                if cut {
-                    spans.push(Span::styled(t.icons.ellipsis, t.dim));
-                }
-                Line::from(spans)
+            Row::Line(l) => self.line_row(at, l, 0, ctx, num_w, cols, starts),
+        }
+    }
+
+    /// Line row `at` in the unified view, or piece `piece` of it when long
+    /// lines wrap (NEX-177): the rest of a line has no numbers, and the
+    /// wrap mark in place of the sign.
+    #[allow(clippy::too_many_arguments)]
+    fn line_row(
+        &self,
+        at: usize,
+        l: &LineRow,
+        piece: usize,
+        ctx: &Ctx<'_>,
+        num_w: usize,
+        cols: usize,
+        starts: &Starts,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let (mark, style, numbers) = line_style(l.kind, t);
+        let num = |n: Option<u32>| n.map_or(String::new(), |n| n.to_string());
+        let room = cols.saturating_sub(text_indent(num_w));
+        let mut spans = if piece == 0 {
+            let gutter = if self.threads.contains(&at) {
+                Span::styled(t.icons.pending, t.warn)
+            } else {
+                Span::raw(" ")
+            };
+            vec![
+                gutter,
+                Span::styled(
+                    format!("{:>num_w$} {:>num_w$} ", num(l.old), num(l.new)),
+                    numbers,
+                ),
+                Span::styled(format!("{mark} "), style),
+            ]
+        } else {
+            vec![
+                Span::raw(" ".repeat(1 + 2 * num_w + 2)),
+                Span::styled(format!("{} ", t.icons.wrapped), t.dim),
+            ]
+        };
+        let at_starts = starts.get(&(at, room)).map(Vec::as_slice);
+        spans.extend(self.code(at, l, piece, room, ctx, at_starts));
+        Line::from(spans)
+    }
+
+    /// A row of the split view (NEX-177): the old side's line, a bar, the
+    /// new side's line; piece `piece` of each when long lines wrap. A side
+    /// with no line, or with fewer pieces, is blank.
+    #[allow(clippy::too_many_arguments)]
+    fn pair_row(
+        &self,
+        old: Option<usize>,
+        new: Option<usize>,
+        piece: usize,
+        ctx: &Ctx<'_>,
+        num_w: usize,
+        cols: usize,
+        starts: &Starts,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let (left, right) = side_width(cols);
+        // A thread's mark sits beside the side its line is on.
+        let mark = |r: Option<usize>| {
+            if piece == 0 && r.is_some_and(|r| self.threads.contains(&r)) {
+                Span::styled(t.icons.pending, t.warn)
+            } else {
+                Span::raw(" ")
+            }
+        };
+        // A context line is on both sides: its mark once, on the left.
+        let new_mark = if new == old {
+            Span::raw(" ")
+        } else {
+            mark(new)
+        };
+        let mut spans = vec![mark(old)];
+        spans.extend(self.side(old, false, piece, left, ctx, num_w, starts));
+        spans.push(Span::styled(t.icons.border.vertical_left, t.dim));
+        spans.push(new_mark);
+        spans.extend(self.side(new, true, piece, right, ctx, num_w, starts));
+        Line::from(spans)
+    }
+
+    /// One side of a split row, `cols` wide: the old side shows the old
+    /// line number, the new side the new one.
+    #[allow(clippy::too_many_arguments)]
+    fn side(
+        &self,
+        row: Option<usize>,
+        new_side: bool,
+        piece: usize,
+        cols: usize,
+        ctx: &Ctx<'_>,
+        num_w: usize,
+        starts: &Starts,
+    ) -> Vec<Span<'static>> {
+        let t = ctx.theme;
+        let line = row.and_then(|at| match self.diff.as_ref().map(|d| &d.rows[at]) {
+            Some(Row::Line(l)) => Some((at, l)),
+            _ => None,
+        });
+        let room = cols.saturating_sub(side_indent(num_w));
+        let blank = vec![Span::raw(" ".repeat(cols))];
+        let Some((at, l)) = line else {
+            return blank;
+        };
+        let at_starts = starts.get(&(at, room)).map(Vec::as_slice);
+        // A side with fewer rows than its pair is blank below them. A
+        // measured line has its starts; any other is counted without
+        // measuring.
+        if piece > 0 {
+            let rows = match at_starts {
+                Some(s) => s.len().min(WRAP_ROWS),
+                None => match Pieces::of(&l.text, room) {
+                    Pieces::Rows(n) => n,
+                    Pieces::Measured(_) => 1,
+                },
+            };
+            if !self.wrap || piece >= rows {
+                return blank;
             }
         }
+        let (mark, style, numbers) = line_style(l.kind, t);
+        let n = if new_side { l.new } else { l.old };
+        let mut spans = if piece == 0 {
+            vec![
+                Span::styled(
+                    format!("{:>num_w$} ", n.map_or(String::new(), |n| n.to_string())),
+                    numbers,
+                ),
+                Span::styled(format!("{mark} "), style),
+            ]
+        } else {
+            vec![
+                Span::raw(" ".repeat(num_w + 1)),
+                Span::styled(format!("{} ", t.icons.wrapped), t.dim),
+            ]
+        };
+        let code = self.code(at, l, piece, room, ctx, at_starts);
+        let used: usize = code.iter().map(Span::width).sum();
+        spans.extend(code);
+        spans.push(Span::raw(" ".repeat(room.saturating_sub(used))));
+        spans
+    }
+
+    /// The code of line `l` (row `at`) in at most `room` cells: piece
+    /// `piece` when long lines wrap (NEX-177), else from the sideways
+    /// scroll, with a mark where it is cut (NEX-55). Changed words in
+    /// reverse video, syntax colour, or the line's colour.
+    /// `starts`: where its rows start, when the line was measured.
+    fn code(
+        &self,
+        at: usize,
+        l: &LineRow,
+        piece: usize,
+        room: usize,
+        ctx: &Ctx<'_>,
+        starts: Option<&[(usize, usize)]>,
+    ) -> Vec<Span<'static>> {
+        let t = ctx.theme;
+        let (_, style, _) = line_style(l.kind, t);
+        let text = &l.text;
+        // The last row of a line that goes on past `WRAP_ROWS` ends in the
+        // cut mark.
+        let last = piece + 1 == WRAP_ROWS;
+        // `(char, byte)` where the drawing starts, the char it stops at.
+        let (start, end, cut) = if self.wrap {
+            match starts {
+                Some(at) => (
+                    at.get(piece).copied().unwrap_or((usize::MAX, text.len())),
+                    at.get(piece + 1).map_or(usize::MAX, |(c, _)| *c),
+                    last && at.len() > WRAP_ROWS,
+                ),
+                // One byte per char: the char is the byte.
+                None if text.is_ascii() => {
+                    let start = (piece * room).min(text.len());
+                    (
+                        (start, start),
+                        start + room,
+                        last && text.len() > start + room,
+                    )
+                }
+                // It fits in one row.
+                None => ((0, 0), usize::MAX, false),
+            }
+        } else {
+            // Only the part the screen needs is measured (NEX-146).
+            let cut = room > 0 && width(visible(text, self.left, room)) > room;
+            let byte = text
+                .char_indices()
+                .nth(self.left)
+                .map_or(text.len(), |(b, _)| b);
+            ((self.left, byte), usize::MAX, cut)
+        };
+        let (start, byte) = start;
+        let max = if cut { room - 1 } else { room };
+        // Syntax colour replaces the line's colour in the code (NEX-72).
+        // A file has it on every line or on none (`set_colours`): until it
+        // arrives, the code takes the line's colour.
+        let paint = self
+            .paint
+            .get(at)
+            .and_then(Option::as_deref)
+            .filter(|_| t.syntax);
+        // Changed words in reverse video, in the line's own colour: seen
+        // without colour, in ascii, on light and dark backgrounds (NEX-47,
+        // NEX-155).
+        let changed_style = style.add_modifier(Modifier::REVERSED);
+        let mut body: Vec<Span<'static>> = Vec::new();
+        let mut used = 0;
+        // Both lists are sorted and do not overlap: each is walked once per
+        // line, not once per char (NEX-146).
+        let (mut changes, mut colours) = (
+            l.changed.iter().peekable(),
+            paint.map(|p| p.iter().peekable()),
+        );
+        for (i, c) in (start..).zip(text[byte..].chars()) {
+            if i >= end {
+                break;
+            }
+            let w = width(c.encode_utf8(&mut [0; 4]));
+            if used + w > max {
+                break;
+            }
+            used += w;
+            while changes.next_if(|r| r.end <= i).is_some() {}
+            let want = if changes.peek().is_some_and(|r| r.contains(&i)) {
+                changed_style
+            } else {
+                match colours.as_mut() {
+                    None => style,
+                    Some(p) => {
+                        while p.next_if(|(_, b, _)| *b <= i).is_some() {}
+                        p.peek()
+                            .filter(|(a, _, _)| *a <= i)
+                            .map_or(Style::new(), |(_, _, c)| t.syntax_colour(*c))
+                    }
+                }
+            };
+            match body.last_mut() {
+                Some(last) if last.style == want => last.content.to_mut().push(c),
+                _ => body.push(Span::styled(c.to_string(), want)),
+            }
+        }
+        if cut {
+            body.push(Span::styled(t.icons.ellipsis, t.dim));
+        }
+        body
     }
 
     /// A thread's row (NEX-205): its fold mark, open or resolved, who
@@ -1227,12 +1590,12 @@ impl DiffView {
         for (n, item) in shown
             .items
             .iter()
-            .skip(self.top)
+            .skip(self.top.get())
             .take(usize::from(area.height))
             .enumerate()
         {
             lines.push(match *item {
-                Item::Row(r) => self.row_line(r, &d.rows[r], ctx, num_w, cols),
+                Item::Row(r) => self.row_line(r, &d.rows[r], ctx, num_w, cols, &shown.starts),
                 Item::Thread(k) => {
                     let chosen = self.chosen.as_deref() == Some(self.list[k].node_id.as_str());
                     if chosen {
@@ -1245,11 +1608,18 @@ impl DiffView {
                     .get(&k)
                     .and_then(|t| t.get(j))
                     .map_or_else(Line::default, |l| self.text_row(k, l, ctx, num_w)),
+                Item::Wrap(r, k) => match &d.rows[r] {
+                    Row::Line(l) => self.line_row(r, l, k, ctx, num_w, cols, &shown.starts),
+                    _ => Line::default(),
+                },
+                Item::Pair(old, new, k) => {
+                    self.pair_row(old, new, k, ctx, num_w, cols, &shown.starts)
+                }
             });
         }
         drop(shown);
-        if !matches!(self.row(self.top), Some(Row::File(_)))
-            && let (Some(first), Some(i)) = (lines.first_mut(), self.file_at(self.top))
+        if !matches!(self.row(self.top.get()), Some(Row::File(_)))
+            && let (Some(first), Some(i)) = (lines.first_mut(), self.file_at(self.top.get()))
         {
             *first = self.file_line(i, ctx, cols);
         }
@@ -1267,7 +1637,7 @@ impl DiffView {
         let height = usize::from(area.height);
         let cols = usize::from(area.width);
         let here = self
-            .file_at(self.top)
+            .file_at(self.top.get())
             .and_then(|i| self.tree_rows.get(i).copied());
         let start = here
             .map_or(0, |h| h.saturating_sub(height / 2))
@@ -1416,6 +1786,103 @@ fn text_indent(num_w: usize) -> usize {
     1 + 2 * num_w + 2 + 2
 }
 
+/// A line's sign, its colour, and its numbers' colour. A changed line is
+/// marked outside its code: its numbers and sign take the line's colour,
+/// so syntax colour never hides it (NEX-155).
+fn line_style(kind: LineKind, t: &crate::theme::Theme) -> (&'static str, Style, Style) {
+    match kind {
+        LineKind::Added => ("+", t.added, t.added),
+        LineKind::Removed => ("-", t.removed, t.removed),
+        LineKind::Context => (" ", Style::new(), t.dim),
+        LineKind::NoNewline => (" ", t.dim, t.dim),
+    }
+}
+
+/// Where a row of `items` that shows the same line or thread as `a` is:
+/// the place the line on top moves to when the rows are built again
+/// (NEX-177). A piece of a wrapped line goes back to the line's first.
+fn place_of(items: &[Item], a: Item) -> Option<usize> {
+    let row = match a {
+        Item::Thread(k) | Item::Text(k, _) => {
+            return items.iter().position(|it| *it == Item::Thread(k));
+        }
+        Item::Row(r) | Item::Wrap(r, _) => r,
+        Item::Pair(l, r, _) => l.or(r)?,
+    };
+    items.iter().position(|it| match *it {
+        Item::Row(x) => x == row,
+        Item::Pair(l, r, 0) => l == Some(row) || r == Some(row),
+        _ => false,
+    })
+}
+
+/// The width of the old side and of the new side of the split view: the
+/// thread mark's column, and a bar and a space between them, take the rest
+/// (NEX-177).
+fn side_width(cols: usize) -> (usize, usize) {
+    let both = cols.saturating_sub(3);
+    (both / 2, both - both / 2)
+}
+
+/// The column where code starts on one side of the split view: a line
+/// number and the sign.
+fn side_indent(num_w: usize) -> usize {
+    num_w + 1 + 2
+}
+
+/// How many rows a line takes when wrapped to `room` cells (NEX-177).
+#[derive(Debug, PartialEq, Eq)]
+enum Pieces {
+    /// Known without measuring: a plain ASCII line takes one cell per
+    /// byte, and a line that fits at two cells per char takes one row.
+    Rows(usize),
+    /// Measured char by char: where each row starts (char, byte). One
+    /// more start than `WRAP_ROWS` says the line goes on past the last row.
+    Measured(Vec<(usize, usize)>),
+}
+
+impl Pieces {
+    fn of(text: &str, room: usize) -> Self {
+        if room == 0 {
+            return Self::Rows(1);
+        }
+        if text.is_ascii() {
+            return Self::Rows(text.len().div_ceil(room).clamp(1, WRAP_ROWS));
+        }
+        // A char takes two cells at most after `clean` (NEX-67).
+        if text.chars().take(room / 2 + 1).count() <= room / 2 {
+            return Self::Rows(1);
+        }
+        Self::Measured(starts(text, room))
+    }
+}
+
+/// The char where each row of `text` starts when wrapped to `room` cells:
+/// 0, then the char after each cut, at most `WRAP_ROWS` + 1 of them (the
+/// last one says there is more). A char wider than `room` still takes a
+/// row of its own, so every row moves on. Only the rows it may show are
+/// measured (NEX-146).
+fn starts(text: &str, room: usize) -> Vec<(usize, usize)> {
+    let mut at = vec![(0, 0)];
+    if room == 0 {
+        return at;
+    }
+    let mut used = 0;
+    let mut buf = [0; 4];
+    for (i, (b, c)) in text.char_indices().enumerate() {
+        let w = width(c.encode_utf8(&mut buf));
+        if used + w > room && used > 0 {
+            at.push((i, b));
+            if at.len() > WRAP_ROWS {
+                break;
+            }
+            used = 0;
+        }
+        used += w;
+    }
+    at
+}
+
 /// An unfolded thread's lines (NEX-205): for each comment who wrote it,
 /// then its text wrapped to `room`, cleaned. A comment GitHub hid says so,
 /// without its text. When ngt read fewer comments than the thread has, the
@@ -1525,6 +1992,8 @@ impl Component for DiffView {
             FOLD => self.has_generated(),
             THREAD | UNFOLD => self.shown().threads > 0,
             OPEN_THREAD => self.shown().open > 0,
+            // A wrapped line shows whole: nothing to scroll (NEX-177).
+            SIDEWAYS => !self.wrap,
             _ => true,
         }
     }
@@ -1552,8 +2021,10 @@ impl Component for DiffView {
         let half = (page / 2).max(1);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match (index, key.code) {
-            (SCROLL, KeyCode::Char('k') | KeyCode::Up) => self.top = self.top.saturating_sub(1),
-            (SCROLL, _) => self.top = (self.top + 1).min(self.max_top()),
+            (SCROLL, KeyCode::Char('k') | KeyCode::Up) => {
+                self.top.set(self.top.get().saturating_sub(1))
+            }
+            (SCROLL, _) => self.top.set((self.top.get() + 1).min(self.max_top())),
             (HUNK, KeyCode::Char('[')) => self.jump_hunk(false),
             (HUNK, _) => self.jump_hunk(true),
             (FILE, KeyCode::Char('{')) => self.jump_file(false),
@@ -1564,14 +2035,16 @@ impl Component for DiffView {
             (TREE, _) => self.tree = !self.tree,
             (UNVIEWED, _) => self.next_unviewed(),
             (FOLD, _) => self.toggle_generated(),
-            (PAGE, KeyCode::PageUp) => self.top = self.top.saturating_sub(page),
-            (PAGE, KeyCode::Char('u')) if ctrl => self.top = self.top.saturating_sub(half),
-            (PAGE, KeyCode::Char('d')) if ctrl => self.top = (self.top + half).min(self.max_top()),
-            (PAGE, _) => self.top = (self.top + page).min(self.max_top()),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
+            (PAGE, KeyCode::PageUp) => self.top.set(self.top.get().saturating_sub(page)),
+            (PAGE, KeyCode::Char('u')) if ctrl => self.top.set(self.top.get().saturating_sub(half)),
+            (PAGE, KeyCode::Char('d')) if ctrl => {
+                self.top.set((self.top.get() + half).min(self.max_top()))
+            }
+            (PAGE, _) => self.top.set((self.top.get() + page).min(self.max_top())),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top.set(0),
             (ENDS, _) => {
                 let rows = self.shown().items.len();
-                self.top = rows.saturating_sub(page).min(self.max_top());
+                self.top.set(rows.saturating_sub(page).min(self.max_top()));
             }
             (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
             (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
@@ -1582,6 +2055,30 @@ impl Component for DiffView {
             (OPEN_THREAD, KeyCode::Char('N')) => self.jump_thread(false, true),
             (OPEN_THREAD, _) => self.jump_thread(true, true),
             (UNFOLD, _) => self.toggle_thread(),
+            (WRAP, _) => {
+                self.wrap = !self.wrap;
+                self.left = 0;
+                self.reshow();
+                self.note(if self.wrap {
+                    "long lines wrap"
+                } else {
+                    "long lines are cut; h/l scroll"
+                });
+                return Action::Send(Command::DiffWrap(self.wrap));
+            }
+            (LAYOUT, _) => {
+                self.mode = match self.mode {
+                    Mode::Auto => Mode::Unified,
+                    Mode::Unified => Mode::Split,
+                    Mode::Split => Mode::Auto,
+                };
+                self.reshow();
+                self.note(match self.mode {
+                    Mode::Auto => "split from 160 columns, else unified",
+                    Mode::Unified => "unified",
+                    Mode::Split => "split",
+                });
+            }
             // Line comments belong in the browser (founder, 2026-09-25).
             (BROWSE, _) => {
                 return Action::Send(Command::Browse(Page::Pr {
@@ -1632,6 +2129,12 @@ impl Component for DiffView {
             Update::ColoursFailed { id, message } if id == self.id() => {
                 self.colour_error = Some(message.clone());
             }
+            // The account's choice to wrap or cut long lines (NEX-177).
+            Update::Prefs(prefs) if self.wrap == prefs.diff_no_wrap => {
+                self.wrap = !prefs.diff_no_wrap;
+                self.left = 0;
+                self.reshow();
+            }
             Update::Viewed { id, viewed } if id == self.id() => {
                 self.viewed = Some(Arc::clone(viewed));
                 self.viewed_error = None;
@@ -1650,9 +2153,9 @@ impl Component for DiffView {
     fn wants_colour(&mut self) -> Option<Command> {
         let d = self.diff.clone()?;
         let files = d.files();
-        let first = self.file_at(self.top).unwrap_or(0);
+        let first = self.file_at(self.top.get()).unwrap_or(0);
         let last = self
-            .file_at(self.top + 2 * self.page.get())
+            .file_at(self.top.get() + 2 * self.page.get())
             .unwrap_or(first);
         let shown = |i: &usize| self.open_generated || !d.generated[*i];
         let wanted = |f: &FileDiff| f.patch.is_some() && !self.coloured.contains(&f.path);
@@ -1685,7 +2188,6 @@ impl Component for DiffView {
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let [head, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
-        frame.render_widget(self.header_line(ctx), head);
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
         // The tree beside the diff when there is room; else in its place.
@@ -1712,6 +2214,8 @@ impl Component for DiffView {
         if let Some(area) = diff_area {
             self.render_rows(frame, area, ctx);
         }
+        // After the rows: they set the width the header's layout is for.
+        frame.render_widget(self.header_line(ctx), head);
         if let Some(p) = &self.picker {
             self.render_picker(frame, body, ctx, p);
         }
@@ -1805,19 +2309,19 @@ mod tests {
         let mut v = view();
         assert_eq!(v.layout().files, [0, 5, 9]);
         press(&mut v, KeyCode::Char('}'));
-        assert_eq!(v.top, 5);
+        assert_eq!(v.top.get(), 5);
         press(&mut v, KeyCode::Char('}'));
-        assert_eq!((v.top, said(&v)), (9, None));
+        assert_eq!((v.top.get(), said(&v)), (9, None));
         press(&mut v, KeyCode::Char('}'));
-        assert_eq!((v.top, said(&v)), (9, Some("this is the last file")));
+        assert_eq!((v.top.get(), said(&v)), (9, Some("this is the last file")));
         press(&mut v, KeyCode::Char('j'));
         press(&mut v, KeyCode::Char('{'));
-        assert_eq!(v.top, 5, "inside a file: to the file before");
+        assert_eq!(v.top.get(), 5, "inside a file: to the file before");
         press(&mut v, KeyCode::Char('{'));
-        assert_eq!(v.top, 0);
+        assert_eq!(v.top.get(), 0);
         press(&mut v, KeyCode::Char('j'));
         press(&mut v, KeyCode::Char('{'));
-        assert_eq!((v.top, said(&v)), (1, Some("this is the first file")));
+        assert_eq!((v.top.get(), said(&v)), (1, Some("this is the first file")));
     }
 
     /// NEX-156: `]` and `[` move between hunks, across files; the hunk
@@ -1829,17 +2333,17 @@ mod tests {
         let mut v = view();
         assert_eq!(v.layout().hunks, [1, 6, 10]);
         press(&mut v, KeyCode::Char(']'));
-        assert_eq!(v.top, 5);
+        assert_eq!(v.top.get(), 5);
         press(&mut v, KeyCode::Char(']'));
-        assert_eq!(v.top, 9);
+        assert_eq!(v.top.get(), 9);
         press(&mut v, KeyCode::Char(']'));
-        assert_eq!((v.top, said(&v)), (9, Some("this is the last hunk")));
+        assert_eq!((v.top.get(), said(&v)), (9, Some("this is the last hunk")));
         press(&mut v, KeyCode::Char('['));
-        assert_eq!(v.top, 5);
+        assert_eq!(v.top.get(), 5);
         press(&mut v, KeyCode::Char('['));
-        assert_eq!(v.top, 0);
+        assert_eq!(v.top.get(), 0);
         press(&mut v, KeyCode::Char('['));
-        assert_eq!((v.top, said(&v)), (0, Some("this is the first hunk")));
+        assert_eq!((v.top.get(), said(&v)), (0, Some("this is the first hunk")));
 
         // Two hunks in one file: from inside the first, to the second.
         let mut v = DiffView::new(pr(), &[]);
@@ -1854,10 +2358,10 @@ mod tests {
         press(&mut v, KeyCode::Char('j'));
         press(&mut v, KeyCode::Char('j'));
         press(&mut v, KeyCode::Char(']'));
-        assert_eq!(v.top, 3, "hunk 2 shows under the header");
-        assert!(matches!(v.row(v.top + 1), Some(Row::Hunk(_))));
+        assert_eq!(v.top.get(), 3, "hunk 2 shows under the header");
+        assert!(matches!(v.row(v.top.get() + 1), Some(Row::Hunk(_))));
         press(&mut v, KeyCode::Char('['));
-        assert_eq!(v.top, 0);
+        assert_eq!(v.top.get(), 0);
     }
 
     /// The first line names the file in view, with its place, once its
@@ -1910,7 +2414,7 @@ mod tests {
         }
         press(&mut v, KeyCode::Enter);
         assert!(v.picker.is_none());
-        assert_eq!(v.top, 9);
+        assert_eq!(v.top.get(), 9);
     }
 
     /// NEX-146: the picker builds only the rows near the chosen one. Far
@@ -1959,7 +2463,7 @@ mod tests {
             assert!(screen.contains(&format!("f{i}.rs")), "f{i}.rs:\n{screen}");
         }
         press(&mut v, KeyCode::Enter);
-        assert_eq!(v.file_at(v.top), Some(30));
+        assert_eq!(v.file_at(v.top.get()), Some(30));
     }
 
     /// A new diff keeps the view on the same file.
@@ -1971,7 +2475,7 @@ mod tests {
         next.files.insert(0, file("0.rs", "@@ -1 +1 @@\n-a\n+b"));
         v.set_diff(rows(next), true);
         assert_eq!(
-            v.file_at(v.top)
+            v.file_at(v.top.get())
                 .map(|i| v.files()[i].path.clone())
                 .as_deref(),
             Some("b.rs")
@@ -2185,7 +2689,10 @@ mod tests {
                 .unwrap()
         };
         press(&mut v, KeyCode::Char('n'));
-        assert_eq!((v.top + 2, v.chosen.as_deref()), (place(&v, 0), Some("T1")));
+        assert_eq!(
+            (v.top.get() + 2, v.chosen.as_deref()),
+            (place(&v, 0), Some("T1"))
+        );
         press(&mut v, KeyCode::Char('n'));
         assert_eq!(
             v.chosen.as_deref(),
@@ -2205,9 +2712,9 @@ mod tests {
         press(&mut v, KeyCode::Char('N'));
         assert_eq!(v.chosen.as_deref(), Some("T1"));
 
-        let (top, at) = (v.top, place(&v, 0));
+        let (top, at) = (v.top.get(), place(&v, 0));
         press(&mut v, KeyCode::Enter);
-        assert_eq!((v.top, place(&v, 0)), (top, at), "it stays in place");
+        assert_eq!((v.top.get(), place(&v, 0)), (top, at), "it stays in place");
         let text: Vec<TextLine> = v.shown().texts[&0].clone();
         assert_eq!(
             text,
@@ -2221,6 +2728,196 @@ mod tests {
         assert_eq!(v.shown().items[at + 1], Item::Text(0, 0));
         press(&mut v, KeyCode::Enter);
         assert!(v.shown().texts.is_empty(), "folded again");
+    }
+
+    /// A view of one file with a 150-char added line, at `cols` columns.
+    fn long_view(cols: usize) -> DiffView {
+        let mut v = DiffView::new(pr(), &[]);
+        v.cols.set(cols);
+        let long = format!("+let x = \"{}\";", "y".repeat(140));
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![file("a.rs", &format!("@@ -1,2 +1,3 @@\n x\n{long}\n z"))],
+                files_total: 1,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        v
+    }
+
+    /// NEX-177: a long line wraps into rows of its own, so no change hides
+    /// past the right edge; `w` cuts it again (and h/l scroll) and asks the
+    /// session to save the choice. The account's saved choice applies.
+    #[test]
+    fn long_lines_wrap_and_w_cuts_them() {
+        let mut v = long_view(60);
+        // 60 columns less the numbers and the sign: 51 per row, so the
+        // 150-char line takes 3 rows.
+        let wraps = |v: &DiffView| {
+            v.shown()
+                .items
+                .iter()
+                .filter(|it| matches!(it, Item::Wrap(..)))
+                .count()
+        };
+        assert_eq!(wraps(&v), 2);
+        assert!(!v.available(SIDEWAYS), "nothing to scroll");
+        let sent = v.handle_key(KeyEvent::from(KeyCode::Char('w')));
+        assert!(matches!(sent, Action::Send(Command::DiffWrap(false))));
+        assert_eq!(wraps(&v), 0);
+        assert!(v.available(SIDEWAYS));
+        let mut prefs = ngt_core::prefs::Prefs::default();
+        v.update(&Update::Prefs(prefs.clone()));
+        assert_eq!(wraps(&v), 2, "the saved choice: wrap");
+        prefs.diff_no_wrap = true;
+        v.update(&Update::Prefs(prefs));
+        assert_eq!(wraps(&v), 0, "the saved choice: cut");
+    }
+
+    /// NEX-177: a line longer than `WRAP_ROWS` rows (a minified file)
+    /// stops there, and its last row ends in the cut mark, so nothing is
+    /// hidden silently. A measured (non-ASCII) line does the same.
+    #[test]
+    fn a_line_past_the_row_limit_ends_in_the_cut_mark() {
+        for lead in ["", "✓"] {
+            let mut v = DiffView::new(pr(), &[]);
+            v.cols.set(60);
+            let long = format!("+{lead}{}", "y".repeat(53 * (WRAP_ROWS + 3)));
+            v.set_diff(
+                rows(PrDiff {
+                    head_oid: "a".repeat(40),
+                    base_oid: "b".repeat(40),
+                    base_ref: None,
+                    files: vec![file("a.rs", &format!("@@ -0,0 +1 @@\n{long}"))],
+                    files_total: 1,
+                    fetched_at_ms: 0,
+                    blob_oids_known: true,
+                }),
+                true,
+            );
+            let shown = v.shown();
+            let wraps: Vec<usize> = shown
+                .items
+                .iter()
+                .filter_map(|it| match it {
+                    Item::Wrap(_, k) => Some(*k),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(wraps.len(), WRAP_ROWS - 1, "{lead:?}");
+            let d = v.diff.as_ref().unwrap();
+            let Row::Line(l) = &d.rows[2] else {
+                panic!("the line")
+            };
+            let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+            let links = super::super::Links::default();
+            let selection = Cell::new(None);
+            let ctx = Ctx {
+                theme: &theme,
+                now_ms: 0,
+                account: None,
+                narrow: false,
+                links: &links,
+                selection: &selection,
+            };
+            let text = |piece| {
+                let row = v.line_row(2, l, piece, &ctx, 1, 60, &shown.starts);
+                row.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            };
+            assert!(
+                text(WRAP_ROWS - 1).ends_with('⋯'),
+                "{lead:?}: {}",
+                text(WRAP_ROWS - 1)
+            );
+            assert!(!text(WRAP_ROWS - 2).contains('⋯'), "{lead:?}");
+        }
+    }
+
+    /// NEX-177: from 160 columns a hunk's removed and added lines pair up
+    /// side by side, and a context line is on both sides; a file that only
+    /// adds stays unified. `s` cycles auto, unified and split.
+    #[test]
+    fn wide_diffs_split_and_s_cycles_the_layout() {
+        let mut v = DiffView::new(pr(), &[]);
+        v.cols.set(SPLIT_FROM);
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![
+                    file("a.rs", "@@ -1,2 +1,2 @@\n x\n-y\n+z"),
+                    file("d.rs", "@@ -0,0 +1 @@\n+new"),
+                ],
+                files_total: 2,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        use Item::{Pair, Row as R};
+        let items = |v: &DiffView| v.shown().items.clone();
+        assert_eq!(
+            items(&v),
+            [
+                R(0),
+                R(1),
+                Pair(Some(2), Some(2), 0),
+                Pair(Some(3), Some(4), 0),
+                R(5),
+                R(6),
+                R(7)
+            ]
+        );
+        press(&mut v, KeyCode::Char('s'));
+        assert_eq!(items(&v), (0..8).map(R).collect::<Vec<_>>(), "unified");
+        press(&mut v, KeyCode::Char('s'));
+        v.cols.set(80);
+        assert!(v.shown().split, "split, also narrow");
+        press(&mut v, KeyCode::Char('s'));
+        assert!(!v.shown().split, "auto: unified under 160 columns");
+    }
+
+    /// NEX-177: when the width changes, the rows are built again and the
+    /// line on top stays on top, though wrapped lines take more or fewer
+    /// rows above it.
+    #[test]
+    fn the_line_on_top_stays_on_top_when_the_width_changes() {
+        let mut v = DiffView::new(pr(), &[]);
+        v.cols.set(60);
+        // Three long lines, the line `z`, then twenty short ones.
+        let long = format!("+let x = \"{}\";", "y".repeat(140));
+        let mut patch = format!("@@ -1,21 +1,24 @@\n{long}\n{long}\n{long}\n z");
+        for i in 0..20 {
+            patch.push_str(&format!("\n line {i}"));
+        }
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![file("a.rs", &patch)],
+                files_total: 1,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        // `z` is row 5 of the diff.
+        let at = v.place_of_row(5).unwrap();
+        v.top.set(at);
+        v.cols.set(120);
+        let shown = v.shown();
+        assert_eq!(shown.items[v.top.get()], Item::Row(5));
+        assert!(v.top.get() < at, "fewer rows above it");
     }
 
     /// NEX-155: a file takes syntax colour on every line or on none, so it
@@ -2313,9 +3010,9 @@ mod tests {
         ));
         assert_eq!(v.file_viewed, [Some(Seen), None, Some(Changed)]);
         press(&mut v, KeyCode::Char('u'));
-        assert_eq!(v.top, 9, "changed since viewed counts as unviewed");
+        assert_eq!(v.top.get(), 9, "changed since viewed counts as unviewed");
         press(&mut v, KeyCode::Char('u'));
-        assert_eq!((v.top, said(&v)), (9, None), "the only one, again");
+        assert_eq!((v.top.get(), said(&v)), (9, None), "the only one, again");
         v.update(&marks_for(
             &"a".repeat(40),
             &[("a.rs", Seen), ("c.rs", Seen)],
@@ -2350,14 +3047,14 @@ mod tests {
         press(&mut v, KeyCode::Char('}'));
         press(&mut v, KeyCode::Char('}'));
         press(&mut v, KeyCode::Char('j'));
-        let row = v.layout().rows[v.top];
+        let row = v.layout().rows[v.top.get()];
         press(&mut v, KeyCode::Char('z'));
         assert!(v.open_generated);
-        assert_eq!(v.layout().rows[v.top], row, "the same row on top");
+        assert_eq!(v.layout().rows[v.top.get()], row, "the same row on top");
         press(&mut v, KeyCode::Char('{'));
         press(&mut v, KeyCode::Char('j'));
         press(&mut v, KeyCode::Char('z'));
-        assert_eq!(v.top, 1, "a folded line: its file's header");
+        assert_eq!(v.top.get(), 1, "a folded line: its file's header");
     }
 
     /// NEX-156: colour is asked for the files in view in the user lane,
