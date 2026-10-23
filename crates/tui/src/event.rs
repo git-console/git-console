@@ -42,11 +42,12 @@ pub enum Event {
     Signal(u8),
 }
 
-/// At most 120 frames per second (the Codex CLI frame limit).
+/// At most 120 frames per second for worker updates (the Codex CLI frame
+/// limit). Input does not wait for it (NEX-218).
 pub const MIN_FRAME_INTERVAL: Duration = Duration::from_nanos(8_333_334);
 
-/// Joins frame requests into one frame and keeps frames apart by at least
-/// `MIN_FRAME_INTERVAL`.
+/// Joins frame requests into one frame. Frames for updates keep at least
+/// `MIN_FRAME_INTERVAL` apart; frames for input draw at once.
 #[derive(Debug, Default)]
 pub struct FrameScheduler {
     last_draw: Option<Instant>,
@@ -58,7 +59,18 @@ impl FrameScheduler {
     /// moved earlier, never later, and never closer than the frame limit.
     pub fn request(&mut self, at: Instant) {
         let earliest = self.last_draw.map_or(at, |last| last + MIN_FRAME_INTERVAL);
-        let wanted = at.max(earliest);
+        self.join(at.max(earliest));
+    }
+
+    /// Ask for a frame at `at` for input: a key, a paste, a resize. The
+    /// frame limit does not hold it (NEX-218): a key typed 1 ms after a
+    /// frame waited 7 ms for the limit. A pending frame joins it, so
+    /// the key and an update that came before it draw once.
+    pub fn request_input(&mut self, at: Instant) {
+        self.join(at);
+    }
+
+    fn join(&mut self, wanted: Instant) {
         self.due = Some(self.due.map_or(wanted, |due| due.min(wanted)));
     }
 
@@ -143,8 +155,15 @@ where
         self.signals.discard_interrupt();
     }
 
+    /// Ask for a frame for a worker update or a timer: within the frame
+    /// limit.
     pub fn request_frame(&mut self) {
         self.frames.request(Instant::now());
+    }
+
+    /// Ask for a frame for input (a key, a paste, a resize): at once.
+    pub fn request_input_frame(&mut self) {
+        self.frames.request_input(Instant::now());
     }
 
     /// Ask for a frame no later than `delay` from now. An earlier request
@@ -488,6 +507,27 @@ mod tests {
         let t2 = t0 + Duration::from_secs(1);
         f.request(t2);
         assert_eq!(f.due(), Some(t2));
+    }
+
+    /// NEX-218: input draws at once, also right after a frame; updates
+    /// after it keep the frame limit. A key while an update's frame is
+    /// pending draws that frame at once, as one frame.
+    #[test]
+    fn input_draws_at_once_and_updates_keep_the_limit() {
+        let t0 = Instant::now();
+        let mut f = FrameScheduler::default();
+        f.drawn(t0);
+        let key = t0 + Duration::from_millis(1);
+        f.request_input(key);
+        assert_eq!(f.due(), Some(key));
+        f.drawn(key);
+        f.request(key + Duration::from_millis(1));
+        assert_eq!(f.due(), Some(key + MIN_FRAME_INTERVAL));
+        let next = key + Duration::from_millis(2);
+        f.request_input(next);
+        assert_eq!(f.due(), Some(next));
+        f.drawn(next);
+        assert_eq!(f.due(), None);
     }
 
     /// Terminal input from a list. It stays pending when the list is empty.

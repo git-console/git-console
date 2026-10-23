@@ -104,7 +104,14 @@ follow the selection. ngt draws no spinner and nothing blinks.
 
 Every frame sits between the synchronized-output markers (`CSI ? 2026 h` and
 `CSI ? 2026 l`). A terminal without mode 2026 ignores them and draws each
-frame as it arrives.
+frame as it arrives. ngt writes each frame, both markers included, to
+the terminal in one write call (NEX-218): its writer (`Out`) keeps the bytes
+until the end marker. Every other write (the probe, the keyboard flags,
+OSC 52, an alert) is written at once, in its own write.
+
+A key, a paste or a resize draws a frame at once. Session updates draw
+at most 120 frames a second; an update that comes while a frame for
+input is due draws in that frame (NEX-218).
 
 At exit, after a panic, and before the editor or a Ctrl-Z stop: pop the
 keyboard flags, turn off the mouse (`CSI ? 1006 l`, `CSI ? 1000 l`), focus

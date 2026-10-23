@@ -27,6 +27,8 @@ zellij, yazi, gitui or Codex gate speed in CI, so there is no template to copy.
 | Sync markers | The same run checks that every frame sits between the DEC 2026 markers; `render.rs` also checks them on a byte buffer | both |
 | Terminal smoke | The same run checks the screen, a clean `q` exit and the restored screen. The same app runs inside apt's tmux too | `crates/ngt/tests/terminal.rs` |
 | Key to frame | Added 2026-09-28 (NEX-78). The binary on a pseudo-terminal: from `j` to the end of the frame that shows it, 60 keys, p95 under 16 ms in release, in CI's speed job since NEX-147. The debug run in the check job uses 50 ms, a coarse gate | `crates/ngt/tests/terminal.rs` |
+| Key right after a frame | Added 2026-10-23 (NEX-218). The same pseudo-terminal: `j` and `k` in turn, each 1 ms after the frame before it, 60 keys, each until the selection is on the expected row; p95 under 6 ms, release only (with the limit on keys it was 9.8 to 11.2 ms). The frame limit (120 a second) holds only update frames, so a key never waits for it | `crates/ngt/tests/terminal.rs` |
+| One write per frame | Added 2026-10-23 (NEX-218). A frame of more than 20 KB, with and without the cursor shown, reaches a `LineWriter` of 1 KB (as in `Stdout`) in one write, markers included | `crates/tui/src/terminal.rs` |
 | No I/O on the render path | clippy `disallowed-methods` | `crates/tui/clippy.toml` |
 
 New dev-dependencies:

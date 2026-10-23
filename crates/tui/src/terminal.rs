@@ -581,15 +581,43 @@ pub fn restore_if_active() {
 /// This does what crossterm's `SynchronizedUpdate::sync_update` does. That
 /// helper needs the writer while `draw` needs the terminal, so we cannot use
 /// it here.
+///
+/// With `Out` the whole frame, end marker included, reaches the terminal
+/// in one write (NEX-218): ratatui flushes after its cursor commands,
+/// inside the frame, and `Out` holds those flushes.
 pub fn draw_synced<W: Write>(
     terminal: &mut Terminal<CrosstermBackend<W>>,
     render: impl FnOnce(&mut Frame),
 ) -> io::Result<()> {
     queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
-    let drawn = terminal.draw(render).map(|_| ());
+    let drawn = {
+        let _open = FrameOpen::new();
+        terminal.draw(render).map(|_| ())
+    };
     // End the update even if the draw failed, so the screen does not freeze.
     let ended = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
     drawn.and(ended)
+}
+
+thread_local! {
+    /// `draw_synced` draws a frame on this thread: `Out` keeps its bytes
+    /// until the end marker.
+    static FRAME_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks a frame as open while it lives, also when the render panics.
+struct FrameOpen(bool);
+
+impl FrameOpen {
+    fn new() -> Self {
+        Self(FRAME_OPEN.replace(true))
+    }
+}
+
+impl Drop for FrameOpen {
+    fn drop(&mut self) {
+        FRAME_OPEN.set(self.0);
+    }
 }
 
 /// Set the terminal's clipboard to `text` (OSC 52, NEX-84): write only;
@@ -667,7 +695,7 @@ pub fn alert<W: Write>(
 }
 
 /// What the terminal had to take since the last `take_written`: bytes,
-/// and the time spent in `write` and `flush` (NEX-116).
+/// and the time the terminal took to take them (NEX-116).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Written {
     pub bytes: u64,
@@ -686,14 +714,28 @@ pub fn take_written() -> Written {
     }
 }
 
-/// The terminal's writer, counting what each frame writes. It adds no
-/// buffer: a write that waits for the terminal waits here, and the time
-/// shows it. A frame's render time is its total minus this time.
-pub struct Out<W = Stdout>(W);
+/// The terminal's writer, counting what each frame writes. It keeps the
+/// bytes and writes them at `flush`, in one write (NEX-218): a frame went
+/// out in about 9 writes of 1 KB, the size of `Stdout`'s own buffer.
+/// Every path that writes flushes (`execute!`, ratatui's draw,
+/// `draw_synced`). A write that waits for the terminal waits in `flush`,
+/// and the time shows it. A frame's render time is its total minus this
+/// time.
+pub struct Out<W = Stdout> {
+    inner: W,
+    kept: Vec<u8>,
+}
+
+/// A 200x50 frame of the full list is about 9 KB; one that repaints every
+/// cell in 24-bit colour is larger. The buffer grows as needed.
+const OUT_CAPACITY: usize = 32 * 1024;
 
 impl<W: Write> Out<W> {
     pub fn new(inner: W) -> Self {
-        Self(inner)
+        Self {
+            inner,
+            kept: Vec::with_capacity(OUT_CAPACITY),
+        }
     }
 
     fn count(start: Instant, bytes: usize) {
@@ -705,16 +747,38 @@ impl<W: Write> Out<W> {
 
 impl<W: Write> Write for Out<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let start = Instant::now();
-        let n = self.0.write(buf);
-        Self::count(start, *n.as_ref().unwrap_or(&0));
-        n
+        self.kept.extend_from_slice(buf);
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        // Inside a frame: the end marker's flush writes it whole.
+        if FRAME_OPEN.get() {
+            return Ok(());
+        }
+        // A panic restored the terminal first (the panic hook). The rest
+        // of a frame, or ratatui's `Drop`, must not reach the shell's
+        // screen: a start marker without its end freezes the screen.
+        if std::thread::panicking() {
+            self.kept.clear();
+            return Ok(());
+        }
         let start = Instant::now();
-        let done = self.0.flush();
-        Self::count(start, 0);
+        let written = if self.kept.is_empty() {
+            Ok(())
+        } else {
+            self.inner.write_all(&self.kept)
+        };
+        let done = written.and_then(|()| self.inner.flush());
+        Self::count(start, self.kept.len());
+        // After a failed write the bytes are not sent again: the next
+        // frame draws on its own.
+        self.kept.clear();
+        // One repaint of a huge screen in 24-bit colour can be MBs; do
+        // not keep that for the rest of the run.
+        if self.kept.capacity() > 4 * OUT_CAPACITY {
+            self.kept.shrink_to(OUT_CAPACITY);
+        }
         done
     }
 }
@@ -741,8 +805,19 @@ mod tests {
         }
     }
 
+    /// The written counts are one per process: tests that write through
+    /// `Out` run one at a time.
+    static COUNTED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    // Test only: the lock orders whole tests, never a frame.
+    #[allow(clippy::disallowed_methods)]
+    fn counted() -> std::sync::MutexGuard<'static, ()> {
+        COUNTED.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn the_writer_counts_bytes_and_the_time_the_terminal_took() {
+        let _one_at_a_time = counted();
         let mut out = Out::new(Slow(Vec::new()));
         take_written();
         out.write_all(b"frame one").unwrap();
@@ -752,8 +827,101 @@ mod tests {
         assert!(first.time >= Duration::from_millis(10), "{first:?}");
         assert_eq!(take_written(), Written::default());
         out.write_all(b"two").unwrap();
+        assert_eq!(take_written().bytes, 0, "kept until the flush");
+        assert_eq!(out.inner.0, b"frame one");
+        out.flush().unwrap();
         assert_eq!(take_written().bytes, 3);
-        assert_eq!(out.0.0, b"frame onetwo");
+        assert_eq!(out.inner.0, b"frame onetwo");
+    }
+
+    /// Each write that reaches the terminal, in order.
+    #[derive(Clone, Default)]
+    struct Writes(std::rc::Rc<std::cell::RefCell<Vec<Vec<u8>>>>);
+
+    impl Write for Writes {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.borrow_mut().push(buf.to_vec());
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    const BEGIN: &[u8] = b"\x1b[?2026h";
+    const END: &[u8] = b"\x1b[?2026l";
+
+    fn fixed(out: Out<impl Write>) -> Terminal<CrosstermBackend<Out<impl Write>>> {
+        let viewport = ratatui::Viewport::Fixed(Rect::new(0, 0, 200, 50));
+        Terminal::with_options(
+            CrosstermBackend::new(out),
+            ratatui::TerminalOptions { viewport },
+        )
+        .unwrap()
+    }
+
+    /// Every cell, in a colour of its own: a frame of more than 20 KB.
+    fn fill(frame: &mut Frame, c: char) {
+        let area = frame.area();
+        let buf = frame.buffer_mut();
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                let colour = ratatui::style::Color::Indexed(((x + y) % 200) as u8);
+                buf[(x, y)].set_char(c).set_fg(colour);
+            }
+        }
+    }
+
+    /// NEX-218: a frame reaches the terminal in one write, between its
+    /// markers, also when the frame shows the cursor (`[ui] cursor =
+    /// "selection"`). `Stdout` holds a `LineWriter` of 1 KB, as here.
+    #[test]
+    fn a_frame_reaches_the_terminal_in_one_write() {
+        let _one_at_a_time = counted();
+        let writes = Writes::default();
+        let mut term = fixed(Out::new(io::LineWriter::new(writes.clone())));
+        for (c, cursor) in [('a', None), ('b', Some((1, 3))), ('c', None)] {
+            writes.0.borrow_mut().clear();
+            draw_synced(&mut term, |frame| {
+                fill(frame, c);
+                if let Some((x, y)) = cursor {
+                    frame.set_cursor_position((x, y));
+                }
+            })
+            .unwrap();
+            let writes = writes.0.borrow();
+            assert_eq!(writes.len(), 1, "frame {c}: {} writes", writes.len());
+            let frame = &writes[0];
+            assert!(frame.len() > 20_000, "frame {c}: {} bytes", frame.len());
+            assert!(
+                frame.starts_with(BEGIN) && frame.ends_with(END),
+                "frame {c}"
+            );
+            assert_eq!(find(frame, END), Some(frame.len() - END.len()), "frame {c}");
+        }
+    }
+
+    fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack.windows(needle.len()).position(|w| w == needle)
+    }
+
+    /// NEX-218: a render that panics leaves its start marker unsent. The
+    /// panic hook restored the terminal; ratatui's `Drop` then shows the
+    /// cursor, and that flush must not send the rest of the frame.
+    #[test]
+    fn a_panic_in_a_frame_sends_none_of_it() {
+        let _one_at_a_time = counted();
+        let writes = Writes::default();
+        let mut term = fixed(Out::new(writes.clone()));
+        draw_synced(&mut term, |frame| fill(frame, 'a')).unwrap();
+        assert_eq!(writes.0.borrow().len(), 1);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            draw_synced(&mut term, |_| panic!("a view failed")).unwrap();
+        }));
+        assert!(caught.is_err());
+        assert_eq!(writes.0.borrow().len(), 1, "sent after the panic");
+        assert!(!FRAME_OPEN.get());
     }
 
     #[test]

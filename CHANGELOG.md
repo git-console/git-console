@@ -168,6 +168,13 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- A key, a paste or a resize draws at once (NEX-218). Before, a key
+  typed just after a frame waited up to 8 ms for the frame limit (120
+  frames a second): a key 1 ms after a frame took 9.4 ms to the screen
+  (median), now about 2 ms. Session updates keep the limit.
+- Each frame reaches the terminal in one write, the synchronized-output
+  markers included (NEX-218). Before, a 9 KB frame went out in about 9
+  writes of 1 KB.
 - `d` on a PR shows its diff at once when the PR changes at most 100
   files (NEX-217): after the open PR's detail read, or at once when its
   stored detail is fresh, ngt fetches its diff in the background. It does not when a rate limit holds; a

@@ -1100,6 +1100,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   with `?page=` (300 a page without `per_page`, at most 3,000); at the
   cap the list may be cut without a `next` link, so a list that reaches
   it is never whole.
+- `Stdout` is a `LineWriter` of 1 KB: a 9 KB frame went out in about 9
+  writes. `terminal::Out` keeps every byte until a flush and writes it
+  in one write (NEX-218). ratatui flushes after its cursor commands,
+  inside a frame; `draw_synced` marks the frame open, and `Out` holds
+  those flushes until the end marker. A new write to the terminal must
+  flush, or it waits for the next frame. Input asks for a frame with
+  `Events::request_input_frame` (at once); updates and timers with
+  `request_frame` (at most 120 a second).
 - A rate limit another process stored reaches the session's own
   `events_hold_ms` only after the world sync looked. Check a stored
   limit of any process with `Cache::world_hold` (the diff fetched

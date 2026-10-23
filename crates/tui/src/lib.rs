@@ -277,12 +277,14 @@ async fn main_loop(
                     terminal::suspend(tui, kitty, mouse)?;
                     key_at = None;
                 }
-                events.request_frame();
+                // Input draws at once; updates keep the frame limit
+                // (NEX-218).
+                events.request_input_frame();
             }
-            Event::Resize => events.request_frame(),
+            Event::Resize => events.request_input_frame(),
             Event::Paste(text) => {
                 app.handle_paste(&text);
-                events.request_frame();
+                events.request_input_frame();
             }
             Event::App(ev) => {
                 if let AppEvent::Section(view) = &*ev {

@@ -639,6 +639,67 @@ fn a_burst_of_keys_reaches_the_screen_within_budget() {
     assert!(p95 < KEY_BUDGET, "p95 {p95:?} ≥ {KEY_BUDGET:?}");
 }
 
+/// A key that comes right after a frame (NEX-218): a list frame takes
+/// about 1 ms in release. With the frame limit on keys the p95 was 9.8
+/// to 11.2 ms; without it 1.7 to 3.8 ms, also at a load average of 17.
+/// 6 ms leaves room on both sides.
+const RIGHT_AFTER_BUDGET: Duration = Duration::from_millis(6);
+
+/// NEX-218: input draws at once; only updates wait for the frame limit
+/// (120 frames a second). Each key goes 1 ms after the frame before it
+/// reached the screen, when the limit held the next frame for 7 ms more
+/// (median 9.4 ms before). `j` and `k` take turns, so the selection moves
+/// between two rows and the list never scrolls: the frame that counts is
+/// the one that moved it.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_key_right_after_a_frame_draws_at_once() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("key-after-frame");
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    // Let the start settle: the session's first updates, the probe.
+    pty.until(Duration::from_millis(500), |_| false);
+    let first = selected(pty.screen.screen()).expect("the list has a selected row");
+    let mut times = Vec::with_capacity(KEYS);
+    for i in 0..KEYS {
+        let (key, want) = if i % 2 == 0 {
+            (b"j", first + 1)
+        } else {
+            (b"k", first)
+        };
+        // The last `until` returned at the end of a frame.
+        std::thread::sleep(Duration::from_millis(1));
+        let start = Instant::now();
+        pty.master.write_all(key).unwrap();
+        assert!(
+            pty.until(Duration::from_secs(2), |s| selected(s) == Some(want)),
+            "key {i}: the selection did not move to row {want}"
+        );
+        times.push(start.elapsed());
+    }
+    let (status, _) = pty.quit();
+    assert_eq!(status, Some(0));
+    eprintln!(
+        "key after a frame, ms: {:?}",
+        times
+            .iter()
+            .map(|t| t.as_secs_f64() * 1000.0)
+            .map(|ms| (ms * 100.0).round() / 100.0)
+            .collect::<Vec<_>>()
+    );
+    times.sort();
+    let (median, p95) = (times[KEYS / 2], times[KEYS * 95 / 100]);
+    eprintln!(
+        "key after a frame: median {median:?}, p95 {p95:?}, max {:?}",
+        times[KEYS - 1]
+    );
+    assert!(
+        p95 < RIGHT_AFTER_BUDGET,
+        "p95 {p95:?} ≥ {RIGHT_AFTER_BUDGET:?}"
+    );
+}
+
 /// NEX-78: the kitty keyboard protocol is used when the terminal speaks
 /// it, popped at exit, and never used when `NGT_KITTY_KEYBOARD=0` (then
 /// ngt does not even ask).
