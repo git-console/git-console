@@ -168,6 +168,14 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- The activity feed, the landed feed and the CI board read faster from a
+  busy cache (NEX-219; 108,000 events, 10,000 PRs, medians): activity
+  1 day 15 to 1.5 ms, 7 days 35 to 9 ms, 90 days 75 to 43 ms; landed
+  1 day 15 to 4.5 ms, 30 days 42 to 28 ms; CI board 32 to 14 ms. The
+  activity window is now a range on the time index, and each feed reads
+  its links, runs and reverts in one statement each, not one per row. A
+  50-PR section write prepares each statement once. The rows, counts and
+  links are the same.
 - A key, a paste or a resize draws at once (NEX-218). Before, a key
   typed just after a frame waited up to 8 ms for the frame limit (120
   frames a second): a key 1 ms after a frame took 9.4 ms to the screen

@@ -1614,6 +1614,45 @@ pub struct Window {
     pub mark_after: Option<i64>,
 }
 
+/// The activity feed's window and filters (NEX-49), for its rows and its
+/// counts. `coalesce` keeps the window a range that the planner searches
+/// on `events_time`; `?1 IS NULL OR …` made it read every event (NEX-219).
+const FEED_FILTER: &str = "e.occurred_at_ms >= coalesce(?1, -9223372036854775808)
+    AND (?7 IS NULL OR e.seq > ?7)
+    AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+    AND (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE)";
+
+/// ?5 lists the kinds asked for; empty: all but the hidden ones (?6).
+const FEED_WANTED: &str = "(CASE WHEN json_array_length(?5) = 0
+      THEN e.kind NOT IN (SELECT value FROM json_each(?6))
+      ELSE e.kind IN (SELECT value FROM json_each(?5)) END)";
+
+/// The feed's rows, newest first, at most ?4.
+pub(super) fn feed_rows_sql() -> String {
+    format!(
+        "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
+                e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
+                e.seq
+         FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
+         WHERE {FEED_FILTER} AND {FEED_WANTED} AND ?4 >= 0
+         ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC
+         LIMIT ?4"
+    )
+}
+
+/// Every row in the window, the feed's total and its rows stored after
+/// ?8, in one pass (NEX-219). The cheap test of `seq` comes first: the
+/// kinds test is most of the time of a 90-day count.
+pub(super) fn feed_counts_sql() -> String {
+    format!(
+        "SELECT count(*),
+                count(*) FILTER (WHERE {FEED_WANTED}),
+                count(*) FILTER (WHERE e.seq > ?8 AND {FEED_WANTED})
+         FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
+         WHERE {FEED_FILTER}"
+    )
+}
+
 /// A feed of stored events (NEX-49): newest first, with the sync state
 /// that says how far it can be trusted. The state covers only `world`
 /// (the repos synced now) and the filtered repo (NEX-60).
@@ -1636,54 +1675,34 @@ pub(super) fn event_feed(
         .map(|id| to_i64(*id, "repo ID"))
         .collect::<Result<_>>()?;
     let world_json = json(&world_ids)?;
-    let filter = "(?1 IS NULL OR e.occurred_at_ms >= ?1)
-        AND (?7 IS NULL OR e.seq > ?7)
-        AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
-        AND (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE)";
-    // ?5 lists the kinds asked for; empty: all but the hidden ones (?6).
-    let wanted = "(CASE WHEN json_array_length(?5) = 0
-          THEN e.kind NOT IN (SELECT value FROM json_each(?6))
-          ELSE e.kind IN (SELECT value FROM json_each(?5)) END)";
     let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
-    // The same parameters for the rows and every count.
-    macro_rules! args {
-        () => {
-            params![w.since_ms, f.repo, f.actor, limit_i, kinds, hidden, w.after]
-        };
-    }
-    let sql = format!(
-        "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
-                e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
-                e.seq
-         FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
-         WHERE {filter} AND {wanted} AND ?4 >= 0
-         ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC
-         LIMIT ?4"
-    );
     let mut stmt = tx
-        .prepare(&sql)
+        .prepare(&feed_rows_sql())
         .map_err(|e| Error::cache("prepare feed", e))?;
     let rows = stmt
-        .query_map(args!(), |r| {
-            Ok((
-                (
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                ),
-                (
-                    r.get::<_, Option<String>>(6)?,
-                    r.get::<_, Option<i64>>(7)?,
-                    r.get::<_, String>(8)?,
-                    r.get::<_, i64>(9)?,
-                    r.get::<_, String>(10)?,
-                    r.get::<_, i64>(11)?,
-                ),
-            ))
-        })
+        .query_map(
+            params![w.since_ms, f.repo, f.actor, limit_i, kinds, hidden, w.after],
+            |r| {
+                Ok((
+                    (
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                    ),
+                    (
+                        r.get::<_, Option<String>>(6)?,
+                        r.get::<_, Option<i64>>(7)?,
+                        r.get::<_, String>(8)?,
+                        r.get::<_, i64>(9)?,
+                        r.get::<_, String>(10)?,
+                        r.get::<_, i64>(11)?,
+                    ),
+                ))
+            },
+        )
         .map_err(|e| Error::cache("read feed", e))?;
     let mut out = Vec::new();
     for row in rows {
@@ -1711,29 +1730,35 @@ pub(super) fn event_feed(
     }
     drop(stmt);
     link_events(&tx, &mut out)?;
-    let count = |cond: &str| -> Result<u64> {
-        let n: i64 = tx
-            .query_row(
-                &format!(
-                    "SELECT count(*) FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
-                     WHERE {filter} AND {cond} AND ?4 >= 0 AND ?5 IS NOT NULL
-                       AND ?6 IS NOT NULL"
-                ),
-                args!(),
-                |r| r.get(0),
-            )
-            .map_err(|e| Error::cache("count feed", e))?;
-        Ok(n.max(0) as u64)
-    };
-    let total = count(wanted)?;
+    let (all, total, new_count): (i64, i64, i64) = tx
+        .query_row(
+            &feed_counts_sql(),
+            // The same numbers as the rows; the counts leave out ?4.
+            params![
+                w.since_ms,
+                f.repo,
+                f.actor,
+                limit_i,
+                kinds,
+                hidden,
+                w.after,
+                w.mark_after
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|e| Error::cache("count feed", e))?;
+    // With no kinds asked, a row is either wanted or of a hidden kind:
+    // `kind` is NOT NULL.
     let hidden_n = if f.kinds.is_empty() {
-        count("e.kind IN (SELECT value FROM json_each(?6))")?
+        (all - total).max(0) as u64
     } else {
         0
     };
-    let new_count = match w.mark_after {
-        Some(m) => count(&format!("{wanted} AND e.seq > {m}"))?,
-        None => 0,
+    let total = total.max(0) as u64;
+    let new_count = if w.mark_after.is_some() {
+        new_count.max(0) as u64
+    } else {
+        0
     };
     // The last sequence number given out, and which cache gave it (NEX-66).
     let (cursor, cache_id): (i64, String) = tx
@@ -1874,6 +1899,42 @@ fn event_sync_state(conn: &Connection, world_json: &str, repo: Option<&str>) -> 
     })
 }
 
+/// An agent's page of events, in insertion order, at most ?7 + 1. With
+/// no cursor the window is a range, as in the feed (NEX-219). With one
+/// the page walks `seq` from the cursor and stops at the limit, whatever
+/// the planner's statistics say: with statistics of a big table it read
+/// every stored event by time or by repo and sorted them (2.5 → 22.5 ms a
+/// poll at 108,000 events, #258 review).
+pub(super) fn event_page_sql(after: bool) -> String {
+    let (index, window) = if after {
+        (
+            "INDEXED BY events_seq",
+            "e.seq > ?2 AND e.occurred_at_ms >= coalesce(?1, -9223372036854775808)",
+        )
+    } else {
+        (
+            "",
+            "e.occurred_at_ms >= coalesce(?1, -9223372036854775808) AND ?2 IS NULL",
+        )
+    };
+    format!(
+        "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
+                e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
+                e.seq
+         FROM events e {index} JOIN repos r ON r.repo_db_id = e.repo_db_id
+         WHERE {window} {EVENT_PAGE_FILTER}"
+    )
+}
+
+const EVENT_PAGE_FILTER: &str = "
+       AND (?3 IS NULL OR r.full_name = ?3 COLLATE NOCASE)
+       AND (?4 IS NULL OR e.actor_login = ?4 COLLATE NOCASE)
+       AND (CASE WHEN json_array_length(?5) = 0
+              THEN e.kind NOT IN (SELECT value FROM json_each(?6))
+              ELSE e.kind IN (SELECT value FROM json_each(?5)) END)
+     ORDER BY e.seq ASC
+     LIMIT ?7 + 1";
+
 /// One page of events for an agent (NEX-62), in insertion order after
 /// `after`: a row stored late still comes after the cursor, and a page
 /// never skips a row. `since_ms` filters by host time, as asked.
@@ -1897,21 +1958,7 @@ pub(super) fn event_page(
     let world_json = json(&world_ids)?;
     let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut stmt = tx
-        .prepare(
-            "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
-                    e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
-                    e.seq
-             FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
-             WHERE (?1 IS NULL OR e.occurred_at_ms >= ?1)
-               AND (?2 IS NULL OR e.seq > ?2)
-               AND (?3 IS NULL OR r.full_name = ?3 COLLATE NOCASE)
-               AND (?4 IS NULL OR e.actor_login = ?4 COLLATE NOCASE)
-               AND (CASE WHEN json_array_length(?5) = 0
-                      THEN e.kind NOT IN (SELECT value FROM json_each(?6))
-                      ELSE e.kind IN (SELECT value FROM json_each(?5)) END)
-             ORDER BY e.seq ASC
-             LIMIT ?7 + 1",
-        )
+        .prepare_cached(&event_page_sql(after.is_some()))
         .map_err(|e| Error::cache("prepare event page", e))?;
     let mut rows = stmt
         .query_map(
@@ -1993,58 +2040,59 @@ pub(super) fn event_page(
 /// the event's `after`. Two PRs with that commit (a stack) link none, and
 /// a landing the host said has no PR is never linked by commit.
 fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result<()> {
-    let mut landed = conn
-        .prepare_cached(
-            "SELECT count(*), max(CASE WHEN c.position = 0 THEN c.pr_state END),
-                    max(CASE WHEN c.position = 0 THEN c.pr_number END)
-             FROM landed_commits c JOIN landed_events l ON l.event_key = c.event_key
-             WHERE c.event_key = ?1 AND l.state = 'done'",
-        )
-        .map_err(|e| Error::cache("prepare event landings", e))?;
-    let mut by_head = conn
-        .prepare_cached(
-            "SELECT DISTINCT number FROM pull_requests
-             WHERE repo_db_id = ?1 AND head_sha = ?2 LIMIT 2",
-        )
-        .map_err(|e| Error::cache("prepare event heads", e))?;
-    let mut by_commit = conn
-        .prepare_cached(
-            "SELECT DISTINCT p.number FROM pr_commits c JOIN pull_requests p ON p.pk = c.pr_pk
-             WHERE p.repo_db_id = ?1 AND c.oid = ?2 LIMIT 2",
-        )
-        .map_err(|e| Error::cache("prepare event commits", e))?;
-    let only =
-        |stmt: &mut rusqlite::CachedStatement<'_>, repo: i64, oid: &str| -> Result<Option<u64>> {
-            let found: Vec<i64> = stmt
-                .query_map(params![repo, oid], |r| r.get(0))
-                .and_then(|rows| rows.collect())
-                .map_err(|e| Error::cache("read event PR", e))?;
-            match found.as_slice() {
-                [n] => positive(*n, "PR number").map(Some),
-                _ => Ok(None),
-            }
-        };
-    for row in rows {
-        let Some(after) = row
-            .event
-            .after_oid
-            .clone()
-            .filter(|o| !o.bytes().all(|b| b == b'0'))
-        else {
-            continue;
-        };
-        let (count, state, number): (i64, Option<String>, Option<i64>) = landed
-            .query_row([&row.event.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    use std::collections::{BTreeSet, HashMap};
+    // Three statements for any number of rows, not three per row: a feed
+    // of 2,000 rows took 18 ms that way (NEX-219).
+    let json = |v: &dyn erased::Json| v.json().map_err(|e| Error::Internal(e.to_string()));
+    let linked: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            r.event
+                .after_oid
+                .as_ref()
+                .is_some_and(|o| !o.bytes().all(|b| b == b'0'))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if linked.is_empty() {
+        return Ok(());
+    }
+    let keys: Vec<&str> = linked.iter().map(|&i| rows[i].event.key.as_str()).collect();
+    let mut landed: HashMap<String, (i64, Option<String>, Option<i64>)> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT c.event_key, count(*), max(CASE WHEN c.position = 0 THEN c.pr_state END),
+                        max(CASE WHEN c.position = 0 THEN c.pr_number END)
+                 FROM landed_commits c JOIN landed_events l ON l.event_key = c.event_key
+                 WHERE c.event_key IN (SELECT value FROM json_each(?1)) AND l.state = 'done'
+                 GROUP BY c.event_key",
+            )
+            .map_err(|e| Error::cache("prepare event landings", e))?;
+        let found = stmt
+            .query_map([json(&keys)?], |r| {
+                Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))
+            })
             .map_err(|e| Error::cache("read event landings", e))?;
-        if count > 0 {
+        for row in found {
+            let (key, link) = row.map_err(|e| Error::cache("read event landings", e))?;
+            landed.insert(key, link);
+        }
+    }
+    // The rows the landed sync did not link.
+    let mut ask = Vec::new();
+    for &i in &linked {
+        let row = &mut rows[i];
+        if let Some((count, state, number)) = landed.get(&row.event.key) {
             // A force push maps only its tip: how many commits it brought
             // is not known.
             if row.event.kind != "force_push" {
-                row.commits = Some(count as u64);
+                row.commits = Some(*count as u64);
             }
             match (state.as_deref(), number) {
                 (Some("pr"), Some(n)) => {
-                    row.pr = Some(positive(n, "PR number")?);
+                    row.pr = Some(positive(*n, "PR number")?);
                     continue;
                 }
                 // The host said: no PR.
@@ -2052,11 +2100,77 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
                 _ => {}
             }
         }
-        let repo = to_i64(row.event.repo_db_id, "repo ID")?;
-        row.pr = match only(&mut by_head, repo, &after)? {
-            Some(n) => Some(n),
-            None => only(&mut by_commit, repo, &after)?,
+        ask.push(i);
+    }
+    if ask.is_empty() {
+        return Ok(());
+    }
+    let commit_of = |row: &crate::events::FeedRow| -> Result<(i64, String)> {
+        Ok((
+            to_i64(row.event.repo_db_id, "repo ID")?,
+            row.event.after_oid.clone().unwrap_or_default(),
+        ))
+    };
+    // Each (repo, commit) with the one PR that holds it; two PRs (a
+    // stack) link none. CROSS JOIN keeps the asked commits outside: the
+    // planner otherwise reads every PR of the repo for each.
+    let only =
+        |sql: &str, wanted: &BTreeSet<(i64, String)>| -> Result<HashMap<(i64, String), u64>> {
+            let mut stmt = conn
+                .prepare_cached(sql)
+                .map_err(|e| Error::cache("prepare event PRs", e))?;
+            let found = stmt
+                .query_map([json(&wanted)?], |r| {
+                    Ok((
+                        (r.get(0)?, r.get(1)?),
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                })
+                .map_err(|e| Error::cache("read event PR", e))?;
+            let mut out = HashMap::new();
+            for row in found {
+                let (commit, prs, number) = row.map_err(|e| Error::cache("read event PR", e))?;
+                if prs == 1 {
+                    out.insert(commit, positive(number, "PR number")?);
+                }
+            }
+            Ok(out)
         };
+    let wanted = ask
+        .iter()
+        .map(|&i| commit_of(&rows[i]))
+        .collect::<Result<BTreeSet<_>>>()?;
+    let by_head = only(
+        "SELECT j.value ->> 0, j.value ->> 1, count(DISTINCT p.number), max(p.number)
+         FROM json_each(?1) j
+         CROSS JOIN pull_requests p
+           ON p.repo_db_id = j.value ->> 0 AND p.head_sha = j.value ->> 1
+         GROUP BY 1, 2",
+        &wanted,
+    )?;
+    let wanted: BTreeSet<_> = wanted
+        .into_iter()
+        .filter(|c| !by_head.contains_key(c))
+        .collect();
+    let by_commit = if wanted.is_empty() {
+        HashMap::new()
+    } else {
+        only(
+            "SELECT j.value ->> 0, j.value ->> 1, count(DISTINCT p.number), max(p.number)
+             FROM json_each(?1) j
+             CROSS JOIN pr_commits c ON c.oid = j.value ->> 1
+             CROSS JOIN pull_requests p ON p.pk = c.pr_pk AND p.repo_db_id = j.value ->> 0
+             GROUP BY 1, 2",
+            &wanted,
+        )?
+    };
+    for i in ask {
+        let commit = commit_of(&rows[i])?;
+        rows[i].pr = by_head
+            .get(&commit)
+            .or_else(|| by_commit.get(&commit))
+            .copied();
     }
     Ok(())
 }
@@ -2886,45 +3000,24 @@ fn landed_rows<P: rusqlite::Params>(
                     CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author ELSE p.author_login END,
                     CASE WHEN p.size_head = p.head_sha THEN p.additions END,
                     CASE WHEN p.size_head = p.head_sha THEN p.deletions END,
-                    CASE WHEN p.size_head = p.head_sha THEN p.changed_files END
+                    CASE WHEN p.size_head = p.head_sha THEN p.changed_files END,
+                    c.reverts_known, c.reverts_oid, t.pr_state, t.pr_number,
+                    t.oid IS NOT NULL OR tm.oid IS NOT NULL
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
              LEFT JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
              LEFT JOIN main_chain mc ON mc.repo_db_id = c.repo_db_id AND mc.oid = c.oid
              LEFT JOIN pull_requests p ON p.repo_db_id = c.repo_db_id AND p.number = c.pr_number
+             -- Revert links (NEX-69): only to a commit on the stored branch.
+             LEFT JOIN landed_commits t ON t.repo_db_id = c.repo_db_id AND t.oid = c.reverts_oid
+             LEFT JOIN main_chain tm ON tm.repo_db_id = c.repo_db_id AND tm.oid = c.reverts_oid
              {filter}
              ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC,
                       c.position ASC
              {limit}"
         ))
         .map_err(|e| Error::cache("prepare landed feed", e))?;
-    let mut runs_of = conn
-        .prepare_cached(
-            "SELECT run_id, workflow_id, name, event, head_sha, status, conclusion, attempt,
-                    created_at_ms, started_at_ms, updated_at_ms, failed_attempt
-             FROM workflow_runs WHERE repo_db_id = ?1 AND head_sha = ?2",
-        )
-        .map_err(|e| Error::cache("prepare landed runs", e))?;
-    // Revert links (NEX-69): only to a commit on the stored branch.
-    let mut reverts_of = conn
-        .prepare_cached(
-            "SELECT c.reverts_known, c.reverts_oid, t.pr_state, t.pr_number,
-                    t.oid IS NOT NULL OR m.oid IS NOT NULL
-             FROM landed_commits c
-             LEFT JOIN landed_commits t ON t.repo_db_id = c.repo_db_id AND t.oid = c.reverts_oid
-             LEFT JOIN main_chain m ON m.repo_db_id = c.repo_db_id AND m.oid = c.reverts_oid
-             WHERE c.repo_db_id = ?1 AND c.oid = ?2",
-        )
-        .map_err(|e| Error::cache("prepare landed reverts", e))?;
-    let mut reverted_by_of = conn
-        .prepare_cached(
-            "SELECT r.oid, r.pr_state, r.pr_number
-             FROM landed_commits r JOIN events e ON e.event_key = r.event_key
-             WHERE r.repo_db_id = ?1 AND r.reverts_oid = ?2
-             ORDER BY e.occurred_at_ms DESC, r.oid LIMIT 1",
-        )
-        .map_err(|e| Error::cache("prepare landed reverted by", e))?;
     let mut unread_of = conn
         .prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM landed_commits
@@ -2952,6 +3045,7 @@ fn landed_rows<P: rusqlite::Params>(
         ),
         Option<i64>,
         PrPart,
+        RevertPart,
     );
     // The PR's title, author and size (NEX-162).
     type PrPart = (
@@ -2961,6 +3055,9 @@ fn landed_rows<P: rusqlite::Params>(
         Option<i64>,
         Option<i64>,
     );
+    // What the commit reverts: read, its target, the target's PR, and
+    // whether the target is on the branch.
+    type RevertPart = (bool, Option<String>, Option<String>, Option<i64>, bool);
     let raw: Vec<Raw> = stmt
         .query_map(values, |r| {
             Ok((
@@ -2984,11 +3081,90 @@ fn landed_rows<P: rusqlite::Params>(
                 ),
                 r.get(14)?,
                 (r.get(15)?, r.get(16)?, r.get(17)?, r.get(18)?, r.get(19)?),
+                (r.get(20)?, r.get(21)?, r.get(22)?, r.get(23)?, r.get(24)?),
             ))
         })
         .map_err(|e| Error::cache("read landed feed", e))?
         .collect::<rusqlite::Result<_>>()
         .map_err(|e| Error::cache("read landed row", e))?;
+    // The runs of every row and the commits that revert them, in one
+    // statement each, not one per row (NEX-219).
+    let commits: Vec<(i64, &str)> = raw
+        .iter()
+        .map(|((_, oid, ..), (.., repo_id, _, _, _), ..)| (*repo_id, oid.as_str()))
+        .collect();
+    let commits = serde_json::to_string(&commits).map_err(|e| Error::Internal(e.to_string()))?;
+    // Each run, and whether ngt saw an earlier attempt of it fail.
+    let mut runs_of: std::collections::HashMap<(i64, String), Vec<(WorkflowRun, bool)>> =
+        Default::default();
+    {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT w.repo_db_id, w.run_id, w.workflow_id, w.name, w.event, w.head_sha,
+                        w.status, w.conclusion, w.attempt, w.created_at_ms, w.started_at_ms,
+                        w.updated_at_ms, w.failed_attempt
+                 FROM json_each(?1) j
+                 CROSS JOIN workflow_runs w
+                   ON w.repo_db_id = j.value ->> 0 AND w.head_sha = j.value ->> 1
+                 ORDER BY w.run_id",
+            )
+            .map_err(|e| Error::cache("prepare landed runs", e))?;
+        let found = stmt
+            .query_map([&commits], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    WorkflowRun {
+                        run_id: r.get::<_, i64>(1)? as u64,
+                        workflow_id: r.get::<_, i64>(2)? as u64,
+                        name: r.get(3)?,
+                        event: r.get(4)?,
+                        head_sha: r.get(5)?,
+                        status: r.get(6)?,
+                        conclusion: r.get(7)?,
+                        attempt: r.get::<_, i64>(8)? as u32,
+                        created_at_ms: r.get(9)?,
+                        started_at_ms: r.get(10)?,
+                        updated_at_ms: r.get(11)?,
+                    },
+                    r.get::<_, Option<i64>>(12)?.is_some(),
+                ))
+            })
+            .map_err(|e| Error::cache("read landed runs", e))?;
+        for row in found {
+            let (repo_id, run, failed) = row.map_err(|e| Error::cache("read landed run", e))?;
+            runs_of
+                .entry((repo_id, run.head_sha.clone()))
+                .or_default()
+                .push((run, failed));
+        }
+    }
+    // The newest landed commit that reverts each row.
+    let mut reverted_by_of: std::collections::HashMap<
+        (i64, String),
+        (String, String, Option<i64>),
+    > = Default::default();
+    {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT r.repo_db_id, r.reverts_oid, r.oid, r.pr_state, r.pr_number
+                 FROM json_each(?1) j
+                 CROSS JOIN landed_commits r
+                   ON r.repo_db_id = j.value ->> 0 AND r.reverts_oid = j.value ->> 1
+                 JOIN events e ON e.event_key = r.event_key
+                 WHERE r.reverts_oid IS NOT NULL
+                 ORDER BY e.occurred_at_ms DESC, r.oid",
+            )
+            .map_err(|e| Error::cache("prepare landed reverted by", e))?;
+        let found = stmt
+            .query_map([&commits], |r| {
+                Ok(((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?, r.get(4)?)))
+            })
+            .map_err(|e| Error::cache("read landed reverted by", e))?;
+        for row in found {
+            let (target, by) = row.map_err(|e| Error::cache("read landed reverted by", e))?;
+            reverted_by_of.entry(target).or_insert(by);
+        }
+    }
     let mut rows = Vec::with_capacity(raw.len());
     let mut results: std::collections::HashMap<i64, Results> = Default::default();
     // Per repo: a row stored before revert links exists (NEX-69).
@@ -3000,31 +3176,11 @@ fn landed_rows<P: rusqlite::Params>(
         (actor, pos, state, number, repo_id, push, queue, seq),
         retention_days,
         (pr_title, pr_author, additions, deletions, changed_files),
+        (known, target, t_state, t_number, on_branch),
     ) in raw
     {
-        // Each run, and whether ngt saw an earlier attempt of it fail.
-        let stored: Vec<(WorkflowRun, bool)> = runs_of
-            .query_map(params![repo_id, oid], |r| {
-                Ok((
-                    WorkflowRun {
-                        run_id: r.get::<_, i64>(0)? as u64,
-                        workflow_id: r.get::<_, i64>(1)? as u64,
-                        name: r.get(2)?,
-                        event: r.get(3)?,
-                        head_sha: r.get(4)?,
-                        status: r.get(5)?,
-                        conclusion: r.get(6)?,
-                        attempt: r.get::<_, i64>(7)? as u32,
-                        created_at_ms: r.get(8)?,
-                        started_at_ms: r.get(9)?,
-                        updated_at_ms: r.get(10)?,
-                    },
-                    r.get::<_, Option<i64>>(11)?.is_some(),
-                ))
-            })
-            .map_err(|e| Error::cache("read landed runs", e))?
-            .collect::<rusqlite::Result<_>>()
-            .map_err(|e| Error::cache("read landed run", e))?;
+        let key = (repo_id, oid.clone());
+        let stored = runs_of.remove(&key).unwrap_or_default();
         let retried: std::collections::HashSet<u64> = stored
             .iter()
             .filter(|(_, failed)| *failed)
@@ -3093,17 +3249,6 @@ fn landed_rows<P: rusqlite::Params>(
                 }
             }
         }
-        let (known, target, t_state, t_number, on_branch): (
-            bool,
-            Option<String>,
-            Option<String>,
-            Option<i64>,
-            bool,
-        ) = reverts_of
-            .query_row(params![repo_id, oid], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-            })
-            .map_err(|e| Error::cache("read landed reverts", e))?;
         let reverts = match (known, target) {
             (false, _) => RevertLink::Unknown,
             (true, Some(t)) if on_branch => RevertLink::Commit {
@@ -3112,13 +3257,7 @@ fn landed_rows<P: rusqlite::Params>(
             },
             (true, _) => RevertLink::None,
         };
-        let by: Option<(String, String, Option<i64>)> = reverted_by_of
-            .query_row(params![repo_id, oid], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
-            .optional()
-            .map_err(|e| Error::cache("read landed reverted by", e))?;
-        let reverted_by = match by {
+        let reverted_by = match reverted_by_of.remove(&key) {
             Some((o, state, number)) => RevertLink::Commit {
                 oid: o,
                 pr: pr_link(Some(state), number)?,

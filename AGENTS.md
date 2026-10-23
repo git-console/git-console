@@ -595,13 +595,27 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   that time on at every early return of its start function. Otherwise
   the loop wakes at once again and again: the paused test clock then
   never advances, and the test hangs (NEX-94).
-- An old, busy cache reads fast (NEX-114, release, Apple silicon,
-  2026-10-02): 30 repos, 90 days of events (108,000), 30 days of landed
-  commits with runs, 10,000 PRs: 44 MB. p95: list 0.4 ms, `:next` inputs
-  0.2 ms, activity 7 days 24 ms (90 days 34 ms), landed 1 day 12 ms (30
-  days 25 ms), search 11 ms (`an_old_busy_cache_reads_fast`, ignored; run
-  by hand). A PR opened during zephyr's 2,028-PR sync showed its detail
-  after 4.8 s: one search page, not the whole sync.
+- An old, busy cache reads fast (NEX-114, NEX-219, release, Apple
+  silicon, 2026-10-24): 30 repos, 90 days of events (108,000), 30 days of
+  landed commits with runs, 10,000 PRs: 44 MB, opened again so the
+  planner has statistics. p95: list 0.4 ms, `:next` inputs 0.2 ms,
+  activity 1 day 1.6 ms (7 days 9.3 ms, 90 days 46 ms), landed 1 day
+  4.9 ms (30 days 31 ms), CI board 15 ms, search 14 ms
+  (`an_old_busy_cache_reads_fast`, ignored; run by hand). A PR opened
+  during zephyr's 2,028-PR sync showed its detail after 4.8 s: one search
+  page, not the whole sync.
+- Feed reads do one statement per kind of fact, not one per row
+  (NEX-219): 2,000 rows times three link lookups cost 18 ms. Pass the
+  rows' keys as JSON and join `json_each`; put `CROSS JOIN` after it, or
+  the planner reads every PR of the repo for each key. A window filter
+  `?1 IS NULL OR col >= ?1` hides the range from the planner (it reads
+  every row); write `col >= coalesce(?1, <min>)`. A range over all rows
+  (90 days) costs about twice a scan, with or without statistics. A
+  plan that must not depend on statistics gets `INDEXED BY`: an agent's
+  page after a cursor walks `events_seq` and stops at the limit; with
+  big-table statistics the planner read every event and sorted it
+  (#258 review). Test plans on a fresh cache and on one with statistics
+  (fake `sqlite_stat1` rows, then `ANALYZE sqlite_schema`).
 - Speed where users are (NEX-93, release build, Apple silicon,
   2026-09-29). `ngt doctor` and `<state>/last-run.json` show your own.
   - Warm cache: cached rows in 3 ms, first frame at 5 ms.

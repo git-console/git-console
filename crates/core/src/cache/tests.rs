@@ -3209,6 +3209,97 @@ mod events {
         .unwrap()
     }
 
+    /// NEX-219: the activity feed's rows and counts search its window on
+    /// `events_time`. `?1 IS NULL OR …` hid the range from the planner:
+    /// the counts read every stored event, and the rows read them all
+    /// before the sort.
+    #[tokio::test]
+    async fn the_activity_feed_searches_its_window_by_time() {
+        let dir = Dir::new("events-plan");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 1, true, vec![pr(1, 1, "One", 1)]))
+            .await
+            .unwrap();
+        cache
+            .record_repo_events(
+                run((1..=50).map(|i| ev(i, NOW - i as i64)).collect(), "e", None),
+                NOW,
+                NOW,
+            )
+            .await
+            .unwrap();
+        let plans = cache
+            .read(|conn| {
+                let plan = |sql: &str, n: usize| -> Vec<String> {
+                    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+                    let values: Vec<Option<i64>> = vec![None; n];
+                    stmt.query_map(rusqlite::params_from_iter(values), |r| {
+                        r.get::<_, String>(3)
+                    })
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect()
+                };
+                Ok(vec![
+                    ("rows", plan(&read::feed_rows_sql(), 7)),
+                    ("counts", plan(&read::feed_counts_sql(), 8)),
+                ])
+            })
+            .await
+            .unwrap();
+        for (name, plan) in plans {
+            assert!(
+                plan.iter()
+                    .any(|l| l.starts_with("SEARCH e ") && l.contains("occurred_at_ms>?")),
+                "{name}: {plan:?}"
+            );
+            assert!(
+                !plan
+                    .iter()
+                    .any(|l| l == "SCAN e" || l.starts_with("SCAN e ")),
+                "{name}: {plan:?}"
+            );
+        }
+        // An agent's page after a cursor walks `seq` from it, also once
+        // the cache has statistics of a big events table: a time range
+        // there read every event and sorted it (#258 review).
+        let plan = cache
+            .call(|conn| {
+                conn.execute_batch(
+                    "ANALYZE;
+                     DELETE FROM sqlite_stat1 WHERE tbl = 'events';
+                     INSERT INTO sqlite_stat1 VALUES
+                       ('events', 'events_time', '108000 2'),
+                       ('events', 'events_seq', '108000 1'),
+                       ('events', 'events_repo_time', '108000 3600 2');
+                     ANALYZE sqlite_schema;",
+                )
+                .unwrap();
+                let mut stmt = conn
+                    .prepare(&format!(
+                        "EXPLAIN QUERY PLAN {}",
+                        read::event_page_sql(true)
+                    ))
+                    .unwrap();
+                let values: Vec<Option<i64>> = vec![None; 7];
+                Ok(stmt
+                    .query_map(rusqlite::params_from_iter(values), |r| {
+                        r.get::<_, String>(3)
+                    })
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect::<Vec<_>>())
+            })
+            .await
+            .unwrap();
+        assert!(
+            plan.iter().any(|l| l.contains("events_seq (seq>?)")),
+            "{plan:?}"
+        );
+        assert!(!plan.iter().any(|l| l.contains("TEMP B-TREE")), "{plan:?}");
+    }
+
     /// NEX-159: the bar's values come from the cache: every repo, the
     /// logins of PR authors and of event actors of the last 30 days
     /// (newest first, once each), and PRs, the one opened last first,
@@ -6414,6 +6505,12 @@ async fn an_old_busy_cache_reads_fast() {
         size(&db) as f64 / 1e6,
         size(&wal) as f64 / 1e6
     );
+    // A cache in use was opened many times, and each open records the
+    // planner's statistics (`PRAGMA optimize`). Read it as after a
+    // restart: without them the planner guesses (NEX-219).
+    drop(cache);
+    wait_until_closed(&db);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     let world: Vec<u64> = (1..=REPOS).collect();
     let mut slow = Vec::new();
     macro_rules! time {
@@ -6446,6 +6543,10 @@ async fn an_old_busy_cache_reads_fast() {
         mark_after: None,
     };
     time!(
+        "activity, 1 day",
+        cache.event_feed(feed(DAY), window(DAY), world.clone())
+    );
+    time!(
         "activity, 7 days",
         cache.event_feed(feed(7 * DAY), window(7 * DAY), world.clone())
     );
@@ -6464,6 +6565,10 @@ async fn an_old_busy_cache_reads_fast() {
     time!(
         "landed, 30 days",
         cache.landed_feed(landed(30), NOW - 30 * DAY, world.clone())
+    );
+    time!(
+        "CI board",
+        cache.ci_board(world.clone(), crate::session::LIST_LIMIT, NOW)
     );
     time!("search \"token\"", cache.search("token".into(), 50));
     // NEX-159: read after each sync and each event read.

@@ -925,6 +925,8 @@ only when the stored field of its own direction is 0.
     only evidence for "passed on retry": the runs list shows only the
     newest attempt. Indexes `pr_commits (oid)` and `pull_requests
     (repo_db_id, head_sha)` link an event to its PR by the pushed commit.
+    A feed reads these links, and a landed row's runs and reverts, for
+    all its rows in one statement each, not one per row (NEX-219).
 39. Landings deeper than one walk (schema step 39, NEX-175). One sync of
     a repo reads at most 10 history pages (100 commits each). A busy
     branch holds more in 30 days (vscode 2,450 commits, nixpkgs 16,475;

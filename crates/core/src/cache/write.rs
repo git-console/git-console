@@ -447,8 +447,20 @@ pub(super) fn record_section_fetch(
     Ok(result)
 }
 
+/// Run a write through the connection's statement cache. A write that
+/// loops over PRs, checks or comments then prepares each statement once,
+/// not once per row (NEX-219).
+fn execute_cached(
+    conn: &Connection,
+    sql: &str,
+    values: impl rusqlite::Params,
+) -> rusqlite::Result<usize> {
+    conn.prepare_cached(sql)?.execute(values)
+}
+
 fn add_member(tx: &Connection, section_key: &str, pk: i64, started: i64) -> Result<()> {
-    tx.execute(
+    execute_cached(
+        tx,
         "INSERT INTO section_members (section_key, pr_pk, first_seen_ms, last_seen_ms)
          VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (section_key, pr_pk) DO UPDATE SET
@@ -833,7 +845,8 @@ pub(super) fn record_pr_detail(
             .map_err(|e| Error::cache("replace checks", e))?;
     }
     for c in &d.checks {
-        tx.execute(
+        execute_cached(
+            &tx,
             "INSERT INTO pr_checks (pr_pk, check_key, kind, name, workflow, status, conclusion,
                                     started_at_ms, completed_at_ms, url, event)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -875,7 +888,8 @@ pub(super) fn record_pr_detail(
     for t in &d.threads {
         // NEX-33: not asked stays apart from "GitHub named none".
         let commit = d.thread_commits.get(&t.node_id);
-        tx.execute(
+        execute_cached(
+            &tx,
             "INSERT INTO review_threads (thread_node_id, pr_pk, path, line, original_line,
                                          start_line, diff_side, is_resolved, is_outdated,
                                          comments_total, viewer_can_resolve,
@@ -900,7 +914,8 @@ pub(super) fn record_pr_detail(
         )
         .map_err(|e| Error::cache("store thread", e))?;
         for c in &t.comments {
-            tx.execute(
+            execute_cached(
+                &tx,
                 "INSERT INTO review_comments (comment_db_id, thread_node_id, author_login,
                                               author_is_bot, body, created_at_ms, diff_hunk,
                                               author_association, state, is_minimized,
@@ -941,7 +956,8 @@ pub(super) fn record_pr_detail(
             .map_err(|e| Error::cache("drop gone commits", e))?;
         }
         for m in &c.messages {
-            tx.execute(
+            execute_cached(
+                &tx,
                 "INSERT INTO pr_commits (pr_pk, oid, message) VALUES (?1, ?2, ?3)
                  ON CONFLICT (pr_pk, oid) DO NOTHING",
                 params![pk, m.oid, m.message],
@@ -1053,7 +1069,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     let number = to_i64(pr.number, "PR number")?;
     let what = || format!("{}/{}#{}", host, pr.repo.full_name, pr.number);
 
-    tx.execute(
+    execute_cached(
+        tx,
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
          VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (repo_db_id) DO UPDATE SET
@@ -1071,7 +1088,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         ],
     )
     .map_err(|e| Error::cache(format!("store repo of {}", what()), e))?;
-    tx.execute(
+    execute_cached(
+        tx,
         "INSERT INTO repo_names (full_name, repo_db_id, first_seen_ms, last_seen_ms)
          VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (full_name, repo_db_id) DO UPDATE SET
@@ -1083,12 +1101,15 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
 
     // The stable key is (repo, number); the node ID is data (NEX-25).
     let existing: Option<(i64, i64, i64, Option<i64>)> = tx
-        .query_row(
+        .prepare_cached(
             "SELECT pk, updated_at_ms, fetched_at_ms, detail_fetched_at_ms
              FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
-            params![repo_id, number],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
+        .and_then(|mut s| {
+            s.query_row(params![repo_id, number], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+        })
         .optional()
         .map_err(|e| Error::cache(format!("look up {}", what()), e))?;
 
@@ -1099,7 +1120,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     let Some((pk, stored_updated, stored_fetched, stored_detail)) = existing else {
         let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
         let (known, mine, mine_at) = my_review_params(pr.details.as_ref());
-        tx.execute(
+        execute_cached(
+            tx,
             "INSERT INTO pull_requests (
                repo_db_id, number, node_id, title, body, author_login, author_is_bot,
                state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
@@ -1157,7 +1179,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     let fields_newer = pr.updated_at_ms > stored_updated
         || (pr.updated_at_ms == stored_updated && started >= stored_fetched);
     if fields_newer {
-        tx.execute(
+        execute_cached(
+            tx,
             "UPDATE pull_requests SET
                node_id = ?2, title = ?3, body = ?4, author_login = ?5, author_is_bot = ?6,
                state = ?7, is_draft = ?8, labels_json = ?9, comments_count = ?10,
@@ -1189,7 +1212,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
     if pr.details.is_some() && details_newer {
         let (review, ci, sha, detail_at) = details_params(pr.details.as_ref(), started);
         let (known, mine, mine_at) = my_review_params(pr.details.as_ref());
-        tx.execute(
+        execute_cached(
+            tx,
             // A fetch that did not ask for the viewer's review or the base
             // keeps what is stored: not asked is not "none" (NEX-53).
             // CI only moves forward (NEX-75): an answer that says no
@@ -1304,7 +1328,8 @@ fn record_stack(tx: &Connection, pk: i64, details: Option<&PrDetails>) -> Result
         return Ok(());
     };
     let place = stack.as_ref();
-    tx.execute(
+    execute_cached(
+        tx,
         "UPDATE pull_requests SET stack_known = 1, stack_number = ?2, stack_size = ?3,
                                   stack_position = ?4, stack_base = ?5
          WHERE pk = ?1",
@@ -1338,7 +1363,8 @@ fn record_size(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i
     };
     if let Some(size) = d.size {
         let n = |v: u64, what: &str| to_i64(v, what);
-        tx.execute(
+        execute_cached(
+            tx,
             "UPDATE pull_requests SET additions = ?2, deletions = ?3, changed_files = ?4,
                                       size_head = ?5, size_at_ms = ?6
              WHERE pk = ?1",
@@ -1355,7 +1381,8 @@ fn record_size(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i
         .map_err(|e| Error::cache("store the PR's size", e))?;
     }
     if let Some(mergeable) = d.mergeable {
-        tx.execute(
+        execute_cached(
+            tx,
             "UPDATE pull_requests SET mergeable = ?2, mergeable_head = ?3, mergeable_at_ms = ?4
              WHERE pk = ?1",
             params![
@@ -1375,7 +1402,8 @@ fn record_read(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i
         return Ok(());
     };
     // `older` in SQL: a stored time far ahead is from before a clock step.
-    tx.execute(
+    execute_cached(
+        tx,
         "UPDATE pull_requests SET read_by_viewer = ?2, read_by_viewer_at_ms = ?3
          WHERE pk = ?1
            AND (read_by_viewer_at_ms IS NULL OR ?3 >= read_by_viewer_at_ms
@@ -1404,7 +1432,8 @@ fn record_waiting(
     started: i64,
     w: &crate::provider::Waiting,
 ) -> Result<()> {
-    tx.execute(
+    execute_cached(
+        tx,
         "UPDATE pull_requests SET waiting_head = ?2, waiting_count = ?3, waiting_rollup = ?4,
                                   waiting_at_ms = ?5
          WHERE pk = ?1 AND (coalesce(waiting_at_ms, ?5) <= ?5 OR waiting_at_ms > ?5 + ?6)",
