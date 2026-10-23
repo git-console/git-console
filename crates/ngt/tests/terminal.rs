@@ -199,15 +199,16 @@ impl Pty {
             let Ok(chunk) = self.output.recv_timeout(left) else {
                 return false;
             };
+            let from = self.bytes.len();
+            self.screen.process(&chunk);
+            self.bytes.extend_from_slice(&chunk);
             // crossterm's keyboard probe ends with a device attributes query.
             if let Some(answer) = self.answer
-                && find(&chunk, b"\x1b[c").is_some()
+                && arrived(&self.bytes, from, b"\x1b[c")
             {
                 self.master.write_all(answer).unwrap();
             }
-            self.screen.process(&chunk);
-            self.bytes.extend_from_slice(&chunk);
-            if find(&chunk, b"\x1b[?2026l").is_some() && done(self.screen.screen()) {
+            if arrived(&self.bytes, from, b"\x1b[?2026l") && done(self.screen.screen()) {
                 return true;
             }
         }
@@ -258,6 +259,27 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+/// `marker` ends in the bytes from `from` on, also when a read split it:
+/// its start may lie in the bytes before (NEX-211). A frame's end marker
+/// split over two reads was missed, and the test then took a later frame.
+fn arrived(bytes: &[u8], from: usize, marker: &[u8]) -> bool {
+    let start = from.saturating_sub(marker.len() - 1);
+    find(&bytes[start..], marker).is_some()
+}
+
+/// NEX-211: a marker found whole, split over two reads, or not yet whole.
+#[test]
+fn a_marker_split_over_two_reads_is_found() {
+    let end = b"\x1b[?2026l";
+    let bytes = [b"frame".as_slice(), end].concat();
+    for cut in 1..end.len() {
+        assert!(arrived(&bytes, 5 + cut, end), "cut at {cut}");
+    }
+    assert!(arrived(&bytes, 0, end));
+    assert!(!arrived(&bytes, bytes.len(), end), "nothing new");
+    assert!(!arrived(&bytes[..bytes.len() - 1], 3, end), "not whole yet");
+}
+
 fn row(screen: &vt100::Screen, n: u16) -> String {
     screen.rows(0, COLS).nth(usize::from(n)).unwrap_or_default()
 }
@@ -268,6 +290,15 @@ const FIRST_ROW: u16 = 3;
 /// The list row drawn in reverse video: the selection.
 fn selected(screen: &vt100::Screen) -> Option<u16> {
     (FIRST_ROW..ROWS).find(|&r| screen.cell(r, 1).is_some_and(|c| c.inverse()))
+}
+
+/// The fixture's first PR, on the list's first row; each next row holds
+/// the next number.
+const FIRST_NUMBER: u64 = 10_000;
+
+/// The selected row shows `number` (`"#10001 "`).
+fn shows_selected(screen: &vt100::Screen, number: &str) -> bool {
+    selected(screen).is_some_and(|r| row(screen, r).contains(number))
 }
 
 fn shows_the_list(screen: &vt100::Screen) -> bool {
@@ -515,12 +546,15 @@ fn a_key_reaches_the_screen_within_budget() {
         // Type as a person does: the frame limit (120 per second) must not
         // count.
         pty.until(Duration::from_millis(20), |_| false);
-        let before = pty.screen.screen().contents_formatted();
         let start = Instant::now();
         pty.master.write_all(b"j").unwrap();
+        // The key's frame selects the next PR, also once the list
+        // scrolls: any changed screen (a sync's frame) is not the key's.
+        let next = format!("#{} ", FIRST_NUMBER + i as u64 + 1);
         assert!(
-            pty.until(Duration::from_secs(2), |s| s.contents_formatted() != before),
-            "key {i}: the screen did not change"
+            pty.until(Duration::from_secs(2), |s| shows_selected(s, &next)),
+            "key {i}: {next} not selected:\n{}",
+            pty.screen.screen().contents()
         );
         times.push(start.elapsed());
     }
@@ -531,6 +565,76 @@ fn a_key_reaches_the_screen_within_budget() {
     eprintln!(
         "key to frame: median {median:?}, p95 {p95:?}, max {:?}",
         times[KEYS - 1]
+    );
+    assert!(p95 < KEY_BUDGET, "p95 {p95:?} ≥ {KEY_BUDGET:?}");
+}
+
+/// The number of the selected PR on screen.
+fn selected_number(screen: &vt100::Screen) -> Option<u64> {
+    let text = row(screen, selected(screen)?);
+    let digits: String = text
+        .split('#')
+        .nth(1)?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// NEX-211: keys typed faster than frames, at 60 a second, as a held key
+/// repeats. Each key reaches the screen within the budget, timed to the
+/// first frame that selects its PR or one after it (a frame may hold
+/// several keys), and the last frame selects the last key's PR.
+#[test]
+fn a_burst_of_keys_reaches_the_screen_within_budget() {
+    let _one_at_a_time = serial();
+    const BURST: usize = 30;
+    let sb = Sandbox::new("burst");
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    // Let the start settle: the session's first updates, the probe.
+    pty.until(Duration::from_millis(500), |_| false);
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::with_capacity(BURST)));
+    let writer = {
+        let (mut master, sent) = (pty.master.try_clone().unwrap(), sent.clone());
+        std::thread::spawn(move || {
+            for _ in 0..BURST {
+                master.write_all(b"j").unwrap();
+                sent.lock().unwrap().push(Instant::now());
+                std::thread::sleep(Duration::from_micros(16_667));
+            }
+        })
+    };
+    let times = std::cell::RefCell::new(Vec::with_capacity(BURST));
+    let last = FIRST_NUMBER + BURST as u64;
+    let done = pty.until(Duration::from_secs(5), |s| {
+        let now = Instant::now();
+        let reached = selected_number(s).map_or(0, |n| n.saturating_sub(FIRST_NUMBER) as usize);
+        let sent = sent.lock().unwrap();
+        let mut times = times.borrow_mut();
+        while times.len() < reached.min(sent.len()) {
+            let at = sent[times.len()];
+            times.push(now - at);
+        }
+        times.len() == BURST
+    });
+    writer.join().unwrap();
+    assert!(
+        done,
+        "#{last} never selected:\n{}",
+        pty.screen.screen().contents()
+    );
+    // A frame after the last one would move nothing: nothing is left over.
+    pty.until(Duration::from_millis(200), |_| false);
+    assert_eq!(selected_number(pty.screen.screen()), Some(last));
+    let (status, _) = pty.quit();
+    assert_eq!(status, Some(0));
+    let mut times = times.into_inner();
+    times.sort();
+    let (median, p95) = (times[BURST / 2], times[BURST * 95 / 100]);
+    eprintln!(
+        "burst key to frame: median {median:?}, p95 {p95:?}, max {:?}",
+        times[BURST - 1]
     );
     assert!(p95 < KEY_BUDGET, "p95 {p95:?} ≥ {KEY_BUDGET:?}");
 }

@@ -95,6 +95,26 @@ pub fn pr(i: u64) -> PrSummary {
 /// bytes away.
 pub type Sink = Terminal<CrosstermBackend<io::Sink>>;
 
+/// The review queue as a finished sync sends it, holding `prs`.
+pub fn review_queue(prs: Vec<PrSummary>) -> Update {
+    Update::Section(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(SyncStatus {
+            last_attempt_at_ms: NOW,
+            last_synced_at_ms: Some(NOW),
+            last_synced_end_ms: None,
+            complete: Some(true),
+            read_all: Some(true),
+            total: Some(prs.len() as u64),
+            last_error: None,
+            next_allowed_at_ms: None,
+            hidden: None,
+            waiting_error: None,
+        }),
+        prs,
+    })
+}
+
 /// The app showing a full list at 200x50, with its first frame drawn.
 pub fn app_with_full_list() -> (App, Sink) {
     // Moving and jumping send no commands; the receiver is not needed.
@@ -113,22 +133,7 @@ pub fn app_with_full_list() -> (App, Sink) {
         label: "speed@github.com".into(),
         previous: None,
     });
-    app.update(&Update::Section(SectionView {
-        key: ngt_core::session::Section::review_queue().key,
-        sync: Some(SyncStatus {
-            last_attempt_at_ms: NOW,
-            last_synced_at_ms: Some(NOW),
-            last_synced_end_ms: None,
-            complete: Some(true),
-            read_all: Some(true),
-            total: Some(LIST_LIMIT as u64),
-            last_error: None,
-            next_allowed_at_ms: None,
-            hidden: None,
-            waiting_error: None,
-        }),
-        prs: (0..LIST_LIMIT as u64).map(pr).collect(),
-    }));
+    app.update(&review_queue((0..LIST_LIMIT as u64).map(pr).collect()));
     let mut term = Terminal::with_options(
         CrosstermBackend::new(io::sink()),
         TerminalOptions {

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Run ngt in tmux for a long time and record how it holds up (NEX-211).
+# Local only: CI has no account and no hour to spare.
+#
+#   scripts/soak [minutes] [ngt binary]     (default: 60, target/release/ngt)
+#
+# Each cycle opens the views a reviewer uses (the list, a PR, its diff,
+# activity, landed, :next, :ci) and goes back. Once a minute it writes a
+# row to soak.csv: the time, RSS, CPU time, wakeups in 10 idle seconds
+# (idle wakeups on macOS, context switches on Linux), and the size of the
+# cache and its WAL. At the
+# end it copies last-run.json. It records numbers only, never the screen:
+# the session reads your own account, which can hold private repos.
+#
+# Scratch directories keep your own cache and config apart. The config
+# lists public repos only; the built-in :next searches still read your
+# review queue.
+set -euo pipefail
+
+minutes=${1:-60}
+ngt=${2:-target/release/ngt}
+[ -x "$ngt" ] || { echo "no ngt at $ngt: cargo build --release --locked -p ngt" >&2; exit 1; }
+ngt=$(cd "$(dirname "$ngt")" && pwd)/$(basename "$ngt")
+command -v tmux >/dev/null || { echo "tmux is needed" >&2; exit 1; }
+
+dir=$(mktemp -d "${TMPDIR:-/tmp}/ngt-soak.XXXXXX")
+mkdir -p "$dir/config" "$dir/cache" "$dir/state" "$dir/bin"
+cat >"$dir/config/config.toml" <<'EOF'
+[[sections]]
+title = "cli"
+query = "repo:cli/cli is:pr is:open"
+
+[changes]
+repos = ["cli/cli", "ratatui/ratatui"]
+
+[alerts]
+on = []
+EOF
+# Never a real browser (AGENTS.md): `o` would open one.
+printf '#!/bin/sh\necho "$@" >> "%s/browser.log"\n' "$dir" >"$dir/bin/browser"
+chmod +x "$dir/bin/browser"
+
+session=ngt-soak-$$
+# An agent's variables make ngt refuse the TUI (NEX-82).
+tmux new-session -d -s "$session" -x 160 -y 45 \
+  "env -u CLAUDECODE -u CLAUDE_CODE -u AI_AGENT -u CLAUDE_CODE_CHILD_SESSION \
+   NGT_CONFIG_DIR='$dir/config' NGT_CACHE_DIR='$dir/cache' NGT_STATE_DIR='$dir/state' \
+   GH_TELEMETRY=0 GH_BROWSER='$dir/bin/browser' NGT_NO_UPDATE_NOTIFIER=1 '$ngt'"
+trap 'tmux kill-session -t "$session" 2>/dev/null || true' EXIT
+sleep 3
+pid=$(tmux list-panes -t "$session" -F '#{pane_pid}')
+# tmux starts a shell for the command on some systems: take ngt itself.
+child=$(pgrep -P "$pid" ngt || true)
+[ -n "$child" ] && pid=$child
+
+keys() { for k in "$@"; do tmux send-keys -t "$session" "$k"; sleep 1; done; }
+cycle() {
+  keys Enter d j j j Escape Escape          # a PR, its diff, back
+  keys A j j Escape L j j Escape            # activity, landed
+  tmux send-keys -t "$session" -l ":next"; keys Enter j Escape
+  tmux send-keys -t "$session" -l ":ci"; keys Enter j Escape
+  keys j k
+}
+
+# Wakeups while ngt idles, over 10 seconds: macOS counts idle wakeups
+# (top's IDLEW over two samples), Linux context switches.
+idle_wakeups() {
+  if [ "$(uname)" = Darwin ]; then
+    top -l 2 -s 10 -pid "$1" -stats idlew | tail -1 | tr -d ' '
+  else
+    local a b
+    a=$(awk '/ctxt_switches/ {n += $2} END {print n}' "/proc/$1/status")
+    sleep 10
+    b=$(awk '/ctxt_switches/ {n += $2} END {print n}' "/proc/$1/status")
+    echo $((b - a))
+  fi
+}
+size() { [ -f "$1" ] && wc -c <"$1" | tr -d ' ' || echo 0; }
+
+csv="$dir/soak.csv"
+echo "minute,rss_kb,cpu_time,idle_wakeups_10s,cache_bytes,wal_bytes" >"$csv"
+end=$(( $(date +%s) + minutes * 60 ))
+minute=0
+while [ "$(date +%s)" -lt "$end" ]; do
+  kill -0 "$pid" 2>/dev/null || { echo "ngt ended early; see $dir/state/logs" >&2; exit 1; }
+  started=$(date +%s)
+  cycle
+  read -r rss cpu < <(ps -o rss=,time= -p "$pid")
+  db=$(find "$dir/cache" -name cache.db | head -1)
+  echo "$minute,$rss,$cpu,$(idle_wakeups "$pid"),$(size "$db"),$(size "$db-wal")" >>"$csv"
+  minute=$((minute + 1))
+  # The rest of the minute idle: idle wakeups count here.
+  left=$(( started + 60 - $(date +%s) ))
+  [ "$left" -gt 0 ] && sleep "$left"
+done
+tmux send-keys -t "$session" q
+sleep 2
+cp "$dir/state/last-run.json" "$dir/" 2>/dev/null || true
+echo "numbers in $csv; last run in $dir/last-run.json; logs in $dir/state/logs"

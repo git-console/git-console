@@ -85,6 +85,72 @@ fn a_filter_keystroke_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// The selected row's text on a 200x50 frame: the row in reverse video.
+fn selected_row(app: &ngt_tui::app::App) -> Option<String> {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    term.draw(|f| app.render(f)).unwrap();
+    let buf = term.backend().buffer();
+    (0..50).find_map(|y| {
+        let reversed = buf[(1, y)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED);
+        reversed.then(|| (0..200).map(|x| buf[(x, y)].symbol()).collect())
+    })
+}
+
+/// NEX-211: a sync's page of 1,000 PRs arrives while the user has a `/`
+/// filter and a selection: the arrival (the update and its frame) fits
+/// the budget, and the selection stays on its PR. Each page puts a new PR
+/// that the filter takes above the chosen one, so the PR's place moves.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_section_arriving_under_a_filter_and_a_selection_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    for key in "/refresh 12"
+        .chars()
+        .map(KeyCode::Char)
+        .chain([KeyCode::Enter])
+    {
+        app.handle_key(KeyEvent::from(key));
+    }
+    for _ in 0..3 {
+        app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+    }
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let chosen = selected_row(&app).expect("a selected row");
+    let mut prs: Vec<_> = (0..ngt_core::session::LIST_LIMIT as u64)
+        .map(queue::pr)
+        .collect();
+    let mut times = Vec::new();
+    for page in 0..20u64 {
+        // A new PR with "12" in its number, updated last: the top row.
+        let mut new = queue::pr(1_120 + page);
+        new.updated_at_ms = queue::NOW + 1 + page as i64;
+        prs.insert(0, new);
+        prs.truncate(ngt_core::session::LIST_LIMIT);
+        let update = queue::review_queue(prs.clone());
+        let start = Instant::now();
+        app.update(&update);
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+        assert_eq!(
+            selected_row(&app).as_deref(),
+            Some(chosen.as_str()),
+            "page {page}: the selection left its PR"
+        );
+    }
+    let mut sorted = times.clone();
+    sorted.sort();
+    eprintln!(
+        "section under a filter: first {:?}, median {:?}, max {:?}",
+        times[0],
+        sorted[sorted.len() / 2],
+        sorted[sorted.len() - 1]
+    );
+    within_budget("section under a filter", times);
+}
+
 /// NEX-159: the state tokens (`ci:`, `review:`, `is:conflict`, `org:`,
 /// `|`) filter 1,000 rows with drafts hidden and repaint within the frame
 /// budget. `ci:` reads the CI as shown, which checks the retention.
@@ -1316,6 +1382,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
+    let first_arrival = arrivals[0];
     arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
@@ -1335,7 +1402,10 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
     let arrival = arrivals[arrivals.len() / 2];
-    eprintln!("ci view: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    let last_arrival = arrivals[arrivals.len() - 1];
+    eprintln!(
+        "ci view: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
+    );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
@@ -1434,6 +1504,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
+    let first_arrival = arrivals[0];
     arrivals.sort();
     let keys = [
         KeyCode::Down,
@@ -1454,7 +1525,10 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
     let arrival = arrivals[arrivals.len() / 2];
-    eprintln!("search: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    let last_arrival = arrivals[arrivals.len() - 1];
+    eprintln!(
+        "search: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
+    );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
@@ -1578,6 +1652,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
+    let first_arrival = arrivals[0];
     arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
@@ -1597,7 +1672,10 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
     let arrival = arrivals[arrivals.len() / 2];
-    eprintln!("ci board: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    let last_arrival = arrivals[arrivals.len() - 1];
+    eprintln!(
+        "ci board: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
+    );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
@@ -1728,6 +1806,7 @@ fn job_log_budget(text: String) {
             start.elapsed()
         })
         .collect();
+    let first_arrival = arrivals[0];
     arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
@@ -1749,7 +1828,10 @@ fn job_log_budget(text: String) {
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
     let arrival = arrivals[arrivals.len() / 2];
-    eprintln!("log view: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    let last_arrival = arrivals[arrivals.len() - 1];
+    eprintln!(
+        "log view: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
+    );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
@@ -1803,6 +1885,7 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
+    let first_arrival = arrivals[0];
     arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
@@ -1823,7 +1906,10 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
     let arrival = arrivals[arrivals.len() / 2];
-    eprintln!("next: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    let last_arrival = arrivals[arrivals.len() - 1];
+    eprintln!(
+        "next: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
+    );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
@@ -1861,6 +1947,7 @@ fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
+    let first_arrival = arrivals[0];
     arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
@@ -1881,7 +1968,10 @@ fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
     let arrival = arrivals[arrivals.len() / 2];
-    eprintln!("doctor: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    let last_arrival = arrivals[arrivals.len() - 1];
+    eprintln!(
+        "doctor: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
+    );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
@@ -2035,6 +2125,7 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
+    let first_arrival = arrivals[0];
     arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
@@ -2054,8 +2145,9 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
     let arrival = arrivals[arrivals.len() / 2];
+    let last_arrival = arrivals[arrivals.len() - 1];
     eprintln!(
-        "overlap: {} groups grouped in {grouping:?}; arrival median {arrival:?}; key to frame: \
+        "overlap: {} groups grouped in {grouping:?}; arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: \
          median {median:?}, p99 {p99:?}",
         map.groups.len()
     );
@@ -2215,6 +2307,7 @@ fn a_keystroke_in_a_full_tree_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
+    let first_arrival = arrivals[0];
     arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
@@ -2238,7 +2331,10 @@ fn a_keystroke_in_a_full_tree_repaints_within_budget() {
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
     let arrival = arrivals[arrivals.len() / 2];
-    eprintln!("tree: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    let last_arrival = arrivals[arrivals.len() - 1];
+    eprintln!(
+        "tree: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
+    );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");

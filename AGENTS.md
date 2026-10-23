@@ -170,6 +170,20 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   Any test that needs an `NGT_DEBUG_*` override gets the same
   `cfg_attr(not(debug_assertions), ignore)`: the speed gates job runs
   `terminal.rs` in release (NEX-191).
+- Terminal tests find a frame's end (`ESC[?2026l`) and the probe
+  (`ESC[c`) across reads (`arrived`, NEX-211): a marker split over two
+  reads was missed before. A key test waits for the frame that shows
+  the key's effect (the selected PR), never for any changed screen: a
+  sync's frame passed it. `scripts/soak [minutes]` runs ngt in tmux on
+  your own account and writes RSS, CPU, idle wakeups, cache and WAL size
+  per minute (numbers only, never the screen). One hour on 2026-10-23
+  (release, Apple silicon, live account, public sections): RSS 37 to
+  58 MB with no growth, 0.64 CPU s a minute (median), cache 2.7 to
+  8.1 MB, WAL at most 1.8 MB. 2,555 frames, p95 2.7 ms; the 23 over
+  16 ms all spent it writing to tmux (draw at most 11 ms, write up to
+  299 ms). Keys p95 9.3 ms, 51 of 1,498 over 16 ms. Idle wakeups (top's
+  IDLEW) were 34 to 42 per 10 s with the live session and 0 with no
+  account: the NEX-150 figure below does not hold; the cause is open.
 - A wall-clock gate in the debug check job needs a debug bound
   (`KEY_BUDGET`, NEX-214): a shared runner made five debug starts take
   44 to 231 ms with no change. Prove an order with the log instead of a
@@ -604,9 +618,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Speed under load (NEX-150, release, Apple silicon, 2026-10-10). Keys
   written at 30 and 60 a second without waiting for frames, on a PTY,
   quiet or during a section sync: median 2 ms, p95 under 4 ms to the
-  screen, and every run ended on the right PR and filter. A reader that
+  screen, and every run ended on the right PR. Its filter check was the
+  harness's own fault (tmux read Esc and `/` as Alt+`/`; all 12 raw
+  samples say `filter_right: false`), so it proved nothing about the
+  filter (NEX-211). `a_burst_of_keys_reaches_the_screen_within_budget`
+  now checks a 60-a-second burst in every CI run: each key timed to the
+  first frame that selects its PR or a later one. A reader that
   drains 80 KB/s coalesces a burst into fewer frames (one 340 ms frame,
-  no backlog). Idle: 3 to 4 wakeups and under 0.15 CPU s a minute, 30 MB.
+  no backlog). Idle: 3 to 4 wakeups and under 0.15 CPU s a minute, 30 MB
+  (not reproduced by the NEX-211 soak, see above).
   An hour cycling views in tmux: RSS 37 to 52 MB, no growth.
   Reads waited for the write before them when one thread ran the cache:
   the daily prune held them about 0.5 s at 10,000 PRs. Since NEX-187 a
