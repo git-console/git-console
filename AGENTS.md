@@ -379,6 +379,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   rulesets. Required check names are therefore free to change.
 - CI minutes: each job bills by the started minute (budget in ADR 0009).
   Add steps to an existing job; add a job only with a reason.
+- `ci.yml` skips changes to docs and markdown only, except `skills/**`
+  and `docs/specs/schema.json`: the binary builds the skill in, and a
+  test reads the schema (NEX-204). A new file under `docs/` or a new
+  markdown file that a build or test reads goes into its `paths` too.
 - macOS has no `timeout` command. A hung session test ends through its own
   30 s watchdog.
 - `INSTA_UPDATE=always` can leave `.snap.new` files from an earlier failing

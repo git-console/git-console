@@ -1,12 +1,15 @@
 name: CI
 
 # Code checks. A change to docs only skips them; audit.yml still runs.
+# The skill's files are built into the binary, and the records schema is
+# a test's golden file: a change to them runs the checks (NEX-204). A
+# later pattern wins, so the last two include those files again.
 on:
   pull_request:
-    paths-ignore: ["docs/**", "**.md"]
+    paths: ["**", "!docs/**", "!**.md", "skills/**", "docs/specs/schema.json"]
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "**.md"]
+    paths: ["**", "!docs/**", "!**.md", "skills/**", "docs/specs/schema.json"]
 
 permissions:
   contents: read
