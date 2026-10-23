@@ -756,6 +756,89 @@ fn a_result_over_the_limit_is_refused_whole() {
             .unwrap()
             .contains("Ask for less")
     );
+    // A plan has no limit to lower: its advice is the shell.
+    let plan = args(json!({ "kind": "ci_rerun", "pr": "o/r#1" }));
+    let e = text(&now(call(&run, "pr_write_plan", &plan, opts(true, false))));
+    assert_eq!(e["error"]["code"], "usage", "{e}");
+    let fix = e["error"]["remediation"].as_str().unwrap();
+    assert!(fix.starts_with("Nothing was sent."), "{fix}");
+    assert!(!fix.contains("Ask for less"), "{fix}");
+}
+
+/// A write's result holds its body. A body too large for a result is
+/// refused before anything runs, by the plan and by the send alike: a
+/// send that went out and then failed for its size made an agent send
+/// it again (NEX-210).
+#[test]
+fn a_body_too_large_for_a_result_is_refused_before_anything_runs() {
+    let ran = std::cell::Cell::new(0);
+    let run = |_: Cli| {
+        ran.set(ran.get() + 1);
+        std::future::ready(Ok(Printed {
+            text: r#"{"meta":{},"items":[],"end":{}}"#.to_owned(),
+            status: 0,
+        }))
+    };
+    // 33,000 characters, far under the host's 65,536, but 66,002 bytes
+    // of JSON.
+    let body = "é".repeat(33_000);
+    for (tool, extra) in [
+        ("pr_write_plan", json!({})),
+        ("pr_write_send", json!({ "plan_id": "p1.abc.0123" })),
+    ] {
+        let mut a = args(json!({ "kind": "comment", "pr": "o/r#1", "body": body }));
+        a.extend(args(extra));
+        let e = text(&now(call(&run, tool, &a, opts(true, true))));
+        assert_eq!(e["error"]["code"], "usage", "{tool}: {e}");
+        assert!(
+            e["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("nothing was read or sent"),
+            "{tool}: {e}"
+        );
+        assert_eq!(ran.get(), 0, "{tool} ran");
+    }
+    // Quotes and newlines count as JSON escapes them.
+    let quoted = "\"\n".repeat(BODY_MAX_BYTES / 4 + 1);
+    let a = args(json!({ "kind": "comment", "pr": "o/r#1", "body": quoted }));
+    let e = text(&now(call(&run, "pr_write_plan", &a, opts(true, true))));
+    assert_eq!(e["error"]["code"], "usage", "{e}");
+    assert_eq!(ran.get(), 0);
+    // The largest body that fits runs.
+    let fits = "x".repeat(BODY_MAX_BYTES - 2);
+    let a = args(json!({ "kind": "comment", "pr": "o/r#1", "body": fits }));
+    let result = now(call(&run, "pr_write_plan", &a, opts(true, true)));
+    assert_eq!(result.is_error, Some(false), "{result:?}");
+    assert_eq!(ran.get(), 1);
+}
+
+/// Once a write was sent, its result reaches the agent whole, whatever
+/// its size: "too large" after a send reads as "nothing happened", and
+/// the agent sends it again (NEX-210).
+#[test]
+fn a_sent_write_is_never_refused_for_its_size() {
+    let record = json!({
+        "meta": {},
+        "items": [{ "outcome": "sent", "body": "x".repeat(RESULT_MAX_BYTES) }],
+        "end": { "sent": true },
+    });
+    let run = |_: Cli| {
+        std::future::ready(Ok(Printed {
+            text: record.to_string(),
+            status: 0,
+        }))
+    };
+    let a =
+        args(json!({ "kind": "comment", "pr": "o/r#1", "body": "hi", "plan_id": "p1.abc.0123" }));
+    let result = now(call(&run, "pr_write_send", &a, opts(true, true)));
+    assert_eq!(result.is_error, Some(false), "{result:?}");
+    let v = result.structured_content.expect("a structured result");
+    assert_eq!(v["items"][0]["outcome"], "sent");
+    assert_eq!(v["end"]["sent"], true);
+    // A read over the limit is still refused.
+    let result = now(call(&run, "landed", &args(json!({})), opts(true, true)));
+    assert_eq!(result.is_error, Some(true));
 }
 
 #[test]

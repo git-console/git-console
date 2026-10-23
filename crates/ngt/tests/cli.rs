@@ -2141,7 +2141,7 @@ mod mcp {
     fn debug_logs_hold_no_host_text() {
         // A module of rmcp named on its own too (NEX-181): the longest
         // target wins in the filter, and targets match by string prefix
-        // (`rmcp:`), so each must be capped as well.
+        // (`rmcp:`), so each must be turned off as well.
         let levels = ["debug", "info,rmcp::service=debug", "info,rmcp:=debug"];
         for (i, level) in levels.into_iter().enumerate() {
             let sb = Sandbox::new(&format!("mcp-debug-log-{i}"));
@@ -2800,6 +2800,72 @@ mod mcp {
         let log = sb.log_text();
         assert!(log.contains("host_refused"), "{log}");
         assert!(!log.contains("Head branch"), "host text in the log: {log}");
+    }
+
+    /// NEX-210: a body under GitHub's 65,536 characters can be too large
+    /// for a tool result. A CLI plan's plan_id works in pr_write_send:
+    /// the send went out, then failed for its size, and a retry sent it
+    /// again. Now plan and send refuse it before anything is read.
+    #[test]
+    fn a_body_too_large_for_a_result_is_never_sent_through_mcp() {
+        let sb = Sandbox::new("mcp-large-body");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let body = "é".repeat(33_000);
+        let dry = sb.run(&["--json", "pr", "comment", PR, "--body", &body], &env);
+        assert_eq!(dry.status.code(), Some(6), "the CLI has no such limit");
+        let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+        let plan_id = plan["meta"]["plan_id"].as_str().unwrap().to_owned();
+        let asked = gh.requests().len();
+
+        let mut c = Client::start(&sb, &["--allow-writes"], &env);
+        c.initialize();
+        let plan_args = serde_json::json!({ "kind": "comment", "pr": PR, "body": body });
+        let send = with(&plan_args, serde_json::json!({ "plan_id": plan_id }));
+        for (tool, args) in [("pr_write_plan", &plan_args), ("pr_write_send", &send)] {
+            for _ in 0..2 {
+                let e = error_line(&c.call(tool, args.clone()));
+                assert_eq!(e["error"]["code"], "usage", "{tool}: {e}");
+                assert!(
+                    e["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("nothing was read or sent"),
+                    "{tool}: {e}"
+                );
+            }
+        }
+        assert_eq!(gh.requests().len(), asked, "{:?}", gh.requests());
+        assert!(gh.mutations().is_empty(), "nothing was sent");
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+        assert!(!sb.log_text().contains("éééé"), "client text in the log");
+    }
+
+    /// NEX-210: rmcp's start error quotes the client's first message. A
+    /// session that does not start logs fixed words only.
+    #[test]
+    fn a_session_that_does_not_start_logs_no_client_text() {
+        let marker = "PRIVATE_FIRST_MESSAGE_MUST_NOT_BE_LOGGED";
+        let firsts = [
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": { "requestId": marker, "reason": marker, "_meta": { "m": marker } }
+            }),
+            serde_json::json!({ "jsonrpc": "2.0", "id": marker, "result": { "text": marker } }),
+        ];
+        for (i, first) in firsts.into_iter().enumerate() {
+            let sb = Sandbox::new(&format!("mcp-no-start-{i}"));
+            let mut c = Client::start(&sb, &[], &[("NGT_LOG", "trace")]);
+            c.send(first);
+            let (_, _, stderr) = c.finish();
+            let log = sb.log_text();
+            assert!(log.contains("did not start"), "{i}: {log}\n{stderr}");
+            assert!(!log.contains(marker), "{i}: client text in the log:\n{log}");
+            assert!(!stderr.contains(marker), "{i}: client text on stderr");
+        }
     }
 
     /// Read-only mode wins over --allow-writes: the send tool is listed

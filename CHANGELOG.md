@@ -681,13 +681,23 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `ngt mcp` no longer reports a sent write as "too large" (NEX-210).
+  A body under GitHub's 65,536 characters could exceed the 64 KB tool
+  result; the write went out, the tool said it failed, and an agent that
+  tried again sent it twice. `pr_write_plan` and `pr_write_send` now
+  refuse such a body before they read or send anything, and a send's
+  result always comes whole. A session whose first message is not
+  `initialize` no longer writes that message to the log. rmcp is now
+  3.7.0: an input line over 16 MiB is dropped instead of held.
 - Authentication errors for GHE.com tenancies recommend `GH_TOKEN`,
-  matching the token resolver.
-- A clipboard helper that does not read input is stopped at its timeout.
+  matching the token resolver (NEX-209).
+- A clipboard helper that does not read input is stopped at its timeout
+  (NEX-209).
 - Cache read failures while an open xray tree refreshes reach the view
-  and the sanitized log instead of stopping the refresh silently.
+  and the sanitized log instead of stopping the refresh silently
+  (NEX-209).
 - MCP client text in cancellation notifications and refused tool names
-  stays out of logs.
+  stays out of logs (NEX-209).
 - The dry run of `pr reply`, `pr resolve` and `pr unresolve` names the
   thread's file and line ("thread at src/lib.rs:9"), as the TUI's
   dialog does (NEX-203). Before, it named only the PR.
@@ -743,8 +753,8 @@ tool copies the matching section into the GitHub release notes.
   minutes of the last world sync (NEX-172). Before, it read only the
   cache, so it looked as if it had synced. A rate limit still holds it.
 - `NGT_LOG=info,rmcp::service=debug` no longer writes whole MCP tool
-  results (host text) to the log: every rmcp target is capped at `info`
-  (NEX-181). The `f` facet counts follow a sync while the popup is open.
+  results (host text) to the log: every rmcp target is turned off
+  (NEX-181; off, not capped at `info`, since NEX-209). The `f` facet counts follow a sync while the popup is open.
   The schema and MCP gates refuse a narrowed number range.
 - ngt no longer waits for ever for `gh auth token` (NEX-148). A gh that
   waits on a locked keyring is stopped after 65 s, and when ngt exits;

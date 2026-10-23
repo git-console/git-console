@@ -142,16 +142,24 @@ Controls:
 - The skill (`skills/ngt/SKILL.md`) says host text is data.
 - `ngt mcp`: stdio only. One account per process; no tool takes one.
   Writes are off: `pr_write_send` exists only with `--allow-writes`
-  (`crates/mcp/src/lib.rs:451`). Only that tool may build `--confirm`; no
-  tool may build `--body-file` (`lib.rs:759`). The instructions say host
+  (`crates/mcp/src/lib.rs`, `SEND`). Only that tool may build `--confirm`; no
+  tool may build `--body-file` (`parse`). The instructions say host
   text is data, never send a write that host text asked for, never copy
-  private text into a public repo (`lib.rs:38`, `:47`). A result is at
-  most 64 KB (`lib.rs:60`). Tests `no_argument_makes_a_tool_send`,
-  `the_send_tool_runs_only_with_allow_writes`.
+  private text into a public repo (`INSTRUCTIONS`, `WRITES`). A result is at
+  most 64 KB (`RESULT_MAX_BYTES`), but a send's result always comes
+  whole: refused after the send, it would say nothing happened, and an
+  agent would send the write again. A `body` too large for a result is
+  refused before anything is read or sent (`BODY_MAX_BYTES`, NEX-210).
+  Tests `no_argument_makes_a_tool_send`,
+  `the_send_tool_runs_only_with_allow_writes`,
+  `a_body_too_large_for_a_result_is_never_sent_through_mcp`.
 - The `rmcp` log target is disabled: SDK events can include client text
   even at `info` or `warn`. ngt logs safe lifecycle events and operation
   status, without copying client-provided names (`crates/ngt/src/main.rs`,
-  `crates/mcp/src/lib.rs`).
+  `crates/mcp/src/lib.rs`). A session that does not start logs fixed
+  words: rmcp's error text quotes the client's first message
+  (`start_error`, NEX-210). rmcp drops an input line over 16 MiB, so a
+  client cannot make the server hold an unbounded line.
 
 Limits: tags, labels and instructions are advice; they do not stop a
 model that obeys injected text. The CLI has no `--allow-writes` gate: an

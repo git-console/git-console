@@ -39,6 +39,7 @@ client, no auth.
 - The binary caps the `rmcp` log target at `info`, whatever `NGT_LOG`
   says: rmcp logs every request and whole tool results at `debug`, and
   results hold host text (ADR 0008: host text never reaches the log).
+  (Superseded 2026-10-23: the target is off; see the last note.)
 
 What it adds to `Cargo.lock`:
 
@@ -148,3 +149,17 @@ Alternatives:
   conversation, so the cap still guards it: a new tool raises it only
   with its measured size here.
 
+## Note 2026-10-23: rmcp 3.7.0, logs off, write results (NEX-209, NEX-210)
+- rmcp is 3.7.0 (from 3.5.1). Its stdio reader drops an input line over
+  16 MiB (`DEFAULT_MAX_LINE_LENGTH`, rust-sdk #1049) without an answer;
+  before, a line grew the buffer without a limit (a 500 MB line: 2.6 GB
+  RSS). No API change for ngt; the Linux build adds `libc`, already in
+  the lock.
+- Every `rmcp` log target is off, not capped at `info`: rmcp logs
+  cancellation reasons and metadata (client text) at `info`. rmcp's
+  start error quotes the client's first message, so ngt logs fixed
+  words for it (`start_error`).
+- A send's result is never refused for its size. A write's `body` over
+  `BODY_MAX_BYTES` (56 KiB of JSON) is refused before anything is read
+  or sent: GitHub's limit counts characters, and a refused result after
+  a send made an agent send the write twice.

@@ -472,7 +472,8 @@ An MCP server on stdin and stdout, for MCP clients. The client starts
 `ngt mcp` and sends JSON-RPC lines; the server ends when the client
 closes stdin (exit 0). It speaks the `initialize` handshake (protocol
 2024-11-05 to 2025-11-25) and the stateless revision 2026-07-28 (rmcp
-3.5.0). Stdio only: there is no HTTP transport.
+3.7.0). Stdio only: there is no HTTP transport. One JSON-RPC line holds
+at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
 
 - **One tool per command.** Each tool builds the command line of its CLI
   command, parses it with the CLI's parser and runs the CLI's code with
@@ -510,7 +511,13 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
   every record the tool returns has them.
 - **Size.** A result holds at most 64 KB (about 16,000 tokens). A larger
   one is refused whole with a `usage` error that says how to ask for
-  less (or to run the command in a shell), never cut. `activity` returns 50 rows by default and at most 100
+  less (or to run the command in a shell), never cut. A write's result
+  holds its `body`, so `pr_write_plan` and `pr_write_send` refuse a
+  `body` over 56 KB of JSON (57,344 bytes, `BODY_MAX_BYTES`; quotes, newlines and
+  other escapes count as JSON writes them) with `usage`, before they
+  read or send anything (NEX-210): GitHub's limit counts characters,
+  and 33,000 `é` are 66,000 bytes. A result of `pr_write_send` is never
+  refused for its size: after a send it says what was sent. `activity` returns 50 rows by default and at most 100
   (`limit`); `search` 20 PRs by default and at most 50; `max_bytes` of
   `pr_threads` and `ci_failures` is 32 KB by default and at most 48 KB.
 - **Errors** are results with `isError: true` and one text block: the

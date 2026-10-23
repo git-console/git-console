@@ -312,14 +312,23 @@ where
         let Some(report) = &src.write else {
             return Err(Error::Internal("the write was not planned".into()));
         };
+        // After a send, the result must reach the caller: an error here
+        // reads as "nothing was sent", and a retry sends again (NEX-210).
+        // Trust labels it cannot read are `unknown`.
+        let vis = match src.cache.visibility().await {
+            Ok(vis) => vis,
+            Err(e) if report.outcome.is_some() => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "repo visibility unread after a send: {}",
+                    e.log_text()
+                );
+                ngt_core::records::Visibility::default()
+            }
+            Err(e) => return Err(e),
+        };
         return Ok(Printed {
-            text: feeds::write(
-                report,
-                out,
-                &src.account,
-                src.now_ms,
-                &src.cache.visibility().await?,
-            ),
+            text: feeds::write(report, out, &src.account, src.now_ms, &vis),
             status: report.exit_status(),
         });
     }

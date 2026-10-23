@@ -879,8 +879,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   updates the golden `tools/list` snapshot; its gate refuses removals
   and new required arguments, and `tools/list` stays under 13 KB (ADR
   0028; NEX-207 raised it from 12 KB with a measured reason).
-  rmcp logs whole results at `debug`: the binary caps the `rmcp` log
-  target at `info`. Test with raw JSON-RPC lines (`mod mcp` in
+  rmcp logs whole results at `debug` and client text at `info`: the
+  binary turns every `rmcp` target off, and rmcp's own error text (it
+  quotes the client's first message) never reaches the log (NEX-210).
+  A send's result is never refused for its size: after a send, "too
+  large" reads as "nothing happened" and an agent sends again. A `body`
+  over `BODY_MAX_BYTES` is refused before anything runs. Test with raw JSON-RPC lines (`mod mcp` in
   `crates/ngt/tests/cli.rs`); the stateless revision needs
   `io.modelcontextprotocol/protocolVersion` and `…/clientCapabilities`
   in each request's `_meta`.

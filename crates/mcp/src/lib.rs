@@ -29,7 +29,7 @@ use rmcp::model::{
     JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
     ToolAnnotations,
 };
-use rmcp::service::RequestContext;
+use rmcp::service::{QuitReason, RequestContext, ServerInitializeError};
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
 
@@ -58,6 +58,12 @@ pub fn instructions(allow_writes: bool) -> String {
 /// Claude Code's default limit of 25,000 tokens for a tool result. A
 /// larger result is refused with the way to ask for less, never cut.
 pub const RESULT_MAX_BYTES: usize = 64 * 1024;
+
+/// The most bytes of JSON a write's `body` may take. A write's result
+/// holds the body once, beside about 1 KB of other fields; this leaves
+/// 8 KiB for them. The host's limit counts characters (65,536), so a
+/// body under it can still be too large for a result (NEX-210).
+pub const BODY_MAX_BYTES: usize = RESULT_MAX_BYTES - 8 * 1024;
 
 /// `activity`: rows per call (the CLI: 500, at most 2,000).
 const ACTIVITY_LIMIT: (u64, u64) = (50, 100);
@@ -849,8 +855,29 @@ pub struct Options {
     pub allow_writes: bool,
 }
 
+/// The refusal of a `body` over [`BODY_MAX_BYTES`], or `None`. It
+/// comes before the command runs, so the plan and the send refuse the
+/// same bodies and neither reads GitHub first.
+fn body_too_large(args: &JsonObject) -> Option<CallToolResult> {
+    let body = args.get("body").and_then(Value::as_str)?;
+    let bytes = serde_json::to_string(body).map_or(usize::MAX, |s| s.len());
+    (bytes > BODY_MAX_BYTES).then(|| {
+        let line = json!({ "error": {
+            "code": "usage",
+            "message": format!(
+                "`body` takes {bytes} bytes as JSON, more than the {BODY_MAX_BYTES} a write's result can hold; nothing was read or sent"
+            ),
+            "remediation": "Shorten the text, or split it into two writes.",
+        }});
+        failed(line.to_string())
+    })
+}
+
 /// A tool call: its result, or an `isError` result with the CLI's error
-/// line. A result over [`RESULT_MAX_BYTES`] is refused, never cut.
+/// line. A read's result over [`RESULT_MAX_BYTES`] is refused, never
+/// cut. A send's result always comes whole: refused after the send, it
+/// would say nothing happened, and an agent would send the write again
+/// (NEX-210). [`body_too_large`] keeps it under the limit.
 pub async fn call<R, Fut>(run: &R, name: &str, args: &JsonObject, opts: Options) -> CallToolResult
 where
     R: Fn(Cli) -> Fut,
@@ -866,6 +893,10 @@ where
             return failed(error_text(&e, gh_on_path));
         }
     };
+    if let Some(refused) = body_too_large(args) {
+        tracing::info!(tool = name, "tool call refused: body too large");
+        return refused;
+    }
     let printed = match run(cli).await {
         Ok(p) => p,
         Err(e) => {
@@ -878,7 +909,13 @@ where
             return failed(error_text(&e, gh_on_path));
         }
     };
-    if printed.text.len() > RESULT_MAX_BYTES {
+    if sends && printed.text.len() > RESULT_MAX_BYTES {
+        tracing::warn!(
+            tool = name,
+            bytes = printed.text.len(),
+            "a send's result is over the limit; it goes out whole"
+        );
+    } else if printed.text.len() > RESULT_MAX_BYTES {
         tracing::info!(
             tool = name,
             bytes = printed.text.len(),
@@ -890,7 +927,11 @@ where
                 "the result holds {} bytes, more than the {RESULT_MAX_BYTES} a tool result may hold",
                 printed.text.len()
             ),
-            "remediation": "Ask for less: a smaller limit or max_bytes, a shorter since, one repo, or fewer fields. Or run the ngt command in a shell: it has no such limit.",
+            "remediation": if name == "pr_write_plan" {
+                "Nothing was sent. Run the ngt command in a shell to plan and send this write: it has no such limit."
+            } else {
+                "Ask for less: a smaller limit or max_bytes, a shorter since, one repo, or fewer fields. Or run the ngt command in a shell: it has no such limit."
+            },
         }});
         return failed(line.to_string());
     }
@@ -975,13 +1016,41 @@ where
     let service = Server::new(run, opts)
         .serve(rmcp::transport::stdio())
         .await
-        .map_err(|e| Error::Internal(format!("the MCP session did not start: {e}")))?;
-    let reason = service
-        .waiting()
-        .await
-        .map_err(|e| Error::Internal(format!("the MCP server stopped: {e}")))?;
-    tracing::info!(?reason, "MCP session ended");
+        .map_err(|e| {
+            Error::Internal(format!(
+                "the MCP session did not start: {}",
+                start_error(&e)
+            ))
+        })?;
+    // A task's panic message can quote what it worked on: name the kind
+    // only.
+    let reason = match service.waiting().await {
+        Ok(QuitReason::Closed) => "closed",
+        Ok(QuitReason::Cancelled) => "cancelled",
+        Ok(_) => "the server task failed",
+        Err(_) => return Err(Error::Internal("the MCP server task failed".into())),
+    };
+    tracing::info!(reason, "MCP session ended");
     Ok(())
+}
+
+/// Why a session did not start, in fixed words. rmcp's own text quotes
+/// the client's first message (`ExpectedInitializeRequest`), and client
+/// text never reaches the log (NEX-210).
+fn start_error(e: &ServerInitializeError) -> &'static str {
+    match e {
+        ServerInitializeError::ExpectedInitializeRequest(_) => {
+            "the client's first message was not initialize"
+        }
+        ServerInitializeError::ConnectionClosed(_) => {
+            "the client closed the connection before initialize"
+        }
+        ServerInitializeError::UnexpectedInitializeResponse(_)
+        | ServerInitializeError::InitializeFailed(_) => "initialize failed",
+        ServerInitializeError::TransportError { .. } => "reading or writing stdio failed",
+        ServerInitializeError::Cancelled => "cancelled",
+        _ => "an unknown error",
+    }
 }
 
 #[cfg(test)]

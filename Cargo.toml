@@ -59,7 +59,7 @@ two-face = { version = "0.5.2", default-features = false, features = ["syntect-f
 # ADR 0027: PR descriptions. No default features: no HTML writer, no getopts.
 pulldown-cmark = { version = "0.13.4", default-features = false }
 # ADR 0028: `ngt mcp`. The server over stdio only; no macros, no HTTP.
-rmcp = { version = "3.5.0", default-features = false, features = ["server", "transport-io"] }
+rmcp = { version = "3.7.0", default-features = false, features = ["server", "transport-io"] }
 
 # Tests only
 insta = { version = "1.48.0", features = ["json"] }
