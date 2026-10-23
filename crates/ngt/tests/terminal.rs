@@ -417,6 +417,12 @@ fn a_dropped_terminal_leaves_no_ngt_behind() {
 /// set-ups, serial consoles, test harnesses). crossterm's probe waited 2 s
 /// before the first frame. ngt paints first, stops waiting after 250 ms,
 /// and then reads keys.
+///
+/// The log proves the order on any runner: the first frame comes before
+/// the probe gives up. The time is the cold start budget in release (the
+/// speed gates job); a debug build on a shared runner took 185 to 231 ms
+/// in three of five starts with no change in ngt (NEX-214), so there it
+/// is the stall gate.
 #[test]
 fn a_terminal_that_never_answers_still_starts_at_once() {
     let _one_at_a_time = serial();
@@ -427,6 +433,7 @@ fn a_terminal_that_never_answers_still_starts_at_once() {
     assert_eq!(warm.quit().0, Some(0));
     let mut times = Vec::new();
     for run in 0..5 {
+        sb.clear_log();
         let start = Instant::now();
         let mut pty = Pty::spawn(&sb);
         pty.answer = None;
@@ -439,14 +446,26 @@ fn a_terminal_that_never_answers_still_starts_at_once() {
         // Keys work once the probe stopped waiting.
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(pty.quit().0, Some(0), "run {run}");
+        let log = sb.log();
+        let at = |what: &str| log.find(what);
+        let (frame, gave_up) = (
+            at("phase=\"first_frame\""),
+            at("no answer to the terminal probe in time"),
+        );
+        assert!(
+            frame.is_some() && gave_up.is_some() && frame < gave_up,
+            "run {run}: the first frame waited for the probe:\n{log}"
+        );
     }
     times.sort();
     let median = times[times.len() / 2];
     eprintln!("silent terminal, start to list: {times:?}");
-    assert!(
-        median < MEDIAN_BUDGET,
-        "median {median:?} ≥ {MEDIAN_BUDGET:?}"
-    );
+    let budget = if cfg!(debug_assertions) {
+        P95_BUDGET
+    } else {
+        MEDIAN_BUDGET
+    };
+    assert!(median < budget, "median {median:?} ≥ {budget:?}");
 }
 
 /// NEX-114: a key typed at the first frame, before the keyboard probe's

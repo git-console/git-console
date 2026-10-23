@@ -170,6 +170,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   Any test that needs an `NGT_DEBUG_*` override gets the same
   `cfg_attr(not(debug_assertions), ignore)`: the speed gates job runs
   `terminal.rs` in release (NEX-191).
+- A wall-clock gate in the debug check job needs a debug bound
+  (`KEY_BUDGET`, NEX-214): a shared runner made five debug starts take
+  44 to 231 ms with no change. Prove an order with the log instead of a
+  clock: the silent-terminal test checks that `phase="first_frame"`
+  comes before the probe's "no answer … in time" line.
 - Snooze fingerprints use CI at its stored read time, including waiting
   workflows. The host rollup alone can stay green while shown CI changes.
 - SQLite gives its `-wal` and `-shm` files the main file's mode. Create the
