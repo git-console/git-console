@@ -10562,6 +10562,50 @@ mod xray {
         assert_eq!(state.lanes_of("pr_commits"), [Lane::User]);
     }
 
+    /// A cache failure after a fresh detail must reach the open tree.
+    #[tokio::test(start_paused = true)]
+    async fn a_followup_cache_failure_reaches_the_tree() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-followup-cache-failure").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock() - 60_000, with_head(&oid('b')))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        let (release, gate) = oneshot::channel();
+        *state.detail_gate.lock().unwrap() = Some(gate);
+        state
+            .details
+            .lock()
+            .unwrap()
+            .push_back(Ok(with_head(&oid('c'))));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let shown = run.until(|u| tree(u).is_some()).await;
+        assert_eq!(tree(&shown), Some((Some(oid('b')), false, 0)));
+        let conn = rusqlite::Connection::open(cache.path()).unwrap();
+        conn.execute_batch("ALTER TABLE pr_commit_lists RENAME TO pr_commit_lists_gone")
+            .unwrap();
+        release.send(()).unwrap();
+        let answer = run
+            .until(|u| matches!(u, Update::XrayFailed { .. } | Update::DetailFailed { .. }))
+            .await;
+        conn.execute_batch("ALTER TABLE pr_commit_lists_gone RENAME TO pr_commit_lists")
+            .unwrap();
+        assert!(
+            matches!(answer, Update::XrayFailed { oid: None, ref message, .. } if message.contains("cache")),
+            "{answer:?}"
+        );
+        assert!(state.commit_list_calls.lock().unwrap().is_empty());
+    }
+
     /// A commit's files that arrive while the commits are read again say
     /// so: the view keeps "reading", and only the commits' answer ends it.
     #[tokio::test(start_paused = true)]

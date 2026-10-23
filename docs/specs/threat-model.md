@@ -46,8 +46,9 @@ Controls:
 - The token is a `SecretString`. One place exposes it: the
   `Authorization` header, marked sensitive
   (`crates/github/src/client.rs:513-518`). `Token`'s `Debug` prints
-  `[redacted]`. ngt never writes the token to disk or into a child's
-  environment.
+  `[redacted]`. ngt never writes the token to disk or injects the resolved
+  token into a child's environment. Children can inherit token variables
+  already in the user's environment; see T7.
 - Requests go only to URLs ngt builds: the host's GraphQL endpoint
   (`client.rs:974`) and REST paths that `checked_path` accepts (no other
   host, no `.` or `..` segment, no `\`; `client.rs:117`). https only; no
@@ -147,8 +148,10 @@ Controls:
   private text into a public repo (`lib.rs:38`, `:47`). A result is at
   most 64 KB (`lib.rs:60`). Tests `no_argument_makes_a_tool_send`,
   `the_send_tool_runs_only_with_allow_writes`.
-- The `rmcp` log target is capped at `info`: at `debug` rmcp logs whole
-  results (`crates/ngt/src/main.rs:372`).
+- The `rmcp` log target is disabled: SDK events can include client text
+  even at `info` or `warn`. ngt logs safe lifecycle events and operation
+  status, without copying client-provided names (`crates/ngt/src/main.rs`,
+  `crates/mcp/src/lib.rs`).
 
 Limits: tags, labels and instructions are advice; they do not stop a
 model that obeys injected text. The CLI has no `--allow-writes` gate: an
@@ -292,7 +295,8 @@ Controls:
 
 Limits: gh and openers are found on `PATH`; whoever controls `PATH`,
 `EDITOR` or `GH_BROWSER` controls what runs (the user's environment).
-Children inherit ngt's environment, with `GH_TOKEN` when the user set it.
+Children inherit ngt's environment, including `GH_TOKEN` only when the user
+set it; ngt never adds the token it resolved from `gh` to a child environment.
 The editor has no time limit.
 
 ## T8. Supply chain

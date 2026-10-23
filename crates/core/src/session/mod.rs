@@ -3311,17 +3311,35 @@ impl<P: Provider + Send + Sync> Session<P> {
             return None;
         }
         let (cache, _) = self.shown.clone()?;
-        let pr = cache.get_pr(id.clone()).await.ok()??;
-        let head = pr
-            .summary
-            .details
-            .as_ref()
-            .and_then(|d| d.head_sha.clone())?;
-        let stored = cache.xray(id.clone()).await.ok()?;
-        if stored.commits.is_some_and(|l| l.head_oid == head) {
-            return None;
+        let needed: Result<Option<String>> = async {
+            let Some(pr) = cache.get_pr(id.clone()).await? else {
+                return Ok(None);
+            };
+            let Some(head) = pr
+                .summary
+                .details
+                .as_ref()
+                .and_then(|d| d.head_sha.as_ref())
+            else {
+                return Ok(None);
+            };
+            let stored = cache.xray(id.clone()).await?;
+            Ok((!stored.commits.is_some_and(|l| &l.head_oid == head)).then_some(pr.node_id))
         }
-        self.read_commits(id.clone(), pr.node_id, user)
+        .await;
+        match needed {
+            Ok(Some(node_id)) => self.read_commits(id.clone(), node_id, user),
+            Ok(None) => None,
+            Err(error) => {
+                // Use the normal completion path to log the error and tell
+                // the open tree why its commits could not be refreshed.
+                let id = id.clone();
+                let path = cache.path().to_owned();
+                Some(Box::pin(
+                    async move { Done::XrayRead(id, path, Err(error)) },
+                ))
+            }
+        }
     }
 
     /// One commit's files, in the user lane: the user unfolded it.

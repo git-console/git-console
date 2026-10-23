@@ -156,6 +156,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   sides.
 
 ## Learned so far
+- MCP dependency logs can contain client text even at INFO/WARN (cancellation
+  reasons, metadata and request IDs). Keep `rmcp` logs disabled; log only
+  validated static tool names in ngt. Test the real binary at INFO and DEBUG.
+- Child stdin can fill a pipe before a timeout loop starts. Send input on
+  a worker so the caller can enforce the deadline, kill and reap the child.
 - Test both manual and daily pruning when you check that private text
   leaves the file. Both paths must rewrite the FTS indexes in the prune
   transaction. A partial commit list cannot prove that a cached commit

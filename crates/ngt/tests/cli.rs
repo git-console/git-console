@@ -2167,6 +2167,44 @@ mod mcp {
         }
     }
 
+    /// SDK notifications and unknown tool names can contain copied host
+    /// text. No log level may write that text to disk.
+    #[test]
+    fn mcp_client_text_stays_out_of_logs() {
+        let levels = [
+            "info",
+            "trace",
+            "info,rmcp::service=trace",
+            "info,rmcp:=trace",
+        ];
+        for (i, level) in levels.into_iter().enumerate() {
+            let sb = Sandbox::new(&format!("mcp-client-text-log-{i}"));
+            let mut c = Client::start(&sb, &[], &[("NGT_LOG", level)]);
+            c.initialize();
+            let marker = "PRIVATE_CLIENT_TEXT_MUST_NOT_BE_LOGGED";
+            c.send(serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": {
+                    "requestId": marker,
+                    "reason": marker,
+                    "_meta": { "client_text": marker }
+                }
+            }));
+            let result = c.call(marker, serde_json::json!({}));
+            assert_eq!(result["isError"], true, "{result}");
+            let (status, _, stderr) = c.finish();
+            assert_eq!(status, Some(0), "{stderr}");
+            let log = sb.log_text();
+            assert!(log.contains("MCP server started"), "{log}");
+            assert!(log.contains("tool call refused"), "{log}");
+            assert!(
+                !log.contains(marker),
+                "{level}: client text in the log:\n{log}"
+            );
+        }
+    }
+
     /// The stateless revision (2026-07-28): no handshake; each request
     /// carries its protocol version and the client's capabilities.
     #[test]

@@ -862,7 +862,7 @@ where
     let cli = match line.and_then(|line| parse(&line, sends)) {
         Ok(cli) => cli,
         Err(e) => {
-            tracing::info!(tool = name, code = e.code().as_str(), "tool call refused");
+            tracing::info!(code = e.code().as_str(), "tool call refused");
             return failed(error_text(&e, gh_on_path));
         }
     };

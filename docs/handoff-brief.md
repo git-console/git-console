@@ -34,7 +34,7 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Local storage | Locked | rusqlite, SQLite WAL, FTS5 | Cache is the source of truth for rendering; network only updates the cache |
 | First host | Locked | GitHub, via existing `gh` auth | GitLab second through the provider protocol; Azure DevOps, GHE, Gitea later |
 | Human-first, agent-usable | Locked | TUI, CLI and MCP share one core and one command grammar | The CLI is built. `ngt skill install` writes the agent skill for Claude Code, Codex and Copilot (NEX-164) |
-| MCP server | Decided 2026-10-05 | Not deferred: a small MCP server over the same core follows soon after the CLI work (NEX-174) | Founder, NEX-164. rmcp, stdio only, read-only by default, writes through the plan and `--confirm` rule. `ngt skill install` prints the client setup lines; it never edits other tools' config. Phase 1 built (ADR 0028): `ngt mcp` with seven read tools and `pr_write_plan`; `--allow-writes` with `pr_write_send` is phase 2 |
+| MCP server | Decided 2026-10-05 | Not deferred: a small MCP server over the same core follows soon after the CLI work (NEX-174) | Founder, NEX-164. rmcp, stdio only, read-only by default, writes through the plan and `--confirm` rule. `ngt skill install` prints the client setup lines; it never edits other tools' config. Built (ADR 0028): `ngt mcp` exposes read tools and `pr_write_plan`; `--allow-writes` adds `pr_write_send`. The current tool list is in `docs/specs/cli.md` |
 | Name | Open | Working title "next-gen tui" | Needs: short, lowercase, non-host-specific; crates.io, GitHub org and domain free together |
 | Licence | Open | Undecided | Report 3 proposes MIT OR Apache-2.0 with DCO; needs its own research before launch |
 | Multi-host as core wedge vs later delighter | Open | Design for it, ship GitHub only | Validate demand before investing in a second provider |
@@ -99,7 +99,7 @@ Every front-end goes through core; providers are the only code that talks to a h
 | Runtime | tokio multi-thread; main thread renders; `tokio::select!` over crossterm events, worker results and a render tick | Never block the render loop on I/O |
 | UI | ratatui 0.30+, crossterm backend, small internal component trait | Immediate mode with an Elm-style state store; mitigates the known composability pain |
 | Widgets | tui-input for one-line inputs (command bar, filter); `$EDITOR` for comment text (ADR 0018); lists, scrolling and text are our own components | Few dependencies; a widget crate is added only with an ADR when a view needs it |
-| Storage | rusqlite bundled, WAL, FTS5 external-content table via triggers (ADR 0010), unicode61 tokenizer, BM25 | Instant offline search; one dedicated DB thread (ADR 0011) |
+| Storage | rusqlite bundled, WAL, FTS5 external-content table via triggers (ADR 0010), unicode61 tokenizer, BM25 | Instant offline search; one writer thread and one read-only thread, each with its own connection (ADR 0029) |
 | Schema | One cache per account (ADR 0010); tables and rules in `docs/specs/cache-schema.md` | Stable IDs (ADR 0006); invariants live in the schema |
 | Sync | One session worker per account; GraphQL search for sections (ADR 0013) and PR detail (ADR 0017); REST with `If-None-Match` for activity and Actions runs; a shared schedule across processes (ADR 0015); backoff on 403/429 honoring the reset time | GitHub 304s with auth do not count against the primary limit; GraphQL has no ETags; GitLab.com allows about 2,000 req/min |
 | Diffs | Patches from REST (doc 18); word-level changes in reverse video (ADR 0021); syntax colour with syntect + two-face from the file text (doc 23, NEX-72) | Large agent PRs must stay smooth |
@@ -128,8 +128,8 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:next` (view: NEX-64 part 2) | `tool next --json` (built, NEX-64) | `next` (built, NEX-174) | read |
 | `:pulse` | `tool pulse --json` | `pulse` | read |
 | `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
-| `v` on a PR (ADR 0019) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` (dry run, built, NEX-174); `pr_write_send` later | write, confirmed |
-| `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` (dry run, built, NEX-174); `pr_write_send` later | write, confirmed |
+| `v` on a PR (ADR 0019) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
+| `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
 | `m` in list or PR view (ADR 0019) | `tool pr merge <id> [--confirm <plan_id>]` (built, NEX-167) | `pr_write_plan` / `pr_write_send`, kind `merge` (built, NEX-167) | write, confirmed, only when ready |
 | `x` in PR view (ADR 0019) | `tool pr close\|reopen <id> [--confirm <plan_id>]` (built, NEX-167) | `pr_write_plan` / `pr_write_send`, kinds `close`, `reopen` (built, NEX-167) | write, confirmed |
 | `R` in PR view (ADR 0019) | `tool pr request-review <id> <login> [--confirm <plan_id>]` (built, NEX-45; anyone the repo can assign: NEX-167) | `pr_write_plan` / `pr_write_send`, kind `request_review` | write, confirmed |

@@ -681,6 +681,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Authentication errors for GHE.com tenancies recommend `GH_TOKEN`,
+  matching the token resolver.
+- A clipboard helper that does not read input is stopped at its timeout.
+- Cache read failures while an open xray tree refreshes reach the view
+  and the sanitized log instead of stopping the refresh silently.
+- MCP client text in cancellation notifications and refused tool names
+  stays out of logs.
 - The dry run of `pr reply`, `pr resolve` and `pr unresolve` names the
   thread's file and line ("thread at src/lib.rs:9"), as the TUI's
   dialog does (NEX-203). Before, it named only the PR.

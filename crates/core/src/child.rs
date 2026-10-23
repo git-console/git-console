@@ -93,10 +93,19 @@ pub fn run(
         }
         _ => None,
     };
-    // The input closes at the end of this statement: the program sees EOF.
+    // A clipboard tool can stop reading before the whole input fits in
+    // its pipe. Write on a separate thread so the deadline still kills
+    // and reaps the child. Dropping stdin after the write sends EOF.
     let written = match (child.stdin.take(), input) {
-        (Some(mut stdin), Some(text)) => stdin.write_all(text),
-        _ => Ok(()),
+        (Some(mut stdin), Some(text)) => {
+            let text = text.to_vec();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(stdin.write_all(&text));
+            });
+            Some(rx)
+        }
+        _ => None,
     };
     let status = loop {
         match child.try_wait() {
@@ -120,7 +129,12 @@ pub fn run(
             };
         }
     };
-    written?;
+    if let Some(rx) = written {
+        match rx.recv_timeout(limit.saturating_sub(start.elapsed())) {
+            Ok(result) => result?,
+            Err(_) => return Ok(Ended::TimedOut),
+        }
+    }
     let stdout = match read {
         None => Vec::new(),
         Some(rx) => match rx.recv_timeout(limit.saturating_sub(start.elapsed())) {
@@ -167,6 +181,37 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(ended, Ended::Exited { stdout, .. } if stdout == b"hello"));
+    }
+
+    #[test]
+    #[ignore]
+    fn child_input_helper() {
+        std::thread::sleep(Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_program_that_does_not_read_input_still_times_out() {
+        // Run an ignored helper in this test binary. It does not read its
+        // stdin, but it exits after two seconds, so the old implementation
+        // is proven to wait rather than leaving an unbounded helper.
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        let helper = format!(
+            "{}::child_input_helper",
+            module_path!().split_once("::").unwrap().1
+        );
+        cmd.args(["--exact", &helper, "--ignored"]);
+        let start = Instant::now();
+        // The clipboard accepts up to 100,000 bytes, more than a pipe
+        // holds when the program does not read it.
+        let ended = run(
+            &mut cmd,
+            Some(&vec![b'x'; 100_000]),
+            None,
+            Duration::from_millis(100),
+        )
+        .unwrap();
+        assert!(matches!(ended, Ended::TimedOut), "{ended:?}");
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     /// A program that hangs is stopped at the limit and reaped: no

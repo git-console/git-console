@@ -1006,8 +1006,10 @@ only when the stored field of its own direction is 0.
       429, a timeout, malformed JSON) stores nothing.
     - The TUI reads the list when the tree opens and the stored list is
       not for the PR's head or is older than 30 s, on `r`, and when a
-      fresh detail of the open tree's PR names a new head. All in the
-      user lane.
+      fresh detail of the open tree's PR names a new head. User requests
+      use the user lane; a scheduled detail refresh keeps the background
+      lane. If a cache read fails during this refresh, the tree shows the
+      error and the session logs it. The stored commits stay unchanged.
     - `commit_file_lists` and `commit_files`: one commit's files
       (REST `commits/{sha}`, 300 a page, at most 3,000), by repo and oid,
       read when the user first unfolds the commit. Path, previous path,

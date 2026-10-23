@@ -1,7 +1,8 @@
 //! Where the token comes from (NEX-14, ADR 0010).
 //!
-//! Order: `GH_TOKEN`, then `GITHUB_TOKEN` (github.com) or `GH_ENTERPRISE_TOKEN`,
-//! then `GITHUB_ENTERPRISE_TOKEN` (other hosts); else `gh auth token`. The
+//! Order: `GH_TOKEN`, then `GITHUB_TOKEN` (github.com and *.ghe.com) or
+//! `GH_ENTERPRISE_TOKEN`, then `GITHUB_ENTERPRISE_TOKEN` (other hosts);
+//! else `gh auth token`. The
 //! token lives only in a `SecretString`: it never reaches logs, errors or
 //! remediation text (Vercel CVE-2026-44479).
 
@@ -130,7 +131,7 @@ fn keyring(fix: &str, env: &impl Fn(&str) -> Option<String>) -> String {
 
 /// Context-aware hint, as gh does: Actions, other CI, or a person.
 fn remediation(host: &Host, env: &impl Fn(&str) -> Option<String>) -> String {
-    let var = if host.is_github_com() {
+    let var = if host.is_github_com() || crate::client::is_ghe_com(host) {
         "GH_TOKEN"
     } else {
         "GH_ENTERPRISE_TOKEN"
@@ -244,6 +245,29 @@ mod tests {
         let tenant = Host::parse("acme.ghe.com").unwrap();
         let t = resolve(&tenant, None, env(&[("GH_TOKEN", "t")]), no_gh).unwrap();
         assert_eq!(t.source, TokenSource::Env("GH_TOKEN"));
+    }
+
+    #[test]
+    fn ghe_com_remediation_names_a_token_the_resolver_reads() {
+        let tenant = Host::parse("acme.ghe.com").unwrap();
+        for (vars, expected) in [
+            (
+                vec![],
+                "Run `gh auth login --hostname acme.ghe.com`, or set GH_TOKEN.",
+            ),
+            (vec![("CI", "true")], "Set GH_TOKEN in the CI environment."),
+            (
+                vec![("GITHUB_ACTIONS", "true"), ("CI", "true")],
+                "Set GH_TOKEN: ${{ github.token }} in the workflow step's env.",
+            ),
+        ] {
+            let err = resolve(&tenant, None, env(&vars), no_gh).unwrap_err();
+            assert_eq!(err.remediation().unwrap(), expected);
+            let mut with_token = vars;
+            with_token.push(("GH_TOKEN", "test-token"));
+            let token = resolve(&tenant, None, env(&with_token), no_gh).unwrap();
+            assert_eq!(token.source, TokenSource::Env("GH_TOKEN"));
+        }
     }
 
     #[test]

@@ -385,34 +385,26 @@ fn start_logging(dirs: &Dirs) -> Result<()> {
     Ok(())
 }
 
-/// rmcp logs each request and whole tool results at debug: host text,
-/// which must stay out of the log (ADR 0008, ADR 0028). Never below info
-/// for it, whatever `NGT_LOG` says, also for one of its modules: the
-/// longest target wins, so `rmcp::service=debug` must be capped too
-/// (NEX-181).
+/// rmcp logs request objects and notifications, which may include arbitrary
+/// client or host text. Keep all SDK targets silent; ngt emits safe lifecycle
+/// events itself (ADR 0008, ADR 0028).
 fn rmcp_capped(filter: Targets) -> Targets {
-    // Targets match by plain string prefix: `rmcp:` reaches every
-    // `rmcp::…` target too.
-    let rmcp = |t: &str| t == "rmcp" || t.starts_with("rmcp:");
-    let own = filter
-        .iter()
-        .find(|(target, _)| *target == "rmcp")
-        .map(|(_, level)| level)
-        .or(filter.default_level())
-        .unwrap_or(LevelFilter::OFF);
+    let is_rmcp = |target: &str| target == "rmcp" || target.starts_with("rmcp:");
     let mut capped = match filter.default_level() {
         Some(level) => Targets::new().with_default(level),
         None => Targets::new(),
     };
     for (target, level) in filter.iter() {
-        let level = if rmcp(target) {
-            level.min(LevelFilter::INFO)
-        } else {
-            level
-        };
-        capped = capped.with_target(target.to_owned(), level);
+        if !is_rmcp(target) {
+            capped = capped.with_target(target.to_owned(), level);
+        }
     }
-    capped.with_target("rmcp", own.min(LevelFilter::INFO))
+    // Explicitly override every rmcp target, including future submodules.
+    // The root target also handles SDK targets not present in this version.
+    for (target, _) in filter.iter().filter(|(target, _)| is_rmcp(target)) {
+        capped = capped.with_target(target.to_owned(), LevelFilter::OFF);
+    }
+    capped.with_target("rmcp", LevelFilter::OFF)
 }
 
 /// One line with the run's frame and key times, in milliseconds.

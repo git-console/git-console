@@ -34,6 +34,7 @@ the founder are tracked in Linear, not here.
 | `29-rename-rehearsal.md` | A rename of `ngt` rehearsed on a scratch copy: inventory, the script in `scripts/rename/`, name length and the TUI header, env-var compatibility, manual steps | NEX-7, NEX-19 |
 | `30-diff-view-ux.md` | Diff views in other tools, what users ask for, split, wrap, whitespace, threads in the diff, a PR's structure; the founder's decisions | NEX-205, NEX-33, NEX-177, NEX-206, NEX-61 |
 | `31-terminal-background.md` | How to learn whether the terminal's background is dark or light: OSC 11 and DA1, late answers as keys in crossterm 0.29, tmux and GNU screen, what ngt does | NEX-61 |
+| `32-system-performance-and-reliability-review.md` | System review at `7406e64`: performance gates, accuracy, security, competitor source study, measured checks and follow-up benchmark plan | Linear tracking pending |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in
