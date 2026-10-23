@@ -388,6 +388,105 @@ expression: now
       "annotations": {
         "openWorldHint": true,
         "readOnlyHint": true,
+        "title": "Commits and threads"
+      },
+      "description": "A pull request's commits, oldest first, each with the review threads written on it; threads whose commit left the PR come apart.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "pr": {
+            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pr"
+        ],
+        "type": "object"
+      },
+      "name": "xray_pr",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "commit",
+                    "gone",
+                    "not_known"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Commits and threads"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
         "title": "Why CI failed"
       },
       "description": "Why a pull request's CI failed: each failed check with its annotations and the log lines around each error. Reads GitHub.",

@@ -479,6 +479,7 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
   | `pr_status` | `ngt pr status` | `pr`, `sync` | with `sync` |
   | `pr_threads` | `ngt pr threads` | `pr`, `unresolved`, `max_bytes`, `after`, `sync` | with `sync` |
   | `pr_overlap` | `ngt pr overlap` | `repo` | no |
+  | `xray_pr` | `ngt xray pr` (NEX-207) | `pr`, `sync` | with `sync` |
   | `ci_failures` | `ngt ci failures` | `pr`, `max_bytes` | yes |
   | `activity` | `ngt activity` | `repo`, `actor`, `type`, `since`, `after`, `limit`, `fields`, `sync` | with `sync` |
   | `landed` | `ngt landed` | `repo`, `since`, `fields`, `sync` | with `sync` |
@@ -563,9 +564,9 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
   gate checks both: it refuses a removed tool, argument, field, type or
   value, a narrowed range (a higher minimum, a lower maximum; NEX-181),
   and a new required argument of an existing tool. `tools/list`
-  stays under 12 KB (11,369 bytes on 2026-10-08), and under 14 KB with
-  `--allow-writes` (13,102 bytes): only a user who turns writes on pays
-  for the extra tool.
+  stays under 13 KB (12,544 bytes with `xray_pr` on 2026-10-23; 12 KB
+  before NEX-207), and under 14 KB with `--allow-writes` (14,273
+  bytes): only a user who turns writes on pays for the extra tool.
 
 ### Setup per client
 

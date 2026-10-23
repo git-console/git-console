@@ -3,8 +3,10 @@ use super::*;
 /// The size gate (NEX-174): the whole `tools/list` result, as sent. It
 /// was 10,260 bytes with the eight tools of phase 1 (2026-10-06), and
 /// 11,320 bytes with nine (2026-10-07). A client loads it into every
-/// conversation; raise the cap only with a reason in the commit.
-const TOOLS_LIST_MAX_BYTES: usize = 12 * 1024;
+/// conversation; raise the cap only with a reason in the commit. NEX-207
+/// raised it to 13 KB for `xray_pr` (12,544 bytes with ten tools): most
+/// of a tool is the output schema each tool must carry.
+const TOOLS_LIST_MAX_BYTES: usize = 13 * 1024;
 /// The gate of the `--allow-writes` form: the same list and
 /// `pr_write_send` (1,686 bytes; 13,004 in all on 2026-10-07). Only a
 /// user who turns writes on pays for the extra tool.
@@ -237,6 +239,7 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
             "pr_status",
             "pr_threads",
             "pr_overlap",
+            "xray_pr",
             "ci_failures",
             "activity",
             "landed",
@@ -352,6 +355,10 @@ fn arguments_become_the_command_line() {
         "ngt --json pr overlap --repo=o/r"
     );
     assert_eq!(ok("pr_overlap", json!({})), "ngt --json pr overlap");
+    assert_eq!(
+        ok("xray_pr", json!({ "pr": "o/r#1", "sync": true })),
+        "ngt --json xray pr --sync -- o/r#1"
+    );
     assert_eq!(
         ok("ci_failures", json!({ "pr": "o/r#1", "max_bytes": 2048 })),
         "ngt --json ci failures --max-bytes=2048 -- o/r#1"

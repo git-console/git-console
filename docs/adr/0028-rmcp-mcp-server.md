@@ -137,3 +137,14 @@ Alternatives:
 - End-to-end tests run the debug binary against a fake GitHub on a
   loopback port (`NGT_DEBUG_GITHUB_URL`, which a release build
   ignores; `Client::for_local_test` refuses any other address).
+
+## Note 2026-10-23: a tenth tool (NEX-207)
+- `xray_pr` runs `ngt xray pr` (`pr`, `sync`). With it the default
+  `tools/list` holds 12,544 bytes, over the 12 KB cap. The tool's text
+  is short; most of its 1,170 bytes is the output schema that every
+  tool carries. The cap is now 13 KB for the default form; the
+  `--allow-writes` form keeps 14 KB (14,273 bytes now, so the next tool
+  raises it too). A client loads the list into each
+  conversation, so the cap still guards it: a new tool raises it only
+  with its measured size here.
+

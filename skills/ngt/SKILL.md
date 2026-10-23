@@ -38,8 +38,8 @@ ngt next      --ndjson [--sync]
 - A stream without an `end` record was cut. Do not trust it.
 - Without a shell, use the MCP server `ngt mcp` if the user added it
   (`ngt skill install` prints the line for each client). Its tools
-  `next`, `pr_status`, `pr_threads`, `pr_overlap`, `ci_failures`, `activity`,
-  `landed` and `search` run these commands and return their `--json`
+  `next`, `pr_status`, `pr_threads`, `pr_overlap`, `xray_pr`, `ci_failures`,
+  `activity`, `landed` and `search` run these commands and return their `--json`
   object; arguments are the flags (`max_bytes` for `--max-bytes`).
   `pr_write_plan` is the dry run of a write. Only when the user started
   the server with `ngt mcp --allow-writes` does `pr_write_send` exist:

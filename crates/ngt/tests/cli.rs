@@ -2181,7 +2181,7 @@ mod mcp {
         let list = c.request("tools/list", serde_json::json!({ "_meta": meta }));
         assert_eq!(
             list["result"]["tools"].as_array().unwrap().len(),
-            9,
+            10,
             "{list}"
         );
         let found = c.request(
@@ -2513,6 +2513,32 @@ mod mcp {
             assert_eq!(json_error(&out)["error"]["code"], code);
             assert_eq!(cached(), before, "{code}: the stored commits stay");
         }
+    }
+
+    /// NEX-207: the `xray_pr` tool runs `xray pr`: with `sync` it reads
+    /// the PR and its commits, and returns the records the CLI prints.
+    #[test]
+    fn the_xray_tool_returns_what_the_cli_prints() {
+        let sb = Sandbox::new("mcp-xray");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let pr = "cli/cli#13798";
+        let mut c = Client::start(&sb, &[], &env);
+        c.initialize();
+        let r = c.call("xray_pr", serde_json::json!({ "pr": pr, "sync": true }));
+        assert_eq!(r["isError"], false, "{r}");
+        assert!(gh.requests().contains(&"commits"), "{:?}", gh.requests());
+        let tool = r["structuredContent"].clone();
+        assert_eq!(tool["meta"]["command"], "xray pr");
+        assert_eq!(tool["items"][0]["oid"], gh.head().as_str());
+        let out = sb.run(&["xray", "pr", pr, "--json"], &[]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let cli: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(tool["items"], cli["items"]);
+        assert_eq!(tool["end"], cli["end"]);
+        let (status, _, _) = c.finish();
+        assert_eq!(status, Some(0));
     }
 
     /// NEX-174 phase 2: `pr_write_send` exists only with

@@ -867,7 +867,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (`--flag=value`, values after `--`) and runs `ngt_cli::run`; never
   write a second implementation in `crates/mcp`. A new tool or argument
   updates the golden `tools/list` snapshot; its gate refuses removals
-  and new required arguments, and `tools/list` stays under 12 KB.
+  and new required arguments, and `tools/list` stays under 13 KB (ADR
+  0028; NEX-207 raised it from 12 KB with a measured reason).
   rmcp logs whole results at `debug`: the binary caps the `rmcp` log
   target at `info`. Test with raw JSON-RPC lines (`mod mcp` in
   `crates/ngt/tests/cli.rs`); the stateless revision needs

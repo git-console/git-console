@@ -7,6 +7,8 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt mcp` has an `xray_pr` tool (NEX-207). It runs `ngt xray pr`
+  (arguments `pr` and `sync`) and returns its `--json` object.
 - The TUI learns whether the terminal's background is dark or light
   (NEX-61, for diff tints that follow): it asks with OSC 11 at start,
   only with 24-bit colour (`COLORTERM`) and outside GNU screen, and

@@ -271,6 +271,17 @@ const TOOLS: &[ToolDef] = &[
         open_world: false,
         sends: false,
     },
+    // NEX-207.
+    ToolDef {
+        name: "xray_pr",
+        title: "Commits and threads",
+        description: "A pull request's commits, oldest first, each with the review threads written on it; threads whose commit left the PR come apart.",
+        command: &["xray", "pr"],
+        params: &[PR, SYNC],
+        records: &["xray pr"],
+        open_world: true,
+        sends: false,
+    },
     ToolDef {
         name: "ci_failures",
         title: "Why CI failed",
