@@ -37,9 +37,15 @@ never stores the token, and sends it only to the account's GitHub host. With sev
   paint from the local cache before any network call. `:next` lists the
   PRs that wait on you, each with its reasons; `z` snoozes a PR until it
   changes.
-- **The PR view.** Checks, reviews, review threads, what changed since
-  your last review (also after a force push), and the diff with word
-  changes and syntax colour.
+- **The PR view.** Checks, reviews, review threads, and what changed since
+  your last review (also after a force push). `T` shows the PR as a tree:
+  its commits, their files, and each thread under the commit it was
+  written on.
+- **A diff to review in.** Word changes and syntax colour; each review
+  thread under its line (`n`/`N` go to the open ones); side by side from
+  160 columns, wrapped lines, and the unchanged lines around a hunk on
+  `e` or the whole file on `E`. With 24-bit colour, changed lines get a
+  soft tint. `t` shows the file tree with GitHub's Viewed marks.
 - **CI that is true.** `:ci` shows what is red in your work: your PRs whose
   CI fails, runs or waits, and the default branches that are red now and
   since when. `:ci <pr>` (`C`) groups a PR's checks by workflow; `l` opens
@@ -56,7 +62,8 @@ never stores the token, and sends it only to the account's GitHub host. With sev
   resolve, merge, close and re-run, each shown and confirmed before it is
   sent, and sent once. `NGT_READ_ONLY=1` turns all writes off.
 - **For agents and scripts.** `ngt next`, `activity`, `landed`, `search`,
-  `pr status`, `pr threads` and `ci failures` print JSON or NDJSON records
+  `pr status`, `pr threads`, `pr overlap`, `xray pr` and `ci failures`
+  print JSON or NDJSON records
   with stable IDs (`ngt schema` prints their JSON Schema). `ngt watch pr`
   waits for a PR without polling. `ngt mcp` serves the same commands as
   MCP tools, read-only unless you allow writes. `ngt skill install` adds
