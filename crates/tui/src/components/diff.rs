@@ -9,8 +9,13 @@
 //! place ("file 3/8"); `]`/`[` move between hunks and `}`/`{` between
 //! files; `t` shows the file tree with GitHub's Viewed marks; generated
 //! files are folded until `z`.
+//!
+//! NEX-205: each review thread shows folded under its line, one row with
+//! its first words; Enter unfolds the chosen thread. `n`/`N` move between
+//! open threads across files, as in the PR view. The screen's rows are
+//! the layout's rows with the thread rows between them (`Shown`).
 
-use std::cell::Cell;
+use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -30,10 +35,11 @@ use ratatui::widgets::Paragraph;
 
 use super::popup::{Filter, Look, Step};
 use super::status::{Fresh, Message};
-use super::text::{clean, clean_code_from, fit, fit_middle, visible, width};
+use super::text::{clean, clean_code_from, fit, fit_middle, visible, width, wrap};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
+use crate::format::ago;
 use crate::keys::{self, Entry, HELP_ONLY, Key};
 
 const KEYS: &[Entry] = &[
@@ -73,8 +79,8 @@ const KEYS: &[Entry] = &[
         priority: 3,
     },
     Entry {
-        keys: &[Key::char('n')],
-        hint: "n",
+        keys: &[Key::char('u')],
+        hint: "u",
         label: "next unviewed file",
         priority: 4,
     },
@@ -133,6 +139,19 @@ const KEYS: &[Entry] = &[
         label: "next/previous thread",
         priority: HELP_ONLY,
     },
+    // NEX-205: as in the PR view.
+    Entry {
+        keys: &[Key::char('n'), Key::char('N')],
+        hint: "n/N",
+        label: "next/previous open thread",
+        priority: 2,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "open/fold a thread",
+        priority: 3,
+    },
     crate::keys::COPY,
 ];
 
@@ -149,6 +168,8 @@ const SIDEWAYS: usize = 9;
 const SYNC: usize = 10;
 const BROWSE: usize = 11;
 const THREAD: usize = 12;
+const OPEN_THREAD: usize = 13;
+const UNFOLD: usize = 14;
 
 /// Columns `h` and `l` move.
 const SIDE_STEP: usize = 8;
@@ -167,19 +188,48 @@ static NO_ROWS: Rows = Rows {
     hunks: Vec::new(),
 };
 
-/// Where review threads sit: path, side (`LEFT`/`RIGHT`) and line.
-type ThreadMarks = Vec<(String, bool, u64)>;
-
 pub const NAME: &str = "Diff";
 
-fn marks(threads: &[ThreadRecord]) -> ThreadMarks {
-    threads
-        .iter()
-        .filter_map(|t| {
-            let right = t.diff_side.as_deref() != Some("LEFT");
-            t.line.map(|l| (t.path.clone(), right, l))
-        })
-        .collect()
+/// What one row of the screen shows (NEX-205).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    /// A row of the diff, by its index into `DiffRows::rows`.
+    Row(usize),
+    /// A review thread's own row, by its index into the view's threads.
+    Thread(usize),
+    /// Line `k` of an unfolded thread's text.
+    Text(usize, usize),
+}
+
+/// One line of an unfolded thread, cut to the screen's width.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TextLine {
+    /// Who wrote comment `c`, and when (the age is drawn with the frame).
+    Author(usize),
+    /// A piece of a comment's text, cleaned.
+    Body(String),
+    /// GitHub hid comment `c` (minimized): why.
+    Hidden(usize),
+    /// Not every comment was read.
+    Cut(String),
+}
+
+/// The rows on screen, in order: the layout's rows with each thread's row
+/// after its line, and an unfolded thread's text after its row.
+#[derive(Debug, Default)]
+struct Shown {
+    items: Vec<Item>,
+    /// The place in `items` of each file's header, by file index.
+    files: Vec<usize>,
+    /// The places in `items` of the hunk headers, in order.
+    hunks: Vec<usize>,
+    /// The text of each unfolded thread, by thread index.
+    texts: HashMap<usize, Vec<TextLine>>,
+    /// Thread rows, and those of open threads, on screen.
+    threads: usize,
+    open: usize,
+    /// The width the texts were cut for.
+    cols: usize,
 }
 
 pub struct DiffView {
@@ -192,6 +242,22 @@ pub struct DiffView {
     /// Rows (indices into the diff's rows) with a review thread on their
     /// line.
     threads: HashSet<usize>,
+    /// The PR's review threads, as its detail last brought them.
+    list: Vec<ThreadRecord>,
+    /// The threads after each row with a thread on its line, by row.
+    after_row: HashMap<usize, Vec<usize>>,
+    /// Per file: the threads on its lines, and those whose line is not in
+    /// the diff (outdated), which show under the file's header.
+    on_lines: Vec<Vec<usize>>,
+    off_lines: Vec<Vec<usize>>,
+    /// Unfolded threads, by node ID: a new detail keeps them.
+    unfolded: HashSet<String>,
+    /// The thread `n`, `N`, Ctrl-n or Ctrl-p went to: Enter opens it.
+    chosen: Option<String>,
+    /// The rows on screen, built when needed (`shown`).
+    shown_cache: RefCell<Option<Shown>>,
+    /// The width the last frame gave the rows.
+    cols: Cell<usize>,
     /// Threads per file, by index.
     file_threads: Vec<usize>,
     /// Threads per tree row; a folder counts those of all its files.
@@ -202,7 +268,6 @@ pub struct DiffView {
     /// chars of the line's text. `None` until it arrives, or when the line
     /// stays plain.
     paint: Vec<Option<Vec<(usize, usize, u8)>>>,
-    marks: ThreadMarks,
     /// Generated files show their lines (`z`, NEX-156).
     open_generated: bool,
     /// The place, in the shown rows, of the first row on screen.
@@ -240,18 +305,24 @@ impl DiffView {
     /// `threads`: the PR's review threads, to mark their lines. The PR's
     /// detail can bring them later (NEX-158: `d` in the list).
     pub fn new(pr: PrSummary, threads: &[ThreadRecord]) -> Self {
-        let marks = marks(threads);
         Self {
             pr,
             diff: None,
             current: false,
             error: None,
             threads: HashSet::new(),
+            list: threads.to_vec(),
+            after_row: HashMap::new(),
+            on_lines: Vec::new(),
+            off_lines: Vec::new(),
+            unfolded: HashSet::new(),
+            chosen: None,
+            shown_cache: RefCell::new(None),
+            cols: Cell::new(80),
             file_threads: Vec::new(),
             tree_threads: Vec::new(),
             tree_rows: Vec::new(),
             paint: Vec::new(),
-            marks,
             open_generated: false,
             top: 0,
             left: 0,
@@ -303,9 +374,10 @@ impl DiffView {
         // A generated file's lines are folded: open them to show the line.
         if row.is_some_and(|r| self.layout().rows.binary_search(&r).is_err()) {
             self.open_generated = true;
+            self.reshow();
         }
-        let header = self.layout().files.get(i).copied().unwrap_or(0);
-        match row.and_then(|r| self.layout().rows.binary_search(&r).ok()) {
+        let header = self.file_place(i).unwrap_or(0);
+        match row.and_then(|r| self.place_of_row(r)) {
             Some(at) => self.top = at.saturating_sub(2).max(header),
             None => {
                 self.top = header;
@@ -335,6 +407,7 @@ impl DiffView {
         }
         self.paint = vec![None; diff.rows.len()];
         self.diff = Some(diff);
+        self.reshow();
         self.current = current;
         self.error = None;
         self.map_viewed();
@@ -345,42 +418,50 @@ impl DiffView {
         self.colour_error = None;
         let at = keep.and_then(|p| self.files().iter().position(|f| f.path == p));
         self.top = at
-            .and_then(|i| self.layout().files.get(i).copied())
+            .and_then(|i| self.file_place(i))
             .unwrap_or(0)
             .min(self.max_top());
         self.go_to_goal();
     }
 
-    /// The rows of `diff` with a review thread on their line, and the
-    /// count per file and per tree row.
+    /// Where each review thread of `diff` shows: after the row of its line
+    /// (on its side), or under its file's header when the line is not in
+    /// the diff (outdated, NEX-205). Also the count per file and per tree
+    /// row. A thread on a file the diff does not hold shows nowhere here.
     fn mark_rows(&mut self, diff: &DiffRows) {
         self.threads.clear();
+        self.after_row.clear();
         self.file_threads = vec![0; diff.file_rows.len()];
-        for (i, f) in diff.files().iter().enumerate() {
-            let marks: Vec<(bool, u64)> = self
-                .marks
-                .iter()
-                .filter(|(p, _, _)| *p == f.path)
-                .map(|(_, right, line)| (*right, *line))
-                .collect();
-            if marks.is_empty() {
+        self.on_lines = vec![Vec::new(); diff.file_rows.len()];
+        self.off_lines = vec![Vec::new(); diff.file_rows.len()];
+        for (k, th) in self.list.iter().enumerate() {
+            let Some(i) = diff.files().iter().position(|f| f.path == th.path) else {
                 continue;
-            }
+            };
+            self.file_threads[i] += 1;
             let start = diff.file_rows[i];
             let end = diff
                 .file_rows
                 .get(i + 1)
                 .copied()
                 .unwrap_or(diff.rows.len());
-            for (at, row) in diff.rows[start..end].iter().enumerate() {
-                let Row::Line(l) = row else { continue };
-                let on = |right: bool, n: Option<u32>| {
-                    n.is_some_and(|n| marks.contains(&(right, u64::from(n))))
-                };
-                if on(true, l.new) || on(false, l.old) {
-                    self.threads.insert(start + at);
-                    self.file_threads[i] += 1;
+            let right = th.diff_side.as_deref() != Some("LEFT");
+            let row = th.line.and_then(|n| {
+                (start..end).find(|&r| match &diff.rows[r] {
+                    Row::Line(l) => {
+                        let at = if right { l.new } else { l.old };
+                        at.is_some_and(|a| u64::from(a) == n)
+                    }
+                    _ => false,
+                })
+            });
+            match row {
+                Some(r) => {
+                    self.threads.insert(r);
+                    self.after_row.entry(r).or_default().push(k);
+                    self.on_lines[i].push(k);
                 }
+                None => self.off_lines[i].push(k),
             }
         }
         // A folder counts the threads of every file in it.
@@ -401,6 +482,7 @@ impl DiffView {
                 }
             }
         }
+        self.reshow();
     }
 
     /// Each file's Viewed mark, when the marks are for this diff's head:
@@ -440,23 +522,105 @@ impl DiffView {
         }
     }
 
-    /// The row at place `at` of the shown rows.
+    /// The rows on screen (NEX-205): built again after a change, and when
+    /// the width changes while a thread is unfolded (its text wraps).
+    fn shown(&self) -> Ref<'_, Shown> {
+        let cols = self.cols.get();
+        let stale = self
+            .shown_cache
+            .borrow()
+            .as_ref()
+            .is_none_or(|s| s.cols != cols && !s.texts.is_empty());
+        if stale {
+            let built = self.build_shown(cols);
+            self.shown_cache.replace(Some(built));
+        }
+        Ref::map(self.shown_cache.borrow(), |s| {
+            s.as_ref().expect("the rows on screen were just built")
+        })
+    }
+
+    /// Something the rows on screen depend on changed.
+    fn reshow(&self) {
+        self.shown_cache.replace(None);
+    }
+
+    /// The layout's rows, each thread's row after the row of its line, and
+    /// an unfolded thread's text after its row. A thread whose line is not
+    /// in the diff shows under its file's header; the threads of a folded
+    /// generated file under its fold, so no thread is ever hidden.
+    fn build_shown(&self, cols: usize) -> Shown {
+        let mut s = Shown {
+            cols,
+            ..Shown::default()
+        };
+        let Some(d) = self.diff.as_ref() else {
+            return s;
+        };
+        let room = cols.saturating_sub(text_indent(d.number_width) + 2);
+        let mut file = None;
+        let none: &[usize] = &[];
+        for &r in &self.layout().rows {
+            let after = match &d.rows[r] {
+                Row::File(i) => {
+                    s.files.push(s.items.len());
+                    file = Some(*i);
+                    self.off_lines.get(*i).map_or(none, Vec::as_slice)
+                }
+                Row::Hunk(_) => {
+                    s.hunks.push(s.items.len());
+                    none
+                }
+                Row::Folded => file
+                    .and_then(|i| self.on_lines.get(i))
+                    .map_or(none, Vec::as_slice),
+                _ => self.after_row.get(&r).map_or(none, Vec::as_slice),
+            };
+            s.items.push(Item::Row(r));
+            for &k in after {
+                s.items.push(Item::Thread(k));
+                s.threads += 1;
+                s.open += usize::from(!self.list[k].is_resolved);
+                if self.unfolded.contains(&self.list[k].node_id) {
+                    let text = thread_text(&self.list[k], room);
+                    s.items.extend((0..text.len()).map(|j| Item::Text(k, j)));
+                    s.texts.insert(k, text);
+                }
+            }
+        }
+        s
+    }
+
+    /// The row at place `at` of the rows on screen; `None` for a thread.
     fn row(&self, at: usize) -> Option<&Row> {
         let d = self.diff.as_ref()?;
-        self.layout().rows.get(at).map(|&r| &d.rows[r])
+        match self.shown().items.get(at) {
+            Some(Item::Row(r)) => d.rows.get(*r),
+            _ => None,
+        }
     }
 
     /// The file whose rows include place `at`.
     fn file_at(&self, at: usize) -> Option<usize> {
-        match self.layout().files.binary_search(&at) {
+        match self.shown().files.binary_search(&at) {
             Ok(i) => Some(i),
             Err(0) => None,
             Err(i) => Some(i - 1),
         }
     }
 
+    /// The place of file `i`'s header on screen.
+    fn file_place(&self, i: usize) -> Option<usize> {
+        self.shown().files.get(i).copied()
+    }
+
+    /// The place of diff row `r` on screen, if it shows.
+    fn place_of_row(&self, r: usize) -> Option<usize> {
+        self.shown().items.iter().position(|it| *it == Item::Row(r))
+    }
+
     fn max_top(&self) -> usize {
-        self.layout().rows.len().saturating_sub(1)
+        self.shown().items.len().saturating_sub(1)
     }
 
     fn has_generated(&self) -> bool {
@@ -474,11 +638,11 @@ impl DiffView {
     /// and the header says so.
     fn jump_file(&mut self, forward: bool) {
         let target = if forward {
-            self.layout().files.iter().copied().find(|&f| f > self.top)
+            self.shown().files.iter().copied().find(|&f| f > self.top)
         } else {
             self.file_at(self.top)
                 .and_then(|i| i.checked_sub(1))
-                .and_then(|i| self.layout().files.get(i).copied())
+                .and_then(|i| self.file_place(i))
         };
         match target {
             Some(at) => self.top = at,
@@ -491,11 +655,13 @@ impl DiffView {
     /// second line, under the file's header. The first line is the
     /// header, so a hunk shows from the place before it.
     fn jump_hunk(&mut self, forward: bool) {
-        let hunks = &self.layout().hunks;
-        let target = if forward {
-            hunks.iter().copied().find(|&h| h > self.top + 1)
-        } else {
-            hunks.iter().rev().copied().find(|&h| h <= self.top)
+        let target = {
+            let hunks = &self.shown().hunks;
+            if forward {
+                hunks.iter().copied().find(|&h| h > self.top + 1)
+            } else {
+                hunks.iter().rev().copied().find(|&h| h <= self.top)
+            }
         };
         match target {
             Some(h) => self.top = h.saturating_sub(1),
@@ -504,22 +670,66 @@ impl DiffView {
         }
     }
 
-    /// Ctrl-n and Ctrl-p (NEX-161): the next or the previous line with a
-    /// review thread shows on the third row, as after Enter on a thread.
-    fn jump_thread(&mut self, forward: bool) {
+    /// Ctrl-n and Ctrl-p (NEX-161): the next or the previous thread, any
+    /// state; `n` and `N` (NEX-205): the next or the previous open one,
+    /// across files, as in the PR view. Its row shows on the third line,
+    /// and it is the one Enter opens.
+    fn jump_thread(&mut self, forward: bool, open_only: bool) {
         let here = self.top + 2;
-        let rows = &self.layout().rows;
-        let marked = |p: &usize| self.threads.contains(&rows[*p]);
-        let target = if forward {
-            (here + 1..rows.len()).find(marked)
-        } else {
-            (0..here.min(rows.len())).rev().find(marked)
+        let target = {
+            let shown = self.shown();
+            let wanted = |p: &usize| match shown.items[*p] {
+                Item::Thread(k) => !open_only || !self.list[k].is_resolved,
+                _ => false,
+            };
+            let n = shown.items.len();
+            if forward {
+                (here + 1..n).find(wanted)
+            } else {
+                (0..here.min(n)).rev().find(wanted)
+            }
+            .map(|p| (p, shown.items[p]))
         };
+        let what = if open_only { "open thread" } else { "thread" };
         match target {
-            Some(p) => self.top = p.saturating_sub(2).min(self.max_top()),
-            None if forward => self.note("no thread below"),
-            None => self.note("no thread above"),
+            Some((p, Item::Thread(k))) => {
+                self.top = p.saturating_sub(2).min(self.max_top());
+                self.chosen = Some(self.list[k].node_id.clone());
+            }
+            _ if forward => self.note(&format!("no {what} below")),
+            _ => self.note(&format!("no {what} above")),
         }
+    }
+
+    /// Enter (NEX-205): unfold or fold the chosen thread when it is on
+    /// screen, else the first thread on screen, which becomes the chosen
+    /// one.
+    fn toggle_thread(&mut self) {
+        let page = self.page.get().max(1);
+        let found = {
+            let shown = self.shown();
+            let end = (self.top + page + 1).min(shown.items.len());
+            let on_screen = |id: Option<&str>| {
+                (self.top..end).find_map(|p| match shown.items[p] {
+                    Item::Thread(k) if id.is_none_or(|id| self.list[k].node_id == id) => {
+                        Some((p, k))
+                    }
+                    _ => None,
+                })
+            };
+            on_screen(self.chosen.as_deref()).or_else(|| on_screen(None))
+        };
+        let Some((_, k)) = found else {
+            self.note("no thread on screen");
+            return;
+        };
+        // Its text comes after its row: the row keeps its place.
+        let id = self.list[k].node_id.clone();
+        if !self.unfolded.remove(&id) {
+            self.unfolded.insert(id.clone());
+        }
+        self.chosen = Some(id);
+        self.reshow();
     }
 
     /// `n` (NEX-156): the next file not marked viewed on GitHub, or
@@ -533,7 +743,7 @@ impl DiffView {
                 Some(Viewed::Unviewed | Viewed::Changed)
             )
         });
-        match found.and_then(|i| self.layout().files.get(i).copied()) {
+        match found.and_then(|i| self.file_place(i)) {
             Some(at) => self.top = at,
             None => {
                 let unknown = self.file_viewed.iter().filter(|v| v.is_none()).count();
@@ -550,12 +760,16 @@ impl DiffView {
     /// `z` (NEX-156): show or fold the lines of generated files. The row
     /// on top stays, or its file's header when it folds away.
     fn toggle_generated(&mut self) {
-        let row = self.layout().rows.get(self.top).copied();
+        let row = match self.shown().items.get(self.top) {
+            Some(Item::Row(r)) => Some(*r),
+            _ => None,
+        };
         let file = self.file_at(self.top);
         self.open_generated = !self.open_generated;
-        let kept = row.and_then(|r| self.layout().rows.binary_search(&r).ok());
+        self.reshow();
+        let kept = row.and_then(|r| self.place_of_row(r));
         self.top = kept
-            .or_else(|| file.and_then(|i| self.layout().files.get(i).copied()))
+            .or_else(|| file.and_then(|i| self.file_place(i)))
             .unwrap_or(0)
             .min(self.max_top());
     }
@@ -581,7 +795,7 @@ impl DiffView {
             Step::Chosen(row) => {
                 if let Some(at) = row
                     .and_then(|r| self.picked(p.query()).get(r).copied())
-                    .and_then(|i| self.layout().files.get(i).copied())
+                    .and_then(|i| self.file_place(i))
                 {
                     self.top = at;
                 }
@@ -839,6 +1053,122 @@ impl DiffView {
         }
     }
 
+    /// A thread's row (NEX-205): its fold mark, open or resolved, who
+    /// started it and when, its first words, its replies and whether it is
+    /// outdated. Resolved threads are dim; the chosen one is selected.
+    fn thread_row(
+        &self,
+        k: usize,
+        open: bool,
+        chosen: bool,
+        ctx: &Ctx<'_>,
+        num_w: usize,
+        cols: usize,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let th = &self.list[k];
+        let indent = " ".repeat(text_indent(num_w).saturating_sub(2));
+        let cursor = if chosen { t.icons.cursor } else { " " };
+        let fold = if open {
+            t.icons.unfolded
+        } else {
+            t.icons.folded
+        };
+        let (state, state_style) = if th.is_resolved {
+            (t.icons.ok, t.dim)
+        } else {
+            (t.icons.pending, t.warn)
+        };
+        let first = th.comments.first();
+        let who = first
+            .and_then(|c| c.author_login.as_deref())
+            .map_or_else(|| "a deleted user".to_owned(), clean);
+        let age = first.map_or(String::new(), |c| {
+            format!(" · {}", ago(ctx.now_ms, c.created_at_ms))
+        });
+        // Unfolded, the text shows below: the row does not repeat it.
+        let words = match first {
+            _ if open => String::new(),
+            Some(c) if c.minimized == Some(true) => "hidden by GitHub".to_owned(),
+            // The first line with words: a code fence (a suggestion) says
+            // nothing on its own.
+            Some(c) => c
+                .body
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && !l.starts_with("```"))
+                .map_or_else(String::new, clean),
+            None => String::new(),
+        };
+        let mut tail = String::new();
+        let replies = th.comments_total.saturating_sub(1);
+        match replies {
+            0 => {}
+            1 => tail.push_str(" · 1 reply"),
+            n => tail.push_str(&format!(" · {n} replies")),
+        }
+        if th.is_resolved {
+            tail.push_str(" · resolved");
+        }
+        let placed = self.threads_on_line(k);
+        if th.is_outdated || !placed {
+            tail.push_str(" · outdated");
+        }
+        if !placed && let Some(l) = th.original_line {
+            tail.push_str(&format!(", was line {l}"));
+        }
+        let lead = format!("{indent}{cursor}{fold} ");
+        let head = if open {
+            format!("{who}{age}")
+        } else {
+            format!("{who}{age}: ")
+        };
+        let room =
+            cols.saturating_sub(width(&lead) + width(state) + 1 + width(&head) + width(&tail));
+        let words = fit(&words, room, t.icons.ellipsis).trim_end().to_owned();
+        let rest_style = if th.is_resolved { t.dim } else { Style::new() };
+        let row = Line::from(vec![
+            Span::styled(lead, t.key),
+            Span::styled(format!("{state} "), state_style),
+            Span::styled(head, rest_style.add_modifier(Modifier::BOLD)),
+            Span::styled(words, rest_style),
+            Span::styled(tail, t.dim),
+        ]);
+        if chosen { row.style(t.selected) } else { row }
+    }
+
+    /// Thread `k` shows after the row of its line (not under its file's
+    /// header).
+    fn threads_on_line(&self, k: usize) -> bool {
+        self.on_lines.iter().any(|ks| ks.contains(&k))
+    }
+
+    /// A line of an unfolded thread (NEX-205), under its row.
+    fn text_row(&self, k: usize, line: &TextLine, ctx: &Ctx<'_>, num_w: usize) -> Line<'static> {
+        let t = ctx.theme;
+        let indent = " ".repeat(text_indent(num_w) + 2);
+        let comment = |c: &usize| self.list[k].comments.get(*c);
+        let who = |c: &usize| {
+            comment(c)
+                .and_then(|c| c.author_login.as_deref())
+                .map_or_else(|| "a deleted user".to_owned(), clean)
+        };
+        let age =
+            |c: &usize| comment(c).map_or(String::new(), |c| ago(ctx.now_ms, c.created_at_ms));
+        match line {
+            TextLine::Author(c) => Line::styled(
+                format!("{indent}{} · {}", who(c), age(c)),
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
+            TextLine::Body(text) => Line::raw(format!("{indent}  {text}")),
+            TextLine::Hidden(c) => Line::styled(
+                format!("{indent}{} · {}: hidden by GitHub", who(c), age(c)),
+                t.dim,
+            ),
+            TextLine::Cut(text) => Line::styled(format!("{indent}{text}"), t.warn),
+        }
+    }
+
     /// File `i`'s header: its path (a rename as old › new), its counts,
     /// threads, marks and place, "file 3/8" (NEX-156). The path is cut in
     /// the middle so the rest always shows.
@@ -891,14 +1221,33 @@ impl DiffView {
         // Line numbers as wide as the largest in the diff.
         let num_w = d.number_width;
         let cols = usize::from(area.width);
-        let mut lines: Vec<Line> = self
-            .layout()
-            .rows
+        self.cols.set(cols);
+        let shown = self.shown();
+        let mut lines: Vec<Line> = Vec::new();
+        for (n, item) in shown
+            .items
             .iter()
             .skip(self.top)
             .take(usize::from(area.height))
-            .map(|&r| self.row_line(r, &d.rows[r], ctx, num_w, cols))
-            .collect();
+            .enumerate()
+        {
+            lines.push(match *item {
+                Item::Row(r) => self.row_line(r, &d.rows[r], ctx, num_w, cols),
+                Item::Thread(k) => {
+                    let chosen = self.chosen.as_deref() == Some(self.list[k].node_id.as_str());
+                    if chosen {
+                        ctx.select_row(area, n);
+                    }
+                    self.thread_row(k, shown.texts.contains_key(&k), chosen, ctx, num_w, cols)
+                }
+                Item::Text(k, j) => shown
+                    .texts
+                    .get(&k)
+                    .and_then(|t| t.get(j))
+                    .map_or_else(Line::default, |l| self.text_row(k, l, ctx, num_w)),
+            });
+        }
+        drop(shown);
         if !matches!(self.row(self.top), Some(Row::File(_)))
             && let (Some(first), Some(i)) = (lines.first_mut(), self.file_at(self.top))
         {
@@ -1061,6 +1410,44 @@ fn paint_of(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, u8
     Some(out)
 }
 
+/// The column where code starts: the thread mark, two line numbers and
+/// the sign (`row_line`).
+fn text_indent(num_w: usize) -> usize {
+    1 + 2 * num_w + 2 + 2
+}
+
+/// An unfolded thread's lines (NEX-205): for each comment who wrote it,
+/// then its text wrapped to `room`, cleaned. A comment GitHub hid says so,
+/// without its text. When ngt read fewer comments than the thread has, the
+/// last line says how many.
+fn thread_text(th: &ThreadRecord, room: usize) -> Vec<TextLine> {
+    let room = room.max(10);
+    let mut out = Vec::new();
+    for (c, comment) in th.comments.iter().enumerate() {
+        if comment.minimized == Some(true) {
+            out.push(TextLine::Hidden(c));
+            continue;
+        }
+        out.push(TextLine::Author(c));
+        for line in comment.body.trim_end().lines() {
+            let line = clean(line);
+            if line.trim().is_empty() {
+                out.push(TextLine::Body(String::new()));
+                continue;
+            }
+            out.extend(wrap(&line, room).into_iter().map(TextLine::Body));
+        }
+    }
+    let read = th.comments.len() as u64;
+    if th.comments_total > read {
+        out.push(TextLine::Cut(format!(
+            "showing {read} of {} comments",
+            th.comments_total
+        )));
+    }
+    out
+}
+
 impl Component for DiffView {
     fn name(&self) -> &'static str {
         NAME
@@ -1132,11 +1519,12 @@ impl Component for DiffView {
 
     fn available(&self, index: usize) -> bool {
         match index {
-            HUNK => !self.layout().hunks.is_empty(),
+            HUNK => !self.shown().hunks.is_empty(),
             FILE | PICK | TREE => !self.files().is_empty(),
             UNVIEWED => self.viewed_known(),
             FOLD => self.has_generated(),
-            THREAD => !self.threads.is_empty(),
+            THREAD | UNFOLD => self.shown().threads > 0,
+            OPEN_THREAD => self.shown().open > 0,
             _ => true,
         }
     }
@@ -1182,19 +1570,18 @@ impl Component for DiffView {
             (PAGE, _) => self.top = (self.top + page).min(self.max_top()),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.top = 0,
             (ENDS, _) => {
-                self.top = self
-                    .layout()
-                    .rows
-                    .len()
-                    .saturating_sub(page)
-                    .min(self.max_top());
+                let rows = self.shown().items.len();
+                self.top = rows.saturating_sub(page).min(self.max_top());
             }
             (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
             (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
             (SIDEWAYS, _) => self.left = 0,
             (SYNC, _) => return Action::Send(Command::OpenDiff(self.id().clone())),
-            (THREAD, KeyCode::Char('p')) => self.jump_thread(false),
-            (THREAD, _) => self.jump_thread(true),
+            (THREAD, KeyCode::Char('p')) => self.jump_thread(false, false),
+            (THREAD, _) => self.jump_thread(true, false),
+            (OPEN_THREAD, KeyCode::Char('N')) => self.jump_thread(false, true),
+            (OPEN_THREAD, _) => self.jump_thread(true, true),
+            (UNFOLD, _) => self.toggle_thread(),
             // Line comments belong in the browser (founder, 2026-09-25).
             (BROWSE, _) => {
                 return Action::Send(Command::Browse(Page::Pr {
@@ -1217,12 +1604,12 @@ impl Component for DiffView {
                 self.error = Some(message.clone());
             }
             // The PR's detail, read after the diff opened, or fresher:
-            // its threads mark their lines (NEX-158).
+            // its threads show at their lines (NEX-158, NEX-205). A thread
+            // keeps its fold, by its ID.
             Update::Pr(view) if view.summary.id == *self.id() => {
                 let Some(detail) = &view.detail else { return };
-                let marks = marks(&detail.threads);
-                if marks != self.marks {
-                    self.marks = marks;
+                if detail.threads != self.list {
+                    self.list.clone_from(&detail.threads);
                     if let Some(diff) = self.diff.clone() {
                         self.mark_rows(&diff);
                     }
@@ -1637,6 +2024,205 @@ mod tests {
         );
     }
 
+    /// A review thread on `path`, with one comment per text.
+    fn thread_on(
+        id: &str,
+        path: &str,
+        line: Option<u64>,
+        resolved: bool,
+        texts: &[&str],
+    ) -> ThreadRecord {
+        ThreadRecord {
+            node_id: id.into(),
+            path: path.into(),
+            line,
+            original_line: Some(7),
+            start_line: None,
+            diff_side: Some("RIGHT".into()),
+            is_resolved: resolved,
+            is_outdated: line.is_none(),
+            comments: texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| ngt_core::cache::CommentRecord {
+                    db_id: i as u64,
+                    author_login: Some("lena".into()),
+                    author_is_bot: false,
+                    body: (*t).into(),
+                    created_at_ms: 0,
+                    diff_hunk: String::new(),
+                    author_association: None,
+                    state: None,
+                    minimized: Some(false),
+                    minimized_reason: None,
+                })
+                .collect(),
+            comments_total: texts.len() as u64,
+            viewer_can_resolve: None,
+            viewer_can_unresolve: None,
+        }
+    }
+
+    fn with_threads(threads: &[ThreadRecord]) -> DiffView {
+        let mut v = DiffView::new(pr(), threads);
+        v.set_diff(view().diff.unwrap(), true);
+        v
+    }
+
+    /// NEX-205: each thread has its own row after the row of its line;
+    /// one whose line is not in the diff (outdated) shows under its file's
+    /// header. The file header counts threads, not lines with threads.
+    #[test]
+    fn threads_show_after_their_lines() {
+        let v = with_threads(&[
+            thread_on("T1", "a.rs", Some(2), false, &["Why z?"]),
+            thread_on("T2", "a.rs", Some(2), true, &["Fine."]),
+            thread_on("T3", "b.rs", None, false, &["Old."]),
+        ]);
+        use Item::{Row as R, Thread as T};
+        assert_eq!(
+            v.shown().items,
+            [
+                R(0),
+                R(1),
+                R(2),
+                R(3),
+                R(4),
+                T(0),
+                T(1),
+                R(5),
+                T(2),
+                R(6),
+                R(7),
+                R(8),
+                R(9),
+                R(10),
+                R(11),
+                R(12)
+            ]
+        );
+        assert_eq!(v.file_threads, [2, 1, 0]);
+        // Headers and hunks keep their places among the rows on screen.
+        assert_eq!(v.shown().files, [0, 7, 12]);
+        assert_eq!(v.shown().hunks, [1, 9, 13]);
+    }
+
+    /// NEX-205: a thread's row starts with its first words, past a code
+    /// fence such as a suggestion's.
+    #[test]
+    fn a_thread_row_skips_a_code_fence() {
+        let v = with_threads(&[thread_on(
+            "T",
+            "a.rs",
+            Some(2),
+            false,
+            &["```suggestion\n    let z = 1;\n```"],
+        )]);
+        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let links = super::super::Links::default();
+        let selection = Cell::new(None);
+        let ctx = Ctx {
+            theme: &theme,
+            now_ms: 0,
+            account: None,
+            narrow: false,
+            links: &links,
+            selection: &selection,
+        };
+        let row = v.thread_row(0, false, false, &ctx, 1, 80);
+        let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains(": let z = 1;"), "{text}");
+    }
+
+    /// NEX-205: a folded generated file's threads show under its fold, so
+    /// folding never hides a thread.
+    #[test]
+    fn a_folded_file_keeps_its_threads_in_view() {
+        let mut v = DiffView::new(
+            pr(),
+            &[thread_on("T", "Cargo.lock", Some(1), false, &["Pin it."])],
+        );
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![file("Cargo.lock", "@@ -1 +1 @@\n-a\n+b")],
+                files_total: 1,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        let items = v.shown().items.clone();
+        let fold = v
+            .diff
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .position(|r| *r == Row::Folded);
+        let at = items.iter().position(|it| *it == Item::Thread(0)).unwrap();
+        assert_eq!(items[at - 1], Item::Row(fold.unwrap()), "{items:?}");
+    }
+
+    /// NEX-205: `n` and `N` go to open threads only, across files, and
+    /// Ctrl-n to any thread; each puts it on the third row and chooses it.
+    /// Enter unfolds the chosen thread at the same place, with each
+    /// comment's author and text; Enter again folds it.
+    #[test]
+    fn n_goes_to_open_threads_and_enter_unfolds_them() {
+        let mut v = with_threads(&[
+            thread_on("T1", "a.rs", Some(2), false, &["Why z?", "Because."]),
+            thread_on("T2", "a.rs", Some(2), true, &["Fine."]),
+            thread_on("T3", "c.rs", Some(1), false, &["And here?"]),
+        ]);
+        let place = |v: &DiffView, k: usize| {
+            v.shown()
+                .items
+                .iter()
+                .position(|it| *it == Item::Thread(k))
+                .unwrap()
+        };
+        press(&mut v, KeyCode::Char('n'));
+        assert_eq!((v.top + 2, v.chosen.as_deref()), (place(&v, 0), Some("T1")));
+        press(&mut v, KeyCode::Char('n'));
+        assert_eq!(
+            v.chosen.as_deref(),
+            Some("T3"),
+            "the resolved one is skipped"
+        );
+        press(&mut v, KeyCode::Char('n'));
+        assert_eq!(said(&v), Some("no open thread below"));
+        press(&mut v, KeyCode::Char('N'));
+        assert_eq!(v.chosen.as_deref(), Some("T1"));
+        v.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        assert_eq!(
+            v.chosen.as_deref(),
+            Some("T2"),
+            "Ctrl-n visits resolved ones"
+        );
+        press(&mut v, KeyCode::Char('N'));
+        assert_eq!(v.chosen.as_deref(), Some("T1"));
+
+        let (top, at) = (v.top, place(&v, 0));
+        press(&mut v, KeyCode::Enter);
+        assert_eq!((v.top, place(&v, 0)), (top, at), "it stays in place");
+        let text: Vec<TextLine> = v.shown().texts[&0].clone();
+        assert_eq!(
+            text,
+            [
+                TextLine::Author(0),
+                TextLine::Body("Why z?".into()),
+                TextLine::Author(1),
+                TextLine::Body("Because.".into())
+            ]
+        );
+        assert_eq!(v.shown().items[at + 1], Item::Text(0, 0));
+        press(&mut v, KeyCode::Enter);
+        assert!(v.shown().texts.is_empty(), "folded again");
+    }
+
     /// NEX-155: a file takes syntax colour on every line or on none, so it
     /// never mixes coloured lines with plain ones.
     #[test]
@@ -1708,7 +2294,8 @@ mod tests {
     }
 
     /// NEX-156: without marks, or with marks for another head, every file
-    /// is unknown and `n` does nothing. With marks, `n` goes to the next
+    /// is unknown and `u` does nothing (`n` until NEX-205). With marks, `u`
+    /// goes to the next
     /// file not viewed or changed since, after the last from the first; a
     /// file GitHub gave no mark stays unknown.
     #[test]
@@ -1725,15 +2312,15 @@ mod tests {
             &[("a.rs", Seen), ("c.rs", Changed)],
         ));
         assert_eq!(v.file_viewed, [Some(Seen), None, Some(Changed)]);
-        press(&mut v, KeyCode::Char('n'));
+        press(&mut v, KeyCode::Char('u'));
         assert_eq!(v.top, 9, "changed since viewed counts as unviewed");
-        press(&mut v, KeyCode::Char('n'));
+        press(&mut v, KeyCode::Char('u'));
         assert_eq!((v.top, said(&v)), (9, None), "the only one, again");
         v.update(&marks_for(
             &"a".repeat(40),
             &[("a.rs", Seen), ("c.rs", Seen)],
         ));
-        press(&mut v, KeyCode::Char('n'));
+        press(&mut v, KeyCode::Char('u'));
         assert_eq!(said(&v), Some("no unviewed file; 1 not known"));
         // A new diff for the same head keeps the marks.
         v.set_diff(view().diff.unwrap(), true);

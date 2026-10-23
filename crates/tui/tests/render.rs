@@ -3980,6 +3980,54 @@ mod diff_view {
         h
     }
 
+    /// NEX-205: `n` goes to the open thread and Enter unfolds it under its
+    /// line: each comment's author and age, then its text.
+    fn thread_open(icons: IconSet) -> Harness {
+        let mut h = diff_open(icons);
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    #[test]
+    fn diff_thread_open_80x24() {
+        let screen = thread_open(IconSet::Unicode).screen(80, 24);
+        assert!(screen.contains("▾ ◉ lena-s"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn diff_thread_open_200x50() {
+        insta::assert_snapshot!(thread_open(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_thread_open_ascii_80x24() {
+        insta::assert_snapshot!(thread_open(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-205: a fresh detail of the PR (the 60 s refresh) with a new
+    /// reply keeps the unfolded thread open, by its ID, and shows the
+    /// reply.
+    #[test]
+    fn a_fresh_detail_keeps_a_thread_open() {
+        let mut h = thread_open(IconSet::Unicode);
+        let mut fresh = with_detail(MIN);
+        let thread = &mut fresh.detail.as_mut().unwrap().threads[0];
+        let mut reply = thread.comments[0].clone();
+        reply.db_id += 100;
+        reply.body = "Moved in the next push.".into();
+        thread.comments.push(reply);
+        thread.comments_total += 1;
+        h.app.update(&Update::Pr(Box::new(fresh)));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("· 2 replies"), "{screen}");
+        assert!(
+            screen.contains("Moved in the next push."),
+            "still open: {screen}"
+        );
+    }
+
     /// NEX-169: Esc from the diff back to its PR tells the session the
     /// diff left, so its queued colour jobs stop holding the user lane.
     /// The PR stays open: no `Close`.
@@ -6088,6 +6136,12 @@ fn the_cursor_sits_on_the_selection() {
             for _ in 0..40 {
                 h.press(KeyCode::Char('j'));
             }
+            h
+        }),
+        ("diff thread", {
+            // NEX-205: `n` chooses the thread under its line.
+            let mut h = diff_view::diff_open(IconSet::Unicode);
+            h.press(KeyCode::Char('n'));
             h
         }),
         ("search results", {

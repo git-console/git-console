@@ -7,6 +7,15 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff shows each review thread under its line (NEX-205): one row
+  with who started it, when, its first words, its replies, and whether
+  it is open, resolved or outdated. Enter opens the chosen thread with
+  every comment, and Enter again folds it. `n`/`N` go to the next or
+  previous open thread, across files, as in the PR view; "next unviewed
+  file" moves from `n` to `u`. A thread whose line is not in the diff
+  shows under its file's header, and a folded generated file's threads
+  under its fold. The file header counts threads, not lines with
+  threads.
 - The `/` filter in the list and the feeds completes values after a
   token (NEX-179): `repo:`, `org:`, `author:`, `actor:`, `@`, `label:`
   and the values of `is:`, `ci:`, `review:`, `kind:` and `reason:`. A

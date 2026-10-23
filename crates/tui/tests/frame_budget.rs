@@ -486,6 +486,80 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-205: the diff of a PR at the PR view's limit (100 threads of 50
+/// comments, one per file) shows each thread under its line. The diff's
+/// arrival, `n`, Enter (unfolding 50 comments), scrolls and jumps each
+/// repaint within the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_diff_with_every_thread_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+    let (mut app, mut term) = queue::app_with_every_thread();
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    let lines: Vec<String> = (1..=120)
+        .map(|i| format!(" let value_{i} = compute(input, {i}); // a line of ordinary width"))
+        .collect();
+    let patch = format!("@@ -1,120 +1,120 @@\n{}", lines.join("\n"));
+    // The fixture's threads: thread t on line 10 + t of its own file.
+    let files = (0..100)
+        .map(|t| FileDiff {
+            path: format!("src/module_{}/file_{t}.rs", t % 7),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 0,
+            deletions: 0,
+            patch: Some(patch.clone()),
+            blob_oid: None,
+        })
+        .collect();
+    let rows = std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+        head_oid: "a".repeat(40),
+        base_oid: "b".repeat(40),
+        base_ref: None,
+        files,
+        files_total: 100,
+        fetched_at_ms: 0,
+        blob_oids_known: true,
+    }));
+    let start = Instant::now();
+    app.update(&ngt_core::session::Update::Diff {
+        id: queue::pr(0).id,
+        diff: rows,
+        current: true,
+    });
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let arrival = start.elapsed();
+    eprintln!("diff with threads taken in and drawn: {arrival:?}");
+    assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+    // The threads are on screen, under their lines.
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    app.handle_key(KeyEvent::from(KeyCode::Char('n')));
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(check.backend().to_string().contains("reviewer0"));
+    let keys = [
+        KeyCode::Char('n'),
+        KeyCode::Enter,
+        KeyCode::Char('j'),
+        KeyCode::Char('n'),
+        KeyCode::Enter,
+        KeyCode::PageDown,
+        KeyCode::Char('N'),
+        KeyCode::Enter,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("diff with threads key to frame", times);
+}
+
 /// NEX-109: a 20,000-line diff (100 files of 100 changed line pairs,
 /// about 640 KB, a size GitHub's `pulls/{n}/files` returns) arrives, then
 /// a key: both fit one frame. Building its rows takes longer than a frame,

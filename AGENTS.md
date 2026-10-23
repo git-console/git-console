@@ -264,6 +264,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Popups that filter a list (help, file picker) use `popup::Filter`;
   a list with a chosen row uses `popup::Choice` (NEX-135). A new popup
   uses them too, so keys, paste, clamp and scroll stay the same.
+- The diff view scrolls the rows on screen (`Shown`, NEX-205): the
+  layout's rows with thread rows and unfolded thread text between them.
+  `top`, files and hunks are places in it. A change to anything it shows
+  calls `reshow()`; it is rebuilt when read. Wrap and context rows go
+  into it too.
+- VHS screenshots can show a mix of two frames after a jump (rows of
+  the old frame below the new one), while tmux and the frame buffer are
+  right. Check positions in tmux; use VHS for colour only.
 - Completion under a line input (ghost text, chosen row, popup) is
   `components/completion.rs`; the `:` bar and the `/` filter share it
   (NEX-179). A popup over a view's rows draws in
