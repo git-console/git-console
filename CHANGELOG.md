@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff tints changed lines when the terminal draws 24-bit colour
+  and its background is known (NEX-61): an added or removed line's
+  code sits on a dim tint to the row's end, and its changed words on a
+  stronger one, in GitHub's diff colours. Changed words keep their
+  syntax colour. With `palette = "colorblind"` added lines are blue.
+  Without a tint the diff looks as before.
 - `ngt mcp` has an `xray_pr` tool (NEX-207). It runs `ngt xray pr`
   (arguments `pr` and `sync`) and returns its `--json` object.
 - The TUI learns whether the terminal's background is dark or light

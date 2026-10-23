@@ -146,6 +146,23 @@ impl Background {
     }
 }
 
+/// The background tints of changed diff lines (NEX-61): one behind a
+/// changed line's code, a stronger one behind its changed words. GitHub's
+/// own diff colours (Primer `diffBlob`); the dark ones are blended over
+/// GitHub's dark background, as ngt knows only dark or light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tints {
+    pub added: Color,
+    pub added_word: Color,
+    pub removed: Color,
+    pub removed_word: Color,
+}
+
+/// `0xRRGGBB` as a 24-bit colour.
+const fn rgb(v: u32) -> Color {
+    Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
 /// Styles and glyphs for one run. There are no skins yet.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
@@ -180,6 +197,8 @@ pub struct Theme {
     pub background: Option<Background>,
     /// Colour is on and the terminal draws 24-bit colour (`COLORTERM`).
     pub truecolor: bool,
+    /// The colour-blind palette is on (NEX-85).
+    pub colorblind: bool,
 }
 
 impl Theme {
@@ -212,6 +231,7 @@ impl Theme {
             syntax,
             background: None,
             truecolor: false,
+            colorblind: false,
         }
     }
 
@@ -228,6 +248,7 @@ impl Theme {
     /// no colour.
     pub fn palette(mut self, palette: Palette) -> Self {
         if palette == Palette::Colorblind {
+            self.colorblind = true;
             for style in [&mut self.good, &mut self.added] {
                 if style.fg.is_some() {
                     *style = style.fg(Color::Blue);
@@ -235,6 +256,27 @@ impl Theme {
             }
         }
         self
+    }
+
+    /// The diff's line tints (NEX-61), only with 24-bit colour and a known
+    /// background: never a guess. The colour-blind palette tints added
+    /// lines blue, as it draws them; removed lines stay red.
+    pub fn tints(&self) -> Option<Tints> {
+        if !self.truecolor {
+            return None;
+        }
+        let (added, added_word, removed, removed_word) = match (self.background?, self.colorblind) {
+            (Background::Dark, false) => (0x12261e, 0x1a4a29, 0x25181c, 0x6b2b2b),
+            (Background::Dark, true) => (0x132339, 0x1e4273, 0x25181c, 0x6b2b2b),
+            (Background::Light, false) => (0xdafbe1, 0xaceebb, 0xffebe9, 0xffcecb),
+            (Background::Light, true) => (0xddf4ff, 0xb6e3ff, 0xffebe9, 0xffcecb),
+        };
+        Some(Tints {
+            added: rgb(added),
+            added_word: rgb(added_word),
+            removed: rgb(removed),
+            removed_word: rgb(removed_word),
+        })
     }
 
     /// Syntax colour `index` of the terminal's palette (NEX-72): 0–15 as

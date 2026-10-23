@@ -170,6 +170,13 @@ is per account, in `<state dir>/prefs/<host>-<user id>.json` (0600), and
 comes back after a restart. A file that cannot be read gives the
 default: drafts show.
 
+With 24-bit colour and a known background (`[ui] background`, NEX-61),
+an added or removed line's code sits on a dim tint to the end of the
+row, and its changed words on a stronger tint instead of reverse video;
+the sign and the line numbers keep the line's colour. The colours are
+GitHub's (`Theme::tints`); the colour-blind palette tints added lines
+blue. Otherwise the diff draws no tint.
+
 The diff wraps long lines (NEX-177): each further row of a line has no
 line numbers and `↪` (ascii `>`) in place of the sign. A line wraps to
 at most 100 rows; the last one then ends in the cut mark. `w` cuts long

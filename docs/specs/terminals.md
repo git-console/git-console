@@ -50,7 +50,7 @@ answer is not; see below.
 
 ### The background (NEX-61)
 
-The diff will tint changed lines (NEX-61, part 2); a tint needs to know
+The diff tints changed lines (NEX-61, part 2); a tint needs to know
 whether the background is dark or light. ngt asks with `OSC 11 ; ? BEL`
 only when all of these hold:
 

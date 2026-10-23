@@ -99,11 +99,14 @@ pub type Sink = Terminal<CrosstermBackend<io::Sink>>;
 pub fn app_with_full_list() -> (App, Sink) {
     // Moving and jumping send no commands; the receiver is not needed.
     let (tx, _) = mpsc::channel(8);
+    // 24-bit colour on a known background: the diff draws its tints
+    // (NEX-61), the costlier look.
     let mut app = App::new(
-        Theme::new(IconSet::Unicode, true),
+        Theme::new(IconSet::Unicode, true).truecolor(true),
         ngt_core::session::Section::defaults(),
         tx,
     );
+    app.set_background(Some(ngt_tui::theme::Background::Dark));
     app.set_now(NOW);
     // An account, as a real run has: its host makes the refs links.
     app.update(&Update::Account {

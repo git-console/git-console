@@ -4432,6 +4432,163 @@ mod diff_view {
         }
     }
 
+    /// NEX-61: each cell's text, background and reverse video.
+    fn backgrounds(
+        h: &Harness,
+        w: u16,
+        rows: u16,
+    ) -> Vec<Vec<(String, ratatui::style::Color, bool)>> {
+        let mut terminal = Terminal::new(TestBackend::new(w, rows)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        (0..rows)
+            .map(|y| {
+                (0..w)
+                    .map(|x| {
+                        let c = &buf[(x, y)];
+                        let rev = c.modifier.contains(ratatui::style::Modifier::REVERSED);
+                        (c.symbol().to_owned(), c.bg, rev)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// NEX-61: with 24-bit colour and a known background, a changed
+    /// line's code sits on its tint to the row's end, and its changed
+    /// words on a stronger tint, not in reverse video. Context lines,
+    /// signs and numbers get none. The colour-blind palette tints added
+    /// lines blue. With the background unknown, or without 24-bit colour,
+    /// the diff looks as before: no tint, changed words reversed.
+    #[test]
+    fn changed_lines_take_a_tint_only_when_the_background_is_known() {
+        use ngt_tui::theme::Background;
+        use ratatui::style::Color;
+        let rgb = |v: u32| Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        let d = PrDiff {
+            files: vec![file(
+                "pkg/browse.go",
+                "modified",
+                3,
+                2,
+                Some(BROWSE_GO_PATCH),
+            )],
+            files_total: 1,
+            ..sample()
+        };
+        let look = |background: Option<Background>, truecolor: bool, palette: Palette| {
+            let mut t = Theme::new(IconSet::Unicode, true)
+                .palette(palette)
+                .truecolor(truecolor);
+            t.background = background;
+            backgrounds(&open_themed(t, d.clone()), 120, 30)
+        };
+        let text =
+            |row: &[(String, Color, bool)]| row.iter().map(|c| c.0.as_str()).collect::<String>();
+        let row = |screen: &[Vec<(String, Color, bool)>], has: &str| {
+            screen
+                .iter()
+                .find(|r| text(r).contains(has))
+                .unwrap_or_else(|| panic!("no row with {has:?}"))
+                .clone()
+        };
+        // The cell where `has` starts in the row, then `at` cells on.
+        let cell = |row: &[(String, Color, bool)], has: &str, at: usize| {
+            let x = text(row).find(has).unwrap();
+            row[text(row)[..x].chars().count() + at].clone()
+        };
+        for (background, palette, added, added_word, removed, removed_word) in [
+            (
+                Background::Dark,
+                Palette::Default,
+                0x12261e,
+                0x1a4a29,
+                0x25181c,
+                0x6b2b2b,
+            ),
+            (
+                Background::Light,
+                Palette::Default,
+                0xdafbe1,
+                0xaceebb,
+                0xffebe9,
+                0xffcecb,
+            ),
+            (
+                Background::Dark,
+                Palette::Colorblind,
+                0x132339,
+                0x1e4273,
+                0x25181c,
+                0x6b2b2b,
+            ),
+            (
+                Background::Light,
+                Palette::Colorblind,
+                0xddf4ff,
+                0xb6e3ff,
+                0xffebe9,
+                0xffcecb,
+            ),
+        ] {
+            let what = format!("{background:?} {palette:?}");
+            let screen = look(Some(background), true, palette);
+            let old = row(&screen, "if width < 80 {");
+            let new = row(&screen, "if width < 100 {");
+            assert_eq!(cell(&old, "if width", 0).1, rgb(removed), "{what}");
+            assert_eq!(
+                cell(&old, "80", 0).1,
+                rgb(removed_word),
+                "{what}: changed word"
+            );
+            assert!(!cell(&old, "80", 0).2, "{what}: no reverse video");
+            assert_eq!(
+                old.last().unwrap().1,
+                rgb(removed),
+                "{what}: to the row's end"
+            );
+            assert_eq!(cell(&new, "if width", 0).1, rgb(added), "{what}");
+            assert_eq!(
+                cell(&new, "100", 0).1,
+                rgb(added_word),
+                "{what}: changed word"
+            );
+            for r in [&old, &new] {
+                assert!(
+                    r[..8].iter().all(|c| c.1 == Color::Reset),
+                    "{what}: sign and numbers: {}",
+                    text(r)
+                );
+            }
+            let context = row(&screen, "func NewCmdBrowse");
+            assert!(
+                context.iter().all(|c| c.1 == Color::Reset),
+                "{what}: {}",
+                text(&context)
+            );
+        }
+        // Split (from 160 columns), each side's tint ends at the bar.
+        let mut t = Theme::new(IconSet::Unicode, true).truecolor(true);
+        t.background = Some(Background::Dark);
+        let split = backgrounds(&open_themed(t, d.clone()), 200, 30);
+        let pair = row(&split, "if width < 80 {");
+        let bar = text(&pair).chars().position(|c| c == '│').unwrap();
+        assert_eq!(pair[bar - 1].1, rgb(0x25181c), "{}", text(&pair));
+        assert_eq!(pair[bar].1, Color::Reset);
+        assert_eq!(pair.last().unwrap().1, rgb(0x12261e), "{}", text(&pair));
+        for (background, truecolor) in [(None, true), (Some(Background::Dark), false)] {
+            let screen = look(background, truecolor, Palette::Default);
+            assert!(
+                screen.iter().flatten().all(|c| c.1 == Color::Reset),
+                "{background:?}, truecolor {truecolor}: no tint"
+            );
+            assert!(
+                cell(&row(&screen, "if width < 80 {"), "80", 0).2,
+                "changed words reversed"
+            );
+        }
+    }
+
     /// NEX-155: unequal blocks pair by likeness, so their changed words
     /// show; the comment line added before them pairs with nothing.
     #[test]

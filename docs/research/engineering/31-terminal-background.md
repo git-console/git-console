@@ -1,6 +1,7 @@
 # 31. The terminal's background: dark or light (2026-10-23)
 
-For NEX-61, part 1. Part 2 tints changed diff lines; a tint needs to know
+For NEX-61, part 1. Part 2 (built) tints changed diff lines with GitHub's
+Primer `diffBlob` colours (values on NEX-61); a tint needs to know
 whether the background is dark or light. This doc records how other tools
 find out, what goes wrong, and what ngt does. Evidence strength: **H** is
 a primary source (code, docs, an issue with a reproduction), **M** a

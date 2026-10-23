@@ -1798,8 +1798,10 @@ impl DiffView {
     /// The code of line `l` in at most `room` cells: piece `piece` when
     /// long lines wrap (NEX-177), else from the sideways scroll, with a
     /// mark where it is cut (NEX-55). Changed words in reverse video,
-    /// syntax colour, or the line's colour. `starts`: where its rows
-    /// start, when the line was measured.
+    /// syntax colour, or the line's colour; with tints (NEX-61), a changed
+    /// line's code on its tint to the end of the room, and its changed
+    /// words on a stronger one. `starts`: where its rows start, when the
+    /// line was measured.
     fn code(
         &self,
         l: &Drawn<'_>,
@@ -1853,6 +1855,15 @@ impl DiffView {
         // without colour, in ascii, on light and dark backgrounds (NEX-47,
         // NEX-155).
         let changed_style = style.add_modifier(Modifier::REVERSED);
+        // NEX-61: with 24-bit colour and a known background, a tint marks
+        // the line and a stronger one its changed words, which keep their
+        // syntax colour. The sign and the numbers still say it without
+        // colour.
+        let tint = t.tints().and_then(|k| match l.kind {
+            LineKind::Added => Some((k.added, k.added_word)),
+            LineKind::Removed => Some((k.removed, k.removed_word)),
+            LineKind::Context | LineKind::NoNewline => None,
+        });
         let mut body: Vec<Span<'static>> = Vec::new();
         let mut used = 0;
         // Both lists are sorted and do not overlap: each is walked once per
@@ -1871,18 +1882,20 @@ impl DiffView {
             }
             used += w;
             while changes.next_if(|r| r.end <= i).is_some() {}
-            let want = if changes.peek().is_some_and(|r| r.contains(&i)) {
-                changed_style
-            } else {
-                match colours.as_mut() {
-                    None => style,
-                    Some(p) => {
-                        while p.next_if(|(_, b, _)| *b <= i).is_some() {}
-                        p.peek()
-                            .filter(|(a, _, _)| *a <= i)
-                            .map_or(Style::new(), |(_, _, c)| t.syntax_colour(*c))
-                    }
+            let changed = changes.peek().is_some_and(|r| r.contains(&i));
+            let colour = match colours.as_mut() {
+                None => style,
+                Some(p) => {
+                    while p.next_if(|(_, b, _)| *b <= i).is_some() {}
+                    p.peek()
+                        .filter(|(a, _, _)| *a <= i)
+                        .map_or(Style::new(), |(_, _, c)| t.syntax_colour(*c))
                 }
+            };
+            let want = match tint {
+                Some((line, word)) => colour.bg(if changed { word } else { line }),
+                None if changed => changed_style,
+                None => colour,
             };
             match body.last_mut() {
                 Some(last) if last.style == want => last.content.to_mut().push(c),
@@ -1891,6 +1904,11 @@ impl DiffView {
         }
         if cut {
             body.push(Span::styled(t.icons.ellipsis, t.dim));
+        } else if let Some((line, _)) = tint {
+            body.push(Span::styled(
+                " ".repeat(max.saturating_sub(used)),
+                Style::new().bg(line),
+            ));
         }
         body
     }
