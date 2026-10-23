@@ -208,8 +208,10 @@ pub struct PrDetailView {
     /// Bumped when the threads change: the key of `thread_rows`.
     threads_generation: u64,
     /// Each thread's rows, in the order the view lists them: `n` builds
-    /// only the old and the new chosen thread again (NEX-88).
-    thread_rows: std::cell::RefCell<Vec<Option<ThreadRows>>>,
+    /// only the old and the new chosen thread again (NEX-88). One slot per
+    /// fold state (`b`), as the description has: else each `b` built every
+    /// thread again, 6 ms at the limit.
+    thread_rows: std::cell::RefCell<Vec<[Option<ThreadRows>; 2]>>,
     /// The last detail fetch failed; the stored detail stays with its age.
     detail_error: Option<String>,
     /// The session found no such PR in the account's cache.
@@ -669,12 +671,14 @@ impl PrDetailView {
         let body = self.body_rows(ctx, cols);
         let threads = self.threads();
         let mut cache = self.thread_rows.borrow_mut();
-        cache.resize_with(threads.len(), || None);
+        cache.resize_with(threads.len(), || [None, None]);
+        let full = usize::from(self.full);
         let mut at = top.len() + body.len() + middle.len();
         let mut parts = vec![top, body, middle];
         let mut thread_row = None;
         let now = ctx.now_ms;
-        for (n, (th, slot)) in threads.iter().zip(cache.iter_mut()).enumerate() {
+        for (n, (th, slots)) in threads.iter().zip(cache.iter_mut()).enumerate() {
+            let slot = &mut slots[full];
             let chosen = n == self.thread;
             let rows = match slot {
                 Some(r)
@@ -1905,8 +1909,8 @@ impl Component for PrDetailView {
             OUTLINE => self.outline = Some(Filter::default()),
             GOTO => return self.diff_at_thread(),
             FULL => {
+                // Each thread keeps its rows for both states.
                 self.full = !self.full;
-                self.threads_generation = self.threads_generation.wrapping_add(1);
                 self.changed();
             }
             REPLY => return self.prepare(WriteKind::Reply),

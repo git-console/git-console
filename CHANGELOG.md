@@ -168,6 +168,9 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- `b` (all text / folded) in a PR view at its limit of 100 threads
+  takes under 1 ms after the first time; it built every thread again on
+  each press, about 6 ms (NEX-208).
 - A write that GitHub refuses as it is (NEX-196) now fails with the new
   error code `host_refused` (exit 12), not `host` with "Run the command
   again later". This covers a GraphQL `UNPROCESSABLE` error on a

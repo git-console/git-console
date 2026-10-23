@@ -1945,14 +1945,31 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
         KeyCode::Char('t'),
         KeyCode::Esc,
     ];
+    // `b` keeps each thread's rows for both fold states: only the first
+    // `b` into each state builds them (6 ms at this limit, every time
+    // before).
+    let mut folds = Vec::new();
     let mut times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-            start.elapsed()
+            let took = start.elapsed();
+            if keys[i % keys.len()] == KeyCode::Char('b') {
+                folds.push(took);
+            }
+            took
         })
         .collect();
+    let mut again = folds[2..].to_vec();
+    again.sort();
+    let fold = again[again.len() / 2];
+    eprintln!("pr view with a long description: b again: median {fold:?}");
+    assert!(
+        fold < BUDGET / 4,
+        "b again: median {fold:?} ≥ {:?}",
+        BUDGET / 4
+    );
     times.sort();
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];

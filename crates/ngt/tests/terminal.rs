@@ -334,6 +334,7 @@ fn ctrl_z_suspends_and_resumes() {
     assert!(pty.until(Duration::from_secs(5), shows_the_list));
     let pid = Pid::from_child(&pty.child);
 
+    let typed_at = pty.bytes.len();
     pty.master.write_all(b"\x1a").unwrap(); // Ctrl-Z
     let end = Instant::now() + Duration::from_secs(5);
     let stopped = loop {
@@ -341,7 +342,23 @@ fn ctrl_z_suspends_and_resumes() {
         if let Some((_, s)) = status {
             break s.stopped();
         }
-        assert!(Instant::now() < end, "ngt did not stop");
+        if Instant::now() >= end {
+            // It failed twice on CI in two weeks and never here (macOS and
+            // Linux, loaded or not): say what ngt did, for the next time.
+            while let Ok(chunk) = pty.output.try_recv() {
+                pty.bytes.extend_from_slice(&chunk);
+            }
+            let left = find(&pty.bytes[typed_at..], b"\x1b[?1049l").is_some();
+            let state = std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero()))
+                .unwrap_or_else(|_| "no /proc".into());
+            let log = sb.log();
+            let tail: Vec<&str> = log.lines().rev().take(15).collect();
+            panic!(
+                "ngt did not stop; it left the alternate screen after Ctrl-Z: {left}; \
+                 /proc stat: {state}\nlog, newest first:\n{}",
+                tail.join("\n")
+            );
+        }
         std::thread::sleep(Duration::from_millis(5));
     };
     assert!(stopped, "ngt ended instead of stopping");
