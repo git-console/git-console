@@ -83,8 +83,11 @@ pub struct Events<S> {
     frames: FrameScheduler,
     signals: Signals,
     ticks: tokio::time::Interval,
-    /// Keys read with the keyboard probe's answer, to replay (NEX-114).
+    /// Keys read with the keyboard probe's answer, to replay (NEX-114),
+    /// and keys the late-answer guard handed on.
     typed: std::collections::VecDeque<crossterm::event::KeyEvent>,
+    /// Watches for a late background answer (NEX-61).
+    late: Option<LateReply>,
 }
 
 impl<S> Events<S>
@@ -104,7 +107,16 @@ where
                 t
             },
             typed: std::collections::VecDeque::new(),
+            late: None,
         })
+    }
+
+    /// The probe asked for the background, and its answer can still come
+    /// (NEX-61, `Probe::may_answer_late`): for `LATE_REPLY_WINDOW`, drop a
+    /// background answer that arrives as keys. `cut`: where the probe's
+    /// bytes stopped in one; its rest comes first.
+    pub fn guard_late_reply(&mut self, cut: crate::terminal::Cut) {
+        self.late = Some(LateReply::new(Instant::now(), cut));
     }
 
     /// Keys typed while the probe read the terminal: they come next.
@@ -143,30 +155,39 @@ where
 
     /// Wait for the next event.
     pub async fn next(&mut self) -> io::Result<Event> {
-        if let Some(key) = self.typed.pop_front() {
-            return Ok(Event::Key(key));
-        }
         let Self {
             terminal,
             workers,
             frames,
             signals,
             ticks,
-            ..
+            typed,
+            late,
         } = self;
         loop {
+            if let Some(key) = typed.pop_front() {
+                return Ok(Event::Key(key));
+            }
             let due = frames.due();
+            let hold = late.as_ref().and_then(|l| l.wait);
             tokio::select! {
                 input = std::future::poll_fn(|cx| match terminal.as_mut() {
                     Some(t) => std::pin::Pin::new(t).poll_next(cx),
                     None => std::task::Poll::Pending,
                 }) => {
                     match input {
-                        Some(Ok(ev)) => {
-                            if let Some(ev) = from_terminal(ev) {
-                                return Ok(ev);
+                        Some(Ok(ev)) => match (from_terminal(ev), late.as_mut()) {
+                            (Some(Event::Key(key)), Some(guard)) => {
+                                let now = Instant::now();
+                                if guard.over(now) {
+                                    *late = None;
+                                    return Ok(Event::Key(key));
+                                }
+                                typed.extend(guard.key(key, now));
                             }
-                        }
+                            (Some(ev), _) => return Ok(ev),
+                            (None, _) => {}
+                        },
                         Some(Err(e)) => return Err(e),
                         None => return Ok(Event::Quit),
                     }
@@ -176,10 +197,163 @@ where
                     frames.drawn(Instant::now());
                     return Ok(Event::Draw);
                 }
+                () = sleep_until(hold), if hold.is_some() => {
+                    if let Some(guard) = late.as_mut() {
+                        typed.extend(guard.timeout());
+                    }
+                }
                 status = signals.recv() => return Ok(Event::Signal(status)),
                 _ = ticks.tick() => return Ok(Event::Tick),
             }
         }
+    }
+}
+
+/// How long ngt watches for a late background answer after a probe that
+/// was not answered in time (NEX-61).
+pub const LATE_REPLY_WINDOW: Duration = Duration::from_secs(10);
+/// How long a key that may start such an answer waits for the next key.
+/// A terminal sends its answer in one write; only the read can cut it.
+const LATE_REPLY_HOLD: Duration = Duration::from_millis(100);
+/// The most keys an answer's colour takes (`rgba:` and four channels of
+/// 4 digits are 24).
+const LATE_REPLY_CAP: usize = 64;
+
+/// crossterm 0.29 does not read OSC: a background answer that comes after
+/// the probe stopped reading, `ESC ] 11 ; rgb:… ESC \`, arrives as
+/// Alt+`]`, plain keys and Alt+`\` (Ctrl-G when it ends with BEL). When
+/// ESC is the last byte of a read, Alt+`]` is Esc and `]`. Without this
+/// guard the `:` in `rgb:` opened the bar and the rest was typed into it.
+///
+/// It holds a key that can start an answer. When the next keys spell
+/// `11;`, it drops them to the answer's end, or `LATE_REPLY_CAP` keys;
+/// else it hands the held keys on, unchanged and in order. A held key
+/// goes on after `LATE_REPLY_HOLD` without a next key.
+#[derive(Debug)]
+struct LateReply {
+    until: Instant,
+    held: Vec<KeyEvent>,
+    /// Inside an answer: the keys dropped so far.
+    inside: Option<usize>,
+    /// Inside an answer, the last key was Esc: a read cut `ESC \`, and a
+    /// plain `\` ends the answer.
+    esc: bool,
+    /// When the held keys go on, or the answer counts as ended.
+    wait: Option<Instant>,
+}
+
+/// The two ways an answer starts.
+fn starts(n: usize, key: &KeyEvent) -> [bool; 2] {
+    let char_is =
+        |c: char, mods: KeyModifiers| key.code == KeyCode::Char(c) && key.modifiers == mods;
+    let rest = |n: usize| match n {
+        1 | 2 => char_is('1', KeyModifiers::NONE),
+        3 => char_is(';', KeyModifiers::NONE),
+        _ => false,
+    };
+    [
+        // Alt+], 1, 1, ;
+        if n == 0 {
+            char_is(']', KeyModifiers::ALT)
+        } else {
+            rest(n)
+        },
+        // Esc, ], 1, 1, ;
+        match n {
+            0 => key.code == KeyCode::Esc && key.modifiers == KeyModifiers::NONE,
+            1 => char_is(']', KeyModifiers::NONE),
+            _ => rest(n - 1),
+        },
+    ]
+}
+
+impl LateReply {
+    fn new(now: Instant, cut: crate::terminal::Cut) -> Self {
+        use crate::terminal::Cut;
+        let mut guard = Self {
+            until: now + LATE_REPLY_WINDOW,
+            held: Vec::new(),
+            inside: None,
+            esc: false,
+            wait: None,
+        };
+        match cut {
+            Cut::None => {}
+            Cut::Inside { esc } => {
+                guard.inside = Some(0);
+                guard.esc = esc;
+                guard.wait = Some(now + LATE_REPLY_HOLD);
+            }
+            Cut::Esc => {
+                guard
+                    .held
+                    .push(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+                guard.wait = Some(now + LATE_REPLY_HOLD);
+            }
+        }
+        guard
+    }
+
+    /// The window has passed and nothing is held.
+    fn over(&self, now: Instant) -> bool {
+        now >= self.until && self.held.is_empty() && self.inside.is_none()
+    }
+
+    /// Take one key; return the keys to hand on.
+    fn key(&mut self, key: KeyEvent, now: Instant) -> Vec<KeyEvent> {
+        if let Some(n) = self.inside {
+            let end = key == KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::ALT)
+                || key == KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)
+                || (self.esc && key == KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::NONE));
+            self.esc = key == KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+            if end || n + 1 >= LATE_REPLY_CAP {
+                self.inside = None;
+                self.esc = false;
+                self.wait = None;
+            } else {
+                self.inside = Some(n + 1);
+                self.wait = Some(now + LATE_REPLY_HOLD);
+            }
+            return Vec::new();
+        }
+        self.held.push(key);
+        let fits: Vec<usize> = (0..2)
+            .filter(|&way| self.held.iter().enumerate().all(|(n, k)| starts(n, k)[way]))
+            .collect();
+        let whole = [4, 5];
+        let mut fitting = false;
+        for way in fits {
+            if self.held.len() == whole[way] {
+                self.held.clear();
+                self.inside = Some(0);
+                self.wait = Some(now + LATE_REPLY_HOLD);
+                return Vec::new();
+            }
+            fitting = true;
+        }
+        if fitting {
+            self.wait = Some(now + LATE_REPLY_HOLD);
+            return Vec::new();
+        }
+        // Not an answer. The last key can still start one.
+        let mut out = std::mem::take(&mut self.held);
+        let last = out.pop().expect("pushed above");
+        if starts(0, &last).contains(&true) {
+            self.held.push(last);
+            self.wait = Some(now + LATE_REPLY_HOLD);
+        } else {
+            out.push(last);
+            self.wait = None;
+        }
+        out
+    }
+
+    /// No key came in time: the held keys go on; an answer has ended.
+    fn timeout(&mut self) -> Vec<KeyEvent> {
+        self.inside = None;
+        self.esc = false;
+        self.wait = None;
+        std::mem::take(&mut self.held)
     }
 }
 
@@ -279,6 +453,7 @@ mod tests {
     use crossterm::event::{KeyEventState, MouseButton, MouseEvent};
 
     use super::*;
+    use crate::terminal::Cut;
 
     #[test]
     fn an_earlier_request_pulls_a_pending_frame_forward() {
@@ -395,5 +570,157 @@ mod tests {
         let mut ev = events(vec![]);
         ev.request_frame();
         assert!(matches!(ev.next().await.unwrap(), Event::Draw));
+    }
+
+    fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    fn ch(c: char) -> KeyEvent {
+        press(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    /// What crossterm 0.29 makes of `ESC ] 11 ; <spec> <end>`: Alt+`]`,
+    /// or Esc and `]` when the read ends on the ESC.
+    fn late_answer(esc_cut: bool, spec: &str, bel: bool) -> Vec<KeyEvent> {
+        let mut keys = if esc_cut {
+            vec![press(KeyCode::Esc, KeyModifiers::NONE), ch(']')]
+        } else {
+            vec![press(KeyCode::Char(']'), KeyModifiers::ALT)]
+        };
+        keys.extend("11;".chars().chain(spec.chars()).map(ch));
+        keys.push(if bel {
+            press(KeyCode::Char('g'), KeyModifiers::CONTROL)
+        } else {
+            press(KeyCode::Char('\\'), KeyModifiers::ALT)
+        });
+        keys
+    }
+
+    fn feed(guard: &mut LateReply, keys: &[KeyEvent]) -> Vec<KeyEvent> {
+        let now = Instant::now();
+        keys.iter().flat_map(|k| guard.key(*k, now)).collect()
+    }
+
+    /// NEX-61: a late background answer never becomes keys, in either
+    /// form and with either end; the key after it goes on.
+    #[test]
+    fn a_late_background_answer_is_dropped() {
+        for esc_cut in [false, true] {
+            for bel in [false, true] {
+                let mut guard = LateReply::new(Instant::now(), Cut::None);
+                let mut keys = late_answer(esc_cut, "rgb:1e1e/1e1e/2e2e", bel);
+                keys.push(ch('j'));
+                assert_eq!(feed(&mut guard, &keys), [ch('j')], "{esc_cut} {bel}");
+            }
+        }
+        // The probe read the answer's start: its rest comes first.
+        let mut guard = LateReply::new(Instant::now(), Cut::Inside { esc: false });
+        let rest = [
+            ch('0'),
+            ch('/'),
+            press(KeyCode::Char('g'), KeyModifiers::CONTROL),
+            ch('k'),
+        ];
+        assert_eq!(feed(&mut guard, &rest), [ch('k')]);
+    }
+
+    /// NEX-61: keys that only start like an answer go on unchanged and in
+    /// order; an answer stops at the cap.
+    #[test]
+    fn keys_that_are_no_answer_go_on() {
+        let alt = press(KeyCode::Char(']'), KeyModifiers::ALT);
+        let esc = press(KeyCode::Esc, KeyModifiers::NONE);
+        for keys in [
+            vec![alt, ch('j')],
+            vec![alt, ch('1'), ch('x')],
+            vec![alt, ch('1'), ch('1'), ch('x')],
+            vec![esc, ch('j')],
+            vec![esc, ch(']'), ch('j')],
+            vec![ch('1'), ch('1'), ch(';'), ch('r')],
+        ] {
+            let mut guard = LateReply::new(Instant::now(), Cut::None);
+            assert_eq!(feed(&mut guard, &keys), keys);
+        }
+        // Esc twice: the second may start an answer, so it waits; with
+        // no next key it goes on.
+        let mut guard = LateReply::new(Instant::now(), Cut::None);
+        assert_eq!(feed(&mut guard, &[esc, esc]), [esc]);
+        assert!(guard.wait.is_some());
+        assert_eq!(guard.timeout(), [esc]);
+        assert_eq!(feed(&mut guard, &[ch('j')]), [ch('j')]);
+        // An answer without an end stops at the cap.
+        let mut guard = LateReply::new(Instant::now(), Cut::None);
+        let mut keys = vec![alt, ch('1'), ch('1'), ch(';')];
+        keys.extend(std::iter::repeat_n(ch('0'), LATE_REPLY_CAP));
+        keys.push(ch('j'));
+        assert_eq!(feed(&mut guard, &keys), [ch('j')]);
+    }
+
+    /// NEX-61: the guard ends after its window, and then takes no key.
+    #[tokio::test]
+    async fn the_guard_ends_after_its_window() {
+        let alt = TermEvent::Key(press(KeyCode::Char(']'), KeyModifiers::ALT));
+        let mut ev = events(vec![alt.clone(), key('1', KeyEventKind::Press)]);
+        ev.guard_late_reply(Cut::None);
+        ev.late.as_mut().unwrap().until = Instant::now();
+        for want in [press(KeyCode::Char(']'), KeyModifiers::ALT), ch('1')] {
+            match ev.next().await.unwrap() {
+                Event::Key(k) => assert_eq!(k, want),
+                other => panic!("expected {want:?}, got {other:?}"),
+            }
+        }
+        assert!(ev.late.is_none());
+        // Inside the window, a split answer is dropped and a lone Alt+]
+        // goes on after the hold.
+        let mut input = vec![key('k', KeyEventKind::Press)];
+        input.extend(
+            late_answer(false, "rgb:0/0/0", false)
+                .into_iter()
+                .map(TermEvent::Key),
+        );
+        input.push(alt);
+        let mut ev = events(input);
+        ev.guard_late_reply(Cut::None);
+        for want in [ch('k'), press(KeyCode::Char(']'), KeyModifiers::ALT)] {
+            match ev.next().await.unwrap() {
+                Event::Key(k) => assert_eq!(k, want),
+                other => panic!("expected {want:?}, got {other:?}"),
+            }
+        }
+    }
+
+    /// NEX-61: a read cut inside `ESC \` gives Esc, then a plain `\`;
+    /// that ends the answer, and the next key goes on.
+    #[test]
+    fn a_plain_backslash_after_esc_ends_the_answer() {
+        let esc = press(KeyCode::Esc, KeyModifiers::NONE);
+        let mut guard = LateReply::new(Instant::now(), Cut::None);
+        let mut keys = late_answer(false, "rgb:0/0/0", false);
+        keys.pop();
+        keys.extend([esc, ch('\\'), ch('j')]);
+        assert_eq!(feed(&mut guard, &keys), [ch('j')]);
+        // The probe read the ESC; the live rest is the `\`.
+        let mut guard = LateReply::new(Instant::now(), Cut::Inside { esc: true });
+        assert_eq!(feed(&mut guard, &[ch('\\'), ch('j')]), [ch('j')]);
+        // A `\` that no Esc came before is part of the answer.
+        let mut guard = LateReply::new(Instant::now(), Cut::Inside { esc: false });
+        assert_eq!(feed(&mut guard, &[ch('\\'), ch('j')]), []);
+    }
+
+    /// NEX-61: the probe's bytes ended on a lone ESC. The guard holds it:
+    /// with `]` after it, it is an answer; else it is the Esc key.
+    #[test]
+    fn a_lone_esc_from_the_probe_waits_in_the_guard() {
+        let esc = press(KeyCode::Esc, KeyModifiers::NONE);
+        let mut guard = LateReply::new(Instant::now(), Cut::Esc);
+        let mut keys = late_answer(true, "rgb:0/0/0", true);
+        keys.remove(0);
+        keys.push(ch('j'));
+        assert_eq!(feed(&mut guard, &keys), [ch('j')]);
+        let mut guard = LateReply::new(Instant::now(), Cut::Esc);
+        assert_eq!(feed(&mut guard, &[ch('j')]), [esc, ch('j')]);
+        let mut guard = LateReply::new(Instant::now(), Cut::Esc);
+        assert_eq!(guard.timeout(), [esc]);
     }
 }

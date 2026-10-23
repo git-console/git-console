@@ -491,6 +491,17 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   ask once per run, with a 250 ms limit, while the first frame draws; no
   `EventStream` may exist while `read_probe` reads (NEX-78). What ngt
   sends to a terminal is in `docs/specs/terminals.md`.
+- crossterm 0.29 does not read OSC (NEX-61): a late `ESC ] 11;rgb:…
+  ESC \` arrives as Alt+`]`, plain keys and Alt+`\` (Ctrl-G after BEL),
+  and the `:` opened the bar. `Probe::may_answer_late` arms
+  `Events::guard_late_reply`: a late attributes answer, a cut answer, or
+  none at all (GNU screen answers DA1 itself). A read can stop between
+  ESC and `]` or `\`: crossterm then sends Esc and a plain key.
+  `NGT_DEBUG_PROBE_EXTRA_MS` sets a debug build's read-on time. Never send `CSI ? … n` queries (`996 n`):
+  crossterm keeps an answer it does not know and drops every key until a
+  `u` or a `c`. The pty harness answers on `CSI c` only; an e2e test
+  that needs the background sets `COLORTERM=truecolor` (the sandbox has
+  none, so the other tests never ask).
 - Size bugs are integer underflows. Debug builds panic on them, release
   builds wrap: run size sweeps in debug. Most of a debug frame is ratatui's
   layout solver (`kasuari`); the dev profile builds ratatui and its caches

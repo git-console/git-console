@@ -17,7 +17,7 @@ pub mod theme;
 use std::io;
 
 use crossterm::event::EventStream;
-use ngt_core::config::{Cursor, IconSet, Palette};
+use ngt_core::config::{Background, Cursor, IconSet, Palette};
 use ngt_core::timing;
 use ngt_core::{Error, Result};
 use tokio::sync::mpsc;
@@ -74,6 +74,8 @@ pub struct Options {
     pub mouse: bool,
     /// Writes are off (NEX-82): the write keys say so and send nothing.
     pub read_only: bool,
+    /// `[ui] background` (NEX-61): `auto` asks the terminal.
+    pub background: Background,
 }
 
 /// Run the TUI until the user quits or a signal asks us to stop.
@@ -97,14 +99,39 @@ pub async fn run(
         kitty_keyboard,
         mouse,
         read_only,
+        background,
     } = options;
     let (updates_tx, updates_rx) = mpsc::channel(WORKER_QUEUE);
     let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
+    let env = |k: &str| std::env::var(k).ok();
     let mut app = App::new(
-        Theme::new(icons, color).palette(palette),
+        Theme::new(icons, color)
+            .palette(palette)
+            .truecolor(terminal::truecolor(env)),
         sections,
         commands_tx,
     );
+    // Ask the terminal only with `auto`, and only where it is safe
+    // (NEX-61). The answer comes with the keyboard probe, which Windows
+    // does not send.
+    let ask_background = match background {
+        Background::Auto => match terminal::may_ask_background(env) {
+            Ok(()) if !cfg!(windows) => true,
+            asked => {
+                log_background(&app, asked.err().unwrap_or("Windows"));
+                false
+            }
+        },
+        Background::Dark | Background::Light => {
+            app.set_background(Some(if background == Background::Dark {
+                theme::Background::Dark
+            } else {
+                theme::Background::Light
+            }));
+            log_background(&app, "config");
+            false
+        }
+    };
     app.set_aliases(aliases);
     app.set_cursor(cursor);
     app.set_read_only(read_only);
@@ -126,16 +153,22 @@ pub async fn run(
     let mut tui =
         terminal::init(false, mouse).map_err(|e| Error::io("cannot set up the terminal", e))?;
     // The answer is read on a worker while the first frame draws (NEX-78).
-    let probe = if kitty_keyboard && !cfg!(windows) {
-        terminal::send_probe(&mut tui).map_err(|e| Error::io("cannot set up the terminal", e))?;
+    let kitty_keyboard = kitty_keyboard && !cfg!(windows);
+    let probe = if kitty_keyboard || ask_background {
+        terminal::send_probe(&mut tui, kitty_keyboard, ask_background)
+            .map_err(|e| Error::io("cannot set up the terminal", e))?;
         let deadline = std::time::Instant::now() + terminal::PROBE_WAIT;
         Some(tokio::task::spawn_blocking(move || {
-            terminal::read_probe(deadline)
+            terminal::read_probe(deadline, ask_background)
         }))
     } else {
         None
     };
-    let result = main_loop(&mut tui, &mut app, updates_rx, probe, mouse).await;
+    let asked = Asked {
+        kitty: kitty_keyboard,
+        background: ask_background,
+    };
+    let result = main_loop(&mut tui, &mut app, updates_rx, probe, asked, mouse).await;
     terminal::restore_if_active();
     terminal::release(tui);
     // The shell is back. What the user did that a busy session never took
@@ -154,11 +187,25 @@ pub async fn run(
     result.map_err(|e| Error::io("terminal input or output failed", e))
 }
 
+/// The background the views draw with, and why (NEX-61).
+fn log_background(app: &App, why: &'static str) {
+    let background = app.background().map_or("unknown", theme::Background::name);
+    tracing::info!(background, why, "terminal background");
+}
+
+/// What the terminal probe asked.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    kitty: bool,
+    background: bool,
+}
+
 async fn main_loop(
     tui: &mut Tui,
     app: &mut App,
     updates: mpsc::Receiver<AppEvent>,
     mut probe: Option<tokio::task::JoinHandle<terminal::Probe>>,
+    asked: Asked,
     mouse: bool,
 ) -> io::Result<Exit> {
     // While the probe reads the terminal, nothing else may: keys are read
@@ -188,12 +235,21 @@ async fn main_loop(
             answer = async { probe.as_mut().expect("checked").await }, if probe.is_some() => {
                 probe = None;
                 let answer = answer.unwrap_or_default();
-                kitty = answer.kitty;
+                kitty = asked.kitty && answer.kitty;
                 tracing::info!(kitty, typed = answer.typed.len(), "keyboard probe answered");
                 if kitty {
                     terminal::use_kitty(tui)?;
                 }
+                if asked.background {
+                    // Before the typed keys, so a diff they open has it.
+                    let (background, why) = terminal::background_of(&answer);
+                    app.set_background(background);
+                    log_background(app, why);
+                }
                 events.start_terminal(EventStream::new());
+                if asked.background && answer.may_answer_late() {
+                    events.guard_late_reply(answer.cut);
+                }
                 events.replay(answer.typed);
                 continue;
             }

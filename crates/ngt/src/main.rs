@@ -245,6 +245,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                     kitty_keyboard: kitty,
                     mouse: loaded.config.ui.mouse.unwrap_or(true),
                     read_only,
+                    background: loaded.config.ui.background,
                 },
                 loaded.sections.clone(),
                 loaded.config.aliases.clone(),

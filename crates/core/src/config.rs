@@ -96,6 +96,8 @@ pub struct UiConfig {
     pub palette: Palette,
     /// Where the terminal's cursor is when no input has it (NEX-85).
     pub cursor: Cursor,
+    /// Whether the terminal's background is dark or light (NEX-61).
+    pub background: Background,
 }
 
 /// Whether the TUI may use the kitty keyboard protocol (NEX-78). The
@@ -169,6 +171,17 @@ pub enum Cursor {
     #[default]
     Hidden,
     Selection,
+}
+
+/// `[ui] background` (NEX-61). `auto` asks the terminal; `dark` and
+/// `light` say it and ask nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Background {
+    #[default]
+    Auto,
+    Dark,
+    Light,
 }
 
 /// A loaded config plus the unknown keys we skipped.
@@ -400,6 +413,18 @@ mod tests {
         let ui = parse("").unwrap().config.ui;
         assert_eq!((ui.palette, ui.cursor), (Palette::Default, Cursor::Hidden));
         assert!(parse("[ui]\npalette = \"pink\"\n").is_err());
+    }
+
+    /// NEX-61: the background is `auto` unless the config says it.
+    #[test]
+    fn background_parses() {
+        let ui = |text: &str| parse(text).unwrap().config.ui.background;
+        assert_eq!(ui(""), Background::Auto);
+        assert_eq!(ui("[ui]\nbackground = \"auto\"\n"), Background::Auto);
+        assert_eq!(ui("[ui]\nbackground = \"dark\"\n"), Background::Dark);
+        assert_eq!(ui("[ui]\nbackground = \"light\"\n"), Background::Light);
+        assert!(parse("[ui]\nbackground = \"grey\"\n").is_err());
+        assert!(parse("[ui]\nbackground = true\n").is_err());
     }
 
     #[test]

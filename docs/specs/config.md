@@ -27,6 +27,7 @@ prints the path.
 | `mouse` | `true`, `false` | unset: on (not on Windows) |
 | `palette` | `"default"`, `"colorblind"` | `"default"` |
 | `cursor` | `"hidden"`, `"selection"` | `"hidden"` |
+| `background` | `"auto"`, `"dark"`, `"light"` | `"auto"` |
 
 The `unicode` set avoids glyphs that CJK terminals draw two cells wide
 (NEX-55); only the box-drawing borders are left. If your terminal draws
@@ -58,6 +59,15 @@ ngt draws no spinner and nothing blinks. For a screen reader, the CLI
 is often the better way: `ngt next`, `ngt pr list` and the other
 commands print plain text in a terminal and JSON when piped
 (`docs/specs/cli.md`) (NEX-85).
+
+`background` tells ngt whether the terminal's background is dark or
+light (NEX-61). The diff will use it to tint changed lines. With
+`"auto"`, the TUI asks the terminal once at start (OSC 11), only when
+`COLORTERM` says 24-bit colour and not inside GNU screen. When the
+terminal does not answer, the background is unknown and the diff draws
+no tint. `"dark"` or `"light"` asks nothing; set it when your terminal
+does not answer, or answers wrongly. The terminal spec
+(`docs/specs/terminals.md`) has the details.
 
 ## `[[sections]]`
 

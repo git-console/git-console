@@ -21,15 +21,18 @@ At start, in this order:
 1. Raw mode, the alternate screen, bracketed paste, focus events, and
    mouse buttons and the wheel (`CSI ? 1000 h`, `CSI ? 1006 h`; see
    below).
-2. The keyboard probe: `CSI ? u` (the kitty keyboard flags), then `CSI c`
-   (device attributes, which every terminal answers). kitty's
-   documentation recommends this pair.
+2. The terminal probe: `OSC 11 ; ? BEL` (the background colour, only
+   when ngt may ask; see below), `CSI ? u` (the kitty keyboard flags),
+   then `CSI c` (device attributes, which every terminal answers).
+   kitty's documentation recommends the last pair.
 3. The first frame, drawn from the cache. It does not wait for the probe.
    It waits up to 50 ms for the cached rows, so it never shows an empty
    list first; only the rows or a key draw it sooner (NEX-111).
 4. When the answer comes, or after 250 ms: if the terminal reported its
    flags, ngt pushes `CSI > 5 u` (disambiguate escape codes and report
-   alternate keys). Then ngt reads keys.
+   alternate keys). Then ngt reads keys. When the 250 ms end in the
+   middle of the background answer, or just after an ESC that can start
+   it, ngt reads on for at most 100 ms.
 
 crossterm's own probe waits up to 2 s when nothing answers; Codex found the
 same and reads the answer itself with a 250 ms limit. ngt probes once per
@@ -41,8 +44,55 @@ first, in order. Over SSH the answer takes a round trip, and a key typed
 at the first frame was lost every time before. Kept: printable ASCII,
 Enter, Tab, Backspace, Esc, the arrows, Home, End and Ctrl+letter; other
 sequences and non-ASCII text read in that time are dropped, and so is
-the text of a paste (NEX-139). A late answer
-is harmless: crossterm reads it as a reply, not as keys.
+the text of a paste (NEX-139). A late keyboard or attributes answer is
+harmless: crossterm reads it as a reply, not as keys. A late background
+answer is not; see below.
+
+### The background (NEX-61)
+
+The diff will tint changed lines (NEX-61, part 2); a tint needs to know
+whether the background is dark or light. ngt asks with `OSC 11 ; ? BEL`
+only when all of these hold:
+
+- `[ui] background` is `"auto"`, the default (`docs/specs/config.md`).
+  `"dark"` and `"light"` set it and ask nothing.
+- `COLORTERM` is `truecolor` or `24bit`: tints need 24-bit colour.
+- `TERM` is set and is not `dumb`.
+- `STY` is not set, and `TERM` does not start with `screen` outside tmux
+  (`TMUX` unset), as terminal-colorsaurus does. GNU screen answers the
+  attributes query itself and passes the colour answer on late, out of
+  order; over SSH `STY` is not set.
+- Not on Windows, and only in the TUI: the CLI and `ngt mcp` never ask.
+
+The query ends with `BEL`: rxvt-unicode ends its answer to a query ended
+with `ST` with a lone ESC. Terminals answer in order, so ngt takes the
+answer (`OSC 11 ; rgb:R/G/B`, or `rgba:`, 1 to 4 hex digits a channel)
+only if it came before the attributes answer. A background with a CIE
+lightness (L*) of 50 or less is dark. No answer, an answer after the
+attributes and an answer ngt cannot read leave it unknown: then the diff
+draws no tint, never a guess. The log says what ngt found and why
+(`terminal background`). tmux 3.4 and later answers the query itself.
+
+A late answer is a problem: crossterm 0.29 does not read OSC, so an
+answer that comes after the 250 ms arrives as keys (Alt+`]`, `11;rgb:…`,
+Alt+`\` or Ctrl-G), and the `:` opened the command bar. ngt watches for
+10 s whenever such an answer can still come: the attributes answer was
+late, the probe's bytes stop inside the answer, or no background answer
+came before the attributes answer (a layer such as GNU screen over SSH
+answers the attributes itself and relays the colour later). It holds
+Alt+`]` (or Esc then `]`) and drops the keys after it when they spell
+`11;`, up to Alt+`\`, Ctrl-G or Esc then `\` (a read cut between the two
+bytes of `ESC \`), at most 64 keys. Keys that do not spell it go on,
+unchanged and in order; a held key goes on after 100 ms without a next
+key. A late answer does not set the background. Bytes of an answer read
+during the probe are never replayed as keys. When those bytes end on a
+lone ESC, that ESC is held as the guard's first key, not replayed: it is
+the start of an answer, or the Esc key.
+
+ngt does not send `CSI ? 996 n` (the theme report): crossterm 0.29 keeps
+its answer in its buffer and drops every key until a `u` or a `c`.
+
+Research: `docs/research/engineering/31-terminal-background.md`.
 
 ngt never asks for `REPORT_EVENT_TYPES`: in Codex, key releases reached the
 shell after exit (codex #24026).
@@ -107,9 +157,10 @@ ngt does not send:
 
 - Mouse motion (`CSI ? 1002 h`, `CSI ? 1003 h`). crossterm's
   `EnableMouseCapture` asks for every move; ngt does not use it.
-- Colour or theme queries (OSC 10 and 11, mode 2031). ngt draws with the 16
-  ANSI colours, so the terminal's theme applies. crossterm 0.29 cannot read
-  the answers either.
+- The foreground query (OSC 10), the theme report (`CSI ? 996 n`) or
+  theme change reports (mode 2031). ngt draws with the 16 ANSI colours, so
+  the terminal's theme applies. It asks only for the background (OSC 11,
+  above).
 
 ## The kitty keyboard protocol
 
@@ -203,7 +254,11 @@ by name.
 
 - `crates/ngt/tests/terminal.rs` runs the real binary on a pseudo-terminal:
   cold start, a terminal that never answers the probe, the kitty push and
-  its switch, `TERM=dumb`, key to frame, Ctrl-Z, the wheel and its
+  its switch, the background from the answer or the config, a late
+  background answer that must not become keys (after a late or an
+  early attributes answer), an answer cut at the deadline (inside it
+  or after its first ESC; a debug build takes the read-on time from
+  `NGT_DEBUG_PROBE_EXTRA_MS`), `TERM=dumb`, key to frame, Ctrl-Z, the wheel and its
   switch, the OSC 52 bytes of `y` and `Y` over SSH, the OSC 8 link of
   the first row, and the same app in
   tmux (tmux sees that ngt wants the wheel).

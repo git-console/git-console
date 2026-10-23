@@ -441,6 +441,16 @@ impl App {
         self.read_only = on;
     }
 
+    /// The terminal's background, once known (NEX-61). Views read it
+    /// from the theme at each frame.
+    pub fn set_background(&mut self, background: Option<crate::theme::Background>) {
+        self.theme.background = background;
+    }
+
+    pub fn background(&self) -> Option<crate::theme::Background> {
+        self.theme.background
+    }
+
     /// `[ui] cursor` (NEX-85).
     pub fn set_cursor(&mut self, cursor: ngt_core::config::Cursor) {
         self.cursor = cursor;

@@ -532,6 +532,219 @@ fn the_kitty_protocol_follows_the_answer_and_the_switch() {
     }
 }
 
+/// The background query (NEX-61).
+const ASK_BACKGROUND: &[u8] = b"\x1b]11;?\x07";
+/// A dark background (Catppuccin Mocha), then the device attributes.
+const DARK: &[u8] = b"\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b[?1;2c";
+
+impl Sandbox {
+    /// The log so far; `clear_log` starts it again.
+    fn log(&self) -> String {
+        std::fs::read_dir(self.root.join("state/logs"))
+            .map(|dir| {
+                dir.map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn clear_log(&self) {
+        let _ = std::fs::remove_dir_all(self.root.join("state/logs"));
+    }
+}
+
+/// NEX-61: ngt asks the terminal for its background only with 24-bit
+/// colour and `[ui] background = "auto"`, before the keyboard query, and
+/// logs what it found and why.
+#[test]
+fn the_background_comes_from_the_terminal_or_the_config() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("background");
+    let run = |answer, env: &[(&'static str, &str)]| {
+        sb.clear_log();
+        let mut pty = Pty::spawn_with(&sb, env);
+        pty.answer = Some(answer);
+        assert!(pty.until(Duration::from_secs(5), shows_the_list));
+        std::thread::sleep(Duration::from_millis(300));
+        let (status, bytes) = pty.quit();
+        assert_eq!(status, Some(0));
+        let log = sb.log();
+        let line = log
+            .lines()
+            .find(|l| l.contains("terminal background"))
+            .unwrap_or_else(|| panic!("no background line in the log:\n{log}"))
+            .to_owned();
+        (bytes, line)
+    };
+    let truecolor = ("COLORTERM", "truecolor");
+    let (bytes, line) = run(DARK, &[truecolor]);
+    let asked = find(&bytes, ASK_BACKGROUND).expect("background not asked");
+    assert!(asked < find(&bytes, b"\x1b[?u").unwrap() && asked < find(&bytes, b"\x1b[c").unwrap());
+    assert!(
+        line.contains("background=\"dark\"") && line.contains("the terminal answered"),
+        "{line}"
+    );
+    // Without the kitty query too.
+    let (bytes, line) = run(DARK, &[truecolor, ("NGT_KITTY_KEYBOARD", "0")]);
+    assert!(find(&bytes, b"\x1b]11;?\x07\x1b[c").is_some() && find(&bytes, b"\x1b[?u").is_none());
+    assert!(line.contains("background=\"dark\""), "{line}");
+    // A terminal that does not read OSC 11 answers only the attributes.
+    let (_, line) = run(LEGACY, &[truecolor]);
+    assert!(
+        line.contains("background=\"unknown\"") && line.contains("before the device attributes"),
+        "{line}"
+    );
+    for (env, why) in [
+        (&[][..], "COLORTERM"),
+        (&[truecolor, ("STY", "1.pts-0.host")][..], "GNU screen"),
+    ] {
+        let (bytes, line) = run(DARK, env);
+        assert!(find(&bytes, ASK_BACKGROUND).is_none(), "asked with {env:?}");
+        assert!(
+            line.contains("background=\"unknown\"") && line.contains(why),
+            "{line}"
+        );
+    }
+    std::fs::write(
+        sb.root.join("config/config.toml"),
+        "[ui]\nbackground = \"light\"\n",
+    )
+    .unwrap();
+    let (bytes, line) = run(DARK, &[truecolor]);
+    assert!(
+        find(&bytes, ASK_BACKGROUND).is_none(),
+        "asked with a configured background"
+    );
+    assert!(
+        line.contains("background=\"light\"") && line.contains("config"),
+        "{line}"
+    );
+}
+
+/// NEX-61: a background answer that comes after the probe stopped
+/// reading arrives as keys in crossterm 0.29. The `:` of `rgb:` opened
+/// the bar, and later keys went into it. The guard drops the answer.
+#[test]
+fn a_late_background_answer_is_not_keys() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("late-background");
+    let mut pty = Pty::spawn_with(&sb, &[("COLORTERM", "truecolor")]);
+    pty.answer = None;
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    // Past the probe's 250 ms.
+    pty.until(Duration::from_millis(400), |_| false);
+    pty.master.write_all(DARK).unwrap();
+    pty.master.write_all(b"j").unwrap();
+    assert!(
+        pty.until(Duration::from_secs(2), |s| selected(s)
+            == Some(FIRST_ROW + 1)),
+        "the answer became keys:\n{}",
+        pty.screen.screen().contents()
+    );
+    pty.until(Duration::from_millis(300), |_| false);
+    let screen = pty.screen.screen();
+    assert_eq!(
+        selected(screen),
+        Some(FIRST_ROW + 1),
+        "{}",
+        screen.contents()
+    );
+    assert!(shows_the_list(screen), "{}", screen.contents());
+    assert_eq!(pty.quit().0, Some(0));
+    let log = sb.log();
+    assert!(log.contains("no answer in time"), "{log}");
+}
+
+/// NEX-61: the probe's deadline came while the terminal was in the middle
+/// of its background answer, or just after its first ESC: ngt reads on
+/// to its end. A debug build reads on for 3 s here, not 100 ms, so a slow
+/// runner cannot miss the window.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "needs NGT_DEBUG_PROBE_EXTRA_MS")]
+fn a_background_answer_cut_at_the_deadline_is_read_whole() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("cut-background");
+    // Inside the colour, and after the answer's first ESC.
+    for cut in [18, 1] {
+        sb.clear_log();
+        let mut pty = Pty::spawn_with(
+            &sb,
+            &[
+                ("COLORTERM", "truecolor"),
+                ("NGT_DEBUG_PROBE_EXTRA_MS", "3000"),
+            ],
+        );
+        pty.answer = None;
+        let end = Instant::now() + Duration::from_secs(5);
+        let asked = loop {
+            let left = end
+                .checked_duration_since(Instant::now())
+                .expect("no probe within 5 s");
+            let chunk = pty.output.recv_timeout(left).unwrap();
+            pty.screen.process(&chunk);
+            pty.bytes.extend_from_slice(&chunk);
+            if find(&pty.bytes, b"\x1b[c").is_some() {
+                break Instant::now();
+            }
+        };
+        let (first, rest) = DARK.split_at(cut);
+        pty.master.write_all(first).unwrap();
+        // Well after the 250 ms deadline, well inside the 3 s it reads on.
+        std::thread::sleep(
+            (asked + Duration::from_millis(700)).saturating_duration_since(Instant::now()),
+        );
+        pty.master.write_all(rest).unwrap();
+        pty.master.write_all(b"j").unwrap();
+        assert!(
+            pty.until(Duration::from_secs(5), |s| shows_the_list(s)
+                && selected(s) == Some(FIRST_ROW + 1)),
+            "cut at {cut}: the answer became keys:\n{}",
+            pty.screen.screen().contents()
+        );
+        assert_eq!(pty.quit().0, Some(0));
+        let log = sb.log();
+        let line = log
+            .lines()
+            .find(|l| l.contains("terminal background"))
+            .unwrap_or_default();
+        assert!(line.contains("background=\"dark\""), "cut at {cut}: {log}");
+    }
+}
+
+/// NEX-61 review: a layer that answers the attributes at once and relays
+/// the colour answer later (GNU screen over SSH, where `STY` is not set).
+/// The `1` of the answer switched the section, its `:` opened the bar.
+#[test]
+fn a_background_answer_after_the_attributes_is_not_keys() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("relayed-background");
+    let mut pty = Pty::spawn_with(&sb, &[("COLORTERM", "truecolor")]);
+    pty.answer = Some(LEGACY);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    pty.until(Duration::from_millis(400), |_| false);
+    pty.master
+        .write_all(b"\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\")
+        .unwrap();
+    pty.master.write_all(b"j").unwrap();
+    assert!(
+        pty.until(Duration::from_secs(2), |s| selected(s)
+            == Some(FIRST_ROW + 1)),
+        "the answer became keys:\n{}",
+        pty.screen.screen().contents()
+    );
+    pty.until(Duration::from_millis(300), |_| false);
+    let screen = pty.screen.screen();
+    assert_eq!(
+        selected(screen),
+        Some(FIRST_ROW + 1),
+        "{}",
+        screen.contents()
+    );
+    assert!(shows_the_list(screen), "{}", screen.contents());
+    assert_eq!(pty.quit().0, Some(0));
+    assert!(sb.log().contains("before the device attributes"));
+}
+
 /// NEX-97: ngt asks for mouse buttons and the wheel, never motion. The
 /// wheel moves the selection as the arrow keys do; a click does nothing.
 /// Quitting turns the mouse off before it leaves the alternate screen, and

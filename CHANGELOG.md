@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The TUI learns whether the terminal's background is dark or light
+  (NEX-61, for diff tints that follow): it asks with OSC 11 at start,
+  only with 24-bit colour (`COLORTERM`) and outside GNU screen, and
+  takes the answer only if it came in order. A late answer is not
+  read as keys. `[ui] background = "dark"` or `"light"` sets it and
+  asks nothing; unknown means no tint.
 - `:xray pr <PR>` and `T` in the PR view show the PR as a tree
   (NEX-33): its commits, oldest first, each commit's files and the
   review threads written on it, each node with its open threads. The

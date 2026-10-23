@@ -130,6 +130,22 @@ impl Icons {
     }
 }
 
+/// Whether the terminal's background is dark or light (NEX-61).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Background {
+    Dark,
+    Light,
+}
+
+impl Background {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+}
+
 /// Styles and glyphs for one run. There are no skins yet.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
@@ -158,6 +174,12 @@ pub struct Theme {
     /// Diff syntax colour is on (NEX-72): not with `NO_COLOR`, not in the
     /// ascii set.
     pub syntax: bool,
+    /// The terminal's background (NEX-61): from `[ui] background`, or
+    /// from the terminal's answer once the probe is read, before keys.
+    /// `None` is unknown: draw no tint, never guess.
+    pub background: Option<Background>,
+    /// Colour is on and the terminal draws 24-bit colour (`COLORTERM`).
+    pub truecolor: bool,
 }
 
 impl Theme {
@@ -188,7 +210,16 @@ impl Theme {
             removed: fg(Color::Red),
             hunk: fg(Color::Cyan),
             syntax,
+            background: None,
+            truecolor: false,
         }
+    }
+
+    /// The terminal draws 24-bit colour (NEX-61). Not with `NO_COLOR`.
+    pub fn truecolor(mut self, on: bool) -> Self {
+        // Without colour no style has one.
+        self.truecolor = on && self.removed.fg.is_some();
+        self
     }
 
     /// The colour-blind palette (NEX-85): pass and added in blue, not
@@ -307,6 +338,21 @@ mod tests {
         assert_eq!(blind.syntax_colour(3).fg, Some(Color::Yellow));
     }
     use ratatui::text::Span;
+
+    /// NEX-61: 24-bit colour only with colour on; the background is
+    /// unknown until the config or the terminal says it.
+    #[test]
+    fn truecolor_needs_colour_and_the_background_starts_unknown() {
+        let on = Theme::new(IconSet::Unicode, true);
+        assert_eq!(on.background, None);
+        assert!(on.truecolor(true).truecolor);
+        assert!(!on.truecolor(false).truecolor);
+        assert!(
+            !Theme::new(IconSet::Unicode, false)
+                .truecolor(true)
+                .truecolor
+        );
+    }
 
     #[test]
     fn every_glyph_is_one_cell_and_unknown_differs_from_none() {

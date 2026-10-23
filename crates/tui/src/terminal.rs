@@ -97,92 +97,312 @@ pub fn use_kitty(tui: &mut Tui) -> io::Result<()> {
     )
 }
 
-/// Ask whether the terminal speaks the kitty keyboard protocol: the flag
-/// query, then a device attributes query that every terminal answers
-/// (kitty's recommended detection). `read_probe` reads the answer on a
-/// worker, so the first frame does not wait for it. Probe once per run: the
-/// answer holds after the editor and after `fg`.
+/// Ask the terminal what it is: its background colour (OSC 11) when
+/// `background`, its kitty keyboard flags when `kitty`, then the device
+/// attributes, which every terminal answers (kitty's recommended
+/// detection). Terminals answer in order, so an answer that comes after
+/// the attributes was never coming (terminal-colorsaurus). `read_probe`
+/// reads the answers on a worker, so the first frame does not wait for
+/// them. Probe once per run: the answer holds after the editor and after
+/// `fg`.
 ///
 /// Pushing the flags always fails on Windows (crossterm #1022): there, do
 /// not probe. tmux (3.6b checked) answers only the attributes query, so the
-/// answer inside tmux is "no" on its own.
-pub fn send_probe(tui: &mut Tui) -> io::Result<()> {
+/// answer inside tmux is "no" on its own. tmux 3.4 and later answers the
+/// background query itself (NEX-61).
+pub fn send_probe(tui: &mut Tui, kitty: bool, background: bool) -> io::Result<()> {
     let out = tui.backend_mut();
-    out.write_all(PROBE)?;
+    out.write_all(&probe(kitty, background))?;
     out.flush()
 }
 
-const PROBE: &[u8] = b"\x1b[?u\x1b[c";
+/// The background query, ended with BEL: rxvt-unicode ends its answer to
+/// a query ended with ST (`ESC \`) with a lone ESC, and every terminal
+/// that reads OSC takes BEL (terminal-colorsaurus, Neovim).
+const ASK_BACKGROUND: &[u8] = b"\x1b]11;?\x07";
+const ASK_KITTY: &[u8] = b"\x1b[?u";
+const ASK_ATTRIBUTES: &[u8] = b"\x1b[c";
 
-/// Read the answer to `send_probe` until `deadline`; true if the terminal
-/// reported its keyboard flags. Blocking: run it on a worker, while nothing
-/// else reads the terminal (no `EventStream`).
+fn probe(kitty: bool, background: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    if background {
+        out.extend_from_slice(ASK_BACKGROUND);
+    }
+    if kitty {
+        out.extend_from_slice(ASK_KITTY);
+    }
+    out.extend_from_slice(ASK_ATTRIBUTES);
+    out
+}
+
+/// Whether ngt may ask the terminal for its background (NEX-61), or why
+/// not. Only with 24-bit colour (`COLORTERM`), which tints need; never
+/// with `TERM=dumb`; never in GNU screen (`STY`, or `TERM=screen*`
+/// outside tmux, as terminal-colorsaurus does), which answers the
+/// attributes itself and passes the colour answer on late, out of order.
+/// The TUI runs only with stdin and stdout on a terminal, so that holds.
+/// ngt never sends `CSI ? 996 n` (the theme report): crossterm 0.29 keeps
+/// an answer it does not know in its buffer and then drops every key
+/// until a `u` or a `c`. `env` reads a variable.
+pub fn may_ask_background(env: impl Fn(&str) -> Option<String>) -> Result<(), &'static str> {
+    let set = |k: &str| env(k).filter(|v| !v.trim().is_empty());
+    if !truecolor(&env) {
+        return Err("COLORTERM is not truecolor or 24bit");
+    }
+    if set("TERM").is_none_or(|t| t.trim() == "dumb") {
+        return Err("TERM is dumb or not set");
+    }
+    if set("STY").is_some() {
+        return Err("GNU screen (STY is set)");
+    }
+    // screen over SSH leaves no `STY`; tmux can set `TERM=screen` too.
+    if set("TERM").is_some_and(|t| t.trim().starts_with("screen")) && set("TMUX").is_none() {
+        return Err("TERM is screen, outside tmux");
+    }
+    Ok(())
+}
+
+/// The terminal says it draws 24-bit colour: `COLORTERM` is `truecolor`
+/// or `24bit`.
+pub fn truecolor(env: impl Fn(&str) -> Option<String>) -> bool {
+    env("COLORTERM").is_some_and(|v| {
+        let v = v.trim();
+        v.eq_ignore_ascii_case("truecolor") || v.eq_ignore_ascii_case("24bit")
+    })
+}
+
+/// Read the answer to `send_probe` until `deadline`. Blocking: run it on
+/// a worker, while nothing else reads the terminal (no `EventStream`).
+/// When the deadline comes in the middle of a background answer, it reads
+/// on for `PROBE_EXTRA` at most.
 ///
-/// A late answer is harmless: crossterm reads `CSI ? … u` and `CSI ? … c`
-/// as internal events, never as keys. Keys typed before the answer arrives
-/// come back as `Probe::typed` (NEX-114): over SSH the answer takes a
-/// round trip, and a key typed at the first frame was lost every time.
+/// A late keyboard or attributes answer is harmless: crossterm reads
+/// `CSI ? … u` and `CSI ? … c` as internal events, never as keys. A late
+/// background answer is not: crossterm 0.29 does not read OSC, and it
+/// arrives as keys (`Events::guard_late_reply`). Keys typed before the
+/// answer arrives come back as `Probe::typed` (NEX-114): over SSH the
+/// answer takes a round trip, and a key typed at the first frame was lost
+/// every time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Probe {
     pub kitty: bool,
+    /// The answer to the background query, if it came before the
+    /// attributes (NEX-61).
+    pub background: Heard,
+    /// The attributes answer did not come in time: answers can still come.
+    pub late: bool,
+    /// Where the bytes read stop in a background answer: its rest comes
+    /// as keys.
+    pub cut: Cut,
     /// Keys read with the answer, in order.
     pub typed: Vec<crossterm::event::KeyEvent>,
 }
 
+impl Probe {
+    /// A background answer can still come as keys (NEX-61): the
+    /// attributes answer was late, the bytes stop in an answer, or no
+    /// answer came at all. A layer that answers the attributes itself
+    /// (GNU screen over SSH) passes the colour answer on later.
+    pub fn may_answer_late(&self) -> bool {
+        self.late || self.cut != Cut::None || self.background == Heard::Nothing
+    }
+}
+
+/// Where the probe's bytes stop in a background answer (NEX-61).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Cut {
+    /// Not in one.
+    #[default]
+    None,
+    /// Inside the answer. `esc`: the last byte is the ESC of its end
+    /// (`ESC \`), so a `\` ends it.
+    Inside { esc: bool },
+    /// The last byte is a lone ESC: the start of an answer, or the Esc
+    /// key. It is not replayed as a key; the guard holds it.
+    Esc,
+}
+
+/// What the terminal said about its background.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Heard {
+    /// No answer before the attributes answer (or before the deadline).
+    #[default]
+    Nothing,
+    /// An answer ngt cannot read.
+    Unreadable,
+    Colour(crate::theme::Background),
+}
+
+/// How long `read_probe` reads on when the deadline comes in the middle
+/// of a background answer.
+pub const PROBE_EXTRA: Duration = Duration::from_millis(100);
+
+/// `PROBE_EXTRA`; debug builds take `NGT_DEBUG_PROBE_EXTRA_MS`, so a test
+/// has room to send the rest of an answer.
+fn probe_extra() -> Duration {
+    std::env::var("NGT_DEBUG_PROBE_EXTRA_MS")
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+        .and_then(|v| v.trim().parse().ok())
+        .map_or(PROBE_EXTRA, Duration::from_millis)
+}
+
+/// `background`: the probe asked for the background.
 #[cfg(unix)]
-pub fn read_probe(deadline: Instant) -> Probe {
+pub fn read_probe(deadline: Instant, background: bool) -> Probe {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::io::Errno;
 
     let stdin = io::stdin();
     let mut got = Vec::new();
     let mut buf = [0u8; 256];
-    let done = |got: &[u8], kitty| Probe {
-        kitty,
-        typed: typed_keys(got),
-    };
+    let mut deadline = deadline;
+    let mut extended = false;
+    let extra = probe_extra();
     loop {
-        let answer = probe_answer(&got);
+        let answer = probe_answer(&got, background);
         if answer.done {
-            return done(&got, answer.kitty);
+            return finish(&got, answer);
         }
-        let left = deadline.saturating_duration_since(Instant::now());
+        let mut left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() && answer.cut != Cut::None && !extended {
+            // The terminal may be in the middle of its answer (NEX-61).
+            extended = true;
+            deadline = Instant::now() + extra;
+            left = extra;
+        }
         // A paste can arrive here; stop reading it after a little.
         if left.is_zero() || got.len() > 1024 {
-            tracing::info!(bytes = got.len(), "no answer to the keyboard probe in time");
-            return done(&got, answer.kitty);
+            tracing::info!(bytes = got.len(), "no answer to the terminal probe in time");
+            return finish(&got, answer);
         }
         let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
         let wait = Timespec::try_from(left).ok();
+        let failed = |answer: Answer| Answer {
+            kitty: false,
+            done: false,
+            ..answer
+        };
         match poll(&mut fds, wait.as_ref()) {
             Ok(0) => {}
             Ok(_) => match rustix::io::read(&stdin, &mut buf) {
-                Ok(0) => return done(&got, false),
+                Ok(0) => return finish(&got, failed(answer)),
                 Ok(n) => got.extend_from_slice(&buf[..n]),
                 Err(Errno::INTR | Errno::AGAIN) => {}
                 Err(e) => {
-                    tracing::warn!("cannot read the keyboard probe's answer: {e}");
-                    return done(&got, false);
+                    tracing::warn!("cannot read the terminal probe's answer: {e}");
+                    return finish(&got, failed(answer));
                 }
             },
             Err(Errno::INTR) => {}
             Err(e) => {
-                tracing::warn!("cannot wait for the keyboard probe's answer: {e}");
-                return done(&got, false);
+                tracing::warn!("cannot wait for the terminal probe's answer: {e}");
+                return finish(&got, failed(answer));
             }
         }
     }
 }
 
+/// The probe's result from the bytes read and what they answered. A
+/// lone ESC at the end goes to the guard, not to the replayed keys.
+#[cfg(unix)]
+fn finish(got: &[u8], answer: Answer) -> Probe {
+    let keys = match answer.cut {
+        Cut::Esc => &got[..got.len() - 1],
+        _ => got,
+    };
+    Probe {
+        kitty: answer.kitty,
+        background: answer.background,
+        late: !answer.done,
+        cut: answer.cut,
+        typed: typed_keys(keys),
+    }
+}
+
 #[cfg(not(unix))]
-pub fn read_probe(_deadline: Instant) -> Probe {
+pub fn read_probe(_deadline: Instant, _background: bool) -> Probe {
     Probe::default()
+}
+
+/// The background as the TUI uses it, and why, from the probe's answer
+/// to a background query (NEX-61). Unknown is `None`: no tint, never a
+/// guess.
+pub fn background_of(probe: &Probe) -> (Option<crate::theme::Background>, &'static str) {
+    match probe.background {
+        Heard::Colour(b) => (Some(b), "the terminal answered"),
+        Heard::Unreadable => (None, "the terminal's answer is unreadable"),
+        Heard::Nothing if probe.late => (None, "no answer in time"),
+        Heard::Nothing => (None, "no answer before the device attributes"),
+    }
+}
+
+/// Where an OSC string that starts at `body` (after `ESC ]`) ends: its
+/// length and the bytes to skip with the terminator. BEL or ST
+/// (`ESC \`) ends it; another ESC cuts it off, as in terminals. `None`:
+/// not complete yet.
+fn osc_end(body: &[u8]) -> Option<(usize, usize)> {
+    let at = body.iter().position(|&b| b == 0x07 || b == 0x1b)?;
+    match (body[at], body.get(at + 1)) {
+        (0x07, _) => Some((at, at + 1)),
+        (_, Some(b'\\')) => Some((at, at + 2)),
+        (_, Some(_)) => Some((at, at)),
+        (_, None) => None,
+    }
+}
+
+/// The background colour of an OSC 11 answer, `rgb:R/G/B` or
+/// `rgba:R/G/B/A`, 1 to 4 hex digits per channel (XParseColor). Dark when
+/// its perceived lightness (CIE L*) is at most 50 of 100.
+fn background_colour(spec: &[u8]) -> Option<crate::theme::Background> {
+    let spec = std::str::from_utf8(spec).ok()?;
+    let (kind, rest) = spec.split_once(':')?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let wanted = match kind {
+        "rgb" => 3,
+        "rgba" => 4,
+        _ => return None,
+    };
+    if parts.len() != wanted {
+        return None;
+    }
+    let channel = |p: &str| -> Option<f64> {
+        if !(1..=4).contains(&p.len()) || !p.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let max = (1u32 << (4 * p.len())) - 1;
+        Some(f64::from(u32::from_str_radix(p, 16).ok()?) / f64::from(max))
+    };
+    let rgb = [channel(parts[0])?, channel(parts[1])?, channel(parts[2])?];
+    if wanted == 4 {
+        channel(parts[3])?;
+    }
+    // sRGB to linear light, relative luminance, then CIE L*.
+    let linear = |c: f64| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let y = 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+    let lightness = if y <= 216.0 / 24389.0 {
+        y * 24389.0 / 27.0
+    } else {
+        y.cbrt() * 116.0 - 16.0
+    };
+    Some(if lightness <= 50.0 {
+        crate::theme::Background::Dark
+    } else {
+        crate::theme::Background::Light
+    })
 }
 
 /// The keys among bytes read with the probe's answer: printable ASCII,
 /// Enter, Tab, Backspace, Esc, the arrows, Home, End and Ctrl+letter.
 /// The answers and any other sequence are dropped (NEX-114), and so is
-/// a bracketed paste: its text is not keys (NEX-139).
+/// a bracketed paste: its text is not keys (NEX-139), and an OSC answer,
+/// whole or cut (NEX-61).
 fn typed_keys(bytes: &[u8]) -> Vec<crossterm::event::KeyEvent> {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let mut out = Vec::new();
@@ -191,6 +411,12 @@ fn typed_keys(bytes: &[u8]) -> Vec<crossterm::event::KeyEvent> {
     while let Some(&b) = bytes.get(i) {
         i += 1;
         match b {
+            0x1b if bytes.get(i) == Some(&b']') => {
+                let Some((_, skip)) = osc_end(&bytes[i + 1..]) else {
+                    break;
+                };
+                i += 1 + skip;
+            }
             0x1b if bytes.get(i) == Some(&b'[') => {
                 // A CSI sequence: its parameters, then one final byte.
                 let start = i + 1;
@@ -241,23 +467,57 @@ fn typed_keys(bytes: &[u8]) -> Vec<crossterm::event::KeyEvent> {
 struct Answer {
     /// It reported keyboard flags (`CSI ? flags u`).
     kitty: bool,
+    /// Its background answer (`OSC 11 ; … BEL` or `ST`), only if it came
+    /// before the attributes answer (NEX-61).
+    background: Heard,
     /// It answered the attributes query (`CSI ? … c`), which comes last.
     done: bool,
+    /// Where the bytes stop in an answer.
+    cut: Cut,
 }
 
+/// `background`: the probe asked for it, so a lone ESC at the end can
+/// start its answer.
 #[cfg(unix)]
-fn probe_answer(bytes: &[u8]) -> Answer {
+fn probe_answer(bytes: &[u8], background: bool) -> Answer {
     let mut answer = Answer::default();
-    let mut rest = bytes;
-    while let Some(at) = rest.windows(3).position(|w| w == b"\x1b[?") {
-        rest = &rest[at + 3..];
-        let params = rest
-            .iter()
-            .take_while(|b| b.is_ascii_digit() || **b == b';')
-            .count();
-        match rest.get(params) {
-            Some(b'u') if params > 0 => answer.kitty = true,
-            Some(b'c') => answer.done = true,
+    let mut i = 0;
+    while let Some(at) = bytes[i..].iter().position(|&b| b == 0x1b) {
+        i += at + 1;
+        match bytes.get(i) {
+            Some(b']') => {
+                let body = &bytes[i + 1..];
+                let Some((len, skip)) = osc_end(body) else {
+                    answer.cut = Cut::Inside {
+                        esc: bytes.last() == Some(&0x1b),
+                    };
+                    break;
+                };
+                // An answer after the attributes is out of order: GNU
+                // screen relays it late. Only the first counts.
+                if let Some(colour) = body[..len].strip_prefix(b"11;")
+                    && !answer.done
+                    && answer.background == Heard::Nothing
+                {
+                    answer.background =
+                        background_colour(colour).map_or(Heard::Unreadable, Heard::Colour);
+                }
+                i += 1 + skip;
+            }
+            Some(b'[') if bytes.get(i + 1) == Some(&b'?') => {
+                let rest = &bytes[i + 2..];
+                let params = rest
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit() || **b == b';')
+                    .count();
+                match rest.get(params) {
+                    Some(b'u') if params > 0 => answer.kitty = true,
+                    Some(b'c') => answer.done = true,
+                    _ => {}
+                }
+                i += 2 + params;
+            }
+            None if background => answer.cut = Cut::Esc,
             _ => {}
         }
     }
@@ -498,14 +758,15 @@ mod tests {
 
     #[test]
     fn the_probe_answer_is_read_from_the_terminals_bytes() {
-        let read = |b: &[u8]| probe_answer(b);
+        let read = |b: &[u8]| probe_answer(b, false);
         let kitty = Answer {
             kitty: true,
             done: true,
+            ..Answer::default()
         };
         let legacy = Answer {
-            kitty: false,
             done: true,
+            ..Answer::default()
         };
         // kitty, WezTerm, Ghostty: flags, then attributes.
         assert_eq!(read(b"\x1b[?0u\x1b[?62;22;52c"), kitty);
@@ -518,13 +779,226 @@ mod tests {
             read(b"\x1b[?1u\x1b[?6"),
             Answer {
                 kitty: true,
-                done: false
+                ..Answer::default()
             }
         );
         assert_eq!(read(b"\x1b[?"), Answer::default());
         assert_eq!(read(b""), Answer::default());
         // `CSI ? u` without flags is the query, never an answer.
         assert_eq!(read(b"\x1b[?u\x1b[?1;2c"), legacy);
+    }
+
+    use crate::theme::Background::{Dark, Light};
+
+    /// NEX-61: the background query goes first, so its answer comes
+    /// before the attributes answer, which comes last.
+    #[test]
+    fn the_probe_asks_for_the_background_first() {
+        assert_eq!(probe(true, true), b"\x1b]11;?\x07\x1b[?u\x1b[c");
+        assert_eq!(probe(false, true), b"\x1b]11;?\x07\x1b[c");
+        assert_eq!(probe(true, false), b"\x1b[?u\x1b[c");
+    }
+
+    /// NEX-61: BEL or ST ends the answer; channels have 1 to 4 digits;
+    /// anything else is unreadable, never a guess.
+    #[test]
+    fn the_background_answer_is_read_with_either_end() {
+        let heard = |b: &[u8]| {
+            let a = probe_answer(b, true);
+            assert!(
+                a.done && a.cut == Cut::None,
+                "{:?}",
+                String::from_utf8_lossy(b)
+            );
+            a.background
+        };
+        // Terminal.app ends with BEL; xterm and kitty end as asked.
+        assert_eq!(
+            heard(b"\x1b]11;rgb:0000/0000/0000\x07\x1b[?1;2c"),
+            Heard::Colour(Dark)
+        );
+        assert_eq!(
+            heard(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b[?0u\x1b[?62;22c"),
+            Heard::Colour(Light)
+        );
+        assert_eq!(heard(b"\x1b]11;foo\x07\x1b[?1;2c"), Heard::Unreadable);
+        // No answer: the terminal does not read OSC 11.
+        assert_eq!(heard(b"\x1b[?1;2c"), Heard::Nothing);
+        for (spec, want) in [
+            ("rgb:f/f/f", Some(Light)),
+            ("rgb:00/00/00", Some(Dark)),
+            ("rgb:fff/fff/fff", Some(Light)),
+            // Catppuccin Mocha and Solarized Light.
+            ("rgb:1e1e/1e1e/2e2e", Some(Dark)),
+            ("rgb:fdfd/f6f6/e3e3", Some(Light)),
+            // Either side of L* 50.
+            ("rgb:7777/7777/7777", Some(Light)),
+            ("rgb:7676/7676/7676", Some(Dark)),
+            ("rgba:0000/0000/0000/ffff", Some(Dark)),
+            ("RGB:0/0/0", None),
+            ("rgb:gg/00/00", None),
+            ("rgb:00/00", None),
+            ("rgb:00/00/00/00", None),
+            ("rgba:00/00/00", None),
+            ("rgb:12345/0/0", None),
+            ("rgb:/0/0", None),
+            ("#000000", None),
+            ("", None),
+        ] {
+            assert_eq!(background_colour(spec.as_bytes()), want, "{spec}");
+        }
+    }
+
+    /// NEX-61: an answer after the attributes answer is out of order (GNU
+    /// screen relays it late) and does not count.
+    #[test]
+    fn a_background_answer_after_the_attributes_is_ignored() {
+        let a = probe_answer(b"\x1b[?1;2c\x1b]11;rgb:0000/0000/0000\x07", true);
+        assert!(a.done);
+        assert_eq!(a.background, Heard::Nothing);
+        let probe = Probe {
+            background: a.background,
+            late: !a.done,
+            ..Probe::default()
+        };
+        assert_eq!(
+            background_of(&probe),
+            (None, "no answer before the device attributes")
+        );
+        let late = Probe {
+            late: true,
+            ..Probe::default()
+        };
+        assert_eq!(background_of(&late), (None, "no answer in time"));
+        let found = Probe {
+            background: Heard::Colour(Light),
+            ..Probe::default()
+        };
+        assert_eq!(
+            background_of(&found),
+            (Some(Light), "the terminal answered")
+        );
+    }
+
+    /// NEX-61: a read that ends inside the answer, even on its ESC, waits
+    /// for the rest.
+    #[test]
+    fn a_cut_background_answer_is_open() {
+        for cut in [
+            &b"\x1b]11;rgb:00"[..],
+            b"\x1b]11;rgb:0000/0000/0000\x1b",
+            b"\x1b]",
+        ] {
+            let a = probe_answer(cut, true);
+            assert!(
+                matches!(a.cut, Cut::Inside { .. }) && !a.done,
+                "{:?}",
+                String::from_utf8_lossy(cut)
+            );
+        }
+        let a = probe_answer(b"\x1b]11;rgb:0000/0000/0000\x1b\\", true);
+        assert_eq!((a.cut, a.background), (Cut::None, Heard::Colour(Dark)));
+        // A read cut between the ESC and the `\` of the end.
+        let a = probe_answer(b"\x1b]11;rgb:0/0/0\x1b", true);
+        assert_eq!(a.cut, Cut::Inside { esc: true });
+        assert_eq!(
+            probe_answer(b"\x1b]11;rgb:0", true).cut,
+            Cut::Inside { esc: false }
+        );
+    }
+
+    /// NEX-61 review: a read that stops just after the answer's first ESC.
+    /// That ESC is held for the guard, never replayed as the Esc key;
+    /// without the background query it is the Esc key.
+    #[test]
+    fn a_lone_esc_at_the_end_goes_to_the_guard() {
+        let a = probe_answer(b"j\x1b", true);
+        assert_eq!((a.cut, a.done), (Cut::Esc, false));
+        let probe = finish(b"j\x1b", a);
+        let j = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('j'),
+            crossterm::event::KeyModifiers::NONE,
+        );
+        assert_eq!(probe.typed, [j]);
+        assert_eq!(probe.cut, Cut::Esc);
+        assert!(probe.may_answer_late());
+        // After the attributes answer, too: a layer may relay it late.
+        assert_eq!(probe_answer(b"\x1b[?1;2c\x1b", true).cut, Cut::Esc);
+        let a = probe_answer(b"j\x1b", false);
+        assert_eq!(a.cut, Cut::None);
+        assert_eq!(finish(b"j\x1b", a).typed.len(), 2, "j and Esc");
+    }
+
+    /// NEX-61 review: the guard is needed whenever an answer can still
+    /// come: a late attributes answer, a cut answer, or none at all (GNU
+    /// screen over SSH answers the attributes at once and relays the
+    /// colour later).
+    #[test]
+    fn a_late_answer_is_expected_unless_one_came_whole() {
+        let probe = |b: &[u8]| finish(b, probe_answer(b, true));
+        assert!(probe(b"\x1b[?1;2c").may_answer_late(), "attributes only");
+        assert!(probe(b"").may_answer_late(), "nothing in time");
+        assert!(
+            probe(b"\x1b[?1;2c\x1b]11;rgb:0").may_answer_late(),
+            "cut after"
+        );
+        assert!(!probe(b"\x1b]11;rgb:0/0/0\x07\x1b[?1;2c").may_answer_late());
+        assert!(!probe(b"\x1b]11;nope\x07\x1b[?1;2c").may_answer_late());
+    }
+
+    /// NEX-61: ngt asks only with 24-bit colour, a real `TERM` and
+    /// outside GNU screen.
+    #[test]
+    fn the_background_is_asked_only_where_it_is_safe() {
+        let with = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| *name == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        let ok: &[_] = &[("COLORTERM", "truecolor"), ("TERM", "xterm-256color")];
+        assert_eq!(may_ask_background(with(ok)), Ok(()));
+        assert_eq!(
+            may_ask_background(with(&[("COLORTERM", "24bit"), ("TERM", "tmux-256color")])),
+            Ok(())
+        );
+        for (env, why) in [
+            (&[("TERM", "xterm-256color")][..], "COLORTERM"),
+            (&[("COLORTERM", "yes"), ("TERM", "xterm")][..], "COLORTERM"),
+            (&[("COLORTERM", "truecolor"), ("TERM", "dumb")][..], "TERM"),
+            (&[("COLORTERM", "truecolor")][..], "TERM"),
+            (
+                &[
+                    ("COLORTERM", "truecolor"),
+                    ("TERM", "screen"),
+                    ("STY", "1.pts"),
+                ][..],
+                "STY",
+            ),
+            (
+                &[
+                    ("COLORTERM", "truecolor"),
+                    ("TERM", "screen.xterm-256color"),
+                ][..],
+                "screen",
+            ),
+        ] {
+            let got = may_ask_background(with(env)).unwrap_err();
+            assert!(got.contains(why), "{env:?}: {got}");
+        }
+        // tmux may say `TERM=screen`; it answers in order itself.
+        assert_eq!(
+            may_ask_background(with(&[
+                ("COLORTERM", "truecolor"),
+                ("TERM", "screen-256color"),
+                ("TMUX", "/tmp/tmux-501/default,1,0"),
+            ])),
+            Ok(())
+        );
+        assert!(truecolor(with(&[("COLORTERM", " TrueColor ")])));
+        assert!(!truecolor(with(&[("COLORTERM", "")])));
     }
 }
 
@@ -639,5 +1113,16 @@ mod typed_tests {
             typed_keys("é\x1b[".as_bytes()).is_empty(),
             "UTF-8 and a cut sequence"
         );
+    }
+
+    /// NEX-61: a background answer is not keys, whole or cut, with
+    /// either end.
+    #[test]
+    fn a_background_answer_is_not_typed() {
+        let none = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        let got = typed_keys(
+            b"j\x1b]11;rgb:1e1e/1e1e/2e2e\x07k\x1b]11;rgb:ff/ff/ff\x1b\\l\x1b[?1;2c\x1b]11;rgb:00",
+        );
+        assert_eq!(got, [none('j'), none('k'), none('l')]);
     }
 }
