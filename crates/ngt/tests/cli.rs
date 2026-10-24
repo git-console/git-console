@@ -869,6 +869,63 @@ mod agent {
         }
     }
 
+    /// NEX-240: a title and a body that hide text in variation selectors
+    /// ("emoji smuggling"), Hangul fillers and other default-ignorable
+    /// characters print without them, in every agent output that shows
+    /// them. One emoji selector after a char that shows stays.
+    #[test]
+    fn hidden_characters_never_reach_the_json() {
+        let sb = Sandbox::new("agent-hidden-carriers");
+        let smuggled: String = (0..64)
+            .map(|i| char::from_u32(0xFE00 + i % 16).unwrap())
+            .collect();
+        let carriers = format!(
+            "{smuggled}\u{3164}\u{115F}\u{1160}\u{FFA0}\u{034F}\u{180B}\u{206A}\
+             \u{E0080}\u{E01F0}\u{FFF0}\u{1BCA0}\u{1D173}\u{13430}"
+        );
+        let title = format!("Carrier{carriers} check \u{2764}\u{FE0F}");
+        let body = format!("The text hides{carriers} a carrier.");
+        fixture::write_one(
+            &sb.root.join("cache"),
+            &sb.root.join("state"),
+            &title,
+            &body,
+        );
+        for args in [
+            &["search", "carrier", "--json"][..],
+            &["search", "carrier", "--ndjson"][..],
+            &["search", "hides", "--json"][..],
+            &["next", "--json"][..],
+        ] {
+            let out = sb.run(args, &[]);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(
+                text.contains("Carrier check \u{2764}\u{FE0F}"),
+                "{args:?}: {text}"
+            );
+            let leaked: Vec<String> = text
+                .replace("\u{2764}\u{FE0F}", "")
+                .chars()
+                .filter(|c| carriers.contains(*c))
+                .map(|c| format!("U+{:04X}", c as u32))
+                .collect();
+            assert!(leaked.is_empty(), "{args:?}: {leaked:?}");
+        }
+        // The body's snippet is cleaned too.
+        let out = sb.run(&["search", "hides", "--json"], &[]);
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["items"][0]["title"], "Carrier check \u{2764}\u{FE0F}");
+        assert_eq!(v["items"][0]["matched_in"], "body", "{v}");
+        let snippet = v["items"][0]["snippet"].as_str().unwrap_or_default();
+        assert!(snippet.contains("hides a carrier"), "{v}");
+    }
+
     /// NEX-64: `ngt next` reads the cache only; its JSON is golden, with
     /// times masked. The fixture's review queue has the same query as
     /// `:next`'s "review requested" search, so it shares its rows; the

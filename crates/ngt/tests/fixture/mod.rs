@@ -91,16 +91,36 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
 /// Write a cache with `n` PRs in the review queue under `cache_dir`, synced
 /// just now, and make it the last account in `state_dir`.
 pub fn write(cache_dir: &Path, state_dir: &Path, n: u64) {
+    let now_ms = ngt_core::time::now_ms();
+    record(
+        cache_dir,
+        state_dir,
+        (0..n).map(|i| pr(i, now_ms)).collect(),
+        now_ms,
+    );
+}
+
+/// Write a cache whose review queue holds one PR with `title` and
+/// `body`, as `write` does (NEX-240).
+#[allow(dead_code)]
+pub fn write_one(cache_dir: &Path, state_dir: &Path, title: &str, body: &str) {
+    let now_ms = ngt_core::time::now_ms();
+    let mut one = pr(1, now_ms);
+    one.title = title.into();
+    one.body = body.into();
+    record(cache_dir, state_dir, vec![one], now_ms);
+}
+
+fn record(cache_dir: &Path, state_dir: &Path, prs: Vec<PrRecord>, now_ms: i64) {
     let owner = owner();
     let cache = Cache::open(cache_dir, &owner).unwrap();
-    let now_ms = ngt_core::time::now_ms();
     let fetch = SectionFetch {
         section_key: Section::review_queue().key,
         started_ms: now_ms,
         finished_ms: now_ms,
         complete: true,
-        total: n,
-        prs: (0..n).map(|i| pr(i, now_ms)).collect(),
+        total: prs.len() as u64,
+        prs,
         hidden: None,
         read_all: true,
     };

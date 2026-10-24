@@ -454,8 +454,10 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   landings too deep in the history (later syncs read on below, NEX-175).
   A whole feed has no such line.
 - **Untrusted text:** host text is cleaned of control, bidi and invisible
-  characters, and of text hidden in Unicode Tags and the Variation
-  Selectors Supplement (NEX-77). `meta.untrusted_fields` names the fields
+  characters, and of every default-ignorable character that can hide
+  text: Unicode Tags, variation selectors, Hangul fillers and the rest
+  (NEX-77, NEX-240). One U+FE0E or U+FE0F right after a character that
+  shows stays (❤️). `meta.untrusted_fields` names the fields
   that hold it. A name matches a field at any depth: a row field, a field
   in a row's lists or objects (`next`'s `blockers` inside `reasons[]`),
   or a field of `meta` (`next`'s `meta.sources[].waiting_error`;

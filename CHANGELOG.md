@@ -1302,6 +1302,12 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- Host text that ngt shows or prints (TUI, JSON, `ngt mcp`) loses every
+  character a person cannot see that can hide text (NEX-240): runs of
+  variation selectors ("emoji smuggling"), Hangul fillers, the combining
+  grapheme joiner and the other default-ignorable characters. Before,
+  only Unicode Tags went, so a title could hide text that a model read.
+  One emoji selector after a character that shows stays (❤️).
 - A review body, comment or reply with characters a person cannot see
   (Unicode Tags, runs of variation selectors, bidi controls, zero-width
   characters, Hangul fillers and the other default-ignorable or control

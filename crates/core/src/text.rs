@@ -1,24 +1,42 @@
 //! Host text is untrusted data. One cleaning for every front-end, the
 //! cache and error messages (NEX-35, NEX-52).
 
-/// Host text is data: control characters (escape sequences, newlines, tabs)
-/// and invisible format characters (bidi overrides, zero-width marks) become
-/// spaces before it reaches the screen. Hidden text goes (NEX-77).
+/// Host text is data. Before it reaches the screen or an agent (JSON,
+/// MCP), control characters (escape sequences, newlines, tabs) and the
+/// invisible format characters that can stand between words (bidi
+/// controls, zero-width spaces and joiners) become spaces. Every other
+/// character a person cannot see (`ignorable`) goes: Tags (NEX-77),
+/// variation selectors, Hangul fillers and the rest carry text that a
+/// model reads (NEX-240). One U+FE0E or U+FE0F right after a character
+/// that shows stays (❤️), as `hidden_in_sent_text` lets it through: what
+/// `clean` gives, that check passes. A subdivision flag (🏴 + tags) shows
+/// as 🏴.
 pub fn clean(s: &str) -> String {
-    s.chars()
-        .filter(|c| !hidden(*c))
-        .map(|c| {
-            if c.is_control() || invisible(c) {
-                ' '
-            } else {
-                c
+    let mut out = String::with_capacity(s.len());
+    // The char before (in `s`) shows: one selector after it may stay.
+    let mut after_base = false;
+    for c in s.chars() {
+        after_base = if c.is_control() {
+            out.push(' ');
+            false
+        } else if ignorable(c) {
+            if invisible(c) {
+                out.push(' ');
+            } else if after_base && emoji_style(c) {
+                out.push(c);
             }
-        })
-        .collect()
+            false
+        } else {
+            out.push(c);
+            !c.is_whitespace()
+        };
+    }
+    out
 }
 
 /// Code from a diff: tabs become 4 spaces, so indentation survives; the
-/// rest is cleaned like any host text.
+/// rest is cleaned like any host text. Hidden characters go here too: a
+/// thread's diff hunk reaches agents (`pr threads`).
 pub fn clean_code(s: &str) -> String {
     clean(&s.replace('\t', "    "))
 }
@@ -60,21 +78,20 @@ pub fn same_on_every_terminal(s: &str) -> String {
 
 /// The first character of a text the user sends (a review body, a reply)
 /// that a person cannot see, as its place (from 1) and the char
-/// (NEX-230). It is what `clean` would change and every other
-/// default-ignorable or invisible format character (`ignorable`), except
-/// what people type: line breaks (also `\r\n`), tabs, one U+FE0E or
-/// U+FE0F right after a character that shows (❤️, keycaps), a joiner
-/// between two visible non-ASCII characters (emoji sequences such as 👩‍💻,
-/// Persian and Indic words) and the tags of the three subdivision flags
-/// (🏴 England, Scotland, Wales). A joiner between ASCII letters, or two
-/// in a row, does not pass, nor a run of variation selectors ("emoji
-/// smuggling" hides 4 bits in each of VS1–16).
+/// (NEX-230). It is a control character or one of `ignorable`, the
+/// table `clean` reads too, except what people type: line breaks (also
+/// `\r\n`), tabs, one U+FE0E or U+FE0F right after a character that
+/// shows (❤️, keycaps), a joiner between two visible non-ASCII
+/// characters (emoji sequences such as 👩‍💻, Persian and Indic words) and
+/// the tags of the three subdivision flags (🏴 England, Scotland, Wales).
+/// A joiner between ASCII letters, or two in a row, does not pass, nor a
+/// run of variation selectors ("emoji smuggling" hides 4 bits in each of
+/// VS1–16).
 pub fn hidden_in_sent_text(s: &str) -> Option<(usize, char)> {
     let chars: Vec<char> = s.chars().collect();
-    let bad = |c: char| changed_by_clean(c) || ignorable(c);
+    let bad = |c: char| c.is_control() || ignorable(c);
     let base = |c: char| !c.is_whitespace() && !bad(c);
     let shows = |c: char| !c.is_ascii() && base(c);
-    let emoji_style = |c: char| matches!(c, '\u{FE0E}' | '\u{FE0F}');
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -107,18 +124,23 @@ pub fn hidden_in_sent_text(s: &str) -> Option<(usize, char)> {
     None
 }
 
-/// What `clean` drops or makes a space.
-fn changed_by_clean(c: char) -> bool {
-    hidden(c) || c.is_control() || invisible(c)
+/// The emoji and text style selectors (VS15, VS16).
+fn emoji_style(c: char) -> bool {
+    matches!(c, '\u{FE0E}' | '\u{FE0F}')
 }
 
 /// Unicode's Default_Ignorable_Code_Point characters (Unicode 16) and
-/// the invisible format controls that ngt refuses in a text the user
-/// sends (review of #270): fonts draw none of them, so they can carry
-/// text a person cannot see. Variation selectors, Hangul fillers (blank
-/// letters), Mongolian selectors, the combining grapheme joiner,
-/// invisible operators, the unassigned ignorables, shorthand, musical
-/// and hieroglyph format controls.
+/// the invisible format controls: fonts draw none of them, so they can
+/// carry text a person cannot see but a model reads. The one table for
+/// both sides: `clean` drops or blanks them in host text (NEX-240), and
+/// `hidden_in_sent_text` refuses them in a text the user sends (review
+/// of #270). Unicode Tags (U+E0000–E007F, once for language tags) and
+/// the Variation Selectors Supplement (U+E0100–E01EF) hide whole texts
+/// (NEX-77, ATR-2026-00258); VS1–16 hide 4 bits each ("emoji
+/// smuggling"). Also Hangul fillers (blank letters), Mongolian
+/// selectors, the combining grapheme joiner, invisible operators, the
+/// unassigned ignorables, shorthand, musical and hieroglyph format
+/// controls.
 fn ignorable(c: char) -> bool {
     matches!(c,
         '\u{00AD}'
@@ -156,16 +178,10 @@ fn subdivision_tags(after: &[char]) -> Option<usize> {
     })
 }
 
-/// Characters that carry text people cannot see but models read (NEX-77,
-/// ATR-2026-00258): Unicode Tags (U+E0000–E007F, once for language tags)
-/// and the Variation Selectors Supplement (U+E0100–E01EF). A subdivision
-/// flag (🏴 + tags) loses its tags and shows as 🏴.
-fn hidden(c: char) -> bool {
-    matches!(c, '\u{E0000}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}')
-}
-
-/// Unicode format characters that change how text reads without being seen
-/// (CVE-2021-42574, "Trojan Source").
+/// The `ignorable` characters that `clean` makes a space, not drops:
+/// they can stand between two words, and some change how text reads
+/// without being seen (CVE-2021-42574, "Trojan Source"). A space shows
+/// as a gap and holds nothing the host could not send as plain spaces.
 fn invisible(c: char) -> bool {
     matches!(c,
         '\u{00AD}'
@@ -240,6 +256,59 @@ mod tests {
         // A subdivision flag keeps its black flag.
         let scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}";
         assert_eq!(clean(scotland), "\u{1F3F4}");
+    }
+
+    /// NEX-240: the default-ignorable characters that hide text ("emoji
+    /// smuggling" in VS1–16, Hangul filler chains, the combining grapheme
+    /// joiner, the unassigned ignorables) never reach the screen or an
+    /// agent, in plain text and in code. One emoji selector after a char
+    /// that shows stays.
+    #[test]
+    fn hidden_carriers_never_pass() {
+        // 1 KB hidden in VS1–16 after `LGTM`: 4 bits a selector.
+        let smuggled: String = (0..2048)
+            .map(|i| char::from_u32(0xFE00 + i % 16).unwrap())
+            .collect();
+        assert_eq!(clean(&format!("LGTM{smuggled}")), "LGTM");
+        let evil = "Fix\u{3164}\u{3164}\u{115F}\u{1160}\u{FFA0} the\u{034F}\u{034F} \
+                    bug\u{E0080}\u{E00FF}\u{E01F0}\u{E0FFF}\u{FFF0}\u{FFF8}\u{17B4}\u{17B5}\
+                    \u{180B}\u{180F}\u{2065}\u{206A}\u{206F}\u{1BCA0}\u{1BCA3}\u{1D173}\
+                    \u{1D17A}\u{13430}\u{1343F}";
+        assert_eq!(clean(evil), "Fix the bug");
+        assert_eq!(clean_code(evil), "Fix the bug");
+        // People type these: one selector after a char that shows.
+        for kept in ["❤\u{FE0F} thanks", "☺\u{FE0E}", "1\u{FE0F}\u{20E3}"] {
+            assert_eq!(clean(kept), kept);
+        }
+        // A second selector, or one after a dropped or blanked char, goes.
+        assert_eq!(clean("❤\u{FE0F}\u{FE0F}"), "❤\u{FE0F}");
+        assert_eq!(clean("❤\u{034F}\u{FE0F}"), "❤");
+        assert_eq!(clean("a\u{200B}\u{FE0F}b"), "a b");
+        assert_eq!(clean("\u{FE0F}x"), "x");
+    }
+
+    /// NEX-240: one table for both sides. What `clean` gives, the check
+    /// of a text the user sends passes, for every char twice in a row and
+    /// once after a char that shows. A second clean changes nothing
+    /// (`filter::complete` offers a value only if `clean` keeps it).
+    #[test]
+    fn what_clean_gives_is_never_refused_as_hidden() {
+        // Planes 4 to 13, 15 and 16 hold no ignorable char and no control.
+        let planes = (0..=0x3FFFF).chain(0xE0000..=0xEFFFF);
+        for c in planes.filter_map(char::from_u32) {
+            // `clean` blanks only chars of the one table.
+            assert!(!invisible(c) || ignorable(c), "U+{:04X}", c as u32);
+            for raw in [format!("x{c}{c}y"), format!("\u{2764}{c}")] {
+                let shown = clean(&raw);
+                assert_eq!(
+                    hidden_in_sent_text(&shown),
+                    None,
+                    "U+{:04X}: {shown:?}",
+                    c as u32
+                );
+                assert_eq!(clean(&shown), shown, "U+{:04X}", c as u32);
+            }
+        }
     }
 
     #[test]

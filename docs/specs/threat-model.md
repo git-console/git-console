@@ -91,16 +91,24 @@ clipboard or make a link; bidi and invisible characters that make code
 read differently (CVE-2021-42574); or text that people cannot see.
 
 Controls:
-- `text::clean` (`crates/core/src/text.rs:7`) makes control characters
-  (C0, DEL, C1) and bidi and invisible format characters spaces, and drops
-  Unicode Tags and the Variation Selectors Supplement. `clean_code`
-  (`text.rs:22`) does the same for diff lines and keeps the indent; a
+- `text::clean` (`crates/core/src/text.rs:14`) makes control characters
+  (C0, DEL, C1) and the bidi and zero-width format characters spaces. It
+  drops every other Unicode Default_Ignorable_Code_Point (NEX-240): Tags,
+  both blocks of variation selectors, Hangul fillers, the combining
+  grapheme joiner, Mongolian selectors, the unassigned ignorables and
+  the shorthand and music format controls. It also takes the invisible
+  format controls that are not ignorables: U+FFF9–FFFB (interlinear
+  annotation) become spaces, U+13430–1343F (hieroglyph format
+  controls) go. One U+FE0E or
+  U+FE0F right after a character that shows stays. It reads the same
+  table (`ignorable`) as the check of sent text (T3). `clean_code`
+  (`text.rs:40`) does the same for diff lines and keeps the indent; a
   file's text shown around its hunks (NEX-206) goes through the same
   `shown_code`, in the session's blocking worker. Used
   by the TUI, CLI human output (`crates/cli/src/feeds.rs`), host error
   text (`message_of`, cut at `MAX_HOST_TEXT`, 200 characters) and CI logs after
   `strip_escapes` (`crates/core/src/ci_log.rs:160`). Tests
-  `hidden_tag_text_never_passes`,
+  `hidden_tag_text_never_passes`, `hidden_carriers_never_pass`,
   `escape_sequences_in_titles_never_reach_the_terminal`.
 - OSC 8 links: only refs that ngt draws. `web::url`
   (`crates/core/src/web.rs:84`) builds the URL from checked parts: the
@@ -130,6 +138,10 @@ Controls:
 
 Limits: `clean` keeps look-alike letters and line separators (U+2028);
 they cannot start an escape sequence. A copied title is still host text.
+Hidden characters that `clean_code` removes from a diff line leave no
+sign for the reviewer yet (a marker: NEX-242). Space characters that are
+not ignorable (U+00A0, U+2000–200A, U+3000 and others) still pass both
+`clean` and the check of sent text; NEX-242 decides what to do with them.
 
 ## T3. Prompt injection into agents
 
@@ -138,7 +150,14 @@ public repo (the "lethal trifecta"), or to hide private text in a write
 that a person approves without seeing it.
 
 Controls:
-- JSON output is cleaned the same way; hidden Tags text never reaches it.
+- JSON and MCP output is cleaned the same way (`text::clean`, T2): no
+  default-ignorable character that can hide text reaches it (NEX-240).
+  Before, runs of VS1–16 ("emoji smuggling", 4 bits each), Hangul
+  fillers and the other ignorables outside Tags passed. Whatever `clean`
+  gives, the check of sent text below accepts: both read one table. A
+  space that `clean` puts in place of a bidi or zero-width character
+  shows as a gap. Tests `what_clean_gives_is_never_refused_as_hidden`,
+  `hidden_characters_never_reach_the_json`.
 - The text of a write (a review body, a comment, a reply) holds nothing
   a person cannot see (NEX-230): `review::check_body` refuses control
   characters and every Unicode Default_Ignorable_Code_Point (Tags,

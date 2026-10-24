@@ -266,10 +266,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - GraphQL reports a missing node as HTTP 200 with `errors[].type ==
   "NOT_FOUND"` and `data.node: null`. The client maps it to `not_found`;
   fixtures must use GitHub's real shape, not only `node: null`.
-- Clean host text with `ngt_core::text::clean` (control, bidi and invisible
-  format characters become spaces); diff lines with `clean_code`. The TUI
-  re-exports both. Log errors with `Error::log_text()`, never `{e}`: host
-  messages must not reach the log file (ADR 0008).
+- Clean host text with `ngt_core::text::clean` (control, bidi and
+  zero-width characters become spaces; every other default-ignorable
+  character goes, except one U+FE0E/FE0F after a char that shows); diff
+  lines with `clean_code`. The TUI re-exports both. `clean` and
+  `hidden_in_sent_text` read one table (`text::ignorable`): add a
+  character there, never to one side (NEX-240). Log errors with
+  `Error::log_text()`, never `{e}`: host messages must not reach the
+  log file (ADR 0008).
 - Keys live in one table per view (`Component::keymap`) plus `GLOBAL` in
   `app.rs` (NEX-44). Dispatch, the `?` help and the header hints all read
   these tables; a key outside them is a test failure
