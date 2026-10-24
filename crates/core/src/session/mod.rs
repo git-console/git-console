@@ -3337,14 +3337,17 @@ impl<P: Provider + Send + Sync> Session<P> {
         if self.blocked {
             return None;
         }
-        // This process's backoff, or a rate limit any process stored.
+        // This process's backoff, or a rate limit any process stored. A
+        // stored wait further ahead than the client's longest is from
+        // before a backward clock step (NEX-91), as in `events::held`.
         let now = (self.clock)();
         let held = |t: Option<i64>| t.is_some_and(|t| t > now);
         if held(self.backoff_until_ms) {
             return None;
         }
+        let latest = now + MAX_WAIT_MS + crate::time::CLOCK_STEP_MS;
         match cache.world_hold().await {
-            Ok(until) if held(until) => return None,
+            Ok(until) if held(until.filter(|t| *t <= latest)) => return None,
             Ok(_) => {}
             Err(e) => {
                 tracing::warn!("cannot read the rate-limit wait: {}", e.log_text());

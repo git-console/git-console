@@ -1173,18 +1173,39 @@ async fn database_files_are_private() {
 
 /// NEX-216: opening a current cache changes nothing in it. A foreign key
 /// check and an index analysis on every open were most of the cold start
-/// (busy cache, cold file: 218 ms against 8 ms).
+/// (busy cache, cold file: 218 ms against 8 ms). NEX-229: also after a
+/// table grew past its statistics: the open that takes them again makes
+/// them true, so the next opens write nothing.
 #[tokio::test]
 async fn opening_a_current_cache_writes_nothing() {
     let dir = Dir::new("open-writes-nothing");
     let me = owner(1, "repo");
-    {
+    let path = Cache::file_path(&dir.0, &me.account);
+    let write = async |prs: u64| {
         let cache = Cache::open(&dir.0, &me).unwrap();
+        let prs: Vec<PrRecord> = (1..=prs).map(|n| pr(1, n, "t", n as i64)).collect();
         cache
-            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .record_section_fetch(fetch("s", 100, true, prs))
             .await
             .unwrap();
-    }
+        drop(cache);
+        wait_until_closed(&path);
+    };
+    write(20).await;
+    // Statistics of 20 PRs: a day old, so the next open takes them.
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE meta SET value = '1' WHERE key = 'optimized_at_ms'",
+            [],
+        )
+        .unwrap();
+    drop(Cache::open(&dir.0, &me).unwrap());
+    wait_until_closed(&path);
+    // Three times the PRs: the next open takes them again, once.
+    write(60).await;
+    drop(Cache::open(&dir.0, &me).unwrap());
+    wait_until_closed(&path);
     // Another connection sees `data_version` change when one commits.
     let watch = Connection::open(Cache::file_path(&dir.0, &me.account)).unwrap();
     let version = |c: &Connection| {
@@ -1194,7 +1215,7 @@ async fn opening_a_current_cache_writes_nothing() {
     let before = version(&watch);
     for _ in 0..3 {
         let cache = Cache::open(&dir.0, &me).unwrap();
-        assert_eq!(cache.section("s".into(), 50).await.unwrap().prs.len(), 1);
+        assert_eq!(cache.section("s".into(), 100).await.unwrap().prs.len(), 60);
     }
     assert_eq!(version(&watch), before, "an open wrote to a current cache");
 }
@@ -1282,7 +1303,8 @@ async fn statistics_are_taken_again_when_due() {
 
 /// NEX-223: statistics are taken again when one table holds more than
 /// twice the rows they say, also when the file did not double: PRs can
-/// fill most of it while events or landed commits grow 30 times.
+/// fill most of it while events or landed commits grow 30 times. NEX-229:
+/// at three times the rows too, which `optimize` alone leaves unanalyzed.
 #[tokio::test]
 async fn a_table_that_outgrew_its_statistics_takes_them_again() {
     let dir = Dir::new("open-table-grew");
@@ -1331,19 +1353,145 @@ async fn a_table_that_outgrew_its_statistics_takes_them_again() {
         )
         .unwrap();
     assert_eq!(known, 20);
-    // Ten times the PRs, but the file counts as not grown.
-    write(21, 200).await;
+    // Three times the PRs, but the file counts as not grown.
+    write(21, 60).await;
     set("optimized_pages", 1_000_000);
     let before = meta("optimized_at_ms");
     std::thread::sleep(std::time::Duration::from_millis(2));
     drop(Cache::open(&dir.0, &me).unwrap());
     wait_until_closed(&path);
     assert!(meta("optimized_at_ms") > before, "taken again");
+    let known: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT max(CAST(stat AS INTEGER)) FROM sqlite_stat1 WHERE tbl = 'pull_requests'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(known, 60, "the grown table was analyzed");
     // Now they are true: the next open takes none.
     let after = meta("optimized_at_ms");
     drop(Cache::open(&dir.0, &me).unwrap());
     wait_until_closed(&path);
     assert_eq!(meta("optimized_at_ms"), after);
+}
+
+/// NEX-229 review: a table that grows a little each day, by fewer rows
+/// than its statistics count, is analyzed once its inserts pass that
+/// count. A daily run where `optimize` analyzes nothing (under ten times
+/// the rows) must not move the table's mark.
+#[tokio::test]
+async fn a_table_that_grows_a_little_each_day_is_analyzed() {
+    let dir = Dir::new("open-table-grows-daily");
+    let me = owner(1, "repo");
+    let path = Cache::file_path(&dir.0, &me.account);
+    let a_day_old = || {
+        Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE meta SET value = '1' WHERE key = 'optimized_at_ms'",
+                [],
+            )
+            .unwrap();
+    };
+    let open_close = || {
+        drop(Cache::open(&dir.0, &me).unwrap());
+        wait_until_closed(&path);
+    };
+    let write = async |from: u64, to: u64| {
+        let cache = Cache::open(&dir.0, &me).unwrap();
+        let prs: Vec<PrRecord> = (from..=to).map(|n| pr(1, n, "t", n as i64)).collect();
+        cache
+            .record_section_fetch(fetch("s", 100 + to as i64, false, prs))
+            .await
+            .unwrap();
+        drop(cache);
+        wait_until_closed(&path);
+    };
+    write(1, 20).await;
+    a_day_old();
+    open_close();
+    // 19 PRs a day, each day's run a day after the last.
+    for day in 0..4u64 {
+        write(21 + day * 19, 39 + day * 19).await;
+        a_day_old();
+        open_close();
+    }
+    let known: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT max(CAST(stat AS INTEGER)) FROM sqlite_stat1 WHERE tbl = 'pull_requests'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        2 * known >= 96,
+        "statistics of {known} PRs for 96: the table was never analyzed"
+    );
+}
+
+/// NEX-229: a PR that stays in a section keeps its low rowid while the
+/// others come and go. The row count stays flat, so the statistics stay
+/// true, and an open must not take them again and again.
+#[tokio::test]
+async fn statistics_settle_while_prs_come_and_go() {
+    let dir = Dir::new("open-table-churn");
+    let me = owner(1, "repo");
+    let path = Cache::file_path(&dir.0, &me.account);
+    // PR 1 stays; 100 others replace the last 100, then leave.
+    let round = async |r: u64| {
+        let cache = Cache::open(&dir.0, &me).unwrap();
+        let prs: Vec<PrRecord> = std::iter::once(1)
+            .chain(r * 100 + 2..=r * 100 + 101)
+            .map(|n| pr(1, n, "t", n as i64))
+            .collect();
+        cache
+            .record_section_fetch(fetch("s", 100 + r as i64, true, prs))
+            .await
+            .unwrap();
+        cache
+            .prune(write::RETENTION_MS * 2, vec!["s".into()])
+            .await
+            .unwrap();
+        drop(cache);
+        wait_until_closed(&path);
+    };
+    round(0).await;
+    // Statistics of 101 PRs: a day old, so the next open takes them.
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE meta SET value = '1' WHERE key = 'optimized_at_ms'",
+            [],
+        )
+        .unwrap();
+    drop(Cache::open(&dir.0, &me).unwrap());
+    wait_until_closed(&path);
+    for r in 1..=5 {
+        round(r).await;
+    }
+    let (rows, top): (i64, i64) = Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT count(*), max(pk) FROM pull_requests", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((rows, top), (101, 601), "PR 1 stayed, 500 came and went");
+    // At most one open takes them again; then they hold.
+    drop(Cache::open(&dir.0, &me).unwrap());
+    wait_until_closed(&path);
+    let watch = Connection::open(&path).unwrap();
+    let version = |c: &Connection| {
+        c.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let before = version(&watch);
+    for _ in 0..3 {
+        drop(Cache::open(&dir.0, &me).unwrap());
+    }
+    assert_eq!(version(&watch), before, "an open took statistics again");
 }
 
 /// NEX-223: a rebuild empties the file in place and nothing shrinks it;

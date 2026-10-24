@@ -733,6 +733,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Opening the cache no longer takes the planner statistics again on
+  every start after a big table grew two to ten times, or after PRs
+  came and went while one stayed open (NEX-229). Each TUI start, CLI
+  command and MCP call wrote to the cache and paid about 8 ms at 6,000
+  PRs. Now one open analyzes the grown table, and the next opens write
+  nothing. A table that grows a little each day is analyzed too, once
+  it took in more rows than its statistics count. A fetch of the diff
+  ahead no longer waits for a stored rate limit from before a backward
+  clock step.
 - More failures reach the log as well as the screen (NEX-212): cache
   reads for the PR lookup, the section, the activity and landed feeds,
   the stored diff, the tree and viewed marks; a write's preparation; a

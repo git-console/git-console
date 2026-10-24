@@ -1020,7 +1020,8 @@ fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Conne
     write_owner(&conn, owner)?;
     // Statistics only after the fit check: a cache that is refused stays
     // as it was. A new step's index has none yet.
-    if migrated || statistics_due(&conn)? {
+    let grown = grown_tables(&conn)?;
+    if migrated || !grown.is_empty() || statistics_due(&conn)? {
         // One transaction: another connection never loads the search
         // indexes' statistics between `optimize` and the forget (NEX-32).
         let tx = conn
@@ -1028,8 +1029,14 @@ fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Conne
             .map_err(|e| Error::cache("begin statistics", e))?;
         tx.execute_batch("PRAGMA optimize = 0x10002;")
             .map_err(|e| Error::cache("optimize", e))?;
+        // `optimize` analyzes a table only after it changed about ten
+        // times; a grown table is analyzed here, or it stays due (NEX-229).
+        for table in &grown {
+            tx.execute_batch(&format!("ANALYZE {table};"))
+                .map_err(|e| Error::cache("analyze a grown table", e))?;
+        }
         forget_index_statistics(&tx)?;
-        record_statistics(&tx)?;
+        record_statistics(&tx, &grown)?;
         tx.commit()
             .map_err(|e| Error::cache("commit statistics", e))?;
         // FTS5 keeps its statements prepared with the plans `optimize`
@@ -1047,28 +1054,32 @@ fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Conne
 /// again (NEX-216).
 const STATISTICS_MAX_AGE_MS: i64 = 24 * 3_600_000;
 
-/// Whether this open takes the planner's statistics again: a new or
-/// changed schema, statistics a day old (or from after a backward clock
-/// step), or a file twice the size it had then (a first sync fills an
-/// empty cache). Each run analyzes the search indexes again, because
-/// `forget_index_statistics` leaves them unanalyzed: 5 to 9 ms on every
-/// open, before the first read (NEX-216).
+/// A number stored in `meta`, if any.
+fn meta_number(conn: &Connection, key: &str) -> Result<Option<i64>> {
+    let value: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .or_else(schema::none_if_missing)
+        .map_err(|e| Error::cache("read statistics marks", e))?;
+    Ok(value.and_then(|v| v.parse().ok()))
+}
+
+/// Whether this open takes the planner's statistics again, apart from a
+/// new schema or a grown table: statistics a day old (or from after a
+/// backward clock step), or a file twice the size it had then (a first
+/// sync fills an empty cache). Each run analyzes the search indexes
+/// again, because `forget_index_statistics` leaves them unanalyzed: 5 to
+/// 9 ms on every open, before the first read (NEX-216).
 fn statistics_due(conn: &Connection) -> Result<bool> {
-    let get = |key: &str| -> Result<Option<i64>> {
-        let value: Option<String> = conn
-            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
-            .or_else(schema::none_if_missing)
-            .map_err(|e| Error::cache("read statistics age", e))?;
-        Ok(value.and_then(|v| v.parse().ok()))
-    };
-    let (Some(at), Some(pages)) = (get("optimized_at_ms")?, get("optimized_pages")?) else {
+    let (Some(at), Some(pages)) = (
+        meta_number(conn, "optimized_at_ms")?,
+        meta_number(conn, "optimized_pages")?,
+    ) else {
         return Ok(true);
     };
     let now = crate::time::now_ms();
     Ok(now - at >= STATISTICS_MAX_AGE_MS
         || at > now + crate::time::CLOCK_STEP_MS
-        || used_pages(conn)? >= 2 * pages.max(1)
-        || a_table_outgrew_its_statistics(conn)?)
+        || used_pages(conn)? >= 2 * pages.max(1))
 }
 
 /// Tables that grow apart from the rest of the file. PRs can fill most
@@ -1077,11 +1088,15 @@ fn statistics_due(conn: &Connection) -> Result<bool> {
 /// days 26 → 64 ms and the CI board 13 → 34 ms (NEX-223).
 const GROWING: &[&str] = &["pull_requests", "events", "landed_commits"];
 
-/// Whether one of `GROWING` holds more than twice the rows its statistics
-/// say. Each holds rowids that only grow, and a prune deletes the oldest,
-/// so the rowid range counts its rows in two index lookups. A table with
-/// no statistics plans as well as with full ones (NEX-223): it is not due.
-fn a_table_outgrew_its_statistics(conn: &Connection) -> Result<bool> {
+/// The tables of `GROWING` that took in more rows since ngt last analyzed
+/// them than their statistics count: they may hold more than twice as
+/// many. Each holds rowids that only grow, so the inserts are the rowids
+/// above the largest one at that analysis (the mark in `meta`). Never the
+/// rowid range: a PR that stays open keeps its low rowid while others
+/// come and go, and the range grows with the row count flat (NEX-229).
+/// A table with no statistics plans as well as with full ones (NEX-223):
+/// it is not due.
+fn grown_tables(conn: &Connection) -> Result<Vec<&'static str>> {
     let fail = |e| Error::cache("compare statistics", e);
     let has_stats: bool = conn
         .query_row(
@@ -1091,8 +1106,9 @@ fn a_table_outgrew_its_statistics(conn: &Connection) -> Result<bool> {
         )
         .map_err(fail)?;
     if !has_stats {
-        return Ok(false);
+        return Ok(Vec::new());
     }
+    let mut grown = Vec::new();
     for table in GROWING {
         // The first number of a row's `stat` is the table's row count.
         let known: Option<i64> = conn
@@ -1105,29 +1121,56 @@ fn a_table_outgrew_its_statistics(conn: &Connection) -> Result<bool> {
         let Some(known) = known.filter(|n| *n > 0) else {
             continue;
         };
-        let rows: i64 = conn
-            .query_row(
-                &format!("SELECT coalesce(max(rowid) - min(rowid) + 1, 0) FROM {table}"),
-                [],
-                |r| r.get(0),
-            )
-            .map_err(fail)?;
-        if rows > 2 * known {
-            return Ok(true);
+        // A cache from before NEX-229 has no mark: analyze it once.
+        let Some(mark) = meta_number(conn, &rowid_key(table))? else {
+            grown.push(*table);
+            continue;
+        };
+        if max_rowid(conn, table)? - mark > known {
+            grown.push(*table);
         }
     }
-    Ok(false)
+    Ok(grown)
 }
 
-/// Note when and at what size the statistics were taken.
-fn record_statistics(conn: &Connection) -> Result<()> {
-    let pages = used_pages(conn)?.to_string();
-    let now = crate::time::now_ms().to_string();
-    for (key, value) in [("optimized_at_ms", now), ("optimized_pages", pages)] {
+/// The `meta` key of a `GROWING` table's largest rowid when ngt last
+/// analyzed it.
+fn rowid_key(table: &str) -> String {
+    format!("optimized_rowid_{table}")
+}
+
+/// A table's largest rowid (one index lookup), 0 when empty.
+fn max_rowid(conn: &Connection, table: &str) -> Result<i64> {
+    conn.query_row(
+        &format!("SELECT coalesce(max(rowid), 0) FROM {table}"),
+        [],
+        |r| r.get(0),
+    )
+    .map_err(|e| Error::cache("compare statistics", e))
+}
+
+/// Note when and at what size the statistics were taken. A table's mark
+/// moves only when this run analyzed it (`analyzed`), or when it has
+/// none yet. A daily run where `optimize` analyzes nothing must not move
+/// it: a table that grows a little each day would never be due. When
+/// `optimize` analyzes a table itself (ten times the rows), the old mark
+/// only makes the next analysis come sooner.
+fn record_statistics(conn: &Connection, analyzed: &[&str]) -> Result<()> {
+    let mut marks = vec![
+        ("optimized_at_ms".to_owned(), crate::time::now_ms()),
+        ("optimized_pages".to_owned(), used_pages(conn)?),
+    ];
+    for table in GROWING {
+        let key = rowid_key(table);
+        if analyzed.contains(table) || meta_number(conn, &key)?.is_none() {
+            marks.push((key, max_rowid(conn, table)?));
+        }
+    }
+    for (key, value) in marks {
         conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            [key, value.as_str()],
+            [key, value.to_string()],
         )
         .map_err(|e| Error::cache("record statistics", e))?;
     }

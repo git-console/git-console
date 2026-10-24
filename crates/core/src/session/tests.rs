@@ -5324,6 +5324,25 @@ mod diffs {
         assert_eq!(state.diff_calls.load(Ordering::SeqCst), 0, "101 files");
     }
 
+    /// NEX-229: a stored wait further ahead than the client's longest is
+    /// from before a backward clock step (NEX-91), as in `events::held`:
+    /// it does not stop the diff ahead.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_from_before_a_clock_step_does_not_skip_the_diff_ahead() {
+        fresh_clock();
+        let (run, state, dir) = open_session("diff-ahead-clock-step").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let beyond = MAX_WAIT_MS + crate::time::CLOCK_STEP_MS + 60_000;
+        cache
+            .hold_sections(Section::review_queue().key, clock() + beyond)
+            .await
+            .unwrap();
+        cache.record_pr_detail(clock(), sized(1)).await.unwrap();
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        run.send(Command::Open(pr_id(1))).await;
+        diff_calls_reach(&state, 1, 5 * SEC).await;
+    }
+
     /// NEX-217 review: a PR opened while its stored detail is fresh (the
     /// list's prefetch, NEX-94, makes this common) reads no detail now.
     /// Its diff is fetched ahead at once, not after the next refresh.

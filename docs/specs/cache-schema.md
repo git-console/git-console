@@ -88,12 +88,23 @@ Design rules that keep the later step open:
   uses twice the pages it used then (`meta.optimized_pages`, page count
   minus free pages: a rebuild empties the file in place and nothing
   shrinks it; a first sync fills an empty cache), or when `pull_requests`,
-  `events` or `landed_commits` holds more than twice the rows its
-  `sqlite_stat1` entry says (their rowid range, two index lookups each;
-  NEX-223). PRs can fill most of the file while events or landed
-  commits grow 30 times: statistics from then made landed 30 days 26 →
-  64 ms and the CI board 13 → 34 ms. Each run analyzes the search
-  indexes again, so every open paid 5 to 9 ms before (NEX-216).
+  `events` or `landed_commits` took in more rows since ngt last analyzed
+  that table than its `sqlite_stat1` entry counts (NEX-223, NEX-229).
+  The inserts are the rowids above the largest one at that analysis
+  (`meta.optimized_rowid_<table>`, one index lookup each). A table's
+  mark moves only when the run analyzed it, or when it has none yet: a
+  daily run where `optimize` analyzes nothing must not move it, or a
+  table that grows a little each day is never due. A cache without the
+  mark analyzes once. The
+  rowid range is not a row count: a PR that stays open keeps its low
+  rowid while others come and go. PRs can fill most of the file while
+  events or landed commits grow 30 times: statistics from then made
+  landed 30 days 26 → 64 ms and the CI board 13 → 34 ms. `optimize`
+  analyzes a table only after its rows changed about ten times, so the
+  run analyzes a grown table itself (`ANALYZE <table>`); else the rule
+  stayed true and every open took the statistics again (6,000 PRs:
+  7.8 ms an open against 1.1 ms). Each run analyzes the search indexes
+  again, so every open paid 5 to 9 ms before (NEX-216).
 - Migrations: `PRAGMA user_version` plus an ordered list of SQL steps and
   `PRAGMA foreign_key_check`, in one transaction (ADR 0011): a broken
   reference rolls the steps back. A current cache runs neither: the check
@@ -150,7 +161,7 @@ code wins and this file must be fixed in the same change.
 
 ```sql
 CREATE TABLE meta (
-  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, events_gone_seq, cache_id, last_prune_ms, optimized_at_ms, optimized_pages
+  key   TEXT PRIMARY KEY,           -- host, user_db_id, login, scopes, cache_version, event_seq, events_gone_seq, cache_id, last_prune_ms, optimized_at_ms, optimized_pages, optimized_rowid_<table>
   value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 

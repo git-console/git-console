@@ -708,6 +708,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   cache writes nothing; a write there (a migrate's foreign key check read
   all 44 MB of a busy cache) costs every start and every CLI command.
   Prove it with `PRAGMA data_version` on a second connection.
+- `PRAGMA optimize` analyzes a table only after its row count changed
+  about ten times since its last ANALYZE: 20 → 60 PRs left
+  `sqlite_stat1` at 20. A rule that takes statistics when a table grew
+  must `ANALYZE <table>` itself, or it stays true on every open. Count
+  growth as rowids above a mark, never as the rowid range (a kept PR
+  holds a low rowid). Move a table's mark only when that table was
+  analyzed: a daily run moved it, and 20 → 96 PRs in steps of 19 kept
+  `sqlite_stat1` at 20 (NEX-229).
 - One timed FTS write is not a stable sample: FTS5 merges index segments
   in some writes, so the next write of the same size can take half the
   time, and a CI runner can stall for most of a second (NEX-137: 180 ms
