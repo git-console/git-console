@@ -11512,4 +11512,84 @@ mod xray_view {
         );
         assert!(h.screen(100, 24).contains("reading commits"));
     }
+
+    /// NEX-228: `:xray pr` opens without the PR's detail. Its threads are
+    /// not known: the tree never says "0 threads", and its age is not
+    /// the commit list's. While the detail is read, it says so; once it
+    /// comes, the tree counts its threads and is as old as the detail.
+    #[test]
+    fn threads_not_read_are_not_zero() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(':'));
+        for c in "xray pr org/api-gateway#4812".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Find(t) => Some(t),
+                _ => None,
+            })
+            .expect("the bar finds the PR");
+        let found = queue()[0].clone();
+        let id = found.id.clone();
+        h.app.update(&Update::Found {
+            target,
+            pr: Box::new(found),
+        });
+        h.app.update(&Update::Xray {
+            id: id.clone(),
+            stored: std::sync::Arc::new(stored()),
+            reading: false,
+            files_of: None,
+        });
+        let screen = h.screen(80, 24);
+        insta::assert_snapshot!(screen);
+        assert!(screen.contains("threads not read"), "{screen}");
+        assert!(!screen.contains("0 threads"), "{screen}");
+        assert!(!screen.contains("synced 1m ago"), "{screen}");
+        // The narrow header's own words, not the feeds' (NEX-228).
+        let status = screen.lines().next().unwrap();
+        assert!(status.contains("threads not read"), "{screen}");
+        assert!(!screen.contains("not all synced"), "{screen}");
+        h.app.update(&Update::Reading(ngt_core::session::Reading {
+            pr: Some(id),
+            ..Default::default()
+        }));
+        assert!(h.screen(100, 24).contains("reading threads"));
+        h.app.update(&Update::Pr(Box::new(pr())));
+        let screen = h.screen(120, 24);
+        assert!(screen.contains("3 commits · 3 threads, 2 open"), "{screen}");
+    }
+
+    /// NEX-228: a commit's file list GitHub cut says nothing about the
+    /// paths after it: a thread's path that is not in it is "not in the
+    /// first N files", never "not changed in this commit".
+    #[test]
+    fn a_cut_file_list_never_says_not_changed() {
+        let mut h = tree(IconSet::Unicode);
+        let mut cut = stored();
+        if let Some(f) = cut.files.get_mut(&oid('b')) {
+            // GitHub listed only lock.rs; T_1 is on session.rs.
+            f.files.remove(0);
+            f.complete = false;
+        }
+        h.app.update(&Update::Xray {
+            id: with_detail(MIN).summary.id,
+            stored: std::sync::Arc::new(cut),
+            reading: false,
+            files_of: None,
+        });
+        // Commit b, unfolded.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('l'));
+        let screen = h.screen(120, 24);
+        let row = screen
+            .lines()
+            .find(|l| l.contains("src/session.rs"))
+            .unwrap_or_else(|| panic!("no thread path in\n{screen}"));
+        assert!(row.contains("not in the first 1 file "), "{screen}");
+        assert!(!screen.contains("not changed in this commit"), "{screen}");
+    }
 }

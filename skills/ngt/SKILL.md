@@ -22,7 +22,7 @@ ngt ci rerun  OWNER/NAME#N --ndjson [--confirm PLAN_ID]
 ngt ci failures OWNER/NAME#N --ndjson [--max-bytes N]
 ngt pr threads OWNER/NAME#N --ndjson [--sync] [--unresolved] [--after CURSOR]
 ngt pr overlap --ndjson [--repo OWNER/NAME]
-ngt xray pr   OWNER/NAME#N --ndjson [--sync]
+ngt xray pr   OWNER/NAME#N --ndjson [--sync] [--limit N] [--after CURSOR]
 ngt pr reply  OWNER/NAME#N THREAD --ndjson --body TEXT [--confirm PLAN_ID]
 ngt pr resolve OWNER/NAME#N THREAD --ndjson [--confirm PLAN_ID]
 ngt watch pr  OWNER/NAME#N --until checks|failure|ready|merged|review

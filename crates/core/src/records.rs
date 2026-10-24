@@ -1159,6 +1159,9 @@ pub struct XrayMeta {
     pub account: String,
     pub read_at_ms: i64,
     pub pr: String,
+    /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
+    /// rename (NEX-230).
+    pub pr_id: String,
     /// When the PR's detail (with its threads) was read.
     pub synced_at_ms: Option<i64>,
     /// When the commit list was read.
@@ -1172,6 +1175,9 @@ pub struct XrayMeta {
     pub commits_total: u64,
     pub commits_listed: usize,
     pub commits_complete: bool,
+    /// Listed commits after this page (`--limit`); 0 on the last page.
+    /// The `end` record's `next` goes to `--after` for them (NEX-228).
+    pub commits_left: usize,
     /// The review threads the host counts, and those stored (at most
     /// 100); the records place only the stored ones.
     pub threads_total: u64,
@@ -1191,10 +1197,14 @@ pub struct XrayCommit {
     pub oid: String,
     /// The first line of its message.
     pub headline: String,
-    /// The git author's name; `null`: none given.
+    /// The author's GitHub login, as in the other commands; `null`:
+    /// GitHub links no account to the commit's author (NEX-228; before,
+    /// this was the git name).
     pub author: Option<String>,
-    /// The GitHub account GitHub links to the author; `null`: none.
+    /// The same as `author`; kept for callers that read it.
     pub author_login: Option<String>,
+    /// The git author's name; `null`: none given.
+    pub author_name: Option<String>,
     pub authored_at_ms: Option<i64>,
     pub committed_at_ms: i64,
     pub additions: u64,

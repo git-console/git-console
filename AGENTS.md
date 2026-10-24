@@ -1168,6 +1168,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   limit of any process with `Cache::world_hold` (the diff fetched
   ahead does, NEX-217). The client's debug log names no path: find a
   request of a live run by the fetch start stored with its rows.
+- `--after` and `--limit` are global flags (`Cli` in
+  `crates/cli/src/lib.rs`): a command that pages (`pr threads`, `xray
+  pr`) reads them in `ngt_cli::run` and refuses the ones it does not
+  take. An MCP read that can pass 64 KiB needs a paging argument; the
+  refusal names only the tool's own arguments (`too_large_remediation`,
+  NEX-228). `xray pr` cursors bind to the head, the last oid printed and the
+  detail's read time: positions shift under one head after a retarget.
 - `serde_json::Value`'s `Display` ignores width and alignment:
   `format!("{:>3}", v["n"])` does not pad. Take the number out first.
 - The CLI's `FakeGitHub` (`crates/ngt/tests/cli.rs`) tells requests
@@ -1184,8 +1191,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - In agent mode a CLI `--confirm` needs `NGT_ALLOW_WRITES=1` or
   `[safety] agent_writes` (NEX-230; checked in `main.rs`, so `ngt mcp`
   is not affected). An e2e test that sends with an agent variable set
-  must set it. The default `tools/list` holds 13,110 of its 13,312
-  bytes (ADR 0028); a tool's `title` may change, its hints may not.
+  must set it. The default `tools/list` holds 13,274 of its 13,312
+  bytes after NEX-228 (ADR 0028): a new argument must trim text
+  elsewhere. A tool's `title` may change, its hints may not.
 - (removed)
 - To squash a branch into one commit, reset onto the main you merged
   (`git reset --soft $(git merge-base HEAD origin/main)`), never onto

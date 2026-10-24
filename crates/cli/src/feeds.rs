@@ -420,29 +420,31 @@ pub async fn threads(
 }
 
 /// `ngt xray pr` (NEX-33): a PR's commits with the threads written on
-/// each, from the cache. Without a stored detail or commit list:
-/// `not_found`, with the hint to pass `--sync`.
+/// each, from the cache: the commits after `after`, at most `limit`
+/// (NEX-228). Without a stored detail or commit list: `not_found`, with
+/// the hint to pass `--sync`.
 pub async fn xray(
     target: &ngt_core::grammar::PrTarget,
+    page: (Option<&ngt_core::xray::Cursor>, Option<usize>),
     out: OutputMode,
     src: &Source,
 ) -> Result<String> {
     let pr = agent::pr_for_status(&src.cache, target).await?;
     let stored = src.cache.xray(pr.summary.id.clone()).await?;
     let vis = src.cache.visibility().await?;
-    let records = agent::xray_records(&src.account, &pr, &stored, src.now_ms, &vis)?;
+    let records = agent::xray_records(&src.account, &pr, &stored, page, src.now_ms, &vis)?;
     let (meta, end) = (&records[0], &records[records.len() - 1]);
     let rows = records[1..records.len() - 1].to_vec();
     if out != OutputMode::Human {
         return Ok(render(out, meta.clone(), rows, end.clone(), None));
     }
-    Ok(xray_human(meta, &rows, src.now_ms, &src.account))
+    Ok(xray_human(meta, &rows, end, src.now_ms, &src.account))
 }
 
 /// `xray pr` for people: a line per commit, gone commit and unknown
 /// group, then how old the data is. Values are cleaned already
 /// (`agent::xray_records`).
-fn xray_human(meta: &Value, rows: &[Value], now_ms: i64, account: &str) -> String {
+fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &str) -> String {
     let ids = |r: &Value| r["thread_ids"].as_array().map_or(0, Vec::len);
     let threads = |r: &Value| match (ids(r), r["open_threads"].as_u64().unwrap_or(0)) {
         (0, _) => String::new(),
@@ -451,8 +453,26 @@ fn xray_human(meta: &Value, rows: &[Value], now_ms: i64, account: &str) -> Strin
             if n == 1 { "thread" } else { "threads" }
         ),
     };
+    // Not stored: unknown, never 0. Cut: say how many (NEX-228).
+    let threads_of = if meta["synced_at_ms"].is_null() {
+        "threads not read".to_owned()
+    } else {
+        format!(
+            "{} threads, {} open{}",
+            meta["threads_stored"],
+            meta["open_threads"],
+            if meta["threads_complete"] == true {
+                String::new()
+            } else {
+                format!(
+                    " (first {} of {})",
+                    meta["threads_stored"], meta["threads_total"]
+                )
+            },
+        )
+    };
     let mut lines = vec![format!(
-        "{} · {} commits{} · {} threads, {} open",
+        "{} · {} commits{} · {threads_of}",
         meta["pr"].as_str().unwrap_or_default(),
         meta["commits_total"],
         if meta["commits_complete"] == true {
@@ -460,8 +480,6 @@ fn xray_human(meta: &Value, rows: &[Value], now_ms: i64, account: &str) -> Strin
         } else {
             format!(" (first {})", meta["commits_listed"])
         },
-        meta["threads_stored"],
-        meta["open_threads"],
     )];
     for r in rows {
         let short = |v: &Value| {
@@ -478,9 +496,9 @@ fn xray_human(meta: &Value, rows: &[Value], now_ms: i64, account: &str) -> Strin
                     Some(n) => format!("{n} files"),
                     None => "files unknown".to_owned(),
                 };
-                let who = r["author_login"]
+                let who = r["author"]
                     .as_str()
-                    .or(r["author"].as_str())
+                    .or(r["author_name"].as_str())
                     .unwrap_or("unknown author");
                 let at = r["authored_at_ms"]
                     .as_i64()
@@ -522,6 +540,11 @@ fn xray_human(meta: &Value, rows: &[Value], now_ms: i64, account: &str) -> Strin
     } else {
         ""
     };
+    if let (Some(left), Some(next)) = (meta["commits_left"].as_u64(), end["next"].as_str())
+        && left > 0
+    {
+        lines.push(format!("{left} more commits: --after {next}"));
+    }
     lines.push(format!(
         "commits read {} · {synced}{head} · {account}",
         ngt_core::time::ago(now_ms, meta["commits_read_at_ms"].as_i64().unwrap_or(0)),
@@ -1091,17 +1114,20 @@ mod tests {
         let meta = serde_json::json!({
             "pr": "o/r#8", "commits_total": 300, "commits_listed": 250,
             "commits_complete": false, "threads_stored": 3, "open_threads": 2,
+            "threads_total": 5, "threads_complete": false, "commits_left": 248,
             "commits_read_at_ms": NOW - HOUR, "synced_at_ms": NOW - 2 * HOUR,
             "commits_current": false,
         });
         let rows = vec![
             serde_json::json!({ "type": "commit", "position": 1, "oid": "a".repeat(40),
-                "headline": "Fix the lock", "author": "Lena", "author_login": "lena",
+                "headline": "Fix the lock", "author": "lena", "author_login": "lena",
+                "author_name": "Lena",
                 "authored_at_ms": NOW - 3 * HOUR, "committed_at_ms": NOW - HOUR,
                 "additions": 4, "deletions": 5, "files": "unknown", "open_threads": 1,
                 "thread_ids": ["PRRT_a"] }),
             serde_json::json!({ "type": "commit", "position": 2, "oid": "b".repeat(40),
-                "headline": "Docs", "author": "Lena", "author_login": null,
+                "headline": "Docs", "author": null, "author_login": null,
+                "author_name": "Lena",
                 "authored_at_ms": null, "committed_at_ms": NOW - HOUR,
                 "additions": 1, "deletions": 0, "files": 1, "open_threads": 0,
                 "thread_ids": [] }),
@@ -1110,13 +1136,15 @@ mod tests {
             serde_json::json!({ "type": "not_known", "why": "not_read", "open_threads": 1,
                 "thread_ids": ["PRRT_o"] }),
         ];
+        let end = serde_json::json!({ "type": "end", "more": true, "next": "x1.2.cc" });
         assert_eq!(
-            xray_human(&meta, &rows, NOW, "me@github.com"),
-            "o/r#8 · 300 commits (first 250) · 3 threads, 2 open\n\
+            xray_human(&meta, &rows, &end, NOW, "me@github.com"),
+            "o/r#8 · 300 commits (first 250) · 3 threads, 2 open (first 3 of 5)\n\
              \x20 1 aaaaaaa  Fix the lock  lena · 3h ago · +4 −5 · files unknown · 1 thread, 1 open\n\
              \x20 2 bbbbbbb  Docs  Lena · 1h ago · +1 −0 · 1 file\n\
              \x20   9999999  no longer in the PR · 1 thread, 0 open\n\
              \x20   commit not known (stored before ngt read thread commits; --sync tells) · 1 thread, 1 open\n\
+             248 more commits: --after x1.2.cc\n\
              commits read 1h ago · threads read 2h ago · the PR has a newer head: run with --sync · me@github.com"
         );
     }

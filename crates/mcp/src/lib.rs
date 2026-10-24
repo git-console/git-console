@@ -74,6 +74,10 @@ const SEARCH_LIMIT: (u64, u64) = (20, 50);
 /// still exceed [`RESULT_MAX_BYTES`]: then the size refusal asks for a
 /// smaller `limit`.
 const NEXT_LIMIT: (u64, u64) = (30, 50);
+/// `xray_pr`: commits per call (the CLI: all, at most 250). A commit
+/// record takes about 370 to 460 bytes, so 120 stay under
+/// [`RESULT_MAX_BYTES`] with room for the threads (NEX-228).
+const XRAY_LIMIT: (u64, u64) = (100, 120);
 /// `pr_threads` and `ci_failures`: the text budget, the CLI's default
 /// (32 KB) up to 48 KB, so that a whole result stays under
 /// [`RESULT_MAX_BYTES`].
@@ -298,9 +302,28 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "xray_pr",
         title: "Commits and threads",
-        description: "A pull request's commits, oldest first, each with the review threads written on it; threads whose commit left the PR come apart.",
+        description: "A pull request's commits, oldest first, each with its review threads; threads whose commit left the PR come apart.",
         command: &["xray", "pr"],
-        params: &[PR, SYNC],
+        params: &[
+            PR,
+            param(
+                "limit",
+                Kind::Int {
+                    min: 1,
+                    max: XRAY_LIMIT.1,
+                    default: XRAY_LIMIT.0,
+                },
+                Place::Flag("--limit"),
+                "Commits per call.",
+            ),
+            param(
+                "after",
+                Kind::Text,
+                Place::Flag("--after"),
+                "The `end.next` of an earlier call.",
+            ),
+            SYNC,
+        ],
         records: &["xray pr"],
         open_world: true,
         sends: false,
@@ -886,29 +909,6 @@ fn error_text(err: &Error, gh_on_path: bool, def: Option<&ToolDef>) -> String {
     ngt_cli::output::render_error(err, OutputMode::Json, remediation.as_deref())
 }
 
-/// How to ask a tool for a smaller result: its own narrowing arguments
-/// (NEX-230), or the shell when it has none.
-fn ask_for_less(def: Option<&ToolDef>) -> String {
-    const WAYS: &[(&str, &str)] = &[
-        ("limit", "a smaller `limit`"),
-        ("max_bytes", "a smaller `max_bytes`"),
-        ("since", "a shorter `since`"),
-        ("repo", "one `repo`"),
-        ("fields", "fewer `fields`"),
-    ];
-    let ways: Vec<&str> = WAYS
-        .iter()
-        .filter(|(name, _)| def.is_some_and(|d| d.params.iter().any(|p| p.name == *name)))
-        .map(|(_, way)| *way)
-        .collect();
-    let shell = "run the ngt command in a shell: it has no such limit.";
-    match ways.as_slice() {
-        [] => format!("This tool has no argument to ask for less: {shell}"),
-        [one] => format!("Ask for less: {one}. Or {shell}"),
-        [rest @ .., last] => format!("Ask for less: {}, or {last}. Or {shell}", rest.join(", ")),
-    }
-}
-
 fn failed(text: String) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(text)])
 }
@@ -938,6 +938,43 @@ fn body_too_large(args: &JsonObject) -> Option<CallToolResult> {
         }});
         failed(line.to_string())
     })
+}
+
+/// How to ask for less, in the arguments the tool has (NEX-230,
+/// NEX-228): never an argument it lacks; with `limit` and `after`, how
+/// to go on.
+fn too_large_remediation(name: &str, allow_writes: bool) -> String {
+    const SHELL: &str = "run the ngt command in a shell: it has no such limit.";
+    if name == "pr_write_plan" {
+        return "Nothing was sent. Run the ngt command in a shell to plan and send this write: it has no such limit.".to_owned();
+    }
+    let has = |arg: &str| {
+        defs(allow_writes)
+            .find(|d| d.name == name)
+            .is_some_and(|d| d.params.iter().any(|p| p.name == arg))
+    };
+    let ways: Vec<&str> = [
+        ("limit", "a smaller `limit`"),
+        ("max_bytes", "a smaller `max_bytes`"),
+        ("since", "a shorter `since`"),
+        ("repo", "one `repo`"),
+        ("fields", "fewer `fields`"),
+    ]
+    .into_iter()
+    .filter(|(arg, _)| has(arg))
+    .map(|(_, way)| way)
+    .collect();
+    let more = if has("after") && has("limit") {
+        ", then the rest with `after` set to `end.next`"
+    } else {
+        ""
+    };
+    let ways = match ways.as_slice() {
+        [] => return format!("This tool has no argument to ask for less: {SHELL}"),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    };
+    format!("Ask for less: {ways}{more}. Or {SHELL}")
 }
 
 /// A tool call: its result, or an `isError` result with the CLI's error
@@ -995,11 +1032,7 @@ where
                 "the result holds {} bytes, more than the {RESULT_MAX_BYTES} a tool result may hold",
                 printed.text.len()
             ),
-            "remediation": if name == "pr_write_plan" {
-                "Nothing was sent. Run the ngt command in a shell to plan and send this write: it has no such limit.".to_owned()
-            } else {
-                ask_for_less(def)
-            },
+            "remediation": too_large_remediation(name, opts.allow_writes),
         }});
         return failed(line.to_string());
     }

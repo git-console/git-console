@@ -125,7 +125,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:ci` (built for the section on screen, NEX-31) / `:ci --failed --since 24h` | `tool ci failures <id> --json` (built for one PR, NEX-81) | `ci_failures` (built, NEX-174) | read |
 | `l` on a job (built in the TUI, NEX-31) | planned: `tool ci log <run-id> --tail` (NDJSON stream) | planned: `ci_log` | stream |
 | `:search <q>` (built, NEX-32; `/` stays the list filter) | `tool search <q> --json` (built) | `search` (built, NEX-174) | read, local FTS5 |
-| `:xray pr <id>` / `T` in PR view (built, NEX-33) | `tool xray pr <id> --json` (built, NEX-33; the shared grammar replaced the planned `pr tree`) | — | read |
+| `:xray pr <id>` / `T` in PR view (built, NEX-33) | `tool xray pr <id> --json` (built, NEX-33; the shared grammar replaced the planned `pr tree`) | `xray_pr` (built, NEX-207) | read |
 | `:next` (view: NEX-64 part 2) | `tool next --json [--limit N]` (built, NEX-64) | `next` (built, NEX-174) | read |
 | `:overlap` / `O` in the list (built, NEX-173) | `tool pr overlap --json [--repo R]` (built, NEX-173) | `pr_overlap` (built) | read, cache only |
 | `:sync` / `r` (built) | `tool sync [--full]` (built, NEX-92) | `sync` (built, NEX-230) | read; writes only the local cache |

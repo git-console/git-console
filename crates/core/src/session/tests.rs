@@ -11252,4 +11252,166 @@ mod xray {
             "{u:?}"
         );
     }
+
+    /// NEX-228: a read of another PR's commits runs while PR 1's tree
+    /// opens with a fresh list. PR 1's tree reads nothing, so it must not
+    /// say "reading": the other read's answer never reaches it.
+    #[tokio::test(start_paused = true)]
+    async fn another_prs_read_never_marks_this_tree_reading() {
+        fresh_clock();
+        let dir = Dir::new("xray-other-read");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1), pr(2)], 10 * MIN).await;
+        cache
+            .record_pr_detail(clock(), with_head(&oid('b')))
+            .await
+            .unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2)]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        run.sync_done().await;
+        // PR 2 has no stored list: its read starts and waits.
+        let (release, gate) = oneshot::channel();
+        *state.commit_list_gate.lock().unwrap() = Some(gate);
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(list(&['c'])));
+        run.send(Command::Xray {
+            id: pr_id(2),
+            refresh: false,
+        })
+        .await;
+        let two = run
+            .until(|u| matches!(u, Update::Xray { id, .. } if *id == pr_id(2)))
+            .await;
+        assert_eq!(tree(&two), Some((None, true, 0)));
+        run.send(Command::XrayLeft(pr_id(2))).await;
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: false,
+        })
+        .await;
+        let one = run
+            .until(|u| matches!(u, Update::Xray { id, .. } if *id == pr_id(1)))
+            .await;
+        assert_eq!(
+            tree(&one),
+            Some((Some(oid('b')), false, 0)),
+            "PR 1 reads nothing"
+        );
+        let _ = release.send(());
+        let done = run.until(|u| matches!(u, Update::Xray { .. })).await;
+        assert!(
+            matches!(&done, Update::Xray { id, reading: false, .. } if *id == pr_id(2)),
+            "{done:?}"
+        );
+        assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
+    }
+
+    /// NEX-228: commit files queued for a tree the user left are not read:
+    /// nobody waits for them. The read that runs ends as it is.
+    #[tokio::test(start_paused = true)]
+    async fn leaving_the_tree_drops_its_queued_files() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("xray-left-files").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        let (release, gate) = oneshot::channel();
+        *state.commit_files_gate.lock().unwrap() = Some(gate);
+        state
+            .commit_files
+            .lock()
+            .unwrap()
+            .extend([Ok(files("a.rs")), Ok(files("b.rs"))]);
+        for c in ['a', 'b'] {
+            run.send(Command::CommitFiles {
+                id: pr_id(1),
+                oid: oid(c),
+            })
+            .await;
+        }
+        run.send(Command::XrayLeft(pr_id(1))).await;
+        let _ = release.send(());
+        run.until(|u| tree(u).is_some_and(|(_, _, n)| n == 1)).await;
+        // A later step: a queued read would have started before it.
+        run.send(Command::Refresh).await;
+        run.sync_done().await;
+        let calls: Vec<String> = state
+            .commit_file_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, o)| o[..1].to_owned())
+            .collect();
+        assert_eq!(calls, ["a"]);
+    }
+
+    /// NEX-228: PR 2's tree reads its commits; then PR 1's tree starts a
+    /// read, which replaces it. PR 2's tree hears that nothing reads now,
+    /// or it says "reading" until `r`.
+    #[tokio::test(start_paused = true)]
+    async fn a_replaced_read_tells_its_tree() {
+        fresh_clock();
+        let dir = Dir::new("xray-replaced-read");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1), pr(2)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1), pr(2)]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        run.sync_done().await;
+        let (_release, gate) = oneshot::channel::<()>();
+        *state.commit_list_gate.lock().unwrap() = Some(gate);
+        run.send(Command::Xray {
+            id: pr_id(2),
+            refresh: false,
+        })
+        .await;
+        let two = run
+            .until(|u| matches!(u, Update::Xray { id, .. } if *id == pr_id(2)))
+            .await;
+        assert_eq!(tree(&two), Some((None, true, 0)));
+        // PR 2's read starts and waits at the gate, before it takes an
+        // answer.
+        for _ in 0..1_000 {
+            if !state.commit_list_calls.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
+        state
+            .commit_lists
+            .lock()
+            .unwrap()
+            .push_back(Ok(list(&['a', 'b'])));
+        run.send(Command::Xray {
+            id: pr_id(1),
+            refresh: true,
+        })
+        .await;
+        let mut told = false;
+        loop {
+            let u = run.until(|u| matches!(u, Update::Xray { .. })).await;
+            match &u {
+                Update::Xray { id, reading, .. } if *id == pr_id(2) => {
+                    assert!(!reading, "{u:?}");
+                    told = true;
+                }
+                Update::Xray { reading: false, .. } => break,
+                _ => {}
+            }
+        }
+        assert!(told, "PR 2's tree heard nothing");
+    }
 }

@@ -13,6 +13,8 @@ const TOOLS_LIST_MAX_BYTES: usize = 13 * 1024;
 /// `pr_write_send` (1,686 bytes; 13,004 in all on 2026-10-07). Only a
 /// user who turns writes on pays for the extra tool. NEX-230 raised it
 /// to 15 KB with the default form (14,827 bytes; `pr_write_send` 1,717).
+/// NEX-228 then added `xray_pr`'s `limit` and `after` (14,991 bytes in
+/// all).
 const TOOLS_LIST_WRITES_MAX_BYTES: usize = 15 * 1024;
 
 /// Run a future that is ready at once (the fake runners below).
@@ -371,7 +373,14 @@ fn arguments_become_the_command_line() {
     assert_eq!(ok("pr_overlap", json!({})), "ngt --json pr overlap");
     assert_eq!(
         ok("xray_pr", json!({ "pr": "o/r#1", "sync": true })),
-        "ngt --json xray pr --sync -- o/r#1"
+        "ngt --json xray pr --limit=100 --sync -- o/r#1"
+    );
+    assert_eq!(
+        ok(
+            "xray_pr",
+            json!({ "pr": "o/r#1", "limit": 20, "after": "x1.20.ab" })
+        ),
+        "ngt --json xray pr --limit=20 --after=x1.20.ab -- o/r#1"
     );
     assert_eq!(
         ok("ci_failures", json!({ "pr": "o/r#1", "max_bytes": 2048 })),
@@ -770,6 +779,23 @@ fn a_result_over_the_limit_is_refused_whole() {
             .unwrap()
             .contains("Ask for less")
     );
+    // Each tool names only the arguments it has (NEX-228): `xray_pr`
+    // pages with `limit` and `after`; `pr_status` has nothing to lower.
+    let fix_of = |name: &str, a: Value| {
+        let e = text(&now(call(&run, name, &args(a), opts(true, false))));
+        e["error"]["remediation"].as_str().unwrap().to_owned()
+    };
+    let xray = fix_of("xray_pr", json!({ "pr": "o/r#1" }));
+    assert!(
+        xray.contains("`limit`") && xray.contains("`after`"),
+        "{xray}"
+    );
+    for lacks in ["max_bytes", "since", "repo", "fields"] {
+        assert!(!xray.contains(lacks), "{xray}");
+    }
+    let status = fix_of("pr_status", json!({ "pr": "o/r#1" }));
+    assert!(!status.contains("Ask for less"), "{status}");
+    assert!(status.contains("shell"), "{status}");
     // A plan has no limit to lower: its advice is the shell.
     let plan = args(json!({ "kind": "ci_rerun", "pr": "o/r#1" }));
     let e = text(&now(call(&run, "pr_write_plan", &plan, opts(true, false))));

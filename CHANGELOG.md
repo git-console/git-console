@@ -13,8 +13,8 @@ tool copies the matching section into the GitHub release notes.
   `limit` (30 by default, at most 50), and `ngt next --limit N` prints
   the first N rows with `end.more`.
 - A rate-limit error has `retry_after_secs` in its JSON (NEX-230).
-- The metas of `pr threads`, `ci failures`, `ci rerun` and the review
-  writes have `pr_id`, the PR's stable `pr:gh:…` ID; `watch pr`'s
+- The metas of `pr threads`, `xray pr`, `ci failures`, `ci rerun` and
+  the review writes have `pr_id`, the PR's stable `pr:gh:…` ID; `watch pr`'s
   `state` record has `trust` (NEX-230).
 - The diff tints changed lines when the terminal draws 24-bit colour
   and its background is known (NEX-61): an added or removed line's
@@ -23,7 +23,9 @@ tool copies the matching section into the GitHub release notes.
   syntax colour. With `palette = "colorblind"` added lines are blue.
   Without a tint the diff looks as before.
 - `ngt mcp` has an `xray_pr` tool (NEX-207). It runs `ngt xray pr`
-  (arguments `pr` and `sync`) and returns its `--json` object.
+  (arguments `pr`, `limit`, `after` and `sync`) and returns its `--json`
+  object. It returns 100 commits by default and at most 120, so a PR
+  with up to 250 commits fits in pages (NEX-228).
 - The TUI learns whether the terminal's background is dark or light
   (NEX-61, for diff tints that follow): it asks with OSC 11 at start,
   only with 24-bit colour (`COLORTERM`) and outside GNU screen, and
@@ -39,7 +41,10 @@ tool copies the matching section into the GitHub release notes.
   there; on a thread, the diff at its line with the thread open. `o`
   opens the commit on GitHub, else the PR's Commits tab. `ngt xray pr <PR> [--sync]` prints the
   same as records: one per commit with its thread IDs, and the gone and
-  unknown ones. The PR's detail read now asks for each thread's commit
+  unknown ones. `--limit N` and `--after CURSOR` page the commits; the
+  cursor is gone after a push, a new base or a new read of the threads
+  (NEX-228). A commit's `author` is the GitHub login, as in the other
+  commands; `author_name` is the git name. The PR's detail read now asks for each thread's commit
   (schema step 42).
 - The diff says how many unchanged lines come before each hunk, with
   GitHub's section (often the function around it): `⋯ 39 unchanged
@@ -750,6 +755,18 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The PR tree (`:xray pr`, NEX-228) says "updating" only while its own
+  PR's commits are read; a read of another PR's commits left it on
+  "updating" for good. Before the PR's detail is read it says "threads
+  not read", never "0 threads, 0 open", and has no age; with the
+  detail, its age is the detail's (or the older of the two when the
+  commits are for another head). A path beyond GitHub's 3,000-file cut
+  says "not in the first N files", not "not changed in this commit".
+  Enter on a file says the PR's diff opens, and a file a later commit
+  undid says "the file is not in the PR's diff". Leaving the tree drops
+  its queued file reads; long comment lines no longer cost a frame.
+- An `ngt mcp` result over the size limit is refused with a way to ask
+  for less that names only the called tool's own arguments (NEX-228).
 - `ngt ci rerun --confirm` exits 5 or 3 when a rate limit or a refused
   token stopped the re-runs, as `sync` does, not 1 (NEX-230).
 - The rate-limit hint no longer says that ngt retries on its own: only

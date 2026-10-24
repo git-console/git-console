@@ -1,0 +1,115 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: first
+---
+{
+  "end": {
+    "count": 3,
+    "more": true,
+    "next": "x1.3.1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d.cfa616e6cba31058f09c36cce84c432c40f129a6.[time]",
+    "type": "end"
+  },
+  "items": [
+    {
+      "additions": 34,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Moreen",
+      "authored_at_ms": 1752891121000,
+      "committed_at_ms": 1752891121000,
+      "deletions": 0,
+      "files": 1,
+      "headline": "feat(block): enable clearing the area before rendering",
+      "oid": "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d",
+      "open_threads": 0,
+      "position": 1,
+      "thread_ids": [],
+      "threads": 0,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "additions": 35,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Moreen",
+      "authored_at_ms": 1752906259000,
+      "committed_at_ms": 1752906259000,
+      "deletions": 0,
+      "files": 1,
+      "headline": "code: add unit tests",
+      "oid": "10b05c4595c3ed19619bc84b3e3d1511e4e60de4",
+      "open_threads": 0,
+      "position": 2,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VEJob"
+      ],
+      "threads": 1,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    },
+    {
+      "additions": 2,
+      "author": "quietpigeon",
+      "author_login": "quietpigeon",
+      "author_name": "Moreen",
+      "authored_at_ms": 1752906494000,
+      "committed_at_ms": 1752906494000,
+      "deletions": 2,
+      "files": 1,
+      "headline": "chore: appease clippy",
+      "oid": "cfa616e6cba31058f09c36cce84c432c40f129a6",
+      "open_threads": 2,
+      "position": 3,
+      "thread_ids": [
+        "PRRT_kwDOI9DLB85VEKj0",
+        "PRRT_kwDOI9DLB85VEKdC",
+        "PRRT_kwDOI9DLB85VELKm",
+        "PRRT_kwDOI9DLB85VEKQv"
+      ],
+      "threads": 4,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commit"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "xray pr",
+    "commits_complete": true,
+    "commits_current": true,
+    "commits_head": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d",
+    "commits_left": 5,
+    "commits_listed": 8,
+    "commits_read_at_ms": "[time]",
+    "commits_total": 8,
+    "open_threads": 4,
+    "pr": "ratatui/ratatui#1997",
+    "pr_id": "pr:gh:600886023:1997",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "threads_complete": true,
+    "threads_stored": 12,
+    "threads_total": 12,
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "headline",
+      "author",
+      "author_login",
+      "author_name"
+    ]
+  }
+}

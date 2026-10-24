@@ -733,6 +733,7 @@ impl Component for CiBoardView {
             stale_after_ms: super::pr_list::STALE_AFTER_MS,
             ended_ms: None,
             no_age: b.map(|_| "not all synced yet"),
+            no_age_short: None,
         }
         .line(ctx)
     }

@@ -525,8 +525,10 @@ impl DiffView {
         let Some(d) = self.diff.clone() else {
             return;
         };
+        // A file a commit changed can be gone from the PR's diff: a later
+        // commit undid the change (NEX-228).
         let Some(i) = d.files().iter().position(|f| f.path == path) else {
-            self.note("the thread's file is not in this diff");
+            self.note("the file is not in the PR's diff");
             return;
         };
         let start = d.file_rows[i];
@@ -550,7 +552,10 @@ impl DiffView {
             Some(at) => self.top.set(at.saturating_sub(2).max(header)),
             None => {
                 self.top.set(header);
-                self.note("the thread's line is not in this diff (outdated)");
+                // Only a thread asks for a line; a file asks for none.
+                if line.is_some() {
+                    self.note("the thread's line is not in this diff (outdated)");
+                }
             }
         }
         self.top.set(self.top.get().min(self.max_top()));
@@ -2505,6 +2510,7 @@ impl Component for DiffView {
             stale_after_ms: i64::MAX,
             ended_ms: None,
             no_age: None,
+            no_age_short: None,
         }
         .line(ctx)
     }

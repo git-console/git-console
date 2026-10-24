@@ -1289,8 +1289,65 @@ mod agent {
         insta::assert_json_snapshot!(v);
     }
 
+    /// NEX-228: `--limit` pages the commits, oldest first; `--after`
+    /// takes the `next` of the page before. Only the last page holds the
+    /// commits that left the PR. A cursor for another head is gone (7).
+    #[test]
+    fn xray_pr_pages_with_limit_and_after() {
+        let sb = Sandbox::new("agent-xray-pages");
+        let store = events(&sb);
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_ratatui_1997.json"
+        ));
+        store.store_commits(
+            "ratatui/ratatui",
+            1997,
+            include_str!("../../github/tests/fixtures/pr_commits_ratatui_1997.json"),
+        );
+        let pr = "ratatui/ratatui#1997";
+        let out = sb.run(&["xray", "pr", pr, "--json", "--limit", "3"], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut first: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let mut next = first["end"]["next"].as_str().map(str::to_owned);
+        for key in ["read_at_ms", "synced_at_ms", "commits_read_at_ms"] {
+            first["meta"][key] = "[time]".into();
+        }
+        // The cursor ends in the detail's read time.
+        let shown = next.as_deref().unwrap().rsplit_once('.').unwrap().0;
+        first["end"]["next"] = format!("{shown}.[time]").into();
+        insta::assert_json_snapshot!(first);
+        let mut positions: Vec<u64> = (1..=3).collect();
+        let mut gone_on_last = false;
+        while let Some(cursor) = next.take() {
+            let page = records(&sb.run(
+                &[
+                    "xray", "pr", pr, "--ndjson", "--limit", "3", "--after", &cursor,
+                ],
+                &[],
+            ));
+            let end = page.last().unwrap();
+            positions.extend(page.iter().filter_map(|r| r["position"].as_u64()));
+            let gone = page.iter().any(|r| r["type"] == "gone");
+            assert_eq!(gone, end["more"] == false, "gone only on the last page");
+            gone_on_last |= gone;
+            next = end["next"].as_str().map(str::to_owned);
+        }
+        assert_eq!(positions, (1..=8).collect::<Vec<_>>(), "each commit once");
+        assert!(gone_on_last);
+        let other = format!("x1.3.{0}.{0}.-", "f".repeat(40));
+        let out = sb.run(&["xray", "pr", pr, "--json", "--after", &other], &[]);
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        assert_eq!(json_error(&out)["error"]["code"], "cursor_gone");
+    }
+
     /// Without a stored detail, or without stored commits: `not_found`
-    /// with the hint to sync. Paging flags are usage errors.
+    /// with the hint to sync. `--fields`, a bad cursor and a limit out
+    /// of 1 to 250 are usage errors.
     #[test]
     fn xray_pr_says_what_to_do() {
         let sb = Sandbox::new("agent-xray-wrong");
@@ -1311,7 +1368,8 @@ mod agent {
             "{message}"
         );
         for args in [
-            &["xray", "pr", "ratatui/ratatui#1997", "--limit", "5"][..],
+            &["xray", "pr", "ratatui/ratatui#1997", "--limit", "0"][..],
+            &["xray", "pr", "ratatui/ratatui#1997", "--limit", "251"],
             &["xray", "pr", "ratatui/ratatui#1997", "--fields", "oid"],
             &["xray", "pr", "ratatui/ratatui#1997", "--after", "x"],
             &["xray", "pr", "not a pr"],
@@ -2585,6 +2643,81 @@ mod mcp {
         assert_eq!(tool["end"], cli["end"]);
         let (status, _, _) = c.finish();
         assert_eq!(status, Some(0));
+    }
+
+    /// A real commit-list answer (ratatui/ratatui#1997) grown to `n`
+    /// commits, the last one the stored PR's head.
+    fn commits_answer(n: usize) -> String {
+        let mut v: serde_json::Value = serde_json::from_str(include_str!(
+            "../../github/tests/fixtures/pr_commits_ratatui_1997.json"
+        ))
+        .unwrap();
+        let head = v["data"]["node"]["headRefOid"].as_str().unwrap().to_owned();
+        let commits = &mut v["data"]["node"]["commits"];
+        let real = commits["nodes"].as_array().unwrap().clone();
+        let nodes: Vec<serde_json::Value> = (0..n)
+            .map(|i| {
+                let mut node = real[i % real.len()].clone();
+                node["commit"]["oid"] = if i + 1 == n {
+                    head.clone().into()
+                } else {
+                    format!("{:040x}", i + 1).into()
+                };
+                node
+            })
+            .collect();
+        commits["totalCount"] = n.into();
+        commits["nodes"] = nodes.into();
+        v.to_string()
+    }
+
+    /// NEX-228: a PR with 250 commits (GitHub's most) is too large for
+    /// one tool result. `limit` pages it under the limit, `after` goes
+    /// on: every commit comes once, and no page is refused.
+    #[test]
+    fn the_xray_tool_pages_a_big_pr() {
+        let sb = Sandbox::new("mcp-xray-pages");
+        let store = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_ratatui_1997.json"
+        ));
+        store.store_commits("ratatui/ratatui", 1997, &commits_answer(250));
+        let pr = "ratatui/ratatui#1997";
+        let whole = sb.run(&["xray", "pr", pr, "--json"], &[]);
+        assert_eq!(whole.status.code(), Some(0), "{whole:?}");
+        assert!(
+            whole.stdout.len() > ngt_mcp::RESULT_MAX_BYTES,
+            "the whole tree is too large for a result: {} bytes",
+            whole.stdout.len()
+        );
+        let mut c = Client::start(&sb, &[], &[]);
+        c.initialize();
+        let mut positions = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let mut args = serde_json::json!({ "pr": pr, "limit": 100 });
+            if let Some(a) = &after {
+                args["after"] = a.clone().into();
+            }
+            let r = c.call("xray_pr", args);
+            assert_eq!(r["isError"], false, "{r}");
+            let page = &r["structuredContent"];
+            assert!(page.to_string().len() <= ngt_mcp::RESULT_MAX_BYTES);
+            positions.extend(
+                page["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|i| i["position"].as_u64()),
+            );
+            match page["end"]["next"].as_str() {
+                Some(next) => after = Some(next.to_owned()),
+                None => break,
+            }
+        }
+        assert_eq!(positions, (1..=250).collect::<Vec<_>>());
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
     }
 
     /// NEX-174 phase 2: `pr_write_send` exists only with

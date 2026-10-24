@@ -3651,6 +3651,17 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// A read of PR `id`'s commits was dropped for another PR's read
+    /// (NEX-228): its tree hears that nothing reads now, with what is
+    /// stored.
+    async fn xray_dropped(&self, id: PrId) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return true;
+        };
+        self.xray_done(id, None, cache.path().to_owned(), Ok(()), false)
+            .await
+    }
+
     /// Colour files of the stored diff (NEX-72) as one job. `user`: the
     /// files are on screen, and this is the turn the user asked with
     /// (NEX-154, NEX-169); `None`: they are read ahead, in the background
@@ -4485,8 +4496,10 @@ pub async fn run<P, C, F>(
     let mut diff_ahead_pending: Option<Pending<'_, P>> = None;
     let mut diff_ahead_for: Option<PrId> = None;
     // `:xray pr` (NEX-33): one commit-list read at a time, a newer one
-    // replaces it; commit files one at a time, in the order asked.
+    // replaces it; commit files one at a time, in the order asked. The
+    // PR whose list is read: only its tree says "reading" (NEX-228).
     let mut xray_pending: Option<Pending<'_, P>> = None;
+    let mut xray_for: Option<PrId> = None;
     let mut files_pending: Option<Pending<'_, P>> = None;
     let mut files_queue: std::collections::VecDeque<(PrId, String)> =
         std::collections::VecDeque::new();
@@ -4662,9 +4675,15 @@ pub async fn run<P, C, F>(
                         s.detail_next_ms = Some(clock());
                         s.detail_user = Some(crate::provider::next_turn());
                     }
-                    let (sent, read) = s.open_xray(id, refresh, xray_pending.is_some()).await;
+                    let running = xray_for.as_ref() == Some(&id);
+                    let (mut sent, read) = s.open_xray(id.clone(), refresh, running).await;
                     if read.is_some() {
                         xray_pending = read;
+                        // The read it replaces was another PR's: that
+                        // tree must not wait for it (NEX-228).
+                        if let Some(old) = xray_for.replace(id.clone()).filter(|old| *old != id) {
+                            sent = sent && s.xray_dropped(old).await;
+                        }
                     }
                     alive && sent
                 }
@@ -4913,6 +4932,8 @@ pub async fn run<P, C, F>(
                     if s.xray_pr.as_ref() == Some(&id) {
                         s.xray_pr = None;
                     }
+                    // Nobody waits for its commits' files now (NEX-228).
+                    files_queue.retain(|(queued, _)| *queued != id);
                     true
                 }
                 Some(Command::DiffLeft(id)) => {
@@ -5129,6 +5150,7 @@ pub async fn run<P, C, F>(
             },
             done = async { xray_pending.as_mut().expect("guarded").await }, if xray_pending.is_some() => {
                 xray_pending = None;
+                xray_for = None;
                 match done {
                     Done::XrayRead(id, cache, result) => s.xray_done(id, None, cache, result, false).await,
                     _ => unreachable!("only commit lists run here"),
@@ -5137,7 +5159,8 @@ pub async fn run<P, C, F>(
             done = async { files_pending.as_mut().expect("guarded").await }, if files_pending.is_some() => {
                 let alive = match done {
                     Done::CommitFilesRead(id, oid, cache, result) => {
-                        s.xray_done(id, Some(oid), cache, result, xray_pending.is_some()).await
+                        let running = xray_for.as_ref() == Some(&id);
+                        s.xray_done(id, Some(oid), cache, result, running).await
                     }
                     _ => unreachable!("only commit files run here"),
                 };
@@ -5211,6 +5234,7 @@ pub async fn run<P, C, F>(
                         // And the tree on screen its commits (NEX-33).
                         if xray_pending.is_none() {
                             xray_pending = s.xray_followup(&id, detail_for_user).await;
+                            xray_for = xray_pending.as_ref().map(|_| id.clone());
                         }
                         alive
                     }

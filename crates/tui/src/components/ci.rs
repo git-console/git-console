@@ -362,6 +362,7 @@ impl Component for CiView {
             stale_after_ms: super::pr_list::STALE_AFTER_MS,
             ended_ms: None,
             no_age: None,
+            no_age_short: None,
         }
         .line(ctx)
     }

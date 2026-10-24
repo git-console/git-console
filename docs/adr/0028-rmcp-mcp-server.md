@@ -179,3 +179,15 @@ Alternatives:
   `--allow-writes` form holds 14,827 bytes: its cap is now 15 KB, as
   the note of 2026-10-23 foresaw. A tool's `title` is display text and
   may change, as its description may; the gate keeps its hints.
+
+## Note 2026-10-24: `xray_pr` pages (NEX-228)
+- A commit record takes 370 to 460 bytes, so a PR with more than about
+  150 commits (GitHub lists up to 250) was over the 64 KiB result limit
+  for every call. `xray_pr` now takes `limit` (default 100, at most
+  120) and `after` (the `end.next` of the call before), as `activity`
+  does. The refusal of a result over the limit names only the
+  arguments of the tool that was called.
+- After NEX-230, the two arguments (with `after` in activity's words
+  and a shorter description) take the default `tools/list` to 13,274
+  bytes, under its 13 KB cap, and the `--allow-writes` form to 14,991
+  bytes, under its 15 KB cap.

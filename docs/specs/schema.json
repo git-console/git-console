@@ -4787,14 +4787,21 @@
               "type": "integer"
             },
             "author": {
-              "description": "The git author's name; `null`: none given.",
+              "description": "The author's GitHub login, as in the other commands; `null`:\nGitHub links no account to the commit's author (NEX-228; before,\nthis was the git name).",
               "type": [
                 "string",
                 "null"
               ]
             },
             "author_login": {
-              "description": "The GitHub account GitHub links to the author; `null`: none.",
+              "description": "The same as `author`; kept for callers that read it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_name": {
+              "description": "The git author's name; `null`: none given.",
               "type": [
                 "string",
                 "null"
@@ -4860,6 +4867,7 @@
             "headline",
             "author",
             "author_login",
+            "author_name",
             "authored_at_ms",
             "committed_at_ms",
             "additions",
@@ -4891,6 +4899,12 @@
               "description": "The PR's head the commit list was read for.",
               "type": "string"
             },
+            "commits_left": {
+              "description": "Listed commits after this page (`--limit`); 0 on the last page.\nThe `end` record's `next` goes to `--after` for them (NEX-228).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "commits_listed": {
               "format": "uint",
               "minimum": 0,
@@ -4914,6 +4928,10 @@
               "type": "integer"
             },
             "pr": {
+              "type": "string"
+            },
+            "pr_id": {
+              "description": "The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a\nrename (NEX-230).",
               "type": "string"
             },
             "read_at_ms": {
@@ -4963,6 +4981,7 @@
             "account",
             "read_at_ms",
             "pr",
+            "pr_id",
             "synced_at_ms",
             "commits_read_at_ms",
             "commits_head",
@@ -4970,6 +4989,7 @@
             "commits_total",
             "commits_listed",
             "commits_complete",
+            "commits_left",
             "threads_total",
             "threads_stored",
             "threads_complete",

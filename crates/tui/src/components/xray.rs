@@ -6,8 +6,8 @@
 //! the PR's detail (`Update::Pr`). A commit's files are read when the
 //! user first unfolds it. A thread whose commit is no longer in the PR
 //! (a force push) is under that commit's own node; one whose commit is
-//! not known says why. Enter on a file opens the diff there; on a thread,
-//! the diff at its line with the thread open.
+//! not known says why. Enter on a file opens the PR's diff at that file;
+//! on a thread, at its line with the thread open.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -25,7 +25,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::status::{Fresh, count as plural};
-use super::text::{clean, fit, fit_middle, width, wrap_line};
+use super::text::{clean, fit, fit_middle, visible, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -49,7 +49,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
-        label: "unfold, or open the diff there",
+        label: "unfold, or open in the PR's diff",
         priority: 1,
     },
     Entry {
@@ -455,15 +455,19 @@ impl XrayView {
         }
     }
 
-    /// The tree's age (NEX-157): a commit list is for one head, so the
-    /// last detail read that saw that head still confirms it. A list for
-    /// another head is as old as its own read.
+    /// The tree's age (NEX-157, NEX-228): its threads are as old as the
+    /// detail. A commit list is for one head, so a detail that saw that
+    /// head confirms it: the tree is as old as the detail. A list for
+    /// another head is as old as its own read: the older of the two. No
+    /// age without the threads or the commits.
     fn at_ms(&self) -> Option<i64> {
         let list = self.list()?;
-        let confirmed = self
-            .detail_at_ms
-            .filter(|_| self.head.as_deref() == Some(list.head_oid.as_str()));
-        Some(confirmed.map_or(list.fetched_at_ms, |d| d.max(list.fetched_at_ms)))
+        let detail = self.detail_at_ms?;
+        Some(if self.head.as_deref() == Some(list.head_oid.as_str()) {
+            detail
+        } else {
+            detail.min(list.fetched_at_ms)
+        })
     }
 
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
@@ -478,12 +482,19 @@ impl XrayView {
                 None => "commits not read".to_owned(),
             }
         );
-        counts.push_str(&format!(
-            " · {}, {} open",
-            plural(self.tree.threads as u64, "thread", "threads"),
-            self.tree.open
-        ));
-        if (self.threads.len() as u64) < self.threads_total {
+        // No detail yet: its threads are not known, never 0 (NEX-228).
+        match self.detail_at_ms {
+            None if self.detail_reading => {
+                counts.push_str(&format!(" · reading threads{}", t.icons.ellipsis));
+            }
+            None => counts.push_str(" · threads not read"),
+            Some(_) => counts.push_str(&format!(
+                " · {}, {} open",
+                plural(self.tree.threads as u64, "thread", "threads"),
+                self.tree.open
+            )),
+        }
+        if self.detail_at_ms.is_some() && (self.threads.len() as u64) < self.threads_total {
             counts.push_str(&format!(
                 " (first {} of {})",
                 self.threads.len(),
@@ -678,7 +689,14 @@ impl XrayView {
                         ),
                         t.dim,
                     ),
-                    (None, true) => Span::styled("  not changed in this commit".to_owned(), t.dim),
+                    // A list GitHub cut says nothing about the rest.
+                    (None, true) => match self.files_cut(g) {
+                        Some((listed, _)) => {
+                            let first = plural(listed as u64, "file", "files");
+                            Span::styled(format!("  not in the first {first}"), t.warn)
+                        }
+                        None => Span::styled("  not changed in this commit".to_owned(), t.dim),
+                    },
                     (None, false) => Span::raw(""),
                 };
                 let room = cols.saturating_sub(9 + width(&note.content) + width(&tail.0) + 2);
@@ -701,6 +719,8 @@ impl XrayView {
                 });
                 // As the diff's thread row (NEX-205): the first line with
                 // words; a code fence (a suggestion) says nothing alone.
+                // Only the part the row can show is cleaned and measured
+                // (NEX-146): a line can be megabytes long.
                 let words = match first {
                     Some(c) if c.minimized == Some(true) => "hidden by GitHub".to_owned(),
                     Some(c) => c
@@ -708,7 +728,7 @@ impl XrayView {
                         .lines()
                         .map(str::trim)
                         .find(|l| !l.is_empty() && !l.starts_with("```"))
-                        .map_or_else(String::new, clean),
+                        .map_or_else(String::new, |l| clean(visible(l, 0, cols))),
                     None => String::new(),
                 };
                 let place = th
@@ -803,6 +823,7 @@ impl Component for XrayView {
     }
 
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let threads_unread = self.list().is_some() && self.detail_at_ms.is_none();
         Fresh {
             at_ms: self.at_ms(),
             reading: self.reading || self.detail_reading,
@@ -814,7 +835,8 @@ impl Component for XrayView {
             },
             stale_after_ms: super::pr_list::STALE_AFTER_MS,
             ended_ms: None,
-            no_age: None,
+            no_age: threads_unread.then_some("threads not read"),
+            no_age_short: threads_unread.then_some("threads not read"),
         }
         .line(ctx)
     }

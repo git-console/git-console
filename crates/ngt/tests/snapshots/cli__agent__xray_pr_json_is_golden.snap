@@ -12,8 +12,9 @@ expression: v
   "items": [
     {
       "additions": 34,
-      "author": "Moreen",
+      "author": "quietpigeon",
       "author_login": "quietpigeon",
+      "author_name": "Moreen",
       "authored_at_ms": 1752891121000,
       "committed_at_ms": 1752891121000,
       "deletions": 0,
@@ -32,8 +33,9 @@ expression: v
     },
     {
       "additions": 35,
-      "author": "Moreen",
+      "author": "quietpigeon",
       "author_login": "quietpigeon",
+      "author_name": "Moreen",
       "authored_at_ms": 1752906259000,
       "committed_at_ms": 1752906259000,
       "deletions": 0,
@@ -54,8 +56,9 @@ expression: v
     },
     {
       "additions": 2,
-      "author": "Moreen",
+      "author": "quietpigeon",
       "author_login": "quietpigeon",
+      "author_name": "Moreen",
       "authored_at_ms": 1752906494000,
       "committed_at_ms": 1752906494000,
       "deletions": 2,
@@ -79,8 +82,9 @@ expression: v
     },
     {
       "additions": 3,
-      "author": "Pigeon",
+      "author": "quietpigeon",
       "author_login": "quietpigeon",
+      "author_name": "Pigeon",
       "authored_at_ms": 1752910293000,
       "committed_at_ms": 1752910293000,
       "deletions": 2,
@@ -99,8 +103,9 @@ expression: v
     },
     {
       "additions": 42,
-      "author": "Moreen",
+      "author": "quietpigeon",
       "author_login": "quietpigeon",
+      "author_name": "Moreen",
       "authored_at_ms": 1752914199000,
       "committed_at_ms": 1752914199000,
       "deletions": 9,
@@ -119,8 +124,9 @@ expression: v
     },
     {
       "additions": 22,
-      "author": "Moreen",
+      "author": "quietpigeon",
       "author_login": "quietpigeon",
+      "author_name": "Moreen",
       "authored_at_ms": 1752914252000,
       "committed_at_ms": 1752914252000,
       "deletions": 16,
@@ -142,8 +148,9 @@ expression: v
     },
     {
       "additions": 1,
-      "author": "Moreen",
+      "author": "quietpigeon",
       "author_login": "quietpigeon",
+      "author_name": "Moreen",
       "authored_at_ms": 1752927142000,
       "committed_at_ms": 1752927142000,
       "deletions": 2,
@@ -165,8 +172,9 @@ expression: v
     },
     {
       "additions": 1949,
-      "author": "Orhun Parmaksız",
+      "author": "orhun",
       "author_login": "orhun",
+      "author_name": "Orhun Parmaksız",
       "authored_at_ms": 1758749423000,
       "committed_at_ms": 1758749423000,
       "deletions": 655,
@@ -206,11 +214,13 @@ expression: v
     "commits_complete": true,
     "commits_current": true,
     "commits_head": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d",
+    "commits_left": 0,
     "commits_listed": 8,
     "commits_read_at_ms": "[time]",
     "commits_total": 8,
     "open_threads": 4,
     "pr": "ratatui/ratatui#1997",
+    "pr_id": "pr:gh:600886023:1997",
     "read_at_ms": "[time]",
     "schema": 1,
     "synced_at_ms": "[time]",
@@ -225,7 +235,8 @@ expression: v
     "untrusted_fields": [
       "headline",
       "author",
-      "author_login"
+      "author_login",
+      "author_name"
     ]
   }
 }

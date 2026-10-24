@@ -797,6 +797,7 @@ impl PrListView {
             stale_after_ms: STALE_AFTER_MS,
             ended_ms: s.and_then(|s| s.last_synced_end_ms),
             no_age: None,
+            no_age_short: None,
         }
         .line(ctx)
     }

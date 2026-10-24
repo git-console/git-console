@@ -1895,7 +1895,7 @@ pub fn threads_records(
 }
 
 /// Host text in `xray pr` records (NEX-33).
-pub const UNTRUSTED_XRAY: &[&str] = &["headline", "author", "author_login"];
+pub const UNTRUSTED_XRAY: &[&str] = &["headline", "author", "author_login", "author_name"];
 
 /// `ngt xray pr --sync` (NEX-33): read the PR's detail (its threads with
 /// their commits) and its commits from the host, and store both. The
@@ -1916,11 +1916,13 @@ pub async fn read_xray<P: crate::provider::Provider>(
 /// one `gone` per commit threads name that left the PR, one `not_known`
 /// per reason a thread's commit is not known, and `end`. A PR whose
 /// commits were never read is `not_found`, with the hint to pass
-/// `--sync`.
+/// `--sync`. A page (NEX-228) holds the commits after `after`, at most
+/// `limit`; the last page also holds `gone` and `not_known`.
 pub fn xray_records(
     account: &str,
     pr: &crate::cache::PrView,
     stored: &crate::xray::Stored,
+    page: (Option<&crate::xray::Cursor>, Option<usize>),
     now_ms: i64,
     vis: &Visibility,
 ) -> Result<Vec<Value>> {
@@ -1929,6 +1931,13 @@ pub fn xray_records(
     let list = stored.commits.as_ref().ok_or_else(|| Error::NotFound {
         what: "this PR's commits in the local cache; run the command with --sync".into(),
     })?;
+    let (after, limit) = page;
+    let detail_at_ms = pr.detail.as_ref().map(|d| d.fetched_at_ms);
+    let start = after.map_or(Ok(0), |c| c.start_in(list, detail_at_ms))?;
+    let stop = limit.map_or(list.commits.len(), |n| {
+        start.saturating_add(n).min(list.commits.len())
+    });
+    let left = list.commits.len() - stop;
     let detail = pr.detail.as_ref();
     let threads = detail.map_or(&[][..], |d| d.threads.as_slice());
     let empty = Default::default();
@@ -1952,6 +1961,7 @@ pub fn xray_records(
         account: account.to_owned(),
         read_at_ms: now_ms,
         pr: pr.summary.pr_ref.to_string(),
+        pr_id: pr.summary.id.to_string(),
         synced_at_ms: detail.map(|d| d.fetched_at_ms),
         commits_read_at_ms: list.fetched_at_ms,
         commits_head: list.head_oid.clone(),
@@ -1961,6 +1971,7 @@ pub fn xray_records(
         commits_total: list.total,
         commits_listed: list.commits.len(),
         commits_complete: list.complete(),
+        commits_left: left,
         threads_total: detail.map_or(0, |d| d.threads_total),
         threads_stored: threads.len(),
         threads_complete: detail.is_some_and(|d| d.threads.len() as u64 >= d.threads_total),
@@ -1969,6 +1980,14 @@ pub fn xray_records(
         trust,
     })];
     for g in &tree.groups {
+        let shown = match &g.kind {
+            Kind::Commit(i) => (start..stop).contains(i),
+            // After the last commit: on the last page only.
+            Kind::Gone(_) | Kind::NotKnown(_) => left == 0,
+        };
+        if !shown {
+            continue;
+        }
         let ids: Vec<String> = g
             .files
             .iter()
@@ -1981,8 +2000,9 @@ pub fn xray_records(
                     position: i + 1,
                     oid: c.oid.clone(),
                     headline: clean(&c.headline),
-                    author: c.author_name.as_deref().map(clean),
+                    author: c.author_login.as_deref().map(clean),
                     author_login: c.author_login.as_deref().map(clean),
+                    author_name: c.author_name.as_deref().map(clean),
                     authored_at_ms: c.authored_at_ms,
                     committed_at_ms: c.committed_at_ms,
                     additions: c.additions,
@@ -2014,8 +2034,16 @@ pub fn xray_records(
     }
     out.push(X::End(r::OneEnd {
         count: out.len() - 1,
-        more: false,
-        next: None,
+        more: left > 0,
+        next: (left > 0 && stop > 0).then(|| {
+            crate::xray::Cursor {
+                position: stop,
+                head: list.head_oid.clone(),
+                last: list.commits[stop - 1].oid.clone(),
+                detail_at_ms,
+            }
+            .encode()
+        }),
     }));
     Ok(out.into_iter().map(value).collect())
 }
@@ -3015,11 +3043,39 @@ mod golden {
                 }
                 v
             };
-            out.extend(xray_records("me@github.com", &at_head('b'), &stored, 10, &vis).unwrap());
-            let newer = xray_records("me@github.com", &at_head('c'), &stored, 10, &vis).unwrap();
+            let all = (None, None);
+            out.extend(
+                xray_records("me@github.com", &at_head('b'), &stored, all, 10, &vis).unwrap(),
+            );
+            let newer =
+                xray_records("me@github.com", &at_head('c'), &stored, all, 10, &vis).unwrap();
             out.extend(newer.into_iter().filter(|r| r["type"] != "commit"));
+            // A page of one commit, then the rest with `gone` and
+            // `not_known` (NEX-228).
+            let first = xray_records(
+                "me@github.com",
+                &at_head('b'),
+                &stored,
+                (None, Some(1)),
+                10,
+                &vis,
+            )
+            .unwrap();
+            let next = crate::xray::Cursor::parse(first.last().unwrap()["next"].as_str().unwrap())
+                .unwrap();
+            let rest = xray_records(
+                "me@github.com",
+                &at_head('b'),
+                &stored,
+                (Some(&next), Some(1)),
+                10,
+                &vis,
+            )
+            .unwrap();
+            out.extend(first);
+            out.extend(rest);
             let none = Stored::default();
-            let err = xray_records("me@github.com", &with, &none, 10, &vis).unwrap_err();
+            let err = xray_records("me@github.com", &with, &none, all, 10, &vis).unwrap_err();
             assert_eq!(err.code(), crate::ErrorCode::NotFound);
         }
         // One line per record, as `--ndjson` prints them: the bytes count.

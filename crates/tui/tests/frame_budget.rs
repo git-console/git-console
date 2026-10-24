@@ -2157,7 +2157,8 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
 }
 
 /// NEX-33: the tree at its limits: 250 commits (GitHub lists no more),
-/// 300 threads with long first comments spread over them, a gone commit
+/// 300 threads with long first comments spread over them (one a single
+/// line of 4 MiB), a gone commit
 /// and unknown ones, every commit's files read (one commit with 3,000,
 /// GitHub's cap, the others 30), every commit unfolded. The arrival (a
 /// new tree built) and each key, folds too, stay inside the budget.
@@ -2184,7 +2185,13 @@ fn a_keystroke_in_a_full_tree_repaints_within_budget() {
                 db_id: t + 1,
                 author_login: Some(format!("reviewer{}", t % 5)),
                 author_is_bot: false,
-                body: "This needs a lock around the refresh, or the token races. ".repeat(40),
+                // Thread 0 (on screen at the top): one line of 4 MiB with a
+                // non-ASCII char, which only a cut keeps cheap (NEX-228).
+                body: if t == 0 {
+                    format!("✓ {}", "lock ".repeat(800_000))
+                } else {
+                    "This needs a lock around the refresh, or the token races. ".repeat(40)
+                },
                 created_at_ms: queue::NOW - t as i64 * 60_000,
                 diff_hunk: String::new(),
                 author_association: None,

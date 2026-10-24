@@ -276,12 +276,19 @@ where
         ));
     }
     let xray = matches!(command, Command::Xray(_));
-    if xray && paging {
+    if xray && cli.fields.is_some() {
         return Err(Error::Usage(
-            "`xray pr` prints every commit of the PR: it takes --json, --ndjson and --sync; \
-             --after, --fields and --limit work only with `activity`, `landed` and `search`"
+            "`xray pr` takes --after, --limit, --sync, --json and --ndjson; --fields works only \
+             with `activity`, `landed` and `search`"
                 .into(),
         ));
+    }
+    // A page of commits (NEX-228): GitHub lists at most 250.
+    let most = ngt_core::xray::MAX_COMMITS as usize;
+    if xray && cli.limit.is_some_and(|n| !(1..=most).contains(&n)) {
+        return Err(Error::Usage(format!(
+            "`xray pr --limit` takes 1 to {most} commits"
+        )));
     }
     let threads = matches!(command, Command::Pr(PrCommand::Threads(_)));
     if threads && (cli.fields.is_some() || cli.limit.is_some()) {
@@ -480,13 +487,20 @@ where
         }
         Command::Xray(ngt_core::grammar::XrayCommand::Pr(args)) => {
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            let after = cli
+                .after
+                .as_deref()
+                .map(ngt_core::xray::Cursor::parse)
+                .transpose()?;
             let src = source(if cli.sync {
                 Fetch::Xray(target.clone())
             } else {
                 Fetch::Nothing
             })
             .await?;
-            feeds::xray(&target, out, &src).await.map(Printed::from)
+            feeds::xray(&target, (after.as_ref(), cli.limit), out, &src)
+                .await
+                .map(Printed::from)
         }
         Command::Pr(PrCommand::Status(args)) => {
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;

@@ -491,6 +491,7 @@ impl Component for NextView {
             stale_after_ms: STALE_AFTER_MS,
             ended_ms: None,
             no_age: None,
+            no_age_short: None,
         }
         .line(ctx)
     }

@@ -397,10 +397,21 @@ expression: now
         "readOnlyHint": true,
         "title": "Commits and threads"
       },
-      "description": "A pull request's commits, oldest first, each with the review threads written on it; threads whose commit left the PR come apart.",
+      "description": "A pull request's commits, oldest first, each with its review threads; threads whose commit left the PR come apart.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "after": {
+            "description": "The `end.next` of an earlier call.",
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "description": "Commits per call.",
+            "maximum": 120,
+            "minimum": 1,
+            "type": "integer"
+          },
           "pr": {
             "description": "owner/repo#123, a PR URL or a stable pr: ID.",
             "type": "string"

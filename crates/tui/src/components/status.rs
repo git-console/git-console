@@ -92,6 +92,9 @@ pub struct Fresh<'a> {
     /// Why there is no age, when the view knows more than "not read yet":
     /// a feed with repos that never synced.
     pub no_age: Option<&'a str>,
+    /// The words of `no_age` in a narrow header (at most 20 cells);
+    /// `None`: the feeds' " not all synced" (NEX-228).
+    pub no_age_short: Option<&'a str>,
 }
 
 impl Fresh<'_> {
@@ -136,8 +139,11 @@ impl Fresh<'_> {
             _ if self.reading => (format!(" updating · {data}"), t.dim),
             Some(_) if self.stale(now) => (format!(" STALE · {data}"), t.warn),
             Some(at) => (format!(" synced {}", ago(now, at)), t.dim),
-            // The short form of `no_age`, which only feeds give.
-            None if ctx.narrow && self.no_age.is_some() => (" not all synced".to_owned(), t.dim),
+            // The short form of `no_age`: the view's own, else the feeds'.
+            None if ctx.narrow && self.no_age.is_some() => (
+                format!(" {}", self.no_age_short.unwrap_or("not all synced")),
+                t.dim,
+            ),
             None if ctx.narrow => (" not read yet".to_owned(), t.dim),
             None => (format!(" {}", self.no_age.unwrap_or("not read yet")), t.dim),
         };

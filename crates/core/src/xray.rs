@@ -3,8 +3,8 @@
 //!
 //! Founder decisions (2026-10-23): the PR's commits come from one GraphQL
 //! read (about 1 point), stored with their read time. A commit's files
-//! are read only when the user unfolds it (one REST call) and kept for
-//! good: a commit never changes. Each thread shows under the commit it was
+//! are read only when the user unfolds it (REST, up to 10 pages of 300)
+//! and kept for good: a commit never changes. Each thread shows under the commit it was
 //! written on, the first comment's `originalCommit`, under its file. A
 //! thread whose commit is no longer in the PR (a force push) shows under
 //! its own node; the tree never guesses another commit for it.
@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 
 use crate::cache::ThreadRecord;
+use crate::{Error, Result};
 
 /// GitHub lists at most 250 commits of a PR.
 pub const MAX_COMMITS: u64 = 250;
@@ -87,6 +88,82 @@ pub struct CommitFiles {
     /// cut the list; what it leaves out is not known.
     pub complete: bool,
     pub fetched_at_ms: i64,
+}
+
+/// Where an agent stopped reading a PR's commits (`xray pr --after`,
+/// NEX-228): the last position it read, the commit there, the head the
+/// list is for, and when the PR's detail (the threads) was read. Any of
+/// them changed means the pages no longer fit together: a push, a list
+/// that grew at its start under the same head (a retarget), or threads
+/// read again since. The cursor is gone then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cursor {
+    /// From 1: a cursor comes only after a page with commits.
+    pub position: usize,
+    pub head: String,
+    /// The oid at `position`.
+    pub last: String,
+    /// The detail's read time; `None`: no detail was stored.
+    pub detail_at_ms: Option<i64>,
+}
+
+impl Cursor {
+    pub fn encode(&self) -> String {
+        let detail = self
+            .detail_at_ms
+            .map_or_else(|| "-".to_owned(), |ms| ms.to_string());
+        format!("x1.{}.{}.{}.{detail}", self.position, self.head, self.last)
+    }
+
+    /// A cursor that is not one `xray pr` gave is a usage error.
+    pub fn parse(text: &str) -> Result<Self> {
+        let hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit());
+        let parsed = text.strip_prefix("x1.").and_then(|rest| {
+            let mut parts = rest.split('.');
+            let position: usize = parts.next()?.parse().ok().filter(|&p| p >= 1)?;
+            let head = parts.next().filter(|h| hex(h))?.to_owned();
+            let last = parts.next().filter(|l| hex(l))?.to_owned();
+            let detail_at_ms = match parts.next()? {
+                "-" => None,
+                ms => Some(ms.parse().ok()?),
+            };
+            parts.next().is_none().then_some(Self {
+                position,
+                head,
+                last,
+                detail_at_ms,
+            })
+        });
+        parsed.ok_or_else(|| {
+            Error::Usage(format!(
+                "`{}` is not a cursor `xray pr` gave; pass the `next` of its `end` record",
+                crate::text::clean(text)
+            ))
+        })
+    }
+
+    /// The first commit after the cursor, by its place in `list`, with
+    /// the detail read at `detail_at_ms`.
+    pub fn start_in(&self, list: &CommitList, detail_at_ms: Option<i64>) -> Result<usize> {
+        let same_list = self.head == list.head_oid
+            && self
+                .position
+                .checked_sub(1)
+                .and_then(|i| list.commits.get(i))
+                .is_some_and(|c| c.oid == self.last);
+        if !same_list {
+            return Err(Error::CursorGone(
+                "the PR's commits changed since that page (a push, a force push or a new base)"
+                    .into(),
+            ));
+        }
+        if self.detail_at_ms != detail_at_ms {
+            return Err(Error::CursorGone(
+                "the PR's threads were read again since that page".into(),
+            ));
+        }
+        Ok(self.position)
+    }
 }
 
 /// What the cache holds for a PR's tree, besides the PR itself.
@@ -495,6 +572,63 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Kind::NotKnown(Unknown::NoList)]
         );
+    }
+
+    /// A cursor round-trips; a bad one is a usage error. It is gone for
+    /// another head, past the list, when the list grew at its start
+    /// under the same head (a retarget), and when the threads were read
+    /// again (NEX-228).
+    #[test]
+    fn a_cursor_is_for_one_list_and_one_read_of_the_threads() {
+        let l = list(&['a', 'b', 'c'], 3);
+        let c = Cursor {
+            position: 2,
+            head: l.head_oid.clone(),
+            last: oid('b'),
+            detail_at_ms: Some(9),
+        };
+        assert_eq!(Cursor::parse(&c.encode()).unwrap(), c);
+        let none = Cursor {
+            detail_at_ms: None,
+            ..c.clone()
+        };
+        assert_eq!(Cursor::parse(&none.encode()).unwrap(), none);
+        assert_eq!(c.start_in(&l, Some(9)).unwrap(), 2);
+        let (h, b) = (oid('c'), oid('b'));
+        for bad in [
+            String::new(),
+            "x1.".into(),
+            format!("x1.2.{h}.{b}"),
+            format!("x1.0.{h}.{b}.9"),
+            format!("x1.-1.{h}.{b}.9"),
+            format!("x1.2.zz.{b}.9"),
+            format!("x1.2.{h}.{b}.x"),
+            format!("x1.2.{h}.{b}.9.9"),
+            format!("t1.2.{h}.{b}.9"),
+        ] {
+            assert_eq!(
+                Cursor::parse(&bad).unwrap_err().code(),
+                crate::ErrorCode::Usage,
+                "{bad}"
+            );
+        }
+        let gone = |r: Result<usize>| r.unwrap_err().code() == crate::ErrorCode::CursorGone;
+        assert!(
+            gone(c.start_in(&list(&['a', 'b', 'c', 'd'], 4), Some(9))),
+            "a push"
+        );
+        let past = Cursor {
+            position: 4,
+            ..c.clone()
+        };
+        assert!(gone(past.start_in(&l, Some(9))), "past the list");
+        // A new base: the same head, one more commit at the start.
+        assert!(
+            gone(c.start_in(&list(&['z', 'a', 'b', 'c'], 4), Some(9))),
+            "a retarget"
+        );
+        assert!(gone(c.start_in(&l, Some(10))), "threads read again");
+        assert!(gone(c.start_in(&l, None)), "threads gone");
     }
 
     /// Two gone commits come in the order of their first comment.

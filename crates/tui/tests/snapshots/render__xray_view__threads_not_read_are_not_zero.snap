@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt   <j/k> move  <esc> back  <?> help +7  <q> quit           threads not read "
+" org/api-gateway#4812 · 3 commits · threads not read  Fix token refresh race in "
+"session middleware                                                              "
+" commits read 1m ago · for an older head: r reads them again                    "
+"                                                                                "
+" ▸   1 aaaaaaa Add the session lock  lena-s · 3d ago · +12 −3 · 2 files         "
+" ▸   2 bbbbbbb Hold the lock only across the read  lena-s · 3d ago · +12 −3 · 2⋯"
+" ▸   3 ccccccc Say why in the docs  Lena S · 3d ago · +12 −3 · ? files          "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "

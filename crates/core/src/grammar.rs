@@ -120,7 +120,7 @@ pub enum XrayCommand {
 
 const XRAY_HELP: &str = "A pull request's commits, each with its review threads.
 
-From the cache; --sync reads the PR and its commits from GitHub first (1 point for the PR, 1 for each 100 commits). One record per commit, oldest first: its oid, headline, author, times, lines added and removed, how many files it changes (\"unknown\" when GitHub does not count them), and its review threads with their IDs. A thread goes under the commit its first comment was written on. A thread whose commit is no longer in the PR (a force push) is in a `gone` record of that commit; a thread whose commit ngt does not know is in a `not_known` record that says why. GitHub lists at most 250 commits of a PR. In the TUI, `:xray pr` opens the tree, which also reads a commit's files when you unfold it.";
+From the cache; --sync reads the PR and its commits from GitHub first (1 point for the PR, 1 for each 100 commits). One record per commit, oldest first: its oid, headline, author, times, lines added and removed, how many files it changes (\"unknown\" when GitHub does not count them), and its review threads with their IDs. A thread goes under the commit its first comment was written on. A thread whose commit is no longer in the PR (a force push) is in a `gone` record of that commit; a thread whose commit ngt does not know is in a `not_known` record that says why. --limit N prints at most N commits (1 to 250); --after takes the `next` of the last `end` record and goes on from there. GitHub lists at most 250 commits of a PR. In the TUI, `:xray pr` opens the tree, which also reads a commit's files when you unfold it.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct XrayPrArgs {

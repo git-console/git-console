@@ -559,6 +559,7 @@ impl Component for ActivityView {
             ended_ms: None,
             // A repo of my world that never synced (NEX-144).
             no_age: f.map(|_| "not all repos synced yet"),
+            no_age_short: None,
         }
         .line(ctx)
     }
