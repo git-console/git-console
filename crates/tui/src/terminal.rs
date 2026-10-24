@@ -202,9 +202,14 @@ impl Probe {
     /// A background answer can still come as keys (NEX-61): the
     /// attributes answer was late, the bytes stop in an answer, or no
     /// answer came at all. A layer that answers the attributes itself
-    /// (GNU screen over SSH) passes the colour answer on later.
-    pub fn may_answer_late(&self) -> bool {
-        self.late || self.cut != Cut::None || self.background == Heard::Nothing
+    /// (GNU screen over SSH) passes the colour answer on later. tmux
+    /// (`tmux`: `TMUX` is set) answers the attributes itself and never
+    /// passes the colour query on: from 3.4 it answers that itself too,
+    /// before the attributes, and 3.2 to 3.3a never do. So in tmux an
+    /// attributes answer in time with no colour answer means none comes;
+    /// the guard held Esc 100 ms for the first 10 s there (NEX-213).
+    pub fn may_answer_late(&self, tmux: bool) -> bool {
+        self.late || self.cut != Cut::None || (self.background == Heard::Nothing && !tmux)
     }
 }
 
@@ -1089,7 +1094,7 @@ mod tests {
         );
         assert_eq!(probe.typed, [j]);
         assert_eq!(probe.cut, Cut::Esc);
-        assert!(probe.may_answer_late());
+        assert!(probe.may_answer_late(false));
         // After the attributes answer, too: a layer may relay it late.
         assert_eq!(probe_answer(b"\x1b[?1;2c\x1b", true).cut, Cut::Esc);
         let a = probe_answer(b"j\x1b", false);
@@ -1104,14 +1109,26 @@ mod tests {
     #[test]
     fn a_late_answer_is_expected_unless_one_came_whole() {
         let probe = |b: &[u8]| finish(b, probe_answer(b, true));
-        assert!(probe(b"\x1b[?1;2c").may_answer_late(), "attributes only");
-        assert!(probe(b"").may_answer_late(), "nothing in time");
         assert!(
-            probe(b"\x1b[?1;2c\x1b]11;rgb:0").may_answer_late(),
+            probe(b"\x1b[?1;2c").may_answer_late(false),
+            "attributes only"
+        );
+        assert!(probe(b"").may_answer_late(false), "nothing in time");
+        assert!(
+            probe(b"\x1b[?1;2c\x1b]11;rgb:0").may_answer_late(false),
             "cut after"
         );
-        assert!(!probe(b"\x1b]11;rgb:0/0/0\x07\x1b[?1;2c").may_answer_late());
-        assert!(!probe(b"\x1b]11;nope\x07\x1b[?1;2c").may_answer_late());
+        // NEX-213: tmux never passes the colour query on, so attributes
+        // in time with no colour answer mean none comes. A cut answer or
+        // late attributes still can.
+        assert!(!probe(b"\x1b[?1;2c").may_answer_late(true), "tmux");
+        assert!(probe(b"").may_answer_late(true), "tmux, nothing in time");
+        assert!(
+            probe(b"\x1b[?1;2c\x1b]11;rgb:0").may_answer_late(true),
+            "tmux, cut after"
+        );
+        assert!(!probe(b"\x1b]11;rgb:0/0/0\x07\x1b[?1;2c").may_answer_late(false));
+        assert!(!probe(b"\x1b]11;nope\x07\x1b[?1;2c").may_answer_late(false));
     }
 
     /// NEX-61: ngt asks only with 24-bit colour, a real `TERM` and

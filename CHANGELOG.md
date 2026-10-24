@@ -168,6 +168,10 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- Esc no longer waits 100 ms in the first 10 s inside tmux 3.2 and 3.3a
+  (Ubuntu 22.04, Debian 12) with 24-bit colour (NEX-213). tmux never
+  passes the background query on, so ngt no longer waits for a late
+  answer there.
 - A world sync no longer counts unchanged Actions runs as written
   (NEX-222). The full re-read of the runs lists every 15 minutes wrote
   every run again: the log said `landed=1515` with nothing new, and the

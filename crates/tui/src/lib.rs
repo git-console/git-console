@@ -167,6 +167,7 @@ pub async fn run(
     let asked = Asked {
         kitty: kitty_keyboard,
         background: ask_background,
+        tmux: env("TMUX").is_some_and(|v| !v.trim().is_empty()),
     };
     let result = main_loop(&mut tui, &mut app, updates_rx, probe, asked, mouse).await;
     terminal::restore_if_active();
@@ -198,6 +199,8 @@ fn log_background(app: &App, why: &'static str) {
 struct Asked {
     kitty: bool,
     background: bool,
+    /// Inside tmux (`TMUX`): no late colour answer comes (NEX-213).
+    tmux: bool,
 }
 
 async fn main_loop(
@@ -247,7 +250,7 @@ async fn main_loop(
                     log_background(app, why);
                 }
                 events.start_terminal(EventStream::new());
-                if asked.background && answer.may_answer_late() {
+                if asked.background && answer.may_answer_late(asked.tmux) {
                     events.guard_late_reply(answer.cut);
                 }
                 events.replay(answer.typed);

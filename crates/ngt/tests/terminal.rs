@@ -1022,6 +1022,50 @@ fn a_background_answer_after_the_attributes_is_not_keys() {
     assert!(sb.log().contains("before the device attributes"));
 }
 
+/// NEX-213: tmux answers the device attributes itself and never passes
+/// the colour query on, so no late colour answer can come. Esc is not
+/// held there; it was held 100 ms for the first 10 s (tmux 3.2 and 3.3a
+/// do not answer the colour query at all).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn esc_is_not_held_in_tmux() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("tmux-esc");
+    let mut pty = Pty::spawn_with(
+        &sb,
+        &[
+            ("COLORTERM", "truecolor"),
+            ("TMUX", "/tmp/tmux-501/default,1,0"),
+        ],
+    );
+    pty.answer = Some(LEGACY);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    pty.until(Duration::from_millis(400), |_| false);
+    let mut times = Vec::new();
+    // Well inside the guard's first 10 s.
+    for _ in 0..5 {
+        pty.master.write_all(b"\r").unwrap();
+        assert!(
+            pty.until(Duration::from_secs(2), |s| !shows_the_list(s)),
+            "Enter opened no PR:\n{}",
+            pty.screen.screen().contents()
+        );
+        pty.until(Duration::from_millis(20), |_| false);
+        let start = Instant::now();
+        pty.master.write_all(b"\x1b").unwrap();
+        assert!(
+            pty.until(Duration::from_secs(2), shows_the_list),
+            "Esc did not go back:\n{}",
+            pty.screen.screen().contents()
+        );
+        times.push(start.elapsed());
+    }
+    assert_eq!(pty.quit().0, Some(0));
+    times.sort();
+    eprintln!("Esc in tmux: {times:?}");
+    assert!(times[2] < KEY_BUDGET, "median {:?}", times[2]);
+}
+
 /// NEX-97: ngt asks for mouse buttons and the wheel, never motion. The
 /// wheel moves the selection as the arrow keys do; a click does nothing.
 /// Quitting turns the mouse off before it leaves the alternate screen, and

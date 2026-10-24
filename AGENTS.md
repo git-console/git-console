@@ -522,7 +522,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   sends to a terminal is in `docs/specs/terminals.md`.
 - crossterm 0.29 does not read OSC (NEX-61): a late `ESC ] 11;rgb:…
   ESC \` arrives as Alt+`]`, plain keys and Alt+`\` (Ctrl-G after BEL),
-  and the `:` opened the bar. `Probe::may_answer_late` arms
+  and the `:` opened the bar. `Probe::may_answer_late` (not in tmux
+  for a missing colour answer alone, NEX-213) arms
   `Events::guard_late_reply`: a late attributes answer, a cut answer, or
   none at all (GNU screen answers DA1 itself). A read can stop between
   ESC and `]` or `\`: crossterm then sends Esc and a plain key.

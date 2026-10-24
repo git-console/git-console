@@ -79,7 +79,11 @@ Alt+`\` or Ctrl-G), and the `:` opened the command bar. ngt watches for
 10 s whenever such an answer can still come: the attributes answer was
 late, the probe's bytes stop inside the answer, or no background answer
 came before the attributes answer (a layer such as GNU screen over SSH
-answers the attributes itself and relays the colour later). It holds
+answers the attributes itself and relays the colour later). Inside tmux
+(`TMUX` set) a missing colour answer arms no watch: tmux answers the
+attributes itself and never passes the colour query on, so none can come
+late; without this Esc waited 100 ms for the first 10 s in tmux 3.2 and
+3.3a (NEX-213). It holds
 Alt+`]` (or Esc then `]`) and drops the keys after it when they spell
 `11;`, up to Alt+`\`, Ctrl-G or Esc then `\` (a read cut between the two
 bytes of `ESC \`), at most 64 keys. Keys that do not spell it go on,
