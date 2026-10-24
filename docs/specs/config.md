@@ -182,11 +182,13 @@ commit is not on the default branch.
 ```toml
 [safety]
 read_only = true
+agent_writes = false
 ```
 
 | Key | Values | Default |
 |---|---|---|
 | `read_only` | `true`, `false` | `false` |
+| `agent_writes` | `true`, `false` | `false` |
 
 Read-only mode (NEX-82) refuses every write before it is sent: the review
 actions (approve, request changes, comment, reply, resolve or unresolve,
@@ -203,6 +205,19 @@ whether writes are off.
 Use it for agents that run without a person watching. It stops ngt's own
 writes; it does not stop an agent that has other tools (`gh`, the API)
 and a token.
+
+`agent_writes` (NEX-230, founder 2026-10-24): in agent mode
+(`docs/specs/cli.md`, "Output"), a CLI write with `--confirm` is refused
+with `read_only` (exit 8) before anything is read, unless
+`agent_writes = true` or `NGT_ALLOW_WRITES=1`. Dry runs work either way.
+`NGT_ALLOW_WRITES` wins over the key in both directions (`1`, `true`,
+`on`, `yes`; `0`, `false`, `off`, `no`; empty leaves it to the config;
+any other value is a usage error), so `NGT_ALLOW_WRITES=0` turns the key
+off for one run. A person in a terminal (no agent variable) is not
+asked, and `ngt mcp` is not affected: its writes need `--allow-writes`.
+Read-only mode wins over both. Set it yourself, never from an agent: an
+agent with a shell can set the variable too, so this stops agents that
+follow the skill and accidents, not an agent that ignores it.
 
 ## `[alerts]`
 

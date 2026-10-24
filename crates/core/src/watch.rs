@@ -210,6 +210,8 @@ pub async fn run<P: crate::provider::Provider>(
     let start = clock();
     let mut first: Option<State> = None;
     let mut last: Option<State> = None;
+    // The repo's label, read with the first state (NEX-230).
+    let mut trust = crate::records::Trust::host_text(crate::records::Confidentiality::Unknown);
     let mut polls = 0u64;
     let mut failures = 0u32;
     let outcome = loop {
@@ -220,11 +222,12 @@ pub async fn run<P: crate::provider::Provider>(
                 let state = State::of(&pr);
                 if first.is_none() {
                     let vis = cache.visibility().await?;
+                    trust = crate::records::Trust::host_text(vis.of_id(pr.summary.id.repo_db_id));
                     emit(crate::agent::watch_meta(account, &pr, plan, clock(), &vis));
                     first = Some(state.clone());
                 }
                 if last.as_ref() != Some(&state) {
-                    emit(crate::agent::watch_state(&state, clock()));
+                    emit(crate::agent::watch_state(&state, clock(), trust));
                 }
                 let end = ends(plan.until, first.as_ref().expect("set above"), &state);
                 last = Some(state);

@@ -339,21 +339,21 @@ async fn rerun_pr<P: ngt_core::provider::Provider>(
     if let Some(given) = confirm {
         ngt_core::plan::check(given, &plan_id)?;
     }
-    let runs = if confirm.is_some() {
-        ngt_core::rerun::send_all(provider, plans)
-            .await
-            .into_iter()
-            .map(|(plan, o)| (plan, Some(o)))
-            .collect()
+    let (runs, stopped) = if confirm.is_some() {
+        let (sent, stopped) = ngt_core::rerun::send_all(provider, plans).await;
+        let runs = sent.into_iter().map(|(plan, o)| (plan, Some(o))).collect();
+        (runs, stopped)
     } else {
-        plans.into_iter().map(|plan| (plan, None)).collect()
+        (plans.into_iter().map(|plan| (plan, None)).collect(), None)
     };
     Ok(ngt_core::agent::RerunReport {
         pr_ref: pr.summary.pr_ref,
+        pr_id: pr.summary.id,
         head,
         confirm: confirm.is_some(),
         plan_id,
         runs,
+        stopped,
     })
 }
 

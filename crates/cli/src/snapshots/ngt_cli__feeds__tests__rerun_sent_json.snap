@@ -52,6 +52,7 @@ expression: json
     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "plan_id": "p1.aaaaaaaaaaaa.0123456789abcdef",
     "pr": "o/r#7",
+    "pr_id": "pr:gh:1:7",
     "read_at_ms": 5,
     "schema": 1,
     "trust": {

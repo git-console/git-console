@@ -7,6 +7,15 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt mcp` has a `sync` tool (NEX-230): it runs `ngt sync`, so a
+  client without a shell can refresh the cache that `search` and
+  `pr_overlap` read. It writes only the local cache. `next` takes
+  `limit` (30 by default, at most 50), and `ngt next --limit N` prints
+  the first N rows with `end.more`.
+- A rate-limit error has `retry_after_secs` in its JSON (NEX-230).
+- The metas of `pr threads`, `ci failures`, `ci rerun` and the review
+  writes have `pr_id`, the PR's stable `pr:gh:…` ID; `watch pr`'s
+  `state` record has `trust` (NEX-230).
 - The diff tints changed lines when the terminal draws 24-bit colour
   and its background is known (NEX-61): an added or removed line's
   code sits on a dim tint to the row's end, and its changed words on a
@@ -168,6 +177,14 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- In agent mode, a write with `--confirm` needs a person's opt-in
+  (founder, NEX-230): `NGT_ALLOW_WRITES=1` or `[safety] agent_writes =
+  true`. Without it, ngt stops with `read_only` (exit 8) before it reads
+  anything, and says how to opt in. Dry runs, people in a terminal and
+  `ngt mcp` (which needs `--allow-writes`) are as before.
+- `ngt mcp`: a result over the size limit names only the arguments the
+  tool has, and `not_found` points to the `sync` tool or `sync: true`
+  (NEX-230).
 - The cache takes its planner statistics again when one of its big
   tables (PRs, events, landed commits) outgrew them, also when the file
   did not double, and counts only used pages after a rebuild (NEX-223).
@@ -733,6 +750,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `ngt ci rerun --confirm` exits 5 or 3 when a rate limit or a refused
+  token stopped the re-runs, as `sync` does, not 1 (NEX-230).
+- The rate-limit hint no longer says that ngt retries on its own: only
+  the TUI does; a command stops (NEX-230).
 - Opening the cache no longer takes the planner statistics again on
   every start after a big table grew two to ten times, or after PRs
   came and went while one stayed open (NEX-229). Each TUI start, CLI
@@ -1219,6 +1240,12 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- A review body, comment or reply with characters a person cannot see
+  (Unicode Tags, runs of variation selectors, bidi controls, zero-width
+  characters, Hangul fillers and the other default-ignorable or control
+  characters) is refused before anything is sent, in the CLI, the TUI
+  and `ngt mcp` (NEX-230). Such text reached GitHub as it was, and a
+  model reads it there. Line breaks, tabs and emoji sequences pass.
 - rustls-webpki 0.103.16 and webpki-root-certs 1.0.10 (NEX-198): fix
   RUSTSEC-2026-0382 (certificate verification could accept distrusted
   intermediates) and RUSTSEC-2026-0383 (bundled roots trusted distrusted

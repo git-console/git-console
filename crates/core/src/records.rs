@@ -845,6 +845,9 @@ pub struct RerunMeta {
     pub account: String,
     pub read_at_ms: i64,
     pub pr: String,
+    /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
+    /// rename (NEX-230).
+    pub pr_id: String,
     pub head: String,
     /// The re-runs were sent.
     pub confirm: bool,
@@ -893,6 +896,9 @@ pub struct WriteMeta {
     pub account: String,
     pub read_at_ms: i64,
     pub pr: String,
+    /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
+    /// rename (NEX-230).
+    pub pr_id: String,
     /// The PR's head commit the write is for.
     pub head: String,
     /// The write was sent.
@@ -955,6 +961,9 @@ pub struct FailuresMeta {
     pub read_at_ms: i64,
     /// `owner/repo#n`.
     pub pr: String,
+    /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
+    /// rename (NEX-230).
+    pub pr_id: String,
     /// The head the checks are for; `null` when GitHub gave none.
     pub head: Option<String>,
     /// When the checks were read.
@@ -1050,6 +1059,9 @@ pub struct ThreadsMeta {
     pub account: String,
     pub read_at_ms: i64,
     pub pr: String,
+    /// The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a
+    /// rename (NEX-230).
+    pub pr_id: String,
     /// When the PR's detail (with its threads) was read.
     pub synced_at_ms: Option<i64>,
     /// The threads the host counts.
@@ -1271,6 +1283,8 @@ pub struct WatchState {
     /// The newest review's time, and the newest review comment's ID.
     pub newest_review_ms: Option<i64>,
     pub newest_comment: Option<u64>,
+    /// `failed_checks` is host text (NEX-230).
+    pub trust: Trust,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -1338,6 +1352,11 @@ pub struct ErrorBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub remediation: Option<String>,
+    /// For `rate_limited`: the seconds GitHub asked to wait before the
+    /// next request (NEX-230). Left out for every other code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u64")]
+    pub retry_after_secs: Option<u64>,
 }
 
 /// The JSON Schema (2020-12) of the records a command prints, as the

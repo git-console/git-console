@@ -165,20 +165,21 @@ pub async fn send<P: Provider>(provider: &P, plan: &RerunPlan) -> RerunOutcome {
 
 /// Send every plan, one after another (`ngt ci rerun --confirm`). After a
 /// rate limit or a refused token the rest is not sent: every next request
-/// would fail too, and GitHub asks clients to stop (NEX-127).
+/// would fail too, and GitHub asks clients to stop (NEX-127). Also returns
+/// that failure's code: it is the command's exit status (NEX-230).
 pub async fn send_all<P: Provider>(
     provider: &P,
     plans: Vec<RerunPlan>,
-) -> Vec<(RerunPlan, RerunOutcome)> {
+) -> (Vec<(RerunPlan, RerunOutcome)>, Option<crate::ErrorCode>) {
     let mut out = Vec::with_capacity(plans.len());
-    let mut stopped: Option<String> = None;
+    let mut stopped: Option<(String, crate::ErrorCode)> = None;
     for plan in plans {
         let outcome = match &stopped {
-            Some(why) => RerunOutcome::NotSent(why.clone()),
+            Some((why, _)) => RerunOutcome::NotSent(why.clone()),
             None => {
                 let (o, stop) = send_one(provider, &plan).await;
                 if let Some(e) = stop {
-                    stopped = Some(format!("not sent after an earlier re-run: {e}"));
+                    stopped = Some((format!("not sent after an earlier re-run: {e}"), e.code()));
                 }
                 o
             }
@@ -187,7 +188,7 @@ pub async fn send_all<P: Provider>(
         tracing::info!(run = plan.run.id, outcome = outcome.kind(), "re-run");
         out.push((plan, outcome));
     }
-    out
+    (out, stopped.map(|(_, code)| code))
 }
 
 /// `send`, and the error when every next request would fail too.

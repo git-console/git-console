@@ -63,6 +63,9 @@ impl AlertsConfig {
 pub struct SafetyConfig {
     /// Refuse every write: review actions and CI re-runs.
     pub read_only: bool,
+    /// Let an agent send a confirmed write from the CLI (NEX-230). Off:
+    /// in agent mode, `--confirm` is refused; dry runs still work.
+    pub agent_writes: bool,
 }
 
 /// `[changes]`.
@@ -142,6 +145,24 @@ pub fn read_only(config: bool, env: impl Fn(&str) -> Option<String>) -> Result<b
         },
     };
     Ok(config || on)
+}
+
+/// Whether an agent may send a confirmed write from the CLI (NEX-230,
+/// founder 2026-10-24): `NGT_ALLOW_WRITES`, else `[safety] agent_writes`.
+/// A person sets it; the variable wins both ways, so `NGT_ALLOW_WRITES=0`
+/// also turns a config's `agent_writes = true` off for one run.
+pub fn agent_writes(config: bool, env: impl Fn(&str) -> Option<String>) -> Result<bool> {
+    const VAR: &str = "NGT_ALLOW_WRITES";
+    match env(VAR).as_deref().map(str::trim) {
+        None | Some("") => Ok(config),
+        Some(v) => match v.to_ascii_lowercase().as_str() {
+            "1" | "true" | "on" | "yes" => Ok(true),
+            "0" | "false" | "off" | "no" => Ok(false),
+            _ => Err(Error::Usage(format!(
+                "{VAR} must be 1 or 0 (or true, false, on, off, yes, no)"
+            ))),
+        },
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -383,6 +404,26 @@ mod tests {
         assert!(loaded.unknown_keys.is_empty());
         assert!(!parse("").unwrap().config.safety.read_only);
         assert!(parse("[safety]\nread_only = \"yes\"\n").is_err());
+    }
+
+    /// NEX-230: agents send confirmed writes only when a person allows
+    /// it, through the variable or the config; the variable wins.
+    #[test]
+    fn agent_writes_come_from_the_variable_or_the_config() {
+        let with =
+            |value: &'static str| move |k: &str| (k == "NGT_ALLOW_WRITES").then(|| value.into());
+        let unset = |_: &str| None;
+        assert!(!agent_writes(false, unset).unwrap());
+        assert!(agent_writes(true, unset).unwrap());
+        assert!(agent_writes(false, with(" 1 ")).unwrap());
+        assert!(!agent_writes(true, with("0")).unwrap());
+        assert!(agent_writes(true, with("")).unwrap());
+        let err = agent_writes(false, with("please")).unwrap_err();
+        assert_eq!(err.code(), crate::ErrorCode::Usage);
+        let loaded = parse("[safety]\nagent_writes = true\n").unwrap();
+        assert!(loaded.config.safety.agent_writes);
+        assert!(loaded.unknown_keys.is_empty());
+        assert!(!parse("").unwrap().config.safety.agent_writes);
     }
 
     #[test]

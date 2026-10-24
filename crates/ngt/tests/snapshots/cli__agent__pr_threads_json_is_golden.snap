@@ -424,6 +424,7 @@ expression: v
     "command": "pr threads",
     "max_bytes": 32768,
     "pr": "cli/cli#14318",
+    "pr_id": "pr:gh:212613049:14318",
     "read_at_ms": "[time]",
     "schema": 1,
     "synced_at_ms": "[time]",

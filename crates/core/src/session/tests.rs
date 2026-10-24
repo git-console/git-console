@@ -9354,7 +9354,12 @@ mod rerun {
             .lock()
             .unwrap()
             .extend([Err(refused), Err(limited)]);
-        let out = crate::rerun::send_all(&fake, vec![plan(1), plan(2), plan(3)]).await;
+        let (out, stopped) = crate::rerun::send_all(&fake, vec![plan(1), plan(2), plan(3)]).await;
+        assert_eq!(
+            stopped,
+            Some(crate::ErrorCode::RateLimited),
+            "the exit status"
+        );
         assert_eq!(*state.reruns.lock().unwrap(), [1, 2], "run 3 was not sent");
         let kinds: Vec<&str> = out.iter().map(|(_, o)| o.kind()).collect();
         assert_eq!(kinds, ["failed", "failed", "not_sent"]);

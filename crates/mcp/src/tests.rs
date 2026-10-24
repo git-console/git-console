@@ -5,12 +5,15 @@ use super::*;
 /// 11,320 bytes with nine (2026-10-07). A client loads it into every
 /// conversation; raise the cap only with a reason in the commit. NEX-207
 /// raised it to 13 KB for `xray_pr` (12,544 bytes with ten tools): most
-/// of a tool is the output schema each tool must carry.
+/// of a tool is the output schema each tool must carry. NEX-230 added
+/// `sync` (825 bytes) and `next`'s `limit` and shortened argument and
+/// description texts: 13,110 bytes.
 const TOOLS_LIST_MAX_BYTES: usize = 13 * 1024;
 /// The gate of the `--allow-writes` form: the same list and
 /// `pr_write_send` (1,686 bytes; 13,004 in all on 2026-10-07). Only a
-/// user who turns writes on pays for the extra tool.
-const TOOLS_LIST_WRITES_MAX_BYTES: usize = 14 * 1024;
+/// user who turns writes on pays for the extra tool. NEX-230 raised it
+/// to 15 KB with the default form (14,827 bytes; `pr_write_send` 1,717).
+const TOOLS_LIST_WRITES_MAX_BYTES: usize = 15 * 1024;
 
 /// Run a future that is ready at once (the fake runners below).
 fn now<F: Future>(f: F) -> F::Output {
@@ -52,13 +55,18 @@ fn text(result: &CallToolResult) -> Value {
 }
 
 /// The lines the tool list promises: each tool, its annotations, and
-/// every input and output field with its types and values.
+/// every input and output field with its types and values. A title is
+/// display text, as a description is, so it may change (NEX-230); the
+/// hints may not.
 fn contract(list: &Value) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
     for tool in list["tools"].as_array().into_iter().flatten() {
         let name = tool["name"].as_str().unwrap_or("?");
         out.insert(format!("tool {name}"));
         for (k, v) in tool["annotations"].as_object().into_iter().flatten() {
+            if k == "title" {
+                continue;
+            }
             out.insert(format!("{name}.annotations.{k} = {v}"));
         }
         for part in ["inputSchema", "outputSchema"] {
@@ -244,6 +252,7 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
             "activity",
             "landed",
             "search",
+            "sync",
             "pr_write_plan"
         ]
     );
@@ -336,12 +345,17 @@ fn server_info_names_ngt_and_says_host_text_is_data() {
 #[test]
 fn arguments_become_the_command_line() {
     let ok = |name: &str, v: Value| line(name, v).unwrap().join(" ");
-    assert_eq!(ok("next", json!({})), "ngt --json next");
+    assert_eq!(ok("next", json!({})), "ngt --json next --limit=30");
     assert_eq!(
-        ok("next", json!({ "sync": true })),
-        "ngt --json next --sync"
+        ok("next", json!({ "sync": true, "limit": 5 })),
+        "ngt --json next --limit=5 --sync"
     );
-    assert_eq!(ok("next", json!({ "sync": false })), "ngt --json next");
+    assert_eq!(
+        ok("next", json!({ "sync": false })),
+        "ngt --json next --limit=30"
+    );
+    // NEX-230: an MCP-only client syncs through a tool.
+    assert_eq!(ok("sync", json!({})), "ngt --json sync");
     assert_eq!(
         ok("pr_status", json!({ "pr": "o/r#1", "sync": true })),
         "ngt --json pr status --sync -- o/r#1"
@@ -763,6 +777,47 @@ fn a_result_over_the_limit_is_refused_whole() {
     let fix = e["error"]["remediation"].as_str().unwrap();
     assert!(fix.starts_with("Nothing was sent."), "{fix}");
     assert!(!fix.contains("Ask for less"), "{fix}");
+    // NEX-230: each tool names only the arguments it has.
+    let fix = |tool: &str, a: Value| {
+        let e = text(&now(call(&run, tool, &args(a), opts(true, false))));
+        e["error"]["remediation"].as_str().unwrap().to_owned()
+    };
+    let next = fix("next", json!({}));
+    assert!(next.contains("a smaller `limit`"), "{next}");
+    assert!(
+        !next.contains("since") && !next.contains("max_bytes"),
+        "{next}"
+    );
+    let landed = fix("landed", json!({}));
+    assert!(
+        landed.contains("a shorter `since`, one `repo`, or fewer `fields`"),
+        "{landed}"
+    );
+    assert!(!landed.contains("`limit`"), "{landed}");
+    let status = fix("pr_status", json!({ "pr": "o/r#1" }));
+    assert!(status.starts_with("This tool has no argument"), "{status}");
+}
+
+/// NEX-230: a tool that reads only the cache points at the `sync` tool
+/// when there is no cache; a tool with `sync` points at that argument.
+#[test]
+fn a_missing_cache_points_at_the_sync_tool() {
+    let run = |_: Cli| {
+        std::future::ready(Err::<Printed, _>(Error::NotFound {
+            what: "a local cache for this account; run the command with --sync once".into(),
+        }))
+    };
+    for (tool, a, says) in [
+        ("search", json!({ "terms": ["x"] }), "call the `sync` tool"),
+        ("pr_overlap", json!({}), "call the `sync` tool"),
+        ("pr_status", json!({ "pr": "o/r#1" }), "`sync: true`"),
+    ] {
+        let e = text(&now(call(&run, tool, &args(a), opts(true, false))));
+        assert_eq!(e["error"]["code"], "not_found", "{e}");
+        let fix = e["error"]["remediation"].as_str().unwrap();
+        assert!(fix.contains(says), "{tool}: {fix}");
+        assert!(!fix.contains("--"), "{tool} names a CLI flag: {fix}");
+    }
 }
 
 /// A write's result holds its body. A body too large for a result is

@@ -71,6 +71,8 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     pub pr_ref: PrRef,
+    /// The PR's stable ID (NEX-230).
+    pub pr_id: ngt_proto::PrId,
     /// The PR's head when the write was planned.
     pub head: String,
     pub kind: WriteKind,
@@ -300,6 +302,7 @@ pub async fn run<P: Provider>(
     };
     Ok(Report {
         pr_ref: write.target.pr_ref.clone(),
+        pr_id: write.target.pr.clone(),
         head: write.context.head_oid.clone(),
         kind: write.kind,
         thread: write.target.thread.clone(),

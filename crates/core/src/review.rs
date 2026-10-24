@@ -573,12 +573,21 @@ pub fn thread_refusal(kind: WriteKind, t: &crate::cache::ThreadRecord) -> Option
     }
 }
 
-/// A body the host will take: not blank, not too long. Returns the text
-/// to send.
+/// A body the host will take: not blank, not too long, and nothing in it
+/// that a person cannot see (NEX-230: text hidden in Unicode Tags or bidi
+/// and zero-width characters reaches GitHub as it is, and a model reads
+/// it there). Returns the text to send.
 pub fn check_body(text: &str) -> Result<String, String> {
     let text = text.trim_end();
     if text.trim().is_empty() {
         return Err("the text is empty; nothing was sent".into());
+    }
+    if let Some((at, c)) = crate::text::hidden_in_sent_text(text) {
+        return Err(format!(
+            "the text holds a character that does not show (U+{:04X}, character {at}): \
+             remove it",
+            c as u32
+        ));
     }
     let n = text.chars().count();
     if n > MAX_BODY_CHARS {
@@ -1082,6 +1091,81 @@ mod tests {
         assert!(check_body(" \n\t").is_err());
         assert_eq!(check_body("fix this\n\n").unwrap(), "fix this");
         assert!(check_body(&"x".repeat(MAX_BODY_CHARS + 1)).is_err());
+    }
+
+    /// NEX-230: a text the user sends holds nothing a person cannot see.
+    /// Text hidden in Unicode Tags, bidi controls, zero-width and other
+    /// control characters would reach GitHub as they are, and a model
+    /// reads them there. Line breaks, tabs, emoji sequences, scripts that
+    /// join letters and the subdivision flags still pass.
+    #[test]
+    fn bodies_with_hidden_characters_are_refused() {
+        let tags: String = "leak"
+            .chars()
+            .map(|c| char::from_u32(0xE0000 + c as u32).unwrap())
+            .collect();
+        let refused = [
+            format!("Looks good{tags}"),
+            "Looks \u{202E}good".into(),
+            "Looks\u{200B}good".into(),
+            "Looks \u{2066}good\u{2069}".into(),
+            "\u{FEFF}Looks good".into(),
+            "Looks\u{1b}[2J good".into(),
+            "Looks\rgood".into(),
+            "Looks good\u{E0101}".into(),
+            "a\u{200D}b".into(),
+            "👍\u{200D}\u{200D}👍".into(),
+        ];
+        // Review of #270: every other default-ignorable character and
+        // the invisible format controls. "Emoji smuggling" hides 4 bits
+        // in each of VS1–16 (`LGTM` and 2,048 of them hold 1 KB); Hangul
+        // fillers are blank, so a chain of them with joiners shows
+        // nothing.
+        let smuggled: String = std::iter::once("LGTM".to_owned())
+            .chain((0..2048).map(|i| char::from_u32(0xFE00 + i % 16).unwrap().to_string()))
+            .collect();
+        let mut more = vec![
+            smuggled,
+            "ok👍\u{FE0F}\u{FE0F}".into(),
+            "\u{FE0F}ok".into(),
+            "ok \u{FE0F}".into(),
+            "\u{3164}\u{200D}\u{3164}\u{200C}\u{3164}".into(),
+            "日\u{200D}\u{3164}".into(),
+            "a\u{034F}b".into(),
+        ];
+        more.extend(
+            [
+                0x115F, 0x1160, 0x3164, 0xFFA0, 0x17B4, 0x17B5, 0x180B, 0x180D, 0x180F, 0x2065,
+                0x206A, 0x206F, 0xFFF0, 0xE0080, 0xE00FF, 0xE01F0, 0xE0FFF, 0x1BCA0, 0x1BCA3,
+                0x1D173, 0x1D17A, 0x13430, 0x1343F,
+            ]
+            .map(|c| format!("ok{}ok", char::from_u32(c).unwrap())),
+        );
+        for text in refused.iter().chain(&more) {
+            let short: String = text.chars().take(12).collect();
+            let Err(why) = check_body(text) else {
+                panic!("passed: {short:?}…")
+            };
+            assert!(why.contains("U+"), "{short:?}: {why}");
+            assert!(!why.contains(text.as_str()), "the text is not echoed");
+        }
+        assert!(
+            check_body(&format!("ok{tags}"))
+                .unwrap_err()
+                .contains("U+E006C")
+        );
+        for text in [
+            "Fix this.\n\n\tIndented.",
+            "Windows lines\r\nwork",
+            "Nice 👩\u{200D}💻 and ❤\u{FE0F}\u{200D}🔥 and 🏳\u{FE0F}\u{200D}🌈",
+            "👍🏽 skin tones",
+            "می\u{200C}خواهم",
+            "Go 🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}!",
+            "plain café, 日本語",
+            "keycap 1\u{FE0F}\u{20E3}, text ☺\u{FE0E}, emoji ☺\u{FE0F}",
+        ] {
+            assert_eq!(check_body(text).as_deref(), Ok(text), "{text:?}");
+        }
     }
 
     #[test]

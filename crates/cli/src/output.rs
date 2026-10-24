@@ -86,6 +86,9 @@ pub fn render_error(err: &Error, mode: OutputMode, help: Option<&str>) -> String
             if let Some(hint) = remediation {
                 body.insert("remediation".into(), hint.into());
             }
+            if let Some(secs) = err.retry_after_secs() {
+                body.insert("retry_after_secs".into(), secs.into());
+            }
             serde_json::json!({ "error": body }).to_string()
         }
         OutputMode::Human => match remediation {
@@ -196,6 +199,24 @@ mod tests {
         assert_eq!(v["error"]["code"], "usage");
         assert_eq!(v["error"]["message"], "no command");
         assert!(v["error"]["remediation"].is_string());
+        assert!(v["error"].get("retry_after_secs").is_none(), "{v}");
+    }
+
+    /// NEX-230: a rate limit says how long to wait as a number, and does
+    /// not claim that the command tries again: only the TUI does.
+    #[test]
+    fn a_rate_limit_says_how_long_to_wait() {
+        let err = Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 42,
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&render_error(&err, OutputMode::Json, None)).unwrap();
+        assert_eq!(v["error"]["code"], "rate_limited");
+        assert_eq!(v["error"]["retry_after_secs"], 42, "{v}");
+        let fix = v["error"]["remediation"].as_str().unwrap();
+        assert!(!fix.contains("on its own"), "{fix}");
+        assert!(fix.contains("retry_after_secs"), "{fix}");
     }
 
     #[test]

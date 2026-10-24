@@ -183,6 +183,19 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             Ok(outcome.exit_status())
         }
         (Mode::Cli, Some(_)) => {
+            // NEX-230 (founder, 2026-10-24): in agent mode a confirmed
+            // write needs a person's opt-in. Checked before anything is
+            // read. Read-only mode answers first, in `session::source`.
+            // `ngt mcp` returned above: its writes need --allow-writes.
+            if agent
+                && !read_only
+                && cli.confirms_write()
+                && !config::agent_writes(loaded.config.safety.agent_writes, |k| {
+                    std::env::var(k).ok()
+                })?
+            {
+                return Err(Error::AgentWrites);
+            }
             let repos = loaded.config.changes.repos.clone();
             let sections = loaded.sections.clone();
             let printed = block_on(ngt_cli::run(cli, out, |fetch| {

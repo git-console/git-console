@@ -896,11 +896,19 @@ mod agent {
         insta::assert_json_snapshot!(v);
         for args in [
             &["next", "--ndjson", "--after", "x"][..],
-            &["next", "--ndjson", "--limit", "1"][..],
+            &["next", "--ndjson", "--limit", "0"][..],
             &["next", "--ndjson", "--fields", "id"][..],
         ] {
             assert_eq!(sb.run(args, &[]).status.code(), Some(2), "{args:?}");
         }
+        // NEX-230: `--limit` keeps the first rows and says more wait.
+        let cut = sb.run(&["next", "--json", "--limit", "1"], &[]);
+        assert_eq!(cut.status.code(), Some(0), "{cut:?}");
+        let cut: serde_json::Value = serde_json::from_slice(&cut.stdout).unwrap();
+        assert_eq!(cut["items"].as_array().unwrap().len(), 1, "{cut}");
+        assert_eq!(cut["items"][0]["id"], v["items"][0]["id"]);
+        assert_eq!(cut["end"]["count"], 1);
+        assert_eq!(cut["end"]["more"], true);
     }
 
     /// NEX-120: `next` marks the PRs the user snoozed in the TUI while
@@ -2219,7 +2227,7 @@ mod mcp {
         let list = c.request("tools/list", serde_json::json!({ "_meta": meta }));
         assert_eq!(
             list["result"]["tools"].as_array().unwrap().len(),
-            10,
+            11,
             "{list}"
         );
         let found = c.request(
@@ -2800,6 +2808,105 @@ mod mcp {
         let log = sb.log_text();
         assert!(log.contains("host_refused"), "{log}");
         assert!(!log.contains("Head branch"), "host text in the log: {log}");
+    }
+
+    /// NEX-230 (founder, 2026-10-24): in agent mode a confirmed write
+    /// needs a person's opt-in, `NGT_ALLOW_WRITES=1` or `[safety]
+    /// agent_writes = true`; else `read_only` (8) before anything is
+    /// read. The dry run works as before, and a person (no agent
+    /// variable) is not asked.
+    #[test]
+    fn an_agent_sends_a_write_only_when_a_person_allows_it() {
+        let sb = Sandbox::new("cli-agent-writes");
+        let gh = FakeGitHub::start();
+        let base = gh.env();
+        let env_with = |more: &[(&'static str, &'static str)]| {
+            let mut env: Vec<(&str, String)> = base.iter().map(|(k, v)| (*k, v.clone())).collect();
+            env.extend(more.iter().map(|(k, v)| (*k, (*v).to_owned())));
+            env
+        };
+        let run = |args: &[&str], env: &[(&str, String)]| {
+            let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            sb.run(args, &env)
+        };
+        let agent = env_with(&[("CLAUDECODE", "1")]);
+        let args = ["pr", "comment", PR, "--body", "Hi."];
+        let dry = run(&args, &agent);
+        assert_eq!(dry.status.code(), Some(6), "{dry:?}");
+        let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+        let plan_id = plan["meta"]["plan_id"].as_str().unwrap().to_owned();
+        let mut confirmed = args.to_vec();
+        confirmed.extend(["--confirm", plan_id.as_str()]);
+
+        let asked = gh.requests().len();
+        for env in [
+            agent.clone(),
+            env_with(&[("AI_AGENT", "x"), ("NGT_ALLOW_WRITES", "0")]),
+        ] {
+            let out = run(&confirmed, &env);
+            assert_eq!(out.status.code(), Some(8), "{out:?}");
+            let err = json_error(&out);
+            assert_eq!(err["error"]["code"], "read_only", "{err}");
+            let fix = err["error"]["remediation"].as_str().unwrap();
+            assert!(fix.contains("NGT_ALLOW_WRITES=1"), "{fix}");
+            assert!(fix.contains("agent_writes = true"), "{fix}");
+        }
+        assert_eq!(gh.requests().len(), asked, "nothing was read");
+        assert!(gh.mutations().is_empty(), "nothing was sent");
+
+        let sent = run(
+            &confirmed,
+            &env_with(&[("CLAUDECODE", "1"), ("NGT_ALLOW_WRITES", "1")]),
+        );
+        assert_eq!(sent.status.code(), Some(0), "{sent:?}");
+        assert_eq!(gh.mutations().len(), 1);
+        std::fs::write(
+            sb.root.join("config/config.toml"),
+            "[safety]\nagent_writes = true\n",
+        )
+        .unwrap();
+        let sent = run(&confirmed, &agent);
+        assert_eq!(sent.status.code(), Some(0), "{sent:?}");
+        // A person in a terminal is not asked.
+        std::fs::remove_file(sb.root.join("config/config.toml")).unwrap();
+        let sent = run(
+            &confirmed,
+            &base
+                .iter()
+                .map(|(k, v)| (*k, v.clone()))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(sent.status.code(), Some(0), "{sent:?}");
+        assert_eq!(gh.mutations().len(), 3);
+    }
+
+    /// NEX-230: a text with characters a person cannot see (here a word
+    /// in Unicode Tags) is refused, and nothing is sent: CLI and MCP
+    /// share the check.
+    #[test]
+    fn a_body_with_hidden_characters_is_never_sent() {
+        let sb = Sandbox::new("cli-hidden-body");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let body = "Looks good\u{E0041}\u{E0042}";
+        let out = sb.run(&["--json", "pr", "comment", PR, "--body", body], &env);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let message = json_error(&out)["error"]["message"].clone();
+        let message = message.as_str().unwrap();
+        assert!(message.contains("U+E0041"), "{message}");
+        assert!(message.ends_with("nothing was sent"), "{message}");
+        assert!(!message.contains('\u{E0041}'), "{message}");
+        let mut c = Client::start(&sb, &["--allow-writes"], &env);
+        c.initialize();
+        let e = error_line(&c.call(
+            "pr_write_send",
+            serde_json::json!({ "kind": "comment", "pr": PR, "body": body, "plan_id": "p1.a.b" }),
+        ));
+        assert_eq!(e["error"]["code"], "usage", "{e}");
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
+        assert!(gh.mutations().is_empty(), "nothing was sent");
     }
 
     /// NEX-210: a body under GitHub's 65,536 characters can be too large

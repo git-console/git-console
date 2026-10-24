@@ -58,6 +58,104 @@ pub fn same_on_every_terminal(s: &str) -> String {
         .collect()
 }
 
+/// The first character of a text the user sends (a review body, a reply)
+/// that a person cannot see, as its place (from 1) and the char
+/// (NEX-230). It is what `clean` would change and every other
+/// default-ignorable or invisible format character (`ignorable`), except
+/// what people type: line breaks (also `\r\n`), tabs, one U+FE0E or
+/// U+FE0F right after a character that shows (❤️, keycaps), a joiner
+/// between two visible non-ASCII characters (emoji sequences such as 👩‍💻,
+/// Persian and Indic words) and the tags of the three subdivision flags
+/// (🏴 England, Scotland, Wales). A joiner between ASCII letters, or two
+/// in a row, does not pass, nor a run of variation selectors ("emoji
+/// smuggling" hides 4 bits in each of VS1–16).
+pub fn hidden_in_sent_text(s: &str) -> Option<(usize, char)> {
+    let chars: Vec<char> = s.chars().collect();
+    let bad = |c: char| changed_by_clean(c) || ignorable(c);
+    let base = |c: char| !c.is_whitespace() && !bad(c);
+    let shows = |c: char| !c.is_ascii() && base(c);
+    let emoji_style = |c: char| matches!(c, '\u{FE0E}' | '\u{FE0F}');
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\u{1F3F4}'
+            && let Some(n) = subdivision_tags(&chars[i + 1..])
+        {
+            i += 1 + n;
+            continue;
+        }
+        let typed = match c {
+            '\n' | '\t' => true,
+            '\r' => chars.get(i + 1) == Some(&'\n'),
+            c if emoji_style(c) => i > 0 && base(chars[i - 1]),
+            '\u{200C}' | '\u{200D}' => {
+                // A selector before the joiner counts with its base; it
+                // passed the arm above already.
+                let before = match i.checked_sub(1).map(|j| chars[j]) {
+                    Some(v) if emoji_style(v) => i.checked_sub(2).map(|j| chars[j]),
+                    other => other,
+                };
+                before.is_some_and(shows) && chars.get(i + 1).is_some_and(|n| shows(*n))
+            }
+            c => !bad(c),
+        };
+        if !typed {
+            return Some((i + 1, c));
+        }
+        i += 1;
+    }
+    None
+}
+
+/// What `clean` drops or makes a space.
+fn changed_by_clean(c: char) -> bool {
+    hidden(c) || c.is_control() || invisible(c)
+}
+
+/// Unicode's Default_Ignorable_Code_Point characters (Unicode 16) and
+/// the invisible format controls that ngt refuses in a text the user
+/// sends (review of #270): fonts draw none of them, so they can carry
+/// text a person cannot see. Variation selectors, Hangul fillers (blank
+/// letters), Mongolian selectors, the combining grapheme joiner,
+/// invisible operators, the unassigned ignorables, shorthand, musical
+/// and hieroglyph format controls.
+fn ignorable(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}'
+        | '\u{034F}'
+        | '\u{061C}'
+        | '\u{115F}'..='\u{1160}'
+        | '\u{17B4}'..='\u{17B5}'
+        | '\u{180B}'..='\u{180F}'
+        | '\u{200B}'..='\u{200F}'
+        | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}'
+        | '\u{3164}'
+        | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FEFF}'
+        | '\u{FFA0}'
+        | '\u{FFF0}'..='\u{FFFB}'
+        | '\u{13430}'..='\u{1343F}'
+        | '\u{1BCA0}'..='\u{1BCA3}'
+        | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
+
+/// The tags after a black flag that make one of the three subdivision
+/// flags Unicode recommends (`gbeng`, `gbsct`, `gbwls`), and how many
+/// chars they take.
+fn subdivision_tags(after: &[char]) -> Option<usize> {
+    ["gbeng", "gbsct", "gbwls"].into_iter().find_map(|code| {
+        let tags: Vec<char> = code
+            .chars()
+            .filter_map(|c| char::from_u32(0xE0000 + c as u32))
+            .chain(['\u{E007F}'])
+            .collect();
+        after.starts_with(&tags).then_some(tags.len())
+    })
+}
+
 /// Characters that carry text people cannot see but models read (NEX-77,
 /// ATR-2026-00258): Unicode Tags (U+E0000–E007F, once for language tags)
 /// and the Variation Selectors Supplement (U+E0100–E01EF). A subdivision

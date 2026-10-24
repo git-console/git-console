@@ -956,11 +956,12 @@ fn size_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<r::Size> {
     })
 }
 
-/// The `end` record of `next`: the whole queue, no cursor.
-pub fn next_end(q: &crate::next::NextQueue) -> Value {
+/// The `end` record of `next`: the rows printed, and `more` when
+/// `--limit` cut the queue; no cursor.
+pub fn next_end(count: usize, more: bool) -> Value {
     value(NextRecord::End(r::OneEnd {
-        count: q.rows.len(),
-        more: false,
+        count,
+        more,
         next: None,
     }))
 }
@@ -1562,6 +1563,8 @@ pub const UNTRUSTED_RERUN: &[&str] = &["workflow", "jobs", "message"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RerunReport {
     pub pr_ref: ngt_proto::PrRef,
+    /// The PR's stable ID (NEX-230).
+    pub pr_id: ngt_proto::PrId,
     /// The head the runs were read for.
     pub head: String,
     /// The re-runs were sent (`--confirm` with the matching plan).
@@ -1569,11 +1572,16 @@ pub struct RerunReport {
     /// What the dry run names; `--confirm` needs it (NEX-45).
     pub plan_id: String,
     pub runs: Vec<(crate::rerun::RerunPlan, Option<crate::rerun::RerunOutcome>)>,
+    /// The code of the failure that stopped the sends (a rate limit, a
+    /// refused token, NEX-127): it sets the exit status, as in `sync`.
+    pub stopped: Option<crate::ErrorCode>,
 }
 
 impl RerunReport {
     /// A dry run that found something to send: 6 (`refused_write`). With
-    /// `--confirm`: 0 when every re-run started or was accepted, else 1.
+    /// `--confirm`: 0 when every re-run started or was accepted; the
+    /// stopping failure's status after a rate limit (5) or a refused token
+    /// (3), as in `sync`; else 1.
     pub fn exit_status(&self) -> u8 {
         use crate::rerun::RerunOutcome as O;
         if !self.confirm {
@@ -1582,6 +1590,9 @@ impl RerunReport {
             } else {
                 crate::ErrorCode::RefusedWrite.exit_status()
             };
+        }
+        if let Some(code) = self.stopped {
+            return code.exit_status();
         }
         let bad = self
             .runs
@@ -1607,6 +1618,7 @@ pub fn rerun_records(
         account: account.to_owned(),
         read_at_ms: now_ms,
         pr: report.pr_ref.to_string(),
+        pr_id: report.pr_id.to_string(),
         head: report.head.clone(),
         confirm: report.confirm,
         plan_id: report.plan_id.clone(),
@@ -1695,6 +1707,7 @@ pub fn write_records(
             account: account.to_owned(),
             read_at_ms: now_ms,
             pr: report.pr_ref.to_string(),
+            pr_id: report.pr_id.to_string(),
             head: report.head.clone(),
             confirm: report.outcome.is_some(),
             plan_id: report.plan_id.clone(),
@@ -1751,8 +1764,8 @@ pub fn watch_meta(
     }))
 }
 
-/// A `state` record of `watch pr`.
-pub fn watch_state(s: &crate::watch::State, now_ms: i64) -> Value {
+/// A `state` record of `watch pr`; `trust` is the label of the PR's repo.
+pub fn watch_state(s: &crate::watch::State, now_ms: i64, trust: Trust) -> Value {
     use crate::records::WatchRecord as W;
     value(W::State(r::WatchState {
         at_ms: now_ms,
@@ -1771,6 +1784,7 @@ pub fn watch_state(s: &crate::watch::State, now_ms: i64) -> Value {
         verdict: s.verdict,
         newest_review_ms: s.newest_review_ms,
         newest_comment: s.newest_comment,
+        trust,
     }))
 }
 
@@ -1813,6 +1827,7 @@ pub fn threads_records(
         account: account.to_owned(),
         read_at_ms: now_ms,
         pr: pr.summary.pr_ref.to_string(),
+        pr_id: pr.summary.id.to_string(),
         synced_at_ms: detail.map(|d| d.fetched_at_ms),
         threads_total: detail.map_or(0, |d| d.threads_total),
         threads_complete: detail.is_some_and(|d| d.threads.len() as u64 >= d.threads_total),
@@ -2015,6 +2030,8 @@ pub const UNTRUSTED_FAILURES: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailuresReport {
     pub pr_ref: ngt_proto::PrRef,
+    /// The PR's stable ID (NEX-230).
+    pub pr_id: ngt_proto::PrId,
     pub head: Option<String>,
     pub checks_at_ms: Option<i64>,
     pub checks_complete: bool,
@@ -2077,6 +2094,7 @@ pub async fn read_failures<P: crate::provider::Provider>(
     let (jobs, bytes, truncated) = failures::build(reads, max_bytes);
     Ok(FailuresReport {
         pr_ref: pr.summary.pr_ref.clone(),
+        pr_id: pr.summary.id.clone(),
         head: detail.head_sha.clone(),
         checks_at_ms: Some(detail.checks_at_ms),
         checks_complete: detail.checks.len() as u64 >= detail.checks_total,
@@ -2112,6 +2130,7 @@ pub fn failures_records(
         account: account.to_owned(),
         read_at_ms: now_ms,
         pr: report.pr_ref.to_string(),
+        pr_id: report.pr_id.to_string(),
         head: report.head.clone(),
         checks_at_ms: report.checks_at_ms,
         checks_complete: report.checks_complete,
@@ -2212,6 +2231,11 @@ mod rerun_tests {
         };
         RerunReport {
             pr_ref: pr_ref.clone(),
+            pr_id: PrId {
+                host: Host::github_com(),
+                repo_db_id: 1,
+                number: 7,
+            },
             head: "a".repeat(40),
             confirm,
             plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
@@ -2220,6 +2244,7 @@ mod rerun_tests {
                 .enumerate()
                 .map(|(i, o)| (plan(i as u64 + 1), o.clone()))
                 .collect(),
+            stopped: None,
         }
     }
 
@@ -2238,6 +2263,18 @@ mod rerun_tests {
             report(true, &[started, Some(RerunOutcome::Unknown("x".into()))]).exit_status(),
             1
         );
+        // NEX-230: a rate limit or a refused token stopped the sends: its
+        // own status, as in `sync`, not 1.
+        let limited = Some(RerunOutcome::Failed("rate limited".into()));
+        let not_sent = Some(RerunOutcome::NotSent("rate limited".into()));
+        for (code, status) in [
+            (crate::ErrorCode::RateLimited, 5),
+            (crate::ErrorCode::Auth, 3),
+        ] {
+            let mut r = report(true, &[limited.clone(), not_sent.clone()]);
+            r.stopped = Some(code);
+            assert_eq!(r.exit_status(), status, "{code:?}");
+        }
     }
 
     /// NEX-201: `end.sent` says whether a re-run request went out. A
@@ -2540,7 +2577,7 @@ mod golden {
         .into();
         out.push(next_meta("me@github.com", &queue, 10, &vis, &snoozes));
         out.push(next_row(&queue.rows[0], 10, &vis, &snoozes));
-        out.push(next_end(&queue));
+        out.push(next_end(queue.rows.len(), false));
 
         let view = PrView {
             summary: summary(8, false),
@@ -2658,6 +2695,7 @@ mod golden {
                 "me@github.com",
                 &RerunReport {
                     pr_ref: pr_ref.clone(),
+                    pr_id: plan(1).pr,
                     head: "a".repeat(40),
                     confirm,
                     plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
@@ -2666,6 +2704,7 @@ mod golden {
                         .enumerate()
                         .map(|(i, o)| (plan(i as u64 + 1), o))
                         .collect(),
+                    stopped: None,
                 },
                 10,
                 &vis,
@@ -2713,6 +2752,11 @@ mod golden {
                 "me@github.com",
                 &crate::writes::Report {
                     pr_ref: pr_ref.clone(),
+                    pr_id: PrId {
+                        host: Host::github_com(),
+                        repo_db_id: 1,
+                        number: 7,
+                    },
                     head: "a".repeat(40),
                     kind,
                     thread: thread.map(str::to_owned),
@@ -2809,6 +2853,11 @@ mod golden {
                     full_name: "o/r".into(),
                     number: 7,
                 },
+                pr_id: PrId {
+                    host: Host::github_com(),
+                    repo_db_id: 1,
+                    number: 7,
+                },
                 head: Some("a".repeat(40)),
                 checks_at_ms: Some(9),
                 checks_complete: false,
@@ -2873,7 +2922,11 @@ mod golden {
                 timeout_ms: 1_500_000,
             };
             out.push(watch_meta("me@github.com", &view, plan, 10, &vis));
-            out.push(watch_state(&State::of(&merged), 11));
+            out.push(watch_state(
+                &State::of(&merged),
+                11,
+                Trust::host_text(vis.of_id(view.summary.id.repo_db_id)),
+            ));
             for outcome in [
                 Outcome::Reached,
                 Outcome::PrClosed,

@@ -42,7 +42,8 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Telemetry | Default until changed | None by default, opt-in only | No-telemetry is a selling point in this category |
 | Polling vs webhooks | Decided 2026-09-24 | Adaptive polling per data kind; ETags where the endpoint sends them | ADR 0007. Search has no ETag; CI does not change `updated_at`. Webhooks need a public endpoint
 | Provider extensibility | Default until changed | Built-in GitHub, others as stdio provider processes (NDJSON-RPC) | rootle's pattern; no Lua or WASM plugins in v1 |
-| Writes | Default until changed | Read-only by default, writes opt-in and confirmed | Bulk writes always show a dry-run first |
+| Writes | Decided 2026-10-24 | Read-only by default; writes need a plan and `--confirm`; in agent mode the CLI also needs `NGT_ALLOW_WRITES=1` or `[safety] agent_writes = true` (founder, 2026-10-24, NEX-230); MCP needs `--allow-writes` | Bulk writes always show a dry-run first. A person in a terminal is not asked; read-only mode wins over all |
+| Who acted (NEX-80) | Decided 2026-10-24 | Host facts only: author kind user/bot/unknown from the host's own type; bot approvals counted apart from people's; no agent detection, no trailer badges | founder |
 | Timestamps | Decided 2026-09-24 | INTEGER Unix milliseconds, UTC, in STRICT tables; host timestamp string kept verbatim for sync watermarks | ADR 0004. Hosts give second precision; nanoseconds add nothing |
 | Glyphs | Decided 2026-09-24 | Unicode by default; `icons = "nerd"` opt-in; `icons = "ascii"` fallback | ADR 0005. No tool detects Nerd Fonts reliably; broken glyphs are the top anti-pattern |
 | Stable IDs | Decided 2026-09-24 | `pr:gh:<repo_db_id>:<number>` frozen; readable `ref` shown and accepted everywhere | ADR 0006 |
@@ -115,33 +116,41 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 
 | TUI command | CLI mirror | MCP tool | Kind |
 | --- | --- | --- | --- |
-| `:pr` / `:pr --needs-review` | `tool pr list --needs-review --json --fields id,repo,title,ci,threads` | `pr_list` | read |
-| Enter on a PR | `tool pr show <id> --json` | `pr_show` | read |
-| `d` in list or PR view | `tool pr diff <id> [--file <path>]` | `pr_diff` | read |
+| `:pr` / `:pr --needs-review` | TUI only today; planned: `tool pr list --needs-review --json` | planned: `pr_list` | read |
+| Enter on a PR | TUI only today; planned: `tool pr show <id> --json` | planned: `pr_show` | read |
+| `d` in list or PR view | TUI only today; planned: `tool pr diff <id> [--file <path>]` | planned: `pr_diff` | read |
 | `t` in PR view | `tool pr threads <id> --unresolved --json` (built, NEX-81) | `pr_threads` (built, NEX-174) | read |
 | Merge line in PR view | `tool pr status <id> --json` (built, NEX-101) | `pr_status` (built, NEX-174) | read |
 | `C` in list or PR view / `:ci <pr>` (built, NEX-31) | not in the CLI yet | — | read |
 | `:ci` (built for the section on screen, NEX-31) / `:ci --failed --since 24h` | `tool ci failures <id> --json` (built for one PR, NEX-81) | `ci_failures` (built, NEX-174) | read |
-| `l` on a job | `tool ci log <run-id> --tail` (NDJSON stream) | `ci_log` | stream |
+| `l` on a job (built in the TUI, NEX-31) | planned: `tool ci log <run-id> --tail` (NDJSON stream) | planned: `ci_log` | stream |
 | `:search <q>` (built, NEX-32; `/` stays the list filter) | `tool search <q> --json` (built) | `search` (built, NEX-174) | read, local FTS5 |
 | `:xray pr <id>` / `T` in PR view (built, NEX-33) | `tool xray pr <id> --json` (built, NEX-33; the shared grammar replaced the planned `pr tree`) | — | read |
-| `:next` (view: NEX-64 part 2) | `tool next --json` (built, NEX-64) | `next` (built, NEX-174) | read |
-| `:pulse` | `tool pulse --json` | `pulse` | read |
-| `:ctx` / `:ctx <host/org>` | `tool ctx list` / `tool ctx use <name>` | none | local |
+| `:next` (view: NEX-64 part 2) | `tool next --json [--limit N]` (built, NEX-64) | `next` (built, NEX-174) | read |
+| `:overlap` / `O` in the list (built, NEX-173) | `tool pr overlap --json [--repo R]` (built, NEX-173) | `pr_overlap` (built) | read, cache only |
+| `:sync` / `r` (built) | `tool sync [--full]` (built, NEX-92) | `sync` (built, NEX-230) | read; writes only the local cache |
+| `:pulse` (planned) | planned: `tool pulse --json` | planned: `pulse` | read |
+| `:ctx` / `:ctx <host/org>` (planned) | planned: `tool ctx list` / `tool ctx use <name>` | none | local |
 | `v` on a PR (ADR 0019) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
 | `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
 | `m` in list or PR view (ADR 0019) | `tool pr merge <id> [--confirm <plan_id>]` (built, NEX-167) | `pr_write_plan` / `pr_write_send`, kind `merge` (built, NEX-167) | write, confirmed, only when ready |
 | `x` in PR view (ADR 0019) | `tool pr close\|reopen <id> [--confirm <plan_id>]` (built, NEX-167) | `pr_write_plan` / `pr_write_send`, kinds `close`, `reopen` (built, NEX-167) | write, confirmed |
 | `R` in PR view (ADR 0019) | `tool pr request-review <id> <login> [--confirm <plan_id>]` (built, NEX-45; anyone the repo can assign: NEX-167) | `pr_write_plan` / `pr_write_send`, kind `request_review` | write, confirmed |
+| The other review keys in the PR view (ADR 0019) | `tool pr request-changes\|comment\|reply\|unresolve\|ready\|draft <id> … [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
+| `R` on a failed job in `:ci <pr>` (ADR 0024) | `tool ci rerun <id> [--confirm <plan_id>]` (built, NEX-31) | `pr_write_plan` / `pr_write_send`, kind `ci_rerun` | write, confirmed |
 | `:activity` (`A`) | `tool activity --ndjson [--after <cursor>]` | `activity` (built, NEX-174) | read, built (NEX-49, NEX-62) |
 | `:landed` (`L`) | `tool landed --ndjson` | `landed` (built, NEX-174) | read, built (NEX-50, NEX-62) |
-| `:fleet <filter>` | `tool fleet merge --filter "author:bot ci:pass" --dry-run` | `fleet_preview` | bulk, dry-run first |
-| none | `tool agent-context <id> --format md` | `agent_context` | read, untrusted text tagged |
-| `w` on a PR | `tool watch pr <id>` (NDJSON events) | none | stream |
+| `:fleet <filter>` (planned) | planned: `tool fleet merge --filter "author:bot ci:pass" --dry-run` | planned: `fleet_preview` | bulk, dry-run first |
+| none | planned (NEX-236): `tool agent-context <id> --format md` | planned: `agent_context` | read, untrusted text tagged |
+| none (`w` in the diff view wraps lines) | `tool watch pr <id> --until …` (built, NEX-81; NDJSON stream) | none | stream |
+| `:doctor` (built, NEX-153) | `tool doctor [--online] [--full] [--verify]` (built) | none | local; `--online` reads the host |
+| none | `tool schema [command]` (built, NEX-82) | none | local |
+| none | `tool skill install` (built, NEX-164) | none | local; writes the skill files |
+| none | `tool mcp [--allow-writes]` (built, NEX-174, ADR 0028) | the tools above | server on stdio |
 
 Merge is back as one guarded key (founder, 2026-10-04, NEX-163; built in NEX-167): `m` merges only when the merge line says ready, the repo's way, bound to the head shown. This replaces NEX-30's "merge is dropped". Labels and assignees stay out (NEX-163). Checkout waits for P2, with worktree-per-PR (NEX-34); it needs another key than `c`, which is comment. Key rule (founder, 2026-10-04, NEX-158): a lowercase letter acts on the chosen item, Shift and a letter opens a view (`A`, `L`, `C`); Ctrl and a letter switches something on or off (Ctrl-D drafts; founder, 2026-10-05, NEX-159). This table is the plan; what exists today, with its flags, JSON and exit statuses, is in `docs/specs/cli.md` and `ngt --help`. Each MCP tool runs its CLI command and returns its `--json` object (`docs/specs/cli.md`, "ngt mcp").
 
-Output rules for the CLI: human text on a TTY, JSON when piped; `--json` everywhere, `--ndjson` and `--fields` on the record commands; `NO_COLOR` turns colour off; errors as JSON on stderr with `code` and `remediation`; exit statuses in `docs/specs/cli.md`. The MCP tool list stays small and lazy-loaded; a short skill file and `AGENTS.md` teach agents the entry point and progressive `--help` discovery.
+Output rules for the CLI: human text on a TTY, JSON when piped; `--json` everywhere, `--ndjson` on the record commands, `--fields` on `activity`, `landed` and `search`; `NO_COLOR` turns colour off; errors as JSON on stderr with `code` and `remediation`; exit statuses in `docs/specs/cli.md`. The MCP tool list stays small and lazy-loaded; a short skill file and `AGENTS.md` teach agents the entry point and progressive `--help` discovery.
 
 ## Roadmap
 
@@ -162,7 +171,7 @@ Each box ends with a gate; the dogfood phase is the one that decides whether the
 
 **M0 — skeleton (week 1).** Cargo workspace with `core`, `proto`, `tui`, `cli`, `mcp`; CI with fmt, clippy, tests; cargo-dist config; README with the scope statement; CONTRIBUTING.md with the AI-contribution policy; issue templates; a decision log folder with the first ADRs (ratatui, rusqlite, polling).
 
-**M1 — vertical slice (weeks 2–3).** Read the `gh` token, fetch PRs where review is requested, write them to SQLite, render a list, Enter opens the PR detail, Esc returns. No config file, no themes, no writes. The `cli` crate exists only as an empty shell so the core stays front-end-agnostic; its commands come after launch.
+**M1 — vertical slice (weeks 2–3).** Read the `gh` token, fetch PRs where review is requested, write them to SQLite, render a list, Enter opens the PR detail, Esc returns. No config file, no themes, no writes. The `cli` crate exists only as an empty shell so the core stays front-end-agnostic; its commands come after launch. (History: the CLI was built before launch, from NEX-62 on.)
 
 **M2 — speed gates (week 4).** Automated tests for cold start under 100 ms from cache and keystroke-to-repaint under 16 ms; a test that fails if the render path awaits I/O; synchronized-output frames; terminal matrix smoke tests. These tests stay in CI forever.
 
@@ -184,7 +193,7 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)
 - FTS5 search over titles, bodies, comments and commit messages (NEX-32), after the change-flow work
 - `:xray pr` tree: built (NEX-33; founder decision 2026-10-23). Checkout: P2 with worktree-per-PR (NEX-34)
-- Core API shaped so the CLI can be added after launch without rework (stable IDs, serializable state)
+- Core API shaped so the CLI can be added after launch without rework (stable IDs, serializable state). History: done; the CLI and `ngt mcp` were built before launch (NEX-62, NEX-174)
 - Plain-Unicode fallback, no Nerd Font requirement
 
 **Dogfood (2 weeks).** Daily use by the founder before anyone else sees it. Exit criterion: reaching for it instead of the browser for the review queue on most days.
@@ -209,7 +218,7 @@ A feature is done when it passes every gate below, not when it works on the auth
 - [ ] CLI command has a golden JSON test, documented exit codes and a `--help` an agent can read
 - [ ] JSON field names and flags are additive relative to the last release (schema drift check)
 - [ ] Writes require `--confirm`; bulk writes print a dry-run first; a test proves both
-- [ ] Untrusted host text is tagged in `agent-context` output
+- [ ] Untrusted host text is tagged in agent output: `meta.untrusted_fields` and each row's `trust` (`agent-context` itself is planned, NEX-236)
 - [ ] A rate-limit response (403/429) never crashes the UI; backoff and a visible sync status instead
 - [ ] Keybinding and config changes are additive; removed ones print a deprecation hint for one release
 - [ ] An ADR exists for any new dependency or architectural choice

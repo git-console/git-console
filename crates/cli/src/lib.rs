@@ -106,6 +106,19 @@ impl Cli {
         self.json || self.feed_flags()
     }
 
+    /// The command sends a write: a review write or `ci rerun` with
+    /// `--confirm`. A dry run sends nothing.
+    pub fn confirms_write(&self) -> bool {
+        match &self.command {
+            Some(Command::Pr(p)) => p.write().is_some_and(|w| w.confirm.is_some()),
+            Some(Command::Ci(ngt_core::grammar::CiArgs {
+                action: Some(ngt_core::grammar::CiAction::Rerun(r)),
+                ..
+            })) => r.confirm.is_some(),
+            _ => false,
+        }
+    }
+
     fn options(&self) -> feeds::Options {
         feeds::Options {
             after: self.after.clone(),
@@ -334,10 +347,10 @@ where
     }
     let search = matches!(command, Command::Search(_));
     let next = matches!(command, Command::Next);
-    if next && paging {
+    if next && (cli.after.is_some() || cli.fields.is_some()) {
         return Err(Error::Usage(
-            "`next` prints the whole queue: --after, --fields and --limit work only with \
-             `activity`, `landed` and `search`"
+            "`next` prints the queue from the top: --limit N cuts it; --after and --fields \
+             work only with `activity`, `landed` and `search`"
                 .into(),
         ));
     }
@@ -523,7 +536,7 @@ where
                 Fetch::Nothing
             })
             .await?;
-            feeds::next(out, &src).await.map(Printed::from)
+            feeds::next(cli.limit, out, &src).await.map(Printed::from)
         }
         Command::Search(args) => {
             let src = source(Fetch::Nothing).await?;

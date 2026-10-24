@@ -14,8 +14,15 @@ expression: now
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "limit": {
+            "default": 30,
+            "description": "At most this many PRs.",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
           "sync": {
-            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "description": "Read GitHub first (costs rate limit).",
             "type": "boolean"
           }
         },
@@ -100,11 +107,11 @@ expression: now
         "additionalProperties": false,
         "properties": {
           "pr": {
-            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "description": "owner/repo#123, a PR URL or a stable pr: ID.",
             "type": "string"
           },
           "sync": {
-            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "description": "Read GitHub first (costs rate limit).",
             "type": "boolean"
           }
         },
@@ -208,11 +215,11 @@ expression: now
             "type": "integer"
           },
           "pr": {
-            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "description": "owner/repo#123, a PR URL or a stable pr: ID.",
             "type": "string"
           },
           "sync": {
-            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "description": "Read GitHub first (costs rate limit).",
             "type": "boolean"
           },
           "unresolved": {
@@ -302,9 +309,9 @@ expression: now
       "annotations": {
         "openWorldHint": false,
         "readOnlyHint": true,
-        "title": "PRs that change the same files"
+        "title": "Overlapping PRs"
       },
-      "description": "Open pull requests in the user's sections that change the same files, by repo and base branch, with GitHub's mergeable; PRs whose files are not known come apart. The cache only.",
+      "description": "Open PRs in the user's sections that change the same files, by repo and base branch, with GitHub's mergeable; PRs with unknown files come apart.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -382,7 +389,7 @@ expression: now
         ],
         "type": "object"
       },
-      "title": "PRs that change the same files"
+      "title": "Overlapping PRs"
     },
     {
       "annotations": {
@@ -395,11 +402,11 @@ expression: now
         "additionalProperties": false,
         "properties": {
           "pr": {
-            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "description": "owner/repo#123, a PR URL or a stable pr: ID.",
             "type": "string"
           },
           "sync": {
-            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "description": "Read GitHub first (costs rate limit).",
             "type": "boolean"
           }
         },
@@ -501,7 +508,7 @@ expression: now
             "type": "integer"
           },
           "pr": {
-            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "description": "owner/repo#123, a PR URL or a stable pr: ID.",
             "type": "string"
           }
         },
@@ -575,7 +582,7 @@ expression: now
         "readOnlyHint": true,
         "title": "Activity"
       },
-      "description": "Pushes, force pushes and merges in the user's repos, in the order ngt stored them; pass `end.next` as `after` to go on without gaps.",
+      "description": "Pushes, force pushes and merges in the user's repos, in the order ngt stored them; `after` goes on without gaps.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -588,7 +595,7 @@ expression: now
             "type": "string"
           },
           "fields": {
-            "description": "Only these row fields (`ngt schema` names them).",
+            "description": "Only these row fields (see `ngt schema`).",
             "items": {
               "type": "string"
             },
@@ -610,7 +617,7 @@ expression: now
             "type": "string"
           },
           "sync": {
-            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "description": "Read GitHub first (costs rate limit).",
             "type": "boolean"
           },
           "type": {
@@ -711,7 +718,7 @@ expression: now
         "additionalProperties": false,
         "properties": {
           "fields": {
-            "description": "Only these row fields (`ngt schema` names them).",
+            "description": "Only these row fields (see `ngt schema`).",
             "items": {
               "type": "string"
             },
@@ -726,7 +733,7 @@ expression: now
             "type": "string"
           },
           "sync": {
-            "description": "Read GitHub first (costs rate limit). Default: the cache only.",
+            "description": "Read GitHub first (costs rate limit).",
             "type": "boolean"
           }
         },
@@ -813,12 +820,12 @@ expression: now
         "readOnlyHint": true,
         "title": "Search"
       },
-      "description": "Cached pull requests (title, body, comments, commits) and landed commits that hold every term, best first. The cache only.",
+      "description": "Cached pull requests (title, body, comments, commits) and landed commits that hold every term, best first.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "fields": {
-            "description": "Only these row fields (`ngt schema` names them).",
+            "description": "Only these row fields (see `ngt schema`).",
             "items": {
               "type": "string"
             },
@@ -917,6 +924,75 @@ expression: now
       "annotations": {
         "openWorldHint": true,
         "readOnlyHint": true,
+        "title": "Sync from GitHub"
+      },
+      "description": "Reads GitHub into the local cache: the user's PR sections, then their repos' events and landings. Sends nothing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "sync",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {},
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "trust": {
+                  "type": "object"
+                },
+                "type": {
+                  "enum": [
+                    "section",
+                    "world",
+                    "resync"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "Sync from GitHub"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
         "title": "Plan a write"
       },
       "description": "What a review write or a CI re-run would send, with its plan_id. A dry run: it reads GitHub and sends nothing.",
@@ -951,7 +1027,7 @@ expression: now
             "type": "string"
           },
           "pr": {
-            "description": "A pull request: owner/repo#123, a PR URL or a stable pr: ID.",
+            "description": "owner/repo#123, a PR URL or a stable pr: ID.",
             "type": "string"
           },
           "thread": {

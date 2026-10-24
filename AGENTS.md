@@ -1173,6 +1173,19 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - The CLI's `FakeGitHub` (`crates/ngt/tests/cli.rs`) tells requests
   apart by their query and variables; a new query with an `id`
   variable is answered as the write context until it gets its own kind.
+- Write bodies (NEX-230) go through `review::check_body`, which refuses
+  what `text::hidden_in_sent_text` finds: what `clean` would change and
+  every other default-ignorable char (VS1–16 runs carry 4 bits each;
+  Hangul fillers are blank), except line breaks, tabs, one FE0E/FE0F
+  after a char that shows, a joiner between two visible non-ASCII
+  chars (emoji sequences, Persian) and the three subdivision flags.
+  `clean` alone would refuse 👩‍💻: it makes the joiner a space. `clean`
+  itself still keeps VS1–16 in host text (NEX-240).
+- In agent mode a CLI `--confirm` needs `NGT_ALLOW_WRITES=1` or
+  `[safety] agent_writes` (NEX-230; checked in `main.rs`, so `ngt mcp`
+  is not affected). An e2e test that sends with an agent variable set
+  must set it. The default `tools/list` holds 13,110 of its 13,312
+  bytes (ADR 0028); a tool's `title` may change, its hints may not.
 - (removed)
 - To squash a branch into one commit, reset onto the main you merged
   (`git reset --soft $(git merge-base HEAD origin/main)`), never onto

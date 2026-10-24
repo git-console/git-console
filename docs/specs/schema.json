@@ -544,6 +544,10 @@
               "description": "`owner/repo#n`.",
               "type": "string"
             },
+            "pr_id": {
+              "description": "The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a\nrename (NEX-230).",
+              "type": "string"
+            },
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -569,6 +573,7 @@
             "account",
             "read_at_ms",
             "pr",
+            "pr_id",
             "head",
             "checks_at_ms",
             "checks_complete",
@@ -801,6 +806,10 @@
             "pr": {
               "type": "string"
             },
+            "pr_id": {
+              "description": "The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a\nrename (NEX-230).",
+              "type": "string"
+            },
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -826,6 +835,7 @@
             "account",
             "read_at_ms",
             "pr",
+            "pr_id",
             "head",
             "confirm",
             "plan_id",
@@ -3385,6 +3395,10 @@
             "pr": {
               "type": "string"
             },
+            "pr_id": {
+              "description": "The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a\nrename (NEX-230).",
+              "type": "string"
+            },
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -3432,6 +3446,7 @@
             "account",
             "read_at_ms",
             "pr",
+            "pr_id",
             "synced_at_ms",
             "threads_total",
             "threads_complete",
@@ -3584,6 +3599,10 @@
             "pr": {
               "type": "string"
             },
+            "pr_id": {
+              "description": "The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a\nrename (NEX-230).",
+              "type": "string"
+            },
             "read_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -3609,6 +3628,7 @@
             "account",
             "read_at_ms",
             "pr",
+            "pr_id",
             "head",
             "confirm",
             "plan_id",
@@ -4599,6 +4619,10 @@
               "description": "`open`, `closed` or `merged`.",
               "type": "string"
             },
+            "trust": {
+              "$ref": "#/$defs/Trust",
+              "description": "`failed_checks` is host text (NEX-230)."
+            },
             "verdict": {
               "description": "The `pr status` verdict.",
               "type": "string"
@@ -4612,7 +4636,8 @@
             "failed_checks",
             "verdict",
             "newest_review_ms",
-            "newest_comment"
+            "newest_comment",
+            "trust"
           ],
           "type": "object"
         }
@@ -5086,6 +5111,12 @@
           "remediation": {
             "description": "What to do next, when ngt knows. For an agent's usage error: the\ncommand's full help. Left out, never `null`, when there is none.",
             "type": "string"
+          },
+          "retry_after_secs": {
+            "description": "For `rate_limited`: the seconds GitHub asked to wait before the\nnext request (NEX-230). Left out for every other code.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [

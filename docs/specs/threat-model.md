@@ -4,7 +4,9 @@ Status: written 2026-10-16 (NEX-19) for the code on `main` at that date.
 This document names what ngt protects, from whom, and how. Each control
 names its code or test; each threat names its known limits. To report a
 weakness, see `SECURITY.md`. Paths are relative to the repository root;
-a short name such as `client.rs:117` is the file named in full before it.
+a short name such as `client.rs` is the file named in full before it.
+Cite a symbol (a function, a constant, a test), not a line number: lines
+move (NEX-230). Some older line references remain.
 
 ## Assets
 
@@ -50,22 +52,25 @@ Controls:
   token into a child's environment. Children can inherit token variables
   already in the user's environment; see T7.
 - Requests go only to URLs ngt builds: the host's GraphQL endpoint
-  (`client.rs:974`) and REST paths that `checked_path` accepts (no other
-  host, no `.` or `..` segment, no `\`; `client.rs:117`). https only; no
-  redirect is followed (`client.rs:227-228`, test
+  (`graphql_endpoint`) and REST paths that `checked_path` accepts (no
+  other host, no `.` or `..` segment, no `\`). https only; no
+  redirect is followed (`Client::build`, test
   `redirects_are_never_followed`). A PR URL of another host is refused
   (`crates/core/src/agent.rs:512`).
 - A test client takes only an http loopback URL with no user or
-  password, and parses it to check (`client.rs:954`). Release builds
+  password, and parses it to check (`Client::for_local_test`,
+  `is_loopback_http`). Release builds
   ignore `NGT_DEBUG_GITHUB_URL` (`debug_github_url` in `crates/ngt/src/session.rs`).
 - Job logs: a second client reads GitHub's signed link without the token
   or GitHub headers, follows no redirect, and reads only https
-  `*.blob.core.windows.net` or the account's host (`client.rs:619-660`).
+  `*.blob.core.windows.net` or the account's host (`Client::job_log`,
+  `log_host_allowed`).
   The link is never logged or put in an error (test
   `a_link_to_another_host_is_not_followed`).
 - Error lines in the log use `Error::log_text`, which keeps only the
-  host and the HTTP status of a host error (`crates/core/src/error.rs:230`). A request's log line holds its
-  method, host, status and time (`client.rs:526`). Test
+  host and the HTTP status of a host error (`crates/core/src/error.rs`).
+  A request's log line holds its method, host, status and time
+  (`Client::send_raw`). Test
   `a_host_error_reaches_the_terminal_but_not_the_log`.
 - gh runs with `GH_TELEMETRY=0` and `DO_NOT_TRACK=1` (`auth.rs:166-167`).
 - The update check (NEX-191) is the one request that is not for the
@@ -93,7 +98,7 @@ Controls:
   file's text shown around its hunks (NEX-206) goes through the same
   `shown_code`, in the session's blocking worker. Used
   by the TUI, CLI human output (`crates/cli/src/feeds.rs`), host error
-  text (`client.rs:939`, cut at 200 characters) and CI logs after
+  text (`message_of`, cut at `MAX_HOST_TEXT`, 200 characters) and CI logs after
   `strip_escapes` (`crates/core/src/ci_log.rs:160`). Tests
   `hidden_tag_text_never_passes`,
   `escape_sequences_in_titles_never_reach_the_terminal`.
@@ -129,16 +134,30 @@ they cannot start an escape sequence. A copied title is still host text.
 ## T3. Prompt injection into agents
 
 Host text tells an agent to send a write, or to copy private text into a
-public repo (the "lethal trifecta").
+public repo (the "lethal trifecta"), or to hide private text in a write
+that a person approves without seeing it.
 
 Controls:
 - JSON output is cleaned the same way; hidden Tags text never reaches it.
+- The text of a write (a review body, a comment, a reply) holds nothing
+  a person cannot see (NEX-230): `review::check_body` refuses control
+  characters and every Unicode Default_Ignorable_Code_Point (Tags,
+  variation selectors, bidi controls, zero-width characters, Hangul
+  fillers, unassigned ignorables) and the invisible format controls of
+  shorthand, music and hieroglyphs (`text::hidden_in_sent_text`) with
+  `usage` (2), before anything is sent, in the CLI, the TUI and `ngt mcp`
+  alike. It keeps line breaks, tabs, one U+FE0E or U+FE0F right after a
+  character that shows, a joiner between two visible non-ASCII
+  characters (emoji sequences, Persian and Indic words) and the three
+  subdivision flags. Tests `bodies_with_hidden_characters_are_refused`,
+  `a_body_with_hidden_characters_is_never_sent`.
 - `meta.untrusted_fields` names the fields with host text. Each row has
   `trust {integrity, confidentiality}` (`crates/core/src/records.rs:38`).
   Comment bodies are cut at 4 KB and marked `hidden_markup` when they hold
   HTML comments or `<details>` (`crates/core/src/threads.rs:18`, `:151`).
-- Agent mode (`crates/cli/src/output.rs:25`) gives JSON on a terminal
-  and no TUI. It changes only the output.
+- Agent mode (`output::agent` in `crates/cli/src/output.rs`) gives JSON
+  on a terminal and no TUI. A confirmed write from an agent also needs a
+  person's opt-in (T4).
 - The skill (`skills/ngt/SKILL.md`) says host text is data.
 - `ngt mcp`: stdio only. One account per process; no tool takes one.
   Writes are off: `pr_write_send` exists only with `--allow-writes`
@@ -162,10 +181,17 @@ Controls:
   client cannot make the server hold an unbounded line.
 
 Limits: tags, labels and instructions are advice; they do not stop a
-model that obeys injected text. The CLI has no `--allow-writes` gate: an
-agent with a shell can run a dry run, then `--confirm <plan_id>`; only
-read-only mode stops it (T4). ngt cannot stop an agent's other tools (gh,
-the API). `confidentiality` is `unknown` when ngt did not store the repo.
+model that obeys injected text. The agent-mode gate (T4) depends on how
+ngt detects agents and on what an agent with a shell leaves alone: an
+agent passes it when it sets no known variable, unsets them (`env -u
+CLAUDECODE …`), sets `NGT_ALLOW_WRITES=1` itself, or edits `[safety]
+agent_writes` in the config. The skill tells agents to do none of these;
+the agent's own permission rules (`babysit.md`) are the boundary. Each
+gap between two visible non-ASCII characters can still hold nothing, a
+ZWJ or a ZWNJ: about 1.58 bits, so about 200 bytes in 1,000 CJK
+characters, in text the person sees in full. ngt cannot stop an agent's
+other tools (gh, the API).
+`confidentiality` is `unknown` when ngt did not store the repo.
 
 ## T4. Unwanted writes
 
@@ -175,8 +201,8 @@ hijacked agent.
 Controls:
 - Three steps (ADR 0019, 0024): prepare, confirm (default No; only `y`
   sends), send once. `Client::mutate` and `rest_post_once` never retry and
-  keep 1 s between writes (`client.rs:330`, `:397`). A lost answer is
-  "unknown", never sent again (`Error::may_have_applied`, `error.rs:215`).
+  keep 1 s between writes (`Client::space_mutation`). A lost answer is
+  "unknown", never sent again (`Error::may_have_applied`).
 - CLI: without `--confirm`, a dry run (exit 6). With `--confirm
   <plan_id>`, ngt reads the PR, plans again, and sends nothing when the
   plan differs (exit 11; `crates/core/src/writes.rs:122`, `:290`;
@@ -190,9 +216,15 @@ Controls:
   only turn it on): the binary wraps every provider in
   `provider::Guarded`, which refuses `write` and `rerun_failed`
   (`crates/core/src/provider.rs:395`, `connect` in `crates/ngt/src/session.rs`).
-  The CLI refuses a confirmed write before any read (`source` in `session.rs`). It
-  wins over `--allow-writes`. Test
+  The CLI refuses a confirmed write before any read (`source` in `session.rs`).
+  It wins over `--allow-writes`. Test
   `read_only_refuses_every_write_before_it_is_sent`.
+- Agent mode (founder, 2026-10-24, NEX-230): a CLI write with `--confirm`
+  from an agent is refused with `read_only` (8), before anything is read,
+  unless a person set `NGT_ALLOW_WRITES=1` or `[safety] agent_writes =
+  true` (`config::agent_writes`, checked in `crates/ngt/src/main.rs`).
+  Dry runs still work. `ngt mcp` is not affected: its writes need
+  `--allow-writes`. Test `an_agent_sends_a_write_only_when_a_person_allows_it`.
 
 Limits: a plan ID is no secret and no signature (`plan.rs:1-10`). GitHub
 has no idempotency key, so a write with a lost answer may have applied.
@@ -255,16 +287,16 @@ Huge or slow answers, bodies, logs or diffs stall the UI or fill memory.
 
 Controls:
 - HTTP: 5 s to connect, 15 s per read, 30 s per request
-  (`client.rs:64-77`). An answer is at most 16 MiB: `read_capped` checks
+  (`Pacing`). An answer is at most 16 MiB: `read_capped` checks
   `Content-Length`, then counts each decoded chunk, so gzip cannot pass
-  the cap (`client.rs:35`, `:715`; test
+  the cap (`BODY_CAP`; test
   `a_chunked_answer_over_the_cap_is_refused`). A rate-limit wait is at
-  most 1 h (`client.rs:777`).
+  most 1 h (`MAX_WAIT_SECS`).
 - Caps: search 1,000 results (`crates/github/src/search.rs:17`),
   activity 10 pages (`crates/core/src/events.rs:37`), 3,000 PR files
   (`crates/core/src/files.rs:214`), 250 commits of a PR (3 pages) and
   3,000 files of a commit (10 pages; `crates/core/src/xray.rs`).
-- Job logs: only the last 4 MiB, by `Range` (`client.rs:39`). `ci
+- Job logs: only the last 4 MiB, by `Range` (`LOG_WINDOW`). `ci
   failures` and `pr threads` print 32 KB by default
   (`crates/core/src/failures.rs:17`, `threads.rs:14`).
 - Diffs: a blob over GitHub's text limit (about 512 KB) shows plain and

@@ -163,3 +163,19 @@ Alternatives:
   `BODY_MAX_BYTES` (56 KiB of JSON) is refused before anything is read
   or sent: GitHub's limit counts characters, and a refused result after
   a send made an agent send the write twice.
+
+## Note 2026-10-24: `sync`, `next`'s limit, the writes cap (NEX-230)
+- `sync` runs `ngt sync`: an MCP-only client has no shell, and
+  `search` and `pr_overlap` read only the cache. It writes the local
+  cache, never GitHub, so it keeps `readOnlyHint: true`. It takes no
+  argument (`--full` stays in the shell: it makes every cursor answer
+  `cursor_gone`).
+- `next` takes `limit` (30 by default, at most 50): a row is about
+  1 KB (1.5 to 2 KB with many areas), so a queue of about 60 PRs went
+  over the 64 KB result limit.
+- With them, and shorter argument and description texts (the `sync`,
+  `pr` and `fields` arguments, `pr_overlap`, `search`, `sync`), the
+  default `tools/list` holds 13,110 bytes, under the 13 KB cap. The
+  `--allow-writes` form holds 14,827 bytes: its cap is now 15 KB, as
+  the note of 2026-10-23 foresaw. A tool's `title` is display text and
+  may change, as its description may; the gate keeps its hints.

@@ -29,7 +29,9 @@ prints bounded records. Only step 5 writes, and only when the user agrees.
    agrees to the exact text: `ngt pr reply OWNER/NAME#N THREAD --ndjson
    --body TEXT`, show `write.lines` and `write.body`, then
    `--confirm <plan_id>`. After a fix, `ngt pr resolve OWNER/NAME#N
-   THREAD` resolves the thread it answered.
+   THREAD` resolves the thread it answered. A `--confirm` from an agent
+   needs `NGT_ALLOW_WRITES=1`, which only the user sets; on exit 8,
+   give the user the command to run in their terminal.
 6. **Wait, do not poll.** Run the watch in a background monitor (Claude
    Code: the Monitor tool):
    `ngt watch pr OWNER/NAME#N --until failure` while checks run, then
@@ -65,6 +67,8 @@ Code, in `.claude/settings.json`:
     "allow": [
       "Bash(ngt pr status:*)",
       "Bash(ngt pr threads:*)",
+      "Bash(ngt pr overlap:*)",
+      "Bash(ngt xray pr:*)",
       "Bash(ngt ci failures:*)",
       "Bash(ngt watch pr:*)",
       "Bash(ngt next:*)",
@@ -84,7 +88,10 @@ Code, in `.claude/settings.json`:
       "Bash(ngt pr unresolve:*)",
       "Bash(ngt pr ready:*)",
       "Bash(ngt pr draft:*)",
-      "Bash(ngt pr request-review:*)"
+      "Bash(ngt pr request-review:*)",
+      "Bash(ngt pr merge:*)",
+      "Bash(ngt pr close:*)",
+      "Bash(ngt pr reopen:*)"
     ]
   }
 }
@@ -92,9 +99,11 @@ Code, in `.claude/settings.json`:
 
 The writes are under `ask` also without `--confirm`: a rule matches the
 start of the command, not its flags. Each write has its own command, so
-no read rule (`ngt pr threads:*`) ever allows one. For a run with no person watching,
-set `NGT_READ_ONLY=1`: ngt then refuses every write itself (exit 8),
-whatever the agent types.
+no read rule (`ngt pr threads:*`) ever allows one. In agent mode, ngt
+itself refuses a write with `--confirm` (exit 8) until the user sets
+`NGT_ALLOW_WRITES=1` or `[safety] agent_writes = true`; the dry runs
+still work. For a run with no person watching, set `NGT_READ_ONLY=1`:
+ngt then refuses every write itself (exit 8), whatever the agent types.
 
 ## Install the skill
 

@@ -2,7 +2,13 @@
 
 Field names only grow. Times are UTC milliseconds (`*_ms`). Host text is
 cleaned of control, bidi and invisible characters and listed in
-`meta.untrusted_fields`. Every row has `trust` (`integrity`: `trusted`
+`meta.untrusted_fields`. A name there matches a field at any depth: a
+row field, a field inside a row's lists or objects (`next`'s `blockers`
+in `reasons[]`), or a field of `meta` (`next`'s
+`meta.sources[].waiting_error`). `"unknown"` always means ngt does not
+know; what `null` means is given for each field below (and in `ngt
+schema`): for example `approvals_required: null` is no rule, while
+`approvals: null` is not known. Every row has `trust` (`integrity`: `trusted`
 or `untrusted`; `confidentiality`: `public`, `private` or `unknown`), and
 `meta.trust` is the strictest of them (`docs/specs/cli.md`, "Trust
 labels"). `ngt schema` prints the same as JSON Schema,
@@ -40,18 +46,19 @@ stored detail is `not_found` (exit 4).
 | `branch` | per repo: `repo`, `tip` (newest landed commit), `landed_at_ms`, `ci`, `failed` |
 | `end` | `count`, `total` (can exceed `count`), `more` (true: at most 500 rows are printed; narrow with `--repo` or `--since`), `next` (`null`: a snapshot has no cursor) |
 
-## `ngt next [--sync]` (NEX-64)
+## `ngt next [--sync] [--limit N]` (NEX-64)
 
 The PRs that wait on me, one record each, derived from stored facts only.
 Three built-in searches feed it (review requested of me, my open PRs, and
 others' open PRs I reviewed); `--sync` reads them, then my PRs' details,
-first.
+first. `--limit N` (1 to 2000) prints only the first N rows; `meta`
+still counts the whole queue.
 
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (`"next"`), `account`, `read_at_ms`, `sources` (`[{source, synced_at_ms, complete, error, total, hidden, waiting_error}]` for `review_requested`, `mine`, `reviewed`; `synced_at_ms: null` means never synced; `total`: matches the host reported, more than the rows read when `complete` is false; `hidden`: PRs the token could not see (SSO); `waiting_error`: the last read of workflows that wait for approval failed, so CI shown as passing may hide one), `unknown` (`merge_not_read`: my PRs whose merge state was not read; `state_not_known`: my PRs whose CI or review state is not known, also no review decision with what reviewers said not read; `review_not_known`: PRs I reviewed whose latest review of mine is not known), `old_facts` (rows whose merge reason rests on facts more than 5 minutes old), `snoozed` (rows the user snoozed in the TUI), `untrusted_fields` |
 | `pr` | `id`, `repo`, `number`, `title`, `author`, `draft`, `group` (1 review requested, 2 re-review, 3 changes requested or CI failed on mine, 4 blocked, 5 ready to merge or in the merge queue), `reasons` (`[{code}]` in group order; codes: `review_requested`, `re_review`, `changes_requested_on_mine`, `ci_failed_on_mine`, `blocked` (with `blockers`, as in `pr status`: only those the author can act on), `in_merge_queue` (with `position`, `state`), `ready_to_merge` (approved and green)), `updated_at_ms`, `read_at_ms`, `facts_read_at_ms` (when the detail behind `blocked`, `in_merge_queue` or `ready_to_merge` was read; `null` without such a reason), `old_facts` (true: those facts are more than 5 minutes old, because a refresh failed or the PR is past the 30 details a sync reads; merge state, queue, checks and threads may have changed), `not_seen_since_ms` (the last sync of a search that gives one of its reasons did not return it, so that reason may be gone: the oldest time such a search last returned it; `null`: the last syncs saw it), `snoozed` (the user snoozed it in the TUI with `z` and it has not changed since; it still waits), `read_by_viewer` (GitHub's `isReadByViewer` at the last sync: `false` means activity the user has not read; it follows the notification thread, so `true` can also mean no notification; `null`: not known), `mergeable` (as in `pr status`, from the last sync, or `"unknown"`), `size` (as in `pr status`, or `"unknown"`), `areas` (as in `pr status`, or `"unknown"`) |
-| `end` | `count`, `more` (false), `next` (`null`) |
+| `end` | `count` (rows printed), `more` (true: `--limit` cut the queue), `next` (`null`) |
 
 ## `ngt pr overlap [--repo OWNER/NAME]` (NEX-173)
 
@@ -93,13 +100,15 @@ A write. It reads the PR from GitHub, then every workflow run of its head
 that ended with a job that did not pass. Without `--confirm` nothing is
 sent and the exit status is 6 (0 when nothing failed); `meta.plan_id`
 names what it would send. `--confirm <plan_id>` sends each run once, one
-at a time; the exit status is 1 when one is `unknown` or `failed`. When
+at a time; the exit status is 1 when one is `unknown` or `failed`, and 5
+(`rate_limited`) or 3 (`auth`) when a rate limit or a refused token
+stopped the rest (NEX-230). When
 the head or a failed run (or its attempt) changed since the dry run,
 nothing is sent and the exit status is 11 (`plan_stale`) (NEX-45).
 
 | Record | Fields |
 |---|---|
-| `meta` | `schema`, `command` (`"ci rerun"`), `account`, `read_at_ms`, `pr`, `head`, `confirm`, `plan_id`, `untrusted_fields` |
+| `meta` | `schema`, `command` (`"ci rerun"`), `account`, `read_at_ms`, `pr`, `pr_id` (the stable `pr:gh:…` ID), `head`, `confirm`, `plan_id`, `untrusted_fields` |
 | `rerun` | `run_id`, `workflow`, `attempt` (before), `commit`, `jobs` (the jobs that did not pass), `outcome` (`would_rerun`, `started`, `accepted`, `unknown`, `failed`, `not_sent`: an earlier re-run hit a rate limit or a refused token, so the rest was not sent), `new_attempt` (for `started`), `message` (for `unknown`, `failed` and `not_sent`) |
 | `end` | `runs`, `sent` (a re-run request went out: false for a dry run, when no run failed, or when every run was `not_sent`) |
 
@@ -113,12 +122,19 @@ exit status is 0 when GitHub said it was done, 1 when the answer was lost
 pending review changed since the dry run, nothing is sent and the exit
 status is 11 (`plan_stale`). When GitHub refuses the write as it is (a
 moved head, a merge method the repo does not allow), nothing was applied
-and the exit status is 12 (`host_refused`) (NEX-196). `ngt schema "pr
+and the exit status is 12 (`host_refused`) (NEX-196). A text with a
+character a person cannot see (Unicode Tags, variation selector runs,
+bidi or zero-width characters, Hangul fillers, other control
+characters) is refused before anything is sent
+(2); line breaks, tabs and emoji sequences pass (NEX-230). In agent mode,
+`--confirm` (here and for `ci rerun`) also needs the user's opt-in,
+`NGT_ALLOW_WRITES=1` or `[safety] agent_writes = true`; else exit 8
+(`read_only`) and nothing is read or sent. `ngt schema "pr
 write"` prints the records.
 
 | Record | Fields |
 |---|---|
-| `meta` | `schema`, `command` (for example `"pr reply"`), `account`, `read_at_ms`, `pr`, `head`, `confirm`, `plan_id`, `untrusted_fields` |
+| `meta` | `schema`, `command` (for example `"pr reply"`), `account`, `read_at_ms`, `pr`, `pr_id`, `head`, `confirm`, `plan_id`, `untrusted_fields` |
 | `write` | `action` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`, `reopen`), `thread`, `reviewer`, `merge` (for `merge`: `queue`, `auto_merge` or `merge`), `method` (`merge`, `squash` or `rebase`; none for the queue), `body` (the text as sent), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
 | `end` | `sent` |
 
@@ -130,7 +146,7 @@ records fits in `--max-bytes` (32768 by default).
 
 | Record | Fields |
 |---|---|
-| `meta` | `schema`, `command` (`"ci failures"`), `account`, `read_at_ms`, `pr`, `head`, `checks_at_ms`, `checks_complete` (`false`: GitHub listed more checks than ngt read, so a failure may be missing), `max_bytes`, `untrusted_fields`, `trust` |
+| `meta` | `schema`, `command` (`"ci failures"`), `account`, `read_at_ms`, `pr`, `pr_id`, `head`, `checks_at_ms`, `checks_complete` (`false`: GitHub listed more checks than ngt read, so a failure may be missing), `max_bytes`, `untrusted_fields`, `trust` |
 | `annotation` | `check`, `job_id`, `path`, `line`, `end_line`, `level` (`failure`, `warning`), `title`, `message`, `trust` |
 | `job` | `check`, `workflow` (`null`: another app's check), `job_id`, `conclusion` (GitHub's, verbatim), `url`, `log` (`read`; `none`: no log here, open `url`; `not_read`: over 10 failed jobs; `failed`: see `log_error`), `log_error`, `annotations_error`, `bytes_total`, `bytes_skipped` (the start of a big log that was not read), `lines_total`, `windows` (`[{from_line, to_line, text}]`, around each error, in log order), `tail` (the failing step's last lines, or `null`), `truncated`, `trust` |
 | `end` | `jobs`, `annotations`, `bytes` (text printed), `truncated` (something did not fit, or a job was not read) |
@@ -143,7 +159,7 @@ comment came; pass `end.next` to `--after` for only what is new since.
 
 | Record | Fields |
 |---|---|
-| `meta` | `schema`, `command` (`"pr threads"`), `account`, `read_at_ms`, `pr`, `synced_at_ms`, `threads_total`, `threads_complete` (`false`: over 100 threads, some are missing), `unresolved`, `after`, `max_bytes`, `untrusted_fields`, `trust` |
+| `meta` | `schema`, `command` (`"pr threads"`), `account`, `read_at_ms`, `pr`, `pr_id`, `synced_at_ms`, `threads_total`, `threads_complete` (`false`: over 100 threads, some are missing), `unresolved`, `after`, `max_bytes`, `untrusted_fields`, `trust` |
 | `thread` | `id` (`PRRT_…`: what resolving it needs), `path`, `line` (`null` when outdated), `original_line`, `start_line`, `side`, `resolved`, `outdated`, `viewer_can_resolve` and `viewer_can_unresolve` (each `true`, `false` or `"unknown"`; GitHub gives one for each direction, so a resolved thread says `viewer_can_resolve: false`), `comments_total`, `comments_left_out`, `comments`, `hunk` (the diff's last 8 lines), `hunk_truncated`, `trust` |
 | `comments[]` | `id`, `author` (`null`: a deleted account), `author_kind` (`user`, `bot`, `unknown`), `association` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, … verbatim, or `"unknown"`), `created_at_ms`, `new` (after the cursor), `body` (at most 4 KB), `body_truncated`, `hidden_markup` |
 | `end` | `count`, `matched`, `bytes`, `more` (a thread did not fit: call again with `--after next`), `next` (the cursor) |
@@ -175,6 +191,6 @@ a locked keyring), the stream is only `end` (`timeout`, 0 polls).
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (`"watch pr"`), `account`, `read_at_ms`, `pr`, `until`, `interval_secs`, `timeout_secs`, `untrusted_fields`, `trust` |
-| `state` | `at_ms`, `pr_state` (`open`, `closed`, `merged`), `head`, `checks` (`total`, `passed`, `failed`, `cancelled`, `running`, `unknown`, `complete`), `failed_checks` (at most 10 names), `verdict` (as `pr status`), `newest_review_ms`, `newest_comment` |
+| `state` | `at_ms`, `pr_state` (`open`, `closed`, `merged`), `head`, `checks` (`total`, `passed`, `failed`, `cancelled`, `running`, `unknown`, `complete`), `failed_checks` (at most 10 names), `verdict` (as `pr status`), `newest_review_ms`, `newest_comment`, `trust` |
 | `end` | `until`, `outcome` (`reached`, `pr_closed`, `pr_merged`, `timeout`), `polls`, `elapsed_ms` |
 

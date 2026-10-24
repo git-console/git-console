@@ -207,18 +207,25 @@ pub async fn search(
     Ok(render(out, meta, rows, end, None))
 }
 
-/// The PRs that wait on me (NEX-64), others first.
-pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
+/// The PRs that wait on me (NEX-64), others first; with `limit`, only
+/// the first rows (NEX-230: an MCP result must stay small).
+pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result<String> {
     use ngt_core::next::snooze;
     use ngt_core::text::clean;
+    if limit.is_some_and(|n| !(1..=agent::MAX_LIMIT).contains(&n)) {
+        return Err(Error::Usage(format!(
+            "--limit must be 1 to {}",
+            agent::MAX_LIMIT
+        )));
+    }
     let inputs = src.cache.next_inputs(ngt_core::session::LIST_LIMIT).await?;
     let q = ngt_core::next::derive(inputs, src.now_ms);
+    let shown = limit.unwrap_or(usize::MAX).min(q.rows.len());
     // The TUI's snoozes (NEX-120): read, never changed here. A file that
     // cannot be read counts as none: every PR shows as awake.
     let snoozes = snooze::read(snooze::file(&src.state_dir, src.cache.account())).await;
     if out == OutputMode::Human {
-        let mut lines: Vec<String> = q
-            .rows
+        let mut lines: Vec<String> = q.rows[..shown]
             .iter()
             .map(|r| {
                 let reasons: Vec<&str> = r.reasons.iter().map(|x| x.code()).collect();
@@ -290,6 +297,9 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
         if never > 0 || u.merge_not_read > 0 || old > 0 || failed > 0 {
             notes.push("run with --sync".into());
         }
+        if shown < q.rows.len() {
+            notes.push(format!("{shown} shown"));
+        }
         lines.push(format!(
             "{} PRs wait on you{} · from the cache · {}",
             q.rows.len(),
@@ -303,8 +313,7 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
         return Ok(lines.join("\n"));
     }
     let vis = src.cache.visibility().await?;
-    let rows = q
-        .rows
+    let rows = q.rows[..shown]
         .iter()
         .map(|r| agent::next_row(r, src.now_ms, &vis, &snoozes))
         .collect();
@@ -312,7 +321,7 @@ pub async fn next(out: OutputMode, src: &Source) -> Result<String> {
         out,
         agent::next_meta(&src.account, &q, src.now_ms, &vis, &snoozes),
         rows,
-        agent::next_end(&q),
+        agent::next_end(shown, shown < q.rows.len()),
         None,
     ))
 }
@@ -1295,6 +1304,11 @@ mod tests {
         };
         let report = |confirm: bool, outcomes: [Option<RerunOutcome>; 2]| agent::RerunReport {
             pr_ref: pr_ref.clone(),
+            pr_id: ngt_proto::PrId {
+                host: ngt_proto::Host::github_com(),
+                repo_db_id: 1,
+                number: 7,
+            },
             head: "a".repeat(40),
             confirm,
             plan_id: "p1.aaaaaaaaaaaa.0123456789abcdef".into(),
@@ -1302,6 +1316,7 @@ mod tests {
                 (plan(11, "Lint", &["lint", "vet"]), outcomes[0].clone()),
                 (plan(12, "Tests", &["test (linux)"]), outcomes[1].clone()),
             ],
+            stopped: None,
         };
         let dry = rerun(
             &report(false, [None, None]),

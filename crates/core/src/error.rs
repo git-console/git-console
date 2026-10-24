@@ -25,7 +25,8 @@ pub enum ErrorCode {
     Internal,
     /// An agent's cursor points into history ngt no longer holds (NEX-62).
     CursorGone,
-    /// A write in read-only mode (NEX-82). Nothing was sent.
+    /// A write in read-only mode (NEX-82), or a confirmed write from an
+    /// agent that no person allowed (NEX-230). Nothing was sent.
     ReadOnly,
     /// `watch`: the PR closed or merged before the state came (NEX-81).
     /// An exit status, not an error: the `end` record says it.
@@ -202,6 +203,13 @@ pub enum Error {
     /// Read-only mode refused a write before it was sent (NEX-82).
     #[error("read-only mode: ngt sends no writes; nothing was sent")]
     ReadOnly,
+    /// In agent mode, a confirmed write that no person allowed (NEX-230,
+    /// founder 2026-10-24). Code `read_only`: writes are off for this
+    /// caller. Nothing was read or sent.
+    #[error(
+        "agent mode: ngt sends a write from an agent only when a person allows it; nothing was sent"
+    )]
+    AgentWrites,
     /// `--confirm <plan_id>` no longer matches the write (NEX-45).
     #[error("{0}")]
     PlanStale(String),
@@ -281,7 +289,7 @@ impl Error {
             Self::NotImplemented(_) => ErrorCode::NotImplemented,
             Self::Internal(_) => ErrorCode::Internal,
             Self::CursorGone(_) => ErrorCode::CursorGone,
-            Self::ReadOnly => ErrorCode::ReadOnly,
+            Self::ReadOnly | Self::AgentWrites => ErrorCode::ReadOnly,
             Self::PlanStale(_) => ErrorCode::PlanStale,
         }
     }
@@ -310,7 +318,13 @@ impl Error {
             Self::CursorGone(_) => {
                 Some("List again without --after, then go on from the new `next` cursor.".into())
             }
-            Self::RateLimited { .. } => Some("Wait and try again; ngt retries on its own.".into()),
+            // Only the TUI waits and tries again by itself; a command
+            // stops (NEX-230).
+            Self::RateLimited { .. } => Some(
+                "Wait the seconds the message names (`retry_after_secs` in the JSON error), \
+                 then run the command again."
+                    .into(),
+            ),
             Self::Network { .. } => {
                 Some("Check your connection, or https://www.githubstatus.com.".into())
             }
@@ -328,6 +342,13 @@ impl Error {
             Self::ReadOnly => Some(
                 "To write, unset NGT_READ_ONLY and remove `read_only = true` from `[safety]` in \
                  the config."
+                    .into(),
+            ),
+            Self::AgentWrites => Some(
+                "Show the user the dry run and let them decide. Only the user can allow an \
+                 agent's writes: they set NGT_ALLOW_WRITES=1 in the agent's environment, or \
+                 `agent_writes = true` under `[safety]` in the config. Never set it yourself. \
+                 Or the user runs the command with --confirm in a terminal."
                     .into(),
             ),
             Self::Io { .. } => Some(
@@ -358,6 +379,17 @@ impl Error {
                  directory."
                     .into(),
             ),
+        }
+    }
+
+    /// How long the host asked to wait, for a rate limit (the JSON
+    /// error's `retry_after_secs`, NEX-230).
+    pub fn retry_after_secs(&self) -> Option<u64> {
+        match self {
+            Self::RateLimited {
+                retry_after_secs, ..
+            } => Some(*retry_after_secs),
+            _ => None,
         }
     }
 
@@ -479,6 +511,7 @@ mod tests {
             Error::Internal("a bug".into()),
             Error::CursorGone("old".into()),
             Error::ReadOnly,
+            Error::AgentWrites,
             Error::PlanStale("moved".into()),
             Error::CacheReplaced,
         ];
@@ -498,6 +531,7 @@ mod tests {
                 | Error::Internal(_)
                 | Error::CursorGone(_)
                 | Error::ReadOnly
+                | Error::AgentWrites
                 | Error::PlanStale(_)
                 | Error::CacheReplaced => {}
             }
