@@ -62,11 +62,13 @@ cycle() {
   keys j k
 }
 
-# Wakeups while ngt idles, over 10 seconds: macOS counts idle wakeups
-# (top's IDLEW over two samples), Linux context switches.
+# Wakeups while ngt idles, over 10 seconds: macOS counts idle wakeups,
+# Linux context switches. top's IDLEW is a total since the process
+# started: take the difference of its two samples (NEX-221).
 idle_wakeups() {
   if [ "$(uname)" = Darwin ]; then
-    top -l 2 -s 10 -pid "$1" -stats idlew | tail -1 | tr -d ' '
+    top -l 2 -s 10 -pid "$1" -stats idlew |
+      awk '/^IDLEW/ {getline; gsub(/[ +]/, ""); v[n++] = $0} END {print v[1] - v[0]}'
   else
     local a b
     a=$(awk '/ctxt_switches/ {n += $2} END {print n}' "/proc/$1/status")

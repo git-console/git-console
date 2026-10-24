@@ -181,9 +181,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   58 MB with no growth, 0.64 CPU s a minute (median), cache 2.7 to
   8.1 MB, WAL at most 1.8 MB. 2,555 frames, p95 2.7 ms; the 23 over
   16 ms all spent it writing to tmux (draw at most 11 ms, write up to
-  299 ms). Keys p95 9.3 ms, 51 of 1,498 over 16 ms. Idle wakeups (top's
-  IDLEW) were 34 to 42 per 10 s with the live session and 0 with no
-  account: the NEX-150 figure below does not hold; the cause is open.
+  299 ms). Keys p95 9.3 ms, 51 of 1,498 over 16 ms: most waited for a
+  tokio timer under the CPU load of other builds (NEX-221, fixed). top's
+  IDLEW is a total since start, not a rate: that soak saw 42 idle
+  wakeups in the hour. The script now prints the difference of two
+  samples. A settled live list: about 10 context switches per 30 s,
+  about 160 per section sync (NEX-221).
 - A wall-clock gate in the debug check job needs a debug bound
   (`KEY_BUDGET`, NEX-214): a shared runner made five debug starts take
   44 to 231 ms with no change. Prove an order with the log instead of a
@@ -212,9 +215,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `--version`). Time startup only after one warm-up run.
 - Never block an async worker (TLS setup, gh, file I/O): it also delays tokio
   timers that are due later (the first-frame wait, the frame limit) and
-  worker results. A frame due at once after a key fires without the timer
-  driver, so key to frame stayed at 4 ms with both workers blocked (NEX-78).
-  Use `spawn_blocking`.
+  worker results. A frame that is due draws without a timer
+  (`Events::next`, NEX-221): through `sleep_until` it needed a worker to
+  turn the timer driver, and under CPU load keys waited 27 to 139 ms at
+  p95. A test that loads the CPU gates the median: its own threads wait
+  for the CPU too (`a_key_draws_at_once_under_cpu_load`). Use `spawn_blocking`.
 - Check the real screen with a terminal emulator (pyte in a scratch venv), not
   by searching the byte stream: ratatui redraws only changed cells.
 - Unoptimized ratatui is about 13x slower than release. Time frames only
@@ -639,8 +644,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   now checks a 60-a-second burst in every CI run: each key timed to the
   first frame that selects its PR or a later one. A reader that
   drains 80 KB/s coalesces a burst into fewer frames (one 340 ms frame,
-  no backlog). Idle: 3 to 4 wakeups and under 0.15 CPU s a minute, 30 MB
-  (not reproduced by the NEX-211 soak, see above).
+  no backlog). Idle: under 0.15 CPU s a minute, 30 MB. (The "3 to 4
+  wakeups a minute" read then may have been top's IDLEW total; see the
+  soak note above.)
   An hour cycling views in tmux: RSS 37 to 52 MB, no growth.
   Reads waited for the write before them when one thread ran the cache:
   the daily prune held them about 0.5 s at 10,000 PRs. Since NEX-187 a

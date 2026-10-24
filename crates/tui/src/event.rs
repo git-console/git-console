@@ -188,8 +188,16 @@ where
                 return Ok(Event::Key(key));
             }
             let due = frames.due();
+            // A frame due now draws without a timer, once no input is
+            // ready: queued keys join into one frame. `sleep_until` needs a
+            // tokio worker to turn the timer driver and wake this loop;
+            // under CPU load that worker waits for the scheduler, and keys
+            // took 27 to 139 ms at p95 (NEX-221).
+            let due_now = due.is_some_and(|d| d <= Instant::now());
             let hold = late.as_ref().and_then(|l| l.wait);
             tokio::select! {
+                biased;
+                status = signals.recv() => return Ok(Event::Signal(status)),
                 input = std::future::poll_fn(|cx| match terminal.as_mut() {
                     Some(t) => std::pin::Pin::new(t).poll_next(cx),
                     None => std::task::Poll::Pending,
@@ -211,7 +219,12 @@ where
                         None => return Ok(Event::Quit),
                     }
                 }
-                Some(ev) = workers.recv() => return Ok(Event::App(Box::new(ev))),
+                () = std::future::ready(()), if due_now => {
+                    frames.drawn(Instant::now());
+                    return Ok(Event::Draw);
+                }
+                // Timers before workers: a burst of updates must not hold
+                // a frame, the late-reply hold or the age tick.
                 () = sleep_until(due), if due.is_some() => {
                     frames.drawn(Instant::now());
                     return Ok(Event::Draw);
@@ -221,8 +234,8 @@ where
                         typed.extend(guard.timeout());
                     }
                 }
-                status = signals.recv() => return Ok(Event::Signal(status)),
                 _ = ticks.tick() => return Ok(Event::Tick),
+                Some(ev) = workers.recv() => return Ok(Event::App(Box::new(ev))),
             }
         }
     }
@@ -555,6 +568,26 @@ mod tests {
     fn events(input: Vec<TermEvent>) -> Events<FakeInput> {
         let (_tx, rx) = mpsc::channel(1);
         Events::new(Some(FakeInput(input.into())), rx).unwrap()
+    }
+
+    /// NEX-221 review: a due frame draws without a timer, but only once
+    /// no input is ready, so queued keys (a wheel notch, key repeat, an
+    /// unbracketed paste) join into one frame.
+    #[tokio::test]
+    async fn queued_keys_join_into_one_frame() {
+        let mut ev = events((0..10).map(|_| key('j', KeyEventKind::Press)).collect());
+        let mut seen = String::new();
+        for _ in 0..11 {
+            match ev.next().await.unwrap() {
+                Event::Key(_) => {
+                    seen.push('K');
+                    ev.request_input_frame();
+                }
+                Event::Draw => seen.push('D'),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(seen, "KKKKKKKKKKD");
     }
 
     #[tokio::test]

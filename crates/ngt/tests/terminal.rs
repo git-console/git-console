@@ -700,6 +700,82 @@ fn a_key_right_after_a_frame_draws_at_once() {
     );
 }
 
+/// A key's median under CPU load (NEX-221). Two busy threads per core:
+/// through the frame timer the median was 16 to 26 ms (p95 82 to 139);
+/// without it 1.5 to 1.7 ms (p95 2 to 4). The p95 is no gate: with one
+/// busy thread per core it moved between 2 and 15 ms in the fixed build,
+/// as the test's own threads wait for the CPU too.
+const UNDER_LOAD_BUDGET: Duration = Duration::from_millis(8);
+
+/// NEX-221: a frame that is due draws without a timer. Through a tokio
+/// timer it needs a worker thread to wake the UI loop, and under CPU load
+/// that worker waits for the scheduler. Two threads per core spin here
+/// while keys go in; the key itself wakes the loop.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_key_draws_at_once_under_cpu_load() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("key-under-load");
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    pty.until(Duration::from_millis(500), |_| false);
+    let first = selected(pty.screen.screen()).expect("the list has a selected row");
+    // Stops the busy threads also when an assert fails, so the next
+    // timing tests do not run beside them.
+    struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopper = Stop(stop.clone());
+    let busy = 2 * std::thread::available_parallelism().map_or(4, |n| n.get());
+    let hogs: Vec<_> = (0..busy)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            })
+        })
+        .collect();
+    let mut times = Vec::with_capacity(KEYS);
+    for i in 0..KEYS {
+        let (key, want) = if i % 2 == 0 {
+            (b"j", first + 1)
+        } else {
+            (b"k", first)
+        };
+        // Past the frame limit: only the timer can hold the frame.
+        pty.until(Duration::from_millis(20), |_| false);
+        let start = Instant::now();
+        pty.master.write_all(key).unwrap();
+        assert!(
+            pty.until(Duration::from_secs(2), |s| selected(s) == Some(want)),
+            "key {i}: the selection did not move to row {want}"
+        );
+        times.push(start.elapsed());
+    }
+    drop(stopper);
+    for hog in hogs {
+        hog.join().unwrap();
+    }
+    let (status, _) = pty.quit();
+    assert_eq!(status, Some(0));
+    times.sort();
+    let (median, p95) = (times[KEYS / 2], times[KEYS * 95 / 100]);
+    eprintln!(
+        "key under load ({busy} busy threads): median {median:?}, p95 {p95:?}, max {:?}",
+        times[KEYS - 1]
+    );
+    assert!(
+        median < UNDER_LOAD_BUDGET,
+        "median {median:?} ≥ {UNDER_LOAD_BUDGET:?}"
+    );
+}
+
 /// NEX-78: the kitty keyboard protocol is used when the terminal speaks
 /// it, popped at exit, and never used when `NGT_KITTY_KEYBOARD=0` (then
 /// ngt does not even ask).

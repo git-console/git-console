@@ -168,6 +168,10 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- A key reaches the screen without waiting for a timer (NEX-221). A
+  frame that was due still fired through a tokio timer, which a worker
+  thread had to turn: under CPU load (a build beside ngt) keys took 27
+  to 139 ms at p95. Now 2 to 4 ms at p95 with two busy threads per core.
 - The activity feed, the landed feed and the CI board read faster from a
   busy cache (NEX-219; 108,000 events, 10,000 PRs, medians): activity
   1 day 15 to 1.5 ms, 7 days 35 to 9 ms, 90 days 75 to 43 ms; landed
