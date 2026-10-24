@@ -45,7 +45,7 @@ Controls:
   capped at 64 KiB; its stderr is dropped (`auth.rs:156-175`).
 - The token is a `SecretString`. One place exposes it: the
   `Authorization` header, marked sensitive
-  (`crates/github/src/client.rs:513-518`). `Token`'s `Debug` prints
+  (`send_raw` in `crates/github/src/client.rs`). `Token`'s `Debug` prints
   `[redacted]`. ngt never writes the token to disk or injects the resolved
   token into a child's environment. Children can inherit token variables
   already in the user's environment; see T7.
@@ -57,7 +57,7 @@ Controls:
   (`crates/core/src/agent.rs:512`).
 - A test client takes only an http loopback URL with no user or
   password, and parses it to check (`client.rs:954`). Release builds
-  ignore `NGT_DEBUG_GITHUB_URL` (`crates/ngt/src/session.rs:379`).
+  ignore `NGT_DEBUG_GITHUB_URL` (`debug_github_url` in `crates/ngt/src/session.rs`).
 - Job logs: a second client reads GitHub's signed link without the token
   or GitHub headers, follows no redirect, and reads only https
   `*.blob.core.windows.net` or the account's host (`client.rs:619-660`).
@@ -189,8 +189,8 @@ Controls:
 - Read-only mode (`[safety] read_only`, or `NGT_READ_ONLY=1`, which can
   only turn it on): the binary wraps every provider in
   `provider::Guarded`, which refuses `write` and `rerun_failed`
-  (`crates/core/src/provider.rs:395`, `crates/ngt/src/session.rs:464`).
-  The CLI refuses a confirmed write before any read (`session.rs:96`). It
+  (`crates/core/src/provider.rs:395`, `connect` in `crates/ngt/src/session.rs`).
+  The CLI refuses a confirmed write before any read (`source` in `session.rs`). It
   wins over `--allow-writes`. Test
   `read_only_refuses_every_write_before_it_is_sent`.
 

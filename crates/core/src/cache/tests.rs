@@ -1942,6 +1942,36 @@ async fn a_pr_detail_round_trips() {
     );
 }
 
+/// NEX-212: a stored row ngt cannot read fails the read with an error
+/// that names the part, never its text: `log_text` logs `Internal`
+/// messages whole, and the row holds logins.
+#[tokio::test]
+async fn an_unreadable_row_keeps_its_text_out_of_the_error() {
+    let dir = Dir::new("detail-unreadable");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    cache
+        .record_pr_detail(200, detail(Vec::new(), Vec::new()))
+        .await
+        .unwrap();
+    rusqlite::Connection::open(cache.path())
+        .unwrap()
+        .execute_batch(
+            r#"UPDATE pr_detail_state SET requested_json = '[{"login":"private-login"}]'"#,
+        )
+        .unwrap();
+    let e = cache.get_pr(id(1, 1)).await.unwrap_err();
+    assert!(
+        e.log_text().contains("requested reviewers"),
+        "{}",
+        e.log_text()
+    );
+    assert!(!e.log_text().contains("private-login"), "{}", e.log_text());
+}
+
 /// NEX-151: each reviewer's latest approval or change request, with its
 /// text, is stored and read back exactly; an empty text stays empty.
 #[tokio::test]

@@ -721,6 +721,15 @@ fn ms(d: Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
+/// A failure the view shows: log it too, so a bug report holds it
+/// (NEX-212). The log gets `log_text`, which keeps host messages out;
+/// `Internal` and `Cache` messages are logged whole, so they must hold
+/// no host text. The view gets the whole message.
+fn logged(what: &str, e: &Error) -> String {
+    tracing::warn!(code = e.code().as_str(), "{what}: {}", e.log_text());
+    e.to_string()
+}
+
 /// The sections whose rows the prune keeps: the configured ones and
 /// `:next`'s built-in searches (NEX-64).
 pub fn kept_sections(configured: &[String]) -> Vec<String> {
@@ -789,7 +798,10 @@ async fn sync_section_showing<P: Provider>(
                     read_all: found.read_all,
                 })
                 .await
-                .map_err(fail)?;
+                .map_err(|e| {
+                    logged("cannot store the sync", &e);
+                    fail(e)
+                })?;
             // Workflows that wait for approval (NEX-89). A failure keeps
             // the rows and the sync, but the section says why (NEX-104):
             // "passing" may then miss a workflow that waits. A rate limit
@@ -914,7 +926,10 @@ async fn sync_section_showing<P: Provider>(
                     next_allowed_ms,
                 )
                 .await
-                .map_err(fail)?;
+                .map_err(|e| {
+                    logged("cannot store the failed sync", &e);
+                    fail(e)
+                })?;
             Err(failure)
         }
     }
@@ -1355,10 +1370,11 @@ async fn colour_files<P: Provider + Send + Sync>(
                 };
                 match crate::syntax::colour_file(&path, &hunks, text) {
                     Ok(colours) => colours.map(|c| (path, c)),
-                    Err(e) => {
+                    Err(_) => {
                         // Never expected: the host's text does not match
-                        // its own diff. The file stays plain.
-                        tracing::warn!("no syntax colour for a file: {e}");
+                        // its own diff. The file stays plain. The message
+                        // can quote the file: log fixed words (NEX-212).
+                        tracing::warn!("no syntax colour for a file");
                         None
                     }
                 }
@@ -1366,7 +1382,7 @@ async fn colour_files<P: Provider + Send + Sync>(
             .collect()
     })
     .await
-    .map_err(|e| Error::Internal(format!("the colour worker stopped: {e}")))?;
+    .map_err(|e| Error::stopped("the colour worker", &e))?;
     Ok(Coloured { head_oid, files })
 }
 
@@ -1440,7 +1456,7 @@ async fn context_text<P: Provider + Send + Sync>(
     let lines =
         tokio::task::spawn_blocking(move || crate::diff::FileText::new(&path, &text, colour))
             .await
-            .map_err(|e| Error::Internal(format!("the text worker stopped: {e}")))?;
+            .map_err(|e| Error::stopped("the text worker", &e))?;
     Ok((diff.head_oid, lines))
 }
 
@@ -1466,7 +1482,7 @@ const DIFF_AHEAD_FILES: u64 = 100;
 async fn rows_of(diff: crate::diff::PrDiff) -> Result<crate::diff::rows::DiffRows> {
     tokio::task::spawn_blocking(move || crate::diff::rows::DiffRows::new(diff))
         .await
-        .map_err(|e| Error::Internal(format!("the diff worker stopped: {e}")))
+        .map_err(|e| Error::stopped("the diff worker", &e))
 }
 
 /// Prefetches in any hour at most (founder, NEX-94): 1 GraphQL point each,
@@ -1635,7 +1651,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             // Another ngt rebuilt the cache: the loop connects again and
             // shows the new one (NEX-125).
             Err(Error::CacheReplaced) => true,
-            Err(e) => self.send(Update::blocked(&e)).await,
+            Err(e) => {
+                logged("cannot read the section", &e);
+                self.send(Update::blocked(&e)).await
+            }
         }
     }
 
@@ -1928,6 +1947,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 })
                 .await;
         }
+        logged("cannot connect", err);
         let retry_in = match err.code() {
             // Waiting does not bring a token; `r` retries after a login.
             ErrorCode::Auth | ErrorCode::Usage => None,
@@ -1984,7 +2004,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 self.reopen = Some(id);
                 true
             }
-            Err(e) => self.send(Update::blocked(&e)).await,
+            Err(e) => {
+                logged("cannot read the PR to open it", &e);
+                self.send(Update::blocked(&e)).await
+            }
         }
     }
 
@@ -2115,7 +2138,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 full_name, number, ..
             } => match cache.find_pr(full_name.clone(), *number).await {
                 Ok(id) => (id, Some((full_name.clone(), *number))),
-                Err(e) => return (self.send(failed(e.code(), e.to_string())).await, None),
+                Err(e) => {
+                    let m = logged("cannot look up the PR in the cache", &e);
+                    return (self.send(failed(e.code(), m)).await, None);
+                }
             },
         };
         if let Some(id) = id {
@@ -2128,7 +2154,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     ErrorCode::NotFound,
                     "not in the cache; use owner/repo#123 to fetch it".into(),
                 ),
-                Err(e) => failed(e.code(), e.to_string()),
+                Err(e) => failed(e.code(), logged("cannot read the PR from the cache", &e)),
             };
             return (self.send(u).await, None);
         }
@@ -2308,7 +2334,12 @@ impl<P: Provider + Send + Sync> Session<P> {
                     }
                 }
             },
-            Err(e) => Self::write_failed(target, kind, e.to_string()),
+            // A refusal the user caused (the thread is already resolved)
+            // is not a fault to log.
+            Err(e) if e.code() == ErrorCode::Usage => {
+                Self::write_failed(target, kind, e.to_string())
+            }
+            Err(e) => Self::write_failed(target, kind, logged("cannot prepare the write", &e)),
         };
         self.send(u).await
     }
@@ -2362,7 +2393,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let view = match cache.get_pr(pr.clone()).await {
             Ok(Some(view)) => view,
             Ok(None) => return Err(refused(pr, "the PR is not in the cache".into())),
-            Err(e) => return Err(refused(pr, e.to_string())),
+            Err(e) => return Err(refused(pr, logged("cannot read the PR to re-run", &e))),
         };
         let pr_ref = view.summary.pr_ref.clone();
         let pr_head = view
@@ -2576,7 +2607,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         // (NEX-66): after a rebuild it would hide every new event.
         let cache_id = match cache.cache_id().await {
             Ok(id) => id,
-            Err(e) => return self.send(failed(e.to_string())).await,
+            Err(e) => {
+                return self
+                    .send(failed(logged("cannot read the activity feed", &e)))
+                    .await;
+            }
         };
         let look_lost = loaded.as_ref().is_some_and(|l| l.cache_id != cache_id);
         let last = loaded.filter(|_| !look_lost);
@@ -2599,7 +2634,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let world = match cache.world_repos(now - ms(STAY)).await {
             Ok(w) => w,
-            Err(e) => return self.send(failed(e.to_string())).await,
+            Err(e) => {
+                return self
+                    .send(failed(logged("cannot read the activity feed", &e)))
+                    .await;
+            }
         };
         // Syncs read older events only back to `HISTORY` (NEX-162).
         let reading = window
@@ -2613,7 +2652,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                 feed.history.reading = reading;
                 feed
             }
-            Err(e) => return self.send(failed(e.to_string())).await,
+            Err(e) => {
+                return self
+                    .send(failed(logged("cannot read the activity feed", &e)))
+                    .await;
+            }
         };
         self.send(Update::Activity(Box::new(feed))).await
     }
@@ -2663,7 +2706,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         let since = now - ms(filter.since);
         let world = match cache.world_repos(now - ms(crate::events::STAY)).await {
             Ok(w) => w,
-            Err(e) => return self.send(failed(e.to_string())).await,
+            Err(e) => {
+                return self
+                    .send(failed(logged("cannot read the landed feed", &e)))
+                    .await;
+            }
         };
         match cache.landed_feed(filter, since, world).await {
             Ok(mut feed) => {
@@ -2671,7 +2718,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 feed.history.reading = since >= now - ms(crate::events::HISTORY);
                 self.send(Update::Landed(Box::new(feed))).await
             }
-            Err(e) => self.send(failed(e.to_string())).await,
+            Err(e) => {
+                self.send(failed(logged("cannot read the landed feed", &e)))
+                    .await
+            }
         }
     }
 
@@ -2923,14 +2973,26 @@ impl<P: Provider + Send + Sync> Session<P> {
                     None,
                 );
             }
-            Err(e) => return (self.send(failed(e.to_string())).await, None),
+            Err(e) => {
+                return (
+                    self.send(failed(logged("cannot read the stored diff", &e)))
+                        .await,
+                    None,
+                );
+            }
         };
         match cache.get_pr_diff(id.clone()).await {
             Ok(Some(diff)) => {
                 let current = diff_current(pr.summary.details.as_ref(), &diff);
                 let rows = match rows_of(diff).await {
                     Ok(rows) => rows,
-                    Err(e) => return (self.send(failed(e.to_string())).await, None),
+                    Err(e) => {
+                        return (
+                            self.send(failed(logged("cannot read the stored diff", &e)))
+                                .await,
+                            None,
+                        );
+                    }
                 };
                 let u = Update::Diff {
                     id: id.clone(),
@@ -2945,7 +3007,13 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }
             }
             Ok(None) => {}
-            Err(e) => return (self.send(failed(e.to_string())).await, None),
+            Err(e) => {
+                return (
+                    self.send(failed(logged("cannot read the stored diff", &e)))
+                        .await,
+                    None,
+                );
+            }
         }
         let Some(provider) = self.provider.clone() else {
             return (
@@ -3372,11 +3440,23 @@ impl<P: Provider + Send + Sync> Session<P> {
         let pr = match cache.get_pr(id.clone()).await {
             Ok(Some(pr)) => pr,
             Ok(None) => return (true, None),
-            Err(e) => return (self.send(failed(e.to_string())).await, None),
+            Err(e) => {
+                return (
+                    self.send(failed(logged("cannot read the stored tree", &e)))
+                        .await,
+                    None,
+                );
+            }
         };
         let stored = match cache.xray(id.clone()).await {
             Ok(stored) => stored,
-            Err(e) => return (self.send(failed(e.to_string())).await, None),
+            Err(e) => {
+                return (
+                    self.send(failed(logged("cannot read the stored tree", &e)))
+                        .await,
+                    None,
+                );
+            }
         };
         let now = (self.clock)();
         let head = pr.summary.details.as_ref().and_then(|d| d.head_sha.clone());
@@ -3561,7 +3641,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 self.send(Update::XrayFailed {
                     id,
                     oid,
-                    message: e.to_string(),
+                    message: logged("cannot read the stored tree", &e),
                 })
                 .await
             }
@@ -3613,7 +3693,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Err(e) => {
                 self.send(Update::ViewedFailed {
                     id: id.clone(),
-                    message: e.to_string(),
+                    message: logged("cannot read the viewed marks", &e),
                 })
                 .await
             }
@@ -3777,7 +3857,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 move || crate::web::open(&url)
             })
             .await
-            .unwrap_or_else(|e| Err(format!("the browser worker stopped: {e}")));
+            .unwrap_or_else(|e| Err(crate::error::stopped_words("the browser worker", &e)));
             let message = match opened {
                 Ok(crate::web::Opened::Started) => return,
                 Ok(crate::web::Opened::NoDisplay) => {
@@ -3812,7 +3892,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 move || crate::clip::copy(&text)
             })
             .await
-            .unwrap_or_else(|e| Err(format!("the copy worker stopped: {e}")));
+            .unwrap_or_else(|e| Err(crate::error::stopped_words("the copy worker", &e)));
             let u = match copied {
                 Ok(how) => Update::Copied { text, how },
                 Err(e) => Update::CopyFailed {
@@ -3839,7 +3919,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 move || crate::clip::copy(&text)
             })
             .await
-            .unwrap_or_else(|e| Err(format!("the copy worker stopped: {e}")));
+            .unwrap_or_else(|e| Err(crate::error::stopped_words("the copy worker", &e)));
             let u = match copied {
                 Ok(how) => Update::Copied { text, how },
                 Err(e) => Update::CopyFailed {
@@ -3867,8 +3947,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             let u = match tokio::task::spawn_blocking(move || runner.shown(&args)).await {
                 Ok(shown) => Update::Doctor(Arc::new(shown)),
                 Err(e) => {
-                    tracing::warn!("the doctor worker stopped: {e}");
-                    Update::DoctorFailed(format!("the doctor worker stopped: {e}"))
+                    let words = crate::error::stopped_words("the doctor worker", &e);
+                    tracing::warn!("{words}");
+                    Update::DoctorFailed(words)
                 }
             };
             let _ = updates.send(u).await;
@@ -3993,7 +4074,14 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// A resync ended: the feeds say so when a repo failed.
     fn resynced(&mut self, result: Result<Vec<(String, std::result::Result<(), String>)>>) {
         self.events_problem = match result {
-            Err(e) => Some(format!("the resync stopped: {e}")),
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "the resync stopped: {}",
+                    e.log_text()
+                );
+                Some(format!("the resync stopped: {e}"))
+            }
             Ok(done) => {
                 let failed: Vec<&(String, std::result::Result<(), String>)> =
                     done.iter().filter(|(_, r)| r.is_err()).collect();
@@ -4185,8 +4273,20 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(()) => {
                 if still_open {
                     self.detail_next_ms = Some(now + ms(schedule::FOCUSED));
+                    // A failed read skips the fast retry below; the next
+                    // refresh reads again (NEX-212).
                     if let Some((cache, _)) = &self.shown
-                        && let Ok(Some(pr)) = cache.get_pr(id).await
+                        && let Some(pr) = match cache.get_pr(id).await {
+                            Ok(pr) => pr,
+                            Err(e) => {
+                                tracing::warn!(
+                                    code = e.code().as_str(),
+                                    "cannot read the PR after its detail: {}",
+                                    e.log_text()
+                                );
+                                None
+                            }
+                        }
                     {
                         // GitHub computes the merge state lazily: UNKNOWN
                         // now often has a value seconds later (NEX-79).
@@ -4713,7 +4813,7 @@ pub async fn run<P, C, F>(
                                     crate::ci_log::LogRows::new(&log)
                                 })
                                 .await
-                                .map_err(|e| Error::Internal(format!("the log worker stopped: {e}")))
+                                .map_err(|e| Error::stopped("the log worker", &e))
                             }
                             .await;
                             Done::Logged(job_id, result)

@@ -116,6 +116,9 @@ struct State {
     retention_calls: Mutex<Vec<String>>,
     /// Answers for `since_review`.
     since: Mutex<VecDeque<Result<crate::review::SinceReview>>>,
+    /// Runs inside the next `since_review` call, after the detail job's
+    /// own read of the PR (NEX-212).
+    since_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Answers for `write_context`.
     contexts: Mutex<VecDeque<Result<crate::review::WriteContext>>>,
     /// Every write sent, and the answers for them.
@@ -475,6 +478,9 @@ impl Provider for Fake {
         _node_id: &str,
         _reviewed: &crate::review::ReviewedAt,
     ) -> Result<crate::review::SinceReview> {
+        if let Some(hook) = self.0.since_hook.lock().unwrap().take() {
+            hook();
+        }
         let next = self.0.since.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no since-review answer".into())))
     }
@@ -871,6 +877,84 @@ fn ok(state: &Arc<State>, cache: &Cache, label: &str) -> Make {
 
 fn err(e: Error) -> Make {
     Box::new(move || Err(e))
+}
+
+/// The log lines a session writes on the test's thread (NEX-212): each
+/// event's message and fields as text. Set with
+/// `tracing::subscriber::set_default`; the session task runs on the
+/// same thread in a `#[tokio::test]`.
+#[derive(Clone)]
+struct Logs {
+    lines: Arc<Mutex<Vec<String>>>,
+    count: watch::Sender<usize>,
+}
+
+impl Logs {
+    fn new() -> Self {
+        Self {
+            lines: Arc::default(),
+            count: watch::channel(0).0,
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.lines.lock().unwrap().clone()
+    }
+
+    /// Waits until a line holds `needle`; the run's watchdog ends a hang.
+    async fn until(&self, run: &mut Run, needle: &str) -> String {
+        let mut count = self.count.subscribe();
+        let found = |lines: &Mutex<Vec<String>>| {
+            lines
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|l| l.contains(needle))
+                .cloned()
+        };
+        loop {
+            if let Some(line) = found(&self.lines) {
+                return line;
+            }
+            tokio::select! {
+                _ = count.changed() => {}
+                _ = run.dog.wait_for(|stalled| *stalled) => {
+                    panic!("no log line with {needle:?}; lines: {:#?}", self.lines());
+                }
+            }
+        }
+    }
+}
+
+struct LineText(String);
+
+impl tracing::field::Visit for LineText {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0.push_str(&format!("{value:?} "));
+        } else {
+            self.0.push_str(&format!("{}={value:?} ", field.name()));
+        }
+    }
+}
+
+impl tracing::Subscriber for Logs {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut text = LineText(String::new());
+        event.record(&mut text);
+        self.lines.lock().unwrap().push(text.0);
+        self.count.send_modify(|n| *n += 1);
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
 }
 
 /// A running session and what it sent.
@@ -3990,6 +4074,50 @@ mod since_review {
             }],
             files_complete: true,
         }
+    }
+
+    /// NEX-212: a cache read that fails after a fresh detail is logged
+    /// (it skips the fast merge-state retry), and so is a failure a view
+    /// shows. No line holds host text.
+    #[tokio::test(start_paused = true)]
+    async fn cache_failures_reach_the_log() {
+        fresh_clock();
+        let logs = Logs::new();
+        let _logging = tracing::subscriber::set_default(logs.clone());
+        let (mut run, state, dir) = open_session("cache-failures-logged").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        state.details.lock().unwrap().push_back(Ok(detail_at(HEAD)));
+        state.since.lock().unwrap().push_back(Ok(changes()));
+        // The detail job read the PR before this; the session reads it
+        // again after the job, and needs the file lists for that.
+        let path = cache.path().to_owned();
+        *state.since_hook.lock().unwrap() = Some(Box::new(move || {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .execute_batch("ALTER TABLE pr_file_lists RENAME TO pr_file_lists_gone")
+                .unwrap();
+        }));
+        run.send(Command::Open(pr_id(1))).await;
+        let line = logs
+            .until(&mut run, "cannot read the PR after its detail")
+            .await;
+        let conn = rusqlite::Connection::open(cache.path()).unwrap();
+        conn.execute_batch("ALTER TABLE pr_file_lists_gone RENAME TO pr_file_lists")
+            .unwrap();
+        assert!(line.contains("code="), "{line}");
+
+        conn.execute_batch("ALTER TABLE pr_diffs RENAME TO pr_diffs_gone")
+            .unwrap();
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| matches!(u, Update::DiffFailed { .. })).await;
+        logs.until(&mut run, "cannot read the stored diff").await;
+        conn.execute_batch("ALTER TABLE pr_diffs_gone RENAME TO pr_diffs")
+            .unwrap();
+        assert!(
+            logs.lines().iter().all(|l| !l.contains("PR 1")),
+            "{:#?}",
+            logs.lines()
+        );
     }
 
     fn shown(u: &Update) -> Option<&SinceReview> {

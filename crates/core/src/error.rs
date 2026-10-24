@@ -221,6 +221,13 @@ pub fn damaged(e: &rusqlite::Error) -> bool {
 }
 
 impl Error {
+    /// A blocking task that did not finish, in fixed words (NEX-212): a
+    /// `JoinError`'s text holds a panic's message, which can quote host
+    /// text, and `log_text` logs `Internal` messages whole.
+    pub fn stopped(what: &str, e: &tokio::task::JoinError) -> Self {
+        Self::Internal(stopped_words(what, e))
+    }
+
     /// Whether a write that failed with this error may still have been
     /// applied (ADR 0019): the answer was lost, or the host failed after
     /// the request reached it. A refusal (4xx, a GraphQL error) was not
@@ -385,6 +392,19 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-212: a worker that panics is named in fixed words; the
+    /// panic's message (it can quote host text) stays out of the error
+    /// that the log prints whole.
+    #[tokio::test]
+    async fn a_panicked_worker_keeps_its_message_out_of_the_error() {
+        let panicked = tokio::task::spawn_blocking(|| panic!("private-title"))
+            .await
+            .unwrap_err();
+        let e = Error::stopped("the diff worker", &panicked);
+        assert_eq!(e.log_text(), "the diff worker panicked");
+        assert!(!e.to_string().contains("private-title"));
+    }
 
     /// The exit statuses are a public contract. This table must only grow.
     #[test]
@@ -588,4 +608,14 @@ mod log_tests {
         };
         assert_eq!(limited.log_text(), limited.to_string());
     }
+}
+
+/// `what` and how its task ended, with no part of a panic's message.
+pub fn stopped_words(what: &str, e: &tokio::task::JoinError) -> String {
+    let how = if e.is_panic() {
+        "panicked"
+    } else {
+        "was cancelled"
+    };
+    format!("{what} {how}")
 }

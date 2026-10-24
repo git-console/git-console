@@ -733,6 +733,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- More failures reach the log as well as the screen (NEX-212): cache
+  reads for the PR lookup, the section, the activity and landed feeds,
+  the stored diff, the tree and viewed marks; a write's preparation; a
+  re-run's PR read; a failed connect; a sync that could not be stored;
+  a failed resync. A failed read after a PR's detail, which skips the
+  quick retry of a merge state GitHub still computes, was silent
+  before. A worker task that panics is logged in fixed words, and a
+  stored row ngt cannot read is named by its part, so neither can bring
+  host text into the log.
 - `ngt mcp` no longer reports a sent write as "too large" (NEX-210).
   A body under GitHub's 65,536 characters could exceed the 64 KB tool
   result; the write went out, the tool said it failed, and an agent that

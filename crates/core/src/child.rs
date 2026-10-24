@@ -57,7 +57,10 @@ pub enum Ended {
 /// After a stop ngt does not wait for the output: a program the child
 /// started can hold the pipe open. A tool that leaves such a program
 /// behind on purpose (xclip serves the clipboard) runs without
-/// `stdout_cap`.
+/// `stdout_cap`. The same holds for the input: a program the child
+/// started that inherits its stdin and never reads it keeps the thread
+/// that writes the input blocked; nothing joins that thread. A child
+/// that exits right at the limit can be reported as `TimedOut`.
 pub fn run(
     cmd: &mut Command,
     input: Option<&[u8]>,

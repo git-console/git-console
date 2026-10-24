@@ -659,7 +659,7 @@ pub async fn resync_repo<P: crate::provider::Provider>(
         let (dir, owner) = (dir.clone(), owner.clone());
         tokio::task::spawn_blocking(move || crate::cache::Cache::open(&dir, &owner))
             .await
-            .map_err(|e| crate::Error::Internal(format!("scratch cache stopped: {e}")))??
+            .map_err(|e| crate::Error::stopped("scratch cache", &e))??
     };
     let built = async {
         let started = clock();

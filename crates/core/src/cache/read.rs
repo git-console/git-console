@@ -1233,12 +1233,12 @@ fn since_review(
         },
         head_oid: head.clone(),
         new_commits: commits
-            .map(|c| serde_json::from_str(&c).map_err(|_| json("commit list", &c)))
+            .map(|c| serde_json::from_str(&c).map_err(|_| json("commit list", "JSON")))
             .transpose()?,
         force_pushes: u64::try_from(pushes)
             .map_err(|_| json("force push count", &pushes.to_string()))?,
         reviewed_found: found,
-        files: serde_json::from_str(&files).map_err(|_| json("file list", &files))?,
+        files: serde_json::from_str(&files).map_err(|_| json("file list", "JSON"))?,
         files_complete: complete,
     }))
 }
@@ -2300,9 +2300,9 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     };
     let count = |v: i64| u64::try_from(v).map_err(|_| corrupt("detail count", &v.to_string()));
     let requested_reviewers: Vec<String> =
-        serde_json::from_str(&requested).map_err(|_| corrupt("requested reviewers", &requested))?;
+        serde_json::from_str(&requested).map_err(|_| corrupt("requested reviewers", "JSON"))?;
     let reviews: Vec<serde_json::Value> =
-        serde_json::from_str(&reviews).map_err(|_| corrupt("reviews", &reviews))?;
+        serde_json::from_str(&reviews).map_err(|_| corrupt("reviews", "JSON"))?;
     let reviews = review_records(reviews)?;
     let opinions = opinions_json
         .map(|j| {
@@ -2527,7 +2527,7 @@ fn layers(json: &str) -> Result<crate::stack::Layers> {
         state: String,
         draft: bool,
     }
-    let bad = || corrupt("stack", json);
+    let bad = || corrupt("stack", "JSON");
     let s: Stored = serde_json::from_str(json).map_err(|_| bad())?;
     let layers = s
         .layers
@@ -2646,6 +2646,9 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
     })
 }
 
+/// A stored value ngt cannot read. `value` must hold no host text: the
+/// log prints `Internal` messages whole (NEX-212). Name the part, or
+/// give a number.
 fn corrupt(what: &str, value: &str) -> Error {
     Error::Internal(format!("cache holds an invalid {what}: `{value}`"))
 }
@@ -2658,7 +2661,7 @@ fn size_part(v: i64) -> Result<u64> {
 /// A file list's stored areas with its counts and time (NEX-173), as
 /// `COLUMNS` reads them.
 fn stored_areas(json: &str) -> Result<crate::files::Areas> {
-    let bad = || corrupt("change areas", json);
+    let bad = || corrupt("change areas", "JSON");
     let (areas, listed, total, fetched_at_ms): (String, u64, u64, i64) =
         serde_json::from_str(json).map_err(|_| bad())?;
     Ok(crate::files::Areas {
@@ -2807,17 +2810,17 @@ impl Raw {
 
 fn parse_labels(json: &str) -> Result<Vec<Label>> {
     let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|_| corrupt("label list", json))?;
+        serde_json::from_str(json).map_err(|_| corrupt("label list", "JSON"))?;
     let items = value
         .as_array()
-        .ok_or_else(|| corrupt("label list", json))?;
+        .ok_or_else(|| corrupt("label list", "JSON"))?;
     items
         .iter()
         .map(|item| {
             let field = |k: &str| item.get(k).and_then(|v| v.as_str()).map(str::to_owned);
             Ok(Label {
-                name: field("name").ok_or_else(|| corrupt("label", json))?,
-                color: field("color").ok_or_else(|| corrupt("label", json))?,
+                name: field("name").ok_or_else(|| corrupt("label", "name"))?,
+                color: field("color").ok_or_else(|| corrupt("label", "color"))?,
             })
         })
         .collect()

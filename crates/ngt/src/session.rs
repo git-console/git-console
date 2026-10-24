@@ -102,7 +102,7 @@ pub async fn source(
             let text = call.text.clone();
             tokio::task::spawn_blocking(move || ngt_core::writes::read_body(&text))
                 .await
-                .map_err(|e| Error::Internal(format!("reading the text stopped: {e}")))??
+                .map_err(|e| Error::stopped("reading the text", &e))??
         }
         _ => None,
     };
@@ -110,7 +110,7 @@ pub async fn source(
         let state = dirs.state.clone();
         tokio::task::spawn_blocking(move || accounts::last(&state))
             .await
-            .map_err(|e| Error::Internal(format!("account lookup stopped: {e}")))?
+            .map_err(|e| Error::stopped("account lookup", &e))?
     };
     let mut sync = None;
     let mut rerun = None;
@@ -227,7 +227,7 @@ pub async fn source(
         // Inert: never create or rebuild a cache it cannot fill (NEX-108).
         let cache = tokio::task::spawn_blocking(move || Cache::open_existing(&root, &owner))
             .await
-            .map_err(|e| Error::Internal(format!("cache open stopped: {e}")))??;
+            .map_err(|e| Error::stopped("cache open", &e))??;
         (cache, label)
     };
     let now = ngt_core::time::now_ms();
@@ -261,7 +261,7 @@ pub async fn watch_pr(
         let state = dirs.state.clone();
         tokio::task::spawn_blocking(move || accounts::last(&state))
             .await
-            .map_err(|e| Error::Internal(format!("account lookup stopped: {e}")))?
+            .map_err(|e| Error::stopped("account lookup", &e))?
     };
     // --timeout covers the connect too (NEX-148): gh can wait a minute on
     // a locked keyring. The watch then ends as at its timeout, with no
@@ -434,7 +434,7 @@ async fn connect(
             Ok(GitHub::new(client))
         })
         .await
-        .map_err(|e| Error::Internal(format!("client setup stopped: {e}")))??
+        .map_err(|e| Error::stopped("client setup", &e))??
     };
     let viewer = ngt_core::provider::Provider::viewer(&provider).await?;
     if let Some(s) = &selector
@@ -454,7 +454,7 @@ async fn connect(
         let (root, owner) = (dirs.cache.clone(), owner.clone());
         tokio::task::spawn_blocking(move || Cache::open_with(&root, &owner, rebuild))
             .await
-            .map_err(|e| Error::Internal(format!("cache open stopped: {e}")))??
+            .map_err(|e| Error::stopped("cache open", &e))??
     };
     {
         let (state, owner) = (dirs.state.clone(), owner.clone());
