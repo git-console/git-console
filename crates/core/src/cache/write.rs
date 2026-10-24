@@ -2618,7 +2618,17 @@ pub(super) fn record_landed(
                         OR (excluded.attempt = workflow_runs.attempt
                             AND (workflow_runs.status <> 'completed'
                                  OR (excluded.status = 'completed'
-                                     AND excluded.conclusion IS workflow_runs.conclusion))))",
+                                     AND excluded.conclusion IS workflow_runs.conclusion))))
+                   -- Only a change counts as written (NEX-222): an unchanged
+                   -- run woke the feeds and made `landed=` count every run
+                   -- read again. A time from before a clock step is fixed.
+                   AND (excluded.status IS NOT workflow_runs.status
+                        OR excluded.conclusion IS NOT workflow_runs.conclusion
+                        OR excluded.attempt IS NOT workflow_runs.attempt
+                        OR excluded.name IS NOT workflow_runs.name
+                        OR excluded.started_at_ms IS NOT workflow_runs.started_at_ms
+                        OR excluded.updated_at_ms IS NOT workflow_runs.updated_at_ms
+                        OR workflow_runs.fetched_at_ms > excluded.fetched_at_ms + ?12)",
             )
             .map_err(|e| Error::cache("prepare runs", e))?;
         for r in &l.runs {

@@ -4372,6 +4372,41 @@ fn runs_landed(runs: Vec<crate::landed::WorkflowRun>, etag: &str) -> crate::land
     }
 }
 
+/// NEX-222: a full re-read of the runs lists every 15 minutes (NEX-91)
+/// writes only runs that changed: an unchanged one counted as written,
+/// made `landed=` count every run read and woke the feeds for nothing.
+/// A change still lands.
+#[tokio::test]
+async fn an_unchanged_run_counts_as_no_write() {
+    let t = 10 * 3_600_000;
+    let dir = Dir::new("runs-unchanged");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let repo = RepoRecord {
+        db_id: 1,
+        node_id: "R_1".into(),
+        full_name: "org/app".into(),
+        is_private: false,
+    };
+    cache.record_repo(repo, t).await.unwrap();
+    let write = async |run: crate::landed::WorkflowRun, at: i64| {
+        cache
+            .record_landed(runs_landed(vec![run], "E"), at, at)
+            .await
+            .unwrap()
+    };
+    let green = one_run("completed", Some("success"), 1);
+    assert_eq!(write(green.clone(), t).await, 1, "new");
+    assert_eq!(write(green.clone(), t + 1).await, 0, "the same run");
+    let mut later = green.clone();
+    later.updated_at_ms = Some(9_000);
+    assert_eq!(write(later, t + 2).await, 1, "a new time");
+    assert_eq!(
+        write(one_run("in_progress", None, 2), t + 3).await,
+        1,
+        "a re-run"
+    );
+}
+
 /// NEX-152: GitHub's runs list can answer from an old copy. A run that
 /// ended keeps its result against any other state of the same attempt,
 /// and an older attempt never lands. A re-run counts up the attempt, so

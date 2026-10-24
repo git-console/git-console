@@ -168,6 +168,10 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- A world sync no longer counts unchanged Actions runs as written
+  (NEX-222). The full re-read of the runs lists every 15 minutes wrote
+  every run again: the log said `landed=1515` with nothing new, and the
+  open feeds read the cache again for nothing. A changed run still lands.
 - Every sync of the section on screen shows each search page as it
   comes, not only the first sync (NEX-220): after `r`, the newest rows
   show after the first page of 10 PRs, not after the whole walk (58 PRs

@@ -527,7 +527,10 @@ only when the stored field of its own direction is 0.
     wins) with its PR: `pr` with a number, `none` (a direct push) or
     `unknown`. `workflow_runs` holds the Actions runs of `push` (default
     branch only) and `merge_group` (its queue branches), upserted by run
-    ID. `landed_sync` keeps each list's ETag and the time from which it
+    ID. An upsert writes only a run whose state, attempt, name or times
+    changed (NEX-222): the full re-read every 15 minutes (NEX-91) rewrote
+    every run, so `fetched_at_ms` is the time of the last change, or the
+    first read. `landed_sync` keeps each list's ETag and the time from which it
     holds every run; a commit that landed before that and has no stored
     run has unknown CI, never "no runs". Runs older than 31 days go. One
     repo's sync is one transaction; a failure keeps everything.
