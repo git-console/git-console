@@ -84,10 +84,16 @@ Design rules that keep the later step open:
   `busy_timeout=5000`, `temp_store=MEMORY`. After the version and owner
   check, `optimize=0x10002` runs only when the statistics are due: after
   a rebuild or a migration, when the last run (`meta.optimized_at_ms`) is
-  a day old or later than a backward clock step allows, or when the file
-  has twice the pages it had then (`meta.optimized_pages`; a first sync
-  fills an empty cache). Each run analyzes the search indexes again, so
-  every open paid 5 to 9 ms before (NEX-216).
+  a day old or later than a backward clock step allows, when the file
+  uses twice the pages it used then (`meta.optimized_pages`, page count
+  minus free pages: a rebuild empties the file in place and nothing
+  shrinks it; a first sync fills an empty cache), or when `pull_requests`,
+  `events` or `landed_commits` holds more than twice the rows its
+  `sqlite_stat1` entry says (their rowid range, two index lookups each;
+  NEX-223). PRs can fill most of the file while events or landed
+  commits grow 30 times: statistics from then made landed 30 days 26 →
+  64 ms and the CI board 13 → 34 ms. Each run analyzes the search
+  indexes again, so every open paid 5 to 9 ms before (NEX-216).
 - Migrations: `PRAGMA user_version` plus an ordered list of SQL steps and
   `PRAGMA foreign_key_check`, in one transaction (ADR 0011): a broken
   reference rolls the steps back. A current cache runs neither: the check

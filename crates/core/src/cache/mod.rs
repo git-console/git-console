@@ -1067,12 +1067,61 @@ fn statistics_due(conn: &Connection) -> Result<bool> {
     let now = crate::time::now_ms();
     Ok(now - at >= STATISTICS_MAX_AGE_MS
         || at > now + crate::time::CLOCK_STEP_MS
-        || page_count(conn)? >= 2 * pages.max(1))
+        || used_pages(conn)? >= 2 * pages.max(1)
+        || a_table_outgrew_its_statistics(conn)?)
+}
+
+/// Tables that grow apart from the rest of the file. PRs can fill most
+/// of it, so events or landed commits can grow 30 times without doubling
+/// the pages: statistics taken when one repo had events made landed 30
+/// days 26 → 64 ms and the CI board 13 → 34 ms (NEX-223).
+const GROWING: &[&str] = &["pull_requests", "events", "landed_commits"];
+
+/// Whether one of `GROWING` holds more than twice the rows its statistics
+/// say. Each holds rowids that only grow, and a prune deletes the oldest,
+/// so the rowid range counts its rows in two index lookups. A table with
+/// no statistics plans as well as with full ones (NEX-223): it is not due.
+fn a_table_outgrew_its_statistics(conn: &Connection) -> Result<bool> {
+    let fail = |e| Error::cache("compare statistics", e);
+    let has_stats: bool = conn
+        .query_row(
+            "SELECT count(*) > 0 FROM sqlite_schema WHERE name = 'sqlite_stat1'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    if !has_stats {
+        return Ok(false);
+    }
+    for table in GROWING {
+        // The first number of a row's `stat` is the table's row count.
+        let known: Option<i64> = conn
+            .query_row(
+                "SELECT max(CAST(stat AS INTEGER)) FROM sqlite_stat1 WHERE tbl = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .map_err(fail)?;
+        let Some(known) = known.filter(|n| *n > 0) else {
+            continue;
+        };
+        let rows: i64 = conn
+            .query_row(
+                &format!("SELECT coalesce(max(rowid) - min(rowid) + 1, 0) FROM {table}"),
+                [],
+                |r| r.get(0),
+            )
+            .map_err(fail)?;
+        if rows > 2 * known {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Note when and at what size the statistics were taken.
 fn record_statistics(conn: &Connection) -> Result<()> {
-    let pages = page_count(conn)?.to_string();
+    let pages = used_pages(conn)?.to_string();
     let now = crate::time::now_ms().to_string();
     for (key, value) in [("optimized_at_ms", now), ("optimized_pages", pages)] {
         conn.execute(
@@ -1085,9 +1134,16 @@ fn record_statistics(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn page_count(conn: &Connection) -> Result<i64> {
-    conn.query_row("PRAGMA page_count", [], |r| r.get(0))
-        .map_err(|e| Error::cache("read page count", e))
+/// Pages that hold data. A rebuild empties the file in place (NEX-108)
+/// and nothing shrinks it: counted whole, a rebuilt 44 MB file never
+/// doubles, and its statistics from empty tables waited a day (NEX-223).
+fn used_pages(conn: &Connection) -> Result<i64> {
+    conn.query_row(
+        "SELECT page_count - freelist_count FROM pragma_page_count, pragma_freelist_count",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(|e| Error::cache("read page count", e))
 }
 
 /// Keep the search indexes' own tables out of the planner's statistics.

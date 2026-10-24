@@ -688,7 +688,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   again (`forget_index_statistics`, NEX-32). Profile with `sample <pid>`;
   a cache thread busy in `pread` is reading pages it should not need.
   Because of the forget, every `optimize` analyzes those tables again:
-  run it only when due (`statistics_due`, NEX-216). Opening a current
+  run it only when due (`statistics_due`, NEX-216; also when a big
+  table outgrew its `sqlite_stat1` rows, NEX-223). Opening a current
   cache writes nothing; a write there (a migrate's foreign key check read
   all 44 MB of a busy cache) costs every start and every CLI command.
   Prove it with `PRAGMA data_version` on a second connection.

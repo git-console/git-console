@@ -1280,6 +1280,112 @@ async fn statistics_are_taken_again_when_due() {
     assert_eq!(shadows, 0, "no statistics of the search indexes' tables");
 }
 
+/// NEX-223: statistics are taken again when one table holds more than
+/// twice the rows they say, also when the file did not double: PRs can
+/// fill most of it while events or landed commits grow 30 times.
+#[tokio::test]
+async fn a_table_that_outgrew_its_statistics_takes_them_again() {
+    let dir = Dir::new("open-table-grew");
+    let me = owner(1, "repo");
+    let path = Cache::file_path(&dir.0, &me.account);
+    let meta = |key: &str| -> i64 {
+        Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let set = |key: &str, value: i64| {
+        Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE meta SET value = ?2 WHERE key = ?1",
+                rusqlite::params![key, value.to_string()],
+            )
+            .unwrap();
+    };
+    let write = async |from: u64, to: u64| {
+        let cache = Cache::open(&dir.0, &me).unwrap();
+        let prs: Vec<PrRecord> = (from..=to).map(|n| pr(1, n, "t", n as i64)).collect();
+        cache
+            .record_section_fetch(fetch("s", 100 + to as i64, false, prs))
+            .await
+            .unwrap();
+        drop(cache);
+        wait_until_closed(&path);
+    };
+    write(1, 20).await;
+    // Statistics of 20 PRs: a day old, so this open takes them.
+    set("optimized_at_ms", 1);
+    drop(Cache::open(&dir.0, &me).unwrap());
+    wait_until_closed(&path);
+    let known: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT max(CAST(stat AS INTEGER)) FROM sqlite_stat1 WHERE tbl = 'pull_requests'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(known, 20);
+    // Ten times the PRs, but the file counts as not grown.
+    write(21, 200).await;
+    set("optimized_pages", 1_000_000);
+    let before = meta("optimized_at_ms");
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    drop(Cache::open(&dir.0, &me).unwrap());
+    wait_until_closed(&path);
+    assert!(meta("optimized_at_ms") > before, "taken again");
+    // Now they are true: the next open takes none.
+    let after = meta("optimized_at_ms");
+    drop(Cache::open(&dir.0, &me).unwrap());
+    wait_until_closed(&path);
+    assert_eq!(meta("optimized_at_ms"), after);
+}
+
+/// NEX-223: a rebuild empties the file in place and nothing shrinks it;
+/// its statistics count the pages that hold data, or the doubling rule
+/// never fires after it.
+#[tokio::test]
+async fn a_rebuilt_cache_counts_the_pages_it_uses() {
+    let dir = Dir::new("open-rebuilt-pages");
+    let path = Cache::file_path(&dir.0, &owner(1, "repo").account);
+    {
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let prs: Vec<PrRecord> = (1..=2_000)
+            .map(|n| pr(1 + n % 40, n, &"title ".repeat(20), n as i64))
+            .collect();
+        cache
+            .record_section_fetch(fetch("s", 100, true, prs))
+            .await
+            .unwrap();
+    }
+    wait_until_closed(&path);
+    // Other token scopes: rebuilt in place.
+    drop(Cache::open(&dir.0, &owner(1, "repo,read:org")).unwrap());
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let pages: i64 = conn
+        .query_row("PRAGMA page_count", [], |r| r.get(0))
+        .unwrap();
+    let recorded: i64 = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'optimized_pages'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        recorded * 4 < pages,
+        "recorded {recorded} of {pages} pages after the rebuild"
+    );
+}
+
 /// Wall clock: CI runs it alone, after the other tests (NEX-54). Beside
 /// them it shares the CPU, and shared runners vary.
 #[tokio::test]

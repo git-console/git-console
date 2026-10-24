@@ -168,6 +168,11 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- The cache takes its planner statistics again when one of its big
+  tables (PRs, events, landed commits) outgrew them, also when the file
+  did not double, and counts only used pages after a rebuild (NEX-223).
+  Stale statistics made the landed feed and the CI board 2.5 times
+  slower for up to a day after a first sync.
 - Esc no longer waits 100 ms in the first 10 s inside tmux 3.2 and 3.3a
   (Ubuntu 22.04, Debian 12) with 24-bit colour (NEX-213). tmux never
   passes the background query on, so ngt no longer waits for a late
