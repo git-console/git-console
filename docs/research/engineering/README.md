@@ -1,4 +1,4 @@
-# Engineering research, September 2026
+# Engineering research
 
 Focused reports written from 2026-09-20 on, to prepare each milestone and
 the issues that follow. Each report cites a URL per claim and marks what it could not verify.
@@ -34,17 +34,18 @@ the founder are tracked in Linear, not here.
 | `29-rename-rehearsal.md` | A rename of `ngt` rehearsed on a scratch copy: inventory, the script in `scripts/rename/`, name length and the TUI header, env-var compatibility, manual steps | NEX-7, NEX-19 |
 | `30-diff-view-ux.md` | Diff views in other tools, what users ask for, split, wrap, whitespace, threads in the diff, a PR's structure; the founder's decisions | NEX-205, NEX-33, NEX-177, NEX-206, NEX-61 |
 | `31-terminal-background.md` | How to learn whether the terminal's background is dark or light: OSC 11 and DA1, late answers as keys in crossterm 0.29, tmux and GNU screen, what ngt does | NEX-61 |
-| `32-system-performance-and-reliability-review.md` | System review at `7406e64`: performance gates, accuracy, security, competitor source study, measured checks and follow-up benchmark plan | Linear tracking pending |
+| `32-system-performance-and-reliability-review.md` | System review at `7406e64`: performance gates, accuracy, security, competitor source study, measured checks and follow-up benchmark plan | NEX-209 to NEX-213 |
+| `34-xray-extensions.md` | X-ray extensions: what users, agents and the GitHub API support; ranked bets and anti-patterns; measured API costs and traps | NEX-232 to NEX-237 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in
   crossterm's `sync_update` ourselves (as Codex CLI does).
 - tmux gained DEC 2026 pass-through in 3.7, not 3.6.
 - `tui-textarea` is stuck on ratatui 0.29. Use gitui's `ratatui-textarea` fork
-  or drop it.
+  or drop it. Settled: ADR 0018 (tui-input, our own key map).
 - ADR 0002 says "contentless FTS5 table". An external-content table is the
-  better fit because we store the text anyway. To be decided in NEX-10 and
-  recorded in a new ADR.
+  better fit because we store the text anyway. Settled: ADR 0010
+  (external-content FTS5).
 - The Search API sends no ETag, even authenticated, and finished CI does not
   change a PR's `updated_at` (found 2026-09-24). ADR 0007 replaces the polling
   part of ADR 0003.

@@ -340,6 +340,21 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - GitHub's REST compare is three-dot only (`a..b` is 404): after a force
   push it diffs from the merge base and shows old changes as new. Compare
   two commits by walking their trees (`github/src/since.rs`).
+- Force-pushed commits have no rolling retention (doc 34, 2026-10-24):
+  each repo lost them once, at its own date (kubernetes about 2023-11).
+  Then `beforeCommit`, `afterCommit` and `PullRequestReview.commit` read
+  `null` and REST `commits/{sha}` answers 422: "unknown", never "no
+  change". `PULL_REQUEST_COMMIT` sorts by commit date, not push time;
+  `pushedDate` is always `null`; a normal push to a fork leaves no
+  trace. Inside one push only the newest commit has CI (`null` = not
+  run); a superseded commit can stay PENDING for good.
+- `blame` and `history` with inline `associatedPullRequests` answer 502
+  on vscode; nixpkgs' biggest file answers 502 even without it. `blame`
+  has no line range, and a missing path gives `ranges: []` with no
+  error. `dependency-graph/compare` answers 200 `[]` for a SHA that does
+  not exist. REST compare pages commits (`per_page`, `page`) past 250;
+  files come only on page 1. `releases(orderBy: CREATED_AT)` is not
+  version order. Every repo has a `copilot` deployment environment.
 - A GraphQL field that is `null` differs from one that is missing (not
   asked for). Keep both apart (`Option<Option<T>>`, see `search::present`);
   missing is unknown, never "none".
