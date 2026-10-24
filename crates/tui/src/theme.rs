@@ -178,8 +178,13 @@ pub struct Theme {
     pub alert: Style,
     /// New since the user last looked (NEX-157).
     pub new: Style,
-    /// Worth a look, not a problem: a force push (NEX-157).
+    /// Worth a look, not a problem: a force push, a change with no PR, a
+    /// check that passed on retry (NEX-157, NEX-231).
     pub notable: Style,
+    /// Running or waiting: CI that runs, a check or a merge queue that
+    /// waits, an open thread (NEX-231). A fact, not a doubt: never `warn`.
+    /// The same colour as `new`, as both share the pending glyph.
+    pub pending: Style,
     /// Text that matches the `/` filter: underlined, so it shows without
     /// colour too (ADR 0005).
     pub matched: Style,
@@ -224,6 +229,7 @@ impl Theme {
             alert: fg(Color::Red).add_modifier(Modifier::BOLD),
             new: fg(Color::Cyan),
             notable: fg(Color::Magenta),
+            pending: fg(Color::Cyan),
             matched: fg(Color::Yellow).add_modifier(Modifier::UNDERLINED | Modifier::BOLD),
             added: fg(Color::Green),
             removed: fg(Color::Red),
@@ -330,8 +336,8 @@ impl Theme {
             Some(Some(CiState::Success)) => (i.ok, self.good),
             Some(Some(CiState::Failure)) => (i.bad, self.alert),
             Some(Some(CiState::Error)) => (i.error, self.alert),
-            Some(Some(CiState::Pending)) => (i.pending, self.warn),
-            Some(Some(CiState::Expected)) => (i.expected, self.warn),
+            Some(Some(CiState::Pending)) => (i.pending, self.pending),
+            Some(Some(CiState::Expected)) => (i.expected, self.pending),
         }
     }
 

@@ -174,8 +174,10 @@ passes while you choose its value. An unknown name is an error with or
 without a value (`nope:`) (NEX-179).
 
 Ctrl-D in the list hides drafts or shows them again (NEX-159). While
-the `/` input has the keys, Ctrl-D deletes a character there. The header
-says `drafts hidden (3)`: the drafts that pass the `/` filter. It works
+the `/` input has the keys, Ctrl-D deletes a character there. The
+header's message names the key that undoes it ("drafts hidden · ctrl-d
+shows them", NEX-231). The list says
+`drafts hidden (3)`: the drafts that pass the `/` filter. It works
 together with `/` and does not change the section's query. The choice
 is per account, in `<state dir>/prefs/<host>-<user id>.json` (0600), and
 comes back after a restart. A file that cannot be read gives the

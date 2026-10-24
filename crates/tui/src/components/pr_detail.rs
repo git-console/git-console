@@ -43,6 +43,30 @@ const KEYS: &[Entry] = &[
         label: "scroll",
         priority: 1,
     },
+    // NEX-231: the diff's paging keys.
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::ctrl('d'),
+            Key::plain(KeyCode::PageUp),
+            Key::ctrl('u'),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "top/end",
+        priority: HELP_ONLY,
+    },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
@@ -166,25 +190,27 @@ const KEYS: &[Entry] = &[
 ];
 
 const SCROLL: usize = 0;
-const SYNC: usize = 1;
-const APPROVE: usize = 2;
-const CHANGES: usize = 3;
-const COMMENT: usize = 4;
-const DRAFT: usize = 5;
-const REREQUEST: usize = 6;
-const THREAD: usize = 7;
-const ANY_THREAD: usize = 8;
-const OUTLINE: usize = 9;
-const GOTO: usize = 10;
-const FULL: usize = 11;
-const REPLY: usize = 12;
-const RESOLVE: usize = 13;
-const DIFF: usize = 14;
-const BROWSE: usize = 15;
-const CI: usize = 16;
-const MERGE: usize = 17;
-const CLOSE: usize = 18;
-const TREE: usize = 19;
+const PAGE: usize = 1;
+const ENDS: usize = 2;
+const SYNC: usize = 3;
+const APPROVE: usize = 4;
+const CHANGES: usize = 5;
+const COMMENT: usize = 6;
+const DRAFT: usize = 7;
+const REREQUEST: usize = 8;
+const THREAD: usize = 9;
+const ANY_THREAD: usize = 10;
+const OUTLINE: usize = 11;
+const GOTO: usize = 12;
+const FULL: usize = 13;
+const REPLY: usize = 14;
+const RESOLVE: usize = 15;
+const DIFF: usize = 16;
+const BROWSE: usize = 17;
+const CI: usize = 18;
+const MERGE: usize = 19;
+const CLOSE: usize = 20;
+const TREE: usize = 21;
 
 /// Areas the Areas line names; the rest are counted (NEX-173).
 const AREAS_SHOWN: usize = 6;
@@ -236,6 +262,8 @@ pub struct PrDetailView {
     me: Option<String>,
     /// The last scroll offset that still shows content, from the last draw.
     max_scroll: std::cell::Cell<u16>,
+    /// Rows on screen at the last draw: a page.
+    height: std::cell::Cell<u16>,
     /// The description wrapped for a width, folded (`[0]`) and whole
     /// (`[1]`): wrapping a long body on every frame costs more than the
     /// frame budget (NEX-55), and `b` goes back and forth. Cleared when
@@ -341,6 +369,7 @@ impl PrDetailView {
             landing: None,
             me: None,
             max_scroll: std::cell::Cell::new(u16::MAX),
+            height: std::cell::Cell::new(20),
             body_rows: std::cell::RefCell::new([None, None]),
             doc: None,
             full: false,
@@ -484,7 +513,8 @@ impl PrDetailView {
                                 ""
                             }
                         ),
-                        t.warn,
+                        // A force push is a fact worth a look (NEX-231).
+                        t.notable,
                     ));
                 }
                 if !s.reviewed_found {
@@ -546,6 +576,12 @@ impl PrDetailView {
     }
 
     /// Threads in the order the view lists them: open ones first.
+    /// One page: the rows on screen less one, so a row of the last page
+    /// stays in sight (NEX-231).
+    fn page(&self) -> u16 {
+        self.height.get().saturating_sub(1).max(1)
+    }
+
     fn threads(&self) -> Vec<&ThreadRecord> {
         let Some(d) = &self.detail else {
             return Vec::new();
@@ -637,7 +673,8 @@ impl PrDetailView {
             .iter()
             .find_map(|c| super::landed::revert_words("reverted by", &c.reverted_by))
         {
-            spans.push(Span::styled(format!(" · {words}"), t.warn));
+            // A fact worth a look, not a doubt (NEX-231).
+            spans.push(Span::styled(format!(" · {words}"), t.notable));
         }
         Line::from(spans)
     }
@@ -801,6 +838,19 @@ impl PrDetailView {
                         t.ci(Some(state)),
                         format!(" {} (as of {}{host})", ci_word(state), ago(now, d.ci_at_ms)),
                     ),
+                    // NEX-231: "checking" only while a read runs. A walk
+                    // or a read that failed left them unread.
+                    ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::Checking)
+                        if self.detail_error.is_some() =>
+                    {
+                        let words = " unknown (workflows that wait for approval not read: \
+                                     the last sync failed)";
+                        (t.ci(None), words.to_owned())
+                    }
+                    ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::Checking) if !self.reading => {
+                        let words = " unknown (workflows that wait for approval not read yet)";
+                        (t.ci(None), words.to_owned())
+                    }
                     ngt_core::ci::CiNow::Unknown(why) => {
                         (t.ci(None), format!(" unknown ({})", why.words()))
                     }
@@ -840,7 +890,7 @@ impl PrDetailView {
                 t.alert,
             )),
             None => lines.push(Line::styled(
-                format!(" Loading the description{}", t.icons.ellipsis),
+                super::status::reading("the description", t.icons.ellipsis),
                 t.dim,
             )),
             Some(_) if empty => {
@@ -1212,7 +1262,7 @@ impl PrDetailView {
         let (glyph, style) = match verdict {
             Verdict::Ready => (t.icons.ok, t.good),
             Verdict::Blocked => (t.icons.bad, t.alert),
-            Verdict::InQueue(_) => (t.icons.pending, t.warn),
+            Verdict::InQueue(_) => (t.icons.pending, t.pending),
             Verdict::Unknown | Verdict::NotRead => (t.icons.unknown, t.dim),
         };
         let words = ngt_core::merge::words(&verdict, &blockers);
@@ -1254,7 +1304,7 @@ impl PrDetailView {
             out.extend(landed);
             if self.detail_error.is_none() && !self.missing {
                 out.push(Line::styled(
-                    format!(" Loading checks and review threads{}", t.icons.ellipsis),
+                    super::status::reading("checks and review threads", t.icons.ellipsis),
                     t.dim,
                 ));
             }
@@ -1494,7 +1544,7 @@ impl PrDetailView {
         }
         let mut spans = vec![
             Span::raw(format!(" {mark} ")),
-            Span::styled(t.icons.pending, t.warn),
+            Span::styled(t.icons.pending, t.pending),
             Span::raw(format!(" {}{line}{outdated}{hidden}", clean(&th.path))),
         ];
         if self.waits(th) == Some(true) {
@@ -1739,7 +1789,7 @@ fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) 
         badges.push("resolved".to_owned());
         (t.icons.ok, t.dim)
     } else {
-        (t.icons.pending, t.warn)
+        (t.icons.pending, t.pending)
     };
     let mut spans = vec![
         Span::raw(" "),
@@ -1779,7 +1829,10 @@ impl Component for PrDetailView {
             ),
             reading: self.reading,
             connecting: false,
-            failed: self.detail_error.as_ref().map(|_| "sync failed"),
+            failed: self
+                .detail_error
+                .as_ref()
+                .map(|_| super::status::SYNC_FAILED),
             stale_after_ms: super::pr_list::STALE_AFTER_MS,
             ended_ms: None,
             no_age: None,
@@ -1816,8 +1869,14 @@ impl Component for PrDetailView {
     fn available(&self, index: usize) -> bool {
         let loaded = self.node_id.is_some();
         let threads = self.threads().len();
+        let is_open = self.pr.state == PrState::Open;
         match index {
-            APPROVE | CHANGES | COMMENT | DRAFT | REREQUEST | MERGE | CLOSE => loaded,
+            // A review, the draft switch, a review request and a merge
+            // are for open PRs only (NEX-231); GitHub takes comments on
+            // closed and merged PRs, and a closed PR can be reopened.
+            APPROVE | CHANGES | DRAFT | REREQUEST | MERGE => loaded && is_open,
+            CLOSE => loaded && self.pr.state != PrState::Merged,
+            COMMENT => loaded,
             // Somewhere to go: another open thread, or one from a
             // resolved thread.
             THREAD => {
@@ -1870,6 +1929,17 @@ impl Component for PrDetailView {
             SCROLL => self
                 .scroll
                 .set(scroll.saturating_add(1).min(self.max_scroll.get())),
+            // A page keeps one row of the last one in sight.
+            PAGE if matches!(key.code, KeyCode::PageUp | KeyCode::Char('u')) => {
+                self.scroll.set(scroll.saturating_sub(self.page()));
+            }
+            PAGE => self.scroll.set(
+                scroll
+                    .saturating_add(self.page())
+                    .min(self.max_scroll.get()),
+            ),
+            ENDS if matches!(key.code, KeyCode::Char('g') | KeyCode::Home) => self.scroll.set(0),
+            ENDS => self.scroll.set(self.max_scroll.get()),
             // Sync the list and fetch this PR's detail now.
             SYNC => return Action::Send(Command::Refresh),
             APPROVE => return self.prepare(WriteKind::Approve),
@@ -2024,6 +2094,7 @@ impl Component for PrDetailView {
         let total = head.len();
         let max = u16::try_from(total.saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX);
         self.max_scroll.set(max);
+        self.height.set(area.height);
         if self.follow.take()
             && let Some(row) = head.thread_row
         {

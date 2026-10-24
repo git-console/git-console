@@ -67,6 +67,16 @@ const KEYS: &[Entry] = &[
         priority: HELP_ONLY,
     },
     Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+    },
+    Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "read the cache again",
@@ -97,10 +107,11 @@ const KEYS: &[Entry] = &[
 const MOVE: usize = 0;
 const OPEN: usize = 1;
 const ENDS: usize = 2;
-const READ: usize = 3;
-const BROWSE: usize = 4;
-const FILTER: usize = 5;
-const CLEAR: usize = 6;
+const PAGE: usize = 3;
+const READ: usize = 4;
+const BROWSE: usize = 5;
+const FILTER: usize = 6;
+const CLEAR: usize = 7;
 
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
@@ -148,6 +159,11 @@ pub struct CiBoardView {
     feeds_reading: bool,
     /// The first row drawn, and the chosen row (indices into `rows`).
     top: Cell<usize>,
+    /// Lines on screen less one, from the last draw: a page (NEX-231).
+    page: Cell<usize>,
+    /// The last draw's theme, time, width and header form: a page key
+    /// counts the lines of the rows it skips as that draw did.
+    drawn: Cell<Option<(crate::theme::Theme, i64, usize, bool)>>,
     sel: usize,
     /// The time of the last frame, for the landed view Enter opens and
     /// for `ci:` on a queued PR.
@@ -169,6 +185,8 @@ impl CiBoardView {
             next_syncing: false,
             feeds_reading: false,
             top: Cell::new(0),
+            page: Cell::new(20),
+            drawn: Cell::new(None),
             sel: 0,
             now_ms: Cell::new(0),
             tz,
@@ -296,6 +314,49 @@ impl CiBoardView {
         });
         self.sel = at.unwrap_or(0);
         self.select(self.sel, true);
+    }
+
+    /// The row a page from the cursor, down or up (NEX-231): the rows
+    /// passed fill one screen of lines, as the last draw counted them. A
+    /// PR row takes its line and up to 5 check lines.
+    fn page_from(&self, down: bool) -> usize {
+        let room = self.page.get();
+        let Some((theme, now_ms, cols, narrow)) = self.drawn.get() else {
+            return if down {
+                self.sel + room
+            } else {
+                self.sel.saturating_sub(room)
+            };
+        };
+        let links = super::Links::default();
+        let selection = Cell::new(None);
+        let ctx = Ctx {
+            theme: &theme,
+            now_ms,
+            account: None,
+            narrow,
+            links: &links,
+            selection: &selection,
+        };
+        let lines = |i: usize| self.lines(self.rows[i], cols, &ctx).len().max(1);
+        let (mut to, mut used) = (self.sel, 0);
+        if down {
+            while to + 1 < self.rows.len() && used + lines(to) <= room {
+                used += lines(to);
+                to += 1;
+            }
+        } else {
+            while to > 0 && used + lines(to - 1) <= room {
+                used += lines(to - 1);
+                to -= 1;
+            }
+        }
+        // A row taller than the screen: the page still moves past it.
+        match (to == self.sel, down) {
+            (true, true) => (to + 1).min(self.rows.len().saturating_sub(1)),
+            (true, false) => to.saturating_sub(1),
+            _ => to,
+        }
     }
 
     /// Move the cursor to the item nearest `to`, looking in the direction
@@ -438,8 +499,8 @@ impl CiBoardView {
         let t = ctx.theme;
         let (mark, style, word) = match row.ci {
             CiState::Failure | CiState::Error => (t.icons.bad, t.alert, "failing"),
-            CiState::Expected => (t.icons.expected, t.warn, "waiting"),
-            _ => (t.icons.pending, t.warn, "running"),
+            CiState::Expected => (t.icons.expected, t.pending, "waiting"),
+            _ => (t.icons.pending, t.pending, "running"),
         };
         let pr_ref = row.pr.pr_ref.to_string();
         let age = ago(ctx.now_ms, row.pr.updated_at_ms);
@@ -487,12 +548,20 @@ impl CiBoardView {
     fn branch_lines(b: &BranchRow, red: bool, cols: usize, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let tip = &b.tip;
-        let (mark, style, state) = if red {
-            (t.icons.bad, t.alert, Self::red_since(b, ctx.now_ms))
+        // A retry that passed: the mark says pass, the words are worth a
+        // look (NEX-231).
+        let (mark, mark_style, style, state) = if red {
+            (
+                t.icons.bad,
+                t.alert,
+                t.alert,
+                Self::red_since(b, ctx.now_ms),
+            )
         } else {
             (
                 t.icons.ok,
-                t.warn,
+                t.good,
+                t.notable,
                 format!(
                     "passed on retry: {}",
                     tip.passed_on_retry
@@ -512,7 +581,7 @@ impl CiBoardView {
         let used = 3 + tip.repo.chars().count() + 2 + 7 + 2 + super::text::width(&state) + 2;
         let mut line = vec![
             Span::raw(" "),
-            Span::styled(mark, style),
+            Span::styled(mark, mark_style),
             Span::raw(" "),
             Span::styled(clean(&tip.repo), t.title),
             Span::styled(format!("  {oid}  "), t.dim),
@@ -564,13 +633,13 @@ impl CiBoardView {
             .saturating_sub(4 + pr_ref.len() + 2 + super::text::width(&state) + 2 + age.len() + 1);
         Line::from(vec![
             Span::raw(" "),
-            Span::styled(t.icons.pending, t.warn),
+            Span::styled(t.icons.pending, t.pending),
             Span::raw(" "),
             Span::styled(pr_ref, t.title),
             Span::raw("  "),
             Span::raw(fit(&q.pr.title, title_w, t.icons.ellipsis)),
             Span::raw("  "),
-            Span::styled(state, t.warn),
+            Span::styled(state, t.pending),
             Span::styled(format!("  {age}"), t.dim),
         ])
     }
@@ -713,10 +782,10 @@ impl Component for CiBoardView {
         let b = self.board.as_ref();
         let mine = b.and_then(|b| b.mine_sync.as_ref());
         let failed = if self.error.is_some() {
-            Some("read failed")
+            Some(super::status::READ_FAILED)
         } else {
             mine.and_then(|s| s.last_error.as_ref())
-                .map(|_| "sync failed")
+                .map(|_| super::status::SYNC_FAILED)
         };
         let at_ms = match (
             mine.and_then(|s| s.last_synced_at_ms),
@@ -746,6 +815,8 @@ impl Component for CiBoardView {
             (MOVE, _) => self.select(self.sel + 1, true),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
             (ENDS, _) => self.select(usize::MAX, false),
+            (PAGE, KeyCode::PageUp) => self.select(self.page_from(false), false),
+            (PAGE, _) => self.select(self.page_from(true), true),
             (OPEN, _) => {
                 let Some(row) = self.chosen() else {
                     return Action::Consumed;
@@ -847,6 +918,9 @@ impl Component for CiBoardView {
             _ => body,
         };
         let height = usize::from(body.height);
+        self.page.set(height.saturating_sub(1).max(1));
+        self.drawn
+            .set(Some((*ctx.theme, ctx.now_ms, cols, ctx.narrow)));
         if self.board.is_none() || height == 0 {
             return;
         }

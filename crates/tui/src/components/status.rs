@@ -11,6 +11,31 @@ use super::Ctx;
 use super::text::{clean, fit};
 use crate::format::ago;
 
+/// The words for a failed read in the freshness line: one list, so every
+/// view says the same (NEX-231). The view says why.
+/// A read from the host failed: a sync, a PR's detail, a diff, files.
+pub const SYNC_FAILED: &str = "sync failed";
+/// A read of the cache failed.
+pub const READ_FAILED: &str = "read failed";
+
+/// `Reading the checks…`: the one word for data on its way (NEX-231),
+/// from the cache or from the host.
+pub fn reading(what: &str, ellipsis: &str) -> String {
+    format!(" Reading {what}{ellipsis}")
+}
+
+/// Why a feed shows no rows, when its data is not complete: never
+/// "nothing happened" then (NEX-231). `None`: the feed is complete.
+pub fn partial_empty(unsynced: bool, failed: bool) -> Option<&'static str> {
+    if unsynced {
+        Some("   Nothing stored for this window yet; not all repos synced.")
+    } else if failed {
+        Some("   Nothing stored for this window; some repos failed to sync.")
+    } else {
+        None
+    }
+}
+
 /// How long an info or success message stays. A failure stays until the
 /// next key: an error the user did not see is a silent failure.
 pub const MESSAGE_MS: i64 = 5_000;

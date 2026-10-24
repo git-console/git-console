@@ -534,7 +534,8 @@ impl XrayView {
         match (threads, open) {
             (0, _) => (String::new(), t.dim),
             (n, 0) => (format!("{} {n}", t.icons.ok), t.dim),
-            (_, o) => (format!("{} {o} open", t.icons.pending), t.warn),
+            // Open threads are a fact, not a doubt (NEX-231).
+            (_, o) => (format!("{} {o} open", t.icons.pending), t.pending),
         }
     }
 
@@ -738,7 +739,7 @@ impl XrayView {
                 let (mark, style) = if th.is_resolved {
                     (t.icons.ok, t.dim)
                 } else {
-                    (t.icons.pending, t.warn)
+                    (t.icons.pending, t.pending)
                 };
                 let mut notes = Vec::new();
                 if th.is_resolved {
@@ -788,8 +789,10 @@ impl Component for XrayView {
         NAME
     }
 
+    /// "tree": the PR's ref is on screen, and in the crumb before it
+    /// when the PR view opened it (NEX-231).
     fn crumb(&self) -> Option<String> {
-        Some(format!("tree {}", self.pr.pr_ref))
+        Some("tree".into())
     }
 
     fn shows_its_ref(&self) -> bool {
@@ -829,9 +832,11 @@ impl Component for XrayView {
             reading: self.reading || self.detail_reading,
             connecting: false,
             failed: if self.error.is_some() {
-                Some("read failed")
+                Some(super::status::READ_FAILED)
             } else {
-                self.detail_error.as_ref().map(|_| "sync failed")
+                self.detail_error
+                    .as_ref()
+                    .map(|_| super::status::SYNC_FAILED)
             },
             stale_after_ms: super::pr_list::STALE_AFTER_MS,
             ended_ms: None,

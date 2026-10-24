@@ -65,6 +65,17 @@ const KEYS: &[Entry] = &[
         label: "first/last",
         priority: HELP_ONLY,
     },
+    // NEX-231: Ctrl-D stays the drafts switch here (founder, 2026-10-24).
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+    },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
@@ -162,18 +173,19 @@ const KEYS: &[Entry] = &[
 const OPEN: usize = 0;
 const MOVE: usize = 1;
 const ENDS: usize = 2;
-const SYNC: usize = 3;
-const FILTER: usize = 4;
-const CLEAR: usize = 5;
-const SECTION: usize = 6;
-const BROWSE: usize = 7;
-const CI: usize = 8;
-const DIFF: usize = 9;
-const OVERLAP: usize = 10;
-const DRAFTS: usize = 12;
-const FACETS: usize = 13;
-const SORT: usize = 14;
-const MERGE: usize = 15;
+const PAGE: usize = 3;
+const SYNC: usize = 4;
+const FILTER: usize = 5;
+const CLEAR: usize = 6;
+const SECTION: usize = 7;
+const BROWSE: usize = 8;
+const CI: usize = 9;
+const DIFF: usize = 10;
+const OVERLAP: usize = 11;
+const DRAFTS: usize = 13;
+const FACETS: usize = 14;
+const SORT: usize = 15;
+const MERGE: usize = 16;
 
 /// A popup over the list (NEX-159).
 enum Popup {
@@ -230,6 +242,9 @@ pub struct PrListView {
     /// header (NEX-157), also after Back when the PR view was on top
     /// (NEX-202). Dropped if the PR is listed again first.
     left: Option<(PrId, Message)>,
+    /// What the last key did, for the header: the drafts switch names
+    /// the key that undoes it (NEX-231).
+    note: Option<Message>,
     blocked: Option<(String, Option<String>)>,
     cursor: ListCursor,
     viewport: Cell<Viewport>,
@@ -259,6 +274,7 @@ impl PrListView {
             syncing: false,
             connecting: false,
             left: None,
+            note: None,
             blocked: None,
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
@@ -786,7 +802,7 @@ impl PrListView {
         let s = self.sync();
         let failed = match (&self.blocked, s.and_then(|s| s.last_error.as_ref())) {
             (Some((message, _)), _) => Some(message.clone()),
-            (None, Some(_)) => Some("sync failed".to_owned()),
+            (None, Some(_)) => Some(super::status::SYNC_FAILED.to_owned()),
             (None, None) => None,
         };
         Fresh {
@@ -1114,7 +1130,9 @@ impl Component for PrListView {
     }
 
     fn take_message(&mut self) -> Option<Message> {
-        self.left.take().map(|(_, m)| m)
+        self.note
+            .take()
+            .or_else(|| self.left.take().map(|(_, m)| m))
     }
 
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
@@ -1208,6 +1226,14 @@ impl Component for PrListView {
                 KeyCode::Char('G') | KeyCode::End => self.cursor.last(),
                 _ => self.cursor.first(),
             },
+            PAGE => {
+                let page = self.viewport.get().height.saturating_sub(1).max(1);
+                let at = self.cursor.selected().unwrap_or(0);
+                self.cursor.select(match key.code {
+                    KeyCode::PageUp => at.saturating_sub(page),
+                    _ => at + page,
+                });
+            }
             SYNC => return Action::Send(Command::Refresh),
             CI => {
                 return self
@@ -1231,6 +1257,11 @@ impl Component for PrListView {
                 let keep = self.selected().map(|p| p.id.clone());
                 self.hide_drafts = !self.hide_drafts;
                 self.refilter(keep, false);
+                self.note = Some(Message::info(if self.hide_drafts {
+                    "drafts hidden · ctrl-d shows them"
+                } else {
+                    "drafts shown · ctrl-d hides them"
+                }));
                 return Action::Send(Command::HideDrafts(self.hide_drafts));
             }
             BROWSE => {

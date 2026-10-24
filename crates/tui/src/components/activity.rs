@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ngt_core::events::{Feed, FeedRow, Filter, Since};
+use ngt_core::grammar::PrTarget;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -17,7 +18,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::filter_line::{self, FilterLine};
-use super::status::{Fresh, Message, count, feeds_stale_after_ms};
+use super::status::{
+    Fresh, Message, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, partial_empty,
+};
 use super::text::{clean, fit};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -35,6 +38,13 @@ const KEYS: &[Entry] = &[
         ],
         hint: "j/k",
         label: "move",
+        priority: 1,
+    },
+    // NEX-231: as in landed, Enter opens the event's PR.
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "open PR",
         priority: 1,
     },
     Entry {
@@ -87,12 +97,13 @@ const KEYS: &[Entry] = &[
 ];
 
 const MOVE: usize = 0;
-const PAGE: usize = 1;
-const ENDS: usize = 2;
-const SYNC: usize = 3;
-const BROWSE: usize = 4;
-const FILTER: usize = 5;
-const CLEAR: usize = 6;
+const OPEN: usize = 1;
+const PAGE: usize = 2;
+const ENDS: usize = 3;
+const SYNC: usize = 4;
+const BROWSE: usize = 5;
+const FILTER: usize = 6;
+const CLEAR: usize = 7;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -112,6 +123,8 @@ pub struct ActivityView {
     page: std::cell::Cell<usize>,
     /// What the last key did, for the header (NEX-157).
     note: Option<Message>,
+    /// The PR that Enter asked for, until it opens or fails (NEX-231).
+    finding: Option<PrTarget>,
     /// My world's sync runs now (NEX-157).
     reading: bool,
     /// The user's time zone: days and clock times are local.
@@ -169,6 +182,7 @@ impl ActivityView {
             sel: 0,
             page: std::cell::Cell::new(20),
             note: None,
+            finding: None,
             reading: false,
             tz,
             pinned: None,
@@ -311,7 +325,10 @@ impl ActivityView {
         let Some(f) = &self.feed else {
             let line = match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
-                None => Line::styled(format!(" Loading the activity{}", t.icons.ellipsis), t.dim),
+                None => Line::styled(
+                    super::status::reading("the activity", t.icons.ellipsis),
+                    t.dim,
+                ),
             };
             return (line, None);
         };
@@ -499,6 +516,12 @@ impl ActivityView {
     }
 }
 
+/// The key of the activity view with `filter` (NEX-158): the app hides the
+/// key that opens this view while it is on top (NEX-231).
+pub(crate) fn view_key(filter: &Filter) -> String {
+    format!("activity {filter:?}")
+}
+
 impl Component for ActivityView {
     fn name(&self) -> &'static str {
         "Activity"
@@ -506,6 +529,9 @@ impl Component for ActivityView {
 
     fn available(&self, index: usize) -> bool {
         match index {
+            // While the `/` input has the keys, Enter applies the filter:
+            // the header must not offer "open PR" (NEX-231).
+            OPEN => self.chosen().is_some() && !self.typing(),
             BROWSE => self.chosen().is_some(),
             CLEAR => self.query.is_some(),
             _ => true,
@@ -545,10 +571,10 @@ impl Component for ActivityView {
         let f = self.feed.as_ref();
         // Short: the feed's notes say what failed.
         let failed = if self.error.is_some() {
-            Some("read failed")
+            Some(READ_FAILED)
         } else {
             f.filter(|f| f.problem.is_some() || f.failing > 0)
-                .map(|_| "sync failed")
+                .map(|_| SYNC_FAILED)
         };
         Fresh {
             at_ms: f.and_then(|f| f.synced_at_ms),
@@ -558,7 +584,9 @@ impl Component for ActivityView {
             stale_after_ms: feeds_stale_after_ms(),
             ended_ms: None,
             // A repo of my world that never synced (NEX-144).
-            no_age: f.map(|_| "not all repos synced yet"),
+            // Short: it must fit the header's usual room after
+            // "updating · " (NEX-231).
+            no_age: f.map(|_| "not all synced"),
             no_age_short: None,
         }
         .line(ctx)
@@ -573,7 +601,7 @@ impl Component for ActivityView {
     }
 
     fn view_key(&self) -> Option<String> {
-        Some(format!("activity {:?}", self.filter))
+        Some(view_key(&self.filter))
     }
 
     /// Leaving the feed is looking at it, up to what it showed last.
@@ -610,6 +638,24 @@ impl Component for ActivityView {
             (PAGE, _) => self.select(self.sel + page, true),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
             (ENDS, _) => self.select(usize::MAX, false),
+            (OPEN, _) => {
+                let Some(row) = self.chosen() else {
+                    return Action::Consumed;
+                };
+                // `None`: the PR is not known, not "no PR" (NEX-162).
+                let Some(number) = row.pr else {
+                    self.note = Some(Message::info("this event's PR is not known"));
+                    return Action::Consumed;
+                };
+                let target = PrTarget::Ref {
+                    host: None,
+                    full_name: row.repo.clone(),
+                    number,
+                };
+                self.finding = Some(target.clone());
+                self.note = Some(Message::info(format!("opening #{number}")));
+                return Action::Find(target);
+            }
             // New events come back through `on_events_changed`.
             (SYNC, _) => return Action::Send(Command::SyncEvents),
             (BROWSE, _) => match self.chosen().map(Self::page_of) {
@@ -646,6 +692,15 @@ impl Component for ActivityView {
                 self.error = Some(message.clone());
             }
             Update::Reading(r) => self.reading = r.feeds,
+            Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
+                self.finding = None;
+            }
+            Update::FindFailed {
+                target, message, ..
+            } if self.finding.as_ref() == Some(target) => {
+                self.finding = None;
+                self.note = Some(Message::failure(message.clone()));
+            }
             _ => {}
         }
     }
@@ -691,10 +746,16 @@ impl Component for ActivityView {
             return;
         };
         if feed.rows.is_empty() {
-            let text = if feed.repos == 0 {
-                "   No events yet. ngt reads them for the repos of your sections and of :next."
-            } else {
-                "   Nothing happened in this window."
+            let partial = partial_empty(
+                feed.unsynced > 0 || feed.synced_at_ms.is_none(),
+                feed.failing > 0 || feed.problem.is_some(),
+            );
+            let text = match partial {
+                _ if feed.repos == 0 => {
+                    "   No events yet. ngt reads them for the repos of your sections and of :next."
+                }
+                Some(why) => why,
+                None => "   Nothing happened in this window.",
             };
             frame.render_widget(Line::styled(text, ctx.theme.dim), body);
             return;

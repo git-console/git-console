@@ -241,6 +241,21 @@ pub fn app_with_every_thread_and(
     body: &str,
     conversation: Option<ngt_core::cache::Conversation>,
 ) -> (App, Sink) {
+    every_thread(body, conversation, None)
+}
+
+/// The PR view at its limit, with `first` as the first comment of the
+/// first thread (NEX-231: a huge line).
+#[allow(dead_code)]
+pub fn app_with_every_thread_first(first: &str) -> (App, Sink) {
+    every_thread("A body.", None, Some(first))
+}
+
+fn every_thread(
+    body: &str,
+    conversation: Option<ngt_core::cache::Conversation>,
+    first: Option<&str>,
+) -> (App, Sink) {
     use crossterm::event::{KeyCode, KeyEvent};
     use ngt_core::cache::{
         CheckKind, CheckRecord, CommentRecord, PrDetailView, PrView, ThreadRecord,
@@ -264,9 +279,12 @@ pub fn app_with_every_thread_and(
                     db_id: t * 100 + c + 1,
                     author_login: Some(format!("reviewer{}", c % 5)),
                     author_is_bot: false,
-                    body: format!(
-                        "Comment {c} on thread {t}: this needs a lock around the refresh.\nSecond line of the comment with more words to wrap."
-                    ),
+                    body: match first {
+                        Some(text) if t == 0 && c == 0 => text.to_owned(),
+                        _ => format!(
+                            "Comment {c} on thread {t}: this needs a lock around the refresh.\nSecond line of the comment with more words to wrap."
+                        ),
+                    },
                     created_at_ms: NOW - (c as i64) * 60_000,
                     diff_hunk: hunk.into(),
                     author_association: None,

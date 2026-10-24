@@ -116,7 +116,7 @@ pub(crate) fn waiting_note(row: Option<&PrDetailsView>, t: &Theme) -> Option<Lin
     (waiting > 0).then(|| {
         Line::from(vec![
             Span::raw("   "),
-            Span::styled(t.icons.expected, t.warn),
+            Span::styled(t.icons.expected, t.pending),
             Span::raw(format!(
                 " {} by a maintainer",
                 plural(
@@ -139,7 +139,7 @@ pub(crate) fn cut_note(shown: usize, total: u64, what: &str, t: &Theme) -> Optio
 pub(crate) fn mark(o: Outcome, t: &Theme) -> (&'static str, Style) {
     match o {
         Outcome::Failed => (t.icons.bad, t.alert),
-        Outcome::Running => (t.icons.pending, t.warn),
+        Outcome::Running => (t.icons.pending, t.pending),
         Outcome::Passed => (t.icons.ok, t.good),
         Outcome::Cancelled | Outcome::Skipped => (t.icons.none, t.dim),
         Outcome::Unknown => (t.icons.unknown, t.dim),

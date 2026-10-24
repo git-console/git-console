@@ -2,9 +2,9 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · torben@github.com   <j/k> scroll  <:> command  <]/[> next/previous hunk  <}/{> next/previous file  <A> activity  <esc> back  <?> help +10  <q> quit                                synced 2m ago "
-" org/api-gateway#4812 · 1 file · +3 -2 · on 3f7d57f · split (auto)                                                                                                                                      "
-"─ M src/block.rs  +3 -2 · file 1/1 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
+" ngt · torben@github.com · Needs my review › org/api-gateway#4812 › diff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <esc> back  <?> help +12  <q> quit                        synced 2m ago "
+" org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · split (auto)                                                                                                                                      "
+"─ M src/block.rs  +3 −2 · file 1/1 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 "  1   use ratatui::buffer::Buffer;                                                                 │  1   use ratatui::buffer::Buffer;                                                                  "
 "  2   use ratatui::layout::{Margin, Rect};                                                         │  2   use ratatui::layout::{Margin, Rect};                                                          "
 "  3                                                                                                │  3                                                                                                 "

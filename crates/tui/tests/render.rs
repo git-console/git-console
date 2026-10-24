@@ -627,7 +627,7 @@ fn every_frame_is_inside_synchronized_output_markers() {
     let frames = frames(&out);
     assert_eq!(frames.len(), 2);
     assert!(find(frames[0], b"api-gateway").is_some());
-    assert!(find(frames[1], b"Loading the description").is_some());
+    assert!(find(frames[1], b"Reading the description").is_some());
 }
 
 /// Review finding 6: a host total below the rows shown never reads "3 of 2".
@@ -1059,6 +1059,20 @@ mod merged_pr {
         insta::assert_snapshot!(h.screen(80, 24));
     }
 
+    /// NEX-231: "reverted by" is a fact worth a look: magenta, not yellow.
+    #[test]
+    fn reverted_by_is_notable() {
+        let mut row = landed('a', Ci::Pass, tagged());
+        row.reverted_by = ngt_core::landed::RevertLink::Commit {
+            oid: "f".repeat(40),
+            pr: PrLink::Pr(4815),
+        };
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(merged(vec![row], None))));
+        assert_eq!(colour_of(&h, "reverted by #4815"), 'm');
+    }
+
     /// NEX-51: where a merged PR went, in GitHub's words; the CI and the
     /// release of its newest landed commit; each unknown says so, and a
     /// missing landing says why.
@@ -1129,6 +1143,40 @@ fn the_pr_view_never_shows_old_rows() {
     assert!(
         h.screen(120, 40).contains("GitHub refused it"),
         "the failure shows"
+    );
+}
+
+/// NEX-231: a row a section walk saw has its waiting workflows unread.
+/// The PR view says "checking" only while its read runs; after the read
+/// failed it says that they were not read, and why.
+#[test]
+fn checking_ends_when_the_read_fails() {
+    let mut view = with_detail(MIN);
+    let d = view.summary.details.as_mut().unwrap();
+    d.ci_state = Some(CiState::Success);
+    d.checking_waiting = true;
+    let mut h = opened_with(view);
+    h.app.update(&Update::Reading(ngt_core::session::Reading {
+        pr: Some(queue()[0].id.clone()),
+        ..Default::default()
+    }));
+    let screen = h.screen(120, 40);
+    assert!(
+        screen.contains("checking for workflows that wait for approval"),
+        "{screen}"
+    );
+    h.app
+        .update(&Update::Reading(ngt_core::session::Reading::default()));
+    h.app.update(&Update::DetailFailed {
+        id: queue()[0].id.clone(),
+        code: "host",
+        message: "timed out".into(),
+    });
+    let screen = h.screen(120, 40);
+    assert!(!screen.contains("checking for"), "{screen}");
+    assert!(
+        screen.contains("workflows that wait for approval not read: the last sync failed"),
+        "{screen}"
     );
 }
 
@@ -1280,7 +1328,7 @@ fn a_cut_list_and_a_failed_fetch_are_said() {
 fn a_never_fetched_detail_is_loading_not_empty() {
     let screen = opened().screen(80, 24);
     assert!(
-        screen.contains("Loading checks and review threads"),
+        screen.contains("Reading checks and review threads"),
         "{screen}"
     );
     assert!(!screen.contains("Checks none"), "{screen}");
@@ -1304,7 +1352,8 @@ fn r_in_the_pr_view_asks_for_a_sync() {
     h.press(KeyCode::Char('r'));
     let got: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
     assert!(got.contains(&Command::Refresh), "{got:?}");
-    assert!(h.screen(160, 24).contains("<r> sync"));
+    // The breadcrumb comes before `r` (NEX-231): 200 columns hold both.
+    assert!(h.screen(200, 24).contains("<r> sync"));
 }
 
 /// NEX-35: holding `j` never scrolls past the content into a blank screen.
@@ -1644,6 +1693,22 @@ fn type_text(h: &mut Harness, text: &str) {
     }
 }
 
+/// The colour letter (`diff_view::painted`) of the first cell of `text`
+/// on a 200x50 screen.
+fn colour_of(h: &Harness, text: &str) -> char {
+    let painted = diff_view::painted(h, 200, 50);
+    let lines: Vec<&str> = painted.lines().collect();
+    for pair in lines.chunks(2) {
+        if let [row, marks] = pair
+            && let Some(at) = row.find(text)
+        {
+            let x = row[..at].chars().count();
+            return marks.chars().nth(x).unwrap_or(' ');
+        }
+    }
+    panic!("`{text}` is not on the screen\n{painted}");
+}
+
 /// The PR numbers on screen, top to bottom.
 fn numbers_on(screen: &str) -> Vec<u64> {
     screen
@@ -1876,6 +1941,15 @@ fn drafts_hidden_snapshots() {
         ctrl_d(&mut harness);
         insta::assert_snapshot!(name, harness.screen(w, h));
     }
+    // NEX-231: the switch's message goes at the next key; the header's
+    // keys in this state stay covered.
+    let mut harness = Harness::new(IconSet::Unicode).with(normal());
+    ctrl_d(&mut harness);
+    harness.press(KeyCode::F(12));
+    insta::assert_snapshot!(
+        "list_drafts_hidden_after_the_message_200x50",
+        harness.screen(200, 50)
+    );
     let mut only = queue();
     for p in &mut only {
         p.is_draft = true;
@@ -3811,6 +3885,16 @@ mod since_review {
         }
     }
 
+    /// NEX-231: a force push is a fact worth a look: magenta, not yellow.
+    #[test]
+    fn a_force_push_since_review_is_notable() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Enter);
+        h.app
+            .update(&Update::Pr(Box::new(reviewed(HEAD, Some(force_pushed())))));
+        assert_eq!(colour_of(&h, "force-pushed 2 times"), 'm');
+    }
+
     #[test]
     fn force_pushed_since_review_80x24() {
         insta::assert_snapshot!(opened_with(reviewed(HEAD, Some(force_pushed()))).screen(80, 24));
@@ -5036,7 +5120,7 @@ mod diff_view {
         assert!(!before.contains("1 thread"), "{before}");
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
         let after = h.screen(150, 50);
-        assert!(after.contains("+2 -1 · 1 thread"), "{after}");
+        assert!(after.contains("+2 −1 · 1 thread"), "{after}");
         assert!(
             after.lines().any(|l| l.starts_with("\"◉   84 +")),
             "{after}"
@@ -5078,10 +5162,10 @@ mod diff_view {
             message: "cannot reach github.com: timed out".into(),
         });
         let screen = h.screen(200, 50);
-        assert!(screen.contains("update failed"), "{screen}");
+        assert!(screen.contains("sync failed: cannot reach"), "{screen}");
         let header = screen.lines().next().unwrap_or_default();
         assert!(
-            header.contains("✗ data from 2m ago · update failed"),
+            header.contains("✗ data from 2m ago · sync failed"),
             "{screen}"
         );
         assert!(screen.contains("src/session.rs"), "{screen}");
@@ -5560,7 +5644,7 @@ mod activity_view {
             message: "the cache is busy".into(),
         });
         let screen = h.screen(200, 50);
-        assert!(screen.contains("Loading the activity"), "{screen}");
+        assert!(screen.contains("Reading the activity"), "{screen}");
         assert!(!screen.contains("busy"), "{screen}");
         h.app.update(&Update::Activity(Box::new(Feed {
             filter: only("org/b"),
@@ -5859,6 +5943,20 @@ mod landed_view {
         h
     }
 
+    /// NEX-231 (colour, `painted`): facts are not doubts. A force push,
+    /// a change with no PR and a retry are notable (magenta), running CI
+    /// is pending (cyan), "unreleased" is dim; yellow stays for data that
+    /// may be incomplete or untrue.
+    #[test]
+    fn landed_facts_in_colour() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        h.press(KeyCode::Char('L'));
+        h.app.update(&Update::Landed(Box::new(feed())));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 200, 11));
+    }
+
     /// NEX-149: `:landed --repo a` is replaced by `:landed --repo b`
     /// before its answer comes. b's view drops a's late answer and a's
     /// failure, and shows its own.
@@ -5952,7 +6050,7 @@ mod landed_view {
         assert!(a.contains("Fix the lock in refresh"), "{a}");
         assert!(!a.contains("Merge pull request"), "{a}");
         assert!(a.contains("sam-k"), "the PR's author: {a}");
-        assert!(a.contains("+120 -30"), "{a}");
+        assert!(a.contains("+120 −30"), "{a}");
         assert!(a.contains("passed on retry (Tests)"), "{a}");
         assert!(a.contains("CI took 12m, waited 2m to start"), "{a}");
         assert!(!wide.contains("flaky"));
@@ -7781,6 +7879,19 @@ mod ci_board {
         let mut h = asked(icons);
         h.app.update(&Update::CiBoard(std::sync::Arc::new(board())));
         h
+    }
+
+    /// NEX-231 (colour, `painted`): running and waiting CI and the merge
+    /// queue are pending (cyan), a retry is notable (magenta), never
+    /// yellow.
+    #[test]
+    fn ci_board_in_colour() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "ci");
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(board())));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 150, 26));
     }
 
     #[test]
@@ -10282,6 +10393,170 @@ mod status_row {
         }
     }
 
+    /// NEX-231 (founder, 2026-10-24): the breadcrumb comes before the
+    /// minor keys, so every view on top of the list says where the user
+    /// is at 200 columns. At 80 columns a short crumb shows where the main
+    /// keys leave room for it.
+    #[test]
+    fn every_view_shows_its_breadcrumb() {
+        let header = |h: &Harness, w: u16| {
+            h.screen(w, 24)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut overlap = change_areas::shown(IconSet::Unicode);
+        overlap.press(KeyCode::F(12));
+        let mut wide: Vec<(&str, Harness, &str)> = views()
+            .into_iter()
+            .filter(|(name, ..)| *name != "list")
+            .map(|(name, h, _)| {
+                let crumb = match name {
+                    "PR view" => "· Needs my review › org/api-gateway#4812 ",
+                    "checks" => "· Needs my review › ci #4812 ",
+                    "log" => "› ci #4812 › log test (linux) ",
+                    "diff" => "› org/api-gateway#4812 › diff ",
+                    "activity" => "· activity ",
+                    "landed" => "· landed ",
+                    ":next" => "· next ",
+                    ":ci" => "· ci ",
+                    "search" => "· search ",
+                    _ => "› doctor ",
+                };
+                (name, h, crumb)
+            })
+            .collect();
+        wide.push(("overlap", overlap, "· overlap "));
+        for (name, h, crumb) in &wide {
+            let head = header(h, 200);
+            assert!(head.contains(crumb), "{name} at 200: {head}");
+            // At 140 the crumb shows, cut in the middle when long. In the
+            // log, the doctor and overlap the main keys (priority 1) take
+            // the room first, as the founder's rule says.
+            let head = header(h, 140);
+            let main_keys_win = ["log", "doctor", "overlap"].contains(name);
+            assert_eq!(
+                head.contains("torben@github.com · "),
+                !main_keys_win,
+                "{name} at 140: {head}"
+            );
+        }
+        for (name, h, crumb) in wide
+            .iter()
+            .filter(|(name, ..)| [":next", ":ci"].contains(name))
+        {
+            let head = header(h, 80);
+            assert!(head.contains(crumb), "{name} at 80: {head}");
+        }
+    }
+
+    /// NEX-231 keeps NEX-157's rule: the usual freshness words (synced,
+    /// updating, STALE) never move a key, now that the room is smaller.
+    #[test]
+    fn the_usual_freshness_words_move_no_key() {
+        let list = |sync: SyncStatus| {
+            Harness::new(IconSet::Unicode).with(SectionView {
+                key: ngt_core::session::Section::review_queue().key,
+                sync: Some(sync),
+                prs: queue(),
+            })
+        };
+        let reading = |feeds: bool, connecting: bool| {
+            Update::Reading(ngt_core::session::Reading {
+                pr: None,
+                feeds,
+                connecting,
+            })
+        };
+        // The list: synced, updating, STALE, connecting with a 12m age.
+        let fresh = list(synced(MIN, None));
+        let mut updating = list(synced(3 * MIN, None));
+        updating.app.update(&Update::Syncing(true));
+        let stale = list(synced(3 * MIN, None));
+        let mut connecting = list(synced(12 * MIN, None));
+        connecting.app.update(&reading(false, true));
+        // Activity with a repo that never synced, with and without a read.
+        let activity = |synced: bool, read: bool| {
+            let mut h = activity_view::opened(IconSet::Unicode);
+            let mut f = activity_view::feed();
+            f.failing = 0;
+            if !synced {
+                f.synced_at_ms = None;
+            }
+            h.app.update(&Update::Activity(Box::new(f)));
+            h.app.update(&reading(read, false));
+            h
+        };
+        // A failure whose age ticks from 9m to 10m.
+        let failed = |ago: i64| list(synced(ago * MIN, Some("timed out")));
+        let groups: Vec<(&str, Vec<(Harness, &str)>)> = vec![
+            (
+                "list",
+                vec![
+                    (fresh, "synced 1m ago"),
+                    (updating, "updating · data from 3m ago"),
+                    (stale, "STALE · data from 3m ago"),
+                    (connecting, "connecting · data from 12m ago"),
+                ],
+            ),
+            (
+                "activity",
+                vec![
+                    (activity(true, false), "synced 2m ago"),
+                    (activity(false, false), "not all synced"),
+                    (activity(false, true), "updating · not all synced"),
+                ],
+            ),
+            (
+                "failed list",
+                vec![
+                    (failed(9), "data from 9m ago"),
+                    (failed(10), "data from 10m ago"),
+                ],
+            ),
+        ];
+        for w in (120..=200).step_by(10) {
+            let keys = |h: &Harness, words: &str| {
+                let screen = h.screen(w, 24);
+                let head = screen.lines().next().unwrap_or_default().to_owned();
+                assert!(head.contains(words), "{w}: {head}");
+                let end = head.rfind("<q> quit").expect("the keys") + "<q> quit".len();
+                head[..end].to_owned()
+            };
+            for (name, states) in &groups {
+                let (first, words) = &states[0];
+                let want = keys(first, words);
+                for (h, words) in &states[1..] {
+                    assert_eq!(keys(h, words), want, "{name} at {w}: {words}");
+                }
+            }
+        }
+    }
+
+    /// NEX-231: a message takes the breadcrumb's room only when the
+    /// crumb was there: a short one never brings a crumb the main keys
+    /// left out (the log at 140 columns).
+    #[test]
+    fn a_message_brings_no_crumb_the_keys_left_out() {
+        let mut h = ci_view::with_log(IconSet::Unicode, ci_view::job_log(0));
+        let head = |h: &Harness| {
+            h.screen(140, 24)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let before = head(&h);
+        assert!(!before.contains("log test"), "{before}");
+        h.app.update(&Update::CopyFailed {
+            message: "no clipboard tool".into(),
+        });
+        let after = head(&h);
+        assert!(after.contains("no clipboard tool"), "{after}");
+        assert!(!after.contains("log test"), "{after}");
+    }
+
     /// The message goes at the next key, or after 5 s on the app's clock;
     /// the keys come back.
     #[test]
@@ -10445,7 +10720,8 @@ mod status_row {
         f.synced_at_ms = None;
         h.app.update(&Update::Activity(Box::new(f)));
         for (w, want) in [
-            (200, "not all repos synced yet \""),
+            // Short words, to fit the usual room after "updating · " (NEX-231).
+            (200, "not all synced \""),
             (80, "not all synced \""),
         ] {
             let screen = h.screen(w, 24);
@@ -11553,10 +11829,30 @@ mod xray_view {
         let status = screen.lines().next().unwrap();
         assert!(status.contains("threads not read"), "{screen}");
         assert!(!screen.contains("not all synced"), "{screen}");
+        // NEX-231: the words do not move keys, wide or narrow; the
+        // breadcrumb ends in "tree".
+        let keys = |h: &Harness, w: u16| {
+            let screen = h.screen(w, 24);
+            let head = screen.lines().next().unwrap_or_default().to_owned();
+            if w >= 120 {
+                assert!(head.contains(" tree "), "{w}: {head}");
+            }
+            let end = head.rfind("<q> quit").expect("the keys") + "<q> quit".len();
+            head[..end].to_owned()
+        };
+        let widths = [80, 120, 140, 200];
+        for w in widths {
+            let screen = h.screen(w, 24);
+            let head = screen.lines().next().unwrap_or_default();
+            assert!(head.contains("threads not read"), "{w}: {head}");
+        }
+        let before: Vec<String> = widths.iter().map(|w| keys(&h, *w)).collect();
         h.app.update(&Update::Reading(ngt_core::session::Reading {
-            pr: Some(id),
+            pr: Some(id.clone()),
             ..Default::default()
         }));
+        let reading: Vec<String> = widths.iter().map(|w| keys(&h, *w)).collect();
+        assert_eq!(before, reading);
         assert!(h.screen(100, 24).contains("reading threads"));
         h.app.update(&Update::Pr(Box::new(pr())));
         let screen = h.screen(120, 24);
@@ -11591,5 +11887,219 @@ mod xray_view {
             .unwrap_or_else(|| panic!("no thread path in\n{screen}"));
         assert!(row.contains("not in the first 1 file "), "{screen}");
         assert!(!screen.contains("not changed in this commit"), "{screen}");
+    }
+}
+
+/// NEX-231: the TUI review of 2026-10-24.
+mod review_fixes {
+    use super::*;
+    use ngt_core::grammar::PrTarget;
+
+    fn header(h: &Harness, w: u16) -> String {
+        h.screen(w, 24)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// The selected row (reverse video), if any.
+    fn selected(h: &Harness, w: u16, rows: u16) -> Option<String> {
+        let backend = h.drawn(w, rows);
+        let buf = backend.buffer();
+        (1..rows).find_map(|y| {
+            let reversed = (0..w).any(|x| {
+                buf[(x, y)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::REVERSED)
+            });
+            reversed.then(|| (0..w).map(|x| buf[(x, y)].symbol()).collect())
+        })
+    }
+
+    /// Page keys move by more than a row in every list; PgUp comes back,
+    /// Space pages as PgDn, `g` goes to the first row.
+    #[test]
+    fn page_keys_work_in_every_list() {
+        let mut search = search_view::shown(IconSet::Unicode);
+        search.press(KeyCode::Esc);
+        let lists = vec![
+            ("list", Harness::new(IconSet::Unicode).with(normal()), 11),
+            (":next", next_view::with_queue(IconSet::Unicode), 9),
+            ("search", search, 14),
+            ("overlap", change_areas::shown(IconSet::Unicode), 14),
+            (":ci", ci_board::shown(IconSet::Unicode), 16),
+        ];
+        for (name, mut h, rows) in lists {
+            let w = 120;
+            let first = selected(&h, w, rows);
+            assert!(first.is_some(), "{name}: a row is selected");
+            h.press(KeyCode::Char('j'));
+            let one = selected(&h, w, rows);
+            h.press(KeyCode::Char('k'));
+            assert_eq!(selected(&h, w, rows), first, "{name}: back on the first");
+            h.press(KeyCode::PageDown);
+            let page = selected(&h, w, rows);
+            assert_ne!(page, first, "{name}: PgDn moves");
+            assert_ne!(page, one, "{name}: PgDn moves more than j");
+            h.press(KeyCode::PageUp);
+            assert_eq!(selected(&h, w, rows), first, "{name}: PgUp comes back");
+            h.press(KeyCode::Char(' '));
+            assert_eq!(selected(&h, w, rows), page, "{name}: Space pages");
+            h.press(KeyCode::Char('g'));
+            assert_eq!(selected(&h, w, rows), first, "{name}: g goes to the top");
+        }
+        // `:ci` pages by lines: a PR row takes its line and its checks.
+        // The whole board, top to bottom, gives each row's line.
+        let all = ci_board::shown(IconSet::Unicode).screen(120, 60);
+        let line_of = |row: &Option<String>| {
+            let row = row.as_deref().expect("a selected row");
+            all.lines()
+                .position(|l| l.trim_matches('"') == row)
+                .unwrap_or_else(|| panic!("`{row}` not on the board\n{all}"))
+        };
+        let mut h = ci_board::shown(IconSet::Unicode);
+        let rows = 16;
+        let first = line_of(&selected(&h, 120, rows));
+        h.press(KeyCode::PageDown);
+        let moved = line_of(&selected(&h, 120, rows)) - first;
+        // The body is 12 rows here (16 less the header, the board's head
+        // and its gap): a page moves at most a screen, and more than a row.
+        assert!((3..=12).contains(&moved), "PgDn moved {moved} lines");
+    }
+
+    /// The PR view pages and jumps: PgDn, Space and Ctrl-d page; `G`
+    /// goes to the end and `g` back to the top.
+    #[test]
+    fn the_pr_view_pages_and_jumps() {
+        let mut h = opened_with(with_detail(MIN));
+        let top = h.screen(80, 12);
+        h.press(KeyCode::PageDown);
+        let paged = h.screen(80, 12);
+        assert_ne!(paged, top, "PgDn scrolls");
+        h.press(KeyCode::PageUp);
+        assert_eq!(h.screen(80, 12), top, "PgUp comes back");
+        h.press(KeyCode::Char(' '));
+        assert_eq!(h.screen(80, 12), paged, "Space pages");
+        h.press(KeyCode::Char('g'));
+        h.app.handle_key(KeyEvent::new(
+            KeyCode::Char('d'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+        assert_eq!(h.screen(80, 12), paged, "Ctrl-d pages");
+        h.press(KeyCode::Char('G'));
+        let end = h.screen(80, 12);
+        h.press(KeyCode::Char('j'));
+        assert_eq!(h.screen(80, 12), end, "G is the end");
+        h.press(KeyCode::Home);
+        assert_eq!(h.screen(80, 12), top, "Home is the top");
+    }
+
+    /// Enter in the activity feed opens the event's PR, as landed does;
+    /// an event whose PR is not known says so.
+    #[test]
+    fn enter_in_activity_opens_the_events_pr() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        h.app
+            .update(&Update::Activity(Box::new(activity_view::feed())));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).is_empty());
+        assert!(
+            header(&h, 200).contains("this event's PR is not known"),
+            "{}",
+            header(&h, 200)
+        );
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        let target = PrTarget::Ref {
+            host: None,
+            full_name: "cli/cli".into(),
+            number: 14437,
+        };
+        assert!(
+            commands_of(&mut h).contains(&Command::Find(target)),
+            "Enter asks for the PR"
+        );
+    }
+
+    /// Ctrl-D's message names the key that undoes it (founder, 2026-10-24).
+    #[test]
+    fn the_drafts_switch_says_how_to_undo_it() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), crossterm::event::KeyModifiers::CONTROL);
+        h.app.handle_key(ctrl_d);
+        assert!(header(&h, 120).contains("drafts hidden · ctrl-d shows them"));
+        h.app.handle_key(ctrl_d);
+        assert!(header(&h, 120).contains("drafts shown · ctrl-d hides them"));
+    }
+
+    /// While the search input has the keys, the header says how to leave
+    /// it; after Esc it says how to go back.
+    #[test]
+    fn search_says_how_to_leave_its_input() {
+        let mut h = search_view::shown(IconSet::Unicode);
+        let typing = header(&h, 80);
+        assert!(typing.contains("<esc> leave the input"), "{typing}");
+        h.press(KeyCode::Esc);
+        let done = header(&h, 80);
+        assert!(!done.contains("leave the input"), "{done}");
+        assert!(done.contains("<esc> back"), "{done}");
+    }
+
+    /// `A` and `L` are left out of the header inside their own view; the
+    /// other one stays.
+    #[test]
+    fn a_and_l_are_not_offered_inside_their_own_view() {
+        let a = header(&activity_view::opened(IconSet::Unicode), 200);
+        assert!(!a.contains("<A> activity"), "{a}");
+        assert!(a.contains("<L> landed"), "{a}");
+        let l = header(&landed_view::opened(IconSet::Unicode), 200);
+        assert!(!l.contains("<L> landed"), "{l}");
+        assert!(l.contains("<A> activity"), "{l}");
+    }
+
+    /// A merged or closed PR offers no review, draft switch, review
+    /// request or merge; a comment stays (GitHub takes it). The keys send
+    /// nothing.
+    #[test]
+    fn a_closed_or_merged_pr_offers_no_review_writes() {
+        // 260 columns hold `v approve` for an open PR.
+        let open = header(&opened_with(with_detail(MIN)), 260);
+        assert!(open.contains("<v> approve"), "{open}");
+        for state in [PrState::Merged, PrState::Closed] {
+            let mut v = with_detail(MIN);
+            v.summary.state = state;
+            let mut h = opened_with(v);
+            let _ = commands_of(&mut h);
+            let head = header(&h, 260);
+            assert!(!head.contains("approve"), "{state:?}: {head}");
+            h.press(KeyCode::Char('?'));
+            let help = h.screen(120, 60);
+            assert!(
+                help.contains("comment"),
+                "{state:?}: a comment stays\n{help}"
+            );
+            // " approve " with spaces: the legend says "approved".
+            for gone in [
+                " approve ",
+                "request changes",
+                "ready for review",
+                "request review",
+                "merge, when ready",
+            ] {
+                assert!(!help.contains(gone), "{state:?}: {gone} in help\n{help}");
+            }
+            h.press(KeyCode::Esc);
+            for key in ['v', 'X', 'W', 'R', 'm'] {
+                h.press(KeyCode::Char(key));
+                assert!(
+                    !commands_of(&mut h)
+                        .iter()
+                        .any(|c| matches!(c, Command::Prepare { .. })),
+                    "{state:?}: {key} sent a write"
+                );
+            }
+        }
     }
 }

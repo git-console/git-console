@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com   <j/k> move  <enter> open  <:> command  <r> read again  <A> activity  <L> landed  <o> open in browser  <esc> back  <?> help  <q> quit   ✗ data from 2m ago · file read failed "
+" ngt · torben@github.com · overlap   <j/k> move  <enter> open  <:> command  <r> read again  <A> activity  <L> landed  <esc> back  <?> help +1  <q> quit                ✗ data from 2m ago · sync failed "
 " Overlap in 2 repos · 2 groups · 4 of 9 open PRs overlap, 2 not known                                                                                                                                   "
 " ✗ the last file read failed: github.com is rate limited; try again in 5 minutes                                                                                                                        "
 "                                                                                                                                                                                                        "

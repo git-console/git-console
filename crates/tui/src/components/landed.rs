@@ -19,7 +19,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::filter_line::{self, FilterLine};
-use super::status::{Fresh, Message, feeds_stale_after_ms};
+use super::status::{
+    Fresh, Message, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms, partial_empty,
+};
 use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -156,7 +158,7 @@ pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
     let (icon, word, style) = match ci {
         Ci::Pass => (t.icons.ok, "pass", t.good),
         Ci::Fail => (t.icons.bad, "fail", t.alert),
-        Ci::Running => (t.icons.pending, "running", t.warn),
+        Ci::Running => (t.icons.pending, "running", t.pending),
         Ci::Cancelled => (t.icons.none, "cancelled", t.dim),
         Ci::NoRuns => (t.icons.none, "no runs", t.dim),
         Ci::Unknown => (t.icons.unknown, "unknown", t.dim),
@@ -189,7 +191,7 @@ pub(crate) fn release_label(r: &Release, max: usize, t: &Theme) -> (String, Styl
             let name = fit(name, room, t.icons.ellipsis);
             (format!("{}{mark}", name.trim_end()), t.good)
         }
-        Release::NotYet => ("unreleased".into(), t.warn),
+        Release::NotYet => ("unreleased".into(), t.dim),
         Release::NoReleases => ("no releases".into(), t.dim),
         Release::Unknown => (format!("{} release", t.icons.unknown), t.dim),
     }
@@ -357,7 +359,10 @@ impl LandedView {
         let Some(f) = &self.feed else {
             let line = match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
-                None => Line::styled(format!(" Loading what landed{}", t.icons.ellipsis), t.dim),
+                None => Line::styled(
+                    super::status::reading("what landed", t.icons.ellipsis),
+                    t.dim,
+                ),
             };
             return (line, None);
         };
@@ -563,9 +568,9 @@ impl LandedView {
         // A change that reached the branch without a PR skipped review
         // (NEX-162): marked, as GitHub's activity view does not.
         let (pr, pr_style) = match r.pr {
-            _ if r.no_pr() => ("no PR".to_owned(), t.warn),
+            _ if r.no_pr() => ("no PR".to_owned(), t.notable),
             PrLink::Pr(n) => (format!("#{n}"), Style::new()),
-            PrLink::None => ("no PR".to_owned(), t.warn),
+            PrLink::None => ("no PR".to_owned(), t.notable),
             PrLink::Unknown => (format!("{} PR", t.icons.unknown), Style::new()),
         };
         let (ci, style) = ci_label(r.ci_at(ctx.now_ms), t);
@@ -603,7 +608,7 @@ impl LandedView {
         spans.push(Span::raw(clean(text)));
         if let Some(s) = r.size.filter(|_| cols >= WIDE) {
             spans.push(Span::styled(
-                format!("  +{} -{}", s.additions, s.deletions),
+                format!("  +{} {}{}", s.additions, t.icons.minus, s.deletions),
                 t.dim,
             ));
         }
@@ -611,7 +616,7 @@ impl LandedView {
             let names: Vec<String> = r.passed_on_retry.iter().map(|n| clean(n)).collect();
             spans.push(Span::styled(
                 format!("  passed on retry ({})", names.join(", ")),
-                t.warn,
+                t.notable,
             ));
         }
         if !r.failed.is_empty() {
@@ -619,7 +624,7 @@ impl LandedView {
             spans.push(Span::styled(format!("  ({})", names.join(", ")), t.alert));
         }
         if r.kind == "force_push" {
-            spans.push(Span::styled("  force push", t.warn));
+            spans.push(Span::styled("  force push", t.notable));
         }
         if let Some(took) = r.timing.took_ms.filter(|_| cols >= WIDE) {
             let mut text = format!("  CI took {}", ngt_core::time::age(took, 0));
@@ -644,6 +649,12 @@ impl LandedView {
     }
 }
 
+/// The key of the landed view with `filter` (NEX-158): the app hides the
+/// key that opens this view while it is on top (NEX-231).
+pub(crate) fn view_key(filter: &Filter) -> String {
+    format!("landed {filter:?}")
+}
+
 impl Component for LandedView {
     fn name(&self) -> &'static str {
         "Landed"
@@ -658,10 +669,10 @@ impl Component for LandedView {
         let f = self.feed.as_ref();
         // Short: the feed's notes say what failed.
         let failed = if self.error.is_some() {
-            Some("read failed")
+            Some(READ_FAILED)
         } else {
             f.filter(|f| f.problem.is_some() || f.failing > 0 || f.releases_failing > 0)
-                .map(|_| "sync failed")
+                .map(|_| SYNC_FAILED)
         };
         Fresh {
             at_ms: f.and_then(|f| f.synced_at_ms),
@@ -671,7 +682,9 @@ impl Component for LandedView {
             stale_after_ms: feeds_stale_after_ms(),
             ended_ms: None,
             // A repo of my world that never synced (NEX-144).
-            no_age: f.map(|_| "not all repos synced yet"),
+            // Short: it must fit the header's usual room after
+            // "updating · " (NEX-231).
+            no_age: f.map(|_| "not all synced"),
             no_age_short: None,
         }
         .line(ctx)
@@ -680,6 +693,9 @@ impl Component for LandedView {
     fn available(&self, index: usize) -> bool {
         match index {
             BROWSE => self.chosen().is_some(),
+            // While the `/` input has the keys, Enter applies the filter
+            // (NEX-231): the header must not offer "open PR".
+            OPEN => !self.typing(),
             CLEAR => self.query.is_some(),
             _ => true,
         }
@@ -718,7 +734,7 @@ impl Component for LandedView {
     }
 
     fn view_key(&self) -> Option<String> {
-        Some(format!("landed {:?}", self.filter))
+        Some(view_key(&self.filter))
     }
 
     fn on_events_changed(&self) -> Option<Command> {
@@ -899,10 +915,16 @@ impl Component for LandedView {
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
         if feed.rows.is_empty() {
-            let text = if feed.repos == 0 {
-                "   Nothing read yet. ngt reads the default branches of the repos of your sections and of :next."
-            } else {
-                "   Nothing landed in this window."
+            let partial = partial_empty(
+                feed.unsynced > 0 || feed.synced_at_ms.is_none(),
+                feed.failing > 0 || feed.problem.is_some(),
+            );
+            let text = match partial {
+                _ if feed.repos == 0 => {
+                    "   Nothing read yet. ngt reads the default branches of the repos of your sections and of :next."
+                }
+                Some(why) => why,
+                None => "   Nothing landed in this window.",
             };
             frame.render_widget(Line::styled(text, ctx.theme.dim), body);
             return;

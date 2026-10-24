@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt · torben@github.com   <esc> clear filter  <j/k> move  <enter> open  <:> command  <z> snooze/wake  <r> sync  <A> activity  <L> landed  <?> help +3  <q> quit                          synced 3m ago "
+" ngt · torben@github.com · next   <esc> clear filter  <j/k> move  <enter> open  <:> command  <z> snooze/wake  <r> sync  <A> activity  <?> help +4  <q> quit                               synced 3m ago "
 " [1 Waiting on me (6)]  2 Snoozed (1) · 2 not known                                                                                                                                                     "
 "                                                                                                                                                                                                        "
 " review requested · re-r⋯  org/api-gateway#4812  [new activity] Fix token refresh race in session middleware                                                                                    12m ago "

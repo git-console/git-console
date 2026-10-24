@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt · torben@github.com · landed   <esc> clear filter  <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <L> landed  <?> help +2  <q> quit            ✗ data from 2m ago · sync failed "
+" ngt · torben@github.com · landed   <esc> clear filter  <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <?> help +2  <q> quit                        ✗ data from 2m ago · sync failed "
 " Landed · ✗ 1 failed CI · 4 repos · last 24 hours · 5 commits                                                                                                                                           "
 " ✗ 1 repo failed to sync · ✗ releases of 1 repo failed to sync · 2 landings not read yet · 1 landing too deep in the history · 1 landing since removed by a force push                                  "
 " Today                                                                                                                                                                                                  "

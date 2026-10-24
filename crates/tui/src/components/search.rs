@@ -65,10 +65,28 @@ const KEYS: &[Entry] = &[
         priority: HELP_ONLY,
     },
     Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+    },
+    Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 3,
+    },
+    // NEX-231: while the input has the keys, the header says how to
+    // leave it. The input takes Esc itself; then Esc goes back.
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "leave the input",
+        priority: 0,
     },
     crate::keys::COPY,
 ];
@@ -77,7 +95,9 @@ const MOVE: usize = 0;
 const OPEN: usize = 1;
 const EDIT: usize = 2;
 const ENDS: usize = 3;
-const BROWSE: usize = 4;
+const PAGE: usize = 4;
+const BROWSE: usize = 5;
+const LEAVE: usize = 6;
 
 /// Lines each hit takes: the PR, then where the terms show.
 const HIT_LINES: usize = 2;
@@ -96,6 +116,8 @@ pub struct SearchView {
     error: Option<String>,
     sel: usize,
     top: Cell<usize>,
+    /// Hits on screen less one, from the last draw: a page (NEX-231).
+    page: Cell<usize>,
     /// The time of the last frame: a landed view opens far enough back.
     now_ms: Cell<i64>,
     tz: TimeZone,
@@ -129,6 +151,7 @@ impl SearchView {
             error: None,
             sel: 0,
             top: Cell::new(0),
+            page: Cell::new(10),
             now_ms: Cell::new(0),
             tz,
         }
@@ -429,7 +452,11 @@ impl Component for SearchView {
     }
 
     fn available(&self, index: usize) -> bool {
-        index == EDIT || self.chosen().is_some()
+        match index {
+            EDIT => true,
+            LEAVE => self.editing,
+            _ => self.chosen().is_some(),
+        }
     }
 
     fn typing(&self) -> bool {
@@ -459,6 +486,9 @@ impl Component for SearchView {
             (MOVE, _) => self.sel = (self.sel + 1).min(self.len().saturating_sub(1)),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
             (ENDS, _) => self.sel = self.len().saturating_sub(1),
+            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
+            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(self.len().saturating_sub(1)),
+            (LEAVE, _) => self.editing = false,
             (OPEN, _) => return self.open(),
             (EDIT, _) => self.editing = true,
             (BROWSE, _) => {
@@ -526,6 +556,7 @@ impl Component for SearchView {
         let len = self.len();
         let height = usize::from(body.height);
         let fits = (height / HIT_LINES).max(1);
+        self.page.set(fits.saturating_sub(1).max(1));
         // The chosen hit stays on screen; the list moves by as little as
         // it takes.
         let mut top = self.top.get();

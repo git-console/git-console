@@ -102,6 +102,24 @@ const GLOBAL: &[Entry] = &[
     },
 ];
 
+/// What `A` opens: the activity of my world, default window.
+fn activity_filter() -> ngt_core::events::Filter {
+    ngt_core::events::Filter {
+        repo: None,
+        actor: None,
+        kinds: Vec::new(),
+        since: ngt_core::events::Since::Ago(ngt_core::events::DEFAULT_SINCE),
+    }
+}
+
+/// What `L` opens: what landed in my world, default window.
+fn landed_filter() -> ngt_core::landed::Filter {
+    ngt_core::landed::Filter {
+        repo: None,
+        since: ngt_core::landed::DEFAULT_SINCE,
+    }
+}
+
 /// A key of the entry is a printable character without modifiers: an
 /// input takes it while the user types, and its hint would mislead.
 fn has_letter(e: &Entry) -> bool {
@@ -114,9 +132,15 @@ fn has_letter(e: &Entry) -> bool {
 /// breadcrumb (NEX-55).
 const WIDE_HEADER: u16 = 120;
 /// The freshness line's room at the right end of the header (NEX-157):
-/// enough for `updating · just now` (short words) when narrow, and for
-/// a reason when wide.
+/// enough for `updating · just now` (short words) when narrow. Wide, the
+/// room follows the state, never the words (NEX-231): `STATUS_USUAL`
+/// for every line that is not a failure (synced, updating, connecting,
+/// STALE, not read yet), `STATUS_WIDE` for a failure and its reason. So
+/// only a read that fails or works again can move a key.
 const STATUS_NARROW: usize = 21;
+/// ` connecting · data from 12mo ago` is 32 cells, the longest usual
+/// line; the room keeps two more free before it, as between keys.
+const STATUS_USUAL: usize = 34;
 const STATUS_WIDE: usize = 40;
 /// Less room than this, and the header shows no freshness.
 const STATUS_MIN: usize = 10;
@@ -1443,6 +1467,18 @@ impl App {
         }
     }
 
+    /// Global entry `index` opens the view on top: `A` in the activity
+    /// feed, `L` in landed. The key still reads the view again; the header
+    /// leaves its hint out (NEX-231).
+    fn opens_the_top(&self, index: usize) -> bool {
+        let key = match index {
+            ACTIVITY => crate::components::activity::view_key(&activity_filter()),
+            LANDED => crate::components::landed::view_key(&landed_filter()),
+            _ => return false,
+        };
+        self.top().view_key().as_deref() == Some(key.as_str())
+    }
+
     fn run_global(&mut self, index: usize) -> Action {
         match index {
             BACK | BACK_KEY => Action::Back,
@@ -1450,16 +1486,8 @@ impl App {
             // Toggle between the last two views.
             LAST if self.stack.len() > 1 => Action::Back,
             LAST => Action::Forward,
-            ACTIVITY => self.activity_view(ngt_core::events::Filter {
-                repo: None,
-                actor: None,
-                kinds: Vec::new(),
-                since: ngt_core::events::Since::Ago(ngt_core::events::DEFAULT_SINCE),
-            }),
-            LANDED => self.landed_view(ngt_core::landed::Filter {
-                repo: None,
-                since: ngt_core::landed::DEFAULT_SINCE,
-            }),
+            ACTIVITY => self.activity_view(activity_filter()),
+            LANDED => self.landed_view(landed_filter()),
             HELP => {
                 self.help = Some(Filter::default());
                 Action::Consumed
@@ -2633,17 +2661,19 @@ impl App {
     /// The title and the keys that work now (k9s pattern), from the key
     /// tables. It never wraps: the view's keys (and `:`) give way first,
     /// from the lowest priority; `back`, `help` and `quit` always stay.
-    /// The header line (NEX-55). Keys come first: the view's keys get the
-    /// room, then the breadcrumb, then the account. Below `WIDE_HEADER`
-    /// the account moves to the status line and the breadcrumb shrinks to
-    /// its last part, or goes where the view shows its own ref. Hidden
-    /// keys are counted on the help hint.
+    /// The header line (NEX-55, NEX-231). The main keys (priority 1) get
+    /// the room first, then the breadcrumb, then the other keys: where
+    /// the user is matters more than a minor key (founder, 2026-10-24).
+    /// Below `WIDE_HEADER` the account moves to the status line and the
+    /// breadcrumb shrinks to its last part, or goes where the view shows
+    /// its own ref. Hidden keys are counted on the help hint.
     ///
     /// NEX-157 (lazygit's bottom line: status, options, information): the
-    /// view's freshness sits at the right end, in a room of fixed width,
-    /// so a change in its words never moves a key. A message takes the
-    /// room of the keys and the free cells after them; the breadcrumb and
-    /// the freshness stay where they are.
+    /// view's freshness sits at the right end, in a room of fixed width
+    /// for its usual words, so a change between them never moves a key.
+    /// A message takes the room of the keys and the free cells after
+    /// them; the freshness stays where it is, and so does the breadcrumb
+    /// unless the message needs its room.
     fn render_header(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         // The bar and the write dialogs take every key and show their own
         // (enter runs, esc closes): the header offers no view key then.
@@ -2669,10 +2699,18 @@ impl App {
             }
         }
         let cells = |e: &&Entry| 2 + e.hint.chars().count() + 3 + e.label.chars().count();
-        // The freshness room: fixed per width, whatever the line says. The
-        // title and back, help and quit come first; a terminal too small
-        // for both shows no freshness.
-        let reserve = if wide { STATUS_WIDE } else { STATUS_NARROW }.min(
+        // The freshness room: by state, never by width, so changing words
+        // never move a key (NEX-231). A failure line is the one in
+        // `alert` (`status::Fresh`). The title and back, help and quit
+        // come first; a terminal too small for both shows no freshness.
+        let line = top.status(ctx);
+        let failed = line.spans.iter().any(|s| s.style == self.theme.alert);
+        let want = match (wide, failed) {
+            (false, _) => STATUS_NARROW,
+            (true, false) => STATUS_USUAL,
+            (true, true) => STATUS_WIDE,
+        };
+        let reserve = want.min(
             width
                 .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
                 .saturating_sub(fixed.iter().map(cells).sum::<usize>()),
@@ -2680,11 +2718,7 @@ impl App {
         let status = if reserve < STATUS_MIN {
             Line::default()
         } else {
-            crate::components::status::fit_line(
-                top.status(ctx),
-                reserve - 1,
-                self.theme.icons.ellipsis,
-            )
+            crate::components::status::fit_line(line, reserve - 1, self.theme.icons.ellipsis)
         };
         let reserve = if status.width() == 0 { 0 } else { reserve };
         let mut room = width
@@ -2695,19 +2729,20 @@ impl App {
         // top-level view starts the breadcrumb: it does not depend on the
         // list's section (NEX-158).
         let first = usize::from(self.stack.get(1).is_some_and(|v| v.view_key().is_some()));
-        let crumb = (self.stack.len() > 1 && (wide || !top.shows_its_ref()))
-            .then(|| {
-                let crumbs: Vec<String> = self.stack[first..]
-                    .iter()
-                    .filter_map(|v| v.crumb())
-                    .collect();
-                if wide {
-                    crumbs.join(&format!(" {} ", self.theme.icons.crumb))
-                } else {
-                    crumbs.last().cloned().unwrap_or_default()
-                }
-            })
-            .filter(|c| !c.is_empty());
+        let crumbs: Vec<String> = if self.stack.len() > 1 && (wide || !top.shows_its_ref()) {
+            self.stack[first..]
+                .iter()
+                .filter_map(|v| v.crumb())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let last_crumb = crumbs.last().cloned().filter(|c| !c.is_empty());
+        let crumb = if wide {
+            Some(crumbs.join(&format!(" {} ", self.theme.icons.crumb))).filter(|c| !c.is_empty())
+        } else {
+            last_crumb.clone()
+        };
         // The view's keys, then global ones that may give way (`:`).
         // While the user types, letter keys go to the input: not offered.
         let typing = self.typing();
@@ -2727,29 +2762,33 @@ impl App {
                     .iter()
                     .enumerate()
                     .filter(|(i, e)| {
-                        e.priority != 0 && e.priority != HELP_ONLY && self.global_available(*i)
+                        e.priority != 0
+                            && e.priority != HELP_ONLY
+                            && self.global_available(*i)
+                            && !self.opens_the_top(*i)
                     })
                     .map(|(_, e)| e),
             )
             .collect();
         own.sort_by_key(|e| e.priority);
+        // The main keys come before the breadcrumb; the others after it.
+        let mut minor = own.split_off(own.partition_point(|e| e.priority <= 1));
         let mut hidden = 0usize;
         // " +N" on the help hint takes room too, as wide as N is.
         let count = |n: usize| if n > 0 { format!(" +{n}").len() } else { 0 };
-        while !own.is_empty() && own.iter().map(cells).sum::<usize>() + count(hidden) > room {
+        let keys_w = |keys: &[&Entry]| keys.iter().map(cells).sum::<usize>();
+        // Until the minor keys are placed, their count is kept free as if
+        // none of them fit.
+        while !own.is_empty() && keys_w(&own) + count(hidden + minor.len()) > room {
             own.pop();
             hidden += 1;
         }
-        // With no view key left, the count gives way before `q quit` does.
-        let hidden = if own.is_empty() && count(hidden) > room {
-            0
-        } else {
-            hidden
-        };
-        room = room.saturating_sub(own.iter().map(cells).sum::<usize>() + count(hidden));
-        // The breadcrumb gets what the keys left, cut in the middle.
+        room = room.saturating_sub(keys_w(&own));
+        // The breadcrumb gets what the main keys left, cut in the middle.
+        let mut crumb_span = None;
         if let Some(c) = crumb {
-            let text = fit_middle(&c, room.saturating_sub(3), self.theme.icons.ellipsis);
+            let free = room.saturating_sub(count(hidden + minor.len()));
+            let text = fit_middle(&c, free.saturating_sub(3), self.theme.icons.ellipsis);
             // A crumb cut to a letter or two tells nothing: leave it out.
             let kept = text
                 .chars()
@@ -2758,21 +2797,57 @@ impl App {
             // Narrow, the crumb is one short part: whole, or not at all
             // (NEX-157: the freshness room leaves less for it).
             if text == c || (wide && kept >= 3) {
-                spans.push(Span::styled(format!("· {text} "), self.theme.title));
+                let span = Span::styled(format!("· {text} "), self.theme.title);
+                room = room.saturating_sub(span.width());
+                crumb_span = Some(span);
             }
         }
+        // The other keys get what is left.
+        while !minor.is_empty() && keys_w(&minor) + count(hidden) > room {
+            minor.pop();
+            hidden += 1;
+        }
+        own.append(&mut minor);
+        // With no view key left, the count gives way before `q quit` does.
+        let hidden = if own.is_empty() && count(hidden) > room {
+            0
+        } else {
+            hidden
+        };
         match self.message() {
             // The message takes the keys' room and the free cells up to
-            // the freshness line, never the breadcrumb.
+            // the freshness line. A message too long for the rest gets
+            // the breadcrumb's room too: first all but its last part,
+            // then all of it, until the next key (NEX-231; wide only). A
+            // failure the user cannot read is a silent failure.
             Some(m) => {
                 let used = spans.iter().map(|s| s.width()).sum::<usize>();
                 let free = width
                     .saturating_sub(used)
                     .saturating_sub(status.width() + 1 + 2);
+                let need = m.span(ctx, width).width();
+                // Only a crumb the keys left room for gives way: a short
+                // message never brings one that was not there.
+                let last = last_crumb.filter(|_| crumb_span.is_some()).map(|c| {
+                    let c = fit_middle(&c, width, self.theme.icons.ellipsis);
+                    Span::styled(format!("· {c} "), self.theme.title)
+                });
+                // Narrow, the crumb is one short part already: it stays.
+                let crumb = if wide {
+                    [crumb_span, last]
+                        .into_iter()
+                        .flatten()
+                        .find(|c| c.width() + need <= free)
+                } else {
+                    crumb_span
+                };
+                let free = free.saturating_sub(crumb.as_ref().map_or(0, Span::width));
+                spans.extend(crumb);
                 spans.push(Span::raw(" "));
                 spans.push(m.span(ctx, free));
             }
             None => {
+                spans.extend(crumb_span);
                 for e in own.into_iter().chain(fixed) {
                     spans.push(Span::raw("  "));
                     spans.push(Span::styled(format!("<{}>", e.hint), self.theme.key));

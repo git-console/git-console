@@ -2,11 +2,11 @@
 source: crates/tui/tests/render.rs
 expression: "reading(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com   <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <L> landed  <o> open in browser  <esc> back  <?> help +1  <q> quit        ✗ data from 2m ago · sync failed "
+" ngt · torben@github.com · landed   <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <o> open in browser  <esc> back  <?> help +1  <q> quit           ✗ data from 2m ago · sync failed "
 " Landed · ✗ 1 failed CI · 4 repos · last 24 hours · 5 commits                                                                                                                                           "
 " ✗ 1 repo failed to sync · ✗ releases of 1 repo failed to sync · reading history: 2 of 4 repos (microsoft/vscode from 5h ago) · 2 landings not read yet · 1 landing too deep in the history · 1 landing "
 " Today                                                                                                                                                                                                  "
-"   11:51  cli/cli          #14437   ✓ pass      unreleased   aaaaaaa sam-k          Fix the lock in refresh  +120 -30  passed on retry (Tests)  CI took 12m, waited 2m to start  reverted by #14462     "
+"   11:51  cli/cli          #14437   ✓ pass      unreleased   aaaaaaa sam-k          Fix the lock in refresh  +120 −30  passed on retry (Tests)  CI took 12m, waited 2m to start  reverted by #14462     "
 "   10:11  org/api-gateway  #4812    ✗ fail      gateway@v3⋯ᵖ bbbbbbb -              Bump the TLS crate to 0.24  (Lint, Tests)                                                                           "
 "   09:11  org/web-app      no PR    ◉ running   v2.101.0     ccccccc lena-s         Hotfix: header height                                                                                               "
 "          org/web-app      ? PR     ? unknown   ? release    ddddddd lena-s         Prepare the hotfix  reverts ccccccc                                                                                 "

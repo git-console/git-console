@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt · search   <enter> open                                                    "
+" ngt · search   <esc> leave the input  <enter> open                             "
 " search token refresh                                                           "
 " 42 PRs, the best 4 shown · 2 landed commits · from the cache                   "
 "                                                                                "

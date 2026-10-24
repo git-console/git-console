@@ -82,6 +82,16 @@ const KEYS: &[Entry] = &[
         priority: HELP_ONLY,
     },
     Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+    },
+    Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
@@ -116,10 +126,11 @@ const SNOOZE: usize = 2;
 const TABS: usize = 3;
 const SYNC: usize = 4;
 const ENDS: usize = 5;
-const BROWSE: usize = 6;
-const SWITCH: usize = 7;
-const FILTER: usize = 8;
-const CLEAR: usize = 9;
+const PAGE: usize = 6;
+const BROWSE: usize = 7;
+const SWITCH: usize = 8;
+const FILTER: usize = 9;
+const CLEAR: usize = 10;
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
@@ -135,6 +146,8 @@ pub struct NextView {
     snoozed: bool,
     sel: usize,
     top: Cell<usize>,
+    /// Rows on screen less one, from the last draw: a page (NEX-231).
+    page: Cell<usize>,
     /// The `/` filter (NEX-159), and the positions in the tab's rows
     /// that pass it.
     query: Option<FilterLine<NextRow>>,
@@ -160,6 +173,7 @@ impl NextView {
             snoozed: false,
             sel: 0,
             top: Cell::new(0),
+            page: Cell::new(20),
             query: None,
             values: std::sync::Arc::default(),
             passing: Vec::new(),
@@ -256,7 +270,7 @@ impl NextView {
         let style = match row.group() {
             1 | 2 => t.title,
             3 => t.alert,
-            4 => t.warn,
+            4 => t.notable,
             _ => t.good,
         };
         let pr_ref = row.pr.pr_ref.to_string();
@@ -334,19 +348,39 @@ impl NextView {
         let q = &s.queue;
         // The tabs, as in the PR list: brackets mark the one on screen
         // without colour (ADR 0005).
-        let tab = |gap: &str, n: usize, name: &str, count: usize, on: bool| {
+        let tab = |gap: &str, n: usize, name: &str, count: String, on: bool| {
             if on {
                 Span::styled(format!("{gap}[{n} {name} ({count})]"), t.title)
             } else {
                 Span::styled(format!("{gap}{n} {name} ({count})"), t.dim)
             }
         };
+        // A search that never synced may hold PRs that wait on me: the
+        // count is not known, never 0 (NEX-231).
+        let (unread, searches) = self.unread_searches();
+        let waiting = if unread > 0 {
+            t.icons.unknown.to_owned()
+        } else {
+            q.rows.len().to_string()
+        };
         let mut spans = vec![
-            tab(" ", 1, "Waiting on me", q.rows.len(), !self.snoozed),
-            tab("  ", 2, "Snoozed", s.snoozed.len(), self.snoozed),
+            tab(" ", 1, "Waiting on me", waiting, !self.snoozed),
+            tab(
+                "  ",
+                2,
+                "Snoozed",
+                s.snoozed.len().to_string(),
+                self.snoozed,
+            ),
         ];
         if self.snoozed {
             spans.push(Span::raw(" · each comes back when it changes"));
+        }
+        if !self.snoozed && unread > 0 {
+            spans.push(Span::styled(
+                format!(" · {unread} of {searches} searches not read yet"),
+                t.warn,
+            ));
         }
         let u = &q.unknown;
         let unknown = u.merge_not_read + u.state_not_known + u.review_not_known;
@@ -373,6 +407,19 @@ impl NextView {
             ));
         }
         out
+    }
+
+    /// The built-in searches that never synced, and how many there are.
+    fn unread_searches(&self) -> (usize, usize) {
+        let Some(s) = &self.shown else {
+            return (0, 0);
+        };
+        let sources = &s.queue.sources;
+        let unread = sources
+            .iter()
+            .filter(|(_, s)| s.as_ref().and_then(|s| s.last_synced_at_ms).is_none())
+            .count();
+        (unread, sources.len())
     }
 
     /// Keep the cursor on the same PR when the rows change.
@@ -487,7 +534,7 @@ impl Component for NextView {
             at_ms: synced.and_then(|v| v.into_iter().min()),
             reading: self.syncing,
             connecting: false,
-            failed: self.problem.as_ref().map(|_| "sync failed"),
+            failed: self.problem.as_ref().map(|_| super::status::SYNC_FAILED),
             stale_after_ms: STALE_AFTER_MS,
             ended_ms: None,
             no_age: None,
@@ -503,6 +550,8 @@ impl Component for NextView {
             (MOVE, _) => self.sel = (self.sel + 1).min(len.saturating_sub(1)),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
             (ENDS, _) => self.sel = len.saturating_sub(1),
+            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
+            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(len.saturating_sub(1)),
             (OPEN, _) => {
                 return self
                     .chosen()
@@ -632,15 +681,19 @@ impl Component for NextView {
             return;
         }
         if rows.is_empty() {
+            let (unread, searches) = self.unread_searches();
             let text = if self.snoozed {
-                "   No PR is snoozed."
+                "   No PR is snoozed.".to_owned()
+            } else if unread > 0 {
+                format!("   No PR found yet: {unread} of {searches} searches not read yet.")
             } else {
-                "   Nothing waits on you."
+                "   Nothing waits on you.".to_owned()
             };
             frame.render_widget(Line::styled(text, t.dim), body);
             return;
         }
         let height = usize::from(body.height).max(1);
+        self.page.set(height.saturating_sub(1).max(1));
         let mut top = self.top.get();
         if self.sel < top {
             top = self.sel;

@@ -552,22 +552,14 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
-/// NEX-205: the diff of a PR at the PR view's limit (100 threads of 50
-/// comments, one per file) shows each thread under its line. The diff's
-/// arrival, `n`, Enter (unfolding 50 comments), scrolls and jumps each
-/// repaint within the frame budget.
-#[test]
-#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
-fn a_diff_with_every_thread_repaints_within_budget() {
-    let _serial = serial();
+/// The diff of `queue::app_with_every_thread`'s PR: thread t on line
+/// 10 + t of its own file.
+fn every_thread_diff() -> std::sync::Arc<ngt_core::diff::rows::DiffRows> {
     use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
-    let (mut app, mut term) = queue::app_with_every_thread();
-    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
     let lines: Vec<String> = (1..=120)
         .map(|i| format!(" let value_{i} = compute(input, {i}); // a line of ordinary width"))
         .collect();
     let patch = format!("@@ -1,120 +1,120 @@\n{}", lines.join("\n"));
-    // The fixture's threads: thread t on line 10 + t of its own file.
     let files = (0..100)
         .map(|t| FileDiff {
             path: format!("src/module_{}/file_{t}.rs", t % 7),
@@ -579,7 +571,7 @@ fn a_diff_with_every_thread_repaints_within_budget() {
             blob_oid: None,
         })
         .collect();
-    let rows = std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+    std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
         head_oid: "a".repeat(40),
         base_oid: "b".repeat(40),
         base_ref: None,
@@ -587,7 +579,52 @@ fn a_diff_with_every_thread_repaints_within_budget() {
         files_total: 100,
         fetched_at_ms: 0,
         blob_oids_known: true,
-    }));
+    }))
+}
+
+/// NEX-231 (as NEX-146): a thread whose first comment is one 4 MiB line.
+/// Its folded row in the diff shows the start of that line; each frame
+/// measures only what the row shows.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_diff_thread_with_a_huge_first_line_repaints_within_budget() {
+    let _serial = serial();
+    let long = format!("✓{}", "x".repeat(4 * 1024 * 1024));
+    let (mut app, mut term) = queue::app_with_every_thread_first(&long);
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    app.update(&ngt_core::session::Update::Diff {
+        id: queue::pr(0).id,
+        diff: every_thread_diff(),
+        current: true,
+    });
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    // The first thread's row is on screen, with the start of its text.
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(check.backend().to_string().contains("✓xxxx"));
+    let keys = [KeyCode::Char('j'), KeyCode::Char('k')];
+    let times: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("diff thread with a huge first line", times);
+}
+
+/// NEX-205: the diff of a PR at the PR view's limit (100 threads of 50
+/// comments, one per file) shows each thread under its line. The diff's
+/// arrival, `n`, Enter (unfolding 50 comments), scrolls and jumps each
+/// repaint within the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_diff_with_every_thread_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_every_thread();
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    let rows = every_thread_diff();
     let start = Instant::now();
     app.update(&ngt_core::session::Update::Diff {
         id: queue::pr(0).id,

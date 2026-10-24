@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Page keys (NEX-231): PgDn/PgUp and Space in the PR list, `:next`,
+  `:search`, overlap and the `:ci` board; PgDn/PgUp, Space, Ctrl-d/u
+  and `g`/`G`/Home/End in the PR view. Ctrl-D stays the drafts switch
+  in the list.
+- Enter in the activity feed opens the event's PR, as in landed
+  (NEX-231); an event whose PR is not known says so.
+- While the `:search` input has the keys, the header offers `esc`
+  to leave it (NEX-231).
 - `ngt mcp` has a `sync` tool (NEX-230): it runs `ngt sync`, so a
   client without a shell can refresh the cache that `search` and
   `pr_overlap` read. It writes only the local cache. `next` takes
@@ -182,6 +190,32 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- The TUI header shows the breadcrumb before the minor keys (NEX-231,
+  founder 2026-10-24; amends NEX-55): at 200 columns every view above
+  the list says where you are. The freshness room follows the state, not
+  the words: one width for every usual line (synced, updating,
+  connecting, STALE, not all synced) and a wider one for a failure, so
+  only a read that fails or works again can move a key. `A` and `L` are
+  not offered inside the view they open. A long message takes the
+  breadcrumb's room until the next key, so more of a failure shows. The
+  feeds say "not all synced" (was "not all repos synced yet"). The
+  x-ray tree's breadcrumb part is "tree" (the ref is on screen).
+- Enter in activity and landed is not offered while the `/` input has
+  the keys (NEX-231). `:ci`'s page keys move one screen of lines.
+- Yellow now marks only data that may be incomplete or untrue
+  (NEX-231). Running and waiting CI, the merge queue and open threads
+  (PR view, diff and x-ray tree) are cyan, as the pending glyph; a force push (also in the PR view), a
+  change with no PR, a check that passed on retry, "reverted by" and a
+  blocked PR in `:next` are magenta; "unreleased" is dim.
+- One set of words for state (NEX-231): "sync failed" when a read from
+  GitHub failed (the diff said "update failed", overlap "file read
+  failed"), "read failed" when the cache read failed, and "Reading …"
+  for data on its way (was "Loading …"). Line counts use the icon set's
+  minus sign everywhere.
+- `Ctrl-D` in the list says what it did and how to undo it: "drafts
+  hidden · ctrl-d shows them" (NEX-231).
+- The PR view offers no approve, request changes, ready/draft, request
+  review or merge on a merged or closed PR (NEX-231); comments stay.
 - In agent mode, a write with `--confirm` needs a person's opt-in
   (founder, NEX-230): `NGT_ALLOW_WRITES=1` or `[safety] agent_writes =
   true`. Without it, ngt stops with `read_only` (exit 8) before it reads
@@ -755,6 +789,17 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- `:next` no longer claims 0 PRs while a built-in search never synced
+  (NEX-231): the count reads `?`, and the view says how many searches
+  were not read yet instead of "Nothing waits on you". The activity and
+  landed feeds say "Nothing stored for this window yet" while repos are
+  not synced or failed, not "Nothing happened".
+- The PR view says "checking for workflows that wait for approval"
+  only while its read runs (NEX-231). After the PR's read failed it
+  says they were not read, and why.
+- The diff's folded thread row cleans and measures only the part of its
+  first comment line that it shows (NEX-231, as NEX-146): a 4 MiB line
+  took 35 ms a frame.
 - The PR tree (`:xray pr`, NEX-228) says "updating" only while its own
   PR's commits are read; a read of another PR's commits left it on
   "updating" for good. Before the PR's detail is read it says "threads

@@ -263,7 +263,7 @@ impl CiView {
                 ));
             } else if self.error.is_none() {
                 out.push(Line::styled(
-                    format!(" Loading checks{}", t.icons.ellipsis),
+                    super::status::reading("the checks", t.icons.ellipsis),
                     t.dim,
                 ));
             }
@@ -358,7 +358,7 @@ impl Component for CiView {
             at_ms: self.detail.as_ref().map(|d| d.fetched_at_ms),
             reading: self.reading,
             connecting: false,
-            failed: self.error.as_ref().map(|_| "sync failed"),
+            failed: self.error.as_ref().map(|_| super::status::SYNC_FAILED),
             stale_after_ms: super::pr_list::STALE_AFTER_MS,
             ended_ms: None,
             no_age: None,

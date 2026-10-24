@@ -1452,9 +1452,9 @@ impl DiffView {
             return match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
                 None => Line::styled(
-                    format!(
-                        " Loading the diff of {}{}",
-                        self.pr.pr_ref, t.icons.ellipsis
+                    super::status::reading(
+                        &format!("the diff of {}", self.pr.pr_ref),
+                        t.icons.ellipsis,
                     ),
                     t.dim,
                 ),
@@ -1474,7 +1474,7 @@ impl DiffView {
             )),
             Span::styled(format!("+{adds}"), t.added),
             Span::raw(" "),
-            Span::styled(format!("-{dels}"), t.removed),
+            Span::styled(format!("{}{dels}", t.icons.minus), t.removed),
             Span::styled(format!(" · on {head}"), t.dim),
         ];
 
@@ -1520,7 +1520,12 @@ impl DiffView {
         // screen is of an older head, so it may be untrue.
         if let Some(e) = &self.error {
             spans.push(Span::styled(
-                format!(" · {} update failed: {}", t.icons.bad, clean(e)),
+                format!(
+                    " · {} {}: {}",
+                    t.icons.bad,
+                    super::status::SYNC_FAILED,
+                    clean(e)
+                ),
                 t.alert,
             ));
         } else if !self.current {
@@ -1683,7 +1688,7 @@ impl DiffView {
         let room = cols.saturating_sub(text_indent(num_w));
         let mut spans = if piece == 0 {
             let gutter = if l.thread {
-                Span::styled(t.icons.pending, t.warn)
+                Span::styled(t.icons.pending, t.pending)
             } else {
                 Span::raw(" ")
             };
@@ -1727,7 +1732,7 @@ impl DiffView {
         // A thread's mark sits beside the side its line is on.
         let mark = |l: Option<&Drawn<'_>>| {
             if piece == 0 && l.is_some_and(|l| l.thread) {
-                Span::styled(t.icons.pending, t.warn)
+                Span::styled(t.icons.pending, t.pending)
             } else {
                 Span::raw(" ")
             }
@@ -1942,7 +1947,7 @@ impl DiffView {
         let (state, state_style) = if th.is_resolved {
             (t.icons.ok, t.dim)
         } else {
-            (t.icons.pending, t.warn)
+            (t.icons.pending, t.pending)
         };
         let first = th.comments.first();
         let who = first
@@ -1956,13 +1961,14 @@ impl DiffView {
             _ if open => String::new(),
             Some(c) if c.minimized == Some(true) => "hidden by GitHub".to_owned(),
             // The first line with words: a code fence (a suggestion) says
-            // nothing on its own.
+            // nothing on its own. Only what the row can show is cleaned
+            // and measured: a line can be megabytes (NEX-146, NEX-231).
             Some(c) => c
                 .body
                 .lines()
                 .map(str::trim)
                 .find(|l| !l.is_empty() && !l.starts_with("```"))
-                .map_or_else(String::new, clean),
+                .map_or_else(String::new, |l| clean(visible(l, 0, cols))),
             None => String::new(),
         };
         let mut tail = String::new();
@@ -2048,7 +2054,7 @@ impl DiffView {
             }
             _ => clean(&f.path),
         };
-        let mut tail = format!("  +{} -{}", f.additions, f.deletions);
+        let mut tail = format!("  +{} {}{}", f.additions, t.icons.minus, f.deletions);
         match self.file_threads.get(i) {
             Some(0) | None => {}
             Some(1) => tail.push_str(" · 1 thread"),
@@ -2207,12 +2213,12 @@ impl DiffView {
                 let threads = self.tree_threads.get(k).copied().unwrap_or(0);
                 let mut right = vec![
                     Span::styled(format!(" +{adds}"), t.added),
-                    Span::styled(format!(" -{dels}"), t.removed),
+                    Span::styled(format!(" {}{dels}", t.icons.minus), t.removed),
                 ];
                 if threads > 0 {
                     right.push(Span::styled(
                         format!(" {}{threads}", t.icons.pending),
-                        t.warn,
+                        t.pending,
                     ));
                 }
                 right.push(Span::raw(" "));
@@ -2251,10 +2257,11 @@ impl DiffView {
                 }
                 let f = &self.files()[i];
                 let line = Line::raw(format!(
-                    " {} {}  +{} -{}",
+                    " {} {}  +{} {}{}",
                     f.status.letter(),
                     clean(&f.path),
                     f.additions,
+                    ctx.theme.icons.minus,
                     f.deletions
                 ));
                 (line, Some(n))
@@ -2506,7 +2513,7 @@ impl Component for DiffView {
             reading: self.reading.is_some()
                 || self.error.is_none() && (!self.current || at_ms.is_none()),
             connecting: false,
-            failed: self.error.as_ref().map(|_| "update failed"),
+            failed: self.error.as_ref().map(|_| super::status::SYNC_FAILED),
             stale_after_ms: i64::MAX,
             ended_ms: None,
             no_age: None,
@@ -2998,7 +3005,7 @@ mod tests {
         press(&mut v, KeyCode::Char('j'));
         let rows = screen(&v);
         assert!(
-            rows[1].starts_with("─ M b.rs  +1 -1 · file 2/3 ──"),
+            rows[1].starts_with("─ M b.rs  +1 −1 · file 2/3 ──"),
             "{rows:?}"
         );
         assert!(rows[2].contains("+ q"), "{rows:?}");

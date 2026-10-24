@@ -58,6 +58,16 @@ const KEYS: &[Entry] = &[
         priority: HELP_ONLY,
     },
     Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+    },
+    Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "read again",
@@ -75,8 +85,9 @@ const KEYS: &[Entry] = &[
 const MOVE: usize = 0;
 const OPEN: usize = 1;
 const ENDS: usize = 2;
-const READ: usize = 3;
-const BROWSE: usize = 4;
+const PAGE: usize = 3;
+const READ: usize = 4;
+const BROWSE: usize = 5;
 
 /// The author's cells in a PR row.
 const AUTHOR_CELLS: usize = 16;
@@ -115,6 +126,8 @@ pub struct OverlapView {
     /// The chosen item, and the first row drawn.
     sel: usize,
     top: Cell<usize>,
+    /// Rows on screen less one, from the last draw: a page (NEX-231).
+    page: Cell<usize>,
 }
 
 impl OverlapView {
@@ -128,6 +141,7 @@ impl OverlapView {
             items: Vec::new(),
             sel: 0,
             top: Cell::new(0),
+            page: Cell::new(20),
         }
     }
 
@@ -394,9 +408,9 @@ impl Component for OverlapView {
     /// come from the section syncs.
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let failed = if self.error.is_some() {
-            Some("read failed")
+            Some(super::status::READ_FAILED)
         } else if self.map.as_ref().is_some_and(|m| !m.problems.is_empty()) {
-            Some("file read failed")
+            Some(super::status::SYNC_FAILED)
         } else {
             None
         };
@@ -420,6 +434,8 @@ impl Component for OverlapView {
             (MOVE, _) => self.sel = (self.sel + 1).min(last),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
             (ENDS, _) => self.sel = last,
+            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
+            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(last),
             (OPEN, _) => {
                 return self
                     .chosen()
@@ -469,6 +485,7 @@ impl Component for OverlapView {
         }
         let t = ctx.theme;
         let height = usize::from(body.height);
+        self.page.set(height.saturating_sub(1).max(1));
         if height == 0 || self.rows.is_empty() {
             return;
         }

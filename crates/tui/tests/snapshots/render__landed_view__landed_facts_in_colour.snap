@@ -1,0 +1,22 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 200, 11)"
+---
+ ngt · torben@github.com · landed   <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <o> open in browser  <esc> back  <?> help +1  <q> quit           ✗ data from 2m ago · sync failed
+......................................................................................................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+ Landed · ✗ 1 failed CI · 4 repos · last 24 hours · 5 commits
+........rrrrrrrrrrrrrrrr
+ ✗ 1 repo failed to sync · ✗ releases of 1 repo failed to sync · 2 landings not read yet · 1 landing too deep in the history · 1 landing since removed by a force push
+.rrrrrrrrrrrrrrrrrrrrrrr...rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr...yyyyyyyyyyyyyyyyyyyyyyy...yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+ Today
+   11:51  cli/cli          #14437   ✓ pass      unreleased   aaaaaaa sam-k          Fix the lock in refresh  +120 −30  passed on retry (Tests)  CI took 12m, waited 2m to start  reverted by #14462
+....................................ggggggggggg......................................................................mmmmmmmmmmmmmmmmmmmmmmmmm.................................mmmmmmmmmmmmmmmmmmmm
+   10:11  org/api-gateway  #4812    ✗ fail      gateway@v3⋯ᵖ bbbbbbb -              Bump the TLS crate to 0.24  (Lint, Tests)
+....................................rrrrrrrrrrr.gggggggggggg..................................................rrrrrrrrrrrrrrr
+   09:11  org/web-app      no PR    ◉ running   v2.101.0     ccccccc lena-s         Hotfix: header height
+...........................mmmmmmmm.ccccccccccc.gggggggggggg
+          org/web-app      ? PR     ? unknown   ? release    ddddddd lena-s         Prepare the hotfix  reverts ccccccc
+......................................................................................................mmmmmmmmmmmmmmmmm
+ Yesterday
+   20:11  org/infra        no PR    - no runs   no releases  eeeeeee lena-s         Rewrite the deploy script  force push
+...........................mmmmmmmm..........................................................................mmmmmmmmmmmm

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "unfolded(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com   <j/k> move  <enter> unfold, or open in the PR's diff  <:> command  <l/h> unfold/fold  <A> activity  <esc> back  <?> help +3  <q> quit                          synced 1m ago "
+" ngt · torben@github.com · Needs my review › ⋯teway#4812 › tree   <j/k> move  <enter> unfold, or open in the PR's diff  <:> command  <esc> back  <?> help +5  <q> quit                    synced 1m ago "
 " org/api-gateway#4812 · 3 commits · 3 threads, 2 open  Fix token refresh race in session middleware                                                                                                     "
 " commits read 1m ago                                                                                                                                                                                    "
 "                                                                                                                                                                                                        "

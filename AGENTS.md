@@ -412,9 +412,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   Terminal.app in 4, while ratatui assumes 2. The TUI's `text::clean`
   drops skin tones and emoji variation selectors, so every terminal agrees
   (NEX-67). Test widths per code point, not only in ratatui's buffer.
-- The header gives room to keys first (`WIDE_HEADER` = 120). Views that
-  show their own ref return `shows_its_ref() == true`; a narrow header
-  passes the account to views through `Ctx::account`.
+- The header gives room to the main keys (priority 0 and 1) first, then
+  the breadcrumb, then the other keys (NEX-231; `WIDE_HEADER` = 120).
+  Views that show their own ref return `shows_its_ref() == true`; a
+  narrow header passes the account to views through `Ctx::account`.
+  The header leaves out `A`/`L` inside the view they open
+  (`App::opens_the_top`); the keys still work.
 - Show why a feed is stale: the session keeps `events_problem` and puts it
   into both feeds. A problem that only reaches the log is a silent failure.
 - `Error::may_have_applied()` decides "unknown" after a failed write;
@@ -883,12 +886,20 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   info, success or failure). The app takes it only from the view on
   top; a view below keeps it until it is on top again (NEX-202). It shows
   one in place of the key
-  hints, never over the breadcrumb or the freshness, and drops it at
+  hints, never over the freshness, and drops it at
   the next key or after `MESSAGE_MS` (a failure only at a key). A view
   says how fresh it is in `status()` with `status::Fresh` (synced,
   updating, STALE in warn, red when the last read failed); the app puts
-  it at the right end in a room of fixed width (`STATUS_NARROW`,
-  `STATUS_WIDE`), so changing words never move a key. Keep it short and
+  it at the right end in a room of fixed width (`STATUS_NARROW`;
+  wide, by state, never by width: `STATUS_USUAL` for every line that is
+  not in `alert`, `STATUS_WIDE` for a failure, NEX-231), so changing
+  words never move a key. A new usual line must fit `STATUS_USUAL`
+  after "updating · " or "connecting · ". A wide message too long for
+  the rest takes the room of a breadcrumb that was placed, until the
+  next key. Failure words are `status::SYNC_FAILED` (host)
+  and `status::READ_FAILED` (cache); loading text is
+  `status::reading`. `warn` (yellow) is for doubt only: running and
+  waiting CI and open threads are `Theme::pending`. Keep it short and
   put the age first: the room cuts the end. Why a read failed goes in
   the view, not the header. "Updating" comes from `Update::Reading`,
   `Update::Syncing` or the view's own flag; the list says "connecting"
