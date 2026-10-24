@@ -471,12 +471,14 @@ fn add_member(tx: &Connection, section_key: &str, pk: i64, started: i64) -> Resu
     Ok(())
 }
 
-/// Store one search page of a section's first sync (NEX-169): its PRs and
-/// their membership, in one transaction, so the list shows them before the
-/// walk ends. Nothing of the sync's state: the section is not synced until
-/// the whole result is stored, and a page prunes nothing. Only while the
-/// section never synced; after a sync, that sync's rows stand. Returns
-/// whether it stored the page.
+/// Store one search page of a section's sync (NEX-169, every sync since
+/// NEX-220): its PRs and their membership, in one transaction, so the list
+/// shows them before the walk ends. Nothing of the sync's state: the
+/// section is not synced until the whole result is stored, and a page
+/// prunes nothing. Each row is an upsert with the walk's start time, so a
+/// newer stored row stays. A page of a walk that started before the
+/// section's last stored sync changes nothing: that sync pruned what left.
+/// Returns whether it stored the page.
 pub(super) fn record_section_page(
     conn: &mut Connection,
     host: &Host,
@@ -496,7 +498,7 @@ pub(super) fn record_section_page(
         .optional()
         .map_err(|e| Error::cache("read section state", e))?
         .flatten();
-    if synced.is_some() {
+    if synced.is_some_and(|last| older(started, last)) {
         return Ok(false);
     }
     for pr in prs {

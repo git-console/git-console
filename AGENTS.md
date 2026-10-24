@@ -707,12 +707,20 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   configured section's query shares its rows (`:next`, NEX-64). The daily
   prune forgets every section it is not told about: pass built-in
   searches through `session::kept_sections`, or their rows vanish.
-- A section's first sync reads through `Provider::search_prs_paged`
-  (NEX-169): a 10-PR first page (1.8 s against 4.0 s for 25 on cli/cli),
-  each page stored by `record_section_page` and shown. A new provider
-  implements `search_prs_paged`; `search_prs` calls it.
-- `Syncing(true)` comes before the sync's first provider call, and
-  NEX-169 put a cache read between them. A test that quits at
+- Every section sync in the TUI reads through
+  `Provider::search_prs_paged` (NEX-169; every sync since NEX-220, not
+  only the first): a 10-PR first page (1.8 s against 4.0 s for 25 on
+  cli/cli), each page stored by `record_section_page` and sent while its
+  section is on screen (`Early`, NEX-27). The walk runs in
+  `provider::as_walk`: its next page goes before waiting background
+  requests for its first 3 pages, while on screen (`Walk::end`). A
+  member seen after the last stored sync reads "checking"
+  (`section_rows`); that temporary unknown holds a `:next` snooze
+  (`snooze::holds`), or a walk would drop snoozes for good. A sequence test sees a page's `Section` before the
+  synced one. A new provider implements `search_prs_paged`;
+  `search_prs` calls it.
+- `Syncing(true)` comes before the sync's first provider call: the loop
+  polls the sync only in its next round. A test that quits at
   `Syncing(true)` may quit before the call: a fake's gate or queued
   answer it set for that call is then left for the next start. Take it
   back after the quit (`quitting_mid_sync_releases_the_claim`).
@@ -871,8 +879,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Requests the user waits for go in the client's user lane (NEX-154):
   wrap the future in `provider::as_user`. Each lane has one request in
   flight, so a user request never waits for a background one (NEX-169,
-  ADR 0008). Background requests go in arrival order; in the user lane
-  the newest `as_user` goes first (`provider::turn`). The turn is taken
+  ADR 0008). Background requests go in arrival order, except the next
+  page of the walk on screen for its first 3 pages (`provider::as_walk`,
+  NEX-220); in the user
+  lane the newest `as_user` goes first (`provider::turn`). The turn is taken
   when `as_user` is called: work queued or started on a timer takes
   `provider::next_turn()` when the user acts and runs in `as_user_at`
   (colour jobs, the open PR's detail, a diff's Viewed marks). Work in the

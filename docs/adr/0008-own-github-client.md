@@ -1,7 +1,7 @@
 # 0008. Own GitHub client on reqwest, with ring
 
 Date: 2026-09-24
-Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane.
+Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane. Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane.
 
 ## Context
 The sync design depends on raw response headers: ETags, rate-limit headers,
@@ -116,3 +116,17 @@ jumps ahead of a newer ask. A diff opened while the PR's detail is still
 being read no longer takes turns with the detail's next reads: `d` 50 ms
 after opening a PR, median 4.0 s to 3.6 s (5 runs each, measured after
 the lane change); the diff waits for the request in flight.
+
+## Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane
+The TUI shows each search page of a section's sync as it comes. A
+background request that waited for the lane went between two pages in
+arrival order: a 982 ms prefetch between pages 2 and 3 held the next
+rows. The section's search now runs in `provider::as_walk`, and the gate
+starts its next page before other waiting background requests (turn 1
+against 0 in the background lane), for the first 3 pages (10 + 25 + 25
+rows fill a screen) and only while the section is on screen
+(`provider::Walk::end`). Then its pages take turns in arrival order: a
+705-PR section's 28 pages (134 s) must not hold prefetch, the world sync
+and `:next` back. The walk's later reads (waiting workflows,
+file lists) and `ngt sync` keep arrival order. One walk runs at a time
+in a session, so walks never take turns with each other.

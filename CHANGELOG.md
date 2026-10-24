@@ -168,6 +168,14 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- Every sync of the section on screen shows each search page as it
+  comes, not only the first sync (NEX-220): after `r`, the newest rows
+  show after the first page of 10 PRs, not after the whole walk (58 PRs
+  on cli/cli: median 2.2 s, was 9.0 s; 5 runs each). A page never prunes and never marks the
+  section synced; a walk that fails keeps its pages and the last sync's
+  time. A head a page brought reads "checking" until its waiting
+  workflows are read. The pages go before a queued prefetch or other
+  background read. A sync can cost one GraphQL point more.
 - A key reaches the screen without waiting for a timer (NEX-221). A
   frame that was due still fired through a tokio timer, which a worker
   thread had to turn: under CPU load (a build beside ngt) keys took 27

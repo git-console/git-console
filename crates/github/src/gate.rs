@@ -7,7 +7,9 @@
 //! go in arrival order. In the user lane the newest ask goes first
 //! (`provider::turn`, NEX-169): a diff opened while the PR's detail is
 //! still being read does not wait for the detail's next reads. Within one
-//! ask, arrival order holds.
+//! ask, arrival order holds. In the background lane, the next page of
+//! the walk on screen goes first (`provider::as_walk`, NEX-220): a queued
+//! prefetch ran between two pages and held the next rows for a second.
 //!
 //! The order is decided only when the lane is free and its gap has
 //! passed.
@@ -25,8 +27,9 @@ pub(crate) struct Gate {
     background: Line,
 }
 
-/// One lane: one request in flight; the others wait, the newest ask first
-/// and then in arrival order (background requests all have turn 0).
+/// One lane: one request in flight; the others wait, the highest turn
+/// first and then in arrival order. In the background lane the walk on
+/// screen has turn 1, every other request 0.
 struct Line {
     gap: Duration,
     state: Mutex<State>,
@@ -44,8 +47,8 @@ struct State {
 }
 
 impl State {
-    /// The waiter whose turn is next: the newest ask, then the first to
-    /// come.
+    /// The waiter whose turn is next: the highest turn (the newest ask,
+    /// or the walk), then the first to come.
     fn first(&self) -> Option<u64> {
         self.waiting
             .iter()
@@ -102,8 +105,11 @@ impl Gate {
     pub(crate) async fn enter(&self, lane: Lane) -> Permit<'_> {
         match lane {
             Lane::User => self.user.enter(ngt_core::provider::turn()).await,
-            // Arrival order.
-            Lane::Background => self.background.enter(0).await,
+            // The walk on screen, then arrival order.
+            Lane::Background => {
+                let turn = u64::from(ngt_core::provider::walking());
+                self.background.enter(turn).await
+            }
         }
     }
 }

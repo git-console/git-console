@@ -526,10 +526,26 @@ pub mod snooze {
     /// Whether a snooze still holds a PR: it was snoozed at its present
     /// head, CI and review. A PR that changed since is awake (NEX-120:
     /// the CLI marks it; the TUI also drops the snooze).
+    /// While ngt reads the waiting workflows of a row a sync page just
+    /// stored, its CI is "checking": that says nothing new, so it holds
+    /// the snooze when head and review are the same (NEX-220 review).
+    /// Waking would drop the snooze for good.
     pub fn holds(snoozes: &Snoozes, pr: &crate::cache::PrSummary) -> bool {
-        snoozes
-            .get(&pr.id.to_string())
-            .is_some_and(|at| *at == super::fingerprint(pr))
+        let Some(at) = snoozes.get(&pr.id.to_string()) else {
+            return false;
+        };
+        let now = super::fingerprint(pr);
+        if *at == now {
+            return true;
+        }
+        let checking = pr.details.as_ref().is_some_and(|d| {
+            d.ci(d.ci_at_ms) == crate::ci::CiNow::Unknown(crate::ci::Why::Checking)
+        });
+        let parts = |f: &str| {
+            let mut p = f.splitn(3, '|');
+            (p.next().map(str::to_owned), p.nth(1).map(str::to_owned))
+        };
+        checking && parts(at) == parts(&now)
     }
 }
 
@@ -659,6 +675,28 @@ mod tests {
             unknown: Unknown::default(),
             sources: Source::ALL.iter().map(|s| (*s, sync(complete))).collect(),
         }
+    }
+
+    /// NEX-220 review: a row a sync page stored shows CI "checking" until
+    /// its waiting workflows are read. That holds a snooze; a new head or
+    /// a real CI change still wakes it.
+    #[test]
+    fn checking_ci_holds_a_snooze() {
+        let green = pr(1, "aaa", Some(CiState::Success));
+        let mut snoozes = snooze::Snoozes::new();
+        snoozes.insert(green.id.to_string(), fingerprint(&green));
+        let mut checking = green.clone();
+        checking.details.as_mut().unwrap().checking_waiting = true;
+        assert_ne!(fingerprint(&checking), fingerprint(&green));
+        assert!(snooze::holds(&snoozes, &checking), "checking holds");
+        let (shown, woken) = split(queue(vec![checking.clone()], true), &snoozes);
+        assert!(woken.is_empty(), "{woken:?}");
+        assert_eq!(shown.snoozed.len(), 1);
+        let mut moved = checking.clone();
+        moved.details.as_mut().unwrap().head_sha = Some("bbb".into());
+        assert!(!snooze::holds(&snoozes, &moved), "a new head wakes");
+        let red = pr(1, "aaa", Some(CiState::Failure));
+        assert!(!snooze::holds(&snoozes, &red), "red wakes");
     }
 
     /// NEX-140: a search that read every page, where an organization hid

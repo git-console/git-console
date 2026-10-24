@@ -747,9 +747,10 @@ pub async fn sync_section<P: Provider>(
     sync_section_showing(provider, cache, section, configured, clock, failures, None).await
 }
 
-/// `sync_section` that sends the stored rows to `rows` as soon as the
-/// search is stored, before the waiting-workflow reads (NEX-154). Rows
-/// whose waiting workflows are read then say "checking", never passing.
+/// `sync_section` that stores and sends each search page as it comes
+/// (NEX-169, NEX-220), and the stored rows as soon as the search is
+/// stored, before the waiting-workflow reads (NEX-154). Rows whose
+/// waiting workflows are read then say "checking", never passing.
 async fn sync_section_showing<P: Provider>(
     provider: &P,
     cache: &Cache,
@@ -757,7 +758,7 @@ async fn sync_section_showing<P: Provider>(
     configured: &[String],
     clock: Clock,
     failures: u32,
-    rows: Option<&mpsc::Sender<Update>>,
+    rows: Option<&Early<'_>>,
 ) -> std::result::Result<(), Failure> {
     let started_ms = clock();
     let fail = |error: Error| {
@@ -770,10 +771,8 @@ async fn sync_section_showing<P: Provider>(
     };
     let query = section.search_query();
     let found = match rows {
-        Some(rows) if never_synced(cache, &section.key).await => {
-            search_showing(provider, cache, &section.key, &query, started_ms, rows).await
-        }
-        _ => provider.search_prs(&query).await,
+        Some(rows) => search_showing(provider, cache, &section.key, &query, started_ms, rows).await,
+        None => provider.search_prs(&query).await,
     };
     match found {
         Ok(found) => {
@@ -1056,46 +1055,51 @@ const WAITING_MAX: usize = 60;
 /// limits (NEX-99), 10 stay well under.
 const WAITING_CHUNK: usize = 10;
 
-/// PRs on the first search page of a section's first sync (NEX-169).
+/// PRs on the first search page of a section's sync (NEX-169): one
+/// GraphQL point more per sync at most.
 const FIRST_PAGE: u64 = 10;
 
-/// Whether a section never synced: its list is empty until the first sync
-/// stores rows. A cache that cannot be read counts as synced: the sync then
-/// shows its rows at the end, as before.
-async fn never_synced(cache: &Cache, section_key: &str) -> bool {
-    match cache.section(section_key.to_owned(), 0).await {
-        Ok(view) => view.sync.is_none_or(|s| s.last_synced_at_ms.is_none()),
-        Err(e) => {
-            tracing::warn!("cannot read the section's sync state: {}", e.log_text());
-            false
-        }
-    }
-}
+/// Pages of a walk that go before other background requests: 10 + 25 +
+/// 25 rows fill a screen. Later pages take turns (NEX-220 review: a
+/// 28-page walk held prefetch, the world sync and `:next` for 134 s).
+const WALK_FIRST_PAGES: usize = 3;
 
-/// The first sync of a section (NEX-169): the user looks at an empty list
-/// until rows come. Read a small first page, then store and show each page
-/// as it comes, its heads "checking" until their waiting workflows are
-/// read. The whole result is stored after the walk, as for any sync; a
-/// page never prunes and never marks the section synced.
+/// The search of a section on screen (NEX-169; every sync since NEX-220):
+/// the user waits for its rows. Read a small first page, then store and
+/// show each page as it comes, its heads "checking" until their waiting
+/// workflows are read. The pages go before other background requests
+/// (`provider::as_walk`). The whole result is stored after the walk, as
+/// for any sync; a page never prunes and never marks the section synced,
+/// so a walk that fails keeps the pages it stored and the sync state it
+/// found.
 async fn search_showing<P: Provider>(
     provider: &P,
     cache: &Cache,
     section_key: &str,
     query: &str,
     started_ms: i64,
-    rows: &mpsc::Sender<Update>,
+    rows: &Early<'_>,
 ) -> Result<crate::provider::SearchResult> {
     let (pages, mut came) = mpsc::unbounded_channel::<Vec<PrRecord>>();
-    let search = async move {
-        let each = move |page: &[PrRecord]| {
+    let walk = crate::provider::Walk::new();
+    let search = async {
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let each = |page: &[PrRecord]| {
             // A closed channel: nobody shows pages any more.
             let _ = pages.send(page.to_vec());
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if n >= WALK_FIRST_PAGES || !rows.on_screen() {
+                walk.end();
+            }
         };
         let paging = crate::provider::Paging {
             first: Some(FIRST_PAGE),
             each: Some(&each),
         };
-        provider.search_prs_paged(query, paging).await
+        let result =
+            crate::provider::as_walk(&walk, provider.search_prs_paged(query, paging)).await;
+        drop(pages);
+        result
     };
     let show = async {
         while let Some(page) = came.recv().await {
@@ -1103,11 +1107,13 @@ async fn search_showing<P: Provider>(
                 .record_section_page(section_key.to_owned(), started_ms, page)
                 .await
             {
+                // The user left the section: its rows show when they come back.
+                Ok(true) if !rows.on_screen() => {}
                 Ok(true) => match cache.waiting_due(section_key.to_owned(), WAITING_MAX).await {
                     Ok(due) => show_checking(cache, section_key, &due, rows).await,
                     Err(e) => tracing::warn!("cannot read the heads due: {}", e.log_text()),
                 },
-                // Another process synced the section since: its rows show.
+                // A newer sync of the section is stored: its rows show.
                 Ok(false) => {}
                 // The whole result is stored after the walk.
                 Err(e) => tracing::warn!("cannot store a search page: {}", e.log_text()),
@@ -1128,13 +1134,14 @@ async fn read_waiting<P: Provider>(
     cache: &Cache,
     section_key: &str,
     clock: Clock,
-    rows: Option<&mpsc::Sender<Update>>,
+    rows: Option<&Early<'_>>,
 ) -> Result<()> {
     let due = cache
         .waiting_due(section_key.to_owned(), WAITING_MAX)
         .await?;
     if let Some(rows) = rows
         && !due.is_empty()
+        && rows.on_screen()
     {
         show_checking(cache, section_key, &due, rows).await;
     }
@@ -1151,12 +1158,24 @@ async fn read_waiting<P: Provider>(
 /// read next marked "checking" (NEX-154): until that read ends, a passing
 /// rollup on them is not known. The session sends the section again after
 /// the read. A failed cache read sends nothing; that update still comes.
-async fn show_checking(
-    cache: &Cache,
-    section_key: &str,
-    due: &[(String, PrId)],
-    rows: &mpsc::Sender<Update>,
-) {
+/// Where a sync sends its rows before it ends (NEX-154, NEX-169): the
+/// session's updates, only while its section is on screen (NEX-27). Its
+/// pages are stored either way.
+struct Early<'a> {
+    updates: &'a mpsc::Sender<Update>,
+    /// The index of the section on screen now.
+    screen: &'a std::sync::atomic::AtomicUsize,
+    /// The index of the section this sync reads.
+    section: usize,
+}
+
+impl Early<'_> {
+    fn on_screen(&self) -> bool {
+        self.screen.load(std::sync::atomic::Ordering::Relaxed) == self.section
+    }
+}
+
+async fn show_checking(cache: &Cache, section_key: &str, due: &[(String, PrId)], rows: &Early<'_>) {
     match cache.section(section_key.to_owned(), LIST_LIMIT).await {
         Ok(mut view) => {
             for pr in &mut view.prs {
@@ -1168,7 +1187,7 @@ async fn show_checking(
                 }
             }
             // A closed channel: the session is gone, and so is its screen.
-            let _ = rows.send(Update::Section(view)).await;
+            let _ = rows.updates.send(Update::Section(view)).await;
         }
         Err(e) => tracing::warn!("cannot read the section to show it early: {}", e.log_text()),
     }
@@ -1465,6 +1484,9 @@ struct Session<P> {
     /// Every section, in order; `visible` is the one on screen.
     sections: Vec<Section>,
     visible: usize,
+    /// `visible` for a sync that runs: it shows rows early only while its
+    /// section is on screen (NEX-27).
+    screen: Arc<std::sync::atomic::AtomicUsize>,
     updates: mpsc::Sender<Update>,
     clock: Clock,
     provider: Option<Arc<P>>,
@@ -1593,6 +1615,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             return true;
         }
         self.visible = index;
+        self.screen
+            .store(index, std::sync::atomic::Ordering::Relaxed);
         // A pending `r` was for the section the user left.
         self.refresh_wanted = false;
         self.show_section().await
@@ -1725,8 +1749,13 @@ impl<P: Provider + Send + Sync> Session<P> {
         // Every configured key: the prune forgets other sections (NEX-36).
         let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
         let (clock, failures) = (self.clock, self.failures);
-        let rows = self.updates.clone();
+        let (rows, screen, index) = (self.updates.clone(), self.screen.clone(), self.visible);
         Some(Box::pin(async move {
+            let early = Early {
+                updates: &rows,
+                screen: &screen,
+                section: index,
+            };
             let synced = sync_section_showing(
                 &*provider,
                 &cache,
@@ -1734,7 +1763,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 &configured,
                 clock,
                 failures,
-                Some(&rows),
+                Some(&early),
             );
             Done::Synced(synced.await)
         }))
@@ -4283,6 +4312,7 @@ pub async fn run<P, C, F>(
         rebuild: crate::cache::Rebuild::Allowed,
         reopen: None,
         visible: 0,
+        screen: Arc::default(),
         updates,
         clock,
         provider: None,

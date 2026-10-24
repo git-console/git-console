@@ -860,6 +860,58 @@ async fn the_newest_user_ask_goes_first() {
     assert_eq!(order, ["first", "newer", "older"]);
 }
 
+/// NEX-220: in the background lane the next page of the walk on screen
+/// goes before a background request that waits. A prefetch queued while
+/// a page was in flight went between two pages before: arrival order.
+#[tokio::test]
+async fn the_walks_next_page_goes_before_a_queued_background_request() {
+    let (_server, client, seen) = arrivals(Duration::from_millis(200), Duration::ZERO).await;
+    let pages = {
+        let client = std::sync::Arc::clone(&client);
+        // Task-locals do not cross `spawn`: the walk is set inside the task.
+        let walk = ngt_core::provider::Walk::new();
+        tokio::spawn(ngt_core::provider::as_walk(&walk, async move {
+            for n in ["page 1", "page 2", "page 3"] {
+                ask(&client, n).await;
+            }
+        }))
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let prefetch = tokio::spawn(ask(&client, "prefetch"));
+    pages.await.unwrap();
+    prefetch.await.unwrap();
+    let seen = seen.lock().unwrap().clone();
+    let order: Vec<&str> = seen.iter().map(|(_, n)| n.as_str()).collect();
+    assert_eq!(order, ["page 1", "page 2", "page 3", "prefetch"]);
+}
+
+/// NEX-220 review: a walk's priority ends (after its first pages, or
+/// when its section leaves the screen); then its pages take turns with
+/// background requests that waited.
+#[tokio::test]
+async fn a_walk_that_ended_its_priority_takes_turns() {
+    let (_server, client, seen) = arrivals(Duration::from_millis(200), Duration::ZERO).await;
+    let walk = ngt_core::provider::Walk::new();
+    let pages = {
+        let (client, walk2) = (std::sync::Arc::clone(&client), walk.clone());
+        tokio::spawn(ngt_core::provider::as_walk(&walk, async move {
+            for n in ["page 1", "page 2", "page 3"] {
+                ask(&client, n).await;
+                if n == "page 2" {
+                    walk2.end();
+                }
+            }
+        }))
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let prefetch = tokio::spawn(ask(&client, "prefetch"));
+    pages.await.unwrap();
+    prefetch.await.unwrap();
+    let seen = seen.lock().unwrap().clone();
+    let order: Vec<&str> = seen.iter().map(|(_, n)| n.as_str()).collect();
+    assert_eq!(order, ["page 1", "page 2", "prefetch", "page 3"]);
+}
+
 /// The gap holds between starts in each lane, also for requests that all
 /// wait at once.
 #[tokio::test]

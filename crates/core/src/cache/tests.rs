@@ -99,9 +99,10 @@ fn fetch(key: &str, started: i64, complete: bool, prs: Vec<PrRecord>) -> Section
 
 /// NEX-169: a page of a first sync shows its rows at once, without a
 /// sync time. Once a sync is stored, a page of an older walk adds nothing:
-/// that sync pruned what left.
+/// that sync pruned what left. A page of a newer walk (NEX-220) adds its
+/// rows and leaves the sync as stored.
 #[tokio::test]
-async fn a_page_shows_rows_only_while_the_section_never_synced() {
+async fn a_page_shows_rows_unless_a_newer_sync_is_stored() {
     let dir = Dir::new("section-page");
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     let stored = cache
@@ -127,6 +128,20 @@ async fn a_page_shows_rows_only_while_the_section_never_synced() {
         view.prs.iter().map(|p| p.id.number).collect::<Vec<_>>(),
         [2]
     );
+
+    let synced = view.sync.clone();
+    let stored = cache
+        .record_section_page("s".into(), 3_000, vec![pr(1, 4, "d", 3_000)])
+        .await
+        .unwrap();
+    assert!(stored, "a newer walk shows its page");
+    let view = cache.section("s".into(), 100).await.unwrap();
+    assert_eq!(
+        view.prs.iter().map(|p| p.id.number).collect::<Vec<_>>(),
+        [4, 2],
+        "the page prunes nothing"
+    );
+    assert_eq!(view.sync, synced, "a page does not sync");
 }
 
 /// NEX-169 review: a first walk that stopped after a page (a failure, or
@@ -158,7 +173,35 @@ async fn rows_of_a_walk_that_never_ended_are_not_passing() {
     assert_eq!(ci(&next.mine[0]), checking, ":next");
 
     cache
-        .record_section_fetch(fetch(&key, 3_000, true, vec![green]))
+        .record_section_fetch(fetch(&key, 3_000, true, vec![green.clone()]))
+        .await
+        .unwrap();
+    let view = cache.section(key.clone(), 100).await.unwrap();
+    assert_eq!(ci(&view.prs[0]), CiNow::Known(Some(CiState::Success)));
+
+    // NEX-220: a later walk's page with a new head whose waiting
+    // workflows are not read reads "checking" too, until a sync ends.
+    let read = crate::provider::Waiting {
+        node_id: green.node_id.clone(),
+        head_sha: green.details.as_ref().unwrap().head_sha.clone().unwrap(),
+        ci_state: Some(CiState::Success),
+        ci_known: true,
+        waiting: Some(0),
+    };
+    cache.record_waiting(3_000, vec![read]).await.unwrap();
+    let mut pushed = green.clone();
+    pushed.updated_at_ms = 4_000;
+    pushed.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+    cache
+        .record_section_page(key.clone(), 4_000, vec![pushed.clone()])
+        .await
+        .unwrap();
+    let view = cache.section(key.clone(), 100).await.unwrap();
+    assert_eq!(ci(&view.prs[0]), checking, "the list, a later walk");
+    let next = cache.next_inputs(100).await.unwrap();
+    assert_eq!(ci(&next.mine[0]), checking, ":next, a later walk");
+    cache
+        .record_section_fetch(fetch(&key, 4_000, true, vec![pushed]))
         .await
         .unwrap();
     let view = cache.section(key, 100).await.unwrap();

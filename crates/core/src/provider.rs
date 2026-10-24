@@ -25,6 +25,7 @@ pub enum Lane {
 tokio::task_local! {
     static LANE: Lane;
     static TURN: u64;
+    static WALK: std::sync::Arc<std::sync::atomic::AtomicBool>;
 }
 
 /// The turn of the next `as_user`: the user's newest ask has the highest.
@@ -60,6 +61,41 @@ pub fn lane() -> Lane {
 /// `as_user`.
 pub fn turn() -> u64 {
     TURN.try_with(|t| *t).unwrap_or(0)
+}
+
+/// The priority of a section's search walk (NEX-220). It goes first
+/// until `end` is called: a long walk (28 pages, 134 s) must not hold
+/// every other background request back.
+#[derive(Debug, Clone, Default)]
+pub struct Walk(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Walk {
+    pub fn new() -> Self {
+        Self(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+            true,
+        )))
+    }
+
+    /// From now on its pages take turns with other background requests.
+    pub fn end(&self) {
+        self.0.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Run the search walk of the section on screen (NEX-220): in the
+/// background lane, its next page goes before other background requests
+/// that wait (a prefetch, the world sync, `:next`), until `walk` ends.
+/// Its rows show page by page, so a request between two pages delays the
+/// rows the user waits for. A task-local, as the lane is.
+pub fn as_walk<F: Future>(walk: &Walk, fut: F) -> impl Future<Output = F::Output> + use<F> {
+    WALK.scope(walk.0.clone(), fut)
+}
+
+/// Whether the request being sent now is a page of a walk that goes
+/// first.
+pub fn walking() -> bool {
+    WALK.try_with(|w| w.load(std::sync::atomic::Ordering::Relaxed))
+        .unwrap_or(false)
 }
 
 /// The account a token belongs to.

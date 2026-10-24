@@ -516,10 +516,11 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
     }))
 }
 
-/// A section's sync status and rows. A section that never synced holds
-/// only rows of a walk that did not end (a first sync's pages, NEX-169):
-/// their waiting workflows may not be read, so a passing rollup not read
-/// for its head says "checking", never passing (NEX-89).
+/// A section's sync status and rows. A row seen after the section's last
+/// stored sync (or with no sync yet) comes from a walk that did not end
+/// (its pages, NEX-169, NEX-220): its waiting workflows may not be read,
+/// so a passing rollup not read for its head says "checking", never
+/// passing (NEX-89).
 fn section_rows(
     conn: &Connection,
     host: &Host,
@@ -528,8 +529,10 @@ fn section_rows(
 ) -> Result<(Option<SyncStatus>, Vec<PrSummary>)> {
     let sync = sync_status(conn, section_key)?;
     let mut prs = list_section(conn, host, section_key, limit)?;
-    if sync.as_ref().is_none_or(|s| s.last_synced_at_ms.is_none()) {
-        for d in prs.iter_mut().filter_map(|p| p.details.as_mut()) {
+    let synced = sync.as_ref().and_then(|s| s.last_synced_at_ms);
+    for p in &mut prs {
+        let walked = synced.is_none_or(|at| p.seen_ms.is_some_and(|seen| seen > at));
+        if let Some(d) = p.details.as_mut().filter(|_| walked) {
             d.checking_waiting = true;
         }
     }

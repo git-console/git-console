@@ -174,6 +174,13 @@ struct State {
     /// records the first page size it was asked for.
     page_gap: Mutex<Duration>,
     first_pages: Mutex<Vec<Option<u64>>>,
+    /// The PRs a failing paged search sends as pages before it fails, one
+    /// gap before the failure (NEX-220).
+    pages_before_error: Mutex<Vec<PrRecord>>,
+    /// Whether each search ran as the walk on screen (NEX-220).
+    walks: Mutex<Vec<bool>>,
+    /// Whether the walk still went first after each page it told.
+    page_walks: Mutex<Vec<bool>>,
     user_line: tokio::sync::Mutex<()>,
     background_line: tokio::sync::Mutex<()>,
     /// Holds the next `waiting_workflows` call until the sender fires.
@@ -659,6 +666,11 @@ impl Provider for Fake {
         paging: crate::provider::Paging<'_>,
     ) -> Result<SearchResult> {
         self.0.first_pages.lock().unwrap().push(paging.first);
+        self.0
+            .walks
+            .lock()
+            .unwrap()
+            .push(crate::provider::walking());
         for _ in 0..self.0.walk_pages.load(Ordering::SeqCst).max(1) {
             self.0.request("search_prs").await;
         }
@@ -673,16 +685,29 @@ impl Provider for Fake {
             Some(prs) => found(prs),
             None => Err(Error::Internal("no more answers".into())),
         });
-        // Pages as the host sends them: `first`, then 25 each.
-        if let (Some(each), Ok(r)) = (paging.each, &result) {
+        // Pages as the host sends them: `first`, then 25 each. A failing
+        // search sends its pages before the failure, which comes a gap
+        // later.
+        let paged = match &result {
+            Ok(r) => r.prs.clone(),
+            Err(_) => std::mem::take(&mut *self.0.pages_before_error.lock().unwrap()),
+        };
+        if let Some(each) = paging.each
+            && !paged.is_empty()
+        {
             let gap = *self.0.page_gap.lock().unwrap();
-            let mut rest: &[PrRecord] = &r.prs;
+            let mut rest: &[PrRecord] = &paged;
             let mut size = paging.first.unwrap_or(25) as usize;
             while !rest.is_empty() {
                 let (page, more) = rest.split_at(size.min(rest.len()));
                 each(page);
+                self.0
+                    .page_walks
+                    .lock()
+                    .unwrap()
+                    .push(crate::provider::walking());
                 (rest, size) = (more, 25);
-                if !rest.is_empty() && !gap.is_zero() {
+                if (!rest.is_empty() || result.is_err()) && !gap.is_zero() {
                     tokio::time::sleep(gap).await;
                 }
             }
@@ -1011,6 +1036,8 @@ async fn paints_from_cache_then_syncs() {
                 "connecting true",
                 "connecting false",
                 "syncing true",
+                // NEX-220: the search page as it comes, then the sync.
+                "section [2, 1]",
                 "section [2, 1]",
                 "syncing false"
             ]
@@ -1860,6 +1887,8 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
                 "values",
                 "connecting false",
                 "syncing true",
+                // NEX-220: the search page as it comes, then the sync.
+                "section [3, 2]",
                 "section [3, 2]",
                 "syncing false",
             ]
@@ -2406,7 +2435,7 @@ async fn open_session(name: &str) -> (Run, Arc<State>, Dir) {
 /// NEX-169: a section's first sync shows each search page as it comes,
 /// the first one small, with CI "checking" until the waiting workflows are
 /// read. The section counts as synced only once the walk is stored. A
-/// later sync reads the provider's own pages and shows no pages.
+/// later sync reads a small first page too (NEX-220).
 #[tokio::test(start_paused = true)]
 async fn a_first_sync_shows_each_page_as_it_comes() {
     fresh_clock();
@@ -2446,7 +2475,153 @@ async fn a_first_sync_shows_each_page_as_it_comes() {
     run.sync_done().await;
     run.send(Command::Refresh).await;
     run.sync_done().await;
-    assert_eq!(*state.first_pages.lock().unwrap(), [Some(10), None]);
+    assert_eq!(*state.first_pages.lock().unwrap(), [Some(10), Some(10)]);
+}
+
+/// A connected session whose section holds PRs 1 to 3 from a complete
+/// sync; and the cache.
+async fn synced_session(name: &str) -> (Run, Arc<State>, Cache, Dir) {
+    let dir = Dir::new(name);
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, (1..=3).map(pr).collect(), 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some((1..=3).map(pr).collect());
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    (run, state, cache, dir)
+}
+
+/// The sync facts of a section view that a failed walk must keep.
+fn sync_facts(view: &SectionView) -> (Option<i64>, Option<i64>, Option<bool>, Option<u64>) {
+    let s = view.sync.as_ref().expect("synced before");
+    (
+        s.last_synced_at_ms,
+        s.last_synced_end_ms,
+        s.complete,
+        s.total,
+    )
+}
+
+/// NEX-220: every sync shows each search page as it comes, not only the
+/// first: after `r`, the first page's rows show while the walk still
+/// reads, next to the stored rows, and the section is not synced again
+/// until the walk is stored.
+#[tokio::test(start_paused = true)]
+async fn a_later_sync_shows_each_page_as_it_comes() {
+    fresh_clock();
+    let (mut run, state, cache, _dir) = synced_session("later-pages").await;
+    // A later start than the stored sync's: the session is idle until its
+    // next sync is due.
+    tokio::time::sleep(SEC).await;
+    let before = cache
+        .section(Section::review_queue().key, LIST_LIMIT)
+        .await
+        .unwrap();
+    // PRs 4 to 40, newest first: the first page holds 40 to 31.
+    let fresh: Vec<PrRecord> = (4..=40).rev().map(pr).collect();
+    state.answers.lock().unwrap().push_back(found(fresh));
+    *state.page_gap.lock().unwrap() = Duration::from_secs(2);
+    run.send(Command::Refresh).await;
+    let asked = clock();
+    let Update::Section(first) = run
+        .until(|u| matches!(u, Update::Section(v) if v.prs.iter().any(|p| p.id.number == 40)))
+        .await
+    else {
+        unreachable!()
+    };
+    assert!(
+        clock() - asked < 2_000,
+        "the first page came before the next"
+    );
+    assert_eq!(
+        numbers(&first),
+        [40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 3, 2, 1]
+    );
+    assert_eq!(
+        sync_facts(&first),
+        sync_facts(&before),
+        "a page does not sync"
+    );
+    run.sync_done().await;
+    assert!(clock() - asked >= 4_000, "the walk ended after its pages");
+    let done = last_section(&run.seen);
+    assert_ne!(sync_facts(done).0, sync_facts(&before).0, "synced");
+    // The complete walk pruned PRs 1 to 3.
+    assert_eq!(numbers(done), (4..=40).rev().collect::<Vec<u64>>());
+    assert_eq!(*state.walks.lock().unwrap(), [true, true]);
+    run.quit().await;
+}
+
+/// NEX-220 review: a walk goes first only for the pages that fill a
+/// screen; after them its pages take turns with other background
+/// requests, or a 28-page walk holds prefetch, the world sync and
+/// `:next` back for minutes.
+#[tokio::test(start_paused = true)]
+async fn a_long_walk_goes_first_only_for_its_first_pages() {
+    fresh_clock();
+    let (mut run, state, _cache, _dir) = synced_session("long-walk").await;
+    tokio::time::sleep(SEC).await;
+    // 100 PRs: pages of 10, 25, 25, 25 and 15.
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(found((1..=100).rev().map(pr).collect()));
+    state.page_walks.lock().unwrap().clear();
+    run.send(Command::Refresh).await;
+    run.sync_done().await;
+    assert_eq!(
+        *state.page_walks.lock().unwrap(),
+        [true, true, false, false, false]
+    );
+    run.quit().await;
+}
+
+/// NEX-220: a walk that fails after its first page keeps that page's rows
+/// (true host rows, each with its read time), prunes nothing, and leaves
+/// the section's sync facts as they were: no false "synced".
+#[tokio::test(start_paused = true)]
+async fn a_failed_page_keeps_the_rows_and_the_sync_state() {
+    fresh_clock();
+    let (mut run, state, cache, _dir) = synced_session("later-pages-fail").await;
+    tokio::time::sleep(SEC).await;
+    let key = Section::review_queue().key;
+    let before = cache.section(key.clone(), LIST_LIMIT).await.unwrap();
+    *state.pages_before_error.lock().unwrap() = (4..=13).rev().map(pr).collect();
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Internal("page 2 failed".into())));
+    *state.page_gap.lock().unwrap() = Duration::from_secs(2);
+    run.send(Command::Refresh).await;
+    let Update::Section(page) = run
+        .until(|u| matches!(u, Update::Section(v) if v.prs.len() == 13))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(sync_facts(&page), sync_facts(&before));
+    run.sync_done().await;
+    let after = cache.section(key, LIST_LIMIT).await.unwrap();
+    assert_eq!(sync_facts(&after), sync_facts(&before), "no false sync");
+    assert!(
+        after.sync.as_ref().unwrap().last_error.is_some(),
+        "the failure shows"
+    );
+    assert_eq!(
+        numbers(&after),
+        [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+        "the page stays and nothing is pruned"
+    );
+    // The stored rows are as they were; the page's rows carry its read.
+    for old in &before.prs {
+        let now = after.prs.iter().find(|p| p.id == old.id).unwrap();
+        assert_eq!(now.fetched_at_ms, old.fetched_at_ms);
+        assert_eq!(now.seen_ms, old.seen_ms);
+    }
+    run.quit().await;
 }
 
 /// A connected session whose section holds PRs 1 to `n`, none with a

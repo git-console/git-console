@@ -354,18 +354,28 @@ only when the stored field of its own direction is 0.
    node with `null` and a FORBIDDEN error (`saml_failure`), also inside
    other queries (cli/cli#5587, cli/cli#7881). While hidden members stay,
    each sync reads them again: 1 point per 100.
-   A section's first sync (no successful sync yet) stores each search page
-   as it comes, in its own transaction: the PRs and their membership, no
-   sync time, no prune (`record_section_page`, NEX-169). The list shows
-   them with no count. While a section has no good sync, every reader of
-   its rows (the list, `:next`, the CI board) shows a passing rollup whose
-   waiting workflows were not read for its head as "checking", never
-   passing: the walk may have stopped (a failure, a quit) before they were
-   read. After the sync, the usual rule holds: up to 60 due heads per sync
-   are read (NEX-89). The first page holds 10 PRs, so the first rows come
-   in about 2.7 s, not 9.7 s (cli/cli), and the whole sync can take one
-   page more. The whole result is then stored as for any sync. A page of
-   an older walk changes nothing once a sync is stored.
+   A section's sync in the TUI stores each search page as it comes, in its
+   own transaction: the PRs and their membership, no sync time, no prune
+   (`record_section_page`; the first sync since NEX-169, every sync since
+   NEX-220). Each row is an upsert with the walk's start time, so a newer
+   stored row stays (rules 2 and 3). A page of a walk that started before the
+   section's last stored sync changes nothing: that sync pruned what left.
+   Before the first good sync the list shows the rows with no count. A
+   member seen after the section's last stored sync (or with none) comes
+   from a walk that did not end: every reader of the section's rows (the
+   list, `:next`, the CI board) shows its passing rollup whose waiting
+   workflows were not read for its head as "checking", never passing. The
+   walk may stop (a failure, a quit) before they are read. A walk that
+   fails keeps the pages it stored, prunes nothing and leaves the sync
+   facts as they were (time, completeness, total); only the error is
+   stored, as for any failure. After the sync, the usual rule holds: up to
+   60 due heads per sync are read (NEX-89). The first page holds 10 PRs,
+   so the first rows come after about 2 s, not after the whole walk (58
+   PRs on cli/cli, after `r`: median 2.2 s against 9.0 s, 5 runs each),
+   and a sync can take one page (1 point) more.
+   The pages go before other background requests that wait (ADR 0008).
+   The whole result is then stored as for any sync. `ngt sync` stores only
+   the whole result.
 7. Retention, once a day across processes (`meta.last_prune_ms`), after a
    successful section sync (NEX-53): first forget sections that are not in
    the config (removed, or their query changed, since the key is the
