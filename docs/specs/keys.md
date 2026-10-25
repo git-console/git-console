@@ -1,0 +1,108 @@
+# Keys
+
+This is the key glossary: what each key does in each view. The key
+tables in the code (`Component::keymap` and `GLOBAL` in `app.rs`) are the
+source; the `?` help and the header read them. Update this page in the
+same change as a key.
+
+## Rules
+
+- A lowercase letter acts on the chosen item. Shift and a letter opens a
+  view (`A`, `L`, `C`, `T`, `O`). Ctrl and a letter switches something on
+  or off (Ctrl-D drafts). Founder, NEX-158 and NEX-159.
+- Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y` and
+  `Z` act and open no view. `N` and `G` go the other way of `n` and `g`;
+  the others came before the rule and stay, as keys are additive.
+- Keys are additive. A key that moves or goes keeps working for one
+  release, and its old use prints a deprecation hint.
+- Every write asks first: the dialog shows what goes to GitHub, and only
+  `y` sends it (ADR 0019).
+- `r` has one word per meaning (NEX-231):
+  - "sync": `r` reads from GitHub.
+  - "read again": `r` reads the cache only. No request goes to GitHub.
+  - "run again": `r` runs the doctor's checks again.
+
+## Every view
+
+| Key | Meaning |
+| --- | --- |
+| `esc` | back (in a view with a filter: clear the filter first; in search, while you type: leave the input) |
+| `?` | help: every key that works now |
+| `q`, Ctrl-C | quit; Ctrl-C also cancels what you type |
+| Ctrl-Z | suspend (`fg` returns) |
+| `:` | command bar |
+| `[` `]` | back, forward (the diff uses them for hunks) |
+| `-` | last view |
+| `A` | activity |
+| `L` | landed |
+| `y` `Y` | copy menu, copy the ref (views with `o`) |
+| `o` | open in the browser (views with a page on GitHub) |
+| `j` `k`, arrows | move or scroll |
+| PgDn PgUp, Space | page |
+| `g` `G`, Home End | first, last |
+
+## Letters by view
+
+A letter can mean different things in different views. This table lists
+each one.
+
+| Key | View | Meaning |
+| --- | --- | --- |
+| `a` | diff | menu on the thread here: reply, resolve or unresolve |
+| `b` | PR | all text, or folded |
+| `c` | PR, diff | comment on the PR |
+| `C` | list, PR | checks |
+| `C` | `:ci` | a PR's checks, or a branch's red commit in landed (as Enter) |
+| `d` | list, PR | diff |
+| Ctrl-D | list | hide or show drafts |
+| Ctrl-D Ctrl-U | PR | page down, up |
+| Ctrl-D Ctrl-U | diff | half page down, up |
+| `e` | PR | reply to the chosen thread |
+| `e` | diff | 20 more lines around a hunk |
+| `E` | diff | whole file, or hunks only |
+| `f` | list | filter by repo, org, author or label |
+| `f` | diff | files |
+| `h` `l` `0` | diff, log | scroll sideways |
+| `l` `h` | x-ray | unfold, fold |
+| `l` | checks | job log |
+| `m` | list, PR | merge, when ready |
+| `n` `N` | PR, diff | next, previous open thread |
+| Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |
+| `n` `N` | log | next, previous error |
+| `O` | list | overlap |
+| `r` | list, PR, diff, checks, activity, landed, `:next`, log | sync |
+| `r` | x-ray | reads the tree and the PR's detail from GitHub |
+| `r` | `:ci`, overlap | read again |
+| `r` | doctor | run again |
+| `R` | PR | request a review |
+| `R` | checks | re-run failed jobs |
+| `s` | list | sort |
+| `s` | PR | resolve or unresolve the chosen thread |
+| `s` | diff | split, unified, or by width |
+| `t` | PR | thread outline |
+| `t` | diff | file tree |
+| `t` | log | times |
+| `T` | PR | tree: commits, files, threads |
+| `u` | diff | next unviewed file |
+| `v` | PR, diff | approve |
+| `w` | diff | wrap or cut long lines |
+| `W` | PR | ready for review, or draft |
+| `x` | PR | close or reopen |
+| `X` | PR | request changes |
+| `y` | doctor | copy the report |
+| `z` | diff | show or fold generated files |
+| `z` `Z` | `:next` | snooze or wake; the other tab |
+| `/` | list, activity, landed, `:next`, `:ci` | filter |
+| `/` | search | change the search |
+| Tab, `1`-`9` | list, `:next` | section, tab |
+| Enter | most views | open the chosen item |
+
+In the diff, `v` and `c` work as in the PR view. The `a` menu takes
+`j` `k` to move, Enter to choose and `esc` or `q` to close. It offers
+resolve or unresolve only when GitHub lets you (NEX-231).
+
+The x-ray's `r` reads from GitHub, but its label still says "read
+again". NEX-233 changes it to "sync".
+
+Merged and closed PRs offer no review keys (`v`, `X`, `W`, `R`, `m`); a
+comment and thread writes stay.

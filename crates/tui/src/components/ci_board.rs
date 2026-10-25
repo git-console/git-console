@@ -79,7 +79,9 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
-        label: "read the cache again",
+        // The cache only, no host request: "read again" (NEX-231,
+        // docs/specs/keys.md).
+        label: "read again",
         priority: 2,
     },
     Entry {

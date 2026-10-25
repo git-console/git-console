@@ -131,8 +131,8 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:sync` / `r` (built) | `tool sync [--full]` (built, NEX-92) | `sync` (built, NEX-230) | read; writes only the local cache |
 | `:pulse` (planned) | planned: `tool pulse --json` | planned: `pulse` | read |
 | `:ctx` / `:ctx <host/org>` (planned) | planned: `tool ctx list` / `tool ctx use <name>` | none | local |
-| `v` on a PR (ADR 0019) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
-| `s` on a thread (ADR 0019) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
+| `v` on a PR, in the PR view or the diff (ADR 0019; diff: NEX-231) | `tool pr approve <id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
+| `s` on a thread in the PR view, `a` in the diff (ADR 0019; diff: NEX-231) | `tool pr resolve <id> <thread-id> [--confirm <plan_id>]` (built, NEX-45) | `pr_write_plan` / `pr_write_send` (built, NEX-174) | write, confirmed |
 | `m` in list or PR view (ADR 0019) | `tool pr merge <id> [--confirm <plan_id>]` (built, NEX-167) | `pr_write_plan` / `pr_write_send`, kind `merge` (built, NEX-167) | write, confirmed, only when ready |
 | `x` in PR view (ADR 0019) | `tool pr close\|reopen <id> [--confirm <plan_id>]` (built, NEX-167) | `pr_write_plan` / `pr_write_send`, kinds `close`, `reopen` (built, NEX-167) | write, confirmed |
 | `R` in PR view (ADR 0019) | `tool pr request-review <id> <login> [--confirm <plan_id>]` (built, NEX-45; anyone the repo can assign: NEX-167) | `pr_write_plan` / `pr_write_send`, kind `request_review` | write, confirmed |
@@ -187,7 +187,7 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 - `:` command bar, aliases, `/` filter, `?` help overlay, breadcrumbs (done: NEX-28, NEX-41 to NEX-44)
 - Quick review actions without a diff: approve, request changes, comment, reply, resolve, re-request review, draft/ready, each behind a confirmation (done: NEX-37, ADR 0019). Dogfooding can start here.
 - Changes since my last review (done: NEX-38)
-- Diff view, read-only (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments: dropped (NEX-30); merge: back as one guarded key (NEX-167)
+- Diff view (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments: dropped (NEX-30); merge: back as one guarded key (NEX-167); approve, comment, reply and resolve from the diff, through the same dialog (NEX-231)
 - Change flow: event store (done: NEX-48), `:activity` (done: NEX-49), `:landed` (done: NEX-50; its release column: done, NEX-65), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51; "what broke main" is NEX-68, reverts NEX-69). A release is a published GitHub Release, else a tag; CI on main counts `push` and `merge_group` workflows only.
 - `ngt activity|landed --ndjson` with a cursor, and an agent skill (NEX-62)
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)

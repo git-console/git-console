@@ -6733,6 +6733,16 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 h
             }),
         ),
+        // NEX-231: the diff's `a` menu on a thread.
+        (
+            "thread menu",
+            false,
+            Box::new(|| {
+                let mut h = diff_writes::menu_open();
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
         // NEX-161: the PR view's thread outline.
         (
             "thread outline",
@@ -12101,5 +12111,359 @@ mod review_fixes {
                 );
             }
         }
+    }
+}
+
+/// NEX-231: `v` approves and `c` comments in the diff, as in the PR view;
+/// on a thread, `a` opens a menu: reply, and resolve or unresolve when
+/// GitHub allows it. Each sends the PR view's `Prepare`.
+mod diff_writes {
+    use super::*;
+    use ngt_core::review::{WriteKind, WriteTarget};
+
+    /// The PR as the user sees it, with its head at the diff's head, and
+    /// `change` made to its first thread.
+    fn view(change: impl Fn(&mut ThreadRecord)) -> PrView {
+        let mut v = with_detail(MIN);
+        v.summary.details.as_mut().unwrap().head_sha = Some(diff_view::sample().head_oid);
+        change(&mut v.detail.as_mut().unwrap().threads[0]);
+        v
+    }
+
+    /// The PR view of `pr`, nothing sent yet.
+    fn pr_view(pr: PrView) -> Harness {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(pr)));
+        let _ = commands_of(&mut h);
+        h
+    }
+
+    /// `d` from the PR view, and the diff's answer; drawn once, as a run
+    /// does before the next key.
+    fn diff(mut h: Harness) -> Harness {
+        h.press(KeyCode::Char('d'));
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("d asks for the diff");
+        h.app.update(&Update::Diff {
+            id,
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            current: true,
+        });
+        let _ = commands_of(&mut h);
+        let _ = h.screen(80, 24);
+        h
+    }
+
+    /// The `Prepare` the last keys sent, if any.
+    fn prepare(h: &mut Harness) -> Option<(WriteTarget, WriteKind)> {
+        commands_of(h).into_iter().find_map(|c| match c {
+            Command::Prepare { target, kind } => Some((target, kind)),
+            _ => None,
+        })
+    }
+
+    /// The `Prepare` that `key` sends; Esc then closes its dialog.
+    fn prepared_by(h: &mut Harness, key: char) -> (WriteTarget, WriteKind) {
+        h.press(KeyCode::Char(key));
+        let sent = prepare(h).unwrap_or_else(|| panic!("{key} sent no prepare"));
+        h.press(KeyCode::Esc);
+        assert!(!h.app.dialog_open());
+        sent
+    }
+
+    /// The diff of `pr` with its menu open on the first thread.
+    fn menu(pr: PrView, icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(pr)));
+        let _ = commands_of(&mut h);
+        let mut h = diff(h);
+        h.press(KeyCode::Char('a'));
+        h
+    }
+
+    pub(super) fn menu_open() -> Harness {
+        menu(view(|_| {}), IconSet::Unicode)
+    }
+
+    /// The PR with its first thread resolved; GitHub lets the viewer
+    /// unresolve it when `can` holds.
+    fn resolved(can: bool) -> PrView {
+        view(move |th| {
+            th.is_resolved = true;
+            th.viewer_can_resolve = Some(false);
+            th.viewer_can_unresolve = Some(can);
+        })
+    }
+
+    #[test]
+    fn v_and_c_in_the_diff_send_what_the_pr_view_sends() {
+        let mut h = pr_view(view(|_| {}));
+        let approve = prepared_by(&mut h, 'v');
+        let comment = prepared_by(&mut h, 'c');
+        assert_eq!(approve.1, WriteKind::Approve);
+        assert_eq!(comment.1, WriteKind::Comment);
+        let mut h = diff(h);
+        assert_eq!(prepared_by(&mut h, 'v'), approve);
+        assert_eq!(prepared_by(&mut h, 'c'), comment);
+    }
+
+    /// The head the user saw in the diff is the diff's: a diff of an
+    /// older head makes the dialog say the PR moved, and nothing is sent.
+    #[test]
+    fn a_write_from_the_diff_names_the_diffs_head() {
+        let mut moved = view(|_| {});
+        moved.summary.details.as_mut().unwrap().head_sha = Some("fedcba9876543210".into());
+        let mut h = diff(pr_view(moved));
+        h.press(KeyCode::Char('v'));
+        let (target, kind) = prepare(&mut h).expect("v sent a prepare");
+        assert_eq!(
+            target.seen_head.as_deref(),
+            Some(diff_view::sample().head_oid.as_str())
+        );
+        // GitHub reports the newer head: the dialog stops, and `y`
+        // sends nothing.
+        let mut host = writes::context(vec![]);
+        host.head_oid = "fedcba9876543210".into();
+        h.app.update(&Update::Prepared {
+            target,
+            kind,
+            context: host,
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("new commits since you looked"), "{screen}");
+        h.press(KeyCode::Char('y'));
+        let sent = commands_of(&mut h);
+        assert!(
+            !sent.iter().any(|c| matches!(c, Command::Write(_))),
+            "{sent:?}"
+        );
+    }
+
+    #[test]
+    fn diff_thread_menu_80x24() {
+        let screen = menu_open().screen(80, 24);
+        assert!(screen.contains("thread at src/session.rs:84"), "{screen}");
+        assert!(screen.contains("│ reply"), "{screen}");
+        assert!(screen.contains("│ resolve"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn diff_thread_menu_200x50() {
+        insta::assert_snapshot!(menu_open().screen(200, 50));
+    }
+
+    #[test]
+    fn diff_thread_menu_ascii_80x24() {
+        insta::assert_snapshot!(menu(view(|_| {}), IconSet::Ascii).screen(80, 24));
+    }
+
+    /// Each entry prepares its write on the menu's thread; Esc and `q`
+    /// close the menu and send nothing, and `q` does not quit.
+    #[test]
+    fn each_menu_entry_prepares_its_write_on_the_thread() {
+        let mut h = menu_open();
+        h.press(KeyCode::Enter);
+        let (target, kind) = prepare(&mut h).expect("reply");
+        assert_eq!(kind, WriteKind::Reply);
+        assert_eq!(target.thread.as_deref(), Some("T_1"));
+        assert_eq!(target.node_id, "PR_1");
+
+        let mut h = menu_open();
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        let (target, kind) = prepare(&mut h).expect("resolve");
+        assert_eq!(kind, WriteKind::Resolve);
+        assert_eq!(target.thread.as_deref(), Some("T_1"));
+        // The dialog names the thread by its place, as from the PR view.
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("thread at src/session.rs:84"), "{screen}");
+
+        for close in [KeyCode::Esc, KeyCode::Char('q')] {
+            let mut h = menu_open();
+            h.press(close);
+            assert!(prepare(&mut h).is_none(), "{close:?} sent a write");
+            assert!(!h.app.should_quit(), "{close:?} quit");
+            let screen = h.screen(80, 24);
+            assert!(!screen.contains("enter picks"), "{close:?}: {screen}");
+            assert!(screen.contains("src/session.rs"), "the diff: {screen}");
+        }
+    }
+
+    /// A resolved thread offers unresolve when GitHub allows it; when it
+    /// does not, only reply (`review::thread_refusal`).
+    #[test]
+    fn a_resolved_thread_offers_unresolve_when_github_allows_it() {
+        let mut h = menu(resolved(true), IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("│ unresolve"), "{screen}");
+        insta::assert_snapshot!("diff_thread_menu_resolved_80x24", screen);
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        let (target, kind) = prepare(&mut h).expect("unresolve");
+        assert_eq!(kind, WriteKind::Unresolve);
+        assert_eq!(target.thread.as_deref(), Some("T_1"));
+
+        let mut h = menu(resolved(false), IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("│ reply"), "{screen}");
+        assert!(!screen.contains("│ unresolve"), "{screen}");
+        assert!(!screen.contains("│ resolve"), "{screen}");
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        assert_eq!(prepare(&mut h).map(|p| p.1), Some(WriteKind::Reply));
+
+        // Someone resolves the thread while the menu is open: the PR read
+        // again changes what the menu offers.
+        let mut h = menu_open();
+        h.app.update(&Update::Pr(Box::new(resolved(true))));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("│ unresolve"), "{screen}");
+    }
+
+    /// The PR read again while the menu is open keeps the chosen write,
+    /// never its row. "resolve" was chosen and the thread was resolved on
+    /// GitHub: the menu closes and says why; Enter must not unresolve.
+    /// "reply" was chosen: it stays chosen.
+    #[test]
+    fn a_fresh_read_keeps_the_chosen_write_not_its_row() {
+        let mut h = menu_open();
+        h.press(KeyCode::Down);
+        h.app.update(&Update::Pr(Box::new(resolved(true))));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("the thread changed on GitHub"), "{screen}");
+        assert!(!screen.contains("enter picks"), "{screen}");
+        h.press(KeyCode::Enter);
+        let sent = prepare(&mut h);
+        assert!(
+            !matches!(sent, Some((_, WriteKind::Unresolve))),
+            "Enter unresolved a thread the user chose to resolve: {sent:?}"
+        );
+
+        let mut h = menu_open();
+        h.app.update(&Update::Pr(Box::new(resolved(true))));
+        h.press(KeyCode::Enter);
+        assert_eq!(prepare(&mut h).map(|p| p.1), Some(WriteKind::Reply));
+    }
+
+    /// A fresh read without the menu's thread closes the menu and says
+    /// so; Enter then sends nothing for that thread.
+    #[test]
+    fn a_thread_gone_from_a_fresh_read_closes_the_menu() {
+        let mut h = menu_open();
+        let mut gone = view(|_| {});
+        gone.detail.as_mut().unwrap().threads.remove(0);
+        h.app.update(&Update::Pr(Box::new(gone)));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("the thread is no longer in the PR"),
+            "{screen}"
+        );
+        assert!(!screen.contains("enter picks"), "{screen}");
+        h.press(KeyCode::Enter);
+        assert!(prepare(&mut h).is_none());
+    }
+
+    /// Merged and closed PRs offer no review in the diff, as in the PR
+    /// view (NEX-231 part 1); a comment and the thread menu stay.
+    #[test]
+    fn a_merged_pr_offers_no_approve_in_the_diff() {
+        for state in [PrState::Merged, PrState::Closed] {
+            let mut pr = view(|_| {});
+            pr.summary.state = state;
+            let mut h = diff(pr_view(pr));
+            h.press(KeyCode::Char('v'));
+            assert!(prepare(&mut h).is_none(), "{state:?}: v sent a write");
+            h.press(KeyCode::Char('?'));
+            let help = h.screen(120, 60);
+            assert!(!help.contains(" approve "), "{state:?}\n{help}");
+            assert!(help.contains("comment"), "{state:?}\n{help}");
+            assert!(
+                help.contains("reply or resolve a thread"),
+                "{state:?}\n{help}"
+            );
+            h.press(KeyCode::Esc);
+            assert_eq!(prepared_by(&mut h, 'c').1, WriteKind::Comment, "{state:?}");
+        }
+    }
+
+    /// The diff opened from the list knows the PR's host ID only when
+    /// the PR's detail comes: until then it offers no write.
+    #[test]
+    fn the_diff_offers_writes_once_the_pr_is_known() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('d'));
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("d asks for the diff");
+        h.app.update(&Update::Diff {
+            id,
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            current: true,
+        });
+        let _ = h.screen(80, 24);
+        h.press(KeyCode::Char('c'));
+        assert!(prepare(&mut h).is_none(), "c before the PR is known");
+        h.app.update(&Update::Pr(Box::new(view(|_| {}))));
+        assert_eq!(prepared_by(&mut h, 'c').1, WriteKind::Comment);
+    }
+
+    /// NEX-200: after a write from the diff, the PR read again shows in
+    /// the diff and in the PR view below it; the thread stays chosen by
+    /// its ID, so the next `a` acts on it again.
+    #[test]
+    fn a_write_from_the_diff_shows_in_the_diff_and_the_pr_view() {
+        let mut h = menu_open();
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        writes::prepared(&mut h, writes::context(vec![]));
+        h.press(KeyCode::Char('y'));
+        let w = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Write(w) => Some(*w),
+                _ => None,
+            })
+            .expect("y sends the write");
+        assert_eq!(w.kind, WriteKind::Resolve);
+        assert_eq!(w.target.thread.as_deref(), Some("T_1"));
+        // The session reads the PR again and sends it, then the outcome.
+        let fresh = view(|th| {
+            th.is_resolved = true;
+            th.viewer_can_resolve = Some(false);
+            th.viewer_can_unresolve = Some(true);
+        });
+        h.app.update(&Update::Pr(Box::new(fresh)));
+        h.app.update(&Update::Written {
+            target: w.target,
+            kind: w.kind,
+            refresh_failed: None,
+        });
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("done: resolve a thread on org/api-gateway#4812"),
+            "{screen}"
+        );
+        // The diff took the fresh PR: the thread now offers unresolve.
+        h.press(KeyCode::Char('a'));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("│ unresolve"), "{screen}");
+        h.press(KeyCode::Esc);
+        // The PR view below took it too.
+        h.press(KeyCode::Esc);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Threads 0 open · 2 resolved"), "{screen}");
+        assert!(screen.contains("✓ src/session.rs:84 resolved"), "{screen}");
     }
 }

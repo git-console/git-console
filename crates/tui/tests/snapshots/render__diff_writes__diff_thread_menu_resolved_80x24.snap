@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt                                                              synced 2m ago "
+" org/api-gateway#4812 · 5 files · +40006 −40001 · on 3f7d57f · unified (auto)   "
+"─ M src/session.rs  +2 −1 · 1 thread · file 1/5 ────────────────────────────────"
+"       ⋯ 81 unchanged lines · impl Session {                                    "
+" 82 82       fn refresh(&mut self) {                                            "
+" 83 83           let token = cache.get();                                       "
+" 84    -         let _guard = lock.lock();                                      "
+"◉   84 +         let guard = lock.lock();                                       "
+"       ›▸ ✓ lena-s · 1h ago: This lock is held across the ⋯ · 1 reply · resolved"
+"    85 +         drop(guard);                                                   "
+" 85 86    ┌ thread · j/k move · enter picks · esc/q close ───────────┐          "
+"         \│ thread at src/session.rs:84                              │          "
+"─ R docs/s│ reply                                                    │──────────"
+" @@ -1,2 +│ unresolve                                                │          "
+"  1  1   #└──────────────────────────────────────────────────────────┘          "
+"  2  2   One per account.                                                       "
+"     3 + Locks are held briefly.                                                "
+"─ M fixtures/big.json  +40000 −40000 · file 3/5 ────────────────────────────────"
+"   too large to show here (80000 changed lines)                                 "
+"─ D assets/logo.png  +0 −0 · file 4/5 ──────────────────────────────────────────"
+"   binary file                                                                  "
+"─ A src/lock.rs  +3 −0 · file 5/5 ──────────────────────────────────────────────"
+" @@ -0,0 +1,3 @@                                                                "
+"     1 + pub struct Lock {                                                      "

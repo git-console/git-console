@@ -84,7 +84,9 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
-        label: "read again",
+        // It reads the log from GitHub again: "sync", as every `r` that
+        // asks the host (NEX-231, docs/specs/keys.md).
+        label: "sync",
         priority: 3,
     },
     Entry {

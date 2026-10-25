@@ -589,16 +589,6 @@ impl PrDetailView {
         self.thread_order.iter().map(|i| &d.threads[*i]).collect()
     }
 
-    fn target(&self, thread: Option<String>) -> Option<WriteTarget> {
-        Some(WriteTarget {
-            pr: self.pr.id.clone(),
-            pr_ref: self.pr.pr_ref.clone(),
-            node_id: self.node_id.clone()?,
-            thread,
-            seen_head: self.pr.details.as_ref().and_then(|d| d.head_sha.clone()),
-        })
-    }
-
     fn prepare(&mut self, kind: WriteKind) -> Action {
         let thread = if kind.on_thread() {
             match self.threads().get(self.thread) {
@@ -613,10 +603,8 @@ impl PrDetailView {
         } else {
             None
         };
-        match self.target(thread) {
-            Some(target) => Action::Send(Command::Prepare { target, kind }),
-            None => Action::None,
-        }
+        let seen = self.pr.details.as_ref().and_then(|d| d.head_sha.clone());
+        prepare(&self.pr, self.node_id.as_deref(), kind, thread, seen)
     }
 
     /// Where a merged PR went (NEX-51): the branch, when, as which
@@ -1498,11 +1486,15 @@ impl PrDetailView {
         let Some(th) = self.threads().get(self.thread).copied() else {
             return Action::None;
         };
-        let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
         let right = th.diff_side.as_deref() != Some("LEFT");
-        Action::Push(Box::new(
-            super::diff::DiffView::new(self.pr.clone(), threads).at_line(&th.path, right, th.line),
-        ))
+        Action::Push(Box::new(self.diff().at_line(&th.path, right, th.line)))
+    }
+
+    /// The PR's diff with what this view knows: the threads, and the PR's
+    /// node ID for the writes the diff offers (NEX-231).
+    fn diff(&self) -> super::diff::DiffView {
+        let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
+        super::diff::DiffView::new(self.pr.clone(), threads).with_node_id(self.node_id.clone())
     }
 
     /// One thread: open ones in full with their code, resolved ones in a
@@ -1770,6 +1762,47 @@ fn place(th: &ThreadRecord) -> String {
     th.place()
 }
 
+/// Whether a view offers write `kind` on `pr`: the PR view and the diff
+/// use one rule (NEX-231). A review, the draft switch, a review request
+/// and a merge are for open PRs only; GitHub takes comments on closed and
+/// merged PRs, and a closed PR can be reopened.
+pub(super) fn offered(kind: WriteKind, pr: &PrSummary) -> bool {
+    match kind {
+        WriteKind::Approve
+        | WriteKind::RequestChanges
+        | WriteKind::Draft
+        | WriteKind::Ready
+        | WriteKind::RequestReview
+        | WriteKind::Merge => pr.state == PrState::Open,
+        WriteKind::Close | WriteKind::Reopen => pr.state != PrState::Merged,
+        WriteKind::Comment | WriteKind::Reply | WriteKind::Resolve | WriteKind::Unresolve => true,
+    }
+}
+
+/// Ask the session to prepare write `kind` on `pr` (ADR 0019): the PR
+/// view and the diff send the same command (NEX-231). `node_id` is the
+/// PR's host ID, `None` until its detail is read; `seen_head` is the head
+/// the user saw, so the dialog says when the PR moved since (NEX-60).
+pub(super) fn prepare(
+    pr: &PrSummary,
+    node_id: Option<&str>,
+    kind: WriteKind,
+    thread: Option<String>,
+    seen_head: Option<String>,
+) -> Action {
+    let Some(node_id) = node_id else {
+        return Action::None;
+    };
+    let target = WriteTarget {
+        pr: pr.id.clone(),
+        pr_ref: pr.pr_ref.clone(),
+        node_id: node_id.to_owned(),
+        thread,
+        seen_head,
+    };
+    Action::Send(Command::Prepare { target, kind })
+}
+
 /// A thread in the outline: its place, who started it, how many replies,
 /// and what state it is in.
 fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) -> Line<'static> {
@@ -1869,14 +1902,15 @@ impl Component for PrDetailView {
     fn available(&self, index: usize) -> bool {
         let loaded = self.node_id.is_some();
         let threads = self.threads().len();
-        let is_open = self.pr.state == PrState::Open;
+        let offered = |kind| loaded && offered(kind, &self.pr);
         match index {
-            // A review, the draft switch, a review request and a merge
-            // are for open PRs only (NEX-231); GitHub takes comments on
-            // closed and merged PRs, and a closed PR can be reopened.
-            APPROVE | CHANGES | DRAFT | REREQUEST | MERGE => loaded && is_open,
-            CLOSE => loaded && self.pr.state != PrState::Merged,
-            COMMENT => loaded,
+            APPROVE => offered(WriteKind::Approve),
+            CHANGES => offered(WriteKind::RequestChanges),
+            DRAFT => offered(WriteKind::Draft),
+            REREQUEST => offered(WriteKind::RequestReview),
+            MERGE => offered(WriteKind::Merge),
+            CLOSE => offered(WriteKind::Close),
+            COMMENT => offered(WriteKind::Comment),
             // Somewhere to go: another open thread, or one from a
             // resolved thread.
             THREAD => {
@@ -1999,13 +2033,7 @@ impl Component for PrDetailView {
                     self.detail.as_ref(),
                 )));
             }
-            DIFF => {
-                let threads = self.detail.as_ref().map_or(&[][..], |d| &d.threads[..]);
-                return Action::Push(Box::new(super::diff::DiffView::new(
-                    self.pr.clone(),
-                    threads,
-                )));
-            }
+            DIFF => return Action::Push(Box::new(self.diff())),
             RESOLVE => {
                 let resolved = self
                     .threads()

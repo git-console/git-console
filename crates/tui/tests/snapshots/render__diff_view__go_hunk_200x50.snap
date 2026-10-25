@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "painted(&h, 200, 50)"
 ---
- ngt · torben@github.com · Needs my review › org/api-gateway#4812 › diff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <esc> back  <?> help +12  <q> quit                        synced 2m ago
+ ngt · torben@github.com · Needs my review › org/api-gateway#4812 › diff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <esc> back  <?> help +14  <q> quit                        synced 2m ago
  org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · split (auto)
 .................................gg.rr
 ─ M pkg/browse.go  +3 −2 · file 1/1 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "with_generated(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · Needs my review › org/api-gateway#4812 › diff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <esc> back  <?> help +15  <q> quit                        synced 2m ago "
+" ngt · torben@github.com · Needs my review › org/api-gateway#4812 › diff   <j/k> scroll  <:> command  <]/[> next/previous hunk  <esc> back  <?> help +18  <q> quit                        synced 2m ago "
 " org/api-gateway#4812 · 7 files · +40910 −40017 · 2/7 viewed, 1 not known · on 3f7d57f · split (auto)                                                                                                   "
 "   2 generated files folded · z shows them                                                                                                                                                              "
 "─ M src/session.rs  +2 −1 · 1 thread · viewed · file 1/7 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"

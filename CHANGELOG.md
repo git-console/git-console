@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff takes review writes (NEX-231): `v` approves and `c`
+  comments, as in the PR view, with the same dialog. On a thread, `a`
+  opens a menu: reply, and resolve or unresolve when GitHub lets you.
+  A merged or closed PR offers no approve. `e` and `s` stay "more
+  lines" and "split".
+- A key glossary, `docs/specs/keys.md` (NEX-231): what each key does
+  in each view.
 - Page keys (NEX-231): PgDn/PgUp and Space in the PR list, `:next`,
   `:search`, overlap and the `:ci` board; PgDn/PgUp, Space, Ctrl-d/u
   and `g`/`G`/Home/End in the PR view. Ctrl-D stays the drafts switch
@@ -190,6 +197,9 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- `r` says "sync" when it reads from GitHub and "read again" when it
+  reads the cache only (NEX-231): the job log's `r` now says "sync",
+  the `:ci` board's says "read again".
 - The TUI header shows the breadcrumb before the minor keys (NEX-231,
   founder 2026-10-24; amends NEX-55): at 200 columns every view above
   the list says where you are. The freshness room follows the state, not

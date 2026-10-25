@@ -1,6 +1,6 @@
 //! A PR's diff (NEX-29): every file in one scroll, a header per file, and
-//! `f` to jump to a file. Read-only by design: review comments belong in
-//! the browser (founder, 2026-09-25).
+//! `f` to jump to a file. New line comments belong in the browser
+//! (founder, 2026-09-25).
 //!
 //! Core builds the rows off the UI loop (NEX-109); the view swaps them in,
 //! and a frame draws only the visible rows.
@@ -19,6 +19,11 @@
 //! come before it, and GitHub's section (often the function around it).
 //! `e` (or Enter on it) shows 20 more of them, `E` the whole file; the
 //! lines come from the file's text at the head, read once.
+//!
+//! NEX-231: `v` approves and `c` comments, as in the PR view. On a review
+//! thread, `a` opens a menu: reply, and resolve or unresolve when GitHub
+//! allows it. Each goes through the same prepare and confirmation as in
+//! the PR view (ADR 0019).
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -30,6 +35,7 @@ use ngt_core::diff::rows::{DiffRows, Layout as Rows, Row, TreeNode};
 use ngt_core::diff::{
     FileDiff, FileStatus, FileText, LineKind, Span as HunkSpan, Viewed, ViewedFiles,
 };
+use ngt_core::review::{self, WriteKind};
 use ngt_core::session::{Command, Update};
 use ngt_core::syntax::{LineColours, paint};
 use ngt_core::web::Page;
@@ -38,9 +44,9 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Clear, Paragraph};
 
-use super::popup::{Filter, Look, Step};
+use super::popup::{Choice, Filter, Look, Step, centred};
 use super::status::{Fresh, Message};
 use super::text::{clean, fit, fit_middle, visible, width, wrap};
 use super::{Component, Ctx};
@@ -185,6 +191,25 @@ const KEYS: &[Entry] = &[
         label: "whole file or hunks only",
         priority: 5,
     },
+    // NEX-231: the PR view's review writes, and a menu for a thread.
+    Entry {
+        keys: &[Key::char('v')],
+        hint: "v",
+        label: "approve",
+        priority: 6,
+    },
+    Entry {
+        keys: &[Key::char('c')],
+        hint: "c",
+        label: "comment",
+        priority: 6,
+    },
+    Entry {
+        keys: &[Key::char('a')],
+        hint: "a",
+        label: "reply or resolve a thread",
+        priority: 3,
+    },
     crate::keys::COPY,
 ];
 
@@ -207,6 +232,12 @@ const WRAP: usize = 15;
 const LAYOUT: usize = 16;
 const MORE: usize = 17;
 const WHOLE: usize = 18;
+const APPROVE: usize = 19;
+const COMMENT: usize = 20;
+const ACT: usize = 21;
+
+/// The `a` menu's title: its keys (NEX-231).
+const MENU_TITLE: &str = "thread · j/k move · enter picks · esc/q close";
 
 /// Lines `e` shows around a hunk (NEX-206), as GitHub's expand arrows.
 const MORE_LINES: u32 = 20;
@@ -315,6 +346,30 @@ const SPLIT_FROM: usize = 160;
 /// the cut mark (NEX-177). A minified file can hold a line of megabytes:
 /// 45,000 rows of it help no reader, and `w` cuts it so h/l scroll it.
 const WRAP_ROWS: usize = 100;
+
+/// The `a` menu on a review thread (NEX-231): the writes the thread
+/// takes. Resolve or unresolve is in it only when GitHub allows it
+/// (`review::thread_refusal`).
+struct ThreadMenu {
+    /// The thread's node ID.
+    thread: String,
+    items: Vec<WriteKind>,
+    choice: Choice,
+}
+
+/// The writes `th` takes, in the `a` menu's order.
+fn thread_writes(th: &ThreadRecord) -> Vec<WriteKind> {
+    let toggle = if th.is_resolved {
+        WriteKind::Unresolve
+    } else {
+        WriteKind::Resolve
+    };
+    let mut items = vec![WriteKind::Reply];
+    if review::thread_refusal(toggle, th).is_none() {
+        items.push(toggle);
+    }
+    items
+}
 
 /// One line of an unfolded thread, cut to the screen's width.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -448,6 +503,11 @@ pub struct DiffView {
     reading: Option<(String, Option<usize>)>,
     /// The last frame showed syntax colour.
     syntax: Cell<bool>,
+    /// The PR's host ID, for writes: from the view that opened the diff,
+    /// or the PR's detail when it comes (NEX-231).
+    node_id: Option<String>,
+    /// The `a` menu, while it is open.
+    menu: Option<ThreadMenu>,
 }
 
 impl DiffView {
@@ -498,7 +558,16 @@ impl DiffView {
             whole: HashSet::new(),
             reading: None,
             syntax: Cell::new(false),
+            node_id: None,
+            menu: None,
         }
+    }
+
+    /// The PR's host ID, when the view that opens the diff knows it: the
+    /// writes work before the PR's detail comes again (NEX-231).
+    pub fn with_node_id(mut self, node_id: Option<String>) -> Self {
+        self.node_id = node_id;
+        self
     }
 
     /// Open at `line` of `path` on one side (a review thread's place,
@@ -1240,6 +1309,80 @@ impl DiffView {
                 None
             }
         }
+    }
+
+    /// The thread `a` acts on (NEX-231): the chosen one when it is on
+    /// screen, else the first thread on screen, as for Enter.
+    fn thread_here(&self) -> Option<usize> {
+        let range = self.on_screen();
+        let shown = self.shown();
+        let thread = |p: usize| match shown.items[p] {
+            Item::Thread(k) => Some(k),
+            _ => None,
+        };
+        let chosen = self.chosen.as_deref();
+        range
+            .clone()
+            .filter_map(thread)
+            .find(|&k| chosen == Some(self.list[k].node_id.as_str()))
+            .or_else(|| range.filter_map(thread).next())
+    }
+
+    /// `a` (NEX-231): the menu of writes on the thread here. The thread
+    /// becomes the chosen one, so the user sees which it is.
+    fn open_menu(&mut self) {
+        let Some(k) = self.thread_here() else {
+            self.note("no thread on screen");
+            return;
+        };
+        let th = &self.list[k];
+        self.chosen = Some(th.node_id.clone());
+        self.menu = Some(ThreadMenu {
+            thread: th.node_id.clone(),
+            items: thread_writes(th),
+            choice: Choice::default(),
+        });
+    }
+
+    /// Keys in the `a` menu; its title names each one. It takes every
+    /// key while open, so no key reaches the diff or the app under it.
+    fn menu_key(&mut self, key: KeyEvent) -> Action {
+        let Some(mut menu) = self.menu.take() else {
+            return Action::None;
+        };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let n = menu.items.len();
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') if !ctrl => menu.choice.down(n),
+            KeyCode::Up | KeyCode::Char('k') if !ctrl => menu.choice.up(),
+            KeyCode::Enter => {
+                return match menu.choice.of(n) {
+                    Some(i) => match self.prepare(menu.items[i], Some(menu.thread)) {
+                        Action::None => Action::Consumed,
+                        action => action,
+                    },
+                    None => Action::Consumed,
+                };
+            }
+            KeyCode::Esc => return Action::Consumed,
+            KeyCode::Char('q') if !ctrl => return Action::Consumed,
+            KeyCode::Char('c') if ctrl => return Action::Consumed,
+            _ => {}
+        }
+        self.menu = Some(menu);
+        Action::Consumed
+    }
+
+    /// Ask to prepare write `kind`, as the PR view does (NEX-231). The
+    /// head the user saw is the diff's: a PR that moved since says so in
+    /// the dialog, and nothing is sent.
+    fn prepare(&self, kind: WriteKind, thread: Option<String>) -> Action {
+        let seen = self
+            .diff
+            .as_ref()
+            .map(|d| d.diff.head_oid.clone())
+            .or_else(|| self.pr.details.as_ref().and_then(|d| d.head_sha.clone()));
+        super::pr_detail::prepare(&self.pr, self.node_id.as_deref(), kind, thread, seen)
     }
 
     /// `e` (NEX-206): 20 more lines of the first gap on screen.
@@ -2242,6 +2385,50 @@ impl DiffView {
         }
     }
 
+    /// The `a` menu over the diff: the thread's place, then one row per
+    /// write (NEX-231).
+    fn render_menu(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, menu: &ThreadMenu) {
+        let t = ctx.theme;
+        let width = area.width.saturating_sub(4).min(60);
+        // Inside the border, after a space.
+        let room = usize::from(width).saturating_sub(3);
+        let place = self
+            .list
+            .iter()
+            .find(|th| th.node_id == menu.thread)
+            .map_or_else(
+                || "thread".to_owned(),
+                |th| format!("thread at {}", th.place()),
+            );
+        let mut lines = vec![Line::styled(
+            format!(" {}", fit(&place, room, t.icons.ellipsis)),
+            t.dim,
+        )];
+        for (i, kind) in menu.items.iter().enumerate() {
+            let word = match kind {
+                WriteKind::Reply => "reply",
+                WriteKind::Resolve => "resolve",
+                WriteKind::Unresolve => "unresolve",
+                _ => kind.verb(),
+            };
+            let row = Line::raw(format!(" {word}"));
+            lines.push(if i == menu.choice.get() {
+                row.style(t.selected)
+            } else {
+                row
+            });
+        }
+        let height = u16::try_from(lines.len() + 2)
+            .unwrap_or(u16::MAX)
+            .min(area.height);
+        let rect = centred(area, width, height);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(Paragraph::new(lines).block(t.block(MENU_TITLE)), rect);
+        // The chosen row, for screen readers (NEX-85).
+        let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
+        ctx.select_row(inner, menu.choice.get() + 1);
+    }
+
     fn render_picker(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, p: &Filter) {
         const ROWS: usize = 15;
         // Only rows near the chosen one can show: the rest stay empty
@@ -2523,11 +2710,21 @@ impl Component for DiffView {
     }
 
     fn typing(&self) -> bool {
-        self.picker.is_some()
+        self.picker.is_some() || self.menu.is_some()
     }
 
     fn crumb(&self) -> Option<String> {
         Some("diff".into())
+    }
+
+    fn thread_place(&self, pr: &PrId, thread: &str) -> Option<String> {
+        if pr != self.id() {
+            return None;
+        }
+        self.list
+            .iter()
+            .find(|th| th.node_id == thread)
+            .map(ThreadRecord::place)
     }
 
     fn chosen_pr(&self) -> Option<&PrSummary> {
@@ -2547,6 +2744,11 @@ impl Component for DiffView {
     }
 
     fn available(&self, index: usize) -> bool {
+        // The `a` menu takes every key: the header names none of the
+        // diff's.
+        if self.menu.is_some() {
+            return false;
+        }
         match index {
             HUNK => !self.shown().hunks.is_empty(),
             MORE => self.shown().gaps > 0,
@@ -2559,12 +2761,23 @@ impl Component for DiffView {
             OPEN_THREAD => self.shown().open > 0,
             // A wrapped line shows whole: nothing to scroll (NEX-177).
             SIDEWAYS => !self.wrap,
+            // As in the PR view: once the PR's host ID is known, and a
+            // review only on an open PR (NEX-231).
+            APPROVE => {
+                self.node_id.is_some() && super::pr_detail::offered(WriteKind::Approve, &self.pr)
+            }
+            COMMENT => self.node_id.is_some(),
+            ACT => self.node_id.is_some() && self.shown().threads > 0,
             _ => true,
         }
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         self.said = None;
+        // The menu is drawn over the picker's place: one is open at most.
+        if self.menu.is_some() {
+            return self.menu_key(key);
+        }
         if self.picker.is_some() {
             return self.picker_key(key);
         }
@@ -2572,6 +2785,10 @@ impl Component for DiffView {
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
+        if self.menu.is_some() {
+            // The menu takes no text, and nothing under it gets it.
+            return Action::Consumed;
+        }
         match self.picker.as_mut() {
             Some(p) => {
                 p.paste(text);
@@ -2646,7 +2863,11 @@ impl Component for DiffView {
                     Mode::Split => "split",
                 });
             }
-            // Line comments belong in the browser (founder, 2026-09-25).
+            (APPROVE, _) => return self.prepare(WriteKind::Approve, None),
+            (COMMENT, _) => return self.prepare(WriteKind::Comment, None),
+            (ACT, _) => self.open_menu(),
+            // New line comments belong in the browser (founder,
+            // 2026-09-25).
             (BROWSE, _) => {
                 return Action::Send(Command::Browse(Page::Pr {
                     repo: self.pr.pr_ref.full_name.clone(),
@@ -2670,12 +2891,43 @@ impl Component for DiffView {
             // The PR's detail, read after the diff opened, or fresher:
             // its threads show at their lines (NEX-158, NEX-205). A thread
             // keeps its fold, by its ID.
+            // The PR's state and host ID too: the writes follow them
+            // (NEX-231).
             Update::Pr(view) if view.summary.id == *self.id() => {
+                self.pr = view.summary.clone();
+                self.node_id = Some(view.node_id.clone());
                 let Some(detail) = &view.detail else { return };
                 if detail.threads != self.list {
                     self.list.clone_from(&detail.threads);
                     if let Some(diff) = self.diff.clone() {
                         self.mark_rows(&diff);
+                    }
+                }
+                // An open menu offers what the thread takes now. The
+                // chosen write stays chosen, never its row: a resolve
+                // that became an unresolve must not run on Enter.
+                if let Some(menu) = self.menu.take() {
+                    let chosen = menu.choice.of(menu.items.len()).map(|i| menu.items[i]);
+                    let Some(th) = self.list.iter().find(|th| th.node_id == menu.thread) else {
+                        self.note("the thread is no longer in the PR");
+                        return;
+                    };
+                    let items = thread_writes(th);
+                    match chosen.and_then(|k| items.iter().position(|i| *i == k)) {
+                        Some(at) => {
+                            let mut choice = Choice::default();
+                            for _ in 0..at {
+                                choice.down(items.len());
+                            }
+                            self.menu = Some(ThreadMenu {
+                                thread: menu.thread,
+                                items,
+                                choice,
+                            });
+                        }
+                        None => {
+                            self.note("the thread changed on GitHub: a shows what it takes now")
+                        }
                     }
                 }
             }
@@ -2824,6 +3076,9 @@ impl Component for DiffView {
         frame.render_widget(self.header_line(ctx), head);
         if let Some(p) = &self.picker {
             self.render_picker(frame, body, ctx, p);
+        }
+        if let Some(menu) = &self.menu {
+            self.render_menu(frame, body, ctx, menu);
         }
     }
 }

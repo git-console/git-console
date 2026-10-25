@@ -236,6 +236,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   reader still creates empty `-wal` and `-shm` files; that changes no data.
 - The config is documented in `docs/specs/config.md`. Update it with every
   config change.
+- The key glossary is `docs/specs/keys.md` (NEX-231). Update it with
+  every key change. An `r` label says "sync" when it reads from GitHub
+  and "read again" when it reads the cache only.
+- The diff's writes (`v`, `c`, the `a` thread menu; NEX-231) build the
+  PR view's `Prepare` through `pr_detail::prepare` and `offered`; never
+  a second copy. The diff needs the PR's node ID: the PR view passes it
+  (`DiffView::with_node_id`); else it comes with the next `Update::Pr`
+  (the x-ray's diff waits for it). The head a diff write names is the
+  diff's, so a write from an old diff stops in the dialog.
 - The threat model is `docs/specs/threat-model.md`. Update it when a change
   adds an asset, a trust boundary, a write, a child process, or a new place
   that host text reaches.
