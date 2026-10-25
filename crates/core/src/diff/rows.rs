@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use super::generated::generated;
 use super::{Changed, FileDiff, LineKind, PrDiff, pairs, parse_patch};
-use crate::text::shown_code;
+use crate::text::{hidden_chars, shown_code};
 
 /// One row of the scroll.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +45,9 @@ pub struct LineRow {
     pub changed: Changed,
     /// The line as the host sent it: syntax colour is found on it.
     pub raw: String,
+    /// Hidden characters in `raw` (NEX-242, `text::hidden_chars`): text a
+    /// person cannot see, bidi controls, odd spaces.
+    pub hidden_chars: usize,
 }
 
 /// The rows one way of showing the diff draws, in order (NEX-156).
@@ -96,6 +99,9 @@ pub struct DiffRows {
     pub number_width: usize,
     /// Per file: a tool writes it (`generated::generated`, NEX-156).
     pub generated: Vec<bool>,
+    /// Per file: the hidden characters in its hunks' lines
+    /// (`LineRow::hidden_chars`, NEX-242).
+    pub hidden_chars: Vec<usize>,
     /// Every file with its lines.
     pub open: Layout,
     /// Generated files folded to their header and one line.
@@ -125,6 +131,7 @@ impl DiffRows {
             shown.push(In::Both);
         }
         let mut file_rows = Vec::with_capacity(diff.files.len());
+        let mut hidden_chars = Vec::with_capacity(diff.files.len());
         for (i, f) in diff.files.iter().enumerate() {
             file_rows.push(rows.len());
             rows.push(Row::File(i));
@@ -136,7 +143,17 @@ impl DiffRows {
             } else {
                 In::Both
             };
+            let first = rows.len();
             push_file(&mut rows, f);
+            hidden_chars.push(
+                rows[first..]
+                    .iter()
+                    .map(|r| match r {
+                        Row::Line(l) => l.hidden_chars,
+                        _ => 0,
+                    })
+                    .sum(),
+            );
             shown.resize(rows.len(), content);
         }
         let number_width = rows
@@ -171,6 +188,7 @@ impl DiffRows {
             file_rows,
             number_width,
             generated,
+            hidden_chars,
             open,
             folded,
             tree,
@@ -203,7 +221,10 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
                     changed[p.added] = p.new;
                 }
                 for ((l, text), changed) in h.lines.into_iter().zip(shown).zip(changed) {
+                    // A byte-order mark starts a file's first line.
+                    let first = l.old == Some(1) || l.new == Some(1);
                     rows.push(Row::Line(LineRow {
+                        hidden_chars: hidden_chars(&l.text, first),
                         kind: l.kind,
                         old: l.old,
                         new: l.new,
@@ -383,6 +404,47 @@ mod tests {
         assert_eq!(d.open.rows, (0..d.rows.len()).collect::<Vec<_>>());
         assert_eq!(d.open.files, [0, 5, 7]);
         assert_eq!(d.open.hunks, [1, 8, 11]);
+    }
+
+    /// NEX-242: each line counts its hidden characters (a
+    /// variation-selector run, a bidi override); each file sums its
+    /// lines, chars not lines. An emoji sequence and the byte-order mark
+    /// at the start of line 1 do not count (review of #276).
+    #[test]
+    fn lines_and_files_count_hidden_characters() {
+        let d = rows(vec![
+            file(
+                "a.rs",
+                Some("@@ -1,2 +1,3 @@\n-x\n+x\u{FE01}\u{FE02}\n \u{202E}y\n+\tz"),
+            ),
+            file("b.rs", Some("@@ -1 +1 @@\n-m\n+n")),
+            file(
+                "c.rs",
+                Some("@@ -0,0 +1,2 @@\n+\u{FEFF}fn a() {}\n+// 👩\u{200D}💻 \u{FEFF}"),
+            ),
+        ]);
+        let lines: Vec<(String, usize)> = d
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Line(l) => Some((l.text.clone(), l.hidden_chars)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("x".into(), 0),
+                ("x".into(), 2),
+                (" y".into(), 1),
+                ("    z".into(), 0),
+                ("m".into(), 0),
+                ("n".into(), 0),
+                (" fn a() {}".into(), 0),
+                ("// 👩 💻  ".into(), 1),
+            ]
+        );
+        assert_eq!(d.hidden_chars, [3, 0, 1]);
     }
 
     /// NEX-156: generated files are counted at the top and folded to their

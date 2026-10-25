@@ -278,9 +278,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Clean host text with `ngt_core::text::clean` (control, bidi and
   zero-width characters become spaces; every other default-ignorable
   character goes, except one U+FE0E/FE0F after a char that shows); diff
-  lines with `clean_code`. The TUI re-exports both. `clean` and
-  `hidden_in_sent_text` read one table (`text::ignorable`): add a
-  character there, never to one side (NEX-240). Log errors with
+  lines with `clean_code` (`shown_code` for a terminal). The TUI
+  re-exports `clean`. `clean` and `hidden_in_sent_text` read the same
+  tables (`text::ignorable`, `text::odd_space` for spaces other than
+  U+0020): add a character there, never to one side (NEX-240, NEX-242).
+  A code line's hidden-character count (`text::hidden_chars`) is what
+  `hidden_in_sent_text` refuses, less controls: count it with the rows,
+  never per frame. `check_body` makes odd spaces plain and counts them
+  (`Body::spaces_replaced`); the plan is of that text. Log errors with
   `Error::log_text()`, never `{e}`: host messages must not reach the
   log file (ADR 0008).
 - Keys live in one table per view (`Component::keymap`) plus `GLOBAL` in

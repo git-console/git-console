@@ -3491,6 +3491,7 @@ mod writes {
             kind,
             context: context(false),
             body: Some("ok".into()),
+            spaces_replaced: 0,
             reviewer: None,
         })
     }

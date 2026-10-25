@@ -10,13 +10,14 @@
 /// model reads (NEX-240). One U+FE0E or U+FE0F right after a character
 /// that shows stays (❤️), as `hidden_in_sent_text` lets it through: what
 /// `clean` gives, that check passes. A subdivision flag (🏴 + tags) shows
-/// as 🏴.
+/// as 🏴. Other spaces (`odd_space`: no-break, em, ideographic, line
+/// separator) become plain spaces (NEX-242).
 pub fn clean(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     // The char before (in `s`) shows: one selector after it may stay.
     let mut after_base = false;
     for c in s.chars() {
-        after_base = if c.is_control() {
+        after_base = if c.is_control() || odd_space(c) {
             out.push(' ');
             false
         } else if ignorable(c) {
@@ -46,6 +47,33 @@ pub fn clean_code(s: &str) -> String {
 /// loop (NEX-109), so the TUI shows exactly this text.
 pub fn shown_code(s: &str) -> String {
     same_on_every_terminal(&clean_code(s))
+}
+
+/// The hidden characters of a line of code (NEX-242): those that
+/// `hidden_in_sent_text` would refuse, less control characters. So a
+/// joiner in an emoji sequence or a Persian word, a subdivision flag's
+/// tags and one emoji selector do not count, nor tabs or a CRLF file's
+/// `\r`; variation-selector runs, Tags, bidi and zero-width characters
+/// and odd spaces do. `clean` drops or blanks each one it counts.
+/// `first_line`: the line is a file's first, where a byte-order mark
+/// (U+FEFF) at its start is part of the file's encoding.
+pub fn hidden_chars(s: &str, first_line: bool) -> usize {
+    // ASCII holds no ignorable char and no odd space.
+    if s.is_ascii() {
+        return 0;
+    }
+    let s = if first_line {
+        s.strip_prefix('\u{FEFF}').unwrap_or(s)
+    } else {
+        s
+    };
+    let chars: Vec<char> = s.chars().collect();
+    let mut n = 0;
+    each_refused(&chars, |i| {
+        n += usize::from(!chars[i].is_control());
+        true
+    });
+    n
 }
 
 /// `shown_code`, and for each shown char the index of the raw char it
@@ -78,8 +106,10 @@ pub fn same_on_every_terminal(s: &str) -> String {
 
 /// The first character of a text the user sends (a review body, a reply)
 /// that a person cannot see, as its place (from 1) and the char
-/// (NEX-230). It is a control character or one of `ignorable`, the
-/// table `clean` reads too, except what people type: line breaks (also
+/// (NEX-230). It is a control character, one of `ignorable` or an
+/// `odd_space` (NEX-242; `review::check_body` makes those plain spaces
+/// first), the tables `clean` reads too, except what
+/// people type: line breaks (also
 /// `\r\n`), tabs, one U+FE0E or U+FE0F right after a character that
 /// shows (❤️, keycaps), a joiner between two visible non-ASCII
 /// characters (emoji sequences such as 👩‍💻, Persian and Indic words) and
@@ -89,7 +119,18 @@ pub fn same_on_every_terminal(s: &str) -> String {
 /// VS1–16).
 pub fn hidden_in_sent_text(s: &str) -> Option<(usize, char)> {
     let chars: Vec<char> = s.chars().collect();
-    let bad = |c: char| c.is_control() || ignorable(c);
+    let mut first = None;
+    each_refused(&chars, |i| {
+        first = Some((i + 1, chars[i]));
+        false
+    });
+    first
+}
+
+/// Calls `at` with the index of each char of `chars` that
+/// `hidden_in_sent_text` refuses, in order, until `at` returns false.
+fn each_refused(chars: &[char], mut at: impl FnMut(usize) -> bool) {
+    let bad = |c: char| c.is_control() || ignorable(c) || odd_space(c);
     let base = |c: char| !c.is_whitespace() && !bad(c);
     let shows = |c: char| !c.is_ascii() && base(c);
     let mut i = 0;
@@ -116,12 +157,11 @@ pub fn hidden_in_sent_text(s: &str) -> Option<(usize, char)> {
             }
             c => !bad(c),
         };
-        if !typed {
-            return Some((i + 1, c));
+        if !typed && !at(i) {
+            return;
         }
         i += 1;
     }
-    None
 }
 
 /// The emoji and text style selectors (VS15, VS16).
@@ -161,6 +201,25 @@ fn ignorable(c: char) -> bool {
         | '\u{1BCA0}'..='\u{1BCA3}'
         | '\u{1D173}'..='\u{1D17A}'
         | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
+
+/// The space characters other than U+0020 that are not `ignorable`:
+/// Unicode's Zs (no-break, Ogham, en to hair, narrow no-break, medium
+/// mathematical, ideographic), Zl and Zp (NEX-242). Each shows as a gap,
+/// so a mix of them carries about 3.5 bits a char that a person cannot
+/// see, and U+2028 can draw zero wide. `clean` shows them as U+0020;
+/// `hidden_in_sent_text` refuses them. U+180E and U+200B are `ignorable`
+/// already.
+pub fn odd_space(c: char) -> bool {
+    matches!(c,
+        '\u{00A0}'
+        | '\u{1680}'
+        | '\u{2000}'..='\u{200A}'
+        | '\u{2028}'..='\u{2029}'
+        | '\u{202F}'
+        | '\u{205F}'
+        | '\u{3000}'
     )
 }
 
@@ -309,6 +368,77 @@ mod tests {
                 assert_eq!(clean(&shown), shown, "U+{:04X}", c as u32);
             }
         }
+    }
+
+    /// NEX-242: spaces other than U+0020 show as U+0020, in plain text and
+    /// in code; tabs, line breaks and emoji stay as `clean` had them. The
+    /// table holds every white space char that is not a control, U+0020
+    /// or `ignorable`.
+    #[test]
+    fn odd_spaces_show_as_plain_spaces() {
+        let odd =
+            "a\u{00A0}b\u{1680}c\u{2000}d\u{200A}e\u{2028}f\u{2029}g\u{202F}h\u{205F}i\u{3000}j";
+        assert_eq!(clean(odd), "a b c d e f g h i j");
+        assert_eq!(clean_code(odd), "a b c d e f g h i j");
+        assert_eq!(clean("a\tb\nc"), "a b c", "controls as before");
+        assert_eq!(clean_code("\tx"), "    x", "tabs as before");
+        assert_eq!(clean("❤\u{FE0F} 👋🏽 ok"), "❤\u{FE0F} 👋🏽 ok");
+        for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+            let space = c.is_whitespace() && !c.is_control() && c != ' ' && !ignorable(c);
+            assert_eq!(space, odd_space(c), "U+{:04X}", c as u32);
+        }
+    }
+
+    /// NEX-242: a text the user sends with an odd space is refused, at
+    /// its place, like other hidden characters. Plain spaces, tabs and
+    /// line breaks pass.
+    #[test]
+    fn odd_spaces_are_refused_in_sent_text() {
+        let odd = [
+            0x00A0, 0x1680, 0x2000, 0x2005, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
+        ];
+        for c in odd.into_iter().filter_map(char::from_u32) {
+            assert_eq!(
+                hidden_in_sent_text(&format!("à{c}bientôt")),
+                Some((2, c)),
+                "U+{:04X}",
+                c as u32
+            );
+        }
+        assert_eq!(hidden_in_sent_text("a b\tc\r\nd\ne"), None);
+    }
+
+    /// NEX-242: a code line counts what a sender could not have typed
+    /// (selector runs, Tags, bidi controls, odd spaces), not controls,
+    /// tabs, emoji sequences, joiners in words, subdivision flags or a
+    /// file's byte-order mark (review of #276).
+    #[test]
+    fn code_counts_what_a_sender_could_not_type() {
+        assert_eq!(
+            hidden_chars("\tx\u{FE01}\u{FE02}\u{202E}y\u{00A0}z\r", false),
+            4
+        );
+        assert_eq!(hidden_chars("plain", false), 0);
+        assert_eq!(hidden_chars("a\u{E0041}\u{E0042}", false), 2);
+        for typed in [
+            "❤\u{FE0F} 👋🏽",
+            "👩\u{200D}💻 and ❤\u{FE0F}\u{200D}🔥",
+            "می\u{200C}خواهم",
+            "🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+        ] {
+            assert_eq!(hidden_chars(typed, false), 0, "{typed:?}");
+        }
+        // A joiner between ASCII letters is no word's.
+        assert_eq!(hidden_chars("a\u{200D}b é", false), 1);
+        // A byte-order mark only at the start of a file's first line.
+        assert_eq!(hidden_chars("\u{FEFF}fn main() {}", true), 0);
+        assert_eq!(hidden_chars("\u{FEFF}fn main() {}", false), 1);
+        assert_eq!(hidden_chars("x\u{FEFF}", true), 1);
+        // Each counted char is one `clean` drops or blanks.
+        assert_eq!(
+            shown_code("\tx\u{FE01}\u{FE02}\u{202E}y\u{00A0}z\r"),
+            "    x y z "
+        );
     }
 
     #[test]

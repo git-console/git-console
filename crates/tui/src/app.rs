@@ -253,6 +253,8 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         // NEX-156: GitHub's Viewed marks, in the diff's file tree.
         (i.viewed.into(), "viewed on GitHub (diff file tree)"),
         (i.changed.into(), "changed since you viewed it"),
+        // NEX-242: as GitHub's banner for hidden or bidirectional text.
+        (i.hidden.into(), "code hides characters (diff, threads)"),
         ("C R M".into(), "list columns: CI, Review, conflicts"),
         (format!("+12 {}3", i.minus), "lines added and removed"),
         ("[draft]".into(), "a draft PR"),
@@ -648,7 +650,8 @@ impl App {
         self.drafts.insert(draft_key(&w), text.clone());
         match review::check_body(&text) {
             Ok(body) => {
-                w.body = Some(body);
+                w.body = Some(body.text);
+                w.spaces_replaced = body.spaces_replaced;
                 self.flow = Some(Flow::Confirming(w));
             }
             Err(e) => self.notify(e, true),
@@ -766,7 +769,10 @@ impl App {
     fn bar_advance(&mut self, mut w: Box<Write>, bw: BarWrite) {
         if let Some(text) = &bw.body {
             match review::check_body(text) {
-                Ok(body) => w.body = Some(body),
+                Ok(body) => {
+                    w.body = Some(body.text);
+                    w.spaces_replaced = body.spaces_replaced;
+                }
                 Err(why) => return self.notify(why, true),
             }
         }
@@ -948,6 +954,7 @@ impl App {
             kind,
             context: context.clone(),
             body: None,
+            spaces_replaced: 0,
             reviewer: None,
         });
         match self.bar_write.take() {

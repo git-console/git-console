@@ -651,6 +651,8 @@ pub type Paint = Vec<(usize, usize, u8)>;
 pub struct FileText {
     pub lines: Vec<String>,
     pub paint: Option<Vec<Paint>>,
+    /// Per line: its hidden characters (NEX-242, `text::hidden_chars`).
+    pub hidden_chars: Vec<usize>,
 }
 
 impl FileText {
@@ -664,6 +666,9 @@ impl FileText {
             body.split('\n').collect()
         };
         let lines: Vec<String> = raw.iter().map(|l| crate::text::shown_code(l)).collect();
+        let hidden_chars = (0..raw.len())
+            .map(|i| crate::text::hidden_chars(raw[i], i == 0))
+            .collect();
         let paint = colour
             .then(|| crate::syntax::colour_text(path, &raw))
             .flatten()
@@ -674,7 +679,11 @@ impl FileText {
                     .map(|((raw, shown), runs)| crate::syntax::paint(raw, shown, &runs?))
                     .collect()
             });
-        Self { lines, paint }
+        Self {
+            lines,
+            paint,
+            hidden_chars,
+        }
     }
 }
 
@@ -725,6 +734,13 @@ mod tests {
     fn a_file_text_splits_cleans_and_colours() {
         let t = FileText::new("a.rs", "fn a() {\n\tlet x = 1;\n}\n", true);
         assert_eq!(t.lines, ["fn a() {", "    let x = 1;", "}"]);
+        assert_eq!(t.hidden_chars, [0, 0, 0]);
+        // NEX-242: a byte-order mark counts only off the first line's start.
+        let hid = FileText::new("a.rs", "\u{FEFF}a\u{FE01}\u{202E}\n\u{FEFF}b\n", false);
+        assert_eq!(
+            (hid.lines, hid.hidden_chars),
+            (vec![" a ".into(), " b".into()], vec![2, 1])
+        );
         let paint = t.paint.expect("Rust takes colour");
         assert_eq!(paint.len(), 3);
         // `let` after the tab's four spaces: the colour is on the shown chars.

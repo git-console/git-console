@@ -1239,6 +1239,29 @@ fn detail_with_checks_and_threads_200x50() {
     insta::assert_snapshot!(screen);
 }
 
+/// NEX-242: a thread's code line that hides characters has the diff's
+/// mark, in unicode and ascii; its other lines look as before.
+#[test]
+fn a_threads_hidden_characters_are_marked() {
+    for (icons, mark) in [(IconSet::Unicode, "◌"), (IconSet::Ascii, "%")] {
+        let mut view = with_detail(20_000);
+        view.detail.as_mut().unwrap().threads[0].comments[0].diff_hunk =
+            "@@ -80,2 +80,3 @@ fn refresh() {\n     let token = cache.get();\n+    let _guard = lock.lock();\u{FE01}\u{202E}".into();
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(view)));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains(&format!("\"   {mark} +    let _guard = lock.lock(); ")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("\"          let token = cache.get();"),
+            "{screen}"
+        );
+    }
+}
+
 #[test]
 fn detail_with_checks_and_threads_ascii() {
     let mut h = Harness::new(IconSet::Ascii).with(normal());
@@ -1515,6 +1538,15 @@ fn the_help_explains_the_symbols() {
             screen.contains(&format!(
                 "{unknown}          unknown: not known, or CI history expired"
             )),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "hides");
+        let hidden = if icons == IconSet::Ascii { "%" } else { "◌" };
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains(&format!("{hidden}          code hides characters")),
             "{screen}"
         );
         h.press(KeyCode::Esc);
@@ -3330,6 +3362,26 @@ mod writes {
         assert!(h.screen(80, 24).contains("empty"));
     }
 
+    /// NEX-242 (founder, 2026-10-25): odd spaces from the editor become
+    /// plain spaces; the confirmation says how many, and the write sends
+    /// the text with plain spaces.
+    #[test]
+    fn the_confirmation_says_how_many_odd_spaces_became_plain() {
+        let mut h = loaded();
+        h.press(KeyCode::Char('c'));
+        prepared(&mut h, context(vec![]));
+        let _ = h.app.take_edit();
+        h.app.edited(Ok("Merci\u{202F}! A\u{00A0}B\n".into()));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("2 odd spaces became plain spaces"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('y'));
+        let w = writes(&mut h).pop().expect("sent");
+        assert_eq!(w.body.as_deref(), Some("Merci ! A B"));
+    }
+
     /// NEX-135: the chosen reviewer stays in view when the list is
     /// longer than the box.
     #[test]
@@ -4927,6 +4979,111 @@ mod diff_view {
     #[test]
     fn diff_ascii_80x24() {
         insta::assert_snapshot!(diff_open(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-242: a file whose lines hide a variation-selector run (an added
+    /// line that shows the same as the removed one) and a bidi override.
+    fn hidden_text() -> PrDiff {
+        PrDiff {
+            files: vec![file(
+                "src/rules.rs",
+                "modified",
+                2,
+                1,
+                Some(
+                    "@@ -10,3 +10,4 @@ fn load() {\n     let path = dir.join(\"config.toml\");\n-    let text = read(&path)?;\n+    let text = read(&path)?;\u{FE01}\u{FE02}\n+    let ok = \"\u{202E}eurt\";\n     parse(&text)",
+                ),
+            )],
+            files_total: 1,
+            ..sample()
+        }
+    }
+
+    /// NEX-242: the file's header counts the hidden characters (chars,
+    /// not lines), and each line that holds some has the mark in its
+    /// gutter, in place of a thread's.
+    fn hidden_shot(icons: IconSet, w: u16, rows: u16) -> String {
+        let shot = open_with(icons, false, hidden_text()).screen(w, rows);
+        let mark = if icons == IconSet::Ascii { '%' } else { '◌' };
+        assert!(shot.contains(" · 3 hidden characters · "), "{shot}");
+        // Unified: in the gutter; split: beside the new side's line.
+        let marked: Vec<&str> = shot
+            .lines()
+            .filter(|l| {
+                l.contains(&format!("{mark}1")) || l.trim_start_matches('"').starts_with(mark)
+            })
+            .collect();
+        assert_eq!(marked.len(), 2, "{shot}");
+        assert_eq!(shot.matches(mark).count(), 2, "{shot}");
+        assert!(
+            shot.lines()
+                .any(|l| l.contains("let path") && !l.contains(mark)),
+            "{shot}"
+        );
+        shot
+    }
+
+    #[test]
+    fn diff_hidden_characters_80x24() {
+        insta::assert_snapshot!(hidden_shot(IconSet::Unicode, 80, 24));
+    }
+
+    #[test]
+    fn diff_hidden_characters_200x50() {
+        insta::assert_snapshot!(hidden_shot(IconSet::Unicode, 200, 50));
+    }
+
+    #[test]
+    fn diff_hidden_characters_ascii_80x24() {
+        insta::assert_snapshot!(hidden_shot(IconSet::Ascii, 80, 24));
+    }
+
+    /// NEX-242: the count and the mark take `notable`, not warn: what
+    /// they say is known.
+    #[test]
+    fn diff_hidden_characters_painted() {
+        let shot = painted(&open_with(IconSet::Unicode, true, hidden_text()), 80, 12);
+        insta::assert_snapshot!(shot);
+    }
+
+    /// NEX-242 (review of #276): lines of the file shown around a hunk
+    /// carry the mark too, and the header counts them while they show; a
+    /// byte-order mark at the start of line 1 is no hidden character.
+    #[test]
+    fn shown_file_lines_add_to_the_count() {
+        let mut h = open_with(IconSet::Unicode, false, hidden_text());
+        assert!(h.screen(80, 24).contains(" · 3 hidden characters · "));
+        h.press(KeyCode::Char('e'));
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Context { id, .. } => Some(id),
+                _ => None,
+            })
+            .expect("e asks for the file's text");
+        let head = "\u{FEFF}use std::path::Path;\n\n\n\n\n\n\n// a\u{200B}note\nfn load() {\n    let path = dir.join(\"config.toml\");\n    let text = read(&path)?;\u{FE01}\u{FE02}\n    let ok = \"\u{202E}eurt\";\n    parse(&text)\n}\n";
+        h.app.update(&Update::Context {
+            id,
+            head_oid: sample().head_oid,
+            path: "src/rules.rs".into(),
+            text: std::sync::Arc::new(ngt_core::diff::FileText::new("src/rules.rs", head, false)),
+        });
+        let shot = h.screen(80, 24);
+        assert!(shot.contains(" · 4 hidden characters · "), "{shot}");
+        assert!(shot.contains("\"◌ 8  8   // a note"), "{shot}");
+        assert!(shot.contains("\"  1  1    use std::path::Path;"), "{shot}");
+    }
+
+    /// NEX-242: one hidden character is said in the singular; a file
+    /// with none says nothing.
+    #[test]
+    fn one_hidden_character_is_singular() {
+        let mut d = hidden_text();
+        d.files[0].patch = Some("@@ -1,0 +1,1 @@\n+a\u{200B}b".into());
+        let shot = open_with(IconSet::Unicode, false, d).screen(80, 24);
+        assert!(shot.contains(" · 1 hidden character · "), "{shot}");
+        let plain = open_with(IconSet::Unicode, false, changed_in_place()).screen(80, 24);
+        assert!(!plain.contains("hidden"), "{plain}");
     }
 
     /// NEX-156: scrolled into a file, its header stays on the first line,

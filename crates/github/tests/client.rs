@@ -1215,6 +1215,7 @@ mod writes {
                 ..WriteContext::default()
             },
             body: Some("looks good".into()),
+            spaces_replaced: 0,
             reviewer: Some(Reviewer {
                 login: "lena".into(),
                 id: "U_1".into(),

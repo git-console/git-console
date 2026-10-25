@@ -1724,6 +1724,7 @@ pub fn write_records(
                 .and_then(crate::review::MergeHow::method)
                 .map(|m| m.as_str().to_ascii_lowercase()),
             body: report.body.clone(),
+            spaces_replaced: report.spaces_replaced,
             lines: report.lines.iter().map(|l| clean(l)).collect(),
             outcome,
             message,
@@ -1881,6 +1882,7 @@ pub fn threads_records(
                 .collect(),
             hunk: t.hunk.clone(),
             hunk_truncated: t.hunk_truncated,
+            hidden_chars: t.hunk_hidden,
             trust,
         })));
     }
@@ -2896,6 +2898,8 @@ mod golden {
                     thread: thread.map(str::to_owned),
                     reviewer: reviewer.map(str::to_owned),
                     body: body.map(str::to_owned),
+                    // NEX-242: a body that had odd spaces says how many.
+                    spaces_replaced: if body.is_some() { 2 } else { 0 },
                     merge,
                     lines: vec![
                         format!("{} {pr_ref}", kind.verb()),
@@ -3004,7 +3008,9 @@ mod golden {
         }
         // `pr threads` (NEX-81): a thread stored before step 28 (its
         // association and resolve right are not known) with a deleted
-        // author and a body that hides markup.
+        // author and a body that hides markup. Its code hides a
+        // variation-selector run and a bidi override (NEX-242): 3 hidden
+        // characters.
         {
             use crate::cache::{CommentRecord, ThreadRecord};
             let thread = ThreadRecord {
@@ -3022,7 +3028,9 @@ mod golden {
                     author_is_bot: false,
                     body: "Fix this.\n<details>more</details>".into(),
                     created_at_ms: 4,
-                    diff_hunk: "@@ -1 +1 @@\n+fn a() {}".into(),
+                    diff_hunk:
+                        "@@ -1,0 +1,2 @@\n+fn a() {}\u{FE01}\u{FE02}\n+let s = \"\u{202E}x\";"
+                            .into(),
                     author_association: None,
                     state: None,
                     minimized: None,

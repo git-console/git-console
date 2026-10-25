@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff says where code hides characters (NEX-242), as GitHub's
+  hidden-Unicode banner does. A file's header says `3 hidden
+  characters`, and each line that holds some has `◌` (ascii `%`) in
+  its gutter. The PR view marks a thread's code lines the same way, and
+  `pr threads` records have `hidden_chars`. The count is of the
+  characters a sent text would be refused for (variation-selector runs,
+  Tags, bidi and zero-width characters) and of spaces other than
+  U+0020; emoji sequences, joiners in words, subdivision flags and a
+  file's byte-order mark do not count. The header also counts the
+  file's lines shown around its hunks.
 - PR versions in `:xray pr` and `ngt xray pr` (NEX-233, part 1 of 3):
   the tree groups a PR's commits by push. Each version shows who
   pushed and when, "force push", its head commit's CI, the reviews given on
@@ -1328,6 +1338,13 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- Spaces other than U+0020 (no-break, em, ideographic, narrow no-break,
+  the line and paragraph separators) show as plain spaces in host text
+  (NEX-242). In a review body, comment or reply, ngt makes them plain
+  spaces and the confirmation and the dry run say how many ("2 odd
+  spaces became plain spaces"; `write.spaces_replaced`). The plan is of
+  the text with plain spaces. A mix of them hid about 3.5 bits a
+  character from a reader.
 - A failed cache write no longer puts repo names, file paths, check
   keys or release tags in the log; it names the repo by its ID (NEX-238).
 - Host text that ngt shows or prints (TUI, JSON, `ngt mcp`) loses every

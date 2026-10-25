@@ -8,7 +8,7 @@
 //! review) are left out.
 
 use crate::cache::{CommentRecord, ThreadRecord};
-use crate::text::{clean, clean_code};
+use crate::text::{clean, clean_code, hidden_chars};
 use crate::{Error, Result};
 
 pub const DEFAULT_MAX_BYTES: usize = 32 * 1024;
@@ -67,6 +67,9 @@ pub struct ShownThread {
     /// The last `HUNK_LINES` of the first comment's diff hunk.
     pub hunk: String,
     pub hunk_truncated: bool,
+    /// The hidden characters of those hunk lines (NEX-242,
+    /// `hunk_hidden_chars`), also of a part the `HUNK_MAX` cut drops.
+    pub hunk_hidden: usize,
     /// Older comments left out: the thread alone did not fit.
     pub comments_left_out: usize,
 }
@@ -88,6 +91,35 @@ pub struct Shown {
 pub fn hides_markup(body: &str) -> bool {
     let lower = body.to_ascii_lowercase();
     lower.contains("<!--") || lower.contains("<details")
+}
+
+/// The hidden characters of each line of a diff hunk as GitHub sends it
+/// (`text::hidden_chars`, NEX-242): its `@@` lines and code lines, the
+/// sign left out. A byte-order mark at the start of a file's first line,
+/// on either side, does not count.
+pub fn hunk_hidden_chars(raw: &str) -> Vec<usize> {
+    // The next line number on each side.
+    let (mut old, mut new) = (0, 0);
+    raw.lines()
+        .map(|line| {
+            if let Some(span) = crate::diff::Span::of(line) {
+                (old, new) = (span.old_start, span.new_start);
+                return hidden_chars(line, false);
+            }
+            let mut chars = line.chars();
+            let sign = chars.next();
+            let (on_old, on_new) = match sign {
+                Some(' ') => (true, true),
+                Some('-') => (true, false),
+                Some('+') => (false, true),
+                _ => (false, false),
+            };
+            let first = (on_old && old == 1) || (on_new && new == 1);
+            old += u32::from(on_old);
+            new += u32::from(on_new);
+            hidden_chars(chars.as_str(), first)
+        })
+        .collect()
 }
 
 /// Host text with its lines kept: each line is cleaned.
@@ -155,13 +187,12 @@ pub fn select(
             .collect();
         let raw = t.comments.first().map_or("", |c| c.diff_hunk.as_str());
         let lines: Vec<&str> = raw.lines().collect();
+        let from = lines.len().saturating_sub(HUNK_LINES);
         let (hunk, hunk_cut) = cut(
-            &clean_lines(
-                &lines[lines.len().saturating_sub(HUNK_LINES)..].join("\n"),
-                clean_code,
-            ),
+            &clean_lines(&lines[from..].join("\n"), clean_code),
             HUNK_MAX,
         );
+        let hidden: usize = hunk_hidden_chars(raw)[from..].iter().sum();
         let size = |comments: &[ShownComment]| {
             hunk.len() + t.path.len() + comments.iter().map(|c| c.body.len()).sum::<usize>()
         };
@@ -185,6 +216,7 @@ pub fn select(
             comments,
             hunk,
             hunk_truncated: hunk_cut || lines.len() > HUNK_LINES,
+            hunk_hidden: hidden,
             comments_left_out: left_out,
         });
     }
@@ -245,6 +277,16 @@ mod tests {
             .iter()
             .map(|t| t.thread.node_id.as_str())
             .collect()
+    }
+
+    /// NEX-242: each hunk line counts its hidden characters, the sign
+    /// left out; a byte-order mark at the start of line 1 of either side
+    /// does not count, one further down does.
+    #[test]
+    fn hunk_lines_count_their_hidden_characters() {
+        let raw = "@@ -1,2 +1,2 @@ fn\u{202E}x\n-\u{FEFF}a\n+\u{FEFF}a\u{FE01}\n \u{FEFF}b\n\\ No newline";
+        assert_eq!(hunk_hidden_chars(raw), [1, 0, 1, 1, 0]);
+        assert_eq!(hunk_hidden_chars("@@ -9 +9 @@\n+\u{FEFF}a"), [0, 1]);
     }
 
     /// Unresolved only if asked; pending comments are not there; the

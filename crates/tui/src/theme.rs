@@ -65,6 +65,8 @@ pub struct Icons {
     pub unfolded: &'static str,
     /// Before the rest of a wrapped line (NEX-177).
     pub wrapped: &'static str,
+    /// Beside a line of code with characters that do not show (NEX-242).
+    pub hidden: &'static str,
 }
 
 impl Icons {
@@ -93,6 +95,7 @@ impl Icons {
             folded: "▸",
             unfolded: "▾",
             wrapped: "↪",
+            hidden: "◌",
         };
         match set {
             IconSet::Unicode => unicode,
@@ -125,6 +128,7 @@ impl Icons {
                 folded: ">",
                 unfolded: "v",
                 wrapped: ">",
+                hidden: "%",
             },
         }
     }
@@ -426,6 +430,7 @@ mod tests {
                 i.changed,
                 i.folded,
                 i.unfolded,
+                i.hidden,
             ] {
                 assert_eq!(Span::raw(g).width(), 1, "{set:?} {g:?}");
             }
@@ -658,6 +663,7 @@ mod tests {
                 i.changed,
                 i.folded,
                 i.unfolded,
+                i.hidden,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }

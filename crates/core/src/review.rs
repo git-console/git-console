@@ -518,6 +518,9 @@ pub struct Write {
     pub kind: WriteKind,
     pub context: WriteContext,
     pub body: Option<String>,
+    /// Odd spaces `check_body` made plain spaces in `body` (NEX-242): the
+    /// confirmation says how many.
+    pub spaces_replaced: usize,
     /// For `RequestReview`.
     pub reviewer: Option<Reviewer>,
 }
@@ -573,16 +576,40 @@ pub fn thread_refusal(kind: WriteKind, t: &crate::cache::ThreadRecord) -> Option
     }
 }
 
+/// A body as it is sent (`check_body`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Body {
+    pub text: String,
+    /// Odd spaces made plain spaces (NEX-242).
+    pub spaces_replaced: usize,
+}
+
 /// A body the host will take: not blank, not too long, and nothing in it
 /// that a person cannot see (NEX-230: text hidden in Unicode Tags or bidi
 /// and zero-width characters reaches GitHub as it is, and a model reads
-/// it there). Returns the text to send.
-pub fn check_body(text: &str) -> Result<String, String> {
+/// it there). Spaces other than U+0020 (`text::odd_space`: no-break,
+/// narrow no-break, ideographic …) become U+0020 and are counted
+/// (founder, 2026-10-25, NEX-242): each shows as a gap, so a person
+/// typed or pasted a space, but a mix of them carries bits. Returns the
+/// text to send.
+pub fn check_body(text: &str) -> Result<Body, String> {
     let text = text.trim_end();
     if text.trim().is_empty() {
         return Err("the text is empty; nothing was sent".into());
     }
-    if let Some((at, c)) = crate::text::hidden_in_sent_text(text) {
+    let mut spaces_replaced = 0;
+    let text: String = text
+        .chars()
+        .map(|c| {
+            if crate::text::odd_space(c) {
+                spaces_replaced += 1;
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    if let Some((at, c)) = crate::text::hidden_in_sent_text(&text) {
         return Err(format!(
             "the text holds a character that does not show (U+{:04X}, character {at}): \
              remove it",
@@ -595,7 +622,10 @@ pub fn check_body(text: &str) -> Result<String, String> {
             "the text has {n} characters; GitHub takes at most {MAX_BODY_CHARS}"
         ));
     }
-    Ok(text.to_owned())
+    Ok(Body {
+        text,
+        spaces_replaced,
+    })
 }
 
 /// The lines of the confirmation: the exact action, the target, the head
@@ -653,6 +683,11 @@ pub fn describe(w: &Write) -> Vec<String> {
                 .into(),
         ),
         _ => {}
+    }
+    match w.spaces_replaced {
+        0 => {}
+        1 => lines.push("1 odd space became a plain space".into()),
+        n => lines.push(format!("{n} odd spaces became plain spaces")),
     }
     lines
 }
@@ -752,6 +787,7 @@ mod tests {
             kind,
             context: ctx,
             body: None,
+            spaces_replaced: 0,
             reviewer: None,
         }
     }
@@ -1089,7 +1125,7 @@ mod tests {
     #[test]
     fn bodies_are_checked() {
         assert!(check_body(" \n\t").is_err());
-        assert_eq!(check_body("fix this\n\n").unwrap(), "fix this");
+        assert_eq!(check_body("fix this\n\n").unwrap().text, "fix this");
         assert!(check_body(&"x".repeat(MAX_BODY_CHARS + 1)).is_err());
     }
 
@@ -1154,6 +1190,22 @@ mod tests {
                 .unwrap_err()
                 .contains("U+E006C")
         );
+        // NEX-242 (founder, 2026-10-25): a space that is not U+0020 (a
+        // French narrow no-break space, a pasted no-break space) becomes
+        // U+0020, counted; other hidden characters are still refused.
+        assert_eq!(
+            check_body("Merci\u{202F}! A\u{00A0}B\u{3000}C\u{2028}"),
+            Ok(Body {
+                text: "Merci ! A B C".into(),
+                spaces_replaced: 3,
+            }),
+            "a trailing separator is trimmed, not counted"
+        );
+        assert!(
+            check_body("Merci\u{202F}!\u{200B}")
+                .unwrap_err()
+                .contains("U+200B, character 8")
+        );
         for text in [
             "Fix this.\n\n\tIndented.",
             "Windows lines\r\nwork",
@@ -1164,7 +1216,14 @@ mod tests {
             "plain café, 日本語",
             "keycap 1\u{FE0F}\u{20E3}, text ☺\u{FE0E}, emoji ☺\u{FE0F}",
         ] {
-            assert_eq!(check_body(text).as_deref(), Ok(text), "{text:?}");
+            assert_eq!(
+                check_body(text),
+                Ok(Body {
+                    text: text.into(),
+                    spaces_replaced: 0
+                }),
+                "{text:?}"
+            );
         }
     }
 

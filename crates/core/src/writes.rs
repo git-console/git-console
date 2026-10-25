@@ -79,6 +79,8 @@ pub struct Report {
     pub thread: Option<String>,
     pub reviewer: Option<String>,
     pub body: Option<String>,
+    /// Odd spaces made plain spaces in `body` (NEX-242).
+    pub spaces_replaced: usize,
     /// How a merge goes (NEX-167).
     pub merge: Option<review::MergeHow>,
     /// The confirmation's lines (`review::describe`).
@@ -209,7 +211,8 @@ pub fn build(target: WriteTarget, req: &Request, context: WriteContext) -> Resul
         target,
         kind: req.kind,
         context,
-        body,
+        spaces_replaced: body.as_ref().map_or(0, |b| b.spaces_replaced),
+        body: body.map(|b| b.text),
         reviewer,
     })
 }
@@ -308,6 +311,7 @@ pub async fn run<P: Provider>(
         thread: write.target.thread.clone(),
         reviewer: write.reviewer.as_ref().map(|r| r.login.clone()),
         body: write.body.clone(),
+        spaces_replaced: write.spaces_replaced,
         merge: (write.kind == WriteKind::Merge)
             .then(|| review::merge_how(&write.context).ok())
             .flatten(),
@@ -420,6 +424,48 @@ mod tests {
         assert_eq!(
             approve(Some("LGTM"), context()),
             approve(Some("LGTM \n"), context())
+        );
+    }
+
+    /// NEX-242 (founder, 2026-10-25): odd spaces in a body become plain
+    /// spaces; the dry run says how many, and its plan is of the text it
+    /// sends, so `--confirm` with the same body sends exactly that.
+    #[test]
+    fn odd_spaces_become_plain_spaces_and_the_plan_says_so() {
+        let w = build(
+            target(None),
+            &req(WriteKind::Comment, Some("Merci\u{202F}! A\u{00A0}B")),
+            context(),
+        )
+        .unwrap();
+        assert_eq!(w.body.as_deref(), Some("Merci ! A B"));
+        assert_eq!(w.spaces_replaced, 2);
+        assert_eq!(
+            review::describe(&w).last().map(String::as_str),
+            Some("2 odd spaces became plain spaces")
+        );
+        let plain = build(
+            target(None),
+            &req(WriteKind::Comment, Some("Merci ! A B")),
+            context(),
+        )
+        .unwrap();
+        assert_eq!(plan_id(&w), plan_id(&plain));
+        assert_eq!(plain.spaces_replaced, 0);
+        assert!(
+            !review::describe(&plain)
+                .iter()
+                .any(|l| l.contains("odd space"))
+        );
+        let one = build(
+            target(None),
+            &req(WriteKind::Comment, Some("a\u{3000}b")),
+            context(),
+        )
+        .unwrap();
+        assert_eq!(
+            review::describe(&one).last().map(String::as_str),
+            Some("1 odd space became a plain space")
         );
     }
 

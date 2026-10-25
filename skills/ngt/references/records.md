@@ -126,7 +126,10 @@ and the exit status is 12 (`host_refused`) (NEX-196). A text with a
 character a person cannot see (Unicode Tags, variation selector runs,
 bidi or zero-width characters, Hangul fillers, other control
 characters) is refused before anything is sent
-(2); line breaks, tabs and emoji sequences pass (NEX-230). In agent mode,
+(2); line breaks, tabs and emoji sequences pass (NEX-230). Spaces other
+than U+0020 (no-break, narrow no-break, ideographic …) become plain
+spaces: `write.spaces_replaced` counts them, `lines` says it, and the
+plan is of the text with plain spaces (NEX-242). In agent mode,
 `--confirm` (here and for `ci rerun`) also needs the user's opt-in,
 `NGT_ALLOW_WRITES=1` or `[safety] agent_writes = true`; else exit 8
 (`read_only`) and nothing is read or sent. `ngt schema "pr
@@ -135,7 +138,7 @@ write"` prints the records.
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (for example `"pr reply"`), `account`, `read_at_ms`, `pr`, `pr_id`, `head`, `confirm`, `plan_id`, `untrusted_fields` |
-| `write` | `action` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`, `reopen`), `thread`, `reviewer`, `merge` (for `merge`: `queue`, `auto_merge` or `merge`), `method` (`merge`, `squash` or `rebase`; none for the queue), `body` (the text as sent), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
+| `write` | `action` (`approve`, `request_changes`, `comment`, `reply`, `resolve`, `unresolve`, `ready`, `draft`, `request_review`, `merge`, `close`, `reopen`), `thread`, `reviewer`, `merge` (for `merge`: `queue`, `auto_merge` or `merge`), `method` (`merge`, `squash` or `rebase`; none for the queue), `body` (the text as sent: spaces other than U+0020 made plain), `spaces_replaced` (how many), `lines` (what the write does, as the TUI asks it), `outcome` (`would_send`, `sent`, `unknown`), `message` (for `unknown`) |
 | `end` | `sent` |
 
 ## `ngt ci failures <PR>` (NEX-81)
@@ -160,7 +163,7 @@ comment came; pass `end.next` to `--after` for only what is new since.
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (`"pr threads"`), `account`, `read_at_ms`, `pr`, `pr_id`, `synced_at_ms`, `threads_total`, `threads_complete` (`false`: over 100 threads, some are missing), `unresolved`, `after`, `max_bytes`, `untrusted_fields`, `trust` |
-| `thread` | `id` (`PRRT_…`: what resolving it needs), `path`, `line` (`null` when outdated), `original_line`, `start_line`, `side`, `resolved`, `outdated`, `viewer_can_resolve` and `viewer_can_unresolve` (each `true`, `false` or `"unknown"`; GitHub gives one for each direction, so a resolved thread says `viewer_can_resolve: false`), `comments_total`, `comments_left_out`, `comments`, `hunk` (the diff's last 8 lines), `hunk_truncated`, `trust` |
+| `thread` | `id` (`PRRT_…`: what resolving it needs), `path`, `line` (`null` when outdated), `original_line`, `start_line`, `side`, `resolved`, `outdated`, `viewer_can_resolve` and `viewer_can_unresolve` (each `true`, `false` or `"unknown"`; GitHub gives one for each direction, so a resolved thread says `viewer_can_resolve: false`), `comments_total`, `comments_left_out`, `comments`, `hunk` (the diff's last 8 lines), `hunk_truncated`, `hidden_chars` (hidden characters of those lines: variation-selector runs, Tags, bidi and zero-width characters, spaces other than U+0020; not emoji sequences, joiners in words, subdivision flags or a file's byte-order mark; also those of a part the 2 KB cut drops, when `hunk_truncated`; not 0 means the code hides text from a reader of the page), `trust` |
 | `comments[]` | `id`, `author` (`null`: a deleted account), `author_kind` (`user`, `bot`, `unknown`), `association` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, … verbatim, or `"unknown"`), `created_at_ms`, `new` (after the cursor), `body` (at most 4 KB), `body_truncated`, `hidden_markup` |
 | `end` | `count`, `matched`, `bytes`, `more` (a thread did not fit: call again with `--after next`), `next` (the cursor) |
 

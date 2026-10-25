@@ -3193,6 +3193,12 @@
               "minimum": 0,
               "type": "integer"
             },
+            "hidden_chars": {
+              "description": "Hidden characters in those lines (NEX-242): the ones a text the\nuser sends is refused for (variation-selector runs, Tags,\nzero-width and bidi characters), and spaces other than U+0020\n(shown as U+0020). Not emoji sequences, joiners in words,\nsubdivision flags, or a byte-order mark at the start of a file's\nfirst line. With `hunk_truncated`, also those of the part the 2 KB\ncut drops. Not 0: the code holds text a reader of the page does\nnot see.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "hunk": {
               "description": "The last lines of the diff the thread was written on.",
               "type": "string"
@@ -3273,6 +3279,7 @@
             "comments",
             "hunk",
             "hunk_truncated",
+            "hidden_chars",
             "trust"
           ],
           "type": "object"
@@ -3644,7 +3651,7 @@
               "type": "string"
             },
             "body": {
-              "description": "The text sent with the write, as given.",
+              "description": "The text sent with the write: as given, with spaces other than\nU+0020 made plain spaces (NEX-242).",
               "type": [
                 "string",
                 "null"
@@ -3688,6 +3695,12 @@
                 "null"
               ]
             },
+            "spaces_replaced": {
+              "description": "How many spaces other than U+0020 (no-break, narrow no-break,\nideographic …) became plain spaces in `body` (NEX-242). The plan\nID is of the text with plain spaces: `--confirm` sends `body`.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "thread": {
               "description": "The review thread's ID, for thread writes.",
               "type": [
@@ -3706,6 +3719,7 @@
             "merge",
             "method",
             "body",
+            "spaces_replaced",
             "lines",
             "outcome",
             "message",

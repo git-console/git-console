@@ -925,6 +925,34 @@ fn a_keystroke_in_a_diff_with_a_huge_line_repaints_within_budget() {
     );
 }
 
+/// NEX-242: a 4 MiB line full of hidden characters (a variation selector
+/// and a bidi override every 12 bytes), changed. The count is made with
+/// the rows, so the arrival and each key still fit one frame.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_diff_with_hidden_characters_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::{FileDiff, FileStatus};
+    let n = 4 * 1024 * 1024 / 12;
+    let long = format!("✓{}", "xxxxxx\u{FE01}\u{202E}".repeat(n));
+    let files = vec![FileDiff {
+        path: "src/rules.md".into(),
+        previous_path: None,
+        status: FileStatus::Modified,
+        additions: 1,
+        deletions: 1,
+        patch: Some(format!("@@ -1,1 +1,1 @@\n-{long}\n+{long}y")),
+        blob_oid: None,
+    }];
+    let key = |c| KeyEvent::from(KeyCode::Char(c));
+    let keys = [key('l'), key('l'), key('j'), key('h'), key('k')];
+    let screen = diff_budget("hidden characters diff", files, &[], &keys);
+    assert!(
+        screen.contains(&format!("{} hidden characters", 4 * n)),
+        "{screen}"
+    );
+}
+
 /// NEX-206: a file of about 512 KB (GitHub's limit for a blob's text),
 /// 15,000 lines with a 100 KB non-ASCII line, shown whole around 50
 /// hunks. Its arrival and each key fit one frame.

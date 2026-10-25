@@ -21,7 +21,7 @@ use super::checks;
 use super::landed::{ci_label, release_label};
 use super::popup::{Filter, Look, Step};
 use super::status::Fresh;
-use super::text::{clean, clean_code, wrap_line};
+use super::text::{clean, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -1547,8 +1547,22 @@ impl PrDetailView {
         // The last lines of the hunk: the code the thread is about.
         if let Some(first) = th.comments.first() {
             let hunk: Vec<&str> = first.diff_hunk.lines().collect();
-            for code in &hunk[hunk.len().saturating_sub(CODE_LINES)..] {
-                out.push(Line::styled(format!("     {}", clean_code(code)), t.dim));
+            let hidden = ngt_core::threads::hunk_hidden_chars(&first.diff_hunk);
+            let from = hunk.len().saturating_sub(CODE_LINES);
+            for (code, hidden) in hunk[from..].iter().zip(&hidden[from..]) {
+                // NEX-242: a line with hidden characters has the diff's
+                // mark.
+                let code = ngt_core::text::shown_code(code);
+                let mark = if *hidden > 0 {
+                    Span::styled(t.icons.hidden, t.notable)
+                } else {
+                    Span::raw(" ")
+                };
+                out.push(Line::from(vec![
+                    Span::raw("   "),
+                    mark,
+                    Span::styled(format!(" {code}"), t.dim),
+                ]));
             }
         }
         // The chosen thread shows its comments whole; others show the

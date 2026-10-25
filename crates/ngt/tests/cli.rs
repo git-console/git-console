@@ -3122,6 +3122,47 @@ mod mcp {
         assert!(gh.mutations().is_empty(), "nothing was sent");
     }
 
+    /// NEX-242 (founder, 2026-10-25): odd spaces in a body become plain
+    /// spaces. The dry run says how many and shows the text it will
+    /// send; `--confirm` with its plan sends exactly that text.
+    #[test]
+    fn odd_spaces_in_a_body_are_sent_as_plain_spaces() {
+        let sb = Sandbox::new("cli-odd-spaces");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let args = [
+            "--json",
+            "pr",
+            "comment",
+            PR,
+            "--body",
+            "Merci\u{202F}! A\u{00A0}B",
+        ];
+        let dry = sb.run(&args, &env);
+        assert_eq!(dry.status.code(), Some(6), "{dry:?}");
+        let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+        let row = &plan["items"][0];
+        assert_eq!(row["body"], "Merci ! A B", "{plan}");
+        assert_eq!(row["spaces_replaced"], 2, "{plan}");
+        assert!(
+            row["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l == "2 odd spaces became plain spaces"),
+            "{plan}"
+        );
+        let plan_id = plan["meta"]["plan_id"].as_str().unwrap().to_owned();
+        let mut confirmed = args.to_vec();
+        confirmed.extend(["--confirm", plan_id.as_str()]);
+        let out = sb.run(&confirmed, &env);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let mutations = gh.mutations();
+        assert_eq!(mutations.len(), 1, "{mutations:?}");
+        assert_eq!(mutations[0]["body"], "Merci ! A B");
+    }
+
     /// NEX-210: a body under GitHub's 65,536 characters can be too large
     /// for a tool result. A CLI plan's plan_id works in pr_write_send:
     /// the send went out, then failed for its size, and a retry sent it

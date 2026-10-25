@@ -15,11 +15,6 @@ pub fn clean(s: &str) -> String {
     same_on_every_terminal(&ngt_core::text::clean(s))
 }
 
-/// Code from a diff, the same way (`ngt_core::text::shown_code`).
-pub fn clean_code(s: &str) -> String {
-    ngt_core::text::shown_code(s)
-}
-
 /// The part of `text` from char `left` that `fit(…, room, …)` needs: it
 /// fits the same as the whole rest, but its cost follows the screen, not
 /// the line (NEX-146). `text` must be cleaned already (`clean`,

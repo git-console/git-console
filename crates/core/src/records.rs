@@ -926,8 +926,13 @@ pub struct WriteRow {
     /// For `merge` with `auto_merge` or `merge`: `merge`, `squash` or
     /// `rebase`. The queue merges with its own method.
     pub method: Option<String>,
-    /// The text sent with the write, as given.
+    /// The text sent with the write: as given, with spaces other than
+    /// U+0020 made plain spaces (NEX-242).
     pub body: Option<String>,
+    /// How many spaces other than U+0020 (no-break, narrow no-break,
+    /// ideographic …) became plain spaces in `body` (NEX-242). The plan
+    /// ID is of the text with plain spaces: `--confirm` sends `body`.
+    pub spaces_replaced: usize,
     /// What the write does, as the TUI's confirmation says it.
     pub lines: Vec<String>,
     /// `would_send`, `sent` or `unknown` (the answer was lost: read the
@@ -1125,6 +1130,15 @@ pub struct ReviewThread {
     /// The last lines of the diff the thread was written on.
     pub hunk: String,
     pub hunk_truncated: bool,
+    /// Hidden characters in those lines (NEX-242): the ones a text the
+    /// user sends is refused for (variation-selector runs, Tags,
+    /// zero-width and bidi characters), and spaces other than U+0020
+    /// (shown as U+0020). Not emoji sequences, joiners in words,
+    /// subdivision flags, or a byte-order mark at the start of a file's
+    /// first line. With `hunk_truncated`, also those of the part the 2 KB
+    /// cut drops. Not 0: the code holds text a reader of the page does
+    /// not see.
+    pub hidden_chars: usize,
     pub trust: Trust,
 }
 

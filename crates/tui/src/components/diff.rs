@@ -326,6 +326,8 @@ struct Drawn<'a> {
     new: Option<u32>,
     /// A review thread is on this line.
     thread: bool,
+    /// The host's line holds hidden characters (NEX-242).
+    hidden_chars: bool,
 }
 
 /// How the diff lays out its lines (NEX-177): `s` cycles.
@@ -412,6 +414,9 @@ struct Shown {
     num_w: usize,
     /// Gap rows on screen with lines still hidden.
     gaps: usize,
+    /// Per file: the hidden characters (NEX-242) of its hunks' lines and
+    /// of its lines shown around them, which the header counts.
+    file_hidden: Vec<usize>,
 }
 
 pub struct DiffView {
@@ -849,6 +854,7 @@ impl DiffView {
         };
         let num_w = self.number_width(d);
         s.num_w = num_w;
+        s.file_hidden.clone_from(&d.hidden_chars);
         let room = cols.saturating_sub(text_indent(num_w) + 2);
         let unified_room = cols.saturating_sub(text_indent(num_w));
         let (left, right) = side_width(cols);
@@ -912,6 +918,9 @@ impl DiffView {
                 let Some(l) = text.lines.get(n as usize - 1) else {
                     break;
                 };
+                if let Some(c) = s.file_hidden.get_mut(gap.file) {
+                    *c += text.hidden_chars.get(n as usize - 1).copied().unwrap_or(0);
+                }
                 let at = At::Ctx(gap.file, n);
                 let pieces = if paired {
                     measure(at, l, left_room).max(measure(at, l, right_room))
@@ -1696,11 +1705,15 @@ impl DiffView {
         ctx: &Ctx<'_>,
         num_w: usize,
         cols: usize,
-        starts: &Starts,
+        shown: &Shown,
     ) -> Line<'static> {
         let t = ctx.theme;
+        let starts = &shown.starts;
         match row {
-            Row::File(i) => self.file_line(*i, ctx, cols),
+            Row::File(i) => {
+                let hidden = shown.file_hidden.get(*i).copied().unwrap_or(0);
+                self.file_line(*i, ctx, cols, hidden)
+            }
             Row::Generated(n) => {
                 let files = if *n == 1 { "file" } else { "files" };
                 let text = if self.open_generated {
@@ -1776,6 +1789,7 @@ impl DiffView {
                 old: l.old,
                 new: l.new,
                 thread: self.threads.contains(&at),
+                hidden_chars: l.hidden_chars > 0,
             },
             _ => Drawn {
                 at: At::Row(at),
@@ -1786,6 +1800,7 @@ impl DiffView {
                 old: None,
                 new: None,
                 thread: false,
+                hidden_chars: false,
             },
         }
     }
@@ -1810,6 +1825,7 @@ impl DiffView {
             old,
             new: Some(n),
             thread: false,
+            hidden_chars: text.hidden_chars.get(at).is_some_and(|n| *n > 0),
         })
     }
 
@@ -1830,13 +1846,8 @@ impl DiffView {
         let num = |n: Option<u32>| n.map_or(String::new(), |n| n.to_string());
         let room = cols.saturating_sub(text_indent(num_w));
         let mut spans = if piece == 0 {
-            let gutter = if l.thread {
-                Span::styled(t.icons.pending, t.pending)
-            } else {
-                Span::raw(" ")
-            };
             vec![
-                gutter,
+                gutter(Some(l), t),
                 Span::styled(
                     format!("{:>num_w$} {:>num_w$} ", num(l.old), num(l.new)),
                     numbers,
@@ -1872,10 +1883,10 @@ impl DiffView {
     ) -> Line<'static> {
         let t = ctx.theme;
         let (left, right) = side_width(cols);
-        // A thread's mark sits beside the side its line is on.
+        // A line's mark sits beside the side its line is on.
         let mark = |l: Option<&Drawn<'_>>| {
-            if piece == 0 && l.is_some_and(|l| l.thread) {
-                Span::styled(t.icons.pending, t.pending)
+            if piece == 0 {
+                gutter(l, t)
             } else {
                 Span::raw(" ")
             }
@@ -2186,7 +2197,8 @@ impl DiffView {
     /// File `i`'s header: its path (a rename as old › new), its counts,
     /// threads, marks and place, "file 3/8" (NEX-156). The path is cut in
     /// the middle so the rest always shows.
-    fn file_line(&self, i: usize, ctx: &Ctx<'_>, cols: usize) -> Line<'static> {
+    /// `hidden`: the file's hidden characters on screen (`Shown::file_hidden`).
+    fn file_line(&self, i: usize, ctx: &Ctx<'_>, cols: usize, hidden: usize) -> Line<'static> {
         let t = ctx.theme;
         let Some(f) = self.files().get(i) else {
             return Line::default();
@@ -2197,7 +2209,14 @@ impl DiffView {
             }
             _ => clean(&f.path),
         };
-        let mut tail = format!("  +{} {}{}", f.additions, t.icons.minus, f.deletions);
+        let counts = format!("  +{} {}{}", f.additions, t.icons.minus, f.deletions);
+        // NEX-242: as GitHub's banner for hidden or bidirectional text.
+        let hidden = match hidden {
+            0 => String::new(),
+            1 => " · 1 hidden character".into(),
+            n => format!(" · {n} hidden characters"),
+        };
+        let mut tail = String::new();
         match self.file_threads.get(i) {
             Some(0) | None => {}
             Some(1) => tail.push_str(" · 1 thread"),
@@ -2214,11 +2233,16 @@ impl DiffView {
         tail.push_str(&format!(" · file {}/{} ", i + 1, self.files().len()));
         let lead = format!("{} {} ", t.icons.rule, f.status.letter());
         // Two rule cells stay at the end.
-        let room = cols.saturating_sub(width(&lead) + width(&tail) + 2);
+        let room =
+            cols.saturating_sub(width(&lead) + width(&counts) + width(&hidden) + width(&tail) + 2);
         let name = fit_middle(&name, room.max(8), t.icons.ellipsis);
-        let head = format!("{lead}{name}{tail}");
-        let fill = cols.saturating_sub(width(&head));
-        Line::styled(format!("{head}{}", t.icons.rule.repeat(fill)), t.title)
+        let head = format!("{lead}{name}{counts}");
+        let fill = cols.saturating_sub(width(&head) + width(&hidden) + width(&tail));
+        Line::from(vec![
+            Span::styled(head, t.title),
+            Span::styled(hidden, t.title.patch(t.notable)),
+            Span::styled(format!("{tail}{}", t.icons.rule.repeat(fill)), t.title),
+        ])
     }
 
     /// The rows from `top`. When the first row is inside a file, that
@@ -2247,7 +2271,7 @@ impl DiffView {
             .enumerate()
         {
             lines.push(match *item {
-                Item::Row(r) => self.row_line(r, &d.rows[r], ctx, num_w, cols, &shown.starts),
+                Item::Row(r) => self.row_line(r, &d.rows[r], ctx, num_w, cols, &shown),
                 Item::Thread(k) => {
                     let chosen = self.chosen.as_deref() == Some(self.list[k].node_id.as_str());
                     if chosen {
@@ -2291,7 +2315,8 @@ impl DiffView {
         if !matches!(self.row(self.top.get()), Some(Row::File(_)))
             && let (Some(first), Some(i)) = (lines.first_mut(), self.file_at(self.top.get()))
         {
-            *first = self.file_line(i, ctx, cols);
+            let hidden = self.shown().file_hidden.get(i).copied().unwrap_or(0);
+            *first = self.file_line(i, ctx, cols, hidden);
         }
         frame.render_widget(Paragraph::new(lines), area);
     }
@@ -2524,6 +2549,17 @@ fn find_gaps(d: &DiffRows) -> Vec<Gap> {
 /// the sign (`row_line`).
 fn text_indent(num_w: usize) -> usize {
     1 + 2 * num_w + 2 + 2
+}
+
+/// The cell before a line's numbers: hidden characters (NEX-242), else a
+/// review thread, else blank. Hidden characters win: nothing else on the
+/// line says they are there, and a thread has its own row under it.
+fn gutter(l: Option<&Drawn<'_>>, t: &crate::theme::Theme) -> Span<'static> {
+    match l {
+        Some(l) if l.hidden_chars => Span::styled(t.icons.hidden, t.notable),
+        Some(l) if l.thread => Span::styled(t.icons.pending, t.pending),
+        _ => Span::raw(" "),
+    }
 }
 
 /// A line's sign, its colour, and its numbers' colour. A changed line is

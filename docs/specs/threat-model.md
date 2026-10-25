@@ -91,7 +91,7 @@ clipboard or make a link; bidi and invisible characters that make code
 read differently (CVE-2021-42574); or text that people cannot see.
 
 Controls:
-- `text::clean` (`crates/core/src/text.rs:14`) makes control characters
+- `text::clean` (`crates/core/src/text.rs:15`) makes control characters
   (C0, DEL, C1) and the bidi and zero-width format characters spaces. It
   drops every other Unicode Default_Ignorable_Code_Point (NEX-240): Tags,
   both blocks of variation selectors, Hangul fillers, the combining
@@ -100,16 +100,39 @@ Controls:
   format controls that are not ignorables: U+FFF9–FFFB (interlinear
   annotation) become spaces, U+13430–1343F (hieroglyph format
   controls) go. One U+FE0E or
-  U+FE0F right after a character that shows stays. It reads the same
-  table (`ignorable`) as the check of sent text (T3). `clean_code`
-  (`text.rs:40`) does the same for diff lines and keeps the indent; a
+  U+FE0F right after a character that shows stays. Spaces other than
+  U+0020 (`odd_space`: U+00A0, U+1680, U+2000–200A, U+202F, U+205F,
+  U+3000, and the separators U+2028 and U+2029) become U+0020 (NEX-242):
+  a mix of them carries about 3.5 bits a character, and U+2028 can draw
+  zero wide. It reads the same tables (`ignorable`, `odd_space`) as the
+  check of sent text (T3). `clean_code`
+  (`text.rs:57`) does the same for diff lines and keeps the indent; a
   file's text shown around its hunks (NEX-206) goes through the same
   `shown_code`, in the session's blocking worker. Used
   by the TUI, CLI human output (`crates/cli/src/feeds.rs`), host error
   text (`message_of`, cut at `MAX_HOST_TEXT`, 200 characters) and CI logs after
   `strip_escapes` (`crates/core/src/ci_log.rs:160`). Tests
   `hidden_tag_text_never_passes`, `hidden_carriers_never_pass`,
-  `escape_sequences_in_titles_never_reach_the_terminal`.
+  `escape_sequences_in_titles_never_reach_the_terminal`,
+  `odd_spaces_show_as_plain_spaces`.
+- Hidden characters in code are shown, not only removed (NEX-242), as
+  GitHub's banner for hidden or bidirectional text does.
+  `text::hidden_chars` counts, with the rows in the session's blocking
+  worker, what the check of sent text (T3) would refuse, less control
+  characters: so emoji sequences, joiners in words, subdivision flags,
+  tabs, a CRLF file's `\r` and a byte-order mark at the start of a
+  file's first line raise no alarm (review of #276). Odd spaces count.
+  The diff's file header says `N hidden characters` for its hunks'
+  lines and its lines shown around them; each such line has the
+  `hidden` mark (`◌`, ascii `%`, colour `notable`) in its gutter,
+  before a thread's mark. The PR view marks a thread's code lines the
+  same way (`threads::hunk_hidden_chars`), and `pr threads` gives
+  `hidden_chars` per thread (its kept hunk lines, also a part the 2 KB
+  cut drops). Tests `code_counts_what_a_sender_could_not_type`,
+  `lines_and_files_count_hidden_characters`,
+  `shown_file_lines_add_to_the_count`, `diff_hidden_characters_80x24`,
+  `a_threads_hidden_characters_are_marked`,
+  `every_record_shape_is_golden`.
 - OSC 8 links: only refs that ngt draws. `web::url`
   (`crates/core/src/web.rs:84`) builds the URL from checked parts: the
   host, `owner/name` (letters, digits, `-_.`), a number, 40 or 64 hex
@@ -144,12 +167,11 @@ Controls:
   never built into a query, a path or a URL. Test
   `every_record_shape_is_golden` (a bidi character in a pusher).
 
-Limits: `clean` keeps look-alike letters and line separators (U+2028);
-they cannot start an escape sequence. A copied title is still host text.
-Hidden characters that `clean_code` removes from a diff line leave no
-sign for the reviewer yet (a marker: NEX-242). Space characters that are
-not ignorable (U+00A0, U+2000–200A, U+3000 and others) still pass both
-`clean` and the check of sent text; NEX-242 decides what to do with them.
+Limits: `clean` keeps look-alike letters; they cannot start an escape
+sequence. A copied title is still host text. Hidden characters in host
+text other than code (titles, bodies, comments) are removed without a
+count. A hunk's `@@` section text is cleaned but not counted: it copies
+a line of the file.
 
 ## T3. Prompt injection into agents
 
@@ -162,7 +184,8 @@ Controls:
   default-ignorable character that can hide text reaches it (NEX-240).
   Before, runs of VS1–16 ("emoji smuggling", 4 bits each), Hangul
   fillers and the other ignorables outside Tags passed. Whatever `clean`
-  gives, the check of sent text below accepts: both read one table. A
+  gives, the check of sent text below accepts: both read the same
+  tables. Spaces other than U+0020 reach agents as U+0020 (NEX-242). A
   space that `clean` puts in place of a bidi or zero-width character
   shows as a gap. Tests `what_clean_gives_is_never_refused_as_hidden`,
   `hidden_characters_never_reach_the_json`.
@@ -178,6 +201,15 @@ Controls:
   characters (emoji sequences, Persian and Indic words) and the three
   subdivision flags. Tests `bodies_with_hidden_characters_are_refused`,
   `a_body_with_hidden_characters_is_never_sent`.
+- Spaces other than U+0020 in a text the user sends (`text::odd_space`:
+  a pasted no-break space, the U+202F of French typing or a CLDR date)
+  become U+0020 before the check, and the confirmation and the dry run
+  say how many (founder, 2026-10-25, NEX-242; `write.spaces_replaced`).
+  The plan ID is of the text with plain spaces, so `--confirm` sends
+  exactly what the dry run showed: no space can carry bits to GitHub.
+  Tests `odd_spaces_become_plain_spaces_and_the_plan_says_so`,
+  `odd_spaces_in_a_body_are_sent_as_plain_spaces`,
+  `the_confirmation_says_how_many_odd_spaces_became_plain`.
 - `meta.untrusted_fields` names the fields with host text. Each row has
   `trust {integrity, confidentiality}` (`crates/core/src/records.rs:38`).
   Comment bodies are cut at 4 KB and marked `hidden_markup` when they hold
