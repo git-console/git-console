@@ -15,6 +15,7 @@ pub mod ci_log;
 pub mod clip;
 pub mod complete;
 pub mod config;
+pub mod context;
 pub mod diff;
 pub mod doctor;
 pub mod error;

@@ -7,15 +7,20 @@ use super::*;
 /// raised it to 13 KB for `xray_pr` (12,544 bytes with ten tools): most
 /// of a tool is the output schema each tool must carry. NEX-230 added
 /// `sync` (825 bytes) and `next`'s `limit` and shortened argument and
-/// description texts: 13,110 bytes.
-const TOOLS_LIST_MAX_BYTES: usize = 13 * 1024;
+/// description texts: 13,110 bytes. NEX-236 raised it to 14.5 KB for
+/// `agent_context` (founder, 2026-10-25: "CLI now, one MCP tool"): 13,284
+/// bytes before, 14,582 with it. The tool's smallest useful form (`pr`,
+/// `trusted_only`, `sync`; no `max_bytes`) takes 1,298 bytes, and 14 KB
+/// would have meant cutting other tools' texts.
+const TOOLS_LIST_MAX_BYTES: usize = 14 * 1024 + 512;
 /// The gate of the `--allow-writes` form: the same list and
 /// `pr_write_send` (1,686 bytes; 13,004 in all on 2026-10-07). Only a
 /// user who turns writes on pays for the extra tool. NEX-230 raised it
 /// to 15 KB with the default form (14,827 bytes; `pr_write_send` 1,717).
 /// NEX-228 then added `xray_pr`'s `limit` and `after` (14,991 bytes in
-/// all).
-const TOOLS_LIST_WRITES_MAX_BYTES: usize = 15 * 1024;
+/// all). NEX-236 raised it to 16 KB for `agent_context` (15,001 before,
+/// 16,299 with it).
+const TOOLS_LIST_WRITES_MAX_BYTES: usize = 16 * 1024;
 
 /// Run a future that is ready at once (the fake runners below).
 fn now<F: Future>(f: F) -> F::Output {
@@ -246,6 +251,7 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
         names,
         [
             "next",
+            "agent_context",
             "pr_status",
             "pr_threads",
             "pr_overlap",
@@ -365,6 +371,19 @@ fn arguments_become_the_command_line() {
     assert_eq!(
         ok("pr_threads", json!({ "pr": "o/r#1", "unresolved": true })),
         "ngt --json pr threads --unresolved --max-bytes=32768 -- o/r#1"
+    );
+    // NEX-236: the pack prints records with --json, whatever --format
+    // says; no argument picks Markdown.
+    assert_eq!(
+        ok(
+            "agent_context",
+            json!({ "pr": "o/r#1", "trusted_only": true, "sync": true })
+        ),
+        "ngt --json agent-context --trusted-only --sync -- o/r#1"
+    );
+    assert_eq!(
+        ok("agent_context", json!({ "pr": "o/r#1" })),
+        "ngt --json agent-context -- o/r#1"
     );
     assert_eq!(
         ok("pr_overlap", json!({ "repo": "o/r" })),

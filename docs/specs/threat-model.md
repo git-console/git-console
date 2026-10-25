@@ -221,6 +221,31 @@ Controls:
   `trust {integrity, confidentiality}` (`crates/core/src/records.rs:38`).
   Comment bodies are cut at 4 KB and marked `hidden_markup` when they hold
   HTML comments or `<details>` (`crates/core/src/threads.rs:18`, `:151`).
+- `pr show` and `agent-context` (NEX-236) bring PR bodies, reviews,
+  conversation comments, thread comments, check names and CI logs to an
+  agent in one call: a new place host text reaches agents, and the
+  CamoLeak attack (CVE-2025-59145) hid its order in an HTML comment of
+  a PR description. Bodies are cleaned and cut at 4 KB (a PR body at
+  8 KB) and marked `hidden_markup`. Both commands leave hidden text out
+  by default and count it (`threads::strip_hidden`): HTML comments,
+  `<details>` blocks (nested or unclosed) and link-reference comments
+  (`[//]: # (…)`, `[x]: <> "…"`), in `pr show`'s body, reviews and
+  comments and in the pack's thread comments; `--include-hidden` keeps
+  it, still tagged. In Markdown, every heading, state, count, ID and
+  next command is ngt's own text, and host text is only inside a fenced
+  block marked `untrusted-<word>` and followed by the line
+  `untrusted-<word> ends`, a random word new in each run
+  (`context::nonce`), with a fence longer than any run of backticks in
+  the text, so host text cannot close the block or forge a heading. A
+  text that holds the word makes ngt draw a new one and build again
+  (`retry_on_collision`). Next commands come from the stable ID and fixed words
+  only; an ID with other characters is left out (`id_word`).
+  `--trusted-only` keeps only thread comments by `OWNER`, `MEMBER` or
+  `COLLABORATOR`. The pack is read-only, and it never runs a write.
+  Tests `agent_context_keeps_host_text_in_fences`,
+  `pr_show_leaves_hidden_text_out`, `hidden_text_is_left_out_and_counted`,
+  `a_fence_carries_the_word_at_both_ends`,
+  `a_word_the_text_holds_is_drawn_again`.
 - Agent mode (`output::agent` in `crates/cli/src/output.rs`) gives JSON
   on a terminal and no TUI. A confirmed write from an agent also needs a
   person's opt-in (T4).
@@ -247,7 +272,9 @@ Controls:
   client cannot make the server hold an unbounded line.
 
 Limits: tags, labels and instructions are advice; they do not stop a
-model that obeys injected text. The agent-mode gate (T4) depends on how
+model that obeys injected text (doc 34: adaptive attacks beat 12
+defences). Fences and the per-run word stop forged structure, not a
+model that follows a fenced order. The agent-mode gate (T4) depends on how
 ngt detects agents and on what an agent with a shell leaves alone: an
 agent passes it when it sets no known variable, unsets them (`env -u
 CLAUDECODE …`), sets `NGT_ALLOW_WRITES=1` itself, or edits `[safety]
@@ -368,8 +395,10 @@ Controls:
   GitHub cut counts as 512 KB), blobs of at most about 512 KB, and gives
   up a pair after 1 s of diffing (`crates/core/src/xray/compare.rs`).
 - Job logs: only the last 4 MiB, by `Range` (`LOG_WINDOW`). `ci
-  failures` and `pr threads` print 32 KB by default
-  (`crates/core/src/failures.rs:17`, `threads.rs:14`).
+  failures`, `pr threads`, `pr show` and `agent-context` print 32 KB by
+  default (`crates/core/src/failures.rs:17`, `threads.rs:14`); a section
+  of `agent-context` that does not fit is left out and named
+  (`crates/core/src/context.rs`).
 - Diffs: a blob over GitHub's text limit (about 512 KB) shows plain and
   shows no lines around its hunks (NEX-206). A
   file with a line over 400 characters gets no syntax colour, and such a

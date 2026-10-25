@@ -37,6 +37,7 @@ expression: v
           "new": true
         }
       ],
+      "comments_filtered": 0,
       "comments_left_out": 0,
       "comments_total": 2,
       "hidden_chars": 0,
@@ -83,6 +84,7 @@ expression: v
           "new": true
         }
       ],
+      "comments_filtered": 0,
       "comments_left_out": 0,
       "comments_total": 2,
       "hidden_chars": 0,
@@ -129,6 +131,7 @@ expression: v
           "new": true
         }
       ],
+      "comments_filtered": 0,
       "comments_left_out": 0,
       "comments_total": 2,
       "hidden_chars": 0,
@@ -175,6 +178,7 @@ expression: v
           "new": true
         }
       ],
+      "comments_filtered": 0,
       "comments_left_out": 0,
       "comments_total": 2,
       "hidden_chars": 0,
@@ -221,6 +225,7 @@ expression: v
           "new": true
         }
       ],
+      "comments_filtered": 0,
       "comments_left_out": 0,
       "comments_total": 2,
       "hidden_chars": 0,
@@ -267,6 +272,7 @@ expression: v
           "new": true
         }
       ],
+      "comments_filtered": 0,
       "comments_left_out": 0,
       "comments_total": 2,
       "hidden_chars": 0,
@@ -313,6 +319,7 @@ expression: v
           "new": true
         }
       ],
+      "comments_filtered": 0,
       "comments_left_out": 0,
       "comments_total": 2,
       "hidden_chars": 0,
@@ -359,6 +366,7 @@ expression: v
           "new": true
         }
       ],
+      "comments_filtered": 0,
       "comments_left_out": 0,
       "comments_total": 2,
       "hidden_chars": 0,
@@ -405,6 +413,7 @@ expression: v
           "new": true
         }
       ],
+      "comments_filtered": 0,
       "comments_left_out": 0,
       "comments_total": 2,
       "hidden_chars": 0,

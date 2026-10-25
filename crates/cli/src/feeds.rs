@@ -33,6 +33,8 @@ pub struct Source {
     pub failures: Option<agent::FailuresReport>,
     /// Where the TUI keeps local state: `next` reads its snoozes.
     pub state_dir: std::path::PathBuf,
+    /// The configured sections: `pr list --section` names one (NEX-236).
+    pub sections: Vec<ngt_core::session::Section>,
 }
 
 /// The CLI-only options of the two commands.
@@ -668,6 +670,314 @@ pub async fn pr_status(
             )
         }
         _ => render(out, meta, vec![row], end, None),
+    })
+}
+
+/// Records as `--ndjson` (one per line) or `--json` (one object).
+fn records_out(records: &[Value], ndjson: bool) -> String {
+    if ndjson {
+        return records
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    serde_json::json!({
+        "meta": records[0],
+        "items": records[1..records.len() - 1],
+        "end": records[records.len() - 1],
+    })
+    .to_string()
+}
+
+/// `ngt pr show` (NEX-236): a PR's body, reviews and conversation from
+/// the stored detail. Without one: `not_found`, with the hint to pass
+/// `--sync`.
+pub async fn pr_show(
+    target: &ngt_core::grammar::PrTarget,
+    budget: (usize, bool),
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let pr = agent::pr_for_status(&src.cache, target).await?;
+    let vis = src.cache.visibility().await?;
+    let records = agent::pr_show_records(&src.account, &pr, budget, src.now_ms, &vis);
+    if out != OutputMode::Human {
+        return Ok(records_out(&records, out == OutputMode::Ndjson));
+    }
+    let ago = |at: Option<i64>| {
+        at.map_or("unknown".to_owned(), |at| {
+            ngt_core::time::ago(src.now_ms, at)
+        })
+    };
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
+    let mut lines = Vec::new();
+    for r in &records {
+        match r["type"].as_str() {
+            Some("pr") => {
+                lines.push(format!(
+                    "{}#{}  {}",
+                    text(r, "repo"),
+                    r["number"],
+                    text(r, "title")
+                ));
+                let mut facts = vec![text(r, "state")];
+                if r["draft"] == true {
+                    facts.push("draft".into());
+                }
+                facts.push(r["author"].as_str().unwrap_or("deleted account").into());
+                if let Some(base) = r["base"].as_str() {
+                    let head = r["head_ref"].as_str().unwrap_or("(head branch not known)");
+                    facts.push(format!("{base} ← {head}"));
+                }
+                facts.push(format!("updated {}", ago(r["updated_at_ms"].as_i64())));
+                lines.push(facts.join(" · "));
+            }
+            Some("body") => {
+                lines.push(String::new());
+                let body = text(r, "text");
+                if body.trim().is_empty() {
+                    lines.push("    (no description)".into());
+                }
+                lines.extend(body.lines().map(|l| format!("    {l}")));
+                if let Some(n) = r["hidden_left_out"].as_u64().filter(|n| *n > 0) {
+                    lines.push(format!(
+                        "    ({n} hidden blocks left out: --include-hidden keeps them)"
+                    ));
+                } else if r["hidden_markup"] == true {
+                    lines.push("    (holds hidden markup)".into());
+                }
+            }
+            Some(kind @ ("review" | "comment")) => {
+                lines.push(String::new());
+                let who = r["author"].as_str().unwrap_or("deleted account");
+                let head = if kind == "review" {
+                    format!(
+                        "── {who} · {} · {}",
+                        text(r, "state"),
+                        ago(r["submitted_at_ms"].as_i64())
+                    )
+                } else {
+                    let hidden = r["minimized_reason"]
+                        .as_str()
+                        .map_or(String::new(), |why| format!(" · hidden: {why}"));
+                    format!("── {who} · {}{hidden}", ago(r["created_at_ms"].as_i64()))
+                };
+                lines.push(head);
+                lines.extend(text(r, "body").lines().map(|l| format!("    {l}")));
+                if let Some(n) = r["hidden_left_out"].as_u64().filter(|n| *n > 0) {
+                    lines.push(format!(
+                        "    ({n} hidden blocks left out: --include-hidden keeps them)"
+                    ));
+                } else if r["hidden_markup"] == true {
+                    lines.push("    (holds hidden markup)".into());
+                }
+            }
+            _ => {}
+        }
+    }
+    let (meta, end) = (&records[0], &records[records.len() - 1]);
+    let total = |k: &str| match &meta[k] {
+        Value::Number(n) => n.to_string(),
+        _ => "unknown".into(),
+    };
+    let shown = |kind: &str| records.iter().filter(|r| r["type"] == kind).count();
+    lines.push(String::new());
+    lines.push(format!(
+        "{} of {} reviews, {} of {} comments{} · detail {} · {}",
+        shown("review"),
+        total("reviews_total"),
+        shown("comment"),
+        total("comments_total"),
+        if end["truncated"] == true {
+            " · cut: --max-bytes".to_owned()
+        } else {
+            String::new()
+        },
+        meta["synced_at_ms"]
+            .as_i64()
+            .map_or("not read".to_owned(), |at| format!(
+                "read {}",
+                ngt_core::time::ago(src.now_ms, at)
+            )),
+        src.account
+    ));
+    Ok(lines.join("\n"))
+}
+
+/// `ngt pr list` (NEX-236): the rows of one section from the cache,
+/// newest update first, with `--head-prefix` and `--limit`.
+pub async fn pr_list(
+    args: &ngt_core::grammar::PrListArgs,
+    opts: &Options,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    use ngt_core::text::clean;
+    let (of, section) = agent::list_section(args, &src.sections)?;
+    if opts
+        .limit
+        .is_some_and(|n| !(1..=agent::MAX_LIMIT).contains(&n))
+    {
+        return Err(Error::Usage(format!(
+            "--limit must be 1 to {}",
+            agent::MAX_LIMIT
+        )));
+    }
+    let view = src
+        .cache
+        .section(section.key.clone(), ngt_core::session::LIST_LIMIT)
+        .await?;
+    // A branch ngt does not know may match: counted, never shown as a
+    // match or a miss.
+    let mut head_unknown = 0;
+    let mut matching = Vec::new();
+    for pr in &view.prs {
+        let head = pr.details.as_ref().and_then(|d| d.head_ref.as_deref());
+        match (&of.head_prefix, head) {
+            (None, _) => matching.push(pr),
+            (Some(p), Some(h)) if h.starts_with(p.as_str()) => matching.push(pr),
+            (Some(_), Some(_)) => {}
+            (Some(_), None) => head_unknown += 1,
+        }
+    }
+    let shown = opts.limit.unwrap_or(usize::MAX).min(matching.len());
+    let rows = &matching[..shown];
+    let synced = view.sync.as_ref().and_then(|s| s.last_synced_at_ms);
+    if out == OutputMode::Human {
+        let mut lines: Vec<String> = rows
+            .iter()
+            .map(|pr| {
+                let r = agent::pr_list_row(pr, synced, src.now_ms, &Visibility::default());
+                let word = |k: &str| match &r[k] {
+                    Value::String(v) => v.clone(),
+                    _ => "unknown".into(),
+                };
+                let mut facts = vec![
+                    format!("ci {}", word("ci")),
+                    format!("review {}", word("review")),
+                ];
+                if let Some(at) = r["head_at_ms"].as_i64() {
+                    facts.push(format!("head {}", ngt_core::time::age(src.now_ms, at)));
+                }
+                if r["draft"] == true {
+                    facts.push("draft".into());
+                }
+                if r["not_seen_since_ms"].is_i64() {
+                    facts.push("not in last sync".into());
+                }
+                format!(
+                    "{}#{}  {}  [{}]",
+                    clean(&pr.pr_ref.full_name),
+                    pr.pr_ref.number,
+                    clean(&pr.title),
+                    facts.join(" · ")
+                )
+            })
+            .collect();
+        let mut notes = Vec::new();
+        if head_unknown > 0 {
+            notes.push(format!("{head_unknown} with an unknown branch left out"));
+        }
+        if shown < matching.len() {
+            notes.push(format!("{shown} shown"));
+        }
+        if view.sync.as_ref().is_some_and(|s| s.last_error.is_some()) {
+            notes.push("the last sync failed".into());
+        }
+        lines.push(format!(
+            "{} PRs in {}{} · {} · from the cache · {}",
+            matching.len(),
+            clean(&of.title),
+            if notes.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", notes.join(", "))
+            },
+            synced.map_or("never synced: run with --sync".to_owned(), |at| format!(
+                "synced {}",
+                ngt_core::time::ago(src.now_ms, at)
+            )),
+            src.account
+        ));
+        return Ok(lines.join("\n"));
+    }
+    let vis = src.cache.visibility().await?;
+    let meta = agent::pr_list_meta(
+        &src.account,
+        &of,
+        &view,
+        rows,
+        head_unknown,
+        src.now_ms,
+        &vis,
+    );
+    let items = rows
+        .iter()
+        .map(|pr| {
+            agent::project(
+                agent::pr_list_row(pr, synced, src.now_ms, &vis),
+                opts.fields.as_deref(),
+            )
+        })
+        .collect();
+    Ok(render(
+        out,
+        meta,
+        items,
+        agent::pr_list_end(shown, shown < matching.len()),
+        None,
+    ))
+}
+
+/// How `agent-context` prints (NEX-236).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextOut {
+    Md,
+    Json,
+    Ndjson,
+}
+
+/// The text budget `agent-context --sync` gives the CI failures: a
+/// quarter of the document, at least what `ci failures` takes.
+pub fn context_failures_budget(max_bytes: usize) -> usize {
+    (max_bytes / 4).max(ngt_core::failures::MIN_MAX_BYTES)
+}
+
+/// `ngt agent-context` (NEX-236): one bounded document about a PR, from
+/// the cache and, after `--sync`, the CI failures read now.
+pub async fn agent_context(
+    target: &ngt_core::grammar::PrTarget,
+    args: &ngt_core::grammar::AgentContextArgs,
+    out: ContextOut,
+    src: &Source,
+) -> Result<String> {
+    use ngt_core::context::{self, Document, Format};
+    let pr = agent::pr_for_status(&src.cache, target).await?;
+    let stored = src.cache.xray(pr.summary.id.clone()).await?;
+    let vis = src.cache.visibility().await?;
+    let inputs = context::Inputs {
+        account: &src.account,
+        pr: &pr,
+        xray: &stored,
+        failures: src.failures.as_ref(),
+        now_ms: src.now_ms,
+        vis: &vis,
+    };
+    let opts = context::Options {
+        format: if out == ContextOut::Md {
+            Format::Md
+        } else {
+            Format::Json
+        },
+        max_bytes: args.max_bytes,
+        trusted_only: args.trusted_only,
+        include_hidden: args.include_hidden,
+        nonce: context::nonce(),
+    };
+    Ok(match context::build(&inputs, &opts)? {
+        Document::Md(md) => md,
+        Document::Records(records) => records_out(&records, out == ContextOut::Ndjson),
     })
 }
 

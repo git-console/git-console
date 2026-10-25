@@ -1106,6 +1106,9 @@ impl App {
             grammar::Command::Mcp(_) => {
                 return Err("mcp runs in a shell: an MCP client starts ngt mcp".into());
             }
+            grammar::Command::AgentContext(_) => {
+                return Err("agent-context runs in a shell: ngt agent-context <PR>".into());
+            }
             grammar::Command::Next => {
                 self.bar = None;
                 // Opened, the view asks for the queue (`reopen`).
@@ -1162,6 +1165,9 @@ impl App {
                 self.send(Command::Find(target));
             }
             grammar::Command::Pr(PrCommand::List(args)) => {
+                if args.head_prefix.is_some() {
+                    return Err("--head-prefix is for the shell: ngt pr list --head-prefix".into());
+                }
                 let index =
                     if let Some(title) = &args.section {
                         let found = self
@@ -1179,6 +1185,15 @@ impl App {
                         Some(self.sections.iter().position(|s| s.key == key).ok_or(
                             "no section lists your review requests; add one to the config",
                         )?)
+                    } else if args.mine {
+                        // NEX-236: the section with `:next`'s query for my PRs.
+                        let key = ngt_core::next::Source::Mine.section().key;
+                        Some(
+                            self.sections
+                                .iter()
+                                .position(|s| s.key == key)
+                                .ok_or("no section lists your open PRs; add one to the config")?,
+                        )
                     } else {
                         None
                     };
@@ -1209,8 +1224,11 @@ impl App {
                 self.xray_target = None;
                 self.send(Command::Find(target));
             }
-            grammar::Command::Pr(PrCommand::Show(args) | PrCommand::Status(args)) => {
-                let target = self.bar_target(&args.pr)?;
+            grammar::Command::Pr(
+                PrCommand::Show(grammar::PrShowTextArgs { pr, .. })
+                | PrCommand::Status(grammar::PrShowArgs { pr }),
+            ) => {
+                let target = self.bar_target(&pr)?;
                 if let Some(bar) = self.bar.as_mut() {
                     bar.finding(target.clone());
                 }

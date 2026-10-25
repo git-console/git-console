@@ -997,8 +997,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (`--flag=value`, values after `--`) and runs `ngt_cli::run`; never
   write a second implementation in `crates/mcp`. A new tool or argument
   updates the golden `tools/list` snapshot; its gate refuses removals
-  and new required arguments, and `tools/list` stays under 13 KB (ADR
-  0028; NEX-207 raised it from 12 KB with a measured reason).
+  and new required arguments, and `tools/list` stays under 14.5 KB (ADR
+  0028; NEX-207 raised it from 12 KB, NEX-236 from 13 KB, each with a
+  measured reason).
   rmcp logs whole results at `debug` and client text at `info`: the
   binary turns every `rmcp` target off, and rmcp's own error text (it
   quotes the client's first message) never reaches the log (NEX-210).
@@ -1235,6 +1236,20 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - GitHub's compare and commit files give a binary 0 added, 0 removed
   and no `patch` (microsoft/vscode d412f89). That is no count, not "no
   change"; a rename with no change has no patch and 0/0 too.
+- Markdown for agents (`agent-context`, NEX-236): headings, states,
+  counts, IDs and next commands are ngt's words; host text goes only
+  through `context::fenced` (info string `untrusted-<nonce>`, the line
+  `untrusted-<nonce> ends` after it, a fence longer than any backtick
+  run in the text; a text that holds the nonce draws a new one). Golden tests mask the
+  nonce (`masked_md`) and check lines outside fences
+  (`outside_fences`). Host times there use `time::utc_minute`, never
+  "ago": an age of fixture data ages the snapshot.
+- The detail stores `authorAssociation` only for review-thread
+  comments, not for conversation comments or reviews: filters on it
+  (`--trusted-only`) apply to threads only (NEX-236).
+- `pr list` and `pr show` run in the shell now (NEX-236). A test that
+  needs a command that is not implemented uses `ngt ci <PR>` (the
+  checks view, TUI only).
 - The CLI's `FakeGitHub` (`crates/ngt/tests/cli.rs`) tells requests
   apart by their query and variables; a new query with an `id`
   variable is answered as the write context until it gets its own kind.

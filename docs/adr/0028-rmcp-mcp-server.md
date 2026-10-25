@@ -191,3 +191,20 @@ Alternatives:
   and a shorter description) take the default `tools/list` to 13,274
   bytes, under its 13 KB cap, and the `--allow-writes` form to 14,991
   bytes, under its 15 KB cap.
+
+## Note 2026-10-25: `agent_context`, the caps (NEX-236)
+- Founder decision (2026-10-25, "CLI now, one MCP tool"): `pr show`,
+  `pr list` and `agent-context` ship in the CLI; MCP gets one tool,
+  `agent_context`, which runs `ngt agent-context --json` and returns its
+  records (not Markdown: a tool returns `{meta, items, end}`). One call
+  replaces the four or five an agent made before it worked on a PR.
+  No `pr_show` or `pr_list` tools.
+- Its smallest useful form takes 1,298 bytes: `pr`, `trusted_only`
+  (the safety filter for thread comments) and `sync`, a one-sentence
+  description, and an output schema with ten row types. `max_bytes` is
+  left out: the CLI's 32 KB budget stays under `RESULT_MAX_BYTES`
+  (64 KiB). The default `tools/list` grows from 13,284 to 14,582 bytes,
+  so its cap is now 14.5 KB (14,848 bytes): 14 KB would have meant
+  cutting the shared argument texts of the other tools. The
+  `--allow-writes` form grows from 15,001 to 16,299 bytes; its cap is
+  now 16 KB (16,384).

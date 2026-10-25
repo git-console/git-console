@@ -174,6 +174,14 @@ pub enum Fetch {
         target: ngt_core::grammar::PrTarget,
         max_bytes: usize,
     },
+    /// The search of the section `pr list` names (`--sync`, NEX-236).
+    List(ngt_core::grammar::PrListArgs),
+    /// One PR's detail, CI failures and commits (`agent-context --sync`,
+    /// NEX-236); `max_bytes` bounds the failures' text.
+    Context {
+        target: ngt_core::grammar::PrTarget,
+        max_bytes: usize,
+    },
 }
 
 /// What a command prints, and the exit status: 0, or the status of the
@@ -352,6 +360,32 @@ where
             status: report.exit_status(),
         });
     }
+    // NEX-236: `pr show`, `pr list` and `agent-context`.
+    let show = matches!(command, Command::Pr(PrCommand::Show(_)));
+    if show && paging {
+        return Err(Error::Usage(
+            "`pr show` prints one PR: it takes --sync, --max-bytes, --json and --ndjson; \
+             --after, --fields and --limit work only with the list commands"
+                .into(),
+        ));
+    }
+    let list = matches!(command, Command::Pr(PrCommand::List(_)));
+    if list && cli.after.is_some() {
+        return Err(Error::Usage(
+            "`pr list` prints a section from the top: --limit N cuts it; --after works only \
+             with `activity`"
+                .into(),
+        ));
+    }
+    let context = matches!(command, Command::AgentContext(_));
+    if context && paging {
+        return Err(Error::Usage(
+            "`agent-context` prints one bounded document: it takes --sync, --max-bytes, \
+             --format, --json and --ndjson; --after, --fields and --limit work only with the \
+             list commands"
+                .into(),
+        ));
+    }
     let search = matches!(command, Command::Search(_));
     let next = matches!(command, Command::Next);
     if next && (cli.after.is_some() || cli.fields.is_some()) {
@@ -389,17 +423,57 @@ where
         && !next
         && !overlap
         && !xray
+        && !show
+        && !list
+        && !context
         && cli.feed_flags()
     {
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
-             print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr threads`, \
-             `pr overlap`, `xray pr`, `ci rerun`, `ci failures`, `sync` and the review writes"
+             print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr show`, \
+             `pr list`, `pr threads`, `pr overlap`, `xray pr`, `agent-context`, `ci rerun`, \
+             `ci failures`, `sync` and the review writes"
                 .into(),
         ));
     }
     match command {
-        Command::Pr(PrCommand::List(_)) => Err(Error::NotImplemented("pr list")),
+        Command::Pr(PrCommand::List(args)) => {
+            if let Some(f) = &cli.fields {
+                ngt_core::agent::check_fields("pr list", f)?;
+            }
+            let src = source(if cli.sync {
+                Fetch::List(args.clone())
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            feeds::pr_list(args, &cli.options(), out, &src)
+                .await
+                .map(Printed::from)
+        }
+        Command::AgentContext(args) => {
+            ngt_core::context::check_budget(args.max_bytes)?;
+            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            let src = source(if cli.sync {
+                Fetch::Context {
+                    target: target.clone(),
+                    max_bytes: feeds::context_failures_budget(args.max_bytes),
+                }
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            let format = if cli.ndjson {
+                feeds::ContextOut::Ndjson
+            } else if cli.json || args.format == ngt_core::grammar::ContextFormat::Json {
+                feeds::ContextOut::Json
+            } else {
+                feeds::ContextOut::Md
+            };
+            feeds::agent_context(&target, args, format, &src)
+                .await
+                .map(Printed::from)
+        }
         Command::Ci(args) => match &args.action {
             Some(ngt_core::grammar::CiAction::Failures(f)) => {
                 ngt_core::failures::check_budget(f.max_bytes)?;
@@ -458,10 +532,17 @@ where
             | PrCommand::Reopen(_),
         ) => Err(Error::Internal("a review write was not run".into())),
         Command::Pr(PrCommand::Show(args)) => {
-            // A bad PR is a usage error, even before the command exists.
-            ngt_core::grammar::PrTarget::parse(&args.pr)
-                .map_err(|e| Error::Usage(e.to_string()))?;
-            Err(Error::NotImplemented("pr show"))
+            ngt_core::threads::check_budget(args.max_bytes)?;
+            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            let src = source(if cli.sync {
+                Fetch::Detail(target.clone())
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            feeds::pr_show(&target, (args.max_bytes, args.include_hidden), out, &src)
+                .await
+                .map(Printed::from)
         }
         Command::Pr(PrCommand::Threads(args)) => {
             ngt_core::threads::check_budget(args.max_bytes)?;

@@ -24,5 +24,5 @@ expression: screen
 " › <PR>                  A pull request: owner/repo#123, a number in the selecte"
 "   org/api-gateway#4812  Fix token refresh race in session middleware           "
 "   org/billing#1204      Handle Stripe webhook retries idempotently             "
-"   --help                Print help                                             "
+"   --help                Print help (see more with '--help')                    "
 " :pr show                                                                       "

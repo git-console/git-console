@@ -36,6 +36,68 @@ stored detail is `not_found` (exit 4).
 | `blockers[]` | `code`, in the order to act on them: `layer_below` (a layer below in the PR's native stack that is not ready, base first, with `position`, `number` and `why`: `draft`, `conflicts`, `checks_failing`, `changes_requested`, `review_required` or `checks_pending`), `draft`, `conflicts`, `behind_base`, `required_checks_failing`, `required_checks_missing` (not reported yet), `workflows_waiting_approval` (`count`), `required_checks_pending`, `changes_requested`, `review_required` (`approvals_required`), `threads_unresolved` (`count`; only when the rules require resolving threads), `unexplained` (GitHub says blocked and nothing ngt reads says why: a rule ngt cannot read, such as branch protection, which GitHub hides from non-members, or a ruleset setting the API does not give; or a new run of a required check's workflow on the same head that has not reported the check yet; NEX-102). The check codes carry `checks`. |
 | `end` | `count` (1), `more` (false), `next` (`null`) |
 
+## `ngt pr show <PR>` (NEX-236)
+
+One PR's body, reviews and conversation from the stored detail (`--sync`
+reads it from GitHub first; without one: `not_found`, exit 4): `meta`,
+`pr`, `body`, each `review`, each `comment`, `end`. The body comes
+first, then reviews, then the newest comments while their text fits
+`--max-bytes` (32 KB, at least 8 KB: the budget covers the bodies'
+text); comments print oldest first. Hidden text (HTML comments,
+`<details>`, `[//]: # (…)` comments) is left out of every body and
+counted; `--include-hidden` keeps it.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"pr show"`), `account`, `read_at_ms`, `pr`, `pr_id`, `synced_at_ms`, `reviews_total` and `comments_total` (GitHub's counts, or `"unknown"`: a detail stored before ngt asked), `comments_stored` (GitHub's last 50), `max_bytes`, `include_hidden`, `untrusted_fields`, `trust` |
+| `pr` | `id`, `repo`, `number`, `title`, `author`, `author_kind` (`user`, `bot`, `unknown`), `state`, `draft`, `base` and `head_ref` (`null`: not known; `head_ref` is also `null` for a fork's branch), `head`, `labels`, `created_at_ms`, `updated_at_ms`, `trust` |
+| `body` | `text` (cleaned, at most 8 KB), `truncated`, `bytes_total`, `hidden_markup` (HTML comments, `<details>` or `[//]: #` comments: text a reader of the page does not see), `hidden_left_out` (hidden blocks left out of `text`; 0 with `--include-hidden`), `trust` |
+| `review` | each writer's latest approval or change request (GitHub's `latestOpinionatedReviews`; reviews that only comment keep no text): `author`, `author_kind`, `state` (verbatim), `submitted_at_ms`, `body` (at most 4 KB; `""`: no text), `body_truncated`, `hidden_markup`, `hidden_left_out`, `trust` |
+| `comment` | a conversation comment, not on a line: `id`, `author`, `author_kind`, `created_at_ms`, `minimized` and `minimized_reason` (GitHub hid it; the text stays), `body` (at most 4 KB), `body_truncated`, `hidden_markup`, `hidden_left_out`, `trust` |
+| `end` | `count`, `bytes` (text printed), `reviews_left_out` and `comments_left_out` (the budget left them out), `hidden_left_out` (hidden blocks left out of all bodies), `truncated` (something was cut or left out), `more` (false), `next` (`null`) |
+
+## `ngt pr list [--mine | --needs-review | --section TITLE]` (NEX-236)
+
+A section's rows from the cache, newest update first: `--mine` (my open
+PRs) and `--needs-review` are `ngt next`'s searches; `--section` a saved
+section; without one, the config's first section. `--sync` reads that
+search from GitHub first. `--head-prefix P` keeps PRs whose head branch
+starts with `P`; `--limit N` the first N; `--fields` some row fields.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"pr list"`), `account`, `read_at_ms`, `list` (`section`, `mine`, `needs_review`), `section` (its title), `synced_at_ms` (`null`: never synced), `complete`, `error`, `total`, `hidden` (as in `next`'s `sources`), `rows` (rows the cache holds), `head_prefix`, `head_unknown` (with `--head-prefix`: rows whose branch ngt does not know, such as a fork's; left out, they may match), `untrusted_fields`, `trust` |
+| `pr` | `id`, `repo`, `number`, `title`, `author`, `author_kind`, `state`, `draft`, `base`, `head_ref`, `head`, `head_at_ms` (the date GitHub gives the head commit, its committer date: a host time, not a push time; ngt calls no PR stale: compare it with `meta.read_at_ms`), `ci` and `review` (as in `pr status`; with no decision from GitHub, `review` is `"unknown"` and `approvals`, `changes_requested` say what reviewers said), `approvals`, `changes_requested`, `mergeable`, `size`, `areas` (as in `next`), `read_by_viewer`, `updated_at_ms`, `read_at_ms`, `not_seen_since_ms` (the section's last sync did not list it: it may have left; `null`: it did), `facts_read_at_ms` (when its CI and review were read), `trust` |
+| `end` | `count`, `more` (true: `--limit` cut the list), `next` (`null`) |
+
+## `ngt agent-context <PR>` (NEX-236)
+
+One bounded document about a PR, from the cache; `--sync` reads the PR,
+its CI failures, its commits and its first 100 changed files first. `--format md` (the default)
+prints Markdown; `--format json`, `--json` or `--ndjson` print these
+records. The whole document fits `--max-bytes` (32 KB, at least 8 KB).
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"agent-context"`), `account`, `read_at_ms`, `pr`, `pr_id`, `synced_at_ms` (when the detail was read), `max_bytes`, `trusted_only`, `include_hidden`, `untrusted_fields`, `trust` |
+| `summary` | `repo`, `number`, `title`, `author`, `state`, `draft`, `verdict`, `ci`, `review` (as in `pr status`), `unresolved_threads` (`"unknown"` also when GitHub has more threads than the cache's 100) and `unresolved_threads_at_least` (among the ones held), `failed_checks` (`"unknown"` without `--sync`, or when not every check was listed) and `failed_checks_at_least` (`null`: not read), `versions` (`"unknown"`: commits or versions not read, or read for an older head), `reviewed_by_me`, `new_since_my_review` (`false` also when I never reviewed), `sections` (each section's state, also the ones left out), `trust` |
+| `next` | `command` (built from the stable ID, never from host text), `why` (`sync`, `files`, `more_threads`, `filtered`, `ci_failures`, `commits`, `body`, `left_out`) |
+| `section` | starts a section; the records up to the next `section` are its own: `name` (`status`, `threads`, `ci_failures`, `commits`, `areas`, `overlap`), `state` (`complete`; `cut`: `listed` of `total`, `total: null` when not known; `filtered`: `--trusted-only` left comments out; `stale`: commits read for an older head; `partial`: commits stored before ngt read versions; `unknown`; `not_read`; `left_out`: it did not fit, `bytes` says what it needs and the summary names it), `listed`, `total`, `read_at_ms` (`null`: not known), `bytes`, `why` (`no_commits`, `not_synced`, `no_files`, `not_open`, `old_head`, `no_versions`, `trusted_only`, `others_not_known`, `cut_list`) |
+| `status` | the `pr_status` record of `ngt pr status` |
+| `thread` | a `thread` record of `ngt pr threads`, unresolved threads only; without `--include-hidden`, comment bodies leave out HTML comments and `<details>` (`hidden_markup` stays true); with `--trusted-only`, only comments by `OWNER`, `MEMBER` and `COLLABORATOR` (it drops bots, apps and the PR author's replies when GitHub ties the author as `NONE`), and `comments_filtered` counts the comments it left out |
+| `annotation`, `job` | the records of `ngt ci failures` (only after `--sync`) |
+| `commits` | `listed`, `total`, `complete`, `current` (the list is for the head now), `read_at_ms` (`null`: not known), `open_threads`, `push_boundaries`, `force_pushes`, `versions_total` (`null`: versions not read), `versions` (the newest 10: `number`, `how`, `head`, `pushed_at_ms`, `commits`, `ci`, `my_review`, `new_since_my_review`), `trust` |
+| `areas` | `areas` (as in `pr status`), `trust` |
+| `overlap` | `base`, `prs` (at most 10: `id`, `number`, `title`, `paths` (at most 10), `paths_total`), `prs_total`, `compared`, `not_known`, `complete` (this PR's file list is whole), `trust` |
+| `end` | `count`, `bytes` (the document in this form), `truncated` (a section is cut or left out), `left_out` (section names), `hidden_left_out` (hidden blocks left out of comments), `untrusted_left_out` (comments `--trusted-only` left out) and `unknown_association_left_out` (left out because their author's tie is not known), `more` (false), `next` (`null`) |
+
+In Markdown the headings, states, counts, IDs and next commands are
+ngt's own words; host text (titles, names, paths, bodies, logs) sits
+only inside blocks fenced with `untrusted-<word>` and followed by the
+line `untrusted-<word> ends`, where the word is new in each run (drawn
+again when a text holds it) and the fence is longer than any run of
+backticks in the text.
+
 ## `ngt landed`
 
 | Record | Fields |
@@ -163,7 +225,7 @@ comment came; pass `end.next` to `--after` for only what is new since.
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command` (`"pr threads"`), `account`, `read_at_ms`, `pr`, `pr_id`, `synced_at_ms`, `threads_total`, `threads_complete` (`false`: over 100 threads, some are missing), `unresolved`, `after`, `max_bytes`, `untrusted_fields`, `trust` |
-| `thread` | `id` (`PRRT_…`: what resolving it needs), `path`, `line` (`null` when outdated), `original_line`, `start_line`, `side`, `resolved`, `outdated`, `viewer_can_resolve` and `viewer_can_unresolve` (each `true`, `false` or `"unknown"`; GitHub gives one for each direction, so a resolved thread says `viewer_can_resolve: false`), `comments_total`, `comments_left_out`, `comments`, `hunk` (the diff's last 8 lines), `hunk_truncated`, `hidden_chars` (hidden characters of those lines: variation-selector runs, Tags, bidi and zero-width characters, spaces other than U+0020; not emoji sequences, joiners in words, subdivision flags or a file's byte-order mark; also those of a part the 2 KB cut drops, when `hunk_truncated`; not 0 means the code hides text from a reader of the page), `trust` |
+| `thread` | `id` (`PRRT_…`: what resolving it needs), `path`, `line` (`null` when outdated), `original_line`, `start_line`, `side`, `resolved`, `outdated`, `viewer_can_resolve` and `viewer_can_unresolve` (each `true`, `false` or `"unknown"`; GitHub gives one for each direction, so a resolved thread says `viewer_can_resolve: false`), `comments_total`, `comments_left_out`, `comments_filtered` (0 here; `agent-context --trusted-only` sets it), `comments`, `hunk` (the diff's last 8 lines), `hunk_truncated`, `hidden_chars` (hidden characters of those lines: variation-selector runs, Tags, bidi and zero-width characters, spaces other than U+0020; not emoji sequences, joiners in words, subdivision flags or a file's byte-order mark; also those of a part the 2 KB cut drops, when `hunk_truncated`; not 0 means the code hides text from a reader of the page), `trust` |
 | `comments[]` | `id`, `author` (`null`: a deleted account), `author_kind` (`user`, `bot`, `unknown`), `association` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, … verbatim, or `"unknown"`), `created_at_ms`, `new` (after the cursor), `body` (at most 4 KB), `body_truncated`, `hidden_markup` |
 | `end` | `count`, `matched`, `bytes`, `more` (a thread did not fit: call again with `--after next`), `next` (the cursor) |
 

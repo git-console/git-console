@@ -7,6 +7,24 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Three commands for agents (NEX-236). `ngt agent-context <PR>` prints
+  one document of at most 32 KB for an agent's first call on a PR: a
+  summary with the next commands, then its status, unresolved threads,
+  CI failures (with `--sync`), commits and versions, areas and overlap.
+  Each section says whether it is complete, cut, unknown, not read or
+  left out, and when its data was read; a count it cannot know whole
+  reads "at least N". In Markdown (the default) host text is only inside
+  fenced blocks marked at both ends with a word that is new in each run;
+  hidden text in comments is left out and counted (`--include-hidden`
+  keeps it), and `--trusted-only` keeps only the comments of the repo's
+  members. `--format json` prints records. `ngt pr show <PR>` prints the
+  body, each reviewer's latest approval or change request with its text,
+  and the conversation, with hidden text left out and counted unless
+  `--include-hidden`. `ngt pr list
+  --mine` (or `--needs-review`, `--section`) prints a section's PRs with
+  their CI, review, size and the head commit's date; `--head-prefix`
+  keeps one agent's branches. The TUI's `:pr list` takes `--mine` too.
+  `ngt mcp` adds one tool, `agent_context`.
 - Compare two versions of a PR, files first (NEX-233, part 2 of 3): `c`
   on a version in `:xray pr` picks the other one, and the new view
   lists the files that differ between the two heads, with line counts

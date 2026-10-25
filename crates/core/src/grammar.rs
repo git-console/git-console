@@ -47,11 +47,50 @@ pub enum Command {
     /// Serve the agent commands as MCP tools on stdin and stdout.
     #[command(long_about = MCP_HELP)]
     Mcp(McpArgs),
+    /// One bounded document about a pull request, for an agent's first
+    /// call: status, threads, CI failures, commits, areas and overlap.
+    #[command(long_about = AGENT_CONTEXT_HELP)]
+    AgentContext(AgentContextArgs),
+}
+
+const AGENT_CONTEXT_HELP: &str = "One bounded document about a pull request, for an agent's first call: status, threads, CI failures, commits, areas and overlap.
+
+From the cache; --sync reads the PR, its CI failures, its commits and its changed files from GitHub first (1 point for the PR, 1 for each 100 commits, 1 for the first 100 files, and one REST call for each failed check's annotations and log, at most 10). The document starts with a summary that ends with the exact next commands, built from IDs only. Then one section each: status (why the PR waits), threads (the unresolved review threads), ci_failures (the failed checks with annotations and log lines; read only with --sync), commits (versions, pushes and my review), areas and overlap. Each section says whether it is complete, cut (listed of total), filtered, stale (read for an older head), partial, unknown or not_read, and when its data was read. A count ngt cannot know whole (more than 100 threads, checks not all listed) is \"unknown\", with the floor it read. Everything fits in --max-bytes (32 KB by default): a section that does not fit is left out and named, never cut without a word.
+
+--format md (the default) prints Markdown: host text (titles, paths, names, bodies, logs) only inside fenced blocks whose first line and closing line name a word that is new in each run, never in a heading or a next command. --format json (or --json, --ndjson) prints records, as the other commands do. Hidden text in comments (HTML comments, <details>, `[//]: # (…)` comments) is left out and counted; --include-hidden keeps it. --trusted-only keeps only thread comments by the repo's owners, members and collaborators (GitHub's author association): it also drops bots and apps, and the PR author's own replies when GitHub ties the author to the repo as NONE or CONTRIBUTOR.";
+
+/// How `agent-context` prints its document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ContextFormat {
+    /// Markdown, host text in fenced blocks.
+    Md,
+    /// Records: meta, the summary, the next commands, each section, end.
+    Json,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct AgentContextArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// md: Markdown; json: records (also --json and --ndjson).
+    #[arg(long, value_enum, default_value_t = ContextFormat::Md)]
+    pub format: ContextFormat,
+    /// The budget for the whole document, in bytes (at least 8192).
+    #[arg(long, value_name = "BYTES", default_value_t = crate::threads::DEFAULT_MAX_BYTES)]
+    pub max_bytes: usize,
+    /// Only thread comments by the repo's owners, members and
+    /// collaborators (drops bots and outside authors).
+    #[arg(long)]
+    pub trusted_only: bool,
+    /// Keep hidden text in comments (HTML comments, <details>, `[//]: #`
+    /// comments).
+    #[arg(long)]
+    pub include_hidden: bool,
 }
 
 const MCP_HELP: &str = "Serve the agent commands as MCP tools on stdin and stdout.
 
-For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, pr_status, pr_threads, pr_overlap, xray_pr, ci_failures, activity, landed and search, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process. To add it to a client, run `ngt skill install`: it prints the line for each client.
+For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, xray_pr, ci_failures, activity, landed, search and sync, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process. To add it to a client, run `ngt skill install`: it prints the line for each client.
 
 A client started from the desktop can give ngt a shorter PATH than your shell has, without gh: then each tool that reads GitHub fails with an auth error. Start ngt by its absolute path (`command -v ngt`) and set PATH in the server's env to a list that holds gh, for example: claude mcp add --scope user -e PATH=\"$PATH\" ngt -- /opt/homebrew/bin/ngt mcp
 
@@ -347,10 +386,12 @@ pub struct DoctorArgs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum PrCommand {
-    /// List pull requests (TUI only for now).
+    /// A section's pull requests from the cache, each with its state.
+    #[command(long_about = PR_LIST_HELP)]
     List(PrListArgs),
-    /// Show one pull request (TUI only for now).
-    Show(PrShowArgs),
+    /// One pull request: its body, reviews and conversation.
+    #[command(long_about = PR_SHOW_HELP)]
+    Show(PrShowTextArgs),
     /// Why a pull request waits, and what blocks it.
     ///
     /// The TUI opens the PR; its Merge line says it. The CLI prints a
@@ -553,14 +594,41 @@ pub struct PrThreadsArgs {
     pub max_bytes: usize,
 }
 
+const PR_LIST_HELP: &str = "A section's pull requests from the cache, each with its state.
+
+Reads the cache: the rows the last sync of the section stored, newest update first. --mine lists your open PRs and --needs-review the PRs that ask for your review (the searches `ngt next` reads); --section names a saved section by its title; without one, the first section of the config. --sync reads the section from GitHub first (1 point for each 10 to 25 PRs). Each row has the fields of a `next` row (CI, review, mergeable, size, areas) and `head_at_ms`: the date GitHub gives the head commit. ngt says no PR is stale: compare that date with `meta.read_at_ms` yourself. --head-prefix keeps the PRs whose head branch starts with the text (agents' branches such as `copilot/`); a PR whose branch ngt does not know (a fork) is left out and counted. --limit N prints the first N rows; --fields keeps only those row fields.";
+
+const PR_SHOW_HELP: &str = "One pull request: its body, reviews and conversation.
+
+From the cache; --sync reads the PR from GitHub first (1 point). Prints the PR (state, branches, head, times), its body, each reviewer's latest approval or change request with its text (GitHub's latestOpinionatedReviews: reviews that only comment keep no text), and the last 50 comments of its conversation (not the review threads: see `pr threads`). Bodies are host text: cleaned, each cut at 4 KB (the PR body at 8 KB), and marked `hidden_markup` when they hold text a reader of the page does not see (HTML comments, <details>, `[//]: # (…)` comments). That hidden text is left out and counted (`hidden_left_out`); --include-hidden keeps it. --max-bytes (32 KB by default) is the budget for the text of the bodies: the PR body first, then reviews, then the newest comments; the end record counts what was left out.";
+
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct PrListArgs {
     /// Only pull requests that request your review.
     #[arg(long)]
     pub needs_review: bool,
+    /// Your open pull requests.
+    #[arg(long, conflicts_with_all = ["needs_review", "section"])]
+    pub mine: bool,
     /// The saved section with this title (case is ignored).
     #[arg(long, value_name = "TITLE", conflicts_with = "needs_review")]
     pub section: Option<String>,
+    /// Only PRs whose head branch starts with this text.
+    #[arg(long, value_name = "PREFIX")]
+    pub head_prefix: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PrShowTextArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// The budget for the text of the bodies, in bytes (at least 8192).
+    #[arg(long, value_name = "BYTES", default_value_t = crate::threads::DEFAULT_MAX_BYTES)]
+    pub max_bytes: usize,
+    /// Keep hidden text in bodies (HTML comments, <details>, `[//]: #`
+    /// comments).
+    #[arg(long)]
+    pub include_hidden: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
@@ -675,7 +743,7 @@ pub fn expand_alias(line: &str, aliases: &std::collections::BTreeMap<String, Str
 
 /// Commands that run only in a shell. The bar says so when one is run, and
 /// does not offer them (NEX-153).
-pub const SHELL_ONLY: &[&str] = &["schema", "watch", "skill", "mcp"];
+pub const SHELL_ONLY: &[&str] = &["schema", "watch", "skill", "mcp", "agent-context"];
 
 /// The bar's one-line help where the shell's does not fit the TUI, and
 /// whether the command writes (NEX-153): `(parent, name, help, write)`.
@@ -690,7 +758,7 @@ const BAR_ABOUT: &[(&str, &str, &str, bool)] = &[
     (
         "pr",
         "list",
-        "Go to the list, or to a section with --section",
+        "Go to the list, a --section, or your PRs with --mine",
         false,
     ),
     ("pr", "show", "Open a pull request", false),
@@ -775,8 +843,15 @@ pub fn bar_writes(parent: &str, name: &str) -> bool {
         .any(|(p, n, _, write)| *p == parent && *n == name && *write)
 }
 
-/// Flags the bar refuses (NEX-45): a write there opens its dialog.
-const SHELL_ONLY_FLAGS: &[&str] = &["confirm", "body_file"];
+/// Flags the bar refuses (NEX-45): a write there opens its dialog;
+/// `pr list --head-prefix` filters only in a shell (NEX-236).
+const SHELL_ONLY_FLAGS: &[&str] = &[
+    "confirm",
+    "body_file",
+    "head_prefix",
+    "max_bytes",
+    "include_hidden",
+];
 
 /// The parser behind the command bar, for completion and help. Shell-only
 /// commands and flags are hidden: they still parse, and the bar says
@@ -1100,13 +1175,17 @@ mod tests {
             parse_bar("pr list --needs-review").unwrap(),
             BarOutcome::Run(Command::Pr(PrCommand::List(PrListArgs {
                 needs_review: true,
-                section: None
+                mine: false,
+                section: None,
+                head_prefix: None
             })))
         );
         assert_eq!(
             parse_bar(r#"pr show "o/r#12""#).unwrap(),
-            BarOutcome::Run(Command::Pr(PrCommand::Show(PrShowArgs {
-                pr: "o/r#12".into()
+            BarOutcome::Run(Command::Pr(PrCommand::Show(PrShowTextArgs {
+                pr: "o/r#12".into(),
+                max_bytes: crate::threads::DEFAULT_MAX_BYTES,
+                include_hidden: false
             })))
         );
         // NEX-31: a `#` inside a word is not a comment.
@@ -1311,17 +1390,27 @@ mod tests {
         assert_eq!(write("pr approve o/r#2").pr, "o/r#2", "a given PR wins");
         assert_eq!(
             run("pr show", sel),
-            PrCommand::Show(PrShowArgs {
-                pr: "pr:gh:1:7".into()
+            PrCommand::Show(PrShowTextArgs {
+                pr: "pr:gh:1:7".into(),
+                max_bytes: crate::threads::DEFAULT_MAX_BYTES,
+                include_hidden: false
             })
         );
         assert_eq!(
             run("pr 123", None),
-            PrCommand::Show(PrShowArgs { pr: "123".into() })
+            PrCommand::Show(PrShowTextArgs {
+                pr: "123".into(),
+                max_bytes: crate::threads::DEFAULT_MAX_BYTES,
+                include_hidden: false
+            })
         );
         assert_eq!(
             run("pr o/r#5", None),
-            PrCommand::Show(PrShowArgs { pr: "o/r#5".into() })
+            PrCommand::Show(PrShowTextArgs {
+                pr: "o/r#5".into(),
+                max_bytes: crate::threads::DEFAULT_MAX_BYTES,
+                include_hidden: false
+            })
         );
         assert!(matches!(
             parse_bar_in("ci rerun", sel),
@@ -1351,7 +1440,9 @@ mod tests {
             run("pr list", sel),
             PrCommand::List(PrListArgs {
                 needs_review: false,
-                section: None
+                mine: false,
+                section: None,
+                head_prefix: None
             })
         );
         // The shell's grammar is unchanged.
@@ -1411,10 +1502,15 @@ mod tests {
             parse_bar("pr list --section 'My PRs'").unwrap(),
             BarOutcome::Run(Command::Pr(PrCommand::List(PrListArgs {
                 needs_review: false,
-                section: Some("My PRs".into())
+                mine: false,
+                section: Some("My PRs".into()),
+                head_prefix: None
             })))
         );
         assert!(parse_bar("pr list --section x --needs-review").is_err());
+        // NEX-236: --mine names one list, as the other two do.
+        assert!(parse_bar("pr list --mine --needs-review").is_err());
+        assert!(parse_bar("pr list --mine --section x").is_err());
         assert_eq!(
             parse_bar("sync").unwrap(),
             BarOutcome::Run(Command::Sync(SyncArgs::default()))

@@ -1126,6 +1126,9 @@ pub struct ReviewThread {
     pub comments_total: u64,
     /// Older comments left out: the thread alone did not fit the budget.
     pub comments_left_out: usize,
+    /// Comments `agent-context --trusted-only` left out (NEX-236); 0 in
+    /// `pr threads`.
+    pub comments_filtered: usize,
     pub comments: Vec<ThreadComment>,
     /// The last lines of the diff the thread was written on.
     pub hunk: String,
@@ -1399,6 +1402,438 @@ pub struct WatchEnd {
     pub elapsed_ms: u64,
 }
 
+// `ngt pr show` (NEX-236)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PrShowRecord {
+    Meta(PrShowMeta),
+    Pr(Box<PrShowPr>),
+    Body(PrBody),
+    Review(PrReview),
+    Comment(PrComment),
+    End(PrShowEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PrShowMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `owner/repo#n`.
+    pub pr: String,
+    /// The PR's stable ID (`pr:gh:<repo_id>:<number>`).
+    pub pr_id: String,
+    /// When the PR's detail (body, reviews, comments) was read.
+    pub synced_at_ms: Option<i64>,
+    /// The reviews GitHub counts: each writer's latest approval or change
+    /// request. `unknown`: not read (a detail stored before NEX-151).
+    pub reviews_total: OrUnknown<u64>,
+    /// The conversation comments GitHub counts. `unknown`: not read (a
+    /// detail stored before NEX-161).
+    pub comments_total: OrUnknown<u64>,
+    /// The comments the cache holds: GitHub's last 50.
+    pub comments_stored: usize,
+    pub max_bytes: usize,
+    /// `--include-hidden`: hidden text in bodies is kept.
+    pub include_hidden: bool,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PrShowPr {
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    /// `null`: the account was deleted.
+    pub author: Option<String>,
+    /// `user`, `bot`, or `unknown` (a deleted account).
+    pub author_kind: &'static str,
+    /// `open`, `closed` or `merged`.
+    pub state: &'static str,
+    pub draft: bool,
+    /// The branch the PR targets; `null`: not known.
+    pub base: Option<String>,
+    /// The head branch, when it is in the PR's own repo; `null`: a fork's
+    /// branch, or not known.
+    pub head_ref: Option<String>,
+    pub head: Option<String>,
+    pub labels: Vec<String>,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub trust: Trust,
+}
+
+/// The PR's description.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PrBody {
+    /// Cleaned line by line; at most 8 KB.
+    pub text: String,
+    pub truncated: bool,
+    /// The whole body's size, before the cut.
+    pub bytes_total: usize,
+    /// The raw body holds an HTML comment, `<details>` or a `[//]: #`
+    /// comment: text a reader of the page does not see. Treat it with
+    /// extra care.
+    pub hidden_markup: bool,
+    /// Hidden blocks left out of `text`; 0 with `--include-hidden`.
+    pub hidden_left_out: usize,
+    pub trust: Trust,
+}
+
+/// A reviewer's latest approval or change request, with its text.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PrReview {
+    pub author: Option<String>,
+    pub author_kind: &'static str,
+    /// GitHub's state, verbatim: `APPROVED` or `CHANGES_REQUESTED`.
+    pub state: String,
+    pub submitted_at_ms: Option<i64>,
+    /// Cleaned; at most 4 KB. `""`: the review has no text.
+    pub body: String,
+    pub body_truncated: bool,
+    pub hidden_markup: bool,
+    /// Hidden blocks left out of `body`; 0 with `--include-hidden`.
+    pub hidden_left_out: usize,
+    pub trust: Trust,
+}
+
+/// A comment of the PR's conversation (not on a line), oldest first.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PrComment {
+    pub id: u64,
+    pub author: Option<String>,
+    pub author_kind: &'static str,
+    pub created_at_ms: i64,
+    /// GitHub hid ("minimized") it; the text stays.
+    pub minimized: bool,
+    /// Why, as GitHub words it (`OUTDATED`, `spam`, …); only when hidden.
+    pub minimized_reason: Option<String>,
+    /// Cleaned; at most 4 KB.
+    pub body: String,
+    pub body_truncated: bool,
+    pub hidden_markup: bool,
+    /// Hidden blocks left out of `body`; 0 with `--include-hidden`.
+    pub hidden_left_out: usize,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PrShowEnd {
+    pub count: usize,
+    /// Text bytes printed (bodies), within `max_bytes`.
+    pub bytes: usize,
+    /// Reviews and comments the budget left out: the oldest go first.
+    pub reviews_left_out: usize,
+    pub comments_left_out: usize,
+    /// Hidden blocks left out of all bodies (`--include-hidden` keeps
+    /// them).
+    pub hidden_left_out: usize,
+    /// Something was left out or cut.
+    pub truncated: bool,
+    pub more: bool,
+    pub next: Option<String>,
+}
+
+// `ngt pr list` (NEX-236)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PrListRecord {
+    Meta(PrListMeta),
+    Pr(Box<PrListPr>),
+    End(OneEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PrListMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `section` (`--section`, or the config's first), `mine` or
+    /// `needs_review`.
+    pub list: &'static str,
+    /// The section's title: from the config, or ngt's name for a built-in
+    /// search.
+    pub section: String,
+    /// The section's last good sync; `null`: never synced.
+    pub synced_at_ms: Option<i64>,
+    pub complete: Option<bool>,
+    /// The error code of the last failed sync.
+    pub error: Option<String>,
+    /// Matches the host reported in the last good sync.
+    pub total: Option<u64>,
+    /// PRs the last good sync could not see (SAML SSO, OAuth app
+    /// restrictions).
+    pub hidden: Option<u64>,
+    /// The rows the cache holds for the section.
+    pub rows: usize,
+    /// `--head-prefix`, or `null`.
+    pub head_prefix: Option<String>,
+    /// With `--head-prefix`: rows whose head branch ngt does not know (a
+    /// fork's branch, or not read). Left out; they may match.
+    pub head_unknown: usize,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PrListPr {
+    pub id: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    pub author_kind: &'static str,
+    /// `open`, `closed` or `merged`.
+    pub state: &'static str,
+    pub draft: bool,
+    /// The branch the PR targets; `null`: not known.
+    pub base: Option<String>,
+    /// The head branch, when it is in the PR's own repo; `null`: a fork's
+    /// branch, or not known.
+    pub head_ref: Option<String>,
+    pub head: Option<String>,
+    /// The date GitHub gives the head commit (its committer date): a host
+    /// time, not when it was pushed (GitHub keeps no push time). `null`:
+    /// not known.
+    pub head_at_ms: Option<i64>,
+    /// The head's CI as the list shows it: `success`, `failure`,
+    /// `pending`, `error`, `expected`, `none` (no checks).
+    pub ci: OrUnknown<&'static str>,
+    /// GitHub's review decision: `approved`, `changes_requested` or
+    /// `review_required`. GitHub gives none also where a rule asks for an
+    /// approval: then `unknown`, and `approvals` and `changes_requested`
+    /// say what reviewers said.
+    pub review: OrUnknown<&'static str>,
+    pub approvals: Option<u64>,
+    pub changes_requested: Option<u64>,
+    /// GitHub's `mergeable` for the head, verbatim.
+    pub mergeable: OrUnknown<String>,
+    pub size: OrUnknown<Size>,
+    pub areas: OrUnknown<Areas>,
+    /// GitHub's `isReadByViewer` at the last sync (NEX-119).
+    pub read_by_viewer: Option<bool>,
+    pub updated_at_ms: i64,
+    /// When the row was read.
+    pub read_at_ms: i64,
+    /// The section's last sync did not list it (an incomplete sync
+    /// removes nothing): it may have left the section. When a sync last
+    /// listed it; `null`: the last sync did.
+    pub not_seen_since_ms: Option<i64>,
+    /// When its CI and review were read; `null`: never.
+    pub facts_read_at_ms: Option<i64>,
+    pub trust: Trust,
+}
+
+// `ngt agent-context` (NEX-236)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContextRecord {
+    Meta(ContextMeta),
+    Summary(Box<ContextSummary>),
+    Next(NextCommand),
+    /// Starts a section: the records after it, up to the next `section`
+    /// or `end`, are its own.
+    Section(ContextSection),
+    Status(Box<PrStatus>),
+    Thread(Box<ReviewThread>),
+    Annotation(CheckAnnotation),
+    Job(Box<FailedJob>),
+    Commits(Box<ContextCommits>),
+    Areas(ContextAreas),
+    Overlap(Box<ContextOverlap>),
+    End(ContextEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ContextMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `owner/repo#n`.
+    pub pr: String,
+    /// The PR's stable ID; the next commands use it.
+    pub pr_id: String,
+    /// When the PR's detail was read.
+    pub synced_at_ms: Option<i64>,
+    /// The budget for the whole document (`--max-bytes`).
+    pub max_bytes: usize,
+    /// `--trusted-only`: only thread comments by the repo's owners,
+    /// members and collaborators.
+    pub trusted_only: bool,
+    /// `--include-hidden`: hidden text in comments is kept.
+    pub include_hidden: bool,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// What the document holds, first.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ContextSummary {
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    /// `open`, `closed` or `merged`.
+    pub state: &'static str,
+    pub draft: bool,
+    /// As in `pr status`.
+    pub verdict: &'static str,
+    pub ci: OrUnknown<&'static str>,
+    pub review: OrUnknown<&'static str>,
+    /// Unresolved review threads; `unknown`: no detail, or GitHub has
+    /// more threads than the cache holds (it reads 100): then
+    /// `unresolved_threads_at_least` counts the ones held.
+    pub unresolved_threads: OrUnknown<usize>,
+    /// Unresolved threads among the ones the cache holds.
+    pub unresolved_threads_at_least: usize,
+    /// Failed checks read now (`--sync`); `unknown`: not read, or not
+    /// every check of the head was listed (then see
+    /// `failed_checks_at_least`).
+    pub failed_checks: OrUnknown<usize>,
+    /// Failed checks among the ones listed; `null`: not read.
+    pub failed_checks_at_least: Option<usize>,
+    /// Versions (pushes) of the PR; `unknown`: commits or versions not
+    /// read.
+    pub versions: OrUnknown<usize>,
+    /// I reviewed the PR (a submitted review); `unknown`: not known.
+    pub reviewed_by_me: OrUnknown<bool>,
+    /// The newest version holds commits pushed after my latest review
+    /// (`false` also when I never reviewed); `unknown`: not known.
+    pub new_since_my_review: OrUnknown<bool>,
+    /// Every section in order, also the ones left out.
+    pub sections: Vec<ContextSection>,
+    pub trust: Trust,
+}
+
+/// A command to run next, built from IDs only, never from host text.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct NextCommand {
+    pub command: String,
+    /// Why, as a code: `sync`, `files`, `more_threads`, `filtered`,
+    /// `ci_failures`, `commits`, `body`, `left_out`.
+    pub why: &'static str,
+}
+
+/// One section's state.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ContextSection {
+    /// `status`, `threads`, `ci_failures`, `commits`, `areas` or `overlap`.
+    pub name: &'static str,
+    /// `complete`; `cut` (`listed` of `total` shown); `filtered`
+    /// (`--trusted-only` left comments out); `stale` (read for an older
+    /// head); `partial` (a part is not read: see `why`); `unknown` (ngt
+    /// does not know); `not_read` (see `why`); `left_out` (it did not fit
+    /// the budget: `bytes` says how much it needs).
+    pub state: &'static str,
+    pub listed: Option<u64>,
+    pub total: Option<u64>,
+    /// When its data was read.
+    pub read_at_ms: Option<i64>,
+    /// The bytes it takes in the document.
+    pub bytes: usize,
+    /// Why it is not whole: `no_commits`, `not_synced` (read only with
+    /// `--sync`), `no_files`, `not_open`, `old_head`, `no_versions`,
+    /// `trusted_only`, `others_not_known` (other PRs' files not read),
+    /// `cut_list` (this PR has more than 100 files).
+    pub why: Option<&'static str>,
+}
+
+/// The PR's commits and versions (`xray pr`), in short.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ContextCommits {
+    pub listed: u64,
+    pub total: u64,
+    pub complete: bool,
+    /// The list is for the PR's head now; `false`: it is for an older
+    /// head (the section is `stale`).
+    pub current: OrUnknown<bool>,
+    /// When the list was read; `null`: not known.
+    pub read_at_ms: Option<i64>,
+    pub open_threads: u64,
+    /// How ngt told the pushes apart; `null`: versions not read.
+    pub push_boundaries: Option<String>,
+    pub force_pushes: Option<u64>,
+    /// Versions ngt knows, the newest in `versions`; `null`: not read (a
+    /// list stored before ngt read versions: the section is `partial`).
+    pub versions_total: Option<usize>,
+    pub versions: Vec<ContextVersion>,
+    pub trust: Trust,
+}
+
+/// One version (push) of the PR.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ContextVersion {
+    pub number: Option<u64>,
+    /// How it came, as in `xray pr`.
+    pub how: String,
+    pub head: String,
+    pub pushed_at_ms: Option<i64>,
+    pub commits: u64,
+    pub ci: OrUnknown<String>,
+    pub my_review: bool,
+    pub new_since_my_review: OrUnknown<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ContextAreas {
+    pub areas: Areas,
+    pub trust: Trust,
+}
+
+/// Open PRs on the same repo and base that change the same files.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ContextOverlap {
+    pub base: String,
+    /// The most shared files first; at most 10.
+    pub prs: Vec<ContextOverlapPr>,
+    pub prs_total: usize,
+    /// Other open PRs on the base whose files are known, and not known.
+    pub compared: usize,
+    pub not_known: usize,
+    /// This PR's own file list is complete.
+    pub complete: bool,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ContextOverlapPr {
+    pub id: String,
+    pub number: u64,
+    pub title: String,
+    /// The shared files; at most 10.
+    pub paths: Vec<String>,
+    pub paths_total: usize,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ContextEnd {
+    pub count: usize,
+    /// The document's bytes in this format.
+    pub bytes: usize,
+    /// A section is cut or left out.
+    pub truncated: bool,
+    /// Sections that did not fit.
+    pub left_out: Vec<&'static str>,
+    /// Hidden blocks (HTML comments, `<details>`) left out of comments.
+    pub hidden_left_out: usize,
+    /// Thread comments `--trusted-only` left out: their author's tie to
+    /// the repo is not `OWNER`, `MEMBER` or `COLLABORATOR`.
+    pub untrusted_left_out: usize,
+    /// Thread comments `--trusted-only` left out because their author's
+    /// tie to the repo is not known (stored before ngt read it).
+    pub unknown_association_left_out: usize,
+    pub more: bool,
+    pub next: Option<String>,
+}
+
 /// A record as the printers take it: keys sorted.
 pub fn value(record: impl Serialize) -> serde_json::Value {
     serde_json::to_value(record).expect("records hold only strings, numbers and lists")
@@ -1413,8 +1848,11 @@ pub const COMMANDS: &[&str] = &[
     "search",
     "next",
     "pr status",
+    "pr show",
+    "pr list",
     "pr overlap",
     "pr threads",
+    "agent-context",
     "xray pr",
     "ci rerun",
     "ci failures",
@@ -1475,6 +1913,9 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "search" => generator().into_root_schema_for::<SearchRecord>(),
         "next" => generator().into_root_schema_for::<NextRecord>(),
         "pr status" => generator().into_root_schema_for::<PrStatusRecord>(),
+        "pr show" => generator().into_root_schema_for::<PrShowRecord>(),
+        "pr list" => generator().into_root_schema_for::<PrListRecord>(),
+        "agent-context" => generator().into_root_schema_for::<ContextRecord>(),
         "pr overlap" => generator().into_root_schema_for::<OverlapRecord>(),
         "pr threads" => generator().into_root_schema_for::<ThreadsRecord>(),
         "xray pr" => generator().into_root_schema_for::<XrayRecord>(),
@@ -1800,6 +2241,7 @@ mod tests {
             ("activity", &["event"][..]),
             ("search", &["pr", "commit"]),
             ("landed", &["landed"]),
+            ("pr list", &["pr"]),
         ] {
             let root = schema_of(command).unwrap().to_value();
             let mut fields = std::collections::BTreeSet::new();

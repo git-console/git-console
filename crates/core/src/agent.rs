@@ -121,6 +121,33 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "id", "seq", "repo", "kind", "ref", "before", "after", "actor", "at", "at_ms", "pr",
             "commits", "trust",
         ],
+        "pr list" => &[
+            "id",
+            "repo",
+            "number",
+            "title",
+            "author",
+            "author_kind",
+            "state",
+            "draft",
+            "base",
+            "head_ref",
+            "head",
+            "head_at_ms",
+            "ci",
+            "review",
+            "approvals",
+            "changes_requested",
+            "mergeable",
+            "size",
+            "areas",
+            "read_by_viewer",
+            "updated_at_ms",
+            "read_at_ms",
+            "not_seen_since_ms",
+            "facts_read_at_ms",
+            "trust",
+        ],
         "search" => &[
             "id",
             "repo",
@@ -820,7 +847,7 @@ pub fn next_row(
 }
 
 /// Where the PR changes, from its file list for the head (NEX-173).
-fn areas_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<r::Areas> {
+pub(crate) fn areas_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<r::Areas> {
     use crate::files::Area;
     let Some(a) = d.and_then(|d| d.areas.as_ref()) else {
         return OrUnknown::UNKNOWN;
@@ -939,14 +966,14 @@ pub fn overlap_end(rows: usize) -> Value {
 }
 
 /// GitHub's `mergeable` as it says it (NEX-160).
-fn mergeable_record(m: Option<(ngt_proto::Mergeable, i64)>) -> OrUnknown<String> {
+pub(crate) fn mergeable_record(m: Option<(ngt_proto::Mergeable, i64)>) -> OrUnknown<String> {
     m.map_or(OrUnknown::UNKNOWN, |(m, _)| {
         OrUnknown::Known(m.as_str().to_ascii_uppercase())
     })
 }
 
 /// The PR's size for its head (NEX-160).
-fn size_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<r::Size> {
+pub(crate) fn size_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<r::Size> {
     d.and_then(|d| d.size).map_or(OrUnknown::UNKNOWN, |s| {
         OrUnknown::Known(r::Size {
             additions: s.additions,
@@ -985,6 +1012,14 @@ pub fn verdict_code(state: ngt_proto::PrState, verdict: &crate::merge::Verdict) 
 /// and the facts they come from. What ngt does not know for the PR's
 /// head is `"unknown"`, never a guess.
 pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Value {
+    value(PrStatusRecord::PrStatus(Box::new(pr_status_row(
+        pr, now_ms, vis,
+    ))))
+}
+
+/// The `pr status` row as its type: `agent-context` holds it too
+/// (NEX-236).
+pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> r::PrStatus {
     use crate::merge;
     use crate::review::ReviewNow;
     use ngt_proto::{PrState, ReviewDecision};
@@ -1001,7 +1036,7 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Va
         .and_then(|d| d.merge.as_ref());
     let known = |v: Option<&String>| v.map_or(OrUnknown::UNKNOWN, |v| OrUnknown::Known(clean(v)));
     let rules = facts.and_then(|f| f.rules.as_ref());
-    value(PrStatusRecord::PrStatus(Box::new(r::PrStatus {
+    r::PrStatus {
         id: s.id.to_string(),
         repo: clean(&s.pr_ref.full_name),
         number: s.id.number,
@@ -1060,7 +1095,7 @@ pub fn pr_status(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -> Va
         }),
         checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
         trust: Trust::host_text(vis.of_id(s.id.repo_db_id)),
-    })))
+    }
 }
 
 #[cfg(test)]
@@ -1839,52 +1874,7 @@ pub fn threads_records(
         trust,
     })];
     for t in &shown.threads {
-        let th = &t.thread;
-        out.push(T::Thread(Box::new(r::ReviewThread {
-            id: th.node_id.clone(),
-            path: clean(&th.path),
-            line: th.line,
-            original_line: th.original_line,
-            start_line: th.start_line,
-            side: th.diff_side.as_deref().map(clean),
-            resolved: th.is_resolved,
-            outdated: th.is_outdated,
-            viewer_can_resolve: th
-                .viewer_can_resolve
-                .map_or(OrUnknown::UNKNOWN, OrUnknown::Known),
-            viewer_can_unresolve: th
-                .viewer_can_unresolve
-                .map_or(OrUnknown::UNKNOWN, OrUnknown::Known),
-            comments_total: th.comments_total,
-            comments_left_out: t.comments_left_out,
-            comments: t
-                .comments
-                .iter()
-                .map(|c| r::ThreadComment {
-                    id: c.comment.db_id,
-                    author: c.comment.author_login.as_deref().map(clean),
-                    author_kind: match (&c.comment.author_login, c.comment.author_is_bot) {
-                        (None, _) => "unknown",
-                        (Some(_), true) => "bot",
-                        (Some(_), false) => "user",
-                    },
-                    association: c
-                        .comment
-                        .author_association
-                        .as_deref()
-                        .map_or(OrUnknown::UNKNOWN, |a| OrUnknown::Known(clean(a))),
-                    created_at_ms: c.comment.created_at_ms,
-                    new: c.new,
-                    body: c.body.clone(),
-                    body_truncated: c.body_truncated,
-                    hidden_markup: c.hidden_markup,
-                })
-                .collect(),
-            hunk: t.hunk.clone(),
-            hunk_truncated: t.hunk_truncated,
-            hidden_chars: t.hunk_hidden,
-            trust,
-        })));
+        out.push(T::Thread(Box::new(thread_record(t, trust))));
     }
     out.push(T::End(r::ThreadsEnd {
         count: shown.threads.len(),
@@ -1894,6 +1884,58 @@ pub fn threads_records(
         next: shown.next.map(|c| c.encode()),
     }));
     out.into_iter().map(value).collect()
+}
+
+/// One `thread` record of `pr threads`; `agent-context` holds it too
+/// (NEX-236).
+pub fn thread_record(t: &crate::threads::ShownThread, trust: Trust) -> r::ReviewThread {
+    let th = &t.thread;
+    r::ReviewThread {
+        id: th.node_id.clone(),
+        path: clean(&th.path),
+        line: th.line,
+        original_line: th.original_line,
+        start_line: th.start_line,
+        side: th.diff_side.as_deref().map(clean),
+        resolved: th.is_resolved,
+        outdated: th.is_outdated,
+        viewer_can_resolve: th
+            .viewer_can_resolve
+            .map_or(OrUnknown::UNKNOWN, OrUnknown::Known),
+        viewer_can_unresolve: th
+            .viewer_can_unresolve
+            .map_or(OrUnknown::UNKNOWN, OrUnknown::Known),
+        comments_total: th.comments_total,
+        comments_left_out: t.comments_left_out,
+        comments_filtered: t.comments_filtered,
+        comments: t
+            .comments
+            .iter()
+            .map(|c| r::ThreadComment {
+                id: c.comment.db_id,
+                author: c.comment.author_login.as_deref().map(clean),
+                author_kind: match (&c.comment.author_login, c.comment.author_is_bot) {
+                    (None, _) => "unknown",
+                    (Some(_), true) => "bot",
+                    (Some(_), false) => "user",
+                },
+                association: c
+                    .comment
+                    .author_association
+                    .as_deref()
+                    .map_or(OrUnknown::UNKNOWN, |a| OrUnknown::Known(clean(a))),
+                created_at_ms: c.comment.created_at_ms,
+                new: c.new,
+                body: c.body.clone(),
+                body_truncated: c.body_truncated,
+                hidden_markup: c.hidden_markup,
+            })
+            .collect(),
+        hunk: t.hunk.clone(),
+        hunk_truncated: t.hunk_truncated,
+        hidden_chars: t.hunk_hidden,
+        trust,
+    }
 }
 
 /// Host text in `xray pr` records (NEX-33).
@@ -2241,6 +2283,33 @@ pub async fn read_failures<P: crate::provider::Provider>(
     })
 }
 
+/// `ngt agent-context --sync` (NEX-236): read the PR's detail and CI
+/// failures (`read_failures`, one detail read), then its commits
+/// (`xray::read_commits`) and its first 100 changed files (the areas and
+/// the overlap read them; 1 point), and store them. The failures are not
+/// stored: they go into this run's document only. A failure stops
+/// before the next read.
+pub async fn read_context<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+    max_bytes: usize,
+    clock: crate::session::Clock,
+) -> Result<FailuresReport> {
+    let report = read_failures(provider, cache, target, max_bytes, clock).await?;
+    let pr = cache
+        .get_pr(report.pr_id.clone())
+        .await?
+        .ok_or_else(not_stored)?;
+    crate::xray::read_commits(provider, cache, &pr.summary.id, &pr.node_id, clock).await?;
+    let started = clock();
+    let lists = provider
+        .pr_files(std::slice::from_ref(&pr.node_id), started)
+        .await?;
+    cache.record_pr_files(lists).await?;
+    Ok(report)
+}
+
 /// The records of `ngt ci failures`: `meta`, each kept annotation, one
 /// `job` per failed check, and `end`.
 pub fn failures_records(
@@ -2251,15 +2320,6 @@ pub fn failures_records(
 ) -> Vec<Value> {
     use crate::records::FailuresRecord as F;
     let trust = Trust::host_text(vis.of_name(&report.pr_ref.full_name));
-    let failure = |f: &Failed| r::Failure {
-        code: f.code.as_str(),
-        message: clean(&f.message),
-    };
-    let window = |w: &crate::failures::Window| r::LogWindow {
-        from_line: w.from_line,
-        to_line: w.to_line,
-        text: w.text.clone(),
-    };
     let mut out = vec![F::Meta(r::FailuresMeta {
         schema: SCHEMA,
         command: "ci failures",
@@ -2276,54 +2336,13 @@ pub fn failures_records(
     })];
     let mut annotations = 0;
     for job in &report.jobs {
-        let check = clean(&job.read.check.name);
-        for a in &job.annotations {
+        for a in annotation_records(job, trust) {
             annotations += 1;
-            out.push(F::Annotation(r::CheckAnnotation {
-                check: check.clone(),
-                job_id: job.read.job_id,
-                path: clean(&a.path),
-                line: a.start_line,
-                end_line: a.end_line,
-                level: clean(&a.level),
-                title: clean(&a.title),
-                message: clean(&a.message),
-                trust,
-            }));
+            out.push(F::Annotation(a));
         }
     }
     for job in &report.jobs {
-        let c = &job.read.check;
-        let (log, log_error) = match (&job.read.log, job.read.skipped) {
-            (_, true) => ("not_read", None),
-            (None, false) => ("none", None),
-            (Some(Ok(_)), false) => ("read", None),
-            (Some(Err(f)), false) => ("failed", Some(failure(f))),
-        };
-        let e = job.excerpt.as_ref();
-        out.push(F::Job(Box::new(r::FailedJob {
-            check: clean(&c.name),
-            workflow: c.workflow.as_deref().map(clean),
-            job_id: job.read.job_id,
-            conclusion: c
-                .conclusion
-                .clone()
-                .unwrap_or_else(|| crate::checks::raw(c)),
-            url: c.url.as_deref().map(clean),
-            log,
-            log_error,
-            annotations_error: match &job.read.annotations {
-                Some(Err(f)) => Some(failure(f)),
-                _ => None,
-            },
-            bytes_total: job.log_total,
-            bytes_skipped: job.log_skipped,
-            lines_total: e.map(|e| e.lines_total),
-            windows: e.map_or_else(Vec::new, |e| e.windows.iter().map(window).collect()),
-            tail: e.and_then(|e| e.tail.as_ref()).map(window),
-            truncated: e.is_some_and(|e| e.truncated),
-            trust,
-        })));
+        out.push(F::Job(Box::new(failed_job_record(job, trust))));
     }
     out.push(F::End(r::FailuresEnd {
         jobs: report.jobs.len(),
@@ -2332,6 +2351,426 @@ pub fn failures_records(
         truncated: report.truncated,
     }));
     out.into_iter().map(value).collect()
+}
+
+/// The `annotation` records of one failed job (`ci failures`;
+/// `agent-context` holds them too, NEX-236).
+pub fn annotation_records(job: &crate::failures::JobOut, trust: Trust) -> Vec<r::CheckAnnotation> {
+    let check = clean(&job.read.check.name);
+    job.annotations
+        .iter()
+        .map(|a| r::CheckAnnotation {
+            check: check.clone(),
+            job_id: job.read.job_id,
+            path: clean(&a.path),
+            line: a.start_line,
+            end_line: a.end_line,
+            level: clean(&a.level),
+            title: clean(&a.title),
+            message: clean(&a.message),
+            trust,
+        })
+        .collect()
+}
+
+/// The `job` record of one failed check (`ci failures`; `agent-context`
+/// holds it too, NEX-236).
+pub fn failed_job_record(job: &crate::failures::JobOut, trust: Trust) -> r::FailedJob {
+    let failure = |f: &Failed| r::Failure {
+        code: f.code.as_str(),
+        message: clean(&f.message),
+    };
+    let window = |w: &crate::failures::Window| r::LogWindow {
+        from_line: w.from_line,
+        to_line: w.to_line,
+        text: w.text.clone(),
+    };
+    let c = &job.read.check;
+    let (log, log_error) = match (&job.read.log, job.read.skipped) {
+        (_, true) => ("not_read", None),
+        (None, false) => ("none", None),
+        (Some(Ok(_)), false) => ("read", None),
+        (Some(Err(f)), false) => ("failed", Some(failure(f))),
+    };
+    let e = job.excerpt.as_ref();
+    r::FailedJob {
+        check: clean(&c.name),
+        workflow: c.workflow.as_deref().map(clean),
+        job_id: job.read.job_id,
+        conclusion: c
+            .conclusion
+            .clone()
+            .unwrap_or_else(|| crate::checks::raw(c)),
+        url: c.url.as_deref().map(clean),
+        log,
+        log_error,
+        annotations_error: match &job.read.annotations {
+            Some(Err(f)) => Some(failure(f)),
+            _ => None,
+        },
+        bytes_total: job.log_total,
+        bytes_skipped: job.log_skipped,
+        lines_total: e.map(|e| e.lines_total),
+        windows: e.map_or_else(Vec::new, |e| e.windows.iter().map(window).collect()),
+        tail: e.and_then(|e| e.tail.as_ref()).map(window),
+        truncated: e.is_some_and(|e| e.truncated),
+        trust,
+    }
+}
+
+/// `user`, `bot`, or `unknown` (a deleted account): the host's own type
+/// (NEX-80).
+fn author_kind(login: Option<&String>, bot: bool) -> &'static str {
+    match (login, bot) {
+        (None, _) => "unknown",
+        (Some(_), true) => "bot",
+        (Some(_), false) => "user",
+    }
+}
+
+// `ngt pr show` (NEX-236): a PR's body, reviews and conversation.
+
+/// Host text in `pr show` records.
+pub const UNTRUSTED_PR_SHOW: &[&str] = &[
+    "repo",
+    "title",
+    "author",
+    "base",
+    "head_ref",
+    "labels",
+    "text",
+    "body",
+    "minimized_reason",
+];
+
+/// A PR body is cut here; review and comment bodies at
+/// `threads::BODY_MAX`.
+pub const PR_BODY_MAX: usize = 8 * 1024;
+
+/// A body as printed: its hidden text left out unless `include_hidden`
+/// (NEX-236), cleaned line by line, cut at `max`; and the hidden blocks
+/// left out.
+fn shown_body(raw: &str, max: usize, include_hidden: bool) -> (String, bool, usize) {
+    use crate::threads::{clean_lines, cut, strip_hidden};
+    let (visible, hidden) = if include_hidden {
+        (raw.to_owned(), 0)
+    } else {
+        strip_hidden(raw)
+    };
+    let (text, truncated) = cut(&clean_lines(&visible, clean), max);
+    (text, truncated, hidden)
+}
+
+/// The records of `ngt pr show`: `meta`, the `pr`, its `body`, each
+/// `review` with its text, each `comment` of the conversation (oldest
+/// first), and `end`. The body comes first, then reviews, then the
+/// newest comments, while they fit in `max_bytes` (their text bytes);
+/// `end` counts what was left out. Hidden text in bodies is left out and
+/// counted unless `include_hidden`.
+pub fn pr_show_records(
+    account: &str,
+    pr: &crate::cache::PrView,
+    (max_bytes, include_hidden): (usize, bool),
+    now_ms: i64,
+    vis: &Visibility,
+) -> Vec<Value> {
+    use crate::records::PrShowRecord as S;
+    use crate::threads::{BODY_MAX, hides_markup};
+    let s = &pr.summary;
+    let trust = Trust::host_text(vis.of_id(s.id.repo_db_id));
+    let detail = pr.detail.as_ref();
+    let opinions = detail.and_then(|d| d.opinions.as_ref());
+    let conversation = detail.and_then(|d| d.conversation.as_ref());
+    let row = s.details.as_ref();
+    let mut out = vec![S::Meta(r::PrShowMeta {
+        schema: SCHEMA,
+        command: "pr show",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        pr: s.pr_ref.to_string(),
+        pr_id: s.id.to_string(),
+        synced_at_ms: detail.map(|d| d.fetched_at_ms),
+        reviews_total: opinions.map_or(OrUnknown::UNKNOWN, |o| OrUnknown::Known(o.total)),
+        comments_total: conversation.map_or(OrUnknown::UNKNOWN, |c| OrUnknown::Known(c.total)),
+        comments_stored: conversation.map_or(0, |c| c.comments.len()),
+        max_bytes,
+        include_hidden,
+        untrusted_fields: UNTRUSTED_PR_SHOW,
+        trust,
+    })];
+    out.push(S::Pr(Box::new(r::PrShowPr {
+        id: s.id.to_string(),
+        repo: clean(&s.pr_ref.full_name),
+        number: s.id.number,
+        title: clean(&s.title),
+        author: s.author_login.as_deref().map(clean),
+        author_kind: author_kind(s.author_login.as_ref(), s.author_is_bot),
+        state: s.state.as_str(),
+        draft: s.is_draft,
+        base: row.and_then(|d| d.base_ref.as_deref()).map(clean),
+        head_ref: row.and_then(|d| d.head_ref.as_deref()).map(clean),
+        head: row.and_then(|d| d.head_sha.clone()),
+        labels: s.labels.iter().map(|l| clean(&l.name)).collect(),
+        created_at_ms: s.created_at_ms,
+        updated_at_ms: s.updated_at_ms,
+        trust,
+    })));
+    let (text, truncated, hidden) =
+        shown_body(&pr.body, PR_BODY_MAX.min(max_bytes), include_hidden);
+    let mut bytes = text.len();
+    let mut cut_any = truncated;
+    let mut hidden_left_out = hidden;
+    out.push(S::Body(r::PrBody {
+        text,
+        truncated,
+        bytes_total: pr.body.len(),
+        hidden_markup: hides_markup(&pr.body),
+        hidden_left_out: hidden,
+        trust,
+    }));
+    let mut reviews_left_out = 0;
+    for review in opinions.map_or(&[][..], |o| &o.reviews[..]) {
+        let raw = review.body.as_deref().unwrap_or_default();
+        let (body, body_truncated, hidden) = shown_body(raw, BODY_MAX, include_hidden);
+        if reviews_left_out > 0 || bytes + body.len() > max_bytes {
+            reviews_left_out += 1;
+            continue;
+        }
+        bytes += body.len();
+        cut_any |= body_truncated;
+        hidden_left_out += hidden;
+        out.push(S::Review(r::PrReview {
+            author: review.author_login.as_deref().map(clean),
+            author_kind: author_kind(review.author_login.as_ref(), review.author_is_bot),
+            state: clean(&review.state),
+            submitted_at_ms: review.submitted_at_ms,
+            body,
+            body_truncated,
+            hidden_markup: hides_markup(raw),
+            hidden_left_out: hidden,
+            trust,
+        }));
+    }
+    // The newest comments that fit, printed oldest first: no gap between
+    // the comments shown.
+    let comments = conversation.map_or(&[][..], |c| &c.comments[..]);
+    let mut shown = Vec::new();
+    for c in comments.iter().rev() {
+        let (body, body_truncated, hidden) = shown_body(&c.body, BODY_MAX, include_hidden);
+        if bytes + body.len() > max_bytes {
+            break;
+        }
+        bytes += body.len();
+        cut_any |= body_truncated;
+        hidden_left_out += hidden;
+        shown.push(S::Comment(r::PrComment {
+            id: c.db_id,
+            author: c.author_login.as_deref().map(clean),
+            author_kind: author_kind(c.author_login.as_ref(), c.author_is_bot),
+            created_at_ms: c.created_at_ms,
+            minimized: c.minimized,
+            minimized_reason: c.minimized_reason.as_deref().map(clean),
+            body,
+            body_truncated,
+            hidden_markup: hides_markup(&c.body),
+            hidden_left_out: hidden,
+            trust,
+        }));
+    }
+    let comments_left_out = comments.len() - shown.len();
+    out.extend(shown.into_iter().rev());
+    out.push(S::End(r::PrShowEnd {
+        count: out.len() - 1,
+        bytes,
+        reviews_left_out,
+        comments_left_out,
+        hidden_left_out,
+        truncated: cut_any || reviews_left_out > 0 || comments_left_out > 0,
+        more: false,
+        next: None,
+    }));
+    out.into_iter().map(value).collect()
+}
+
+// `ngt pr list` (NEX-236): a section's cached rows.
+
+/// Host text in `pr list` records.
+pub const UNTRUSTED_PR_LIST: &[&str] = &["repo", "title", "author", "base", "head_ref", "areas"];
+
+/// The head's CI as its code (`PrDetailsView::ci` at `now_ms`).
+fn ci_code(row: Option<&crate::cache::PrDetailsView>, now_ms: i64) -> OrUnknown<&'static str> {
+    row.map_or(OrUnknown::UNKNOWN, |r| match r.ci(now_ms) {
+        crate::ci::CiNow::Known(None) => OrUnknown::Known("none"),
+        crate::ci::CiNow::Known(Some(c)) => OrUnknown::Known(c.as_str()),
+        crate::ci::CiNow::Unknown(_) => OrUnknown::UNKNOWN,
+    })
+}
+
+/// GitHub's review decision as its code; no decision is `unknown`
+/// (NEX-168): only the PR's detail can say "none".
+fn review_code(row: Option<&crate::cache::PrDetailsView>) -> OrUnknown<&'static str> {
+    use crate::review::ReviewNow;
+    use ngt_proto::ReviewDecision;
+    match row.map_or(ReviewNow::Unknown, |r| r.review_now()) {
+        ReviewNow::Decision(d) => OrUnknown::Known(match d {
+            ReviewDecision::Approved => "approved",
+            ReviewDecision::ChangesRequested => "changes_requested",
+            ReviewDecision::ReviewRequired => "review_required",
+        }),
+        ReviewNow::NoDecision(_) | ReviewNow::Unknown => OrUnknown::UNKNOWN,
+    }
+}
+
+/// Which list `pr list` printed, and the section it read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListOf {
+    /// `section`, `mine` or `needs_review`.
+    pub list: &'static str,
+    pub title: String,
+    pub head_prefix: Option<String>,
+}
+
+/// The list `pr list` names, and the section it reads: `--mine` and
+/// `--needs-review` are `next`'s built-in searches; `--section` a
+/// configured section by its title (any case); without one, the first
+/// configured section. A title not configured is a usage error that
+/// names the titles.
+pub fn list_section(
+    args: &crate::grammar::PrListArgs,
+    sections: &[crate::session::Section],
+) -> Result<(ListOf, crate::session::Section)> {
+    use crate::next::Source;
+    let head_prefix = args.head_prefix.clone();
+    let of = |list, section: &crate::session::Section| {
+        (
+            ListOf {
+                list,
+                title: section.title.clone(),
+                head_prefix: head_prefix.clone(),
+            },
+            section.clone(),
+        )
+    };
+    if args.mine {
+        return Ok(of("mine", &Source::Mine.section()));
+    }
+    if args.needs_review {
+        return Ok(of("needs_review", &Source::ReviewRequested.section()));
+    }
+    let titles = || {
+        sections
+            .iter()
+            .map(|s| s.title.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match &args.section {
+        Some(title) => sections
+            .iter()
+            .find(|s| s.title.eq_ignore_ascii_case(title.trim()))
+            .map(|s| of("section", s))
+            .ok_or_else(|| {
+                Error::Usage(format!(
+                    "no section `{}`; sections: {}",
+                    clean(title),
+                    titles()
+                ))
+            }),
+        None => sections.first().map(|s| of("section", s)).ok_or_else(|| {
+            Error::Usage(
+                "the config has no section: name one with --section, or use --mine or \
+                 --needs-review"
+                    .into(),
+            )
+        }),
+    }
+}
+
+/// The `meta` record of `pr list`. `rows`: the PRs printed;
+/// `head_unknown`: the rows `--head-prefix` could not test.
+pub fn pr_list_meta(
+    account: &str,
+    of: &ListOf,
+    view: &crate::cache::SectionView,
+    rows: &[&crate::cache::PrSummary],
+    head_unknown: usize,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Value {
+    let sync = view.sync.as_ref();
+    value(r::PrListRecord::Meta(r::PrListMeta {
+        schema: SCHEMA,
+        command: "pr list",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        list: of.list,
+        section: clean(&of.title),
+        synced_at_ms: sync.and_then(|s| s.last_synced_at_ms),
+        complete: sync.and_then(|s| s.complete),
+        error: sync
+            .and_then(|s| s.last_error.as_ref())
+            .map(|e| e.code.clone()),
+        total: sync.and_then(|s| s.total),
+        hidden: sync.and_then(|s| s.hidden.as_ref()).map(|h| h.count),
+        rows: view.prs.len(),
+        head_prefix: of.head_prefix.as_deref().map(clean),
+        head_unknown,
+        untrusted_fields: UNTRUSTED_PR_LIST,
+        trust: Trust::strictest(
+            rows.iter()
+                .map(|p| Trust::host_text(vis.of_id(p.id.repo_db_id))),
+        ),
+    }))
+}
+
+/// One row of `pr list`: the PR as the list shows it. `synced_at_ms`:
+/// the section's last good sync, to tell a row it did not list.
+pub fn pr_list_row(
+    pr: &crate::cache::PrSummary,
+    synced_at_ms: Option<i64>,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Value {
+    let row = pr.details.as_ref();
+    value(r::PrListRecord::Pr(Box::new(r::PrListPr {
+        id: pr.id.to_string(),
+        repo: clean(&pr.pr_ref.full_name),
+        number: pr.id.number,
+        title: clean(&pr.title),
+        author: pr.author_login.as_deref().map(clean),
+        author_kind: author_kind(pr.author_login.as_ref(), pr.author_is_bot),
+        state: pr.state.as_str(),
+        draft: pr.is_draft,
+        base: row.and_then(|d| d.base_ref.as_deref()).map(clean),
+        head_ref: row.and_then(|d| d.head_ref.as_deref()).map(clean),
+        head: row.and_then(|d| d.head_sha.clone()),
+        head_at_ms: row.and_then(|d| d.head_at_ms),
+        ci: ci_code(row, now_ms),
+        review: review_code(row),
+        approvals: row.and_then(|r| r.opinions).map(|o| o.approved),
+        changes_requested: row.and_then(|r| r.opinions).map(|o| o.changes_requested),
+        mergeable: mergeable_record(crate::merge::mergeable(pr, None)),
+        size: size_record(row),
+        areas: areas_record(row),
+        read_by_viewer: row.and_then(|d| d.read_by_viewer),
+        updated_at_ms: pr.updated_at_ms,
+        read_at_ms: pr.fetched_at_ms,
+        not_seen_since_ms: match (pr.seen_ms, synced_at_ms) {
+            (Some(seen), Some(synced)) if seen < synced => Some(seen),
+            _ => None,
+        },
+        facts_read_at_ms: row.map(|d| d.fetched_at_ms),
+        trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
+    })))
+}
+
+/// The `end` record of `pr list`: `more` when `--limit` cut the list.
+pub fn pr_list_end(count: usize, more: bool) -> Value {
+    value(r::PrListRecord::End(r::OneEnd {
+        count,
+        more,
+        next: None,
+    }))
 }
 
 #[cfg(test)]

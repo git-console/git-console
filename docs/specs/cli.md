@@ -7,7 +7,7 @@ additive-only after 1.0.
 ## Output
 
 - Human text on a terminal. JSON when `--json` is given or stdout is not a
-  terminal. An output flag without a command is a usage error. `--ndjson` (`activity`, `landed`, `search`, `next`, `pr status`, `pr threads`, `pr overlap`, `xray pr`, `ci rerun`, `ci failures`, `sync`): one JSON record per line.
+  terminal. An output flag without a command is a usage error. `--ndjson` (`activity`, `landed`, `search`, `next`, `pr status`, `pr show`, `pr list`, `pr threads`, `pr overlap`, `xray pr`, `agent-context`, `ci rerun`, `ci failures`, `sync`): one JSON record per line. `agent-context` prints Markdown by default, also when stdout is not a terminal: `--format json`, `--json` or `--ndjson` print its records.
 - **Agent mode** (NEX-82, NEX-164): when a variable that only AI coding
   agents set is present (`AI_AGENT` or `AGENT` with a name of letters,
   digits, `-` and `_`; `CODEX_SANDBOX`, `CODEX_CI`, `CODEX_THREAD_ID`;
@@ -89,9 +89,11 @@ Help and usage errors (NEX-153):
 - A missing argument names the argument and gives a one-line usage:
   `missing argument: <PR>; usage: ngt pr show <PR>` (in the TUI without
   `ngt`).
-- The `:` bar does not offer `schema`, `watch` and `skill`: they run in a shell.
-  Typed, they say so. It does not offer `--confirm` and `--body-file`
-  either. `doctor` runs in the TUI too (see below).
+- The `:` bar does not offer `schema`, `watch`, `skill`, `mcp` and
+  `agent-context`: they run in a shell. Typed, they say so. It does not
+  offer `--confirm`, `--body-file`, `--max-bytes` and `pr list
+  --head-prefix` either (NEX-236): typed, `--head-prefix` says it is for
+  the shell, and `--max-bytes` changes nothing there. `doctor` runs in the TUI too (see below).
 - The bar's one-line help for `pr`, `ci rerun`, `ci failures` and
   `doctor` says what the command does in the TUI. Write commands carry a
   `write` tag in the popup. When the next word is an argument, the popup
@@ -307,13 +309,14 @@ something on or off (Ctrl-D drafts; founder, 2026-10-05, as in k9s).
 
 | Command | TUI `:` bar | CLI |
 |---|---|---|
-| `pr list [--needs-review \| --section <TITLE>]` | Shows the list: the section with that title (any case), or the one with the default review-request query | not implemented yet |
-| `pr show <PR>` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | not implemented yet |
+| `pr list [--needs-review \| --mine \| --section <TITLE>] [--head-prefix P]` | Shows the list: the section with that title (any case), the one with the default review-request query, or (`--mine`, NEX-236) the one with `next`'s query for my open PRs. `--head-prefix` is for the shell | Records (NEX-236): the rows the last sync of one section stored, newest update first, from the cache; `--sync` reads that search from GitHub first (1 point for each 10 to 25 PRs). `--mine` and `--needs-review` read `next`'s built-in searches (`meta.section` is `Next: mine` or `Next: review requested`); `--section` a saved section by its title; without one, the config's first section. A title not in the config is `usage` (2), and names the titles. Each `pr` row has a `next` row's facts (`ci`, `review`, `approvals`, `changes_requested`, `mergeable`, `size`, `areas`, `read_by_viewer`), the branches (`base`, `head_ref`), and `head_at_ms`: the committer date GitHub gives the head commit, a host time (GitHub keeps no push time). ngt calls no PR stale: an agent compares the time itself. `--head-prefix P` keeps the PRs whose head branch starts with `P`; a PR whose branch ngt does not know (a fork's) is left out and counted in `meta.head_unknown`. `--limit N` (1 to 2000) prints the first N rows (`end.more`); `--fields` keeps some row fields; `--after` is refused (2) |
+| `pr show <PR> [--max-bytes N] [--include-hidden] [--sync]` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | Records (NEX-236): the PR's body, reviews and conversation from the stored detail; `--sync` reads it from GitHub first (1 point). Without one: `not_found` (4). `pr`, then `body` (cut at 8 KB), one `review` per writer's latest approval or change request with its text (GitHub's `latestOpinionatedReviews`; a review that only comments keeps no text), one `comment` per conversation comment (GitHub's last 50; not the review threads), oldest first. Bodies are cleaned, each cut at 4 KB, and marked `hidden_markup` when they hold text a reader of the page does not see. That text (HTML comments, `<details>` blocks, `[//]: # (…)` link-reference comments) is left out by default and counted per record and in `end` (`hidden_left_out`); `--include-hidden` keeps it (`meta.include_hidden`). `--max-bytes` (32 KB by default, at least 8 KB) is the budget for the text of the bodies: the body first, then reviews, then the newest comments; `end` counts `reviews_left_out` and `comments_left_out`, and says `truncated`. `--after`, `--fields` and `--limit` are refused (2) |
+| `agent-context <PR> [--format md\|json] [--max-bytes N] [--trusted-only] [--include-hidden] [--sync]` | Says to run it in a shell | One bounded document about a PR (NEX-236), for an agent's first call; see "Agents" below |
 | `ci` | Opens the CI board: what is red in my work, the same whatever section is on screen (one fixed board, no section filter; NEX-162). Three parts. **My PRs**: my open PRs from `:next`'s author search whose CI fails, runs or waits for approval, in that order, each group newest update first; under each, up to 5 checks that fail or run, from its last stored detail; a PR whose detail was never read, or whose checks are for an older commit, says so; a waiting PR says how many workflows wait for a maintainer. **Default branches**: each repo of my world whose newest landed commit with settled CI (pass or fail, as `:landed` shows it) fails, red the longest first, with since when (the first red commit after the last green run, or "no green run stored since"), the failing workflows and newer landings not settled yet; then branches green only after a re-run that ngt saw fail ("passed on retry", never "flaky"). A branch with no settled CI in its 20 newest landings is counted as not known, never green. **Merge queue**: my PRs in a merge queue, with their place, state and GitHub's estimate, and when that was read. The header counts each part, and PRs and branches whose CI is not known; the status says how old the stalest source is. Only the cache, no fetch: `:next`'s searches and my world's sync keep it fresh in the background; it reads itself again after each of them, after a stored detail, on Back to it, and on `r` ("read the cache again"). Enter or `C` opens a PR's checks, or a branch's commit in `:landed` with what changed since green; `o` opens the checks page or the commit on GitHub (NEX-31) | not implemented yet |
 | `ci <PR>` | Opens the PR's checks (also `C` in the list and the PR view): the newest run of each check, grouped by workflow, worst first, each with its state, how long it ran and when; commit statuses and checks from other apps in their own groups. `o` opens the chosen check run (`/runs/<id>`). `l` or Enter opens a GitHub Actions job's log: a failed job's at its first error (`n`/`N` next and previous, `t` times, `G` end), any other job's at its end. Errors are lines the runner marks, lines that start like a tool's failure (`error:`, `--- FAIL`, `panic:` and others) and Rust panics. When the first error is only the runner's "Process completed with exit code N", that line goes at the bottom of the screen, under the output that caused it, as on GitHub's log page; at most its last 4 MiB are read, and the header says what was left out; a job that still runs has no log yet and says so, and a log past the repo's retention (GitHub answers 410) says that GitHub no longer keeps it. `R` re-runs the failed jobs of the chosen job's run after a confirmation (ADR 0024). It stays fresh while open, like the PR view (NEX-31) | not implemented yet |
 | `next [--sync]` | Opens the next view: the same rows from the cache, each with its reasons in words, and how old the stalest search is. When a search never synced or is older than 5 minutes, or on `r`, it syncs as `--sync` does, in the background. `z` snoozes the chosen PR until its head, CI or review decision changes (with no decision from GitHub: its approvals or change requests, NEX-168). Two tabs, "Waiting on me" and "Snoozed", each with its count: Tab, Shift-Tab, `1` and `2` switch, as in the PR list, and so does `Z`; on the snoozed tab `z` wakes the chosen PR (NEX-158). Snoozes are per account, in `<state dir>/snoozes/<host>-<user id>.json` (0600); a file that cannot be read hides nothing. The CLI reads them and never changes them: it lists every PR, and marks each one the user snoozed and that has not changed since (`snoozed: true`, `meta.snoozed` counts them; NEX-120). A snooze taken at an older state holds no more, as in the TUI. A PR with activity the user has not read, as GitHub said at the last sync (`isReadByViewer: false`), shows `[new activity]` before its title, `(new activity)` in human output and `read_by_viewer: false` in its record (NEX-119). A PR that the last sync of a search that gives one of its reasons did not see (an incomplete sync removes nothing) is dim with `[not seen 3h]`, as in the list, and the header counts such rows; human output says `(not in last sync; seen 3h ago)`, its record `not_seen_since_ms` (NEX-140) | Records: the PRs that wait on me, each with its reason codes, others first (review requested; re-review; mine with changes requested or failing CI; mine blocked by something I can act on; mine ready to merge or in the merge queue), the oldest update first within a group. Only stored facts: what ngt could not tell is counted in `meta.unknown`, and `meta.sources` says when each of the three built-in searches (`review-requested:@me`, `author:@me`, `reviewed-by:@me -author:@me`) last synced. `--sync` reads the three searches, then the details of my PRs (at most 30, 1 point each); a search that stops is the command's error, and so is a rate limit (5) or a refused token (3) during the details: the reads stop at once (NEX-126). Another failed detail keeps the PR's stored facts. A merge reason (`blocked`, `in_merge_queue`, `ready_to_merge`) whose facts are more than 5 minutes old is marked (`old_facts`, and `(facts 2h ago)` in human output); the TUI shows "facts 2h ago" in the warn colour in place of the update age, and the header counts such rows. The header's problem line, and the human output, also say when a search failed last time or a read of waiting workflows failed, also when another ngt synced. `--limit N` (1 to 2000) prints only the first N rows: `end.count` is the rows printed and `end.more` is true when the queue was cut, while `meta` still counts the whole queue (NEX-230). `--after` and `--fields` are usage errors; records in `skills/ngt/references/records.md` |
 | `search <TERM>...` | Opens the search view with the terms in its input: typing changes the query and the results follow (the newest query wins). PRs first: the PR, its title, state and when ngt read it; below it where the terms show (`title`, `body`, `comment` with its author, or `commit` with its short oid), marked. Then landed commits: repo, short oid, headline, its PR (or "no PR") and when it landed; Enter opens the landed view of that repo at the commit, where Enter opens its PR, and `o` the commit on GitHub. Enter opens the chosen PR, also while typing (Up and Down move); Esc leaves the input, `/` returns to it; Esc again goes back. It searches again after each sync or stored detail (NEX-32). Qualifiers work as in the CLI (NEX-159); an unknown `is:` value or a bad `since:` is said in red | Records: the cached PRs whose title, body, review comments or commit messages hold every term, then the landed commits whose headline does, best first (`--limit`, at most 200; `--fields`); only the cache, so `--sync` and `--after` are usage errors; a term that starts with `-` goes after `--`. Qualifiers (NEX-159, additive) test stored columns, alone or with terms: `author:x`, `repo:x`, `org:x` (a part of the text, smart case), `is:pr`, `is:commit`, `is:open`, `is:closed`, `is:merged`, `is:draft`, `#123` (the PR, or the PR a commit landed through) and `since:30m|12h|7d|2w` (a PR updated, a commit landed since), with `\|` for OR and a leading `-` to exclude (after `--`). A landed commit has no PR state, so `is:open` and `-is:open` both leave it out; a commit whose PR is not known is in neither `#123` nor `-#123`; a deleted author is not `author:x`. Any other `name:value` is a term. With qualifiers only, the newest update comes first. An `is:` value or a `since:` it does not take is `usage` (2). The MCP `search` tool passes its terms through the same grammar; records in `skills/ngt/references/records.md` |
-| `schema [COMMAND]` | Says to run it in a shell: `ngt schema` | One JSON document (NEX-82): per command that prints records (`activity`, `landed`, `search`, `next`, `pr status`, `pr overlap`, `pr threads`, `xray pr`, `ci rerun`, `ci failures`, `sync`, `watch pr`, and `pr write` for the review writes), the JSON Schema 2020-12 of its records, derived from the record types (ADR 0025); the error line; and each error code's exit status. With a command, only that one; any other name is a usage error. Pretty on a terminal, one line otherwise. No account, no network. `--ndjson`, the paging flags and `--sync` are usage errors. `docs/specs/schema.json` is its output: CI fails when a field is removed, renamed or narrowed, and until a new field is recorded (`UPDATE_SCHEMA=1 cargo test -p ngt-core --lib records`) |
+| `schema [COMMAND]` | Says to run it in a shell: `ngt schema` | One JSON document (NEX-82): per command that prints records (`activity`, `landed`, `search`, `next`, `pr status`, `pr show`, `pr list`, `pr overlap`, `pr threads`, `agent-context`, `xray pr`, `ci rerun`, `ci failures`, `sync`, `watch pr`, and `pr write` for the review writes), the JSON Schema 2020-12 of its records, derived from the record types (ADR 0025); the error line; and each error code's exit status. With a command, only that one; any other name is a usage error. Pretty on a terminal, one line otherwise. No account, no network. `--ndjson`, the paging flags and `--sync` are usage errors. `docs/specs/schema.json` is its output: CI fails when a field is removed, renamed or narrowed, and until a new field is recorded (`UPDATE_SCHEMA=1 cargo test -p ngt-core --lib records`) |
 | `ci rerun <PR> [--confirm <PLAN_ID>]` | Opens the PR's checks and says to press `R` on a failed job: the TUI re-runs one run at a time, after asking | A write (ADR 0024): reads the PR, then each failed workflow run of its head; without `--confirm` prints them with a `plan_id` and exits 6; `--confirm <plan_id>` sends each once and reports each, but only when the head and the failed runs (each with its attempt and its failed jobs) are still those of the dry run, else it exits 11 and sends nothing (NEX-45, NEX-127). The runs and each run's jobs are read from every page (at most 1,000 each; more, or a page that fails, is the command's error and sends nothing). The dry run says that GitHub also re-runs the jobs that depend on the failed ones. Re-runs go at least 1 s apart (all writes do); after a rate limit or a refused token the rest are `not_sent` and the exit status is that failure's, 5 or 3, as in `sync` (NEX-230); another failed or unknown run makes it 1; in read-only mode, or from an agent without `NGT_ALLOW_WRITES`, `--confirm` exits 8 before it reads anything; records in `skills/ngt/references/records.md` |
 | `ci failures <PR> [--max-bytes N]` | Opens the PR's checks, as `ci <PR>`: `l` opens a failed job's log | Records (NEX-81): why the PR's CI failed. Reads the PR's detail from GitHub once (1 point), then for each failed check (the newest run of each, as GitHub's merge box counts) its annotations (REST, one call each) and, for a GitHub Actions job, its log (REST; a big log is read from its end, at most 4 MB). At most 10 failed jobs are read; the rest are listed with `log: not_read`. `annotation` records: only failures and warnings on a file and line (the runner's own notes on `.github`, and notices, are dropped). `job` records: the lines around each error line, in log order, then the failing step's last lines, all inside `--max-bytes` (default 32768, at least 1024) shared out evenly, errors first; the runner's closing "exit code" line reaches up 20 lines, where the cause is; the runner's cleanup after it is never printed. `truncated` says what did not fit. A log that cannot be read (gone after the retention, or the job still runs) is told on its job; a rate limit or a refused token stops the command. `--after`, `--fields`, `--limit` and `--sync` are usage errors (it always reads GitHub); records in `skills/ngt/references/records.md` |
 | `watch pr <PR> --until checks\|failure\|ready\|merged\|review [--interval SECS] [--timeout SECS]` | Says to run it in a shell | A stream of records (NEX-81), one per line whatever `--json` says, flushed as they come. Reads the PR's detail from GitHub every `--interval` (default 30 s, at least 10; 1 point each) and prints `meta`, then a `state` record each time the PR's state, head, check counts (the newest check of each kind, as the merge box counts), failed check names (at most 10), `pr status` verdict, newest review time or newest review comment change (the first read always prints one; nothing else prints, no heartbeat), then `end` (`outcome`, `polls`, `elapsed_ms`). It stops when the state comes (exit 0): `checks` every check finished (a PR with no checks yet has not), `failure` a check failed, `ready` the verdict is ready, `merged`, `review` a new review or review comment since the first read. A PR that closes or merges first ends it (exit 9, `watch_ended`); `--timeout` (default 1500 s) ends it (exit 10, `watch_timeout`). The timeout covers connecting too (NEX-148): when ngt cannot connect in time (gh waits for a locked keyring), it prints only `end` (`timeout`, 0 polls). A network or host failure is ridden out up to 3 times in a row; a rate limit or a refused token stops it with that error and no `end` record. With `--until failure`, checks that all pass do not end the watch: a new push may still fail. `--after`, `--fields`, `--limit` and `--sync` are usage errors. Human output: one line per record |
@@ -431,6 +434,77 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `tests`, `docs`, `generated` (lock and generated files), `ci`
   (`.github/workflows`). `complete: false`: the list is cut, and the
   areas count only its first `listed` files.
+- **`agent-context <PR>`** (NEX-236) prints one bounded document for an
+  agent's first call on a PR, built from the records of `pr status`, `pr
+  threads` (unresolved threads), `ci failures`, `xray pr` (commits and
+  versions), the PR's areas and its overlap: no second implementation.
+  From the cache; `--sync` reads the PR's detail with its CI failures
+  (`ci failures`' reads, with a quarter of the budget for their text,
+  at least 1 KB), then its commits (1 point each 100) and its first 100
+  changed files (1 point; the areas and the overlap read them), and
+  stores the detail, the commits and the file list; the failures go
+  into this run's document only.
+  Without a stored detail: `not_found` (4). The document starts with a
+  summary (state, verdict, CI, review, unresolved threads, failed checks,
+  versions, my review, each section's state, the title) and the next
+  commands, then the sections in a fixed order: `status`, `threads`,
+  `ci_failures`, `commits`, `areas`, `overlap`. Each section says
+  `complete`, `cut` (`listed` of `total`; `total: null` when not known),
+  `filtered` (`--trusted-only` left comments out), `stale` (commits read
+  for an older head: `why: old_head`), `partial` (commits stored before
+  ngt read versions: `why: no_versions`), `unknown` (`no_files`,
+  `not_open`), `not_read` (`not_synced` for the CI failures without
+  `--sync`, `no_commits`) or `left_out`, and when its data was read (a
+  time ngt does not have is `null`, never 1970). The summary never gives
+  a count it cannot know: with more threads on GitHub than the cache
+  holds (it reads 100), or checks not all listed, `unresolved_threads`
+  and `failed_checks` are `"unknown"` and `unresolved_threads_at_least`
+  and `failed_checks_at_least` give the floor (Markdown: "at least 4 (12
+  of 150 threads stored)"); with versions not read or stale, `versions`
+  is `"unknown"`. The whole document fits `--max-bytes` (32 KB by default, at
+  least 8 KB; for `--json` the whole object): status, commits, areas,
+  overlap and the CI failures go in first, in that order, while they
+  fit; the threads take what is left, cut to the threads that fit; a
+  section that does not fit is left out, named in the summary, in
+  `end.left_out` and under a last `## Left out` heading, with the bytes
+  it needs. Next commands come only from the stable ID and fixed words
+  (`ngt pr threads <id> --unresolved` for cut or left-out threads, `ngt
+  agent-context <id> --sync` when the commits or a failing CI are not
+  read, `ngt ci failures <id>`, `ngt xray pr <id>`, `ngt pr show <id>`),
+  never from host text: also `ngt agent-context <id> --sync` for stale
+  or partial commits and for areas or overlap without a file list
+  (`files`), `ngt sync` when other PRs' files are not known
+  (`others_not_known`), and `ngt pr threads <id> --unresolved` after
+  `--trusted-only` (`filtered`). `--format md` (the default, on a
+  terminal or not) prints Markdown: every heading, state, count, ID and
+  next command is ngt's own text; host text (titles, check names, paths,
+  logins, bodies, logs) is only inside fenced blocks whose info string
+  is `untrusted-<word>`, a random word new in each run, and whose fence
+  is longer than any run of backticks in the text, so the text cannot
+  close it or forge a heading; the line after each closing fence is
+  `untrusted-<word> ends`. When a fenced text holds the word, ngt draws a
+  new word and builds the document again. Host times show in UTC (`2025-07-18 14:05
+  UTC`), read times as ages. `--format json`, `--json` or `--ndjson`
+  print records instead: `meta`, `summary`, one `next` per command, then
+  per section a `section` record and its rows (`status`, `thread`,
+  `annotation`, `job`, `commits`, `areas`, `overlap`), and `end`. Hidden
+  text in thread comments (HTML comments and `<details>` blocks, nested
+  or unclosed, and `[//]: # (…)` link-reference comments) is left out
+  and counted (`end.hidden_left_out`, and a line in Markdown);
+  `--include-hidden` keeps it, still fenced. `--trusted-only` keeps only
+  thread comments whose author association is `OWNER`, `MEMBER` or
+  `COLLABORATOR`: each thread counts what it left out
+  (`comments_filtered`), the section is `filtered`, and `end` counts
+  `untrusted_left_out` and, apart, `unknown_association_left_out`
+  (comments stored before ngt read the association: not known, never
+  "others"). It also drops bots and apps, and the PR author's own
+  replies when GitHub ties the author to the repo as `NONE` or
+  `CONTRIBUTOR`. The detail stores the association for review comments
+  only, so the flag applies to threads; the conversation is in `pr
+  show`. Comment bodies
+  are cut at 4 KB, a diff hunk at its last 8 lines, versions at the
+  newest 10, overlapping PRs and their shared paths at 10 each.
+  `--after`, `--fields` and `--limit` are refused (2).
 - `--fields a,b` keeps only those row fields (`type` stays); an unknown
   name is `usage`.
 - **`sync`** (NEX-92) reads the host: each configured section, then my
@@ -479,7 +553,8 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   NEX-230). `"unknown"` always means not known; what `null` means is
   given per field in `skills/ngt/references/records.md` and the schema.
   The metas of `pr threads`, `ci failures`, `ci rerun` and the review
-  writes name the PR's stable ID as `pr_id` (`pr:gh:…`, NEX-230). A record that carries a body (`pr threads` comments) says
+  writes name the PR's stable ID as `pr_id` (`pr:gh:…`, NEX-230), as do
+  those of `pr show` and `agent-context` (NEX-236). A record that carries a body (`pr threads` and `agent-context` comments, and `pr show`'s body, reviews and comments) says
   when the body holds HTML comments or `<details>` (`hidden_markup:
   true`), as prompt-injection payloads hide there.
 - **Trust labels** (NEX-82): every row record has `trust: {integrity,
@@ -524,6 +599,7 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   | Tool | Runs | Arguments | Reads GitHub |
   |---|---|---|---|
   | `next` | `ngt next` | `limit`, `sync` | with `sync` |
+  | `agent_context` | `ngt agent-context` with `--json` (NEX-236): the records, not Markdown | `pr`, `trusted_only`, `sync` | with `sync` |
   | `pr_status` | `ngt pr status` | `pr`, `sync` | with `sync` |
   | `pr_threads` | `ngt pr threads` | `pr`, `unresolved`, `max_bytes`, `after`, `sync` | with `sync` |
   | `pr_overlap` | `ngt pr overlap` | `repo` | no |
@@ -565,6 +641,8 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   100 commits by default and at most 120 (NEX-228: 250 commits do not
   fit in one result); `max_bytes` of
   `pr_threads` and `ci_failures` is 32 KB by default and at most 48 KB.
+  `agent_context` has no `max_bytes`: the CLI's 32 KB budget keeps its
+  result under the limit (NEX-236).
 - **Errors** are results with `isError: true` and one text block: the
   CLI's error line `{"error":{"code","message","remediation"}}`. Where
   the CLI's `remediation` names a flag, the tool's names the argument: a
@@ -626,12 +704,14 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
   gate checks both: it refuses a removed tool, argument, field, type or
   value, a narrowed range (a higher minimum, a lower maximum; NEX-181),
   and a new required argument of an existing tool. `tools/list`
-  stays under 13 KB (12,544 bytes with `xray_pr` on 2026-10-23; 13,110
-  with `sync` on 2026-10-24; 13,274 with `xray_pr`'s `limit` and
-  `after`; 13,284 with the `version` record type in `xray_pr`'s output
-  schema, NEX-233; 12 KB before NEX-207), and under 15 KB with `--allow-writes`
-  (14,991 bytes; 14 KB before NEX-230): only a user who turns writes
-  on pays for the extra tool.
+  stays under 14.5 KB (14,848 bytes; 14,582 with `agent_context` on
+  2026-10-25, NEX-236; 13 KB before, with 12,544 bytes with `xray_pr` on
+  2026-10-23; 13,110 with `sync` on 2026-10-24; 13,274 with `xray_pr`'s
+  `limit` and `after`; 13,284 with the `version` record type in
+  `xray_pr`'s output schema, NEX-233; 12 KB before NEX-207), and under
+  16 KB with `--allow-writes` (16,299 bytes with `agent_context`;
+  14,991 before; 15 KB before NEX-236, 14 KB before NEX-230): only a
+  user who turns writes on pays for the extra tool.
 
 ### Setup per client
 

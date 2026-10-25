@@ -292,6 +292,80 @@ impl Events {
         self.rt.block_on(self.cache.record_pr_files(lists)).unwrap();
     }
 
+    /// My open PRs, as `next`'s author search stored them (NEX-236): an
+    /// agent's branch (`copilot/…`, CI failing, head 3 days old), mine
+    /// (`claude/…`, CI passing, approved) and one from a fork (branch
+    /// not known). Titles are made up.
+    pub fn store_mine(&self) {
+        let now = ngt_core::time::now_ms();
+        let day = 86_400_000;
+        let row = |number: u64, head_ref: Option<&str>, ci, review, head_at_ms| PrRecord {
+            repo: repo(),
+            number,
+            node_id: format!("PR_mine_{number}"),
+            title: format!("Agent change {number}"),
+            body: String::new(),
+            author_login: Some(LOGIN.into()),
+            author_is_bot: false,
+            state: PrState::Open,
+            is_draft: number == 3,
+            labels: vec![],
+            comments_count: 0,
+            created_at_ms: now - 5 * day,
+            updated_at_ms: now - number as i64 * 60_000,
+            host_updated_at: "2026-10-24T10:00:00Z".into(),
+            details: Some(PrDetails {
+                stack: None,
+                read_by_viewer: Some(Some(true)),
+                base_ref: Some("main".into()),
+                head_ref: head_ref.map(str::to_owned),
+                my_review: None,
+                review_decision: review,
+                ci_state: ci,
+                head_sha: Some(format!("{number:040x}")),
+                ci_known: true,
+                head_at_ms,
+                review_known: true,
+                opinions: Some(Some(ngt_core::review::Opinions {
+                    approved: u64::from(review == Some(ReviewDecision::Approved)),
+                    changes_requested: 0,
+                })),
+                size: None,
+                mergeable: Some(Some(ngt_proto::Mergeable::Mergeable)),
+            }),
+        };
+        let prs = vec![
+            row(
+                1,
+                Some("copilot/fix-login"),
+                Some(CiState::Failure),
+                Some(ReviewDecision::ReviewRequired),
+                Some(now - 3 * day),
+            ),
+            row(
+                2,
+                Some("claude/retry-sync"),
+                Some(CiState::Success),
+                Some(ReviewDecision::Approved),
+                Some(now - day),
+            ),
+            row(3, None, None, None, None),
+        ];
+        let fetch = SectionFetch {
+            section_key: ngt_core::next::Source::Mine.section().key,
+            started_ms: now,
+            finished_ms: now,
+            complete: true,
+            total: prs.len() as u64,
+            prs,
+            hidden: None,
+            read_all: true,
+        };
+        self.rt
+            .block_on(self.cache.record_section_fetch(fetch))
+            .unwrap();
+    }
+
     /// Store a PR detail from a real answer (a `pullRequest` by owner,
     /// name and number, or a `node` by ID), read now (NEX-101).
     pub fn store_detail(&self, answer: &str) {
@@ -315,7 +389,20 @@ impl Events {
     /// Store a PR's commit list from a real answer (`xray pr`, NEX-33),
     /// read now. The PR must be stored.
     pub fn store_commits(&self, full_name: &str, number: u64, answer: &str) {
-        let list = ngt_github::commits::from_answer(answer, ngt_core::time::now_ms()).unwrap();
+        self.store_list(full_name, number, answer, true);
+    }
+
+    /// [`store_commits`](Self::store_commits) as ngt stored a list before
+    /// it read versions (NEX-233): no versions part (NEX-236).
+    pub fn store_commits_without_versions(&self, full_name: &str, number: u64, answer: &str) {
+        self.store_list(full_name, number, answer, false);
+    }
+
+    fn store_list(&self, full_name: &str, number: u64, answer: &str, versions: bool) {
+        let mut list = ngt_github::commits::from_answer(answer, ngt_core::time::now_ms()).unwrap();
+        if !versions {
+            list.versions = None;
+        }
         let id = self
             .rt
             .block_on(self.cache.find_pr(full_name.into(), number))

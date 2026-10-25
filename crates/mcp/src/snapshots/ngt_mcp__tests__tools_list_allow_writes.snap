@@ -100,6 +100,116 @@ expression: now
       "annotations": {
         "openWorldHint": true,
         "readOnlyHint": true,
+        "title": "PR context"
+      },
+      "description": "Start here for a PR: one bounded pack of its status, open threads, CI failures, commits, areas and overlap, each marked whole or not, with the next calls.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "pr": {
+            "description": "owner/repo#123, a PR URL or a stable pr: ID.",
+            "type": "string"
+          },
+          "sync": {
+            "description": "Read GitHub first (costs rate limit).",
+            "type": "boolean"
+          },
+          "trusted_only": {
+            "description": "Only comments by repo members.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pr"
+        ],
+        "type": "object"
+      },
+      "name": "agent_context",
+      "outputSchema": {
+        "properties": {
+          "end": {
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "more": {
+                "type": "boolean"
+              },
+              "next": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "summary",
+                    "next",
+                    "section",
+                    "status",
+                    "thread",
+                    "annotation",
+                    "job",
+                    "commits",
+                    "areas",
+                    "overlap"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "meta": {
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "read_at_ms": {
+                "type": "integer"
+              },
+              "synced_at_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "trust": {
+                "type": "object"
+              },
+              "untrusted_fields": {
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "meta",
+          "items",
+          "end"
+        ],
+        "type": "object"
+      },
+      "title": "PR context"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true,
         "title": "Why a PR waits"
       },
       "description": "Whether a pull request can merge, and what blocks it, in the order to act on.",

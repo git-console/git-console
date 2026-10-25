@@ -7,6 +7,8 @@ prints bounded records. Only step 5 writes, and only when the user agrees.
 ## The loop
 
 1. **Where does it stand?**
+   `ngt agent-context OWNER/NAME#N --sync` the first time: status,
+   threads, CI failures and commits in one document. Later rounds:
    `ngt pr status OWNER/NAME#N --ndjson --sync`.
    Read `verdict` and `blockers`. `ready`: tell the user; stop unless they
    asked you to wait for the merge. `merged` or `closed`: stop.

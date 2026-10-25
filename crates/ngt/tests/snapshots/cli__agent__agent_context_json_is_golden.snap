@@ -1,0 +1,589 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "bytes": 17324,
+    "count": 15,
+    "hidden_left_out": 0,
+    "left_out": [],
+    "more": false,
+    "next": null,
+    "truncated": false,
+    "type": "end",
+    "unknown_association_left_out": 0,
+    "untrusted_left_out": 0
+  },
+  "items": [
+    {
+      "author": "quietpigeon",
+      "ci": "success",
+      "draft": false,
+      "failed_checks": "unknown",
+      "failed_checks_at_least": null,
+      "new_since_my_review": false,
+      "number": 1997,
+      "repo": "ratatui/ratatui",
+      "review": "approved",
+      "reviewed_by_me": false,
+      "sections": [
+        {
+          "bytes": 788,
+          "listed": null,
+          "name": "status",
+          "read_at_ms": "[time]",
+          "state": "complete",
+          "total": null,
+          "why": null
+        },
+        {
+          "bytes": 12800,
+          "listed": 4,
+          "name": "threads",
+          "read_at_ms": "[time]",
+          "state": "complete",
+          "total": 4,
+          "why": null
+        },
+        {
+          "bytes": 0,
+          "listed": null,
+          "name": "ci_failures",
+          "read_at_ms": null,
+          "state": "not_read",
+          "total": null,
+          "why": "not_synced"
+        },
+        {
+          "bytes": 977,
+          "listed": 8,
+          "name": "commits",
+          "read_at_ms": "[time]",
+          "state": "complete",
+          "total": 8,
+          "why": null
+        },
+        {
+          "bytes": 0,
+          "listed": null,
+          "name": "areas",
+          "read_at_ms": null,
+          "state": "unknown",
+          "total": null,
+          "why": "no_files"
+        },
+        {
+          "bytes": 0,
+          "listed": null,
+          "name": "overlap",
+          "read_at_ms": null,
+          "state": "unknown",
+          "total": null,
+          "why": "no_files"
+        }
+      ],
+      "state": "open",
+      "title": "feat(block): enable clearing the area before rendering",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "summary",
+      "unresolved_threads": 4,
+      "unresolved_threads_at_least": 4,
+      "verdict": "blocked",
+      "versions": 4
+    },
+    {
+      "command": "ngt agent-context pr:gh:600886023:1997 --sync",
+      "type": "next",
+      "why": "files"
+    },
+    {
+      "command": "ngt pr show pr:gh:600886023:1997",
+      "type": "next",
+      "why": "body"
+    },
+    {
+      "bytes": 788,
+      "listed": null,
+      "name": "status",
+      "read_at_ms": "[time]",
+      "state": "complete",
+      "total": null,
+      "type": "section",
+      "why": null
+    },
+    {
+      "approvals": 2,
+      "approvals_required": 1,
+      "areas": "unknown",
+      "blockers": [
+        {
+          "code": "conflicts"
+        },
+        {
+          "checks": [
+            "required"
+          ],
+          "code": "required_checks_missing"
+        },
+        {
+          "code": "threads_unresolved",
+          "count": 4
+        }
+      ],
+      "changes_requested": 0,
+      "checked_at_ms": "[time]",
+      "ci": "success",
+      "draft": false,
+      "head": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d",
+      "id": "pr:gh:600886023:1997",
+      "merge_state": "DIRTY",
+      "mergeable": "CONFLICTING",
+      "number": 1997,
+      "queue": null,
+      "repo": "ratatui/ratatui",
+      "required_checks": [
+        "required"
+      ],
+      "review": "approved",
+      "size": {
+        "additions": 125,
+        "changed_files": 6,
+        "deletions": 17
+      },
+      "state": "open",
+      "summary": "blocked: conflicts with the base branch, 1 required check not reported yet (required), 4 unresolved threads",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "status",
+      "verdict": "blocked"
+    },
+    {
+      "bytes": 12800,
+      "listed": 4,
+      "name": "threads",
+      "read_at_ms": "[time]",
+      "state": "complete",
+      "total": 4,
+      "type": "section",
+      "why": null
+    },
+    {
+      "comments": [
+        {
+          "association": "MEMBER",
+          "author": "j-g00da",
+          "author_kind": "user",
+          "body": "nit: maybe add a second test with no `.clear_first()` too",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2217173700,
+          "new": true
+        }
+      ],
+      "comments_filtered": 0,
+      "comments_left_out": 0,
+      "comments_total": 1,
+      "hidden_chars": 0,
+      "hunk": "+        #[rustfmt::skip]\n+        let expected = Buffer::with_lines([\n+            \"┌────────┐\",\n+            \"│        │\",\n+            \"└────────┘\",\n+        ]);\n+        assert_eq!(buffer, expected);\n+    }",
+      "hunk_truncated": true,
+      "id": "PRRT_kwDOI9DLB85VEKQv",
+      "line": 1506,
+      "original_line": 1472,
+      "outdated": true,
+      "path": "ratatui-widgets/src/block.rs",
+      "resolved": false,
+      "side": "RIGHT",
+      "start_line": 1459,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "thread",
+      "viewer_can_resolve": false,
+      "viewer_can_unresolve": false
+    },
+    {
+      "comments": [
+        {
+          "association": "MEMBER",
+          "author": "j-g00da",
+          "author_kind": "user",
+          "body": "```suggestion\n    /// Clears the area with [Clear] before rendering.\n```",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2217174755,
+          "new": true
+        },
+        {
+          "association": "MEMBER",
+          "author": "joshka",
+          "author_kind": "user",
+          "body": "This should be:\n```suggestion\n    /// Clears the area with [`Clear`] before rendering.\n```",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2217920806,
+          "new": true
+        }
+      ],
+      "comments_filtered": 0,
+      "comments_left_out": 0,
+      "comments_total": 2,
+      "hidden_chars": 0,
+      "hunk": "@@ -290,6 +294,32 @@ impl<'a> Block<'a> {\n         block\n     }\n \n+    /// Clears the area to allow overdrawing with [Clear] before rendering.",
+      "hunk_truncated": false,
+      "id": "PRRT_kwDOI9DLB85VEKdC",
+      "line": null,
+      "original_line": 297,
+      "outdated": true,
+      "path": "ratatui-widgets/src/block.rs",
+      "resolved": false,
+      "side": "RIGHT",
+      "start_line": null,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "thread",
+      "viewer_can_resolve": false,
+      "viewer_can_unresolve": false
+    },
+    {
+      "comments": [
+        {
+          "association": "MEMBER",
+          "author": "joshka",
+          "author_kind": "user",
+          "body": "The doc comments produce the API docs, so they should in general capture enough information that the reader never has to wonder about why the method exists. The first line should be a simple sentence about the effect, this likely doesn't need to capture how it does things (e.g. it doesn't need to state it uses the Clear widget). Then there's a blank line and a more detailed narrative. Try to capture the essence of the PR, and information from the Clear widget and the popup article on the website in this part. Think about this from the perspective of someone that asks at least the following questions:\n- how do I clear the background behind a block\n- why do I need to do this\n- how do I render a popup that displays over existing text on the screen\n\nThese shape people's search terms as well as their reading.",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2217923133,
+          "new": true
+        }
+      ],
+      "comments_filtered": 0,
+      "comments_left_out": 0,
+      "comments_total": 1,
+      "hidden_chars": 0,
+      "hunk": "@@ -290,6 +294,33 @@ impl<'a> Block<'a> {\n         block\n     }\n \n+    /// Clears the area with [Clear] before rendering.\n+    ///\n+    /// ```",
+      "hunk_truncated": false,
+      "id": "PRRT_kwDOI9DLB85VGVJV",
+      "line": 299,
+      "original_line": 299,
+      "outdated": false,
+      "path": "ratatui-widgets/src/block.rs",
+      "resolved": false,
+      "side": "RIGHT",
+      "start_line": 297,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "thread",
+      "viewer_can_resolve": false,
+      "viewer_can_unresolve": false
+    },
+    {
+      "comments": [
+        {
+          "association": "MEMBER",
+          "author": "joshka",
+          "author_kind": "user",
+          "body": "I like the implementation as it's reasonably simple and straightforward. I'm not convinced though that clear_first is 100% the best name for this (it's adequate though if we can't find a better one). As a name, it sort of captures how this acts rather than what the effect is. I'm not sure though what a better name might be here. Perhaps [bikeshed](https://en.wikipedia.org/wiki/Law_of_triviality) a few good options before we merge this?\n\nOne approach to this might be to consider whether in the future we might extend this idea to allow some transparency to see the items behind the block. In that case assume that the bool becomes an enum and has some sort of name that captures how it works. What would you call the two cases that we're handling here today (ignoring transparency)? What is the concept?\n\n(This semi- relates back to https://rust-lang.github.io/api-guidelines/type-safety.html#c-custom-type, which doesn't explicitly say don't use bools, but it helps frame boolean options as sometimes having intention revealing names rather than just yes/no)",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2217924985,
+          "new": true
+        },
+        {
+          "association": "NONE",
+          "author": "quietpigeon",
+          "author_kind": "user",
+          "body": "I would call the two cases `Inline` and `Floating` as clearing the area gives a `floating` effect to the block. I could make that into an enum, something like: \n```rust\npub enum DisplayMode {\n    #[default]\n    Inline,\n    Floating,\n}\n```\nWhich gives us\n```rust\nlet block = Block::bordered().display(DisplayMode::Floating);\n```\nWhat do you think?",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2218144086,
+          "new": true
+        },
+        {
+          "association": "MEMBER",
+          "author": "j-g00da",
+          "author_kind": "user",
+          "body": "What about `OverwriteMode` (or simply `Overwrite`) with variants `All` and `Diff`.\n\nSeems descriptive to me.\n\nOr maybe we can stick to `DisplayMode`/`RenderMode` but change variants to a single `Overwrite(bool)`, then we can in the future add `Filter(fn(...) -> ...)` variant that can apply e.g. transparency.\n\nWDYT?",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2224391286,
+          "new": true
+        },
+        {
+          "association": "NONE",
+          "author": "quietpigeon",
+          "author_kind": "user",
+          "body": "What does `OverwriteMode::Diff` imply?",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2224422998,
+          "new": true
+        },
+        {
+          "association": "MEMBER",
+          "author": "j-g00da",
+          "author_kind": "user",
+          "body": "Widgets generally only overwrite cells they edit, which you can say crates sort of a \"diff\", this is the base case, where it only overwrites using this diff. I'm open to other names for that.\n\nSo I've been thinking about this a bit more:\n\n(Just a pseudocode, this should derive Copy, Clone, Default etc.)\n```rust\n// Not sure about the name, probably needs some suffix like \"Kind\"?\n// Otherwise we end up with `Overwrite(Overwrite)` in `RenderStrategy`\npub enum Overwrite {\n    #[default]\n    Diff,\n    All,\n}\n\nenum RenderStrategy {\n    #[default]\n    Overwrite(Overwrite),\n    // added in the future\n    // this can probably just take another widget?\n    // can be in some way unified in the v0.31 with shadows\n    Filter(fn(&mut Buffer, Rect)),\n}\n\nimpl From<OverwriteKind> for RenderStrategy {\n// ...\n}\n\n// probably won't work like that, but it's just to give the idea\n// it's out of scope for this PR anyway\nimpl From<fn(&mut Buffer, Rect)> for RenderStrategy {\n// ...\n}\n```\n\nThen we can implement a method in Block like this:\n```rust\nfn render_strategy(self, strategy: Into<RenderStrategy>) {\n    self.render_strategy = strategy.into()\n    self\n}\n```\n\nAnd use it like this:\n```rust\nBlock::bordered().render_strategy(Overwrite::All)\n// or in the future\nBlock::bordered().render_strategy(|&mut buffer, area| {...})\n```\n\n---\n\nAlternative option which just came to my mind writing this. Since we can probably use just widgets as filters... and `Clear` is a widget...\n\nWe can probably make a method that is something like this:\n\n```rust\nfn pre_render<W: Widget>(self, widget: W) {\n```\n\nThen we can clear the area like this:\n\n```rust\nBlock::bordered().pre_render(Clear)\n```\nOr apply some kind of filter same way...\n\nWDYT?\n\ncc: @joshka\n\n",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2224711164,
+          "new": true
+        },
+        {
+          "association": "NONE",
+          "author": "quietpigeon",
+          "author_kind": "user",
+          "body": "I see. Yeah, this sounds good to me. \n\nI can implement this right away, or should we wait for @joshka 's opinion on this?",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2231326661,
+          "new": true
+        },
+        {
+          "association": "MEMBER",
+          "author": "joshka",
+          "author_kind": "user",
+          "body": "I think adding the pre-render approach seems like adds a bunch of complexity that doesn't really differentiate itself from just rendering the widget beforehand. Does that make sense?\n\nOne related thing that I just thought about is how we might want to think about this with the new border merging code, so we might want to differentiate how we handle the border and the inner area of this to make that work.\n\nWe may also want to leave the styles and symbols differently.\n\nwhat about something like:\n\n```rust\nlet block = Block::bordered().clear_symbols(Clear::Inner);\nlet block = Block::bordered().clear_styles(Clear::Outer);\n```\n\nor flipping the method / enum:\n\n```rust\nlet block = Block::bordered().clear_inner(Clear::Symbols);\nlet block = Block::bordered().clear_outer(Clear::Styles);\n```\n\n(default would be `Option<Clear>::None`)\n\n(also using Clear as the type name clashes with the Clear widget, so this isn't quite right either).",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2232109210,
+          "new": true
+        },
+        {
+          "association": "MEMBER",
+          "author": "j-g00da",
+          "author_kind": "user",
+          "body": "My proposition would be to first come up with test cases that use border merging over some existing buffer content, that are awkward to achieve now and see what would help making it easier.\n\nIntuitively clearing the whole area and clearing the inner area seems to be the most useful, can't think of any use case for clearing the border only.",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2232760312,
+          "new": true
+        },
+        {
+          "association": "MEMBER",
+          "author": "joshka",
+          "author_kind": "user",
+          "body": "+1 advocating for a user oriented design is always a good idea.",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2232783796,
+          "new": true
+        },
+        {
+          "association": "NONE",
+          "author": "quietpigeon",
+          "author_kind": "user",
+          "body": "Pardon me, I think I understand what `clear_inner()` and `clear_outer()` mean, but not `clear_symbols()` and `clear_styles`. Would you mind elaborating on what are their expected behaviours?",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2241332431,
+          "new": true
+        },
+        {
+          "association": "MEMBER",
+          "author": "joshka",
+          "author_kind": "user",
+          "body": "The difference is whether we're resetting Cell::symbol, Cell::style (or perhaps both I guess). Mostly there I'm experimenting with some ideas for what it might look like if we take a perspective of the user interacting with the API. But @j-g00da suggests one better step, thinking about what problems we can solve with this change that are related, and how those displays might look.\n\nThe hold up here is mainly that we're really only replacing `Clear::render(area, buf)`, with something that on the surface is added complexity, so we're kind of looking for the reasons to make it more general. It may be that this is a solution looking for a problem. That's a bit backwards unfortunately and I usually hate doing it when it's avoidable. So perhaps let's let this one lie a bit for now, and we can come back to it when needed.",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2241559761,
+          "new": true
+        },
+        {
+          "association": "MEMBER",
+          "author": "kdheepak",
+          "author_kind": "user",
+          "body": "> Intuitively clearing the whole area and clearing the inner area seems to be the most useful, can't think of any use case for clearing the border only.\n\nWould a border animation fall under this category?",
+          "body_truncated": false,
+          "created_at_ms": "[time]",
+          "hidden_markup": false,
+          "id": 2571739805,
+          "new": true
+        }
+      ],
+      "comments_filtered": 0,
+      "comments_left_out": 0,
+      "comments_total": 12,
+      "hidden_chars": 0,
+      "hunk": "+    /// fn draw_block_on_clear(f: &mut Frame, area: Rect) {\n+    ///     let block = Block::bordered();\n+    ///     f.render_widget(Clear, area);\n+    ///     f.render_widget(block, area);\n+    /// }\n+    /// ```\n+    #[must_use = \"method moves the value of self and returns the modified value\"]\n+    pub const fn clear_first(mut self) -> Self {",
+      "hunk_truncated": true,
+      "id": "PRRT_kwDOI9DLB85VGVed",
+      "line": 319,
+      "original_line": 319,
+      "outdated": false,
+      "path": "ratatui-widgets/src/block.rs",
+      "resolved": false,
+      "side": "RIGHT",
+      "start_line": 318,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "thread",
+      "viewer_can_resolve": false,
+      "viewer_can_unresolve": false
+    },
+    {
+      "bytes": 0,
+      "listed": null,
+      "name": "ci_failures",
+      "read_at_ms": null,
+      "state": "not_read",
+      "total": null,
+      "type": "section",
+      "why": "not_synced"
+    },
+    {
+      "bytes": 977,
+      "listed": 8,
+      "name": "commits",
+      "read_at_ms": "[time]",
+      "state": "complete",
+      "total": 8,
+      "type": "section",
+      "why": null
+    },
+    {
+      "complete": true,
+      "current": true,
+      "force_pushes": 2,
+      "listed": 8,
+      "open_threads": 4,
+      "push_boundaries": "partly_known",
+      "read_at_ms": "[time]",
+      "total": 8,
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "commits",
+      "versions": [
+        {
+          "ci": "unknown",
+          "commits": 0,
+          "head": "1673ecb45252f38ebbd69fb66c8f9a230c60e6a8",
+          "how": "not_known",
+          "my_review": false,
+          "new_since_my_review": false,
+          "number": 1,
+          "pushed_at_ms": null
+        },
+        {
+          "ci": "unknown",
+          "commits": 0,
+          "head": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+          "how": "force_push",
+          "my_review": false,
+          "new_since_my_review": false,
+          "number": 2,
+          "pushed_at_ms": "[time]"
+        },
+        {
+          "ci": "unknown",
+          "commits": 1,
+          "head": "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d",
+          "how": "force_push",
+          "my_review": false,
+          "new_since_my_review": false,
+          "number": 3,
+          "pushed_at_ms": "[time]"
+        },
+        {
+          "ci": "success",
+          "commits": 7,
+          "head": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d",
+          "how": "not_known",
+          "my_review": false,
+          "new_since_my_review": false,
+          "number": null,
+          "pushed_at_ms": null
+        }
+      ],
+      "versions_total": 4
+    },
+    {
+      "bytes": 0,
+      "listed": null,
+      "name": "areas",
+      "read_at_ms": null,
+      "state": "unknown",
+      "total": null,
+      "type": "section",
+      "why": "no_files"
+    },
+    {
+      "bytes": 0,
+      "listed": null,
+      "name": "overlap",
+      "read_at_ms": null,
+      "state": "unknown",
+      "total": null,
+      "type": "section",
+      "why": "no_files"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "agent-context",
+    "include_hidden": false,
+    "max_bytes": 32768,
+    "pr": "ratatui/ratatui#1997",
+    "pr_id": "pr:gh:600886023:1997",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "trusted_only": false,
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "title",
+      "author",
+      "summary",
+      "blockers",
+      "required_checks",
+      "areas",
+      "path",
+      "body",
+      "hunk",
+      "check",
+      "workflow",
+      "url",
+      "message",
+      "text",
+      "level",
+      "conclusion",
+      "base",
+      "paths"
+    ]
+  }
+}

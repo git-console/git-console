@@ -643,11 +643,11 @@ mod tests {
     fn flags_and_values() {
         assert_eq!(
             texts("pr list --", &[]),
-            ["--needs-review", "--section", "--help"]
+            ["--needs-review", "--mine", "--section", "--help"]
         );
         assert_eq!(
             texts("pr list ", &[]),
-            ["--needs-review", "--section", "--help"]
+            ["--needs-review", "--mine", "--section", "--help"]
         );
         assert_eq!(texts("pr list --section ", &[]), ["'My PRs'", "Involved"]);
         assert_eq!(texts("pr list --section 'my", &[]), ["'My PRs'"]);
@@ -787,7 +787,7 @@ mod tests {
         );
         assert_eq!(
             texts("pr list --section Involved --", &[]),
-            ["--needs-review", "--help"]
+            ["--needs-review", "--mine", "--help"]
         );
     }
 

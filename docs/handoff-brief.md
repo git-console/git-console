@@ -116,8 +116,8 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 
 | TUI command | CLI mirror | MCP tool | Kind |
 | --- | --- | --- | --- |
-| `:pr` / `:pr --needs-review` | TUI only today; planned: `tool pr list --needs-review --json` | planned: `pr_list` | read |
-| Enter on a PR | TUI only today; planned: `tool pr show <id> --json` | planned: `pr_show` | read |
+| `:pr list` / `:pr list --needs-review` / `--mine` | `tool pr list [--mine \| --needs-review \| --section T] [--head-prefix P] --json` (built, NEX-236) | none (founder, 2026-10-25: one MCP tool, `agent_context`) | read, cache; `--sync` reads the section |
+| Enter on a PR | `tool pr show <id> --json` (built, NEX-236: body, reviews, conversation) | none (founder, 2026-10-25) | read |
 | `d` in list or PR view | TUI only today; planned: `tool pr diff <id> [--file <path>]` | planned: `pr_diff` | read |
 | `t` in PR view | `tool pr threads <id> --unresolved --json` (built, NEX-81) | `pr_threads` (built, NEX-174) | read |
 | Merge line in PR view | `tool pr status <id> --json` (built, NEX-101) | `pr_status` (built, NEX-174) | read |
@@ -141,7 +141,7 @@ One grammar, three surfaces: what a human types after `:` in the TUI is what an 
 | `:activity` (`A`) | `tool activity --ndjson [--after <cursor>]` | `activity` (built, NEX-174) | read, built (NEX-49, NEX-62) |
 | `:landed` (`L`) | `tool landed --ndjson` | `landed` (built, NEX-174) | read, built (NEX-50, NEX-62) |
 | `:fleet <filter>` (planned) | planned: `tool fleet merge --filter "author:bot ci:pass" --dry-run` | planned: `fleet_preview` | bulk, dry-run first |
-| none | planned (NEX-236): `tool agent-context <id> --format md` | planned: `agent_context` | read, untrusted text tagged |
+| none | `tool agent-context <id> [--format md\|json]` (built, NEX-236) | `agent_context` (built, NEX-236) | read, untrusted text fenced |
 | none (`w` in the diff view wraps lines) | `tool watch pr <id> --until …` (built, NEX-81; NDJSON stream) | none | stream |
 | `:doctor` (built, NEX-153) | `tool doctor [--online] [--full] [--verify]` (built) | none | local; `--online` reads the host |
 | none | `tool schema [command]` (built, NEX-82) | none | local |

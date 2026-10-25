@@ -170,6 +170,34 @@ pub async fn source(
             ngt_cli::Fetch::Next => {
                 next_sync(&c.provider, &c.cache, &sections).await?;
             }
+            ngt_cli::Fetch::List(args) => {
+                let (_, section) = ngt_core::agent::list_section(args, &sections)?;
+                let configured: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
+                ngt_core::session::sync_section(
+                    &c.provider,
+                    &c.cache,
+                    &section,
+                    &configured,
+                    ngt_core::time::now_ms,
+                    0,
+                )
+                .await
+                .map_err(|f| f.error)?;
+                tracing::info!("one section synced for a command");
+            }
+            ngt_cli::Fetch::Context { target, max_bytes } => {
+                failures = Some(
+                    ngt_core::agent::read_context(
+                        &c.provider,
+                        &c.cache,
+                        target,
+                        *max_bytes,
+                        ngt_core::time::now_ms,
+                    )
+                    .await?,
+                );
+                tracing::info!("PR detail, CI failures and commits read for a command");
+            }
             ngt_cli::Fetch::Detail(target) => {
                 let (name, number) = ngt_core::agent::name_and_number(&c.cache, target).await?;
                 ngt_core::agent::read_pr(
@@ -243,6 +271,7 @@ pub async fn source(
         write,
         failures,
         state_dir,
+        sections,
     })
 }
 
