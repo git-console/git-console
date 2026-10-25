@@ -361,6 +361,14 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   `pushedDate` is always `null`; a normal push to a fork leaves no
   trace. Inside one push only the newest commit has CI (`null` = not
   run); a superseded commit can stay PENDING for good.
+- `timelineItems(itemTypes: …).totalCount` counts every kind, not the
+  kinds asked (57 against 2 force pushes on ratatui#1997): the count of
+  the kinds asked is `filteredCount` (NEX-233). Versions are built in
+  the cache read (`xray::Versions::derive`), never on the UI loop; only
+  push facts set a boundary, and a number only goes to a version whose
+  commits are known exactly. `event_sync.complete_since_ms` is the
+  start of a whole history only since the prune moves it up to the
+  90-day limit; before NEX-233 it stayed older than the kept events.
 - `blame` and `history` with inline `associatedPullRequests` answer 502
   on vscode; nixpkgs' biggest file answers 502 even without it. `blame`
   has no line range, and a missing path gives `ranges: []` with no
@@ -1218,8 +1226,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - In agent mode a CLI `--confirm` needs `NGT_ALLOW_WRITES=1` or
   `[safety] agent_writes` (NEX-230; checked in `main.rs`, so `ngt mcp`
   is not affected). An e2e test that sends with an agent variable set
-  must set it. The default `tools/list` holds 13,274 of its 13,312
-  bytes after NEX-228 (ADR 0028): a new argument must trim text
+  must set it. The default `tools/list` holds 13,284 of its 13,312
+  bytes after NEX-233 (ADR 0028; record types in an output schema
+  count too): a new argument must trim text
   elsewhere. A tool's `title` may change, its hints may not.
 - (removed)
 - To squash a branch into one commit, reset onto the main you merged

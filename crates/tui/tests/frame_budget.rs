@@ -2202,6 +2202,19 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_tree_repaints_within_budget() {
+    full_tree(false);
+}
+
+/// NEX-233: the same tree with 51 versions over its 250 commits: the
+/// first replaced by a force push, then 50 force pushes of 5 commits
+/// each, with CI on each head and 100 reviews.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_tree_with_versions_repaints_within_budget() {
+    full_tree(true);
+}
+
+fn full_tree(with_versions: bool) {
     use ngt_core::cache::{CommentRecord, PrView, ThreadRecord};
     use ngt_core::session::Update;
     use ngt_core::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
@@ -2297,6 +2310,7 @@ fn a_keystroke_in_a_full_tree_repaints_within_budget() {
             additions: c * 3,
             deletions: c,
             changed_files: Some(if c == 0 { 3_000 } else { 30 }),
+            facts: None,
         })
         .collect();
     let files = (0..250)
@@ -2319,14 +2333,69 @@ fn a_keystroke_in_a_full_tree_repaints_within_budget() {
             )
         })
         .collect();
+    let mut list = CommitList {
+        head_oid: oid(249),
+        commits,
+        total: 250,
+        fetched_at_ms: queue::NOW,
+        versions: None,
+    };
+    let versions = with_versions.then(|| {
+        use ngt_core::xray::versions::{
+            CiState, CommitFacts, EventKind, Facts, MyReview, Review, ReviewState, TimelineEvent,
+        };
+        for (i, c) in list.commits.iter_mut().enumerate() {
+            c.facts = Some(CommitFacts {
+                ci: (i % 5 == 4).then_some(CiState::Success),
+                parent_count: 1,
+                first_parent: i.checked_sub(1).map(|p| oid(p as u64)),
+            });
+        }
+        let events: Vec<TimelineEvent> = (0..50u64)
+            .map(|k| TimelineEvent {
+                id: format!("HRFPE_{k}"),
+                kind: EventKind::HeadForcePush,
+                at_ms: queue::NOW - (50 - k as i64) * 3_600_000,
+                actor: Some(format!("pusher{}", k % 3)),
+                before: Some(if k == 0 { oid(9_000) } else { oid(5 * k - 1) }),
+                before_headline: None,
+                before_ci: None,
+                after: Some(oid(5 * k + 4)),
+                after_ci: None,
+            })
+            .collect();
+        let reviews: Vec<Review> = (0..100u64)
+            .map(|r| Review {
+                id: format!("PRR_{r}"),
+                author: Some(format!("reviewer{}", r % 5)),
+                state: ReviewState::Commented,
+                submitted_at_ms: Some(queue::NOW - (100 - r as i64) * 60_000),
+                commit: Some(oid(r * 2 % 250)),
+            })
+            .collect();
+        let facts = Facts {
+            base_oid: oid(8_000),
+            opened_at_ms: queue::NOW - 60 * 3_600_000,
+            events_listed: 50,
+            events_total: 50,
+            events,
+            reviews_listed: 100,
+            reviews_total: 120,
+            reviews,
+        };
+        let mine = MyReview::At {
+            oid: oid(100),
+            at_ms: queue::NOW - 20 * 3_600_000,
+        };
+        let v = ngt_core::xray::Versions::derive(&list, &facts, None, &mine);
+        assert_eq!(v.versions.len(), 51);
+        list.versions = Some(facts);
+        v
+    });
     let stored = std::sync::Arc::new(Stored {
-        commits: Some(CommitList {
-            head_oid: oid(249),
-            commits,
-            total: 250,
-            fetched_at_ms: queue::NOW,
-        }),
+        commits: Some(list),
         files,
+        versions,
     });
     let arrive = Update::Xray {
         id: pr.summary.id.clone(),
@@ -2339,7 +2408,7 @@ fn a_keystroke_in_a_full_tree_repaints_within_budget() {
     // one row.
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     app.handle_key(KeyEvent::from(KeyCode::Char('G')));
-    for _ in 0..260 {
+    for _ in 0..if with_versions { 320 } else { 260 } {
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         app.handle_key(KeyEvent::from(KeyCode::Char('k')));
     }
@@ -2377,7 +2446,7 @@ fn a_keystroke_in_a_full_tree_repaints_within_budget() {
     let arrival = arrivals[arrivals.len() / 2];
     let last_arrival = arrivals[arrivals.len() - 1];
     eprintln!(
-        "tree: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
+        "tree (versions: {with_versions}): arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
     );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");

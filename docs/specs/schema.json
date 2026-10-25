@@ -4743,6 +4743,17 @@
         "OrUnknown2": {
           "anyOf": [
             {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown3": {
+          "anyOf": [
+            {
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -4814,6 +4825,10 @@
                 "null"
               ]
             },
+            "ci": {
+              "$ref": "#/$defs/OrUnknown2",
+              "description": "Its CI rollup, as `version.ci`; `unknown` when GitHub gave none\n(inside one push only the newest commit usually has CI) or it was\nnot read."
+            },
             "committed_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -4824,7 +4839,7 @@
               "type": "integer"
             },
             "files": {
-              "$ref": "#/$defs/OrUnknown2",
+              "$ref": "#/$defs/OrUnknown3",
               "description": "The files it changes, as GitHub counts them; `unknown` when it\ndoes not."
             },
             "headline": {
@@ -4859,6 +4874,15 @@
             },
             "trust": {
               "$ref": "#/$defs/Trust"
+            },
+            "version": {
+              "description": "The number of its version (NEX-233); `null` in a group whose push\nboundaries are not known, or with no versions.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -4876,6 +4900,8 @@
             "threads",
             "open_threads",
             "thread_ids",
+            "version",
+            "ci",
             "trust"
           ],
           "type": "object"
@@ -4921,6 +4947,15 @@
               "minimum": 0,
               "type": "integer"
             },
+            "force_pushes": {
+              "description": "The PR's force pushes, as its timeline lists them; `null` with no\nversions.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "open_threads": {
               "description": "Stored threads that are not resolved.",
               "format": "uint",
@@ -4933,6 +4968,13 @@
             "pr_id": {
               "description": "The PR's stable ID (`pr:gh:<repo_id>:<number>`), which survives a\nrename (NEX-230).",
               "type": "string"
+            },
+            "push_boundaries": {
+              "description": "`known` (every listed commit is in a numbered version),\n`partly_known` or `not_known`; `null` with no versions.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "read_at_ms": {
               "format": "int64",
@@ -4968,11 +5010,28 @@
             "trust": {
               "$ref": "#/$defs/Trust"
             },
+            "unplaced_reviews": {
+              "description": "Reviews on a commit no version holds; `null` with no versions.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "untrusted_fields": {
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "versions_read_at_ms": {
+              "description": "When the versions were read (with the commits, NEX-233); `null`:\nthe stored commits are from before ngt read versions, so there are\nno `version` records (`--sync` reads them).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -4994,8 +5053,49 @@
             "threads_stored",
             "threads_complete",
             "open_threads",
+            "versions_read_at_ms",
+            "push_boundaries",
+            "force_pushes",
+            "unplaced_reviews",
             "untrusted_fields",
             "trust"
+          ],
+          "type": "object"
+        },
+        "XrayReview": {
+          "description": "A review on a version.",
+          "properties": {
+            "author": {
+              "description": "`null`: a deleted account.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "commit": {
+              "description": "The commit it was given on; `null`: GitHub collected it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`approved`, `changes_requested`, `commented` or `dismissed`.",
+              "type": "string"
+            },
+            "submitted_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "author",
+            "state",
+            "submitted_at_ms",
+            "commit"
           ],
           "type": "object"
         },
@@ -5045,6 +5145,138 @@
             "trust"
           ],
           "type": "object"
+        },
+        "XrayVersion": {
+          "description": "One version of the PR (NEX-233), before its commits: a push, or a\ngroup of commits whose push boundaries are not known (`number`\n`null`). Oldest first; one that GitHub no longer lists comes in time\norder, with no commits.",
+          "properties": {
+            "after": {
+              "description": "A group: the number of the version before it; `null` when none.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci": {
+              "$ref": "#/$defs/OrUnknown2",
+              "description": "Its head commit's own CI rollup (`success`, `failure`, `pending`,\n`error`, `expected`); `unknown` when GitHub gave none. It does not\ncount workflows that wait for approval (NEX-89): the PR's CI in\n`pr status` can say more for the head."
+            },
+            "commits": {
+              "description": "`listed`, `not_listed` (replaced by a force push) or `collected`\n(GitHub collected them after a force push): never \"no change\".",
+              "type": "string"
+            },
+            "first_position": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "head": {
+              "description": "Its head commit; `null`: GitHub collected it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "headline": {
+              "description": "A replaced head's first message line, when GitHub gave it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "how": {
+              "description": "`opened`, `push`, `force_push` or `not_known`.",
+              "type": "string"
+            },
+            "last_position": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "listed_commits": {
+              "description": "Its listed commits, and their first and last `position`.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "my_review": {
+              "description": "It holds the commit of my latest review.",
+              "type": "boolean"
+            },
+            "new_since_my_review": {
+              "$ref": "#/$defs/OrUnknown",
+              "description": "It holds commits pushed after my latest review; `false` when I\nnever reviewed; `unknown` when ngt cannot tell."
+            },
+            "number": {
+              "description": "From 1, counting only the versions push facts name; `null` for a\ngroup whose push boundaries are not known.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "pushed_at_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "pusher": {
+              "description": "Who pushed; `null` when not known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "replaced": {
+              "description": "GitHub no longer lists its commits.",
+              "type": "boolean"
+            },
+            "reviews": {
+              "description": "The reviews given on it, oldest first.",
+              "items": {
+                "$ref": "#/$defs/XrayReview"
+              },
+              "type": "array"
+            },
+            "reviews_complete": {
+              "description": "Every review given on it is listed: GitHub gives the newest 100.",
+              "type": "boolean"
+            },
+            "trust": {
+              "$ref": "#/$defs/Trust"
+            }
+          },
+          "required": [
+            "number",
+            "after",
+            "how",
+            "head",
+            "headline",
+            "pushed_at_ms",
+            "pusher",
+            "replaced",
+            "commits",
+            "listed_commits",
+            "first_position",
+            "last_position",
+            "ci",
+            "reviews",
+            "reviews_complete",
+            "new_since_my_review",
+            "my_review",
+            "trust"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5054,6 +5286,19 @@
           "properties": {
             "type": {
               "const": "meta",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/XrayVersion",
+          "properties": {
+            "type": {
+              "const": "version",
               "type": "string"
             }
           },

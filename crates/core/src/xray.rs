@@ -18,6 +18,10 @@ use std::collections::BTreeMap;
 use crate::cache::ThreadRecord;
 use crate::{Error, Result};
 
+pub mod versions;
+
+pub use versions::{CommitFacts, Versions};
+
 /// GitHub lists at most 250 commits of a PR.
 pub const MAX_COMMITS: u64 = 250;
 
@@ -44,6 +48,8 @@ pub struct Commit {
     /// `None`: GitHub did not count them (`changedFilesIfAvailable` is
     /// `null`); not known, never 0.
     pub changed_files: Option<u64>,
+    /// Its CI and parents (NEX-233); `None`: stored before ngt read them.
+    pub facts: Option<CommitFacts>,
 }
 
 /// A PR's commits, oldest first, as one read got them.
@@ -57,6 +63,9 @@ pub struct CommitList {
     pub total: u64,
     /// When the read started.
     pub fetched_at_ms: i64,
+    /// What the read tells about the PR's versions (NEX-233); `None`:
+    /// stored before ngt read them.
+    pub versions: Option<versions::Facts>,
 }
 
 impl CommitList {
@@ -173,6 +182,9 @@ pub struct Stored {
     pub commits: Option<CommitList>,
     /// The files read so far, by commit oid.
     pub files: BTreeMap<String, CommitFiles>,
+    /// The PR's versions, built from the stored list (NEX-233). `None`:
+    /// no list, or one stored before ngt read versions.
+    pub versions: Option<Versions>,
 }
 
 /// Why a thread's commit is not known.
@@ -430,6 +442,7 @@ mod tests {
             additions: 3,
             deletions: 4,
             changed_files: Some(1),
+            facts: None,
         }
     }
 
@@ -439,6 +452,7 @@ mod tests {
             commits: cs.iter().map(|c| commit(*c)).collect(),
             total,
             fetched_at_ms: 5,
+            versions: None,
         }
     }
 

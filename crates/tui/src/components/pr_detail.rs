@@ -2028,10 +2028,10 @@ impl Component for PrDetailView {
             }
             CI => return Action::Ci(Box::new(self.pr.clone())),
             TREE => {
-                return Action::Push(Box::new(super::xray::XrayView::new(
-                    self.pr.clone(),
-                    self.detail.as_ref(),
-                )));
+                return Action::Push(Box::new(
+                    super::xray::XrayView::new(self.pr.clone(), self.detail.as_ref())
+                        .with_node_id(self.node_id.clone()),
+                ));
             }
             DIFF => return Action::Push(Box::new(self.diff())),
             RESOLVE => {

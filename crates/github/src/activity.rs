@@ -47,12 +47,16 @@ pub async fn page(
         Conditional::NotModified => return Ok(ActivityPage::NotModified),
         Conditional::Page { data, next, etag } => (data, next, etag),
     };
+    let events = to_events(&client.host().to_string(), repo_db_id, data)?;
+    Ok(ActivityPage::Page { events, next, etag })
+}
+
+fn to_events(host: &str, repo_db_id: u64, data: Vec<Activity>) -> Result<Vec<EventRecord>> {
     let bad = |what: &str| Error::Host {
-        host: client.host().to_string(),
+        host: host.to_owned(),
         message: format!("activity answer has an invalid {what}"),
     };
-    let events = data
-        .into_iter()
+    data.into_iter()
         .map(|a| {
             Ok(EventRecord {
                 key: format!("activity:{}", a.id),
@@ -67,8 +71,15 @@ pub async fn page(
                 actor_db_id: a.actor.map(|x| x.id).filter(|id| *id > 0),
             })
         })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(ActivityPage::Page { events, next, etag })
+        .collect()
+}
+
+/// The events of one recorded activity page, for tests that store real
+/// answers in a cache.
+pub fn from_answer(answer: &str, repo_db_id: u64) -> Result<Vec<EventRecord>> {
+    let data: Vec<Activity> = serde_json::from_str(answer)
+        .map_err(|e| Error::Internal(format!("not an activity answer: {e}")))?;
+    to_events("github.com", repo_db_id, data)
 }
 
 #[derive(Debug, Deserialize)]

@@ -167,19 +167,24 @@ comment came; pass `end.next` to `--after` for only what is new since.
 ## `ngt xray pr <PR>` (NEX-33)
 
 A PR's commits, each with the review threads written on it, from the
-cache (`--sync` reads GitHub first): `meta`, one `commit` each (oldest
+cache (`--sync` reads GitHub first): `meta`, a `version` record before
+the commits of each version (NEX-233), one `commit` each (oldest
 first), a `gone` record per commit a force push took out of the PR, a
 `not_known` record per reason a thread's commit is not known, `end`.
 Each thread is in exactly one record. `--limit N` (1 to 250) prints at
-most N commits; pass `end.next` with `--after` for the next page. Only
-the last page holds `gone` and `not_known`. After a push, a new base or
+most N commits; `version` records do not count. A version comes on the
+page with its first commit; one with no listed commits (replaced or
+collected) comes before the next version that has some, or on the last
+page. Pass `end.next` with `--after` for the next page. Only the last
+page holds `gone` and `not_known`. After a push, a new base or
 a new read of the threads the cursor is `cursor_gone` (7): start again
 without `--after`.
 
 | Record | Fields |
 |---|---|
-| `meta` | `schema`, `command` (`"xray pr"`), `account`, `read_at_ms`, `pr`, `pr_id`, `synced_at_ms` (the threads' read), `commits_read_at_ms`, `commits_head`, `commits_current` (`true`, `false`: the PR has a newer head, or `"unknown"`), `commits_total`, `commits_listed`, `commits_complete` (`false`: GitHub lists at most 250), `commits_left` (listed commits after this page), `threads_total`, `threads_stored`, `threads_complete`, `open_threads`, `untrusted_fields`, `trust` |
-| `commit` | `position` (from 1), `oid`, `headline`, `author` (the GitHub login, as in the other commands; `null`: no linked account), `author_login` (the same as `author`), `author_name` (the git name), `authored_at_ms`, `committed_at_ms`, `additions`, `deletions`, `files` (a count, or `"unknown"`), `threads`, `open_threads`, `thread_ids` (`PRRT_…`), `trust` |
+| `meta` | `schema`, `command` (`"xray pr"`), `account`, `read_at_ms`, `pr`, `pr_id`, `synced_at_ms` (the threads' read), `commits_read_at_ms`, `commits_head`, `commits_current` (`true`, `false`: the PR has a newer head, or `"unknown"`), `commits_total`, `commits_listed`, `commits_complete` (`false`: GitHub lists at most 250), `commits_left` (listed commits after this page), `threads_total`, `threads_stored`, `threads_complete`, `open_threads`, `versions_read_at_ms` (`null`: the commits were stored before ngt read versions; no `version` records, `--sync` reads them), `push_boundaries` (`known`, `partly_known`, `not_known`; `null` with no versions), `force_pushes`, `unplaced_reviews` (reviews on a commit no version holds), `untrusted_fields`, `trust` |
+| `version` | `number` (from 1, counting only the versions push facts name; `null`: a group whose push boundaries are not known), `after` (a group: the number before it), `how` (`opened`, `push`, `force_push`, `not_known`), `head` (`null`: collected), `headline` (a replaced head's message), `pushed_at_ms`, `pusher`, `replaced`, `commits` (`listed`, `not_listed`: replaced by a force push, `collected`: GitHub collected them; never "no change"), `listed_commits`, `first_position`, `last_position`, `ci` (the head commit's own rollup, or `"unknown"`; it does not count workflows that wait for approval), `reviews` (`author`, `state`, `submitted_at_ms`, `commit`), `reviews_complete` (`false`: GitHub lists the newest 100 and this version may have older ones), `new_since_my_review` (`true`, `false`, `"unknown"`; `false` when I never reviewed), `my_review`, `trust` |
+| `commit` | `position` (from 1), `oid`, `headline`, `author` (the GitHub login, as in the other commands; `null`: no linked account), `author_login` (the same as `author`), `author_name` (the git name), `authored_at_ms`, `committed_at_ms`, `additions`, `deletions`, `files` (a count, or `"unknown"`), `threads`, `open_threads`, `thread_ids` (`PRRT_…`), `version` (its version's number; `null` in a group or with no versions), `ci` (its rollup, or `"unknown"`: inside one push usually only the newest commit has CI), `trust` |
 | `gone` | `oid` (no longer in the PR), `why` (`null`), `threads`, `open_threads`, `thread_ids`, `trust` |
 | `not_known` | `oid` (`null`), `why` (`not_read`: stored before ngt read thread commits, `--sync` tells; `no_commit`: GitHub names none; `beyond_list`: the list was cut at 250; `old_list`: the commits were read for an older head, or the PR's head is not known, so a commit pushed since may be the thread's; `--sync` tells), `threads`, `open_threads`, `thread_ids`, `trust` |
 | `end` | `count`, `more` (`true`: commits after this page), `next` (the cursor for `--after`; `null` on the last page) |

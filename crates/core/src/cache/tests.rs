@@ -2787,6 +2787,8 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
                   ('activity:2', 7, 'push', 'refs/heads/main', '{a}', 't', 2, 2, 2);
          INSERT INTO landed_events (event_key, state)
            VALUES ('activity:1', 'unreached'), ('activity:2', 'done');
+         DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
+         DROP TABLE pr_version_reads;
          DROP TABLE commit_files; DROP TABLE commit_file_lists;
          DROP TABLE pr_commit_list_commits; DROP TABLE pr_commit_lists;
          ALTER TABLE review_threads DROP COLUMN commit_oid;
@@ -2868,10 +2870,12 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 42 to 3, as a cache from an older release would be.
+    // Undo steps 43 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE commit_files; DROP TABLE commit_file_lists;
+        "DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
+         DROP TABLE pr_version_reads;
+         DROP TABLE commit_files; DROP TABLE commit_file_lists;
          DROP TABLE pr_commit_list_commits; DROP TABLE pr_commit_lists;
          ALTER TABLE review_threads DROP COLUMN commit_oid;
          ALTER TABLE review_threads DROP COLUMN commit_known;
@@ -4031,6 +4035,39 @@ mod events {
             conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
             assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
         }
+    }
+
+    /// NEX-233: the retention removes old events, so the history is whole
+    /// only from the limit on; a start inside the limit stays.
+    #[tokio::test]
+    async fn the_retention_moves_where_the_history_is_whole() {
+        let dir = Dir::new("events-history-start");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let limit = NOW - RETENTION.as_millis() as i64;
+        cache
+            .record_repo_events(
+                run(vec![ev(1, NOW - 5)], "E1", Some(limit - 9)),
+                50,
+                NOW - 10,
+            )
+            .await
+            .unwrap();
+        let state = cache.event_state(1).await.unwrap();
+        assert_eq!(
+            state.complete_since_ms,
+            Some(limit - 9),
+            "inside the limit then"
+        );
+        cache
+            .record_repo_events(run(vec![], "E2", None), 60, NOW)
+            .await
+            .unwrap();
+        let state = cache.event_state(1).await.unwrap();
+        assert_eq!(state.complete_since_ms, Some(limit));
     }
 
     /// A repo with events stays through the prune even without PRs; a
@@ -7824,6 +7861,7 @@ mod xray {
             additions: 1,
             deletions: 2,
             changed_files: None,
+            facts: None,
         }
     }
 
@@ -7833,6 +7871,7 @@ mod xray {
             commits: cs.iter().map(|c| commit(*c)).collect(),
             total,
             fetched_at_ms: at,
+            versions: None,
         }
     }
 
@@ -8058,7 +8097,9 @@ mod xray {
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "DROP TABLE commit_files; DROP TABLE commit_file_lists;
+            "DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
+             DROP TABLE pr_version_reads;
+             DROP TABLE commit_files; DROP TABLE commit_file_lists;
              DROP TABLE pr_commit_list_commits; DROP TABLE pr_commit_lists;
              ALTER TABLE review_threads DROP COLUMN commit_oid;
              ALTER TABLE review_threads DROP COLUMN commit_known;
@@ -8070,5 +8111,306 @@ mod xray {
         let d = stored(&c).await;
         assert_eq!(d.threads.len(), 1);
         assert_eq!(d.thread_commits.get("T_1"), None, "not known");
+    }
+    /// NEX-233: what a read with versions tells, as `Facts`: a force push
+    /// from `1` to `a`, a base change, and one review on `a`.
+    fn version_facts(force_pushes: usize) -> crate::xray::versions::Facts {
+        use crate::xray::versions::{
+            CiState, EventKind, Facts, Review, ReviewState, TimelineEvent,
+        };
+        let mut events: Vec<TimelineEvent> = (0..force_pushes)
+            .map(|i| TimelineEvent {
+                id: format!("HRFPE_{i}"),
+                kind: EventKind::HeadForcePush,
+                at_ms: 200 + i as i64,
+                actor: Some("lena".into()),
+                before: Some(oid('1')),
+                before_headline: Some("first try".into()),
+                before_ci: Some(CiState::Pending),
+                after: (i + 1 == force_pushes).then(|| oid('a')),
+                after_ci: None,
+            })
+            .collect();
+        events.push(TimelineEvent {
+            id: "BRCE_1".into(),
+            kind: EventKind::BaseChange,
+            at_ms: 250,
+            actor: Some("lena".into()),
+            before: None,
+            before_headline: None,
+            before_ci: None,
+            after: None,
+            after_ci: None,
+        });
+        Facts {
+            base_oid: oid('0'),
+            opened_at_ms: 100,
+            events_listed: events.len() as u64,
+            events_total: events.len() as u64,
+            events,
+            reviews: vec![Review {
+                id: "PRR_1".into(),
+                author: Some("ann".into()),
+                state: ReviewState::ChangesRequested,
+                submitted_at_ms: Some(300),
+                commit: Some(oid('a')),
+            }],
+            reviews_listed: 2,
+            reviews_total: 2,
+        }
+    }
+
+    fn with_facts(mut l: CommitList, force_pushes: usize) -> CommitList {
+        use crate::xray::versions::{CiState, CommitFacts};
+        let parents: Vec<String> = std::iter::once(oid('0'))
+            .chain(l.commits.iter().map(|c| c.oid.clone()))
+            .collect();
+        for (i, c) in l.commits.iter_mut().enumerate() {
+            c.facts = Some(CommitFacts {
+                ci: (i == 0).then_some(CiState::Success),
+                parent_count: 1,
+                first_parent: Some(parents[i].clone()),
+            });
+        }
+        l.versions = Some(version_facts(force_pushes));
+        l
+    }
+
+    /// The versions part of a read goes with its list, reads back the
+    /// same, and builds the versions; a newer read without it leaves
+    /// none behind.
+    #[tokio::test]
+    async fn versions_go_with_the_list() {
+        use crate::xray::versions::Commits;
+        let (_dir, cache) = seeded("xray-versions").await;
+        let read = with_facts(list(&['a', 'b'], 2, 1_000), 1);
+        assert!(
+            cache
+                .record_pr_commits(id(1, 1), read.clone())
+                .await
+                .unwrap()
+        );
+        let stored = cache.xray(id(1, 1)).await.unwrap();
+        assert_eq!(stored.commits.as_ref(), Some(&read));
+        let v = stored.versions.unwrap();
+        let shape: Vec<(Option<u32>, Commits)> = v
+            .versions
+            .iter()
+            .map(|x| (x.number, x.commits.clone()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (Some(1), Commits::NotListed),
+                (Some(2), Commits::Listed(0..1)),
+                (None, Commits::Listed(1..2)),
+            ]
+        );
+        assert_eq!(v.versions[1].reviews, [0]);
+        assert_eq!(v.force_pushes, 1);
+
+        let plain = list(&['a', 'b'], 2, 2_000);
+        assert!(cache.record_pr_commits(id(1, 1), plain).await.unwrap());
+        let stored = cache.xray(id(1, 1)).await.unwrap();
+        assert_eq!(stored.versions, None);
+        let conn = Connection::open(cache.path()).unwrap();
+        let rows: i64 = conn
+            .query_row(
+                "SELECT (SELECT count(*) FROM pr_timeline_events)
+                      + (SELECT count(*) FROM pr_version_reviews)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0, "no rows of the old read");
+    }
+
+    /// A timeline never loses a force push: a newer read with fewer than
+    /// the stored one came from an older copy and stores nothing, for a
+    /// day from the first refusal.
+    #[tokio::test]
+    async fn a_read_with_fewer_force_pushes_is_refused() {
+        let (_dir, cache) = seeded("xray-fewer-pushes").await;
+        let two = with_facts(list(&['a', 'b'], 2, 1_000), 2);
+        assert!(
+            cache
+                .record_pr_commits(id(1, 1), two.clone())
+                .await
+                .unwrap()
+        );
+        let one = with_facts(list(&['a', 'b', 'c'], 3, 2_000), 1);
+        assert!(!cache.record_pr_commits(id(1, 1), one).await.unwrap());
+        let stored = cache.xray(id(1, 1)).await.unwrap();
+        assert_eq!(stored.commits, Some(two.clone()));
+        // Quick reads of the same old copy (an agent polling `--sync`)
+        // stay refused; a read older by its fetch start does not count.
+        for at in [3_000, 4_000, 5_000, 6_000] {
+            let again = with_facts(list(&['a', 'b', 'c'], 3, at), 1);
+            assert!(!cache.record_pr_commits(id(1, 1), again).await.unwrap());
+        }
+        assert_eq!(cache.xray(id(1, 1)).await.unwrap().commits, Some(two));
+        // So that no answer stays for good, a read a day after the first
+        // refusal is stored.
+        let day = 24 * 60 * 60 * 1000;
+        let late = with_facts(list(&['a', 'b', 'c'], 3, 2_000 + day), 1);
+        assert!(
+            cache
+                .record_pr_commits(id(1, 1), late.clone())
+                .await
+                .unwrap()
+        );
+        assert_eq!(cache.xray(id(1, 1)).await.unwrap().commits, Some(late));
+        // An older read never starts the day.
+        let two = with_facts(list(&['a', 'b', 'c', 'd'], 4, 3 * day), 2);
+        assert!(cache.record_pr_commits(id(1, 1), two).await.unwrap());
+        let older = with_facts(list(&['a', 'b', 'c', 'd'], 4, 3 * day - 1_000), 1);
+        assert!(!cache.record_pr_commits(id(1, 1), older).await.unwrap());
+        let conn = Connection::open(cache.path()).unwrap();
+        let since: Option<i64> = conn
+            .query_row("SELECT refused_since_ms FROM pr_version_reads", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(since, None, "an older read is no refusal");
+    }
+
+    /// The schema refuses version rows the code must never write.
+    #[tokio::test]
+    async fn the_schema_refuses_bad_version_rows() {
+        let (_dir, cache) = seeded("xray-versions-schema").await;
+        let read = with_facts(list(&['a', 'b'], 2, 1_000), 1);
+        cache.record_pr_commits(id(1, 1), read).await.unwrap();
+        let conn = Connection::open(cache.path()).unwrap();
+        for bad in [
+            "UPDATE pr_commit_list_commits SET ci_state = 'GREEN'",
+            "UPDATE pr_commit_list_commits SET facts_known = 0",
+            "UPDATE pr_commit_list_commits SET first_parent = 'HEAD'",
+            "UPDATE pr_version_reads SET reviews_total = 1",
+            "UPDATE pr_version_reads SET events_total = 0",
+            "UPDATE pr_timeline_events SET before_oid = (SELECT oid FROM pr_commit_list_commits LIMIT 1)
+             WHERE kind = 'base_change'",
+            "UPDATE pr_timeline_events SET kind = 'push'",
+            "UPDATE pr_timeline_events SET before_oid = NULL WHERE kind = 'head_force_push'",
+            "UPDATE pr_version_reviews SET state = 'PENDING'",
+            "UPDATE pr_version_reviews SET commit_oid = 'x'",
+        ] {
+            assert!(conn.execute_batch(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// A list stored before step 43 has no versions after the upgrade:
+    /// the tree shows it flat and says the versions are not read.
+    #[tokio::test]
+    async fn a_list_from_before_the_step_has_no_versions() {
+        let dir = Dir::new("xray-versions-upgrade");
+        let path = {
+            let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+            c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+                .await
+                .unwrap();
+            c.record_pr_commits(id(1, 1), with_facts(list(&['a', 'b'], 2, 1_000), 1))
+                .await
+                .unwrap();
+            c.path().to_owned()
+        };
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
+             DROP TABLE pr_version_reads;
+             ALTER TABLE pr_commit_list_commits DROP COLUMN first_parent;
+             ALTER TABLE pr_commit_list_commits DROP COLUMN parent_count;
+             ALTER TABLE pr_commit_list_commits DROP COLUMN ci_state;
+             ALTER TABLE pr_commit_list_commits DROP COLUMN facts_known;
+             PRAGMA user_version = 42;",
+        )
+        .unwrap();
+        drop(conn);
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let stored = c.xray(id(1, 1)).await.unwrap();
+        assert_eq!(stored.versions, None);
+        let l = stored.commits.unwrap();
+        assert_eq!(l.versions, None);
+        assert!(l.commits.iter().all(|c| c.facts.is_none()), "not known");
+    }
+
+    /// A branch in the PR's repo: the stored pushes inside the window the
+    /// store holds whole set the boundaries, and my review marks what is
+    /// new. A push before that window, or another branch's, says nothing.
+    #[tokio::test]
+    async fn stored_pushes_of_the_branch_set_boundaries() {
+        use crate::events::{EventRecord, RepoEvents};
+        use crate::xray::versions::{Commits, How};
+        let (_dir, cache) = seeded("xray-branch-pushes").await;
+        let mut d = detail(vec![], vec![]);
+        let mut p = with_ci(pr(1, 1, "a", 10), None, None);
+        if let Some(details) = p.details.as_mut() {
+            details.head_ref = Some("feature".into());
+            details.my_review = Some(Some(crate::review::ReviewedAt {
+                commit_oid: oid('b'),
+                submitted_at_ms: 1_500,
+            }));
+        }
+        d.pr = p;
+        cache.record_pr_detail(200, d).await.unwrap();
+        let ev =
+            |id: u64, kind: &str, git_ref: &str, before: char, after: char, at: i64| EventRecord {
+                key: format!("activity:{id}"),
+                repo_db_id: 1,
+                kind: kind.into(),
+                git_ref: git_ref.into(),
+                before_oid: Some(oid(before)),
+                after_oid: Some(oid(after)),
+                actor_login: Some("sam".into()),
+                actor_db_id: Some(7),
+                occurred_at: "2026-10-21T10:00:00Z".into(),
+                occurred_at_ms: at,
+            };
+        let events = vec![
+            ev(4, "push", "refs/heads/other", 'b', 'c', 1_500),
+            ev(3, "push", "refs/heads/feature", 'b', 'c', 2_000),
+            // Before the window the store holds whole: pushes may be
+            // missing after it, so it never names the opened state.
+            ev(1, "push", "refs/heads/feature", '0', 'a', 500),
+        ];
+        let run = RepoEvents {
+            repo_db_id: 1,
+            events,
+            etag: None,
+            complete_since_ms: Some(950),
+            not_modified: false,
+            older_cursor: None,
+        };
+        cache.record_repo_events(run, 2_200, 2_200).await.unwrap();
+        let mut l = with_facts(list(&['a', 'b', 'c'], 3, 3_000), 0);
+        if let Some(v) = l.versions.as_mut() {
+            v.events.clear();
+            v.events_listed = 0;
+            v.events_total = 0;
+            v.opened_at_ms = 1_000;
+        }
+        cache.record_pr_commits(id(1, 1), l).await.unwrap();
+        let v = cache.xray(id(1, 1)).await.unwrap().versions.unwrap();
+        type Row = (Option<u32>, How, Commits, Option<bool>, bool);
+        let shape: Vec<Row> = v
+            .versions
+            .iter()
+            .map(|x| (x.number, x.how, x.commits.clone(), x.new, x.mine))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (
+                    Some(1),
+                    How::Opened,
+                    Commits::Listed(0..2),
+                    Some(false),
+                    true
+                ),
+                (Some(2), How::Push, Commits::Listed(2..3), Some(true), false),
+            ]
+        );
+        assert_eq!(v.versions[1].pusher.as_deref(), Some("sam"));
+        assert_eq!(v.versions[1].pushed_at_ms, Some(2_000));
     }
 }

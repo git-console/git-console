@@ -11487,6 +11487,7 @@ mod xray_view {
             additions: 12,
             deletions: 3,
             changed_files: files,
+            facts: None,
         }
     }
 
@@ -11532,7 +11533,9 @@ mod xray_view {
                 ],
                 total: 3,
                 fetched_at_ms: NOW - MIN,
+                versions: None,
             }),
+            versions: None,
             files: [(
                 oid('b'),
                 CommitFiles {
@@ -11686,6 +11689,31 @@ mod xray_view {
         h.press(KeyCode::Char('k'));
         h.press(KeyCode::Enter);
         assert_eq!(h.app.view_name(), "Diff");
+    }
+
+    /// A diff opened from the tree offers the review writes at once: the
+    /// tree passes the PR's host ID on (review of PR #274).
+    #[test]
+    fn a_diff_from_the_tree_offers_writes() {
+        let mut h = unfolded(IconSet::Unicode);
+        h.press(KeyCode::Char('g'));
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "Diff");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('v'));
+        assert!(
+            commands_of(&mut h).iter().any(|c| matches!(
+                c,
+                Command::Prepare {
+                    kind: ngt_core::review::WriteKind::Approve,
+                    ..
+                }
+            )),
+            "v asks to prepare an approval"
+        );
     }
 
     fn xray_name() -> &'static str {
@@ -11897,6 +11925,173 @@ mod xray_view {
             .unwrap_or_else(|| panic!("no thread path in\n{screen}"));
         assert!(row.contains("not in the first 1 file "), "{screen}");
         assert!(!screen.contains("not changed in this commit"), "{screen}");
+    }
+
+    /// NEX-233: the same PR with versions. A force push replaced 9 (its
+    /// CI pending when replaced; a thread was written on it) with a,
+    /// which ann approved and I reviewed; b and c came from pushes ngt
+    /// cannot see: a group after v2, with CI, new since my review.
+    pub(super) fn versioned() -> Stored {
+        use ngt_core::xray::versions::{
+            CiState, CommitFacts, EventKind, Facts, MyReview, Review, ReviewState, TimelineEvent,
+        };
+        let mut s = stored();
+        let list = s.commits.as_mut().unwrap();
+        let parents = [oid('0'), oid('a'), oid('b')];
+        for (i, c) in list.commits.iter_mut().enumerate() {
+            c.facts = Some(CommitFacts {
+                ci: (i == 2).then_some(CiState::Success),
+                parent_count: 1,
+                first_parent: Some(parents[i].clone()),
+            });
+        }
+        let facts = Facts {
+            base_oid: oid('0'),
+            opened_at_ms: NOW - 5 * DAY,
+            events: vec![TimelineEvent {
+                id: "HRFPE_1".into(),
+                kind: EventKind::HeadForcePush,
+                at_ms: NOW - 4 * DAY,
+                actor: Some("lena-s".into()),
+                before: Some(oid('9')),
+                before_headline: Some("Lock the whole session".into()),
+                before_ci: Some(CiState::Pending),
+                after: Some(oid('a')),
+                after_ci: None,
+            }],
+            events_listed: 1,
+            events_total: 1,
+            reviews: vec![Review {
+                id: "PRR_1".into(),
+                author: Some("ann".into()),
+                state: ReviewState::Approved,
+                submitted_at_ms: Some(NOW - 3 * DAY),
+                commit: Some(oid('a')),
+            }],
+            reviews_listed: 1,
+            reviews_total: 1,
+        };
+        let mine = MyReview::At {
+            oid: oid('a'),
+            at_ms: NOW - 3 * DAY,
+        };
+        s.versions = Some(ngt_core::xray::Versions::derive(list, &facts, None, &mine));
+        list.versions = Some(facts);
+        s
+    }
+
+    fn versioned_tree(icons: IconSet) -> Harness {
+        let mut h = tree(icons);
+        let id = with_detail(MIN).summary.id;
+        h.app.update(&Update::Xray {
+            id,
+            stored: std::sync::Arc::new(versioned()),
+            reading: false,
+            files_of: None,
+        });
+        h
+    }
+
+    /// The versions with the gone commit under v1 and commit b unfolded.
+    fn versions_unfolded(icons: IconSet) -> Harness {
+        let mut h = versioned_tree(icons);
+        // v1, its note, the gone commit: unfold it (its file and thread
+        // follow); then v2, commit a, the group and commit b.
+        for k in "gjjljjjjjjl".chars() {
+            h.press(KeyCode::Char(k));
+        }
+        h
+    }
+
+    #[test]
+    fn versions_80x24() {
+        insta::assert_snapshot!(versions_unfolded(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn versions_200x50() {
+        insta::assert_snapshot!(versions_unfolded(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn versions_ascii_80x24() {
+        insta::assert_snapshot!(versions_unfolded(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// Each version is a top node over its commits; a replaced one says
+    /// why and holds the thread written on its head; a group whose push
+    /// boundaries are not known has no number. Folding a version hides
+    /// its commits.
+    #[test]
+    fn versions_wrap_their_commits() {
+        let mut h = versioned_tree(IconSet::Unicode);
+        let screen = h.screen(160, 24);
+        let line = |screen: &str, text: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(text))
+                .unwrap_or_else(|| panic!("no `{text}` in\n{screen}"))
+                .to_owned()
+        };
+        let v1 = line(&screen, "v1 9999999");
+        assert!(v1.contains("replaced"), "{v1}");
+        assert!(v1.contains("pending (replaced)"), "{v1}");
+        assert!(v1.contains("✓ 1"), "the thread on its head: {v1}");
+        assert!(screen.contains("head no longer in the PR (replaced by a force push)"));
+        let v2 = line(&screen, "v2 aaaaaaa");
+        for want in [
+            "force push",
+            "lena-s",
+            "1 commit",
+            "ann approved",
+            "my review",
+        ] {
+            assert!(v2.contains(want), "{want}: {v2}");
+        }
+        assert!(!v2.contains(" new"), "{v2}");
+        let group = line(&screen, "after v2");
+        for want in [
+            "2 commits",
+            "push boundaries not known",
+            "commit CI ✓",
+            "new",
+            "◉ 1 open",
+        ] {
+            assert!(group.contains(want), "{want}: {group}");
+        }
+        assert!(!screen.contains("versions not read"), "{screen}");
+        // Commits sit under their version, indented.
+        let b = line(&screen, "Hold the lock");
+        assert!(b.starts_with("\"   "), "{b}");
+        // Fold v2: its commit leaves the screen.
+        h.press(KeyCode::Char('g'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('h'));
+        let screen = h.screen(160, 24);
+        assert!(!screen.contains("Add the session lock"), "{screen}");
+        assert!(screen.contains("v2 aaaaaaa"), "{screen}");
+        // `o` on a version opens its head.
+        let _ = browsed(&mut h);
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            browsed(&mut h),
+            [ngt_core::web::Page::Commit {
+                repo: "org/api-gateway".into(),
+                oid: oid('a')
+            }]
+        );
+    }
+
+    /// A list stored before ngt read versions shows flat and says so.
+    #[test]
+    fn a_list_without_versions_says_so() {
+        let screen = tree(IconSet::Unicode).screen(120, 24);
+        assert!(
+            screen.contains("versions not read · r reads them"),
+            "{screen}"
+        );
     }
 }
 

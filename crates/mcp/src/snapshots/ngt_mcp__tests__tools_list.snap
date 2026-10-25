@@ -454,6 +454,7 @@ expression: now
                 },
                 "type": {
                   "enum": [
+                    "version",
                     "commit",
                     "gone",
                     "not_known"

@@ -291,7 +291,33 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_commits_ratatui_1997.json"],
             replay: Replay::Graphql(
                 crate::commits::QUERY.into(),
-                json!({ "id": "PR_kwDOI9DLB86fmbyr", "after": null }),
+                json!({ "id": "PR_kwDOI9DLB86fmbyr", "after": null, "first": true }),
+            ),
+        },
+        // NEX-233: versions. Force pushes whose commits GitHub collected
+        // (kubernetes, 2022); a branch in the base repo with its pushes.
+        Case {
+            fixtures: &["pr_commits_k8s_108639.json"],
+            replay: Replay::Graphql(
+                crate::commits::QUERY.into(),
+                json!({ "id": "PR_kwDOAToIks40Qc1k", "after": null, "first": true }),
+            ),
+        },
+        Case {
+            fixtures: &["pr_commits_cli_14781.json"],
+            replay: Replay::Graphql(
+                crate::commits::QUERY.into(),
+                json!({ "id": "PR_kwDODKw3uc8AAAABJwiFQg", "after": null, "first": true }),
+            ),
+        },
+        Case {
+            fixtures: &["pr_detail_cli_14781.json"],
+            replay: by_number("cli", "cli", 14781),
+        },
+        Case {
+            fixtures: &["activity_cli_14781.json"],
+            replay: Replay::Rest(
+                "/repos/cli/cli/activity?ref=refs/heads/williammartin-global-feature-flags&per_page=100",
             ),
         },
         Case {

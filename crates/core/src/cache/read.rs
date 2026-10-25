@@ -3724,28 +3724,46 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
     let mut stmt = tx
         .prepare_cached(
             "SELECT oid, headline, author_name, author_login, authored_at_ms, committed_at_ms,
-                    additions, deletions, changed_files
+                    additions, deletions, changed_files, facts_known, ci_state, parent_count,
+                    first_parent
              FROM pr_commit_list_commits WHERE pr_pk = ?1 ORDER BY position",
         )
         .map_err(|e| Error::cache("prepare a commit list", e))?;
     let rows = stmt
         .query_map([pk], |r| {
             Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, Option<i64>>(4)?,
-                r.get::<_, i64>(5)?,
-                r.get::<_, i64>(6)?,
-                r.get::<_, i64>(7)?,
-                r.get::<_, Option<i64>>(8)?,
+                (
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, Option<i64>>(8)?,
+                ),
+                (
+                    r.get::<_, bool>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                    r.get::<_, Option<i64>>(11)?,
+                    r.get::<_, Option<String>>(12)?,
+                ),
             ))
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
         .map_err(|e| Error::cache("read a commit list", e))?;
     let mut commits = Vec::with_capacity(rows.len());
-    for (oid, headline, name, login, authored, committed, adds, dels, files) in rows {
+    for ((oid, headline, name, login, authored, committed, adds, dels, files), facts) in rows {
+        let (known, ci, parents, first_parent) = facts;
+        let facts = match (known, parents) {
+            (true, Some(n)) => Some(crate::xray::CommitFacts {
+                ci: ci.as_deref().map(ci_state).transpose()?,
+                parent_count: count(n, "parent count")?,
+                first_parent,
+            }),
+            _ => None,
+        };
         commits.push(Commit {
             oid,
             headline,
@@ -3756,6 +3774,7 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
             additions: count(adds, "additions")?,
             deletions: count(dels, "deletions")?,
             changed_files: files.map(|n| count(n, "changed files")).transpose()?,
+            facts,
         });
     }
     drop(stmt);
@@ -3818,15 +3837,240 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
         );
     }
     drop(stmt);
+    let facts = version_facts(&tx, pk)?;
+    let list = CommitList {
+        head_oid,
+        commits,
+        total: count(total, "commit total")?,
+        fetched_at_ms,
+        versions: facts,
+    };
+    let versions = match &list.versions {
+        Some(facts) => {
+            let branch = branch_pushes(&tx, pk)?;
+            let mine = my_review(&tx, pk)?;
+            Some(crate::xray::Versions::derive(
+                &list,
+                facts,
+                branch.as_ref(),
+                &mine,
+            ))
+        }
+        None => None,
+    };
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(Stored {
-        commits: Some(CommitList {
-            head_oid,
-            commits,
-            total: count(total, "commit total")?,
-            fetched_at_ms,
-        }),
+        commits: Some(list),
         files,
+        versions,
+    })
+}
+
+fn ci_state(s: &str) -> Result<crate::xray::versions::CiState> {
+    crate::xray::versions::CiState::parse(s).ok_or_else(|| corrupt("CI state", s))
+}
+
+/// The versions part of a stored commit list read (NEX-233); `None`: the
+/// list was stored before ngt read versions.
+fn version_facts(conn: &Connection, pk: i64) -> Result<Option<crate::xray::versions::Facts>> {
+    use crate::xray::versions::{EventKind, Facts, Review, ReviewState, TimelineEvent};
+    let count = |v: i64, what: &str| u64::try_from(v).map_err(|_| corrupt(what, &v.to_string()));
+    let read = conn
+        .query_row(
+            "SELECT base_oid, opened_at_ms, events_listed, events_total, reviews_listed,
+                    reviews_total
+             FROM pr_version_reads WHERE pr_pk = ?1",
+            [pk],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read a version read", e))?;
+    let Some((base_oid, opened_at_ms, el, et, rl, rt)) = read else {
+        return Ok(None);
+    };
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT event_id, kind, occurred_at_ms, actor_login, before_oid, before_headline,
+                    before_ci, after_oid, after_ci
+             FROM pr_timeline_events WHERE pr_pk = ?1 ORDER BY position",
+        )
+        .map_err(|e| Error::cache("prepare timeline events", e))?;
+    let rows = stmt
+        .query_map([pk], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, Option<String>>(8)?,
+            ))
+        })
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(|e| Error::cache("read timeline events", e))?;
+    let mut events = Vec::with_capacity(rows.len());
+    for (id, kind, at_ms, actor, before, before_headline, before_ci, after, after_ci) in rows {
+        events.push(TimelineEvent {
+            kind: EventKind::parse(&kind).ok_or_else(|| corrupt("timeline event kind", &kind))?,
+            id,
+            at_ms,
+            actor,
+            before,
+            before_headline,
+            before_ci: before_ci.as_deref().map(ci_state).transpose()?,
+            after,
+            after_ci: after_ci.as_deref().map(ci_state).transpose()?,
+        });
+    }
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT review_id, author_login, state, submitted_at_ms, commit_oid
+             FROM pr_version_reviews WHERE pr_pk = ?1 ORDER BY position",
+        )
+        .map_err(|e| Error::cache("prepare reviews", e))?;
+    let rows = stmt
+        .query_map([pk], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(|e| Error::cache("read reviews", e))?;
+    let mut reviews = Vec::with_capacity(rows.len());
+    for (id, author, state, submitted_at_ms, commit) in rows {
+        reviews.push(Review {
+            state: ReviewState::parse(&state).ok_or_else(|| corrupt("review state", &state))?,
+            id,
+            author,
+            submitted_at_ms,
+            commit,
+        });
+    }
+    Ok(Some(Facts {
+        base_oid,
+        opened_at_ms,
+        events,
+        events_listed: count(el, "events listed")?,
+        events_total: count(et, "events total")?,
+        reviews,
+        reviews_listed: count(rl, "reviews listed")?,
+        reviews_total: count(rt, "reviews total")?,
+    }))
+}
+
+/// The stored pushes of a PR's branch (NEX-233), when the branch is in
+/// the PR's repo (`head_ref` is stored only then) and the event store
+/// says from when it holds the repo's events whole: from
+/// `complete_since_ms` to the last good sync. Only events from then on.
+/// `None`: no such history.
+fn branch_pushes(
+    conn: &Connection,
+    pk: i64,
+) -> Result<Option<crate::xray::versions::BranchEvents>> {
+    use crate::xray::versions::{BranchEvents, BranchPush, PushKind};
+    let from = conn
+        .query_row(
+            "SELECT p.repo_db_id, 'refs/heads/' || p.head_ref, s.complete_since_ms,
+                    s.last_success_ms
+             FROM pull_requests p JOIN event_sync s ON s.repo_db_id = p.repo_db_id
+             WHERE p.pk = ?1 AND p.head_ref IS NOT NULL AND s.complete_since_ms IS NOT NULL
+               AND s.last_success_ms IS NOT NULL",
+            [pk],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read a branch's event history", e))?;
+    let Some((repo, git_ref, covered_from_ms, covered_to_ms)) = from else {
+        return Ok(None);
+    };
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT kind, before_oid, after_oid, actor_login, occurred_at_ms FROM events
+             WHERE repo_db_id = ?1 AND occurred_at_ms >= ?2 AND git_ref = ?3
+               AND kind IN ('push', 'force_push', 'branch_creation') AND after_oid IS NOT NULL
+             ORDER BY occurred_at_ms, seq",
+        )
+        .map_err(|e| Error::cache("prepare branch pushes", e))?;
+    let pushes = stmt
+        .query_map(params![repo, covered_from_ms, git_ref], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(|e| Error::cache("read branch pushes", e))?
+        .into_iter()
+        .map(|(kind, before, after, actor, at_ms)| BranchPush {
+            at_ms,
+            kind: match kind.as_str() {
+                "push" => PushKind::Push,
+                "force_push" => PushKind::ForcePush,
+                _ => PushKind::Created,
+            },
+            before,
+            after: after.to_ascii_lowercase(),
+            actor,
+        })
+        .collect();
+    Ok(Some(BranchEvents {
+        covered_from_ms,
+        covered_to_ms,
+        pushes,
+    }))
+}
+
+/// My latest review of a PR, as its detail stored it (NEX-38).
+fn my_review(conn: &Connection, pk: i64) -> Result<crate::xray::versions::MyReview> {
+    use crate::xray::versions::MyReview;
+    let row = conn
+        .query_row(
+            "SELECT my_review_known, my_review_oid, my_review_at_ms FROM pull_requests
+             WHERE pk = ?1",
+            [pk],
+            |r| {
+                Ok((
+                    r.get::<_, bool>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read my review", e))?;
+    Ok(match row {
+        Some((true, Some(oid), Some(at_ms))) => MyReview::At {
+            oid: oid.to_ascii_lowercase(),
+            at_ms,
+        },
+        Some((true, None, _)) => MyReview::NoReview,
+        _ => MyReview::NotKnown,
     })
 }
 

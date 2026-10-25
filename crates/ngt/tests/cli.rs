@@ -1340,7 +1340,12 @@ mod agent {
             String::from_utf8_lossy(&out.stderr)
         );
         let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        for key in ["read_at_ms", "synced_at_ms", "commits_read_at_ms"] {
+        for key in [
+            "read_at_ms",
+            "synced_at_ms",
+            "commits_read_at_ms",
+            "versions_read_at_ms",
+        ] {
             v["meta"][key] = "[time]".into();
         }
         insta::assert_json_snapshot!(v);
@@ -1371,7 +1376,12 @@ mod agent {
         );
         let mut first: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         let mut next = first["end"]["next"].as_str().map(str::to_owned);
-        for key in ["read_at_ms", "synced_at_ms", "commits_read_at_ms"] {
+        for key in [
+            "read_at_ms",
+            "synced_at_ms",
+            "commits_read_at_ms",
+            "versions_read_at_ms",
+        ] {
             first["meta"][key] = "[time]".into();
         }
         // The cursor ends in the detail's read time.
@@ -2584,9 +2594,14 @@ mod mcp {
                 );
             }
             "pr" => serde_json::json!({ "repository": { "pullRequest": s.node } }),
-            // NEX-33: one commit, the head.
+            // NEX-33: one commit, the head. NEX-233: the first page also
+            // names the base, the PR's creation, no force push and no
+            // review.
             "commits" => serde_json::json!({ "node": {
                 "__typename": "PullRequest", "headRefOid": s.head,
+                "baseRefOid": "0".repeat(40), "createdAt": "2026-10-01T08:00:00Z",
+                "timelineItems": { "filteredCount": 0, "nodes": [] },
+                "reviews": { "totalCount": 0, "nodes": [] },
                 "commits": { "totalCount": 1,
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [ { "commit": {
@@ -2594,7 +2609,9 @@ mod mcp {
                         "committedDate": "2026-10-01T10:00:00Z",
                         "authoredDate": "2026-10-01T09:00:00Z",
                         "additions": 3, "deletions": 1, "changedFilesIfAvailable": null,
-                        "author": { "name": "Octo Cat", "user": { "login": "octocat" } } } } ] } } }),
+                        "author": { "name": "Octo Cat", "user": { "login": "octocat" } },
+                        "parents": { "totalCount": 1, "nodes": [ { "oid": "0".repeat(40) } ] },
+                        "statusCheckRollup": null } } ] } } }),
             "context" => serde_json::json!({
                 "viewer": { "login": fixture::LOGIN },
                 "node": {
@@ -2648,8 +2665,14 @@ mod mcp {
         let out = sb.run(&["xray", "pr", pr, "--sync", "--json"], &env);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(v["items"][0]["oid"], gh.head().as_str());
-        assert_eq!(v["items"][0]["files"], "unknown");
+        // NEX-233: the version comes before its commit. No push fact
+        // names a boundary (a fork's pushes leave none): one group.
+        assert_eq!(v["items"][0]["type"], "version");
+        assert_eq!(v["items"][0]["number"], serde_json::Value::Null);
+        assert_eq!(v["items"][0]["commits"], "listed");
+        assert_eq!(v["meta"]["push_boundaries"], "not_known");
+        assert_eq!(v["items"][1]["oid"], gh.head().as_str());
+        assert_eq!(v["items"][1]["files"], "unknown");
         assert_eq!(v["meta"]["commits_current"], true);
         assert!(gh.requests().contains(&"commits"), "{:?}", gh.requests());
         let cached = || {
@@ -2692,7 +2715,7 @@ mod mcp {
         assert!(gh.requests().contains(&"commits"), "{:?}", gh.requests());
         let tool = r["structuredContent"].clone();
         assert_eq!(tool["meta"]["command"], "xray pr");
-        assert_eq!(tool["items"][0]["oid"], gh.head().as_str());
+        assert_eq!(tool["items"][1]["oid"], gh.head().as_str());
         let out = sb.run(&["xray", "pr", pr, "--json"], &[]);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         let cli: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();

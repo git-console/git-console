@@ -977,6 +977,77 @@ CREATE TABLE commit_files (
   FOREIGN KEY (repo_db_id, oid) REFERENCES commit_file_lists (repo_db_id, oid) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 43 (NEX-233): PR versions. Each listed commit's CI rollup and
+    // parents, read with the list: `facts_known` 0 on rows stored before
+    // this step. Per stored list, what its first page told about versions:
+    // the base, when the PR was opened, how many timeline events and
+    // reviews GitHub listed and counted (fewer listed: cut). The force
+    // pushes and base changes of the PR's timeline (oids only for force
+    // pushes; NULL: GitHub collected the commit), and its reviews (drafts
+    // left out; NULL commit: collected). All go with the list: one
+    // transaction, the list's replace rules. `refusals`: newer reads
+    // refused for holding fewer force pushes, since `refused_since_ms`
+    // (one a day after it is stored).
+    r#"
+ALTER TABLE pr_commit_list_commits ADD COLUMN facts_known INTEGER NOT NULL DEFAULT 0
+  CHECK (facts_known IN (0, 1));
+ALTER TABLE pr_commit_list_commits ADD COLUMN ci_state TEXT
+  CHECK (ci_state IS NULL OR (facts_known = 1
+         AND ci_state IN ('SUCCESS', 'FAILURE', 'PENDING', 'ERROR', 'EXPECTED')));
+ALTER TABLE pr_commit_list_commits ADD COLUMN parent_count INTEGER
+  CHECK ((parent_count IS NULL) = (facts_known = 0) AND (parent_count IS NULL OR parent_count >= 0));
+ALTER TABLE pr_commit_list_commits ADD COLUMN first_parent TEXT
+  CHECK (first_parent IS NULL OR (facts_known = 1 AND parent_count >= 1
+         AND length(first_parent) IN (40, 64) AND first_parent NOT GLOB '*[^0-9a-f]*'));
+
+CREATE TABLE pr_version_reads (
+  pr_pk          INTEGER PRIMARY KEY REFERENCES pr_commit_lists (pr_pk) ON DELETE CASCADE,
+  base_oid       TEXT NOT NULL
+                 CHECK (length(base_oid) IN (40, 64) AND base_oid NOT GLOB '*[^0-9a-f]*'),
+  opened_at_ms   INTEGER NOT NULL,
+  events_listed  INTEGER NOT NULL CHECK (events_listed >= 0),
+  events_total   INTEGER NOT NULL CHECK (events_total >= events_listed),
+  reviews_listed INTEGER NOT NULL CHECK (reviews_listed >= 0),
+  reviews_total  INTEGER NOT NULL CHECK (reviews_total >= reviews_listed),
+  fetched_at_ms  INTEGER NOT NULL,
+  refusals       INTEGER NOT NULL DEFAULT 0 CHECK (refusals >= 0),
+  refused_since_ms INTEGER CHECK ((refused_since_ms IS NULL) = (refusals = 0))
+) STRICT;
+
+CREATE TABLE pr_timeline_events (
+  pr_pk           INTEGER NOT NULL REFERENCES pr_version_reads (pr_pk) ON DELETE CASCADE,
+  event_id        TEXT NOT NULL CHECK (event_id <> ''),
+  position        INTEGER NOT NULL CHECK (position >= 0),
+  kind            TEXT NOT NULL CHECK (kind IN ('head_force_push', 'base_change', 'base_force_push')),
+  occurred_at_ms  INTEGER NOT NULL,
+  actor_login     TEXT CHECK (actor_login <> ''),
+  before_oid      TEXT CHECK (before_oid IS NULL OR (kind <> 'base_change'
+                  AND length(before_oid) IN (40, 64) AND before_oid NOT GLOB '*[^0-9a-f]*')),
+  before_headline TEXT CHECK (before_headline IS NULL OR (kind = 'head_force_push' AND before_oid IS NOT NULL)),
+  before_ci       TEXT CHECK (before_ci IS NULL OR (kind = 'head_force_push' AND before_oid IS NOT NULL
+                  AND before_ci IN ('SUCCESS', 'FAILURE', 'PENDING', 'ERROR', 'EXPECTED'))),
+  after_oid       TEXT CHECK (after_oid IS NULL OR (kind <> 'base_change'
+                  AND length(after_oid) IN (40, 64) AND after_oid NOT GLOB '*[^0-9a-f]*')),
+  after_ci        TEXT CHECK (after_ci IS NULL OR (kind = 'head_force_push' AND after_oid IS NOT NULL
+                  AND after_ci IN ('SUCCESS', 'FAILURE', 'PENDING', 'ERROR', 'EXPECTED'))),
+  PRIMARY KEY (pr_pk, event_id),
+  UNIQUE (pr_pk, position)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE pr_version_reviews (
+  pr_pk           INTEGER NOT NULL REFERENCES pr_version_reads (pr_pk) ON DELETE CASCADE,
+  review_id       TEXT NOT NULL CHECK (review_id <> ''),
+  position        INTEGER NOT NULL CHECK (position >= 0),
+  author_login    TEXT CHECK (author_login <> ''),
+  state           TEXT NOT NULL
+                  CHECK (state IN ('APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED')),
+  submitted_at_ms INTEGER,
+  commit_oid      TEXT CHECK (commit_oid IS NULL
+                  OR (length(commit_oid) IN (40, 64) AND commit_oid NOT GLOB '*[^0-9a-f]*')),
+  PRIMARY KEY (pr_pk, review_id),
+  UNIQUE (pr_pk, position)
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -1146,6 +1146,7 @@ pub struct ThreadsEnd {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum XrayRecord {
     Meta(XrayMeta),
+    Version(Box<XrayVersion>),
     Commit(Box<XrayCommit>),
     Gone(XrayThreads),
     NotKnown(XrayThreads),
@@ -1185,8 +1186,78 @@ pub struct XrayMeta {
     pub threads_complete: bool,
     /// Stored threads that are not resolved.
     pub open_threads: usize,
+    /// When the versions were read (with the commits, NEX-233); `null`:
+    /// the stored commits are from before ngt read versions, so there are
+    /// no `version` records (`--sync` reads them).
+    pub versions_read_at_ms: Option<i64>,
+    /// `known` (every listed commit is in a numbered version),
+    /// `partly_known` or `not_known`; `null` with no versions.
+    pub push_boundaries: Option<&'static str>,
+    /// The PR's force pushes, as its timeline lists them; `null` with no
+    /// versions.
+    pub force_pushes: Option<usize>,
+    /// Reviews on a commit no version holds; `null` with no versions.
+    pub unplaced_reviews: Option<usize>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
+}
+
+/// One version of the PR (NEX-233), before its commits: a push, or a
+/// group of commits whose push boundaries are not known (`number`
+/// `null`). Oldest first; one that GitHub no longer lists comes in time
+/// order, with no commits.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayVersion {
+    /// From 1, counting only the versions push facts name; `null` for a
+    /// group whose push boundaries are not known.
+    pub number: Option<u32>,
+    /// A group: the number of the version before it; `null` when none.
+    pub after: Option<u32>,
+    /// `opened`, `push`, `force_push` or `not_known`.
+    pub how: &'static str,
+    /// Its head commit; `null`: GitHub collected it.
+    pub head: Option<String>,
+    /// A replaced head's first message line, when GitHub gave it.
+    pub headline: Option<String>,
+    pub pushed_at_ms: Option<i64>,
+    /// Who pushed; `null` when not known.
+    pub pusher: Option<String>,
+    /// GitHub no longer lists its commits.
+    pub replaced: bool,
+    /// `listed`, `not_listed` (replaced by a force push) or `collected`
+    /// (GitHub collected them after a force push): never "no change".
+    pub commits: &'static str,
+    /// Its listed commits, and their first and last `position`.
+    pub listed_commits: usize,
+    pub first_position: Option<usize>,
+    pub last_position: Option<usize>,
+    /// Its head commit's own CI rollup (`success`, `failure`, `pending`,
+    /// `error`, `expected`); `unknown` when GitHub gave none. It does not
+    /// count workflows that wait for approval (NEX-89): the PR's CI in
+    /// `pr status` can say more for the head.
+    pub ci: OrUnknown<&'static str>,
+    /// The reviews given on it, oldest first.
+    pub reviews: Vec<XrayReview>,
+    /// Every review given on it is listed: GitHub gives the newest 100.
+    pub reviews_complete: bool,
+    /// It holds commits pushed after my latest review; `false` when I
+    /// never reviewed; `unknown` when ngt cannot tell.
+    pub new_since_my_review: OrUnknown<bool>,
+    /// It holds the commit of my latest review.
+    pub my_review: bool,
+    pub trust: Trust,
+}
+
+/// A review on a version.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayReview {
+    /// `null`: a deleted account.
+    pub author: Option<String>,
+    /// `approved`, `changes_requested`, `commented` or `dismissed`.
+    pub state: &'static str,
+    pub submitted_at_ms: Option<i64>,
+    /// The commit it was given on; `null`: GitHub collected it.
+    pub commit: Option<String>,
 }
 
 /// One commit of the PR, oldest first, with the threads written on it.
@@ -1216,6 +1287,13 @@ pub struct XrayCommit {
     pub open_threads: usize,
     /// The node IDs (`PRRT_…`) of its threads.
     pub thread_ids: Vec<String>,
+    /// The number of its version (NEX-233); `null` in a group whose push
+    /// boundaries are not known, or with no versions.
+    pub version: Option<u32>,
+    /// Its CI rollup, as `version.ci`; `unknown` when GitHub gave none
+    /// (inside one push only the newest commit usually has CI) or it was
+    /// not read.
+    pub ci: OrUnknown<&'static str>,
     pub trust: Trust,
 }
 

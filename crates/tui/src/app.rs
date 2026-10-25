@@ -3076,6 +3076,7 @@ mod tests {
                         additions: 1,
                         deletions: 1,
                         changed_files: None,
+                        facts: None,
                     };
                     view.update(&Update::Xray {
                         id: pr.id,
@@ -3085,8 +3086,10 @@ mod tests {
                                 commits: vec![commit],
                                 total: 1,
                                 fetched_at_ms: 1,
+                                versions: None,
                             }),
                             files: Default::default(),
+                            versions: None,
                         }),
                         reading: false,
                         files_of: None,

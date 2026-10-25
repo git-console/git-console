@@ -1,8 +1,10 @@
-query ($id: ID!, $after: String) {
+query ($id: ID!, $after: String, $first: Boolean!) {
   node(id: $id) {
     __typename
     ... on PullRequest {
       headRefOid
+      baseRefOid @include(if: $first)
+      createdAt @include(if: $first)
       commits(first: 100, after: $after) {
         totalCount
         pageInfo { hasNextPage endCursor }
@@ -11,8 +13,32 @@ query ($id: ID!, $after: String) {
             oid messageHeadline committedDate authoredDate additions deletions
             changedFilesIfAvailable
             author { name user { login } }
+            parents(first: 2) { totalCount nodes { oid } }
+            statusCheckRollup { state }
           }
         }
+      }
+      timelineItems(
+        first: 100
+        itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT, BASE_REF_CHANGED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]
+      ) @include(if: $first) {
+        filteredCount
+        nodes {
+          __typename
+          ... on HeadRefForcePushedEvent {
+            id createdAt actor { login }
+            beforeCommit { oid messageHeadline statusCheckRollup { state } }
+            afterCommit { oid statusCheckRollup { state } }
+          }
+          ... on BaseRefChangedEvent { id createdAt actor { login } }
+          ... on BaseRefForcePushedEvent {
+            id createdAt actor { login } beforeCommit { oid } afterCommit { oid }
+          }
+        }
+      }
+      reviews(last: 100) @include(if: $first) {
+        totalCount
+        nodes { id state submittedAt author { login } commit { oid } }
       }
     }
   }

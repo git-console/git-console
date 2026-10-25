@@ -10823,10 +10823,12 @@ mod xray {
                     additions: 1,
                     deletions: 1,
                     changed_files: Some(1),
+                    facts: None,
                 })
                 .collect(),
             total: cs.len() as u64,
             fetched_at_ms: clock(),
+            versions: None,
         }
     }
 

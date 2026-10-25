@@ -1851,6 +1851,39 @@ pub(super) fn record_pr_commits(
     let Some(pk) = pk else {
         return Ok(false);
     };
+    // A timeline never loses a force push: a read with fewer than the
+    // stored list's came from an older copy (NEX-233). So that no stored
+    // answer stays for good, such a read a day after the first refusal is
+    // stored all the same. Only a read newer by its fetch start counts:
+    // an older one is refused below anyway.
+    if let Some(v) = &list.versions {
+        let (stored, stored_at, since): (i64, Option<i64>, Option<i64>) = tx
+            .query_row(
+                "SELECT (SELECT count(*) FROM pr_timeline_events
+                         WHERE pr_pk = ?1 AND kind = 'head_force_push'),
+                        (SELECT fetched_at_ms FROM pr_commit_lists WHERE pr_pk = ?1),
+                        (SELECT refused_since_ms FROM pr_version_reads WHERE pr_pk = ?1)",
+                [pk],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(|e| Error::cache("count stored force pushes", e))?;
+        let newer = stored_at
+            .is_none_or(|at| list.fetched_at_ms >= at || at > list.fetched_at_ms + CLOCK_STEP_MS);
+        let fewer = stored > to_i64(v.force_pushes() as u64, "force pushes")?;
+        let given_up = since.is_some_and(|s| list.fetched_at_ms - s >= REFUSED_FOR_MS);
+        if newer && fewer && !given_up {
+            tx.execute(
+                "UPDATE pr_version_reads SET refusals = refusals + 1,
+                   refused_since_ms = coalesce(refused_since_ms, ?2)
+                 WHERE pr_pk = ?1",
+                params![pk, list.fetched_at_ms],
+            )
+            .map_err(|e| Error::cache("count a refused read", e))?;
+            tx.commit()
+                .map_err(|e| Error::cache("commit a refused read", e))?;
+            return Ok(false);
+        }
+    }
     let changed = tx
         .execute(
             "INSERT INTO pr_commit_lists (pr_pk, head_oid, listed, total, fetched_at_ms)
@@ -1882,8 +1915,9 @@ pub(super) fn record_pr_commits(
             .prepare_cached(
                 "INSERT INTO pr_commit_list_commits
                    (pr_pk, position, oid, headline, author_name, author_login, authored_at_ms,
-                    committed_at_ms, additions, deletions, changed_files)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    committed_at_ms, additions, deletions, changed_files, facts_known, ci_state,
+                    parent_count, first_parent)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             )
             .map_err(|e| Error::cache("prepare a commit list", e))?;
         for (i, c) in list.commits.iter().enumerate() {
@@ -1902,13 +1936,99 @@ pub(super) fn record_pr_commits(
                     c.changed_files
                         .map(|n| to_i64(n, "changed files"))
                         .transpose()?,
+                    c.facts.is_some(),
+                    c.facts.as_ref().and_then(|f| f.ci).map(|ci| ci.as_str()),
+                    c.facts
+                        .as_ref()
+                        .map(|f| to_i64(f.parent_count, "parent count"))
+                        .transpose()?,
+                    c.facts.as_ref().and_then(|f| f.first_parent.as_deref()),
                 ])
                 .map_err(|e| Error::cache("store a commit", e))?;
         }
     }
+    tx.execute("DELETE FROM pr_version_reads WHERE pr_pk = ?1", [pk])
+        .map_err(|e| Error::cache("replace a version read", e))?;
+    if let Some(v) = &list.versions {
+        record_version_facts(&tx, pk, v, list.fetched_at_ms)?;
+    }
     tx.commit()
         .map_err(|e| Error::cache("commit a commit list", e))?;
     Ok(true)
+}
+
+/// How long after the first refusal a read with fewer force pushes is
+/// still refused.
+const REFUSED_FOR_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The versions part of a commit list read (NEX-233), in its transaction.
+fn record_version_facts(
+    tx: &rusqlite::Transaction<'_>,
+    pk: i64,
+    v: &crate::xray::versions::Facts,
+    fetched_at_ms: i64,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO pr_version_reads (pr_pk, base_oid, opened_at_ms, events_listed, events_total,
+                                       reviews_listed, reviews_total, fetched_at_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            pk,
+            v.base_oid,
+            v.opened_at_ms,
+            to_i64(v.events_listed, "events listed")?,
+            to_i64(v.events_total, "events total")?,
+            to_i64(v.reviews_listed, "reviews listed")?,
+            to_i64(v.reviews_total, "reviews total")?,
+            fetched_at_ms,
+        ],
+    )
+    .map_err(|e| Error::cache("store a version read", e))?;
+    let mut event = tx
+        .prepare_cached(
+            "INSERT INTO pr_timeline_events (pr_pk, event_id, position, kind, occurred_at_ms,
+                 actor_login, before_oid, before_headline, before_ci, after_oid, after_ci)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        )
+        .map_err(|e| Error::cache("prepare timeline events", e))?;
+    for (i, e) in v.events.iter().enumerate() {
+        event
+            .execute(params![
+                pk,
+                e.id,
+                to_i64(i as u64, "event position")?,
+                e.kind.as_str(),
+                e.at_ms,
+                e.actor,
+                e.before,
+                e.before_headline,
+                e.before_ci.map(|c| c.as_str()),
+                e.after,
+                e.after_ci.map(|c| c.as_str()),
+            ])
+            .map_err(|e| Error::cache("store a timeline event", e))?;
+    }
+    let mut review = tx
+        .prepare_cached(
+            "INSERT INTO pr_version_reviews (pr_pk, review_id, position, author_login, state,
+                 submitted_at_ms, commit_oid)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )
+        .map_err(|e| Error::cache("prepare reviews", e))?;
+    for (i, r) in v.reviews.iter().enumerate() {
+        review
+            .execute(params![
+                pk,
+                r.id,
+                to_i64(i as u64, "review position")?,
+                r.author,
+                r.state.as_str(),
+                r.submitted_at_ms,
+                r.commit,
+            ])
+            .map_err(|e| Error::cache("store a review", e))?;
+    }
+    Ok(())
 }
 
 /// Store one commit's files (NEX-33). A commit never changes: a whole
@@ -2080,6 +2200,14 @@ pub(super) fn record_repo_events(
     let removed = tx
         .execute("DELETE FROM events WHERE occurred_at_ms < ?1", [oldest])
         .map_err(|e| Error::cache("remove old events", e))?;
+    // The store no longer holds what it removed: a repo's history is
+    // whole only from the limit on (NEX-233 reads it for push
+    // boundaries).
+    tx.execute(
+        "UPDATE event_sync SET complete_since_ms = ?1 WHERE complete_since_ms < ?1",
+        [oldest],
+    )
+    .map_err(|e| Error::cache("move history starts", e))?;
     if removed > 0 {
         // Their landed commits went with them (ON DELETE CASCADE): their
         // headlines leave the search indexes too (NEX-83, NEX-32).

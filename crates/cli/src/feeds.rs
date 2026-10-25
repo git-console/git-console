@@ -441,6 +441,88 @@ pub async fn xray(
     Ok(xray_human(meta, &rows, end, src.now_ms, &src.account))
 }
 
+/// One `version` record of `xray pr` for people (NEX-233), in the TUI's
+/// words.
+fn version_human(r: &Value, now_ms: i64) -> String {
+    let short = r["head"]
+        .as_str()
+        .map(|h| h.chars().take(7).collect::<String>());
+    // `v2 aaaaaaa  force push · …`, `v1 9999999  First try · …`,
+    // `after v2 · …`.
+    let head = match (r["number"].as_u64(), r["after"].as_u64()) {
+        (Some(n), _) => {
+            let mut h = match &short {
+                Some(s) => format!("v{n} {s}  "),
+                None => format!("v{n}  "),
+            };
+            if let Some(line) = r["headline"].as_str() {
+                h.push_str(&format!("{line} · "));
+            }
+            h
+        }
+        (None, Some(a)) => format!("after v{a} · "),
+        (None, None) => String::new(),
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if r["number"].is_u64() {
+        match r["how"].as_str().unwrap_or_default() {
+            "push" => parts.push("push".into()),
+            "force_push" => parts.push("force push".into()),
+            "opened" => parts.push("opened".into()),
+            _ => {}
+        }
+        parts.extend(r["pusher"].as_str().map(str::to_owned));
+        parts.extend(
+            r["pushed_at_ms"]
+                .as_i64()
+                .map(|at| ngt_core::time::ago(now_ms, at)),
+        );
+    }
+    let replaced = r["replaced"] == true;
+    match r["commits"].as_str().unwrap_or_default() {
+        "not_listed" => parts.push("replaced by a force push".into()),
+        "collected" => parts.push("commits collected by GitHub after a force push".into()),
+        _ => parts.push(match r["listed_commits"].as_u64().unwrap_or_default() {
+            1 => "1 commit".into(),
+            n => format!("{n} commits"),
+        }),
+    }
+    if r["number"].is_null() {
+        parts.push("push boundaries not known".into());
+    }
+    if r["my_review"] == true {
+        parts.push("my review".into());
+    }
+    if r["new_since_my_review"] == true {
+        parts.push("new".into());
+    }
+    // The head commit's own rollup (no workflows that wait, NEX-89).
+    parts.push(match r["ci"].as_str().unwrap_or("unknown") {
+        "unknown" => "no commit CI known".into(),
+        "pending" if replaced => "commit CI pending (replaced)".into(),
+        ci => format!("commit CI {ci}"),
+    });
+    let reviews: Vec<String> = r["reviews"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|x| {
+            format!(
+                "{} {}",
+                x["author"].as_str().unwrap_or("ghost"),
+                x["state"].as_str().unwrap_or_default().replace('_', " ")
+            )
+        })
+        .collect();
+    match (reviews.is_empty(), r["reviews_complete"] == true) {
+        (true, true) => {}
+        (true, false) => parts.push("reviews not known".into()),
+        (false, true) => parts.push(reviews.join(", ")),
+        (false, false) => parts.push(format!("{}; older not known", reviews.join(", "))),
+    }
+    format!("{head}{}", parts.join(" · "))
+}
+
 /// `xray pr` for people: a line per commit, gone commit and unknown
 /// group, then how old the data is. Values are cleaned already
 /// (`agent::xray_records`).
@@ -519,6 +601,7 @@ fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &
                 short(&r["oid"]),
                 threads(r)
             )),
+            "version" => lines.push(version_human(r, now_ms)),
             _ => {
                 let why = match r["why"].as_str().unwrap_or_default() {
                     "not_read" => "stored before ngt read thread commits; --sync tells",
@@ -535,11 +618,15 @@ fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &
         .map_or("threads not read".to_owned(), |at| {
             format!("threads read {}", ngt_core::time::ago(now_ms, at))
         });
-    let head = if meta["commits_current"] == false {
-        " · the PR has a newer head: run with --sync"
+    let mut head = if meta["commits_current"] == false {
+        " · the PR has a newer head: run with --sync".to_owned()
     } else {
-        ""
+        String::new()
     };
+    // NEX-233: commits stored before ngt read versions.
+    if meta.get("versions_read_at_ms").is_some_and(Value::is_null) {
+        head.push_str(" · versions not read: run with --sync");
+    }
     if let (Some(left), Some(next)) = (meta["commits_left"].as_u64(), end["next"].as_str())
         && left > 0
     {
@@ -1146,6 +1233,77 @@ mod tests {
              \x20   commit not known (stored before ngt read thread commits; --sync tells) · 1 thread, 1 open\n\
              248 more commits: --after x1.2.cc\n\
              commits read 1h ago · threads read 2h ago · the PR has a newer head: run with --sync · me@github.com"
+        );
+    }
+
+    /// NEX-233: versions for people: each before its commits; a replaced
+    /// one says why; a group with no number says its push boundaries are
+    /// not known.
+    #[test]
+    fn xray_says_each_version() {
+        let meta = serde_json::json!({
+            "pr": "o/r#8", "commits_total": 2, "commits_listed": 2,
+            "commits_complete": true, "threads_stored": 0, "open_threads": 0,
+            "threads_total": 0, "threads_complete": true, "commits_left": 0,
+            "commits_read_at_ms": NOW - HOUR, "synced_at_ms": NOW - HOUR,
+            "commits_current": true, "versions_read_at_ms": NOW - HOUR,
+        });
+        let version = |v: serde_json::Value| {
+            let mut base = serde_json::json!({ "type": "version", "number": null,
+                "after": null, "how": "not_known", "head": null, "headline": null,
+                "pushed_at_ms": null, "pusher": null, "replaced": false,
+                "commits": "listed", "listed_commits": 0, "ci": "unknown",
+                "reviews": [], "reviews_complete": true,
+                "new_since_my_review": false, "my_review": false });
+            for (k, x) in v.as_object().unwrap() {
+                base[k] = x.clone();
+            }
+            base
+        };
+        let commit = |p: u64, c: char| {
+            serde_json::json!({ "type": "commit", "position": p,
+            "oid": c.to_string().repeat(40), "headline": "Fix", "author": "lena",
+            "author_name": "Lena", "authored_at_ms": NOW - HOUR, "committed_at_ms": NOW - HOUR,
+            "additions": 1, "deletions": 0, "files": 1, "open_threads": 0, "thread_ids": [] })
+        };
+        let rows = vec![
+            version(serde_json::json!({ "number": 1, "head": "9".repeat(40),
+                "headline": "First try", "replaced": true, "commits": "not_listed",
+                "ci": "pending" })),
+            version(serde_json::json!({ "number": 2, "how": "force_push",
+                "head": "a".repeat(40), "pusher": "lena", "pushed_at_ms": NOW - 2 * HOUR,
+                "listed_commits": 1, "my_review": true,
+                "reviews": [{ "author": "ann", "state": "approved", "commit": null,
+                              "submitted_at_ms": NOW - HOUR }] })),
+            commit(1, 'a'),
+            version(serde_json::json!({ "after": 2, "head": "b".repeat(40),
+                "listed_commits": 1, "ci": "success", "new_since_my_review": true })),
+            commit(2, 'b'),
+        ];
+        let end = serde_json::json!({ "type": "end", "more": false, "next": null });
+        assert_eq!(
+            xray_human(&meta, &rows, &end, NOW, "me@github.com"),
+            "o/r#8 · 2 commits · 0 threads, 0 open\n\
+             v1 9999999  First try · replaced by a force push · commit CI pending (replaced)\n\
+             v2 aaaaaaa  force push · lena · 2h ago · 1 commit · my review · no commit CI known · ann approved\n\
+             \x20 1 aaaaaaa  Fix  lena · 1h ago · +1 −0 · 1 file\n\
+             after v2 · 1 commit · push boundaries not known · new · commit CI success\n\
+             \x20 2 bbbbbbb  Fix  lena · 1h ago · +1 −0 · 1 file\n\
+             commits read 1h ago · threads read 1h ago · me@github.com"
+        );
+        let mut old = meta.clone();
+        old["versions_read_at_ms"] = serde_json::Value::Null;
+        let text = xray_human(&old, &rows[2..3], &end, NOW, "me@github.com");
+        assert!(
+            text.ends_with("versions not read: run with --sync · me@github.com"),
+            "{text}"
+        );
+        // A group with no version before it never says "opened".
+        let first = version(serde_json::json!({ "listed_commits": 2 }));
+        let text = xray_human(&meta, &[first], &end, NOW, "me@github.com");
+        assert_eq!(
+            text.lines().nth(1),
+            Some("2 commits · push boundaries not known · no commit CI known")
         );
     }
 

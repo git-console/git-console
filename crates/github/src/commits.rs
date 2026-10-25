@@ -6,11 +6,22 @@
 //! push while the pages are read fails the read instead of mixing two
 //! lists. A commit's files: REST `commits/{sha}`, 300 files a page, at
 //! most 3,000 (GitHub's cap).
+//!
+//! Versions (NEX-233): each commit's CI rollup and parents, and on the
+//! first page only (`$first`) the PR's base, its creation, its force
+//! pushes and base changes, and its newest 100 reviews: one snapshot,
+//! one head check. Timed 2026-10-24, 8 interleaved runs, medians (with
+//! `gh`'s own start): first page 2.16 s against 1.68 s before on a
+//! 797-commit nixpkgs PR (3 pages: 6.3 s against 4.8 s), 1.61 s against
+//! 1.40 s on a 566-commit kubernetes PR, 0.74 s against 0.59 s on
+//! ratatui#1997. `timelineItems.totalCount` ignores `itemTypes`: the
+//! count of the kinds asked is `filteredCount`.
 
 use ngt_core::diff::FileStatus;
+use ngt_core::xray::versions::{CiState, EventKind, Facts, Review, ReviewState, TimelineEvent};
 use ngt_core::xray::{
-    COMMIT_FILE_PAGES, COMMIT_PAGE, Commit, CommitFile, CommitFiles, CommitList, MAX_COMMIT_FILES,
-    MAX_COMMITS,
+    COMMIT_FILE_PAGES, COMMIT_PAGE, Commit, CommitFacts, CommitFile, CommitFiles, CommitList,
+    MAX_COMMIT_FILES, MAX_COMMITS,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
@@ -33,6 +44,72 @@ struct Node {
     typename: String,
     head_ref_oid: Option<String>,
     commits: Option<Page>,
+    // First page only.
+    base_ref_oid: Option<String>,
+    created_at: Option<String>,
+    timeline_items: Option<Timeline>,
+    reviews: Option<Reviews>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Timeline {
+    filtered_count: u64,
+    nodes: Vec<Option<TimelineNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TimelineNode {
+    #[serde(rename = "__typename")]
+    typename: String,
+    id: String,
+    created_at: String,
+    actor: Option<User>,
+    before_commit: Option<EventCommit>,
+    after_commit: Option<EventCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventCommit {
+    oid: String,
+    message_headline: Option<String>,
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Rollup {
+    state: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Reviews {
+    total_count: u64,
+    nodes: Vec<Option<ReviewNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewNode {
+    id: String,
+    state: String,
+    submitted_at: Option<String>,
+    author: Option<User>,
+    commit: Option<Oid>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Oid {
+    oid: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Parents {
+    total_count: u64,
+    nodes: Vec<Option<Oid>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,6 +143,8 @@ struct GqlCommit {
     deletions: u64,
     changed_files_if_available: Option<u64>,
     author: Option<GitActor>,
+    parents: Option<Parents>,
+    status_check_rollup: Option<Rollup>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,14 +158,16 @@ struct User {
     login: String,
 }
 
-/// One page as read: the head it names, GitHub's count, the commits, and
-/// the cursor of the next page.
+/// One page as read: the head it names, GitHub's count, the commits, the
+/// cursor of the next page, and on the first page what it tells about
+/// versions.
 #[derive(Debug)]
 struct Read {
     head: String,
     total: u64,
     commits: Vec<Commit>,
     next: Option<String>,
+    versions: Option<Facts>,
 }
 
 fn bad(client_host: &str, what: &str) -> Error {
@@ -96,7 +177,118 @@ fn bad(client_host: &str, what: &str) -> Error {
     }
 }
 
-fn read_page(host: &str, data: Data) -> Result<Read> {
+/// An oid GitHub gave, checked and in lower case.
+fn oid(host: &str, oid: &str, what: &str) -> Result<String> {
+    if is_oid(oid) {
+        Ok(oid.to_ascii_lowercase())
+    } else {
+        Err(bad(host, what))
+    }
+}
+
+/// A login, or `None` for an empty one.
+fn login(user: Option<User>) -> Option<String> {
+    user.map(|u| u.login).filter(|l| !l.is_empty())
+}
+
+/// GitHub's rollup state; a word ngt does not know is not known.
+fn ci(rollup: Option<Rollup>) -> Option<CiState> {
+    rollup.and_then(|r| CiState::parse(&r.state))
+}
+
+/// What the first page tells about versions (NEX-233). Each part was
+/// asked for: a missing one fails the read.
+fn read_versions(
+    host: &str,
+    base: Option<String>,
+    created: Option<String>,
+    timeline: Option<Timeline>,
+    reviews: Option<Reviews>,
+) -> Result<Facts> {
+    let base_oid = oid(host, base.as_deref().unwrap_or_default(), "base commit")?;
+    let opened_at_ms = created
+        .as_deref()
+        .and_then(parse_ms)
+        .ok_or_else(|| bad(host, "creation time"))?;
+    let timeline = timeline.ok_or_else(|| bad(host, "timeline"))?;
+    let mut events = Vec::with_capacity(timeline.nodes.len());
+    let events_listed = timeline.nodes.len() as u64;
+    for n in timeline.nodes {
+        let n = n.ok_or_else(|| bad(host, "timeline event"))?;
+        let kind = match n.typename.as_str() {
+            "HeadRefForcePushedEvent" => EventKind::HeadForcePush,
+            "BaseRefChangedEvent" => EventKind::BaseChange,
+            "BaseRefForcePushedEvent" => EventKind::BaseForcePush,
+            _ => return Err(bad(host, "timeline event kind")),
+        };
+        if n.id.is_empty() {
+            return Err(bad(host, "timeline event ID"));
+        }
+        let at_ms = parse_ms(&n.created_at).ok_or_else(|| bad(host, "timeline event time"))?;
+        let head = kind == EventKind::HeadForcePush;
+        let (before, before_headline, before_ci) = match n.before_commit {
+            Some(c) => (
+                Some(oid(host, &c.oid, "force-push commit")?),
+                c.message_headline.filter(|_| head),
+                ci(c.status_check_rollup).filter(|_| head),
+            ),
+            None => (None, None, None),
+        };
+        let (after, after_ci) = match n.after_commit {
+            Some(c) => (
+                Some(oid(host, &c.oid, "force-push commit")?),
+                ci(c.status_check_rollup).filter(|_| head),
+            ),
+            None => (None, None),
+        };
+        events.push(TimelineEvent {
+            id: n.id,
+            kind,
+            at_ms,
+            actor: login(n.actor),
+            before,
+            before_headline,
+            before_ci,
+            after,
+            after_ci,
+        });
+    }
+    let reviews = reviews.ok_or_else(|| bad(host, "reviews"))?;
+    let reviews_listed = reviews.nodes.len() as u64;
+    let mut kept = Vec::with_capacity(reviews.nodes.len());
+    for r in reviews.nodes {
+        let r = r.ok_or_else(|| bad(host, "review"))?;
+        // A draft is not given yet; a state new to ngt says nothing.
+        let Some(state) = ReviewState::parse(&r.state) else {
+            continue;
+        };
+        if r.id.is_empty() {
+            return Err(bad(host, "review ID"));
+        }
+        kept.push(Review {
+            id: r.id,
+            author: login(r.author),
+            state,
+            submitted_at_ms: r.submitted_at.as_deref().and_then(parse_ms),
+            commit: r
+                .commit
+                .map(|c| oid(host, &c.oid, "review commit"))
+                .transpose()?,
+        });
+    }
+    Ok(Facts {
+        base_oid,
+        opened_at_ms,
+        events_listed,
+        events_total: timeline.filtered_count.max(events_listed),
+        events,
+        reviews: kept,
+        reviews_listed,
+        reviews_total: reviews.total_count.max(reviews_listed),
+    })
+}
+
+fn read_page(host: &str, data: Data, first: bool) -> Result<Read> {
     let node = data.node.ok_or_else(|| Error::NotFound {
         what: "the pull request (deleted, or not visible to this token)".into(),
     })?;
@@ -119,20 +311,32 @@ fn read_page(host: &str, data: Data) -> Result<Read> {
         }
         let committed = parse_ms(&c.committed_date).ok_or_else(|| bad(host, "commit time"))?;
         let authored = c.authored_date.as_deref().and_then(parse_ms);
-        let (name, login) = match c.author {
-            Some(a) => (a.name, a.user.map(|u| u.login).filter(|l| !l.is_empty())),
+        let (name, author_login) = match c.author {
+            Some(a) => (a.name, login(a.user)),
             None => (None, None),
+        };
+        let parents = c.parents.ok_or_else(|| bad(host, "commit parents"))?;
+        let first_parent = match parents.nodes.first() {
+            Some(Some(p)) => Some(oid(host, &p.oid, "parent commit")?),
+            Some(None) => return Err(bad(host, "parent commit")),
+            None if parents.total_count > 0 => return Err(bad(host, "parent commit")),
+            None => None,
         };
         commits.push(Commit {
             oid: c.oid.to_ascii_lowercase(),
             headline: c.message_headline,
             author_name: name,
-            author_login: login,
+            author_login,
             authored_at_ms: authored,
             committed_at_ms: committed,
             additions: c.additions,
             deletions: c.deletions,
             changed_files: c.changed_files_if_available,
+            facts: Some(CommitFacts {
+                ci: ci(c.status_check_rollup),
+                parent_count: parents.total_count,
+                first_parent,
+            }),
         });
     }
     let next = match (page.page_info.has_next_page, page.page_info.end_cursor) {
@@ -140,11 +344,23 @@ fn read_page(host: &str, data: Data) -> Result<Read> {
         (true, Some(c)) if !c.is_empty() => Some(c),
         (true, _) => return Err(bad(host, "next-page cursor")),
     };
+    let versions = if first {
+        Some(read_versions(
+            host,
+            node.base_ref_oid,
+            node.created_at,
+            node.timeline_items,
+            node.reviews,
+        )?)
+    } else {
+        None
+    };
     Ok(Read {
         head,
         total: page.total_count,
         commits,
         next,
+        versions,
     })
 }
 
@@ -154,15 +370,20 @@ pub async fn pr_commits(client: &Client, node_id: &str, started_ms: i64) -> Resu
     let mut list: Option<CommitList> = None;
     let mut after: Option<String> = None;
     for _ in 0..MAX_COMMITS.div_ceil(COMMIT_PAGE) {
+        let first = list.is_none();
         let answer = client
-            .graphql::<Data>(QUERY, serde_json::json!({ "id": node_id, "after": after }))
+            .graphql::<Data>(
+                QUERY,
+                serde_json::json!({ "id": node_id, "after": after, "first": first }),
+            )
             .await?;
-        let page = read_page(&host, answer.data)?;
+        let mut page = read_page(&host, answer.data, first)?;
         let l = list.get_or_insert_with(|| CommitList {
             head_oid: page.head.clone(),
             commits: Vec::new(),
             total: page.total,
             fetched_at_ms: started_ms,
+            versions: page.versions.take(),
         });
         if l.head_oid != page.head || l.total != page.total {
             return Err(Error::Host {
@@ -190,12 +411,13 @@ pub fn from_answer(answer: &str, started_ms: i64) -> Result<CommitList> {
         serde_json::from_str(answer).map_err(|e| Error::Internal(format!("not JSON: {e}")))?;
     let data: Data = serde_json::from_value(v["data"].clone())
         .map_err(|e| Error::Internal(format!("not a commit-list answer: {e}")))?;
-    let page = read_page("github.com", data)?;
+    let page = read_page("github.com", data, true)?;
     Ok(CommitList {
         head_oid: page.head,
         commits: page.commits,
         total: page.total,
         fetched_at_ms: started_ms,
+        versions: page.versions,
     })
 }
 
@@ -290,6 +512,7 @@ mod tests {
             data(include_str!(
                 "../tests/fixtures/pr_commits_ratatui_1997.json"
             )),
+            true,
         )
         .unwrap();
         assert_eq!((page.total, page.commits.len()), (8, 8));
@@ -308,6 +531,77 @@ mod tests {
         );
         assert!(first.authored_at_ms.is_some());
         assert!(page.commits.iter().all(|c| !c.headline.is_empty()));
+        // NEX-233 (cut 2026-10-24): only the merge commit has CI; two
+        // force pushes replaced 1673ecb and 9428c2a; reviews name
+        // replaced and listed commits.
+        let facts: Vec<_> = page
+            .commits
+            .iter()
+            .map(|c| c.facts.clone().unwrap())
+            .collect();
+        assert_eq!(facts[7].ci, Some(CiState::Success));
+        assert_eq!(facts[7].parent_count, 2);
+        assert!(
+            facts[..7]
+                .iter()
+                .all(|f| f.ci.is_none() && f.parent_count == 1)
+        );
+        assert_eq!(facts[1].first_parent.as_deref(), Some(first.oid.as_str()));
+        let v = page.versions.unwrap();
+        assert_eq!(v.base_oid, "2b0a044cedfc3f58c99ef8ac21f83d20432c2144");
+        assert_eq!((v.events_listed, v.events_total), (2, 2));
+        assert_eq!(v.force_pushes(), 2);
+        let e = &v.events[0];
+        assert!(e.before.as_deref().unwrap().starts_with("1673ecb"));
+        assert!(e.after.as_deref().unwrap().starts_with("9428c2a"));
+        assert_eq!(e.actor.as_deref(), Some("quietpigeon"));
+        assert!(e.before_headline.is_some());
+        assert_eq!((v.reviews.len(), v.reviews_total), (24, 24));
+        assert!(
+            v.reviews[0]
+                .commit
+                .as_deref()
+                .unwrap()
+                .starts_with("9428c2a")
+        );
+    }
+
+    /// kubernetes#108639 (2022, cut 2026-10-24): GitHub collected every
+    /// replaced commit: seven force pushes with `null` commits but the
+    /// last `after`, and reviews with no commit. Read as not known.
+    #[test]
+    fn collected_commits_read_as_not_known() {
+        let page = read_page(
+            "github.com",
+            data(include_str!("../tests/fixtures/pr_commits_k8s_108639.json")),
+            true,
+        )
+        .unwrap();
+        let v = page.versions.unwrap();
+        assert_eq!(v.force_pushes(), 7);
+        assert!(v.events.iter().all(|e| e.before.is_none()));
+        assert_eq!(
+            v.events.last().unwrap().after.as_deref(),
+            Some(page.head.as_str())
+        );
+        assert!(v.reviews.iter().all(|r| r.commit.is_none()));
+        assert_eq!(v.reviews.len(), 2);
+    }
+
+    /// A later page carries no versions part; a first page without one
+    /// fails: it was asked for.
+    #[test]
+    fn only_the_first_page_carries_versions() {
+        let text = include_str!("../tests/fixtures/pr_commits_cli_14781.json");
+        let page = read_page("h", data(text), false).unwrap();
+        assert!(page.versions.is_none());
+        let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+        v["data"]["node"]
+            .as_object_mut()
+            .unwrap()
+            .remove("timelineItems");
+        let err = read_page("h", data(&v.to_string()), true).unwrap_err();
+        assert!(err.to_string().contains("timeline"), "{err}");
     }
 
     /// A file count GitHub did not give is unknown, never 0; a commit
@@ -320,7 +614,8 @@ mod tests {
                 "oid": "a".repeat(40), "messageHeadline": "x",
                 "committedDate": "2026-10-01T10:00:00Z", "authoredDate": null,
                 "additions": 1, "deletions": 2, "changedFilesIfAvailable": files,
-                "author": { "name": "Lena", "user": user } } })
+                "author": { "name": "Lena", "user": user },
+                "parents": { "totalCount": 0, "nodes": [] }, "statusCheckRollup": null } })
         };
         let answer = |nodes: Vec<serde_json::Value>| {
             serde_json::json!({ "data": { "node": {
@@ -336,6 +631,7 @@ mod tests {
                 serde_json::Value::Null,
                 serde_json::Value::Null,
             )])),
+            false,
         )
         .unwrap();
         let c = &page.commits[0];
@@ -345,9 +641,205 @@ mod tests {
             (Some("Lena"), None)
         );
         assert_eq!(c.authored_at_ms, None);
-        let err = read_page("h", data(&answer(vec![serde_json::Value::Null]))).unwrap_err();
+        let err = read_page("h", data(&answer(vec![serde_json::Value::Null])), false).unwrap_err();
         assert!(err.to_string().contains("commit"), "{err}");
-        let gone = read_page("h", data(r#"{"data":{"node":null}}"#)).unwrap_err();
+        let gone = read_page("h", data(r#"{"data":{"node":null}}"#), true).unwrap_err();
         assert_eq!(gone.code(), ngt_core::ErrorCode::NotFound);
+    }
+    /// A real PR's detail and commits (and its branch's activity, when
+    /// given) stored in a scratch cache, and its versions as the tree
+    /// reads them.
+    async fn versions_of(
+        name: &str,
+        detail: &str,
+        commits: &str,
+        activity: Option<(&str, i64)>,
+    ) -> ngt_core::xray::Versions {
+        use ngt_core::cache::{Cache, Owner};
+        use ngt_proto::Host;
+        let dir = std::env::temp_dir().join(format!("ngt-github-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "reader".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        let v: serde_json::Value = serde_json::from_str(detail).unwrap();
+        let data: crate::detail::ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        let d = crate::detail::to_record(&Host::github_com(), data.into())
+            .unwrap()
+            .0;
+        let (repo, number, repo_db_id) =
+            (d.pr.repo.full_name.clone(), d.pr.number, d.pr.repo.db_id);
+        let now = ngt_core::time::now_ms();
+        cache.record_pr_detail(now, d).await.unwrap();
+        if let Some((answer, covered_from_ms)) = activity {
+            let events = crate::activity::from_answer(answer, repo_db_id).unwrap();
+            let run = ngt_core::events::RepoEvents {
+                repo_db_id,
+                events,
+                etag: None,
+                complete_since_ms: Some(covered_from_ms),
+                not_modified: false,
+                older_cursor: None,
+            };
+            cache.record_repo_events(run, now, now).await.unwrap();
+        }
+        let id = cache.find_pr(repo, number).await.unwrap().unwrap();
+        let list = from_answer(commits, now).unwrap();
+        assert!(cache.record_pr_commits(id.clone(), list).await.unwrap());
+        let stored = cache.xray(id).await.unwrap();
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+        stored.versions.unwrap()
+    }
+
+    /// (number, after, how, head's first 7, commits).
+    type Shape<'a> = (Option<u32>, Option<u32>, &'a str, String, String);
+
+    fn shape(v: &ngt_core::xray::Versions) -> Vec<Shape<'_>> {
+        use ngt_core::xray::versions::Commits;
+        v.versions
+            .iter()
+            .map(|x| {
+                (
+                    x.number,
+                    x.after,
+                    x.how.as_str(),
+                    x.head.as_deref().map_or("-".into(), |h| h[..7].to_owned()),
+                    match &x.commits {
+                        Commits::Listed(r) => format!("{}..{}", r.start, r.end),
+                        Commits::NotListed => "not listed".into(),
+                        Commits::Collected => "collected".into(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// ratatui/ratatui#1997 end to end (NEX-233): two force pushes
+    /// replaced v1 and v2; v3 is the first listed commit; a fork pushed
+    /// the other seven: one group whose boundaries are not known. Only
+    /// the merge commit has CI. Reviews sit on the version of their
+    /// commit.
+    #[tokio::test]
+    async fn ratatui_1997_has_three_versions_and_a_group() {
+        let v = versions_of(
+            "versions-ratatui",
+            include_str!("../tests/fixtures/pr_detail_ratatui_1997.json"),
+            include_str!("../tests/fixtures/pr_commits_ratatui_1997.json"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            shape(&v),
+            [
+                (
+                    Some(1),
+                    None,
+                    "not_known",
+                    "1673ecb".into(),
+                    "not listed".into()
+                ),
+                (
+                    Some(2),
+                    None,
+                    "force_push",
+                    "9428c2a".into(),
+                    "not listed".into()
+                ),
+                (Some(3), None, "force_push", "de5cbc7".into(), "0..1".into()),
+                (None, Some(3), "not_known", "1c3c9cf".into(), "1..8".into()),
+            ]
+        );
+        assert_eq!(v.boundaries.as_str(), "partly_known");
+        let ci: Vec<Option<CiState>> = v.versions.iter().map(|x| x.ci).collect();
+        assert_eq!(ci, [None, None, None, Some(CiState::Success)]);
+        let reviews: Vec<usize> = v.versions.iter().map(|x| x.reviews.len()).collect();
+        assert_eq!(reviews, [0, 4, 0, 20]);
+        assert!(v.unplaced_reviews.is_empty());
+        assert_eq!(v.versions[1].pusher.as_deref(), Some("quietpigeon"));
+    }
+
+    /// kubernetes#108639 (2022): GitHub collected every replaced commit.
+    /// Each force push is its own version, "collected", never "no change";
+    /// a review with no commit is not placed: no version's end is known.
+    #[test]
+    fn k8s_108639_has_collected_versions() {
+        use ngt_core::xray::versions::MyReview;
+        let list = from_answer(
+            include_str!("../tests/fixtures/pr_commits_k8s_108639.json"),
+            ngt_core::time::now_ms(),
+        )
+        .unwrap();
+        let facts = list.versions.clone().unwrap();
+        let v = ngt_core::xray::Versions::derive(&list, &facts, None, &MyReview::NotKnown);
+        let s = shape(&v);
+        assert_eq!(s.len(), 8);
+        assert!(s[..7].iter().all(|x| x.4 == "collected" && x.0.is_some()));
+        assert_eq!(
+            s[7],
+            (Some(8), None, "force_push", "c9dd7bd".into(), "0..3".into())
+        );
+        assert_eq!(v.boundaries.as_str(), "known");
+        // Both reviews (2022-03-15 17:19 and 17:23) came between the
+        // fourth and the fifth force push, but the fifth's `before` is
+        // collected: pushes may hide there, so neither is placed by time.
+        assert_eq!(v.unplaced_reviews, [0, 1]);
+        assert!(v.versions.iter().all(|x| x.reviews.is_empty()));
+    }
+
+    /// cli/cli#14781 end to end: a branch in the base repo, opened at
+    /// 2fc2377 (the stored branch creation), then one push to 2e734c0.
+    #[tokio::test]
+    async fn cli_14781_has_an_opened_version_and_a_push() {
+        let v = versions_of(
+            "versions-cli",
+            include_str!("../tests/fixtures/pr_detail_cli_14781.json"),
+            include_str!("../tests/fixtures/pr_commits_cli_14781.json"),
+            Some((
+                include_str!("../tests/fixtures/activity_cli_14781.json"),
+                crate::time::parse_ms("2026-10-21T10:00:00Z").unwrap(),
+            )),
+        )
+        .await;
+        assert_eq!(
+            shape(&v),
+            [
+                (Some(1), None, "opened", "2fc2377".into(), "0..4".into()),
+                (Some(2), None, "push", "2e734c0".into(), "4..6".into()),
+            ]
+        );
+        assert_eq!(v.versions[1].pusher.as_deref(), Some("williammartin"));
+        assert_eq!(v.versions[0].ci, Some(CiState::Success));
+        assert_eq!(v.versions[0].reviews, [0], "copilot's review on 2fc2377");
+        assert_eq!(v.boundaries.as_str(), "known");
+    }
+
+    /// The same PR when the store holds the repo's events only from after
+    /// the PR was opened: the opened commits have no number.
+    #[tokio::test]
+    async fn cli_14781_without_history_from_its_opening() {
+        let v = versions_of(
+            "versions-cli-late",
+            include_str!("../tests/fixtures/pr_detail_cli_14781.json"),
+            include_str!("../tests/fixtures/pr_commits_cli_14781.json"),
+            Some((
+                include_str!("../tests/fixtures/activity_cli_14781.json"),
+                crate::time::parse_ms("2026-10-21T10:30:00Z").unwrap(),
+            )),
+        )
+        .await;
+        assert_eq!(
+            shape(&v),
+            [
+                (None, None, "not_known", "2fc2377".into(), "0..4".into()),
+                (Some(1), None, "push", "2e734c0".into(), "4..6".into()),
+            ]
+        );
     }
 }

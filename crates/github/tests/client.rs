@@ -4504,23 +4504,27 @@ mod xray {
                     "nodes": part } } } })
         };
         let head2 = head.map_or(node["headRefOid"].clone(), |h| json!(h));
-        (
-            page(&nodes[..first], Some("Y3Vyc29yOjU= 1"), &node["headRefOid"]),
-            page(&nodes[first..], None, &head2),
-        )
+        // The first page also carries what it tells about versions.
+        let mut one = page(&nodes[..first], Some("Y3Vyc29yOjU= 1"), &node["headRefOid"]);
+        for key in ["baseRefOid", "createdAt", "timelineItems", "reviews"] {
+            one["data"]["node"][key] = node[key].clone();
+        }
+        (one, page(&nodes[first..], None, &head2))
     }
 
     async fn mount_pages(server: &MockServer, one: Value, two: ResponseTemplate) {
         Mock::given(method("POST"))
             .and(body_string_contains("changedFilesIfAvailable"))
-            .and(body_partial_json(json!({ "variables": { "after": null } })))
+            .and(body_partial_json(
+                json!({ "variables": { "after": null, "first": true } }),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(one))
             .mount(server)
             .await;
         Mock::given(method("POST"))
             .and(body_string_contains("changedFilesIfAvailable"))
             .and(body_partial_json(
-                json!({ "variables": { "id": PR_NODE, "after": "Y3Vyc29yOjU= 1" } }),
+                json!({ "variables": { "id": PR_NODE, "after": "Y3Vyc29yOjU= 1", "first": false } }),
             ))
             .respond_with(two)
             .mount(server)
@@ -4539,6 +4543,9 @@ mod xray {
         assert!(list.complete());
         assert_eq!(list.commits.last().unwrap().oid, list.head_oid);
         assert_eq!(list.fetched_at_ms, 7);
+        // Versions come from the first page; every page has CI and parents.
+        assert_eq!(list.versions.as_ref().unwrap().force_pushes(), 2);
+        assert!(list.commits.iter().all(|c| c.facts.is_some()));
     }
 
     /// A push while the pages are read would mix two lists: it fails.
@@ -4680,6 +4687,7 @@ mod xray {
         let stored = cache.xray(id.clone()).await.unwrap();
         assert_eq!(stored.commits.as_ref().unwrap().commits.len(), 8);
         assert_eq!(stored.files[COMMIT].files.len(), 5);
+        assert_eq!(stored.versions.as_ref().unwrap().versions.len(), 4);
         (dir, cache, id, stored)
     }
 
@@ -4748,6 +4756,29 @@ mod xray {
             before,
             "partial page"
         );
+        // NEX-233: a first page whose timeline holds a `null` event, or
+        // whose reviews are missing: the read fails whole.
+        for broken in ["null event", "no reviews"] {
+            let mut answer = fixture("pr_commits_ratatui_1997.json");
+            let node = &mut answer["data"]["node"];
+            match broken {
+                "null event" => node["timelineItems"]["nodes"][0] = Value::Null,
+                _ => {
+                    node.as_object_mut().unwrap().remove("reviews");
+                }
+            }
+            let server = MockServer::start().await;
+            Mock::given(wiremock::matchers::any())
+                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+                .mount(&server)
+                .await;
+            let gh = client(&server, fast());
+            let e = ngt_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code(), ErrorCode::Host, "{broken}: {e}");
+            assert_eq!(cache.xray(id.clone()).await.unwrap(), before, "{broken}");
+        }
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
     }

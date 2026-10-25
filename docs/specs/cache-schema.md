@@ -278,6 +278,36 @@ CREATE TABLE commit_files (
   PRIMARY KEY (repo_db_id, oid, position),
   FOREIGN KEY (repo_db_id, oid) REFERENCES commit_file_lists (repo_db_id, oid) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
+
+-- Schema step 43 (NEX-233): PR versions. CHECKs as in `schema.rs`.
+ALTER TABLE pr_commit_list_commits ADD COLUMN facts_known INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pr_commit_list_commits ADD COLUMN ci_state TEXT;     -- GitHub's rollup word
+ALTER TABLE pr_commit_list_commits ADD COLUMN parent_count INTEGER;
+ALTER TABLE pr_commit_list_commits ADD COLUMN first_parent TEXT;
+CREATE TABLE pr_version_reads (
+  pr_pk INTEGER PRIMARY KEY REFERENCES pr_commit_lists (pr_pk) ON DELETE CASCADE,
+  base_oid TEXT NOT NULL, opened_at_ms INTEGER NOT NULL,
+  events_listed INTEGER NOT NULL, events_total INTEGER NOT NULL,    -- total >= listed
+  reviews_listed INTEGER NOT NULL, reviews_total INTEGER NOT NULL,  -- total >= listed
+  fetched_at_ms INTEGER NOT NULL,
+  refusals INTEGER NOT NULL DEFAULT 0, refused_since_ms INTEGER  -- NULL iff 0
+) STRICT;
+CREATE TABLE pr_timeline_events (
+  pr_pk INTEGER NOT NULL REFERENCES pr_version_reads (pr_pk) ON DELETE CASCADE,
+  event_id TEXT NOT NULL, position INTEGER NOT NULL,
+  kind TEXT NOT NULL,  -- head_force_push, base_change, base_force_push
+  occurred_at_ms INTEGER NOT NULL, actor_login TEXT,
+  before_oid TEXT, before_headline TEXT, before_ci TEXT,  -- NULL oid: collected
+  after_oid TEXT, after_ci TEXT,
+  PRIMARY KEY (pr_pk, event_id), UNIQUE (pr_pk, position)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE pr_version_reviews (
+  pr_pk INTEGER NOT NULL REFERENCES pr_version_reads (pr_pk) ON DELETE CASCADE,
+  review_id TEXT NOT NULL, position INTEGER NOT NULL, author_login TEXT,
+  state TEXT NOT NULL,  -- APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED
+  submitted_at_ms INTEGER, commit_oid TEXT,  -- NULL commit: collected
+  PRIMARY KEY (pr_pk, review_id), UNIQUE (pr_pk, position)
+) STRICT, WITHOUT ROWID;
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -328,6 +358,12 @@ Schema step 42 (NEX-33) adds, for `:xray pr`, each thread's commit
 (`commit_known`, `commit_oid`), a PR's commit list (`pr_commit_lists`,
 `pr_commit_list_commits`) and commits' files (`commit_file_lists`,
 `commit_files`); rule 42 says how they are written and read.
+
+Schema step 43 (NEX-233) adds, for PR versions, each listed commit's
+CI rollup and parents (`facts_known` 0 on rows stored before) and, per
+stored commit list, what its first page told about versions
+(`pr_version_reads`, `pr_timeline_events`, `pr_version_reviews`); rule
+43 says how they are written and read.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
@@ -505,7 +541,9 @@ only when the stored field of its own direction is 0.
     stored once, never changed) and `event_sync` (the first page's ETag,
     the newest stored event, and `complete_since_ms`: from then on the
     store holds every event). One repo's sync is one transaction, which
-    also removes events older than 90 days (founder). A sync reads 10
+    also removes events older than 90 days (founder) and moves an older
+    `complete_since_ms` up to that limit (NEX-233): the store no longer
+    holds what it removed. A sync reads 10
     minutes past the newest event it holds, because the host can list an
     event late (NEX-60); stored events are skipped. If it stops at 10 pages
     first, the store is complete only from the oldest event it read;
@@ -1074,6 +1112,67 @@ only when the stored field of its own direction is 0.
       under "commit not known" with why (no list yet, not asked, GitHub
       names none, the commit is not in a cut list, or the list is for an
       older head).
+43. PR versions (schema step 43, NEX-233).
+    - The commit list read asks, per commit, its CI rollup
+      (`statusCheckRollup.state`, stored verbatim; NULL: no rollup, "no
+      CI known") and its parents (count and first). On its first page
+      only, it asks the PR's base, its creation, its force pushes and
+      base changes (`timelineItems`, 100 at most; `filteredCount` is the
+      count of those kinds, `totalCount` counts every kind) and its
+      newest 100 reviews with the commit each was given on. Drafts are
+      left out. One snapshot, one head check: a failed or partial read
+      stores none of it. 1 point; timed in `github/src/commits.rs`.
+    - All of it is written with the list, in its transaction, under the
+      list's replace rules. A newer list read without it deletes the
+      stored `pr_version_reads` row (its events and reviews go too). A
+      read with fewer head force pushes than stored stores nothing: a
+      timeline never loses one, so the answer came from an older copy.
+      `facts_known` 0 or no `pr_version_reads` row: stored before this
+      step; the tree shows the commits flat ("versions not read"). So
+      that no stored answer stays for good, such a read a day after the
+      first refusal (`refused_since_ms`) is stored all the same; quick
+      reads of the same old copy (an agent polling `--sync`) stay
+      refused. Only a read newer by its fetch start counts as a refusal
+      (`refusals`); a stored read resets both.
+    - Reads (`xray::Versions::derive`, in the cache read, off the UI
+      loop): only push facts set a version boundary: a force push from
+      the timeline, a `push` or `force_push` event of the PR's branch
+      (only when `head_ref` is stored, that is a branch in the PR's
+      repo, and only events from `event_sync.complete_since_ms` on; the
+      store is whole only up to `last_success_ms`), and
+      the PR's head. Activity force pushes are left out: the timeline,
+      whole or the history is not known, holds every force push, also
+      when its `after` was collected. Pushes after the list's read
+      time, or after the last push that reached the head, are not the
+      PR's. The branch's last event at or before the PR's creation names
+      the opened state. A version is numbered only when its commits are
+      known exactly (a force push, a push whose `before` is known, the
+      opened state with that history, or the state a first force push
+      replaced); other listed commits form unnumbered groups ("push
+      boundaries not known"). A tip out of list order, a parent listed
+      after its child, a numbered range that is not its tip's
+      first-parent line down to the tip before it, or a cut timeline
+      make the whole list one group. So does a push that merges a branch
+      other than the base into a numbered version (a stacked PR, a side
+      branch, a base other than the default branch): its commits sit
+      where no place tells which push brought them. A merge inside the
+      last unnumbered group changes nothing: a group claims no commits.
+      A collected tip with every push since in the store is the next
+      push's `before`. A tip not listed is
+      replaced (in a whole list: a later force push; in a cut list: a
+      force push names it as its `before`) or past GitHub's 250 (not
+      placed). CI of a version is its head commit's own rollup, which
+      does not count workflows that wait for approval. Reviews go to the
+      version holding their commit; a review with no commit only inside
+      a version whose start and end are known (the next push names its
+      head as `before`, or the store holds every push in between; the
+      head version lasts until the read); with more reviews than the 100
+      listed, a version that started before the oldest listed one has
+      `reviews_complete` false. "New since my review" uses
+      `my_review_oid` and `my_review_at_ms`. Base changes and base force
+      pushes are stored but not used yet (part 2), and a renamed head
+      branch is not followed: the activity events of its old name are
+      not read.
 
 ## Tests the implementation must have
 

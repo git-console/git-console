@@ -7,6 +7,19 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- PR versions in `:xray pr` and `ngt xray pr` (NEX-233, part 1 of 3):
+  the tree groups a PR's commits by push. Each version shows who
+  pushed and when, "force push", its head commit's CI, the reviews given on
+  it, "my review" and "new" since my last review. Only push facts set a
+  boundary: a force push from the PR's timeline, a stored push of a
+  branch in the PR's repo, and the head. Commits whose push boundaries
+  are not known form an unnumbered group ("after v3 · 7 commits · push
+  boundaries not known"); a version GitHub no longer lists says
+  "replaced by a force push" or "collected after a force push", never
+  "no change". `xray pr` records gain `version` records, `commit.version`
+  and `commit.ci`, and meta fields. Commits stored before this read
+  show flat ("versions not read · r reads them"). The commit list read
+  asks for this in the same 1-point query (cache schema step 43).
 - The diff takes review writes (NEX-231): `v` approves and `c`
   comments, as in the PR view, with the same dialog. On a thread, `a`
   opens a menu: reply, and resolve or unresolve when GitHub lets you.
@@ -799,6 +812,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The event store no longer says its history is whole from before the
+  90-day retention (NEX-233): the prune moves `complete_since_ms` up to
+  the limit with the events it removes.
 - `:next` no longer claims 0 PRs while a built-in search never synced
   (NEX-231): the count reads `?`, and the view says how many searches
   were not read yet instead of "Nothing waits on you". The activity and

@@ -135,6 +135,14 @@ Controls:
   its records, which its human output prints (`agent::xray_records`).
   `o` opens a commit page that `web::url` builds from a checked oid.
   Test `every_record_shape_is_golden` (a bidi character in a headline).
+  Versions (NEX-233) add more host text: who pushed (a force push's
+  actor or an activity event's actor), a replaced head's message, and
+  each review's author. The tree cleans them when it draws them; the
+  records clean them and name them in `untrusted_fields` (`pusher`,
+  `headline`, `reviews.author`). The branch name used to match stored
+  push events (`head_ref`) is only compared in SQL as a bound value,
+  never built into a query, a path or a URL. Test
+  `every_record_shape_is_golden` (a bidi character in a pusher).
 
 Limits: `clean` keeps look-alike letters and line separators (U+2028);
 they cannot start an escape sequence. A copied title is still host text.

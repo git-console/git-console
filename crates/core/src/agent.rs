@@ -1895,7 +1895,14 @@ pub fn threads_records(
 }
 
 /// Host text in `xray pr` records (NEX-33).
-pub const UNTRUSTED_XRAY: &[&str] = &["headline", "author", "author_login", "author_name"];
+pub const UNTRUSTED_XRAY: &[&str] = &[
+    "headline",
+    "author",
+    "author_login",
+    "author_name",
+    "pusher",
+    "reviews.author",
+];
 
 /// `ngt xray pr --sync` (NEX-33): read the PR's detail (its threads with
 /// their commits) and its commits from the host, and store both. The
@@ -1912,12 +1919,15 @@ pub async fn read_xray<P: crate::provider::Provider>(
     Ok(())
 }
 
-/// The records of `ngt xray pr`: `meta`, one `commit` per listed commit,
-/// one `gone` per commit threads name that left the PR, one `not_known`
-/// per reason a thread's commit is not known, and `end`. A PR whose
-/// commits were never read is `not_found`, with the hint to pass
-/// `--sync`. A page (NEX-228) holds the commits after `after`, at most
-/// `limit`; the last page also holds `gone` and `not_known`.
+/// The records of `ngt xray pr`: `meta`, one `version` before its
+/// commits (NEX-233), one `commit` per listed commit, one `gone` per
+/// commit threads name that left the PR, one `not_known` per reason a
+/// thread's commit is not known, and `end`. A PR whose commits were never
+/// read is `not_found`, with the hint to pass `--sync`. A page (NEX-228)
+/// holds the commits after `after`, at most `limit`; `version` records do
+/// not count. Each comes on the page with its first commit; one with no
+/// listed commits comes before the next version that has some, or on the
+/// last page. The last page also holds `gone` and `not_known`.
 pub fn xray_records(
     account: &str,
     pr: &crate::cache::PrView,
@@ -1976,9 +1986,78 @@ pub fn xray_records(
         threads_stored: threads.len(),
         threads_complete: detail.is_some_and(|d| d.threads.len() as u64 >= d.threads_total),
         open_threads: tree.open,
+        versions_read_at_ms: stored.versions.as_ref().map(|_| list.fetched_at_ms),
+        push_boundaries: stored.versions.as_ref().map(|v| v.boundaries.as_str()),
+        force_pushes: stored.versions.as_ref().map(|v| v.force_pushes),
+        unplaced_reviews: stored.versions.as_ref().map(|v| v.unplaced_reviews.len()),
         untrusted_fields: UNTRUSTED_XRAY,
         trust,
     })];
+    // Each version by the commit it prints before: its first, else the
+    // first of the next version with commits; `None`: after the last.
+    let versions = stored
+        .versions
+        .as_ref()
+        .map_or(&[][..], |v| &v.versions[..]);
+    let mut before: Vec<Option<usize>> = vec![None; versions.len()];
+    let mut next_start = None;
+    for (i, v) in versions.iter().enumerate().rev() {
+        if let Some(r) = v.range() {
+            next_start = Some(r.start);
+        }
+        before[i] = next_start;
+    }
+    let version_of = |i: usize| {
+        versions
+            .iter()
+            .find(|v| v.range().is_some_and(|r| r.contains(&i)))
+    };
+    let version_record = |v: &crate::xray::versions::Version| {
+        let reviews = stored
+            .versions
+            .as_ref()
+            .map_or(&[][..], |x| &x.facts.reviews[..]);
+        let range = v.range();
+        X::Version(Box::new(r::XrayVersion {
+            number: v.number,
+            after: v.after,
+            how: v.how.as_str(),
+            head: v.head.clone(),
+            headline: v.headline.as_deref().map(clean),
+            pushed_at_ms: v.pushed_at_ms,
+            pusher: v.pusher.as_deref().map(clean),
+            replaced: v.replaced(),
+            commits: match v.commits {
+                crate::xray::versions::Commits::Listed(_) => "listed",
+                crate::xray::versions::Commits::NotListed => "not_listed",
+                crate::xray::versions::Commits::Collected => "collected",
+            },
+            listed_commits: range.as_ref().map_or(0, ExactSizeIterator::len),
+            first_position: range.as_ref().map(|r| r.start + 1),
+            last_position: range.as_ref().map(|r| r.end),
+            ci: v
+                .ci
+                .map_or(OrUnknown::UNKNOWN, |c| OrUnknown::Known(c.word())),
+            reviews: v
+                .reviews
+                .iter()
+                .map(|&i| {
+                    let x = &reviews[i];
+                    r::XrayReview {
+                        author: x.author.as_deref().map(clean),
+                        state: x.state.word(),
+                        submitted_at_ms: x.submitted_at_ms,
+                        commit: x.commit.clone(),
+                    }
+                })
+                .collect(),
+            reviews_complete: v.reviews_complete,
+            new_since_my_review: v.new.map_or(OrUnknown::UNKNOWN, OrUnknown::Known),
+            my_review: v.mine,
+            trust,
+        }))
+    };
+    let mut trailing_versions = left == 0;
     for g in &tree.groups {
         let shown = match &g.kind {
             Kind::Commit(i) => (start..stop).contains(i),
@@ -1987,6 +2066,20 @@ pub fn xray_records(
         };
         if !shown {
             continue;
+        }
+        if let Kind::Commit(i) = &g.kind {
+            for (v, _) in versions
+                .iter()
+                .zip(&before)
+                .filter(|(_, b)| **b == Some(*i))
+            {
+                out.push(version_record(v));
+            }
+        } else if trailing_versions {
+            trailing_versions = false;
+            for (v, _) in versions.iter().zip(&before).filter(|(_, b)| b.is_none()) {
+                out.push(version_record(v));
+            }
         }
         let ids: Vec<String> = g
             .files
@@ -2011,6 +2104,12 @@ pub fn xray_records(
                     threads: g.threads,
                     open_threads: g.open,
                     thread_ids: ids,
+                    version: version_of(*i).and_then(|v| v.number),
+                    ci: c
+                        .facts
+                        .as_ref()
+                        .and_then(|f| f.ci)
+                        .map_or(OrUnknown::UNKNOWN, |ci| OrUnknown::Known(ci.word())),
                     trust,
                 }))
             }
@@ -2031,6 +2130,13 @@ pub fn xray_records(
                 trust,
             }),
         });
+    }
+    // Versions after the last commit, when no gone or unknown group
+    // printed them.
+    if trailing_versions {
+        for (v, _) in versions.iter().zip(&before).filter(|(_, b)| b.is_none()) {
+            out.push(version_record(v));
+        }
     }
     out.push(X::End(r::OneEnd {
         count: out.len() - 1,
@@ -3025,6 +3131,7 @@ mod golden {
                 additions: 4,
                 deletions: 5,
                 changed_files: files,
+                facts: None,
             };
             let stored = Stored {
                 commits: Some(CommitList {
@@ -3032,8 +3139,10 @@ mod golden {
                     commits: vec![commit('a', None), commit('b', Some(2))],
                     total: 2,
                     fetched_at_ms: 8,
+                    versions: None,
                 }),
                 files: Default::default(),
+                versions: None,
             };
             let at_head = |head: char| {
                 let mut v = with.clone();
@@ -3074,6 +3183,105 @@ mod golden {
             .unwrap();
             out.extend(first);
             out.extend(rest);
+            // NEX-233: versions. A force push replaced 9 (pending when
+            // replaced) with a, reviewed by ann; b came from a push ngt
+            // cannot see: a group after v2, with CI. My review was on a.
+            // Page one holds v1 and v2 before commit a; page two the group.
+            {
+                use crate::xray::versions::{
+                    CiState, EventKind, Facts, MyReview, Review, ReviewState, TimelineEvent,
+                };
+                let mut list = stored.commits.clone().unwrap();
+                for (i, c) in list.commits.iter_mut().enumerate() {
+                    c.facts = Some(crate::xray::CommitFacts {
+                        ci: (i == 1).then_some(CiState::Failure),
+                        parent_count: 1,
+                        first_parent: (i == 1).then(|| "a".repeat(40)),
+                    });
+                }
+                let facts = Facts {
+                    base_oid: "0".repeat(40),
+                    opened_at_ms: 1,
+                    events: vec![TimelineEvent {
+                        id: "HRFPE_1".into(),
+                        kind: EventKind::HeadForcePush,
+                        at_ms: 4,
+                        actor: Some("lena\u{202e}".into()),
+                        before: Some("9".repeat(40)),
+                        before_headline: Some("First try".into()),
+                        before_ci: Some(CiState::Pending),
+                        after: Some("a".repeat(40)),
+                        after_ci: None,
+                    }],
+                    events_listed: 1,
+                    events_total: 1,
+                    reviews: vec![Review {
+                        id: "PRR_1".into(),
+                        author: Some("ann".into()),
+                        state: ReviewState::Approved,
+                        submitted_at_ms: Some(5),
+                        commit: Some("a".repeat(40)),
+                    }],
+                    reviews_listed: 1,
+                    reviews_total: 1,
+                };
+                let mine = MyReview::At {
+                    oid: "a".repeat(40),
+                    at_ms: 5,
+                };
+                let versions = crate::xray::Versions::derive(&list, &facts, None, &mine);
+                list.versions = Some(facts);
+                let with_versions = Stored {
+                    commits: Some(list),
+                    files: Default::default(),
+                    versions: Some(versions),
+                };
+                let page = (None, Some(1));
+                let first = xray_records(
+                    "me@github.com",
+                    &at_head('b'),
+                    &with_versions,
+                    page,
+                    10,
+                    &vis,
+                )
+                .unwrap();
+                let next =
+                    crate::xray::Cursor::parse(first.last().unwrap()["next"].as_str().unwrap())
+                        .unwrap();
+                let rest = xray_records(
+                    "me@github.com",
+                    &at_head('b'),
+                    &with_versions,
+                    (Some(&next), Some(1)),
+                    10,
+                    &vis,
+                )
+                .unwrap();
+                let kinds: Vec<&str> = first
+                    .iter()
+                    .chain(&rest)
+                    .map(|r| r["type"].as_str().unwrap())
+                    .collect();
+                assert_eq!(
+                    kinds,
+                    [
+                        "meta",
+                        "version",
+                        "version",
+                        "commit",
+                        "end",
+                        "meta",
+                        "version",
+                        "commit",
+                        "gone",
+                        "not_known",
+                        "end"
+                    ]
+                );
+                out.extend(first);
+                out.extend(rest);
+            }
             let none = Stored::default();
             let err = xray_records("me@github.com", &with, &none, all, 10, &vis).unwrap_err();
             assert_eq!(err.code(), crate::ErrorCode::NotFound);
