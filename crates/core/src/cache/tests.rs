@@ -2120,6 +2120,82 @@ async fn an_unreadable_row_keeps_its_text_out_of_the_error() {
     assert!(!e.log_text().contains("private-login"), "{}", e.log_text());
 }
 
+/// NEX-238: a failed write names what it stored, never the host's names:
+/// `log_text` logs cache errors whole, and repo names, file paths and
+/// check keys can be private.
+#[tokio::test]
+async fn a_failed_write_keeps_host_names_out_of_the_error() {
+    let dir = Dir::new("write-error-text");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let secret = |mut p: PrRecord| {
+        p.repo.full_name = "secret-org/secret-repo".into();
+        p
+    };
+    let refuse = |table: &str| {
+        rusqlite::Connection::open(cache.path())
+            .unwrap()
+            .execute_batch(&format!(
+                "DROP TRIGGER IF EXISTS refuse;
+                 CREATE TRIGGER refuse BEFORE INSERT ON {table}
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;"
+            ))
+            .unwrap();
+    };
+    let clean = |e: Error, step: &str| {
+        let text = e.log_text();
+        assert!(!text.contains("secret"), "{step}: {text}");
+        text
+    };
+
+    // A schema rule refuses the PR (its number must be positive).
+    let e = cache
+        .record_section_fetch(fetch("s", 100, true, vec![secret(pr(1, 0, "a", 10))]))
+        .await
+        .unwrap_err();
+    assert!(clean(e, "PR").contains("PR #0 of repo 1"));
+
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![secret(pr(1, 1, "a", 10))]))
+        .await
+        .unwrap();
+    refuse("pr_checks");
+    let mut d = detail(vec![check("status:secret-check", "SUCCESS")], Vec::new());
+    d.pr = secret(d.pr);
+    let e = cache.record_pr_detail(200, d).await.unwrap_err();
+    assert!(clean(e, "check").contains("refused"));
+
+    refuse("pr_diff_files");
+    let diff = crate::diff::PrDiff {
+        head_oid: "a".repeat(40),
+        base_oid: "b".repeat(40),
+        base_ref: None,
+        files: vec![crate::diff::FileDiff {
+            path: "secret/path.rs".into(),
+            previous_path: None,
+            status: crate::diff::FileStatus::Modified,
+            additions: 1,
+            deletions: 0,
+            patch: Some("@@ -1 +1,2 @@\n a\n+b".into()),
+            blob_oid: None,
+        }],
+        files_total: 1,
+        fetched_at_ms: 300,
+        blob_oids_known: true,
+    };
+    let e = cache.record_pr_diff(id(1, 1), 300, diff).await.unwrap_err();
+    assert!(clean(e, "diff file").contains("refused"));
+
+    refuse("repos");
+    let repo = RepoRecord {
+        db_id: 2,
+        node_id: "R_2".into(),
+        full_name: "secret-org/other".into(),
+        is_private: true,
+    };
+    let e = cache.record_repo(repo, 400).await.unwrap_err();
+    assert!(clean(e, "repo").contains("refused"));
+}
+
 /// NEX-151: each reviewer's latest approval or change request, with its
 /// text, is stored and read back exactly; an empty text stays empty.
 #[tokio::test]

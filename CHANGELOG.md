@@ -1302,6 +1302,8 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- A failed cache write no longer puts repo names, file paths, check
+  keys or release tags in the log; it names the repo by its ID (NEX-238).
 - Host text that ngt shows or prints (TUI, JSON, `ngt mcp`) loses every
   character a person cannot see that can hide text (NEX-240): runs of
   variation selectors ("emoji smuggling"), Hangul fillers, the combining

@@ -426,6 +426,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   into both feeds. A problem that only reaches the log is a silent failure.
 - `Error::may_have_applied()` decides "unknown" after a failed write;
   `Error::log_text()` is the only form of an error for the log.
+  It prints `Cache` contexts and `Internal` messages whole: give them
+  fixed words and numbers (repo ID, PR number), never a repo name, path,
+  check key or tag (NEX-238).
 - A write GitHub refuses as it is is `Error::HostRefused` (`host_refused`,
   exit 12, NEX-196): a mutation's first GraphQL error of type
   `UNPROCESSABLE` (`decode` with `Asked::Mutation`), or HTTP 422 from

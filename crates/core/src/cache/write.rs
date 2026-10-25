@@ -869,7 +869,7 @@ pub(super) fn record_pr_detail(
                 c.event,
             ],
         )
-        .map_err(|e| Error::cache(format!("store check {}", c.key), e))?;
+        .map_err(|e| Error::cache("store a check", e))?;
     }
     if let Some(x) = &d.pr.details
         && let Some(head) = &x.head_sha
@@ -1069,7 +1069,9 @@ struct Outcome {
 fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Result<Outcome> {
     let repo_id = to_i64(pr.repo.db_id, "repo ID")?;
     let number = to_i64(pr.number, "PR number")?;
-    let what = || format!("{}/{}#{}", host, pr.repo.full_name, pr.number);
+    // No repo name: the log prints cache errors whole, and a name can be
+    // private (NEX-238).
+    let what = || format!("PR #{} of repo {} on {host}", pr.number, pr.repo.db_id);
 
     execute_cached(
         tx,
@@ -1652,7 +1654,7 @@ pub(super) fn record_pr_diff(
                     f.patch,
                     f.blob_oid,
                 ])
-                .map_err(|e| Error::cache(format!("store diff file {}", f.path), e))?;
+                .map_err(|e| Error::cache("store a diff file", e))?;
         }
         drop(insert);
         // Blobs only a replaced diff named go with it (NEX-72).
@@ -2257,7 +2259,7 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
             CLOCK_STEP_MS
         ],
     )
-    .map_err(|e| Error::cache(format!("store repo {}", repo.full_name), e))?;
+    .map_err(|e| Error::cache(format!("store repo {}", repo.db_id), e))?;
     // Its name, so an old name still finds it (ADR 0006, NEX-53).
     tx.execute(
         "INSERT INTO repo_names (full_name, repo_db_id, first_seen_ms, last_seen_ms)
@@ -2267,7 +2269,7 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
            last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)",
         params![repo.full_name, to_i64(repo.db_id, "repo ID")?, started_ms],
     )
-    .map_err(|e| Error::cache(format!("store repo name {}", repo.full_name), e))?;
+    .map_err(|e| Error::cache(format!("store the name of repo {}", repo.db_id), e))?;
     tx.commit().map_err(|e| Error::cache("commit repo", e))?;
     Ok(())
 }
@@ -2738,7 +2740,7 @@ pub(super) fn record_landed(
                         t.moving,
                         t.base_seq
                     ])
-                    .map_err(|e| Error::cache(format!("store release {}", t.tag.name), e))?;
+                    .map_err(|e| Error::cache("store a release", e))?;
             }
             drop(insert);
             tx.execute(
