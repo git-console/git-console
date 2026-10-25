@@ -2243,11 +2243,176 @@ fn a_keystroke_in_a_full_tree_with_versions_repaints_within_budget() {
 }
 
 fn full_tree(with_versions: bool) {
+    let _serial = serial();
+    let (mut app, mut term, arrive) = tree_app(with_versions);
+    app.update(&arrive);
+    // Unfold every group from the last one up: a folded group above is
+    // one row.
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    app.handle_key(KeyEvent::from(KeyCode::Char('G')));
+    for _ in 0..if with_versions { 320 } else { 260 } {
+        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
+    }
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(&arrive);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    let first_arrival = arrivals[0];
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('h'),
+        KeyCode::Char('l'),
+        KeyCode::Char('g'),
+        KeyCode::Char('l'),
+        KeyCode::Char('h'),
+    ];
+    let mut times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    let last_arrival = arrivals[arrivals.len() - 1];
+    eprintln!(
+        "tree (versions: {with_versions}): arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
+    );
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// NEX-233: two versions of the tree above compared, at the limits: 300
+/// of the PR's files (with the 300 threads on them; no line counts after
+/// a new base) and 300 files only the new base changed, unfolded. The
+/// arrival and each key stay inside the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_compare_repaints_within_budget() {
+    use ngt_core::session::Update;
+    use ngt_core::xray::compare::{Compare, CompareFile, How, Lines};
+    let _serial = serial();
+    let (mut app, mut term, arrive) = tree_app(true);
+    app.update(&arrive);
+    let Update::Xray { id, .. } = &arrive else {
+        unreachable!()
+    };
+    let oid = |c: u64| format!("{c:040x}");
+    // `c` on the first version, Enter on the second.
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    for k in ['g', 'c'] {
+        app.handle_key(KeyEvent::from(KeyCode::Char(k)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(app.view_name(), ngt_tui::components::compare::NAME);
+    let file = |path: String, from_base: bool| CompareFile {
+        path,
+        previous_path: None,
+        status: ngt_core::diff::FileStatus::Modified,
+        dir: false,
+        a_blob: Some(oid(1)),
+        b_blob: Some(oid(2)),
+        lines: Lines::NotCounted,
+        from_base: Some(from_base),
+    };
+    let mut files: Vec<CompareFile> = (0..300)
+        .map(|f| file(format!("src/module_{}/file_{f}.rs", f % 7), false))
+        .chain((0..300).map(|f| file(format!("vendor/upstream/lib_{f}/mod.rs"), true)))
+        .collect();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let compare = Compare {
+        a: oid(9_000),
+        b: oid(4),
+        base_oid: oid(8_000),
+        a_base: Some(oid(7_000)),
+        b_base: Some(oid(7_001)),
+        how: How::NewBase,
+        files,
+        complete: true,
+        fetched_at_ms: queue::NOW,
+    };
+    let shown = Update::Compare {
+        id: id.clone(),
+        a: oid(9_000),
+        b: oid(4),
+        compare: Some(std::sync::Arc::new(compare)),
+        reading: false,
+        counting: false,
+        slow: Vec::new(),
+        budget_reached: false,
+    };
+    app.update(&shown);
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    app.handle_key(KeyEvent::from(KeyCode::Char('l')));
+    // The compare is on screen, its base's files unfolded: the timing
+    // measures real rows.
+    let screen = |app: &ngt_tui::app::App| {
+        let mut check =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        check.backend().to_string()
+    };
+    let top = screen(&app);
+    assert!(top.contains("300 files · base moved"), "{top}");
+    app.handle_key(KeyEvent::from(KeyCode::Char('G')));
+    let end = screen(&app);
+    assert!(end.contains("vendor/upstream/lib_99/mod.rs"), "{end}");
+    app.handle_key(KeyEvent::from(KeyCode::Char('g')));
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(&shown);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+        KeyCode::Char('h'),
+        KeyCode::Char('l'),
+    ];
+    let mut times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!("compare: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// The app with `full_tree`'s PR open in the tree, and the tree's
+/// arrival (not yet sent).
+fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::session::Update) {
     use ngt_core::cache::{CommentRecord, PrView, ThreadRecord};
     use ngt_core::session::Update;
     use ngt_core::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
-    let _serial = serial();
-    let (mut app, mut term) = queue::app_with_every_thread_arrived();
+    let (mut app, term) = queue::app_with_every_thread_arrived();
     let oid = |c: u64| format!("{c:040x}");
     let threads: Vec<ThreadRecord> = (0..300)
         .map(|t| ThreadRecord {
@@ -2431,52 +2596,5 @@ fn full_tree(with_versions: bool) {
         reading: false,
         files_of: None,
     };
-    app.update(&arrive);
-    // Unfold every group from the last one up: a folded group above is
-    // one row.
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    app.handle_key(KeyEvent::from(KeyCode::Char('G')));
-    for _ in 0..if with_versions { 320 } else { 260 } {
-        app.handle_key(KeyEvent::from(KeyCode::Char('l')));
-        app.handle_key(KeyEvent::from(KeyCode::Char('k')));
-    }
-    let mut arrivals: Vec<Duration> = (0..20)
-        .map(|_| {
-            let start = Instant::now();
-            app.update(&arrive);
-            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-            start.elapsed()
-        })
-        .collect();
-    let first_arrival = arrivals[0];
-    arrivals.sort();
-    let keys = [
-        KeyCode::Char('j'),
-        KeyCode::Char('G'),
-        KeyCode::Char('k'),
-        KeyCode::Char('h'),
-        KeyCode::Char('l'),
-        KeyCode::Char('g'),
-        KeyCode::Char('l'),
-        KeyCode::Char('h'),
-    ];
-    let mut times: Vec<Duration> = (0..400)
-        .map(|i| {
-            let start = Instant::now();
-            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-            start.elapsed()
-        })
-        .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    let last_arrival = arrivals[arrivals.len() - 1];
-    eprintln!(
-        "tree (versions: {with_versions}): arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
-    );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    (app, term, arrive)
 }

@@ -6619,6 +6619,10 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ("landed", landed_view::opened(IconSet::Unicode)),
         ("overlap", change_areas::shown(IconSet::Unicode)),
         ("tree", xray_view::unfolded(IconSet::Unicode)),
+        (
+            "compare",
+            xray_view::compare::shown(IconSet::Unicode, xray_view::compare::same_base(), true),
+        ),
         ("confirm", {
             let mut h = writes::loaded();
             h.press(KeyCode::Char('v'));
@@ -6685,6 +6689,10 @@ fn the_cursor_sits_on_the_selection() {
             }
             h
         }),
+        (
+            "compare picker",
+            xray_view::compare::picker(IconSet::Unicode),
+        ),
         ("diff thread", {
             // NEX-205: `n` chooses the thread under its line.
             let mut h = diff_view::diff_open(IconSet::Unicode);
@@ -7015,6 +7023,16 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
             Box::new(|| {
                 let mut h = Harness::new(IconSet::Unicode).with(normal());
                 h.press(KeyCode::Char('s'));
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
+        // NEX-233: `c` on a version in the tree.
+        (
+            "compare picker",
+            false,
+            Box::new(|| {
+                let mut h = xray_view::compare::picker(IconSet::Unicode);
                 h.press(KeyCode::Down);
                 h
             }),
@@ -12249,6 +12267,459 @@ mod xray_view {
             screen.contains("versions not read · r reads them"),
             "{screen}"
         );
+    }
+
+    /// NEX-233 part 2: two versions compared, files first.
+    pub(super) mod compare {
+        use super::*;
+        use ngt_core::xray::compare::{Compare, CompareFile, How, Lines};
+
+        /// The tree with versions, the cursor on the group after v2.
+        fn on_group(icons: IconSet) -> Harness {
+            let mut h = versioned_tree(icons);
+            h.press(KeyCode::Char('g'));
+            for _ in 0..5 {
+                h.press(KeyCode::Char('j'));
+            }
+            h
+        }
+
+        /// `c` on the group: the picker of the other versions.
+        pub(in super::super) fn picker(icons: IconSet) -> Harness {
+            let mut h = on_group(icons);
+            h.press(KeyCode::Char('c'));
+            h
+        }
+
+        fn file(path: &str, status: &str, lines: Lines, from_base: Option<bool>) -> CompareFile {
+            CompareFile {
+                path: path.into(),
+                previous_path: None,
+                status: ngt_core::diff::FileStatus::parse(status),
+                dir: false,
+                a_blob: Some(oid('1')),
+                b_blob: Some(oid('2')),
+                lines,
+                from_base,
+            }
+        }
+
+        fn counted(additions: u64, deletions: u64) -> Lines {
+            Lines::Counted {
+                additions,
+                deletions,
+            }
+        }
+
+        /// v2 → the group: one merge base, history rewritten; one file
+        /// still counting.
+        pub(in super::super) fn same_base() -> Compare {
+            Compare {
+                a: oid('a'),
+                b: oid('c'),
+                base_oid: oid('f'),
+                a_base: Some(oid('0')),
+                b_base: Some(oid('0')),
+                how: How::Rewritten,
+                files: vec![
+                    file("assets/logo.png", "modified", Lines::Binary, None),
+                    file("src/lock.rs", "added", Lines::NotCounted, None),
+                    file("src/old.rs", "removed", counted(0, 9), None),
+                    file("src/session.rs", "modified", counted(4, 1), None),
+                ],
+                complete: true,
+                fetched_at_ms: NOW - MIN,
+            }
+        }
+
+        /// The same versions after a merge of the base: three of the
+        /// base's own files fold; one path could not be checked.
+        fn new_base() -> Compare {
+            let mut c = same_base();
+            c.how = How::NewBase;
+            c.b_base = Some(oid('9'));
+            c.files = vec![
+                file("Cargo.lock", "modified", Lines::NotCounted, Some(true)),
+                file("src/client.rs", "modified", Lines::NotCounted, Some(true)),
+                file("src/session.rs", "modified", Lines::NotCounted, Some(false)),
+                file("src/tls.rs", "added", Lines::NotCounted, Some(true)),
+                file("vendor/zlib", "modified", Lines::NotCounted, None),
+            ];
+            c
+        }
+
+        /// Enter in the picker: the compare view, and the command it sent.
+        pub(in super::super) fn opened(icons: IconSet) -> (Harness, Command) {
+            let mut h = picker(icons);
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Enter);
+            let asked = commands_of(&mut h)
+                .into_iter()
+                .find(|c| matches!(c, Command::Compare { .. }))
+                .expect("the view asks for the compare");
+            (h, asked)
+        }
+
+        pub(in super::super) fn shown(icons: IconSet, c: Compare, counting: bool) -> Harness {
+            let (mut h, _) = opened(icons);
+            h.app.update(&Update::Compare {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                compare: Some(std::sync::Arc::new(c)),
+                reading: false,
+                counting,
+                slow: Vec::new(),
+                budget_reached: false,
+            });
+            h
+        }
+
+        #[test]
+        fn picker_80x24() {
+            insta::assert_snapshot!(picker(IconSet::Unicode).screen(80, 24));
+        }
+
+        #[test]
+        fn picker_200x50() {
+            insta::assert_snapshot!(picker(IconSet::Unicode).screen(200, 50));
+        }
+
+        #[test]
+        fn picker_ascii_80x24() {
+            insta::assert_snapshot!(picker(IconSet::Ascii).screen(80, 24));
+        }
+
+        /// The picker offers every other version with a head, my
+        /// reviewed one chosen when it is older; Enter compares the older
+        /// with the newer, whichever `c` was pressed on.
+        #[test]
+        fn the_picker_starts_on_my_review_and_compares_old_to_new() {
+            let screen = picker(IconSet::Unicode).screen(100, 24);
+            let chosen = |screen: &str, text: &str| {
+                screen
+                    .lines()
+                    .find(|l| l.contains(text))
+                    .unwrap_or_else(|| panic!("no `{text}` in\n{screen}"))
+                    .to_owned()
+            };
+            assert!(chosen(&screen, "compare after v2 with").contains("enter compares"));
+            assert!(chosen(&screen, "v1 ").contains("replaced"), "{screen}");
+            assert!(chosen(&screen, "v2 ").contains("my review"), "{screen}");
+            let (_, asked) = opened(IconSet::Unicode);
+            assert_eq!(
+                asked,
+                Command::Compare {
+                    id: with_detail(MIN).summary.id,
+                    a: oid('a'),
+                    b: oid('c'),
+                    refresh: false,
+                }
+            );
+            // From v1: v2 is after it, so the picker starts there, and
+            // v1 is the older side.
+            let mut h = versioned_tree(IconSet::Unicode);
+            h.press(KeyCode::Char('g'));
+            h.press(KeyCode::Char('c'));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Enter);
+            let asked = commands_of(&mut h)
+                .into_iter()
+                .find(|c| matches!(c, Command::Compare { .. }));
+            assert_eq!(
+                asked,
+                Some(Command::Compare {
+                    id: with_detail(MIN).summary.id,
+                    a: oid('9'),
+                    b: oid('a'),
+                    refresh: false,
+                })
+            );
+            // Esc closes the picker and stays in the tree.
+            let mut h = picker(IconSet::Unicode);
+            h.press(KeyCode::Esc);
+            assert_eq!(h.app.view_name(), xray_name());
+            assert!(!h.screen(100, 24).contains("enter compares"));
+        }
+
+        /// My review on v1, `c` on the group after v2: the picker starts
+        /// on my reviewed version, not on the one just before.
+        #[test]
+        fn the_picker_prefers_my_older_review_to_the_version_before() {
+            use ngt_core::xray::versions::MyReview;
+            let mut s = versioned();
+            let list = s.commits.as_ref().unwrap();
+            let facts = list.versions.clone().unwrap();
+            let mine = MyReview::At {
+                oid: oid('9'),
+                at_ms: NOW - 5 * DAY,
+            };
+            s.versions = Some(ngt_core::xray::Versions::derive(list, &facts, None, &mine));
+            assert!(s.versions.as_ref().unwrap().versions[0].mine);
+            let mut h = versioned_tree(IconSet::Unicode);
+            h.app.update(&Update::Xray {
+                id: with_detail(MIN).summary.id,
+                stored: std::sync::Arc::new(s),
+                reading: false,
+                files_of: None,
+            });
+            h.press(KeyCode::Char('g'));
+            for _ in 0..5 {
+                h.press(KeyCode::Char('j'));
+            }
+            h.press(KeyCode::Char('c'));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Enter);
+            let asked = commands_of(&mut h)
+                .into_iter()
+                .find(|c| matches!(c, Command::Compare { .. }));
+            assert_eq!(
+                asked,
+                Some(Command::Compare {
+                    id: with_detail(MIN).summary.id,
+                    a: oid('9'),
+                    b: oid('c'),
+                    refresh: false,
+                })
+            );
+        }
+
+        #[test]
+        fn same_base_80x24() {
+            insta::assert_snapshot!(shown(IconSet::Unicode, same_base(), true).screen(80, 24));
+        }
+
+        #[test]
+        fn same_base_200x50() {
+            insta::assert_snapshot!(shown(IconSet::Unicode, same_base(), true).screen(200, 50));
+        }
+
+        #[test]
+        fn same_base_ascii_80x24() {
+            insta::assert_snapshot!(shown(IconSet::Ascii, same_base(), true).screen(80, 24));
+        }
+
+        #[test]
+        fn new_base_80x24() {
+            insta::assert_snapshot!(shown(IconSet::Unicode, new_base(), false).screen(80, 24));
+        }
+
+        #[test]
+        fn new_base_200x50() {
+            insta::assert_snapshot!(shown(IconSet::Unicode, new_base(), false).screen(200, 50));
+        }
+
+        #[test]
+        fn new_base_ascii_80x24() {
+            insta::assert_snapshot!(shown(IconSet::Ascii, new_base(), false).screen(80, 24));
+        }
+
+        /// While the compare is read, the view says so; a failure says
+        /// why and that `r` tries again; `r` asks again from GitHub.
+        #[test]
+        fn reading_and_failing_say_so() {
+            let (mut h, _) = opened(IconSet::Unicode);
+            insta::assert_snapshot!("compare_reading_80x24", h.screen(80, 24));
+            h.app.update(&Update::CompareFailed {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                message: "rate limited by github.com".into(),
+                counting: false,
+            });
+            let screen = h.screen(80, 24);
+            insta::assert_snapshot!("compare_failed_80x24", screen);
+            assert!(
+                screen.contains("comparing failed: rate limited"),
+                "{screen}"
+            );
+            // An answer for other versions changes nothing (NEX-149).
+            h.app.update(&Update::Compare {
+                id: with_detail(MIN).summary.id,
+                a: oid('9'),
+                b: oid('c'),
+                compare: Some(std::sync::Arc::new(same_base())),
+                reading: false,
+                counting: false,
+                slow: Vec::new(),
+                budget_reached: false,
+            });
+            assert!(!h.screen(80, 24).contains("src/session.rs"));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('r'));
+            assert!(commands_of(&mut h).contains(&Command::Compare {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                refresh: true,
+            }));
+        }
+
+        /// Counted, counting, binary and removed files each say what is
+        /// known; the open thread on session.rs was written on the group,
+        /// between the two versions. Counting stopped: "not counted".
+        #[test]
+        fn rows_say_what_is_counted_and_where_threads_are() {
+            let h = shown(IconSet::Unicode, same_base(), true);
+            let screen = h.screen(120, 24);
+            let row = |text: &str| {
+                screen
+                    .lines()
+                    .find(|l| l.contains(text))
+                    .unwrap_or_else(|| panic!("no `{text}` in\n{screen}"))
+                    .to_owned()
+            };
+            assert!(row("src/session.rs").contains("+4 −1"), "{screen}");
+            assert!(row("src/session.rs").contains("◉ 1 open, 1 on after v2"));
+            assert!(row("src/lock.rs").contains("counting"));
+            assert!(row("assets/logo.png").contains("binary"));
+            assert!(row("v2..after v2 · same base").contains("#4812"));
+            assert!(screen.contains("4 files · counting lines"), "{screen}");
+            let mut done = same_base();
+            done.files[1].lines = counted(7, 0);
+            let h = shown(IconSet::Unicode, done, false);
+            let screen = h.screen(120, 24);
+            // The binary is said in the sum, never left out silently
+            // (review of #277).
+            assert!(
+                screen.contains("4 files · +11 −10 (counted by ngt) · 1 not counted"),
+                "{screen}"
+            );
+            let h = shown(IconSet::Unicode, same_base(), false);
+            let screen = h.screen(120, 24);
+            assert!(
+                screen.contains("+4 −10 (counted by ngt) · 2 not counted"),
+                "{screen}"
+            );
+            assert!(
+                row_of(&screen, "src/lock.rs").contains("not counted"),
+                "{screen}"
+            );
+        }
+
+        fn row_of(screen: &str, text: &str) -> String {
+            screen
+                .lines()
+                .find(|l| l.contains(text))
+                .unwrap_or_else(|| panic!("no `{text}` in\n{screen}"))
+                .to_owned()
+        }
+
+        /// A file too slow to count says so for this run; counting that
+        /// stopped at its budget says why and how to go on; a binary in a
+        /// push has no count from GitHub (review of #277).
+        #[test]
+        fn stopped_counting_and_missing_counts_say_why() {
+            let (mut h, _) = opened(IconSet::Unicode);
+            h.app.update(&Update::Compare {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                compare: Some(std::sync::Arc::new(same_base())),
+                reading: false,
+                counting: false,
+                slow: vec![1],
+                budget_reached: false,
+            });
+            let screen = h.screen(120, 24);
+            assert!(
+                row_of(&screen, "src/lock.rs").contains("too slow to count"),
+                "{screen}"
+            );
+            h.app.update(&Update::Compare {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                compare: Some(std::sync::Arc::new(same_base())),
+                reading: false,
+                counting: false,
+                slow: Vec::new(),
+                budget_reached: true,
+            });
+            let screen = h.screen(120, 24);
+            assert!(
+                row_of(&screen, "src/lock.rs").contains("not counted: budget reached"),
+                "{screen}"
+            );
+            assert!(
+                screen.contains("2 not counted: budget reached; reopen to continue"),
+                "{screen}"
+            );
+            let mut pushed = same_base();
+            pushed.how = How::Pushed;
+            pushed.files[0].lines = Lines::NotGiven;
+            pushed.files[1].lines = counted(7, 0);
+            let screen = shown(IconSet::Unicode, pushed, false).screen(120, 24);
+            assert!(row_of(&screen, "assets/logo.png").contains("no count from GitHub"));
+            assert!(screen.contains("+11 −10 · 1 not counted"), "{screen}");
+        }
+
+        /// After a new base: no line counts at all, the base's own files
+        /// in one folded row that `l` unfolds and `h` folds; a path that
+        /// could not be checked stays with the PR's files.
+        #[test]
+        fn a_new_base_folds_its_files_and_shows_no_counts() {
+            let mut h = shown(IconSet::Unicode, new_base(), false);
+            let screen = h.screen(120, 24);
+            assert!(
+                screen.contains("base moved: line counts are not shown yet"),
+                "{screen}"
+            );
+            assert!(screen.contains("3 files changed only by the new base · l unfolds"));
+            assert!(!screen.contains("Cargo.lock"), "{screen}");
+            assert!(screen.contains("base not checked"), "{screen}");
+            let body: Vec<&str> = screen.lines().skip(1).collect();
+            assert!(!body.iter().any(|l| l.contains('+')), "no counts: {screen}");
+            h.press(KeyCode::Char('l'));
+            let screen = h.screen(120, 24);
+            assert!(screen.contains("Cargo.lock"), "{screen}");
+            assert!(screen.contains("h folds"), "{screen}");
+            h.press(KeyCode::Char('G'));
+            h.press(KeyCode::Char('h'));
+            assert!(!h.screen(120, 24).contains("Cargo.lock"));
+        }
+
+        /// Enter on a file says the line diff comes next; `o` opens the
+        /// two-dot compare; Back tells the session.
+        #[test]
+        fn enter_o_and_back() {
+            let mut h = shown(IconSet::Unicode, same_base(), false);
+            h.press(KeyCode::Enter);
+            assert!(
+                h.screen(120, 24)
+                    .contains("line diff between versions comes next"),
+                "{}",
+                h.screen(120, 24)
+            );
+            let _ = browsed(&mut h);
+            h.press(KeyCode::Char('o'));
+            assert_eq!(
+                browsed(&mut h),
+                [ngt_core::web::Page::Range {
+                    repo: "org/api-gateway".into(),
+                    from: oid('a'),
+                    to: oid('c'),
+                }]
+            );
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Esc);
+            assert_eq!(h.app.view_name(), xray_name());
+            assert!(
+                commands_of(&mut h).contains(&Command::CompareLeft(with_detail(MIN).summary.id))
+            );
+        }
+
+        /// Identical trees: the view says no file differs.
+        #[test]
+        fn no_file_differs() {
+            let mut c = same_base();
+            c.files.clear();
+            let screen = shown(IconSet::Unicode, c, false).screen(100, 24);
+            assert!(
+                screen.contains("no file differs between v2 and after v2"),
+                "{screen}"
+            );
+        }
     }
 }
 

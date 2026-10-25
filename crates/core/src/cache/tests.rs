@@ -2787,6 +2787,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
                   ('activity:2', 7, 'push', 'refs/heads/main', '{a}', 't', 2, 2, 2);
          INSERT INTO landed_events (event_key, state)
            VALUES ('activity:1', 'unreached'), ('activity:2', 'done');
+         DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
          DROP TABLE pr_version_reads;
          DROP TABLE commit_files; DROP TABLE commit_file_lists;
@@ -2870,10 +2871,11 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 43 to 3, as a cache from an older release would be.
+    // Undo steps 44 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
+        "DROP TABLE version_compare_files; DROP TABLE version_compares;
+         DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
          DROP TABLE pr_version_reads;
          DROP TABLE commit_files; DROP TABLE commit_file_lists;
          DROP TABLE pr_commit_list_commits; DROP TABLE pr_commit_lists;
@@ -8097,7 +8099,8 @@ mod xray {
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
+            "DROP TABLE version_compare_files; DROP TABLE version_compares;
+         DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
              DROP TABLE pr_version_reads;
              DROP TABLE commit_files; DROP TABLE commit_file_lists;
              DROP TABLE pr_commit_list_commits; DROP TABLE pr_commit_lists;
@@ -8316,7 +8319,8 @@ mod xray {
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
+            "DROP TABLE version_compare_files; DROP TABLE version_compares;
+         DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
              DROP TABLE pr_version_reads;
              ALTER TABLE pr_commit_list_commits DROP COLUMN first_parent;
              ALTER TABLE pr_commit_list_commits DROP COLUMN parent_count;
@@ -8412,5 +8416,278 @@ mod xray {
         );
         assert_eq!(v.versions[1].pusher.as_deref(), Some("sam"));
         assert_eq!(v.versions[1].pushed_at_ms, Some(2_000));
+    }
+
+    mod compare {
+        use super::*;
+        use crate::xray::compare::{Compare, CompareFile, How, Lines};
+
+        fn o(c: char) -> String {
+            c.to_string().repeat(40)
+        }
+
+        fn file(path: &str, lines: Lines, from_base: Option<bool>) -> CompareFile {
+            CompareFile {
+                path: path.into(),
+                previous_path: None,
+                status: crate::diff::FileStatus::Modified,
+                dir: false,
+                a_blob: Some(o('1')),
+                b_blob: Some(o('2')),
+                lines,
+                from_base,
+            }
+        }
+
+        fn compare(how: How, at: i64, files: Vec<CompareFile>) -> Compare {
+            let (a_base, b_base) = match how {
+                How::Pushed | How::Rewritten => (Some(o('0')), Some(o('0'))),
+                How::NewBase => (Some(o('0')), Some(o('9'))),
+                How::BaseNotKnown => (Some(o('0')), None),
+            };
+            Compare {
+                a: o('a'),
+                b: o('b'),
+                base_oid: o('f'),
+                a_base,
+                b_base,
+                how,
+                files,
+                complete: true,
+                fetched_at_ms: at,
+            }
+        }
+
+        /// A compare round-trips whole; an older read never replaces it,
+        /// a newer one does; another account's PR or a PR not stored
+        /// stores nothing; a deleted PR takes its compares along.
+        #[tokio::test]
+        async fn a_compare_is_stored_whole_and_replaced_only_by_newer_news() {
+            let (_dir, cache) = seeded("xray-compare").await;
+            let counted = Lines::Counted {
+                additions: 3,
+                deletions: 1,
+            };
+            let mut dir_row = file("docs", Lines::NotCounted, None);
+            dir_row.dir = true;
+            dir_row.a_blob = None;
+            let c = compare(
+                How::Rewritten,
+                1_000,
+                vec![
+                    file("a.rs", counted, None),
+                    file("b.png", Lines::Binary, None),
+                    file("c.rs", Lines::NotCounted, None),
+                    dir_row,
+                ],
+            );
+            assert!(
+                cache
+                    .record_version_compare(id(1, 1), c.clone())
+                    .await
+                    .unwrap()
+            );
+            let get = || cache.version_compare(id(1, 1), o('a'), o('b'));
+            assert_eq!(get().await.unwrap(), Some(c.clone()));
+            assert_eq!(
+                cache
+                    .version_compare(id(1, 1), o('b'), o('a'))
+                    .await
+                    .unwrap(),
+                None,
+                "a compare has a direction"
+            );
+            let older = compare(How::Rewritten, 500, vec![]);
+            assert!(!cache.record_version_compare(id(1, 1), older).await.unwrap());
+            assert_eq!(get().await.unwrap(), Some(c));
+            let newer = compare(
+                How::NewBase,
+                2_000,
+                vec![file("a.rs", Lines::NotCounted, Some(true))],
+            );
+            assert!(
+                cache
+                    .record_version_compare(id(1, 1), newer.clone())
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(get().await.unwrap(), Some(newer.clone()));
+            assert!(
+                !cache
+                    .record_version_compare(id(1, 9), newer.clone())
+                    .await
+                    .unwrap()
+            );
+            let mut other = id(1, 1);
+            other.host = ngt_proto::Host::parse("ghe.example.com").unwrap();
+            assert!(!cache.record_version_compare(other, newer).await.unwrap());
+            let conn = Connection::open(cache.path()).unwrap();
+            conn.execute_batch("PRAGMA foreign_keys = ON; DELETE FROM pull_requests;")
+                .unwrap();
+            let left: i64 = conn
+                .query_row(
+                    "SELECT (SELECT count(*) FROM version_compares)
+                          + (SELECT count(*) FROM version_compare_files)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(left, 0);
+        }
+
+        /// Counts fill only a file not counted yet that is still the file
+        /// counted: a count for a compare read again meanwhile, or for a
+        /// file counted already, changes nothing.
+        #[tokio::test]
+        async fn counts_only_fill_files_not_counted() {
+            let (_dir, cache) = seeded("xray-compare-counts").await;
+            let c = compare(
+                How::Rewritten,
+                1_000,
+                vec![
+                    file("a.rs", Lines::NotCounted, None),
+                    file("b.rs", Lines::Binary, None),
+                    file("c.rs", Lines::NotCounted, None),
+                ],
+            );
+            cache
+                .record_version_compare(id(1, 1), c.clone())
+                .await
+                .unwrap();
+            let five = Lines::Counted {
+                additions: 5,
+                deletions: 0,
+            };
+            let mut moved = c.files[2].clone();
+            moved.b_blob = Some(o('7'));
+            cache
+                .record_compare_counts(
+                    id(1, 1),
+                    o('a'),
+                    o('b'),
+                    vec![
+                        (0, c.files[0].clone(), five),
+                        (1, c.files[1].clone(), five),
+                        (2, moved, five),
+                    ],
+                )
+                .await
+                .unwrap();
+            let got = cache
+                .version_compare(id(1, 1), o('a'), o('b'))
+                .await
+                .unwrap()
+                .unwrap();
+            let lines: Vec<Lines> = got.files.iter().map(|f| f.lines).collect();
+            assert_eq!(lines, [five, Lines::Binary, Lines::NotCounted]);
+        }
+
+        /// A compare read again (`r`) keeps the counts ngt made for the
+        /// same path and objects; a file whose object changed is counted
+        /// again, and a new base takes no counts (review of #277).
+        #[tokio::test]
+        async fn a_read_again_keeps_counts_of_the_same_objects() {
+            let (_dir, cache) = seeded("xray-compare-keep").await;
+            let five = Lines::Counted {
+                additions: 5,
+                deletions: 1,
+            };
+            let first = compare(
+                How::Rewritten,
+                1_000,
+                vec![
+                    file("a.rs", five, None),
+                    file("b.png", Lines::Binary, None),
+                    file("c.rs", five, None),
+                ],
+            );
+            cache.record_version_compare(id(1, 1), first).await.unwrap();
+            let mut again = compare(
+                How::Rewritten,
+                2_000,
+                vec![
+                    file("a.rs", Lines::NotCounted, None),
+                    file("b.png", Lines::NotCounted, None),
+                    file("c.rs", Lines::NotCounted, None),
+                ],
+            );
+            again.files[2].b_blob = Some(o('7'));
+            cache.record_version_compare(id(1, 1), again).await.unwrap();
+            let got = || cache.version_compare(id(1, 1), o('a'), o('b'));
+            let lines: Vec<Lines> = got()
+                .await
+                .unwrap()
+                .unwrap()
+                .files
+                .iter()
+                .map(|f| f.lines)
+                .collect();
+            assert_eq!(lines, [five, Lines::Binary, Lines::NotCounted]);
+            let moved = compare(
+                How::NewBase,
+                3_000,
+                vec![file("a.rs", Lines::NotCounted, Some(false))],
+            );
+            assert!(cache.record_version_compare(id(1, 1), moved).await.unwrap());
+            let f = &got().await.unwrap().unwrap().files[0];
+            assert_eq!(f.lines, Lines::NotCounted, "no counts after a new base");
+        }
+
+        /// The schema refuses compare rows the code must never write.
+        #[tokio::test]
+        async fn the_schema_refuses_bad_compare_rows() {
+            let (_dir, cache) = seeded("xray-compare-schema").await;
+            let pushed = compare(
+                How::Pushed,
+                1_000,
+                vec![file(
+                    "a.rs",
+                    Lines::Counted {
+                        additions: 1,
+                        deletions: 1,
+                    },
+                    None,
+                )],
+            );
+            cache
+                .record_version_compare(id(1, 1), pushed)
+                .await
+                .unwrap();
+            let moved = Compare {
+                b: o('c'),
+                ..compare(
+                    How::NewBase,
+                    1_000,
+                    vec![file("b.rs", Lines::NotCounted, Some(true))],
+                )
+            };
+            cache.record_version_compare(id(1, 1), moved).await.unwrap();
+            let conn = Connection::open(cache.path()).unwrap();
+            let new_base = format!("b_oid = '{}'", o('c'));
+            for bad in [
+                format!("UPDATE version_compares SET b_oid = a_oid WHERE {new_base}"),
+                "UPDATE version_compares SET how = 'new_base' WHERE how = 'pushed'".to_owned(),
+                format!("UPDATE version_compares SET how = 'pushed' WHERE {new_base}"),
+                "UPDATE version_compares SET how = 'base_not_known' WHERE how = 'pushed'"
+                    .to_owned(),
+                "UPDATE version_compares SET a_base = 'main'".to_owned(),
+                "UPDATE version_compare_files SET deletions = NULL WHERE path = 'a.rs'".to_owned(),
+                "UPDATE version_compare_files SET no_count = 'binary' WHERE path = 'a.rs'"
+                    .to_owned(),
+                "UPDATE version_compare_files SET no_count = 'huge'".to_owned(),
+                "UPDATE version_compare_files SET no_count = 'too_slow'".to_owned(),
+                "UPDATE version_compare_files SET is_dir = 1 WHERE path = 'a.rs'".to_owned(),
+                // Counts only for one merge base; the base's files only
+                // for two.
+                format!(
+                    "UPDATE version_compare_files SET additions = 1, deletions = 1 WHERE {new_base}"
+                ),
+                "UPDATE version_compare_files SET from_base = 1 WHERE path = 'a.rs'".to_owned(),
+                "UPDATE version_compare_files SET a_blob = 'HEAD'".to_owned(),
+                "UPDATE version_compare_files SET path = ''".to_owned(),
+            ] {
+                assert!(conn.execute_batch(&bad).is_err(), "{bad}");
+            }
+        }
     }
 }

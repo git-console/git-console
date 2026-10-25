@@ -2112,6 +2112,221 @@ pub(super) fn record_commit_files(
     Ok(true)
 }
 
+/// The stored key of PR `id`, if the cache holds it.
+fn pr_pk(tx: &rusqlite::Transaction<'_>, id: &PrId) -> Result<Option<i64>> {
+    tx.query_row(
+        "SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
+        params![
+            to_i64(id.repo_db_id, "repo ID")?,
+            to_i64(id.number, "PR number")?
+        ],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| Error::cache("look up a PR", e))
+}
+
+/// A compared file by its path and the objects at both heads.
+type FileKey = (String, Option<String>, Option<String>);
+/// A stored count: additions, deletions, why there is none.
+type StoredCount = (Option<i64>, Option<i64>, Option<String>);
+
+/// Store a compare of two versions of PR `id` (NEX-233), whole. A stored
+/// compare of the same heads is replaced only by a newer read (by fetch
+/// start). Returns whether it was stored; a PR not in the cache stores
+/// nothing.
+pub(super) fn record_version_compare(
+    conn: &mut Connection,
+    host: &Host,
+    id: &PrId,
+    c: &crate::xray::compare::Compare,
+) -> Result<bool> {
+    if &id.host != host {
+        return Ok(false);
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let Some(pk) = pr_pk(&tx, id)? else {
+        return Ok(false);
+    };
+    let stored_at: Option<i64> = tx
+        .query_row(
+            "SELECT fetched_at_ms FROM version_compares
+             WHERE pr_pk = ?1 AND a_oid = ?2 AND b_oid = ?3",
+            params![pk, c.a, c.b],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("look up a compare", e))?;
+    if stored_at.is_some_and(|at| at >= c.fetched_at_ms) {
+        return Ok(false);
+    }
+    // Counts ngt made itself are kept for the same path and objects: two
+    // blobs never change.
+    let mut kept: std::collections::HashMap<FileKey, StoredCount> =
+        std::collections::HashMap::new();
+    if c.how == crate::xray::compare::How::Rewritten {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT path, a_blob, b_blob, additions, deletions, no_count
+                 FROM version_compare_files
+                 WHERE pr_pk = ?1 AND a_oid = ?2 AND b_oid = ?3
+                   AND (additions IS NOT NULL OR no_count IS NOT NULL)",
+            )
+            .map_err(|e| Error::cache("prepare stored counts", e))?;
+        let rows = stmt
+            .query_map(params![pk, c.a, c.b], |r| {
+                Ok((
+                    (r.get(0)?, r.get(1)?, r.get(2)?),
+                    (r.get(3)?, r.get(4)?, r.get(5)?),
+                ))
+            })
+            .map_err(|e| Error::cache("read stored counts", e))?;
+        for row in rows {
+            let (key, counts) = row.map_err(|e| Error::cache("read a stored count", e))?;
+            kept.insert(key, counts);
+        }
+    }
+    // The files go with their compare (ON DELETE CASCADE).
+    tx.execute(
+        "DELETE FROM version_compares WHERE pr_pk = ?1 AND a_oid = ?2 AND b_oid = ?3",
+        params![pk, c.a, c.b],
+    )
+    .map_err(|e| Error::cache("replace a compare", e))?;
+    tx.execute(
+        "INSERT INTO version_compares (pr_pk, a_oid, b_oid, base_oid, a_base, b_base, how,
+                                       complete, fetched_at_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            pk,
+            c.a,
+            c.b,
+            c.base_oid,
+            c.a_base,
+            c.b_base,
+            c.how.as_str(),
+            c.complete,
+            c.fetched_at_ms
+        ],
+    )
+    .map_err(|e| Error::cache("store a compare", e))?;
+    {
+        let mut insert = tx
+            .prepare_cached(
+                "INSERT INTO version_compare_files (pr_pk, a_oid, b_oid, position, path,
+                   previous_path, status, is_dir, a_blob, b_blob, additions, deletions,
+                   no_count, from_base)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            )
+            .map_err(|e| Error::cache("prepare a compare's files", e))?;
+        for (i, f) in c.files.iter().enumerate() {
+            let (mut additions, mut deletions) = counts(f.lines)?;
+            let mut no_count = f.lines.no_count().map(str::to_owned);
+            if f.lines == crate::xray::compare::Lines::NotCounted && !f.dir {
+                let key = (f.path.clone(), f.a_blob.clone(), f.b_blob.clone());
+                if let Some((a, d, n)) = kept.get(&key) {
+                    (additions, deletions, no_count) = (*a, *d, n.clone());
+                }
+            }
+            insert
+                .execute(params![
+                    pk,
+                    c.a,
+                    c.b,
+                    to_i64(i as u64, "file position")?,
+                    f.path,
+                    f.previous_path,
+                    f.status.as_str(),
+                    f.dir,
+                    f.a_blob,
+                    f.b_blob,
+                    additions,
+                    deletions,
+                    no_count,
+                    f.from_base,
+                ])
+                .map_err(|e| Error::cache("store a compared file", e))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit a compare", e))?;
+    Ok(true)
+}
+
+/// A file's counts as the two count columns.
+fn counts(l: crate::xray::compare::Lines) -> Result<(Option<i64>, Option<i64>)> {
+    Ok(match l {
+        crate::xray::compare::Lines::Counted {
+            additions,
+            deletions,
+        } => (
+            Some(to_i64(additions, "additions")?),
+            Some(to_i64(deletions, "deletions")?),
+        ),
+        _ => (None, None),
+    })
+}
+
+/// Store line counts of a stored compare's files (NEX-233), by place,
+/// in one transaction. A count fills only a file that is not counted
+/// yet and is still the file counted (same path and objects): a compare
+/// read again meanwhile keeps its own rows.
+pub(super) fn record_compare_counts(
+    conn: &mut Connection,
+    host: &Host,
+    id: &PrId,
+    a: &str,
+    b: &str,
+    files: &[(
+        usize,
+        crate::xray::compare::CompareFile,
+        crate::xray::compare::Lines,
+    )],
+) -> Result<()> {
+    if &id.host != host {
+        return Ok(());
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let Some(pk) = pr_pk(&tx, id)? else {
+        return Ok(());
+    };
+    {
+        let mut update = tx
+            .prepare_cached(
+                "UPDATE version_compare_files SET additions = ?6, deletions = ?7, no_count = ?8
+                 WHERE pr_pk = ?1 AND a_oid = ?2 AND b_oid = ?3 AND position = ?4 AND path = ?5
+                   AND a_blob IS ?9 AND b_blob IS ?10
+                   AND additions IS NULL AND no_count IS NULL",
+            )
+            .map_err(|e| Error::cache("prepare counts", e))?;
+        for (i, f, lines) in files {
+            if *lines == crate::xray::compare::Lines::NotCounted {
+                continue;
+            }
+            let (additions, deletions) = counts(*lines)?;
+            update
+                .execute(params![
+                    pk,
+                    a,
+                    b,
+                    to_i64(*i as u64, "file position")?,
+                    f.path,
+                    additions,
+                    deletions,
+                    lines.no_count(),
+                    f.a_blob,
+                    f.b_blob,
+                ])
+                .map_err(|e| Error::cache("store counts", e))?;
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("commit counts", e))?;
+    Ok(())
+}
+
 /// Store blobs read for syntax colour (NEX-72), those a stored diff still
 /// names; a blob another fetch removed meanwhile is not kept. A stored
 /// blob never changes.

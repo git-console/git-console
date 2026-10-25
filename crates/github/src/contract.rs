@@ -38,6 +38,14 @@ const SKIPPED: &[(&str, &str)] = &[
         "a private repo that the Actions token cannot read (NEX-199)",
     ),
     (
+        "compare_answers_ratatui_v2_v3.json",
+        "every tree answer of one compare (NEX-233); their shape is replayed by compare_trees_ratatui_v2_v3.json",
+    ),
+    (
+        "compare_answers_ratatui_v3_group.json",
+        "every answer of one walk of four trees (NEX-233); their shape is replayed by compare_trees4_ratatui_v3_group.json",
+    ),
+    (
         "write_sandbox_answers.json",
         "mutation answers: a write is never replayed (NEX-167)",
     ),
@@ -329,6 +337,90 @@ fn cases() -> Vec<Case> {
             replay: Replay::Rest(
                 "/repos/ratatui/ratatui/commits/d383856fdf7fca8583bfcc551182a88ed8cbfdfa?page=1",
             ),
+        },
+        // NEX-233: two versions compared. Both heads' trees; each head's
+        // merge base from the undocumented page 2 of a REST compare (no
+        // files); a push's files with GitHub's counts (one with a binary);
+        // a tree pair, four trees of a new base, and the blobs ngt counts.
+        Case {
+            fixtures: &["compare_start_ratatui_v2_v3.json"],
+            replay: Replay::Graphql(
+                crate::compare::START.into(),
+                json!({ "pr": "PR_kwDOI9DLB86fmbyr",
+                        "a": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+                        "b": "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d" }),
+            ),
+        },
+        Case {
+            fixtures: &["compare_start_ratatui_v3_group.json"],
+            replay: Replay::Graphql(
+                crate::compare::START.into(),
+                json!({ "pr": "PR_kwDOI9DLB86fmbyr",
+                        "a": "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d",
+                        "b": "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d" }),
+            ),
+        },
+        Case {
+            fixtures: &["compare_page2_ratatui_v3.json"],
+            replay: Replay::Rest(
+                "/repositories/600886023/compare/2b0a044cedfc3f58c99ef8ac21f83d20432c2144...de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d?per_page=1&page=2",
+            ),
+        },
+        Case {
+            fixtures: &["compare_page2_ratatui_group.json"],
+            replay: Replay::Rest(
+                "/repositories/600886023/compare/2b0a044cedfc3f58c99ef8ac21f83d20432c2144...1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d?per_page=1&page=2",
+            ),
+        },
+        Case {
+            fixtures: &["compare_page2_ratatui_v2_v3.json"],
+            replay: Replay::Rest(
+                "/repositories/600886023/compare/9428c2a438aad89269e7be3b8d254f57aca92dad...de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d?per_page=1&page=2",
+            ),
+        },
+        Case {
+            fixtures: &["compare_files_cli_14781.json"],
+            replay: Replay::Rest(
+                "/repositories/212613049/compare/2fc237757b18c4ad69e8068693614feceaf2cd58...2e734c0e0a194e9b323e1b2aea98aea16b0f49d7?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["compare_files_vscode_binary.json"],
+            replay: Replay::Rest(
+                "/repositories/41881900/compare/64c551a9efec8b6bafa1cf63c029d72e612660e2...d412f89baf2563df5740a0b979d5775ca03f364a?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["compare_trees_ratatui_v2_v3.json"],
+            replay: Replay::Graphql(
+                crate::since::trees_query(1),
+                json!({ "repo": "R_kgDOI9DLBw",
+                        "a0": "23d2c072cd17f5af2ff2c677434b914361beb783",
+                        "b0": "5c0cf49833737ce227994321566bf4d452125925" }),
+            ),
+        },
+        Case {
+            fixtures: &["compare_trees4_ratatui_v3_group.json"],
+            replay: Replay::Graphql(
+                crate::compare::trees_query(4),
+                json!({ "repo": "R_kgDOI9DLBw",
+                        "t0": "5c0cf49833737ce227994321566bf4d452125925",
+                        "t1": "78f1db4bf4843c85acd110e0558303f66603b1b7",
+                        "t2": "c2ae912764053ce20f13709856ed90c1748c7894",
+                        "t3": "c48bf8cdd1ee36a5196f1a5ce137dbb5c2aedd55" }),
+            ),
+        },
+        Case {
+            fixtures: &["compare_blobs_ratatui_block.json"],
+            replay: {
+                let oids = [
+                    "499ba0b5a86918d54696fac10d334393db4480a7",
+                    "a6cc9e1ba749ef22b78da7707c33e534c470b34e",
+                ]
+                .map(String::from);
+                let (q, v) = crate::blobs::batch_query("ratatui", "ratatui", &oids);
+                Replay::Graphql(q, v)
+            },
         },
         Case {
             fixtures: &["blobs_cli.json"],

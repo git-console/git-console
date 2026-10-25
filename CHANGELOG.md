@@ -7,6 +7,18 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Compare two versions of a PR, files first (NEX-233, part 2 of 3): `c`
+  on a version in `:xray pr` picks the other one, and the new view
+  lists the files that differ between the two heads, with line counts
+  and open threads ("1 on v3": written between the two). After a plain
+  push the counts are GitHub's ("no count from GitHub" for a binary);
+  after an amend or a squash ngt counts them from the two blobs in the
+  background. The header says how many paths have no count. After a
+  rebase or a merge of the base the files show without counts ("base
+  moved: line counts are not shown yet"), and the files only the new
+  base changed fold into one row (`l` unfolds). `o` opens GitHub's
+  two-dot compare. A compare is stored (cache schema step 44). The line
+  diff of a file comes later; the CLI has no compare yet.
 - The diff says where code hides characters (NEX-242), as GitHub's
   hidden-Unicode banner does. A file's header says `3 hidden
   characters`, and each line that holds some has `◌` (ascii `%`) in

@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use crate::cache::ThreadRecord;
 use crate::{Error, Result};
 
+pub mod compare;
 pub mod versions;
 
 pub use versions::{CommitFacts, Versions};

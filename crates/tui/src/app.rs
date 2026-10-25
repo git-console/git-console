@@ -399,6 +399,7 @@ impl Sent {
             | Command::CopyText(_)
             | Command::DiffLeft(_)
             | Command::XrayLeft(_)
+            | Command::CompareLeft(_)
             // A commit's files the user unfolded (NEX-33): the view
             // waits for them, and `reopen` would not ask again.
             | Command::CommitFiles { .. }

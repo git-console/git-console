@@ -8,6 +8,7 @@ pub mod blobs;
 pub mod checks;
 pub mod client;
 pub mod commits;
+pub mod compare;
 #[cfg(test)]
 mod contract;
 pub mod detail;
@@ -275,6 +276,14 @@ impl Provider for GitHub {
         started_ms: i64,
     ) -> Result<ngt_core::xray::CommitList> {
         commits::pr_commits(&self.client, node_id, started_ms).await
+    }
+
+    async fn compare_versions(
+        &self,
+        ask: &ngt_core::xray::compare::Ask,
+        started_ms: i64,
+    ) -> Result<ngt_core::xray::compare::Compare> {
+        compare::compare_versions(&self.client, ask, started_ms).await
     }
 
     async fn commit_files(

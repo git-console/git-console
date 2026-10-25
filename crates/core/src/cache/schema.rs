@@ -1048,6 +1048,89 @@ CREATE TABLE pr_version_reviews (
   UNIQUE (pr_pk, position)
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 44 (NEX-233): two versions of a PR compared, by their heads
+    // (`a` the older). Two commits never change, so a compare is kept
+    // with its PR; it is written whole, after every step of its read.
+    // `base_oid`: the PR's base at the read; `a_base`, `b_base`: each
+    // head's merge base with it (NULL: not known, a head in the base).
+    // `how`: pushed and rewritten share one merge base, new_base has two,
+    // base_not_known lacks one. `complete` 0: GitHub or the tree walk
+    // stopped at 300 paths. Per path: the objects at both heads (NULL:
+    // absent or not given), line counts (only for one merge base; NULL:
+    // not counted), why it cannot be counted, and whether only the new
+    // base changed it (only for new_base; NULL: not known). Counts only
+    // fill a file not counted yet; a compare read again keeps the counts
+    // of the same path and objects.
+    r#"
+CREATE TABLE version_compares (
+  pr_pk         INTEGER NOT NULL REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  a_oid         TEXT NOT NULL CHECK (length(a_oid) IN (40, 64) AND a_oid NOT GLOB '*[^0-9a-f]*'),
+  b_oid         TEXT NOT NULL CHECK (length(b_oid) IN (40, 64) AND b_oid NOT GLOB '*[^0-9a-f]*'),
+  base_oid      TEXT NOT NULL CHECK (length(base_oid) IN (40, 64) AND base_oid NOT GLOB '*[^0-9a-f]*'),
+  a_base        TEXT CHECK (a_base IS NULL OR (length(a_base) IN (40, 64) AND a_base NOT GLOB '*[^0-9a-f]*')),
+  b_base        TEXT CHECK (b_base IS NULL OR (length(b_base) IN (40, 64) AND b_base NOT GLOB '*[^0-9a-f]*')),
+  how           TEXT NOT NULL CHECK (how IN ('pushed', 'rewritten', 'new_base', 'base_not_known')),
+  complete      INTEGER NOT NULL CHECK (complete IN (0, 1)),
+  fetched_at_ms INTEGER NOT NULL,
+  CHECK (a_oid <> b_oid),
+  CHECK (how NOT IN ('pushed', 'rewritten') OR (a_base IS NOT NULL AND a_base = b_base)),
+  CHECK (how <> 'new_base' OR (a_base IS NOT NULL AND b_base IS NOT NULL AND a_base <> b_base)),
+  CHECK (how <> 'base_not_known' OR a_base IS NULL OR b_base IS NULL),
+  PRIMARY KEY (pr_pk, a_oid, b_oid)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE version_compare_files (
+  pr_pk         INTEGER NOT NULL,
+  a_oid         TEXT NOT NULL,
+  b_oid         TEXT NOT NULL,
+  position      INTEGER NOT NULL CHECK (position >= 0),
+  path          TEXT NOT NULL CHECK (path <> ''),
+  previous_path TEXT CHECK (previous_path <> ''),
+  status        TEXT NOT NULL CHECK (status <> ''),
+  is_dir        INTEGER NOT NULL CHECK (is_dir IN (0, 1)),
+  a_blob        TEXT CHECK (a_blob IS NULL OR (length(a_blob) IN (40, 64) AND a_blob NOT GLOB '*[^0-9a-f]*')),
+  b_blob        TEXT CHECK (b_blob IS NULL OR (length(b_blob) IN (40, 64) AND b_blob NOT GLOB '*[^0-9a-f]*')),
+  additions     INTEGER CHECK (additions >= 0),
+  deletions     INTEGER CHECK (deletions >= 0),
+  no_count      TEXT CHECK (no_count IN ('binary', 'too_large', 'not_text', 'not_given')),
+  from_base     INTEGER CHECK (from_base IN (0, 1)),
+  CHECK ((additions IS NULL) = (deletions IS NULL)),
+  CHECK (no_count IS NULL OR additions IS NULL),
+  CHECK (is_dir = 0 OR (additions IS NULL AND no_count IS NULL)),
+  PRIMARY KEY (pr_pk, a_oid, b_oid, position),
+  FOREIGN KEY (pr_pk, a_oid, b_oid)
+    REFERENCES version_compares (pr_pk, a_oid, b_oid) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+-- Counts only for one merge base, the base's own files only for two.
+CREATE TRIGGER version_compare_files_fit_insert
+BEFORE INSERT ON version_compare_files
+WHEN ((NEW.additions IS NOT NULL OR NEW.no_count IS NOT NULL)
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          NOT IN ('pushed', 'rewritten'))
+  OR (NEW.from_base IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          <> 'new_base')
+BEGIN
+  SELECT RAISE(ABORT, 'a compared file does not fit its compare');
+END;
+
+CREATE TRIGGER version_compare_files_fit_update
+BEFORE UPDATE OF additions, deletions, no_count, from_base ON version_compare_files
+WHEN ((NEW.additions IS NOT NULL OR NEW.no_count IS NOT NULL)
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          NOT IN ('pushed', 'rewritten'))
+  OR (NEW.from_base IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          <> 'new_base')
+BEGIN
+  SELECT RAISE(ABORT, 'a compared file does not fit its compare');
+END;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

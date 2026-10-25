@@ -108,9 +108,16 @@ struct State {
     /// fires or drops.
     commit_list_gate: Mutex<Option<oneshot::Receiver<()>>>,
     commit_files_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Answers for `compare_versions` (NEX-233), what each call asked
+    /// for, and a gate that holds the next call.
+    compares: Mutex<VecDeque<Result<crate::xray::compare::Compare>>>,
+    compare_calls: Mutex<Vec<crate::xray::compare::Ask>>,
+    compare_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Answers for `blobs` (NEX-72), and the oids each call asked for.
     blobs: Mutex<VecDeque<Result<BlobAnswer>>>,
     blob_calls: Mutex<Vec<Vec<String>>>,
+    /// Hold the next `blobs` call until the sender fires or drops.
+    blobs_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Answers for `ci_retention` (NEX-75), and the repos it was asked for.
     retention: Mutex<VecDeque<Result<Option<u32>>>>,
     retention_calls: Mutex<Vec<String>>,
@@ -388,6 +395,21 @@ impl Provider for Fake {
         next.unwrap_or_else(|| Err(Error::Internal("no commit list answer".into())))
     }
 
+    async fn compare_versions(
+        &self,
+        ask: &crate::xray::compare::Ask,
+        _started_ms: i64,
+    ) -> Result<crate::xray::compare::Compare> {
+        self.0.request("compare_versions").await;
+        self.0.compare_calls.lock().unwrap().push(ask.clone());
+        let gate = self.0.compare_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        let next = self.0.compares.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no compare answer".into())))
+    }
+
     async fn commit_files(
         &self,
         full_name: &str,
@@ -415,6 +437,10 @@ impl Provider for Fake {
     ) -> Result<Vec<(String, Option<crate::diff::Blob>)>> {
         self.0.request("blobs").await;
         self.0.blob_calls.lock().unwrap().push(oids.to_vec());
+        let gate = self.0.blobs_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         let next = self.0.blobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no blobs answer".into())))
     }
@@ -11416,5 +11442,272 @@ mod xray {
             }
         }
         assert!(told, "PR 2's tree heard nothing");
+    }
+}
+
+/// NEX-233: two versions compared.
+mod compare {
+    use super::*;
+    use crate::provider::Lane;
+    use crate::xray::compare::{Compare, CompareFile, How, Lines};
+
+    fn o(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    /// A rewritten history of `n` files, none counted: each file's blobs
+    /// are `1`/`2` followed by its place.
+    fn rewritten(n: usize) -> Compare {
+        let blob = |side: char, i: usize| format!("{side}{i:039}");
+        Compare {
+            a: o('a'),
+            b: o('b'),
+            base_oid: o('f'),
+            a_base: Some(o('0')),
+            b_base: Some(o('0')),
+            how: How::Rewritten,
+            files: (0..n)
+                .map(|i| CompareFile {
+                    path: format!("f{i}.rs"),
+                    previous_path: None,
+                    status: crate::diff::FileStatus::Modified,
+                    dir: false,
+                    a_blob: Some(blob('1', i)),
+                    b_blob: Some(blob('2', i)),
+                    lines: Lines::NotCounted,
+                    from_base: None,
+                })
+                .collect(),
+            complete: true,
+            fetched_at_ms: clock(),
+        }
+    }
+
+    /// The text of every blob a counting step asks for: one line at the
+    /// older head, two at the newer.
+    fn texts(c: &Compare) -> Vec<(String, Option<crate::diff::Blob>)> {
+        c.files
+            .iter()
+            .flat_map(|f| {
+                [
+                    (
+                        f.a_blob.clone().unwrap(),
+                        Some(crate::diff::Blob::Text("x\n".into())),
+                    ),
+                    (
+                        f.b_blob.clone().unwrap(),
+                        Some(crate::diff::Blob::Text("x\ny\n".into())),
+                    ),
+                ]
+            })
+            .collect()
+    }
+
+    fn shown(u: &Update) -> Option<(Option<usize>, bool, bool)> {
+        match u {
+            Update::Compare {
+                compare,
+                reading,
+                counting,
+                ..
+            } => Some((
+                compare.as_ref().map(|c| c.to_count().len()),
+                *reading,
+                *counting,
+            )),
+            _ => None,
+        }
+    }
+
+    fn ask() -> Command {
+        Command::Compare {
+            id: pr_id(1),
+            a: o('a'),
+            b: o('b'),
+            refresh: false,
+        }
+    }
+
+    /// A compare not stored is read in the user lane, then its lines are
+    /// counted from blobs in the background lane, five files a step,
+    /// until every file is counted.
+    #[tokio::test(start_paused = true)]
+    async fn a_compare_is_read_for_the_user_then_counted_in_the_background() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("compare-read").await;
+        let c = rewritten(7);
+        state.compares.lock().unwrap().push_back(Ok(c.clone()));
+        let all = texts(&c);
+        state
+            .blobs
+            .lock()
+            .unwrap()
+            .extend([Ok(all[..10].to_vec()), Ok(all[10..].to_vec())]);
+        run.send(ask()).await;
+        let first = run.until(|u| shown(u).is_some()).await;
+        assert_eq!(shown(&first), Some((None, true, false)), "reading");
+        let read = run
+            .until(|u| matches!(shown(u), Some((Some(_), _, _))))
+            .await;
+        assert_eq!(shown(&read), Some((Some(7), false, true)), "counting");
+        let step = run.until(|u| shown(u).is_some()).await;
+        assert_eq!(shown(&step), Some((Some(2), false, true)));
+        let done = run.until(|u| shown(u).is_some()).await;
+        assert_eq!(shown(&done), Some((Some(0), false, false)));
+        assert_eq!(state.lanes_of("compare_versions"), [Lane::User]);
+        assert_eq!(state.lanes_of("blobs"), [Lane::Background; 2]);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let stored = cache
+            .version_compare(pr_id(1), o('a'), o('b'))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.totals(),
+            Some(crate::xray::compare::Totals {
+                additions: 7,
+                deletions: 0,
+                not_counted: 0
+            })
+        );
+        let ask = state.compare_calls.lock().unwrap()[0].clone();
+        assert_eq!(
+            (ask.a, ask.b, ask.pr_node_id.is_empty()),
+            (o('a'), o('b'), false)
+        );
+    }
+
+    /// A stored compare shows at once, with no read; leaving it stops its
+    /// counting: a step that was running stores nothing.
+    #[tokio::test(start_paused = true)]
+    async fn leaving_the_compare_stops_its_counting() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("compare-leave").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let c = rewritten(7);
+        cache
+            .record_version_compare(pr_id(1), c.clone())
+            .await
+            .unwrap();
+        let (open, gate) = oneshot::channel();
+        *state.blobs_gate.lock().unwrap() = Some(gate);
+        state
+            .blobs
+            .lock()
+            .unwrap()
+            .push_back(Ok(texts(&c)[..10].to_vec()));
+        run.send(ask()).await;
+        let first = run.until(|u| shown(u).is_some()).await;
+        assert_eq!(shown(&first), Some((Some(7), false, true)));
+        while state.blob_calls.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        run.send(Command::CompareLeft(pr_id(1))).await;
+        // The session takes the command before the gate opens.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let _ = open.send(());
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let stored = cache
+            .version_compare(pr_id(1), o('a'), o('b'))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.to_count().len(), 7, "nothing counted after leaving");
+        assert!(state.compare_calls.lock().unwrap().is_empty(), "no read");
+    }
+
+    /// The counting state an `Update::Compare` says: files too slow, and
+    /// whether the budget stopped it.
+    fn stopped(u: &Update) -> Option<(Vec<usize>, bool, bool)> {
+        match u {
+            Update::Compare {
+                counting,
+                slow,
+                budget_reached,
+                ..
+            } => Some((slow.clone(), *budget_reached, *counting)),
+            _ => None,
+        }
+    }
+
+    /// A blob GitHub cut counts 512 KB against the 20 MB budget (review
+    /// of #277): 40 cut blobs reach it, and the files left say so.
+    #[tokio::test(start_paused = true)]
+    async fn cut_blobs_count_against_the_budget() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("compare-budget").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let c = rewritten(30);
+        cache
+            .record_version_compare(pr_id(1), c.clone())
+            .await
+            .unwrap();
+        let cut: Vec<(String, Option<crate::diff::Blob>)> = texts(&c)
+            .into_iter()
+            .map(|(o, _)| (o, Some(crate::diff::Blob::TooLarge)))
+            .collect();
+        for step in cut.chunks(10).take(4) {
+            state.blobs.lock().unwrap().push_back(Ok(step.to_vec()));
+        }
+        run.send(ask()).await;
+        let end = run
+            .until(|u| stopped(u).is_some_and(|(_, _, counting)| !counting))
+            .await;
+        assert_eq!(stopped(&end), Some((Vec::new(), true, false)));
+        assert_eq!(state.blob_calls.lock().unwrap().len(), 4);
+        let stored = cache
+            .version_compare(pr_id(1), o('a'), o('b'))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.to_count().len(), 10, "ten files left");
+    }
+
+    /// A pair too slow to count is said for this run and never stored:
+    /// the next open counts it again (review of #277).
+    #[tokio::test(start_paused = true)]
+    async fn a_pair_too_slow_to_count_is_not_stored() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("compare-slow").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let c = rewritten(1);
+        cache
+            .record_version_compare(pr_id(1), c.clone())
+            .await
+            .unwrap();
+        let long = |ch: char| {
+            (0..30_000)
+                .map(|i| format!("{ch}{i}\n"))
+                .collect::<String>()
+        };
+        let f = &c.files[0];
+        let slow = vec![
+            (
+                f.a_blob.clone().unwrap(),
+                Some(crate::diff::Blob::Text(long('a'))),
+            ),
+            (
+                f.b_blob.clone().unwrap(),
+                Some(crate::diff::Blob::Text(long('b'))),
+            ),
+        ];
+        state.blobs.lock().unwrap().push_back(Ok(slow.clone()));
+        run.send(ask()).await;
+        let end = run
+            .until(|u| stopped(u).is_some_and(|(_, _, counting)| !counting))
+            .await;
+        assert_eq!(stopped(&end), Some((vec![0], false, false)));
+        let stored = cache
+            .version_compare(pr_id(1), o('a'), o('b'))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.files[0].lines, Lines::NotCounted, "not stored");
+        // Open again: it is counted again.
+        state.blobs.lock().unwrap().push_back(Ok(texts(&c)));
+        run.send(ask()).await;
+        run.until(|u| matches!(shown(u), Some((Some(0), false, false))))
+            .await;
+        assert_eq!(state.blob_calls.lock().unwrap().len(), 2);
     }
 }

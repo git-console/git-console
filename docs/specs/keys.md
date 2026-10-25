@@ -51,6 +51,7 @@ each one.
 | `a` | diff | menu on the thread here: reply, resolve or unresolve |
 | `b` | PR | all text, or folded |
 | `c` | PR, diff | comment on the PR |
+| `c` | x-ray | on a version: compare it with another one |
 | `C` | list, PR | checks |
 | `C` | `:ci` | a PR's checks, or a branch's red commit in landed (as Enter) |
 | `d` | list, PR | diff |
@@ -64,6 +65,7 @@ each one.
 | `f` | diff | files |
 | `h` `l` `0` | diff, log | scroll sideways |
 | `l` `h` | x-ray | unfold, fold |
+| `l` `h` | versions compared | unfold, fold the files only the new base changed |
 | `l` | checks | job log |
 | `m` | list, PR | merge, when ready |
 | `n` `N` | PR, diff | next, previous open thread |
@@ -72,6 +74,7 @@ each one.
 | `O` | list | overlap |
 | `r` | list, PR, diff, checks, activity, landed, `:next`, log | sync |
 | `r` | x-ray | reads the tree and the PR's detail from GitHub |
+| `r` | versions compared | compares again from GitHub |
 | `r` | `:ci`, overlap | read again |
 | `r` | doctor | run again |
 | `R` | PR | request a review |
@@ -96,6 +99,9 @@ each one.
 | `/` | search | change the search |
 | Tab, `1`-`9` | list, `:next` | section, tab |
 | Enter | most views | open the chosen item |
+
+The x-ray's `c` picker takes `j` `k` to move, Enter to compare and
+`esc` or `q` to close (NEX-233).
 
 In the diff, `v` and `c` work as in the PR view. The `a` menu takes
 `j` `k` to move, Enter to choose and `esc` or `q` to close. It offers

@@ -166,6 +166,13 @@ Controls:
   push events (`head_ref`) is only compared in SQL as a bound value,
   never built into a query, a path or a URL. Test
   `every_record_shape_is_golden` (a bidi character in a pusher).
+  Compare (NEX-233, part 2) adds paths from the two heads' trees and
+  from GitHub's compare. The view cleans them when it draws them
+  (`crates/tui/src/components/compare.rs`). Paths never go into a
+  query, a REST path or a URL: trees are read by checked oids, and REST
+  compare paths are built from the repo's numeric ID and checked oids
+  (`crates/github/src/compare.rs`). `o` opens a two-dot compare that
+  `web::url` builds from two checked oids.
 
 Limits: `clean` keeps look-alike letters; they cannot start an escape
 sequence. A copied title is still host text. Hidden characters in host
@@ -354,7 +361,12 @@ Controls:
 - Caps: search 1,000 results (`crates/github/src/search.rs:17`),
   activity 10 pages (`crates/core/src/events.rs:37`), 3,000 PR files
   (`crates/core/src/files.rs:214`), 250 commits of a PR (3 pages) and
-  3,000 files of a commit (10 pages; `crates/core/src/xray.rs`).
+  3,000 files of a commit (10 pages; `crates/core/src/xray.rs`). A
+  compare of two versions lists at most 300 paths (GitHub's cap, and the
+  tree walk's: 10 queries; after a new base also 300 of the base's), and
+  its line counting reads at most 20 MB of blob text a run (a blob
+  GitHub cut counts as 512 KB), blobs of at most about 512 KB, and gives
+  up a pair after 1 s of diffing (`crates/core/src/xray/compare.rs`).
 - Job logs: only the last 4 MiB, by `Range` (`LOG_WINDOW`). `ci
   failures` and `pr threads` print 32 KB by default
   (`crates/core/src/failures.rs:17`, `threads.rs:14`).

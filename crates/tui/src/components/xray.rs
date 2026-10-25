@@ -32,7 +32,8 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::status::{Fresh, count as plural};
+use super::popup::{Choice, centred, skip_to};
+use super::status::{Fresh, Message, count as plural};
 use super::text::{clean, fit, fit_middle, visible, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
@@ -94,6 +95,12 @@ const KEYS: &[Entry] = &[
         label: "open in browser",
         priority: 4,
     },
+    Entry {
+        keys: &[Key::char('c')],
+        hint: "c",
+        label: "compare with another version",
+        priority: 3,
+    },
     crate::keys::COPY,
 ];
 
@@ -103,6 +110,17 @@ const FOLD: usize = 2;
 const ENDS: usize = 3;
 const READ: usize = 4;
 const BROWSE: usize = 5;
+const COMPARE: usize = 6;
+
+/// `c`: the other versions to compare with (NEX-233).
+#[derive(Debug, Clone)]
+struct Picker {
+    /// The version `c` was pressed on.
+    from: usize,
+    /// The versions offered, oldest first: every other one with a head.
+    choices: Vec<usize>,
+    choice: Choice,
+}
 
 /// A group, by what it is: keys that outlive a new tree.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -164,6 +182,18 @@ pub struct XrayView {
     rows: Vec<Row>,
     sel: usize,
     top: Cell<usize>,
+    picker: Option<Picker>,
+    message: Option<Message>,
+}
+
+/// A version's name: `v3`, `after v3`, or the commits it holds.
+pub fn version_label(v: &Version) -> String {
+    match (v.number, v.after, v.range()) {
+        (Some(n), ..) => format!("v{n}"),
+        (None, Some(a), _) => format!("after v{a}"),
+        (None, None, Some(r)) => format!("commits {}-{}", r.start + 1, r.end),
+        (None, None, None) => "commits".to_owned(),
+    }
 }
 
 impl XrayView {
@@ -195,6 +225,8 @@ impl XrayView {
             rows: Vec::new(),
             sel: 0,
             top: Cell::new(0),
+            picker: None,
+            message: None,
         };
         if let Some(d) = detail {
             v.take_detail(d);
@@ -586,6 +618,170 @@ impl XrayView {
                 }
             }
             None => {}
+        }
+    }
+
+    /// The version under the cursor, for `c`.
+    fn version_here(&self) -> Option<usize> {
+        match self.rows.get(self.sel) {
+            Some(Row::Version(v) | Row::Commits(v)) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// The versions `from` can be compared with: every other one whose
+    /// head is known (a collected head cannot be read).
+    fn choices(&self, from: usize) -> Vec<usize> {
+        (0..self.versions().len())
+            .filter(|&i| i != from && self.versions()[i].head.is_some())
+            .collect()
+    }
+
+    /// `c` on a version: the picker opens on my reviewed version when it
+    /// is older, else on the version before (the one after for the
+    /// first).
+    fn open_picker(&mut self) {
+        let Some(from) = self.version_here() else {
+            return;
+        };
+        if self.versions()[from].head.is_none() {
+            self.message = Some(Message::info(
+                "this version's head is not available from GitHub",
+            ));
+            return;
+        }
+        let choices = self.choices(from);
+        if choices.is_empty() {
+            self.message = Some(Message::info("no other version to compare with"));
+            return;
+        }
+        let mine = self.versions().iter().position(|v| v.mine);
+        let want = match mine {
+            Some(m) if m < from && choices.contains(&m) => Some(m),
+            _ => choices.iter().rev().find(|&&c| c < from).copied(),
+        };
+        let at = want
+            .and_then(|w| choices.iter().position(|&c| c == w))
+            .unwrap_or(0);
+        let mut choice = Choice::default();
+        for _ in 0..at {
+            choice.down(choices.len());
+        }
+        self.picker = Some(Picker {
+            from,
+            choices,
+            choice,
+        });
+    }
+
+    /// Keys while the picker is open: it takes every key.
+    fn picker_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        use crossterm::event::KeyModifiers;
+        let Some(mut p) = self.picker.take() else {
+            return Action::None;
+        };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') if !ctrl => p.choice.down(p.choices.len()),
+            KeyCode::Up | KeyCode::Char('k') if !ctrl => p.choice.up(),
+            KeyCode::Enter => {
+                let Some(&other) = p.choices.get(p.choice.get()) else {
+                    return Action::Consumed;
+                };
+                return self.compare(p.from.min(other), p.from.max(other));
+            }
+            KeyCode::Esc => return Action::Consumed,
+            KeyCode::Char('q') if !ctrl => return Action::Consumed,
+            _ => {}
+        }
+        self.picker = Some(p);
+        Action::Consumed
+    }
+
+    /// The compare of versions `older` and `newer` (places in the
+    /// versions), over the tree.
+    fn compare(&self, older: usize, newer: usize) -> Action {
+        let versions = self.versions();
+        let side = |i: usize| super::compare::Side {
+            head: versions[i].head.clone().unwrap_or_default(),
+            label: version_label(&versions[i]),
+            version: i,
+        };
+        let threads = super::compare::Threads {
+            threads: self.threads.clone(),
+            commits_of: self.thread_commits.clone(),
+            at_ms: self.detail_at_ms,
+        };
+        Action::Push(Box::new(super::compare::CompareView::new(
+            self.pr.clone(),
+            side(older),
+            side(newer),
+            threads,
+            self.stored.clone(),
+        )))
+    }
+
+    fn render_picker(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, p: &Picker) {
+        use ratatui::widgets::Clear;
+        let t = ctx.theme;
+        let versions = self.versions();
+        let rows: Vec<Line<'static>> = p
+            .choices
+            .iter()
+            .map(|&i| {
+                let v = &versions[i];
+                let head = v.head.as_deref().map_or("", |h| &h[..7.min(h.len())]);
+                let mut notes: Vec<String> = Vec::new();
+                match v.how {
+                    How::Opened => notes.push("opened".into()),
+                    How::Push => notes.push("push".into()),
+                    How::ForcePush => notes.push("force push".into()),
+                    How::NotKnown => {}
+                }
+                if let Some(at) = v.pushed_at_ms {
+                    notes.push(ago(ctx.now_ms, at));
+                }
+                if v.replaced() {
+                    notes.push("replaced".into());
+                }
+                if v.mine {
+                    notes.push("my review".into());
+                }
+                Line::from(vec![
+                    Span::styled(format!(" {:<12}", version_label(v)), t.key),
+                    Span::styled(format!("{head}  "), t.title),
+                    Span::styled(notes.join(" · "), t.dim),
+                ])
+            })
+            .collect();
+        let title = format!(
+            "compare {} with · j/k move · enter compares · esc/q close",
+            version_label(&versions[p.from])
+        );
+        let width = area.width.saturating_sub(4).min(72);
+        let height = u16::try_from(rows.len().min(12) + 2)
+            .unwrap_or(u16::MAX)
+            .min(area.height);
+        let rect = centred(area, width, height);
+        let skip = skip_to(p.choice.get(), usize::from(height.saturating_sub(2)));
+        let lines: Vec<Line<'static>> = rows
+            .into_iter()
+            .enumerate()
+            .skip(skip)
+            .map(|(i, l)| {
+                if i == p.choice.get() {
+                    l.style(t.selected)
+                } else {
+                    l
+                }
+            })
+            .collect();
+        frame.render_widget(Clear, rect);
+        frame.render_widget(Paragraph::new(lines).block(t.block(&title)), rect);
+        // The chosen row, for screen readers (NEX-85).
+        let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
+        if let Some(row) = p.choice.get().checked_sub(skip) {
+            ctx.select_row(inner, row);
         }
     }
 
@@ -1164,6 +1360,7 @@ impl Component for XrayView {
     fn available(&self, index: usize) -> bool {
         match index {
             MOVE | ENTER | FOLD | ENDS => !self.rows.is_empty(),
+            COMPARE => self.version_here().is_some(),
             _ => true,
         }
     }
@@ -1207,9 +1404,35 @@ impl Component for XrayView {
                 });
             }
             (BROWSE, _) => return Action::Send(Command::Browse(self.page())),
+            (COMPARE, _) => self.open_picker(),
             _ => return Action::None,
         }
         Action::Consumed
+    }
+
+    fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        if self.picker.is_some() {
+            return self.picker_key(key);
+        }
+        crate::keys::dispatch(self, key)
+    }
+
+    fn handle_paste(&mut self, _text: &str) -> Action {
+        if self.picker.is_some() {
+            Action::Consumed
+        } else {
+            Action::None
+        }
+    }
+
+    fn take_message(&mut self) -> Option<Message> {
+        self.message.take()
+    }
+
+    fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        if let Some(p) = &self.picker {
+            self.render_picker(frame, area, ctx, p);
+        }
     }
 
     fn update(&mut self, event: &AppEvent) {
@@ -1248,6 +1471,11 @@ impl Component for XrayView {
                 }
                 self.reading_files
                     .retain(|oid| !stored.files.contains_key(oid));
+                // The picker names versions by place: new versions close it.
+                let old = self.stored.as_ref().and_then(|s| s.versions.as_ref());
+                if old != stored.versions.as_ref() {
+                    self.picker = None;
+                }
                 self.stored = Some(Arc::clone(stored));
                 self.build();
             }

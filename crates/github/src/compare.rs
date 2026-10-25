@@ -1,0 +1,563 @@
+//! Compare two versions of a PR (NEX-233, part 2). See
+//! `ngt_core::xray::compare` for what each case means.
+//!
+//! Steps, each a small request:
+//! 1. `START` (GraphQL, 1 point): the PR's base, its repo's node ID and
+//!    both heads' trees. A head GitHub no longer has stops the compare.
+//! 2. Each head's merge base with the base, and its tree: REST
+//!    `compare/{base}...{head}` on page 2 with one commit a page. GitHub
+//!    sends the merge base and the status on every page but the files
+//!    only on page 1 (up to 300 files, 2.7 MB on big repos). This is not
+//!    documented: a fixture and the weekly contract guard it, and a page
+//!    without a merge base falls back to page 1.
+//! 3. One merge base: the same page-2 compare of the two heads says
+//!    whether the newer one descends from the older one (`ahead`). Then
+//!    page 1 of that compare lists the files with GitHub's counts.
+//!    Otherwise the two trees are walked (`since::walk`).
+//! 4. Two merge bases: the four trees (each head and its merge base) are
+//!    walked together (`walk_bases`), reading only directories where the
+//!    heads differ and a head differs from its merge base. A directory
+//!    where each head holds what its merge base holds is the base's
+//!    alone: it folds as one row, unread. So the base's files never push
+//!    the PR's past the cap, and no path is looked up one by one.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use ngt_core::diff::FileStatus;
+use ngt_core::review::FileChangeKind;
+use ngt_core::xray::compare::{Ask, Compare, CompareFile, How, Lines, MAX_FILES};
+use ngt_core::{Error, Result};
+use serde::Deserialize;
+
+use crate::client::Client;
+use crate::since::{TreeChange, is_oid, walk};
+
+/// About 1 point.
+pub const START: &str = "query ($pr: ID!, $a: GitObjectID!, $b: GitObjectID!) {
+  node(id: $pr) {
+    __typename
+    ... on PullRequest {
+      baseRefOid
+      repository {
+        id
+        a: object(oid: $a) { ... on Commit { tree { oid } } }
+        b: object(oid: $b) { ... on Commit { tree { oid } } }
+      }
+    }
+  }
+}";
+
+/// Trees read per query in the walk of four trees.
+const TREES_PER_QUERY: usize = 80;
+/// Queries that walk may make.
+const MAX_QUERIES: usize = 10;
+
+#[derive(Debug, Deserialize)]
+struct StartData {
+    node: Option<StartNode>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StartNode {
+    #[serde(rename = "__typename")]
+    typename: String,
+    base_ref_oid: Option<String>,
+    repository: Option<StartRepo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StartRepo {
+    id: String,
+    a: Option<WithTree>,
+    b: Option<WithTree>,
+}
+
+/// A commit, or `{}` for another kind of object.
+#[derive(Debug, Deserialize)]
+struct WithTree {
+    tree: Option<Oid>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Oid {
+    oid: String,
+}
+
+/// A REST compare, as much as ngt reads of it.
+#[derive(Debug, Deserialize)]
+struct RestCompare {
+    status: String,
+    merge_base_commit: Option<Sha>,
+    files: Option<Vec<RestFile>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Sha {
+    sha: String,
+    commit: Option<ShaCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShaCommit {
+    tree: Option<Tree>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Tree {
+    sha: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RestFile {
+    filename: String,
+    status: String,
+    additions: u64,
+    deletions: u64,
+    previous_filename: Option<String>,
+    /// The blob at the head; for a removed file, the old blob.
+    sha: Option<String>,
+    /// `None`: GitHub gave no patch (a binary, or a diff too large).
+    patch: Option<String>,
+}
+
+fn bad(client: &Client, what: &str) -> Error {
+    Error::Host {
+        host: client.host().to_string(),
+        message: format!("the compare answer is missing or has an invalid {what}"),
+    }
+}
+
+/// How `to` relates to `from`: GitHub's status, their merge base and
+/// its tree.
+struct Relation {
+    status: String,
+    merge_base: String,
+    tree: Option<String>,
+}
+
+/// The status and merge base of `from...to`, without the files.
+async fn relation(client: &Client, repo_db_id: u64, from: &str, to: &str) -> Result<Relation> {
+    let base = format!("/repositories/{repo_db_id}/compare/{from}...{to}?per_page=1");
+    let (mut c, _) = client
+        .rest_get::<RestCompare>(&format!("{base}&page=2"))
+        .await?;
+    if c.merge_base_commit.is_none() {
+        // The undocumented page left the merge base out: page 1 has it.
+        tracing::warn!("a compare's second page has no merge base; reading the first");
+        c = client.rest_get::<RestCompare>(&base).await?.0;
+    }
+    let base = c
+        .merge_base_commit
+        .ok_or_else(|| bad(client, "merge base"))?;
+    let merge_base = Some(base.sha.to_ascii_lowercase())
+        .filter(|s| is_oid(s))
+        .ok_or_else(|| bad(client, "merge base"))?;
+    let tree = base
+        .commit
+        .and_then(|c| c.tree)
+        .map(|t| t.sha.to_ascii_lowercase())
+        .filter(|t| is_oid(t));
+    Ok(Relation {
+        status: c.status,
+        merge_base,
+        tree,
+    })
+}
+
+pub async fn compare_versions(client: &Client, ask: &Ask, started_ms: i64) -> Result<Compare> {
+    let (a, b) = (ask.a.as_str(), ask.b.as_str());
+    if !is_oid(a) || !is_oid(b) || a == b {
+        return Err(Error::Internal("a compare needs two object IDs".into()));
+    }
+    let answer = client
+        .graphql::<StartData>(
+            START,
+            serde_json::json!({ "pr": ask.pr_node_id, "a": a, "b": b }),
+        )
+        .await?;
+    let node = answer.data.node.ok_or_else(|| Error::NotFound {
+        what: "the pull request (deleted, or not visible to this token)".into(),
+    })?;
+    if node.typename != "PullRequest" {
+        return Err(bad(client, "type"));
+    }
+    let base_oid = node
+        .base_ref_oid
+        .map(|o| o.to_ascii_lowercase())
+        .filter(|o| is_oid(o))
+        .ok_or_else(|| bad(client, "base"))?;
+    let repo = node.repository.ok_or_else(|| bad(client, "repository"))?;
+    let tree = |c: Option<WithTree>| c.and_then(|c| c.tree).map(|t| t.oid);
+    let (Some(a_tree), Some(b_tree)) = (tree(repo.a), tree(repo.b)) else {
+        return Err(Error::NotFound {
+            what: "a version's head on GitHub (collected after a force push)".into(),
+        });
+    };
+    // A head that is its own merge base is in the base (a merged PR):
+    // its merge base says nothing.
+    let own = |head: &str, r: Relation| (r.merge_base != head).then_some(r);
+    let a_rel = own(a, relation(client, ask.repo_db_id, &base_oid, a).await?);
+    let b_rel = own(b, relation(client, ask.repo_db_id, &base_oid, b).await?);
+    let a_base = a_rel.as_ref().map(|r| r.merge_base.clone());
+    let b_base = b_rel.as_ref().map(|r| r.merge_base.clone());
+    let how = match (&a_base, &b_base) {
+        (Some(x), Some(y)) if x == y => {
+            let r = relation(client, ask.repo_db_id, a, b).await?;
+            if r.status == "ahead" {
+                How::Pushed
+            } else {
+                How::Rewritten
+            }
+        }
+        (Some(_), Some(_)) => How::NewBase,
+        _ => How::BaseNotKnown,
+    };
+    let (mut files, complete) = match how {
+        How::Pushed => pushed_files(client, ask.repo_db_id, a, b).await?,
+        How::NewBase => {
+            let tree = |r: &Option<Relation>| r.as_ref().and_then(|r| r.tree.clone());
+            let (Some(ma), Some(mb)) = (tree(&a_rel), tree(&b_rel)) else {
+                return Err(bad(client, "merge base tree"));
+            };
+            let root = Quad {
+                path: String::new(),
+                a: Some(a_tree),
+                b: Some(b_tree),
+                ma: Some(ma),
+                mb: Some(mb),
+            };
+            walk_bases(client, &repo.id, root).await?
+        }
+        How::Rewritten | How::BaseNotKnown => {
+            let (mut changes, complete) = walk(client, &repo.id, &a_tree, &b_tree).await?;
+            // The walk stops after the directory that reached the cap.
+            changes.truncate(MAX_FILES);
+            (changes.into_iter().map(file_of).collect(), complete)
+        }
+    };
+    files.sort_by(|x: &CompareFile, y| x.path.cmp(&y.path));
+    Ok(Compare {
+        a: a.to_owned(),
+        b: b.to_owned(),
+        base_oid,
+        a_base,
+        b_base,
+        how,
+        files,
+        complete,
+        fetched_at_ms: started_ms,
+    })
+}
+
+/// The files of `a...b` when `b` descends from `a`: page 1 of GitHub's
+/// compare, with its counts. At 300 files GitHub may have cut the list.
+async fn pushed_files(
+    client: &Client,
+    repo_db_id: u64,
+    a: &str,
+    b: &str,
+) -> Result<(Vec<CompareFile>, bool)> {
+    let (c, _) = client
+        .rest_get::<RestCompare>(&format!(
+            "/repositories/{repo_db_id}/compare/{a}...{b}?per_page=1"
+        ))
+        .await?;
+    let listed = c.files.ok_or_else(|| bad(client, "file list"))?;
+    let complete = listed.len() < MAX_FILES;
+    let files = listed
+        .into_iter()
+        .map(|f| {
+            let lines = pushed_lines(&f);
+            // Only a checked oid reaches the cache.
+            let sha = f.sha.map(|s| s.to_ascii_lowercase()).filter(|s| is_oid(s));
+            let removed = f.status == "removed";
+            CompareFile {
+                path: f.filename,
+                previous_path: f.previous_filename,
+                status: FileStatus::parse(&f.status),
+                dir: false,
+                a_blob: if removed { sha.clone() } else { None },
+                b_blob: if removed { None } else { sha },
+                lines,
+                from_base: None,
+            }
+        })
+        .collect();
+    Ok((files, complete))
+}
+
+/// GitHub's counts of a file, when it gave them. A binary, and a diff
+/// too large to show, come with no patch and 0 added, 0 removed (live on
+/// microsoft/vscode d412f89: PNGs): that is no count, never "no change".
+/// A rename with no change has no patch and 0/0 too, and that is a count.
+fn pushed_lines(f: &RestFile) -> Lines {
+    let none = f.patch.is_none() && f.additions == 0 && f.deletions == 0;
+    if none && f.status != "renamed" {
+        Lines::NotGiven
+    } else {
+        Lines::Counted {
+            additions: f.additions,
+            deletions: f.deletions,
+        }
+    }
+}
+
+/// A walked change as a compared file. Only git's own object types are
+/// kept as objects; counts come later (a rewritten history) or never.
+fn file_of(c: TreeChange) -> CompareFile {
+    let oid = |o: Option<crate::since::Object>| {
+        o.map(|o| o.oid.to_ascii_lowercase()).filter(|o| is_oid(o))
+    };
+    CompareFile {
+        status: match c.kind {
+            FileChangeKind::Added => FileStatus::Added,
+            FileChangeKind::Removed => FileStatus::Removed,
+            FileChangeKind::Modified => FileStatus::Modified,
+        },
+        path: c.path,
+        previous_path: None,
+        dir: c.dir,
+        a_blob: oid(c.a),
+        b_blob: oid(c.b),
+        lines: Lines::NotCounted,
+        from_base: None,
+    }
+}
+
+/// The query for `n` trees: tree `i` is alias `t{i}`.
+pub(crate) fn trees_query(n: usize) -> String {
+    let mut vars = vec!["$repo: ID!".to_owned()];
+    let mut fields = String::new();
+    for i in 0..n {
+        vars.push(format!("$t{i}: GitObjectID!"));
+        fields.push_str(&format!(
+            "t{i}: object(oid: $t{i}) {{ ... on Tree {{ entries {{ name type oid }} }} }}\n"
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $repo) {{ ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
+
+/// An entry of a tree, as GitHub lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Entry {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    oid: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TreeNode {
+    entries: Option<Vec<Entry>>,
+}
+
+/// One directory's four trees: each head (`a`, `b`) and its merge base
+/// (`ma`, `mb`). `None`: no tree there.
+#[derive(Debug, Clone)]
+struct Quad {
+    path: String,
+    a: Option<String>,
+    b: Option<String>,
+    ma: Option<String>,
+    mb: Option<String>,
+}
+
+/// Read the trees `oids` in one query.
+async fn read_trees(
+    client: &Client,
+    repo_id: &str,
+    oids: &[String],
+) -> Result<HashMap<String, Vec<Entry>>> {
+    let mut values = serde_json::Map::new();
+    values.insert("repo".into(), repo_id.into());
+    for (i, oid) in oids.iter().enumerate() {
+        if !is_oid(oid) {
+            return Err(bad(client, "tree"));
+        }
+        values.insert(format!("t{i}"), oid.as_str().into());
+    }
+    let answer = client
+        .graphql::<serde_json::Value>(&trees_query(oids.len()), values.into())
+        .await?;
+    let node = answer
+        .data
+        .get("node")
+        .filter(|n| n.is_object())
+        .ok_or_else(|| bad(client, "repository"))?;
+    let mut out = HashMap::new();
+    for (i, oid) in oids.iter().enumerate() {
+        let tree: TreeNode = node
+            .get(format!("t{i}"))
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .ok_or_else(|| bad(client, "tree"))?;
+        out.insert(
+            oid.clone(),
+            tree.entries.ok_or_else(|| bad(client, "tree"))?,
+        );
+    }
+    Ok(out)
+}
+
+/// Walk the four trees of two versions with different merge bases. A
+/// path is listed when the heads differ there. A directory where each
+/// head holds what its merge base holds is the base's alone: one row,
+/// not read. A path where a head and its merge base hold different kinds
+/// of object, or a submodule (an object of another repo), is not known:
+/// never folded. At most `MAX_FILES` of the PR's paths and as many of the
+/// base's; `false`: the walk stopped before the end.
+async fn walk_bases(
+    client: &Client,
+    repo_id: &str,
+    root: Quad,
+) -> Result<(Vec<CompareFile>, bool)> {
+    let mut files: Vec<CompareFile> = Vec::new();
+    let (mut pr, mut base) = (0usize, 0usize);
+    let mut frontier = vec![root];
+    let mut queries = 0;
+    let mut complete = true;
+    while !frontier.is_empty() {
+        if queries == MAX_QUERIES || pr >= MAX_FILES || base >= MAX_FILES {
+            complete = false;
+            break;
+        }
+        queries += 1;
+        // Directories whose trees fit in one query.
+        let mut batch: Vec<Quad> = Vec::new();
+        let mut oids: BTreeSet<String> = BTreeSet::new();
+        while let Some(q) = frontier.first() {
+            let more: BTreeSet<String> = [&q.a, &q.b, &q.ma, &q.mb]
+                .into_iter()
+                .flatten()
+                .filter(|o| !oids.contains(*o))
+                .cloned()
+                .collect();
+            if !batch.is_empty() && oids.len() + more.len() > TREES_PER_QUERY {
+                break;
+            }
+            oids.extend(more);
+            batch.push(frontier.remove(0));
+        }
+        let oids: Vec<String> = oids.into_iter().collect();
+        let trees = read_trees(client, repo_id, &oids).await?;
+        for q in batch {
+            let side = |o: &Option<String>| -> BTreeMap<&str, &Entry> {
+                o.as_ref()
+                    .and_then(|o| trees.get(o))
+                    .map(|es| es.iter().map(|e| (e.name.as_str(), e)).collect())
+                    .unwrap_or_default()
+            };
+            let (ea, eb, ema, emb) = (side(&q.a), side(&q.b), side(&q.ma), side(&q.mb));
+            let names: BTreeSet<&str> = ea.keys().chain(eb.keys()).copied().collect();
+            for name in names {
+                let (x, y) = (ea.get(name).copied(), eb.get(name).copied());
+                if x == y
+                    || x.zip(y)
+                        .is_some_and(|(x, y)| x.oid == y.oid && x.kind == y.kind)
+                {
+                    continue;
+                }
+                let (mx, my) = (ema.get(name).copied(), emb.get(name).copied());
+                let path = if q.path.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{}/{name}", q.path)
+                };
+                let same = |h: Option<&Entry>, m: Option<&Entry>| match (h, m) {
+                    (None, None) => true,
+                    (Some(h), Some(m)) => h.oid == m.oid && h.kind == m.kind,
+                    _ => false,
+                };
+                let tree =
+                    |e: Option<&Entry>| e.filter(|e| e.kind == "tree").map(|e| e.oid.clone());
+                let both_trees = x
+                    .zip(y)
+                    .is_some_and(|(x, y)| x.kind == "tree" && y.kind == "tree");
+                if both_trees {
+                    if same(x, mx) && same(y, my) {
+                        base += 1;
+                        files.push(listed(path, x, y, true, Some(true)));
+                    } else {
+                        frontier.push(Quad {
+                            path,
+                            a: tree(x),
+                            b: tree(y),
+                            ma: tree(mx),
+                            mb: tree(my),
+                        });
+                    }
+                    continue;
+                }
+                // A submodule, or a kind that changed between a head and
+                // its merge base or between the heads: not known.
+                let kinds_differ = |h: Option<&Entry>, m: Option<&Entry>| {
+                    h.zip(m).is_some_and(|(h, m)| h.kind != m.kind)
+                };
+                let unknown = [x, y, mx, my]
+                    .into_iter()
+                    .flatten()
+                    .any(|e| e.kind == "commit")
+                    || kinds_differ(x, y)
+                    || kinds_differ(x, mx)
+                    || kinds_differ(y, my);
+                let from_base = (!unknown).then(|| same(x, mx) && same(y, my));
+                if from_base == Some(true) {
+                    base += 1;
+                } else {
+                    pr += 1;
+                }
+                if kinds_differ(x, y) {
+                    // A file became a directory, or the other way.
+                    files.push(listed(path.clone(), x, None, false, from_base));
+                    files.push(listed(path, None, y, false, from_base));
+                } else {
+                    let dir = x.or(y).is_some_and(|e| e.kind == "tree");
+                    files.push(listed(path, x, y, dir, from_base));
+                }
+            }
+        }
+    }
+    // Keep the first `MAX_FILES` of each kind.
+    let (mut pr_kept, mut base_kept) = (0, 0);
+    files.retain(|f| {
+        let n = if f.from_base == Some(true) {
+            &mut base_kept
+        } else {
+            &mut pr_kept
+        };
+        *n += 1;
+        *n <= MAX_FILES
+    });
+    Ok((files, complete && pr <= MAX_FILES && base <= MAX_FILES))
+}
+
+/// A path that differs between the heads (`x` at the older, `y` at the
+/// newer).
+fn listed(
+    path: String,
+    x: Option<&Entry>,
+    y: Option<&Entry>,
+    dir: bool,
+    from_base: Option<bool>,
+) -> CompareFile {
+    let oid = |e: Option<&Entry>| e.map(|e| e.oid.to_ascii_lowercase()).filter(|o| is_oid(o));
+    let dir = dir || x.or(y).is_some_and(|e| e.kind == "tree");
+    CompareFile {
+        status: match (x, y) {
+            (None, _) => FileStatus::Added,
+            (_, None) => FileStatus::Removed,
+            _ => FileStatus::Modified,
+        },
+        path,
+        previous_path: None,
+        dir,
+        a_blob: oid(x),
+        b_blob: oid(y),
+        lines: Lines::NotCounted,
+        from_base,
+    }
+}

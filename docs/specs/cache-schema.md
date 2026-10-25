@@ -308,6 +308,30 @@ CREATE TABLE pr_version_reviews (
   submitted_at_ms INTEGER, commit_oid TEXT,  -- NULL commit: collected
   PRIMARY KEY (pr_pk, review_id), UNIQUE (pr_pk, position)
 ) STRICT, WITHOUT ROWID;
+
+-- Schema step 44 (NEX-233): two versions compared. CHECKs and the two
+-- triggers as in `schema.rs`.
+CREATE TABLE version_compares (
+  pr_pk INTEGER NOT NULL REFERENCES pull_requests (pk) ON DELETE CASCADE,
+  a_oid TEXT NOT NULL, b_oid TEXT NOT NULL,  -- the older head, the newer; a <> b
+  base_oid TEXT NOT NULL,                    -- the PR's base at the read
+  a_base TEXT, b_base TEXT,                  -- merge bases; NULL: not known
+  how TEXT NOT NULL,  -- pushed, rewritten (one merge base), new_base (two), base_not_known
+  complete INTEGER NOT NULL,                 -- 0: stopped at 300 paths
+  fetched_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (pr_pk, a_oid, b_oid)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE version_compare_files (
+  pr_pk INTEGER NOT NULL, a_oid TEXT NOT NULL, b_oid TEXT NOT NULL,
+  position INTEGER NOT NULL, path TEXT NOT NULL, previous_path TEXT,
+  status TEXT NOT NULL, is_dir INTEGER NOT NULL,
+  a_blob TEXT, b_blob TEXT,                  -- NULL: absent at that head, or not given
+  additions INTEGER, deletions INTEGER,      -- both NULL: not counted
+  no_count TEXT,                             -- binary, too_large, not_text, not_given
+  from_base INTEGER,                         -- 1: only the new base; NULL: not known
+  PRIMARY KEY (pr_pk, a_oid, b_oid, position),
+  FOREIGN KEY (pr_pk, a_oid, b_oid) REFERENCES version_compares ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -364,6 +388,10 @@ CI rollup and parents (`facts_known` 0 on rows stored before) and, per
 stored commit list, what its first page told about versions
 (`pr_version_reads`, `pr_timeline_events`, `pr_version_reviews`); rule
 43 says how they are written and read.
+
+Schema step 44 (NEX-233) adds compares of two versions of a PR
+(`version_compares`, `version_compare_files`); rule 44 says how they are
+written and read.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
@@ -1173,6 +1201,42 @@ only when the stored field of its own direction is 0.
       pushes are stored but not used yet (part 2), and a renamed head
       branch is not followed: the activity events of its old name are
       not read.
+44. Two versions compared (schema step 44, NEX-233).
+    - Keyed by the PR and both heads (`a` the older); a group of
+      commits whose boundaries are not known is compared by its last
+      commit. Two commits never change, so a compare stays with its PR
+      (a deleted PR takes it along) and is read from the cache when the
+      view opens; `r` reads it again. Each head's merge base is with the
+      PR's base at the read (`base_oid`); a head that is its own merge
+      base is in the base (a merged PR), so its merge base is NULL.
+    - Written whole, in one transaction, only after every step of the
+      read: a failed or partial read stores nothing. A stored compare is
+      replaced only by a read newer by its fetch start.
+    - `how` says how the files were read: `pushed` (one merge base, the
+      newer head descends from the older): GitHub's compare of the two
+      heads, with its counts, at most 300 files; a file GitHub gave no
+      patch and 0/0 (a binary, a diff too large to show) is `not_given`,
+      never 0/0; a rename with no change keeps 0/0. `rewritten` (one
+      merge base, an amend or a squash) and `base_not_known`: the two
+      trees walked, at most 300 paths (`complete` 0 past that).
+      `new_base`: the four trees (each head and its merge base, whose
+      tree the REST compare names) walked together, reading only
+      directories where the heads differ and a head differs from its
+      merge base. A path is the base's only when each head holds the
+      object its merge base holds there; a directory where that holds is
+      one row (`is_dir` 1), not read. A submodule, or a path whose kind
+      differs between a head and its merge base or between the heads,
+      stays NULL (not known, never folded). At most 300 of the PR's paths
+      and 300 of the base's. Line counts only for one merge base;
+      `from_base` only for `new_base` (the triggers refuse other rows).
+    - Counts of a rewritten history come later, from the blobs, counted
+      with `similar` (ADR 0021). A count fills only a file not counted
+      yet whose path and objects are still the ones counted. A compare
+      read again (`r`) keeps the counts of the same path and objects. A
+      pair that takes more than 1 s to diff is "too slow to count" for
+      that run and is not stored (it depends on the machine's load). A
+      run reads at most 20 MB of blob text; a blob GitHub cut counts as
+      512 KB. No blob text is stored.
 
 ## Tests the implementation must have
 

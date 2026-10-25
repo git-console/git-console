@@ -453,6 +453,22 @@ impl Versions {
         out
     }
 
+    /// The version commit `oid` is in, by place in `versions`: a commit
+    /// of `list` (the list the versions were built from), or a replaced
+    /// head.
+    pub fn version_of(&self, oid: &str, list: &CommitList) -> Option<usize> {
+        match list.position(oid) {
+            Some(p) => self
+                .versions
+                .iter()
+                .position(|v| v.range().is_some_and(|r| r.contains(&p))),
+            None => self
+                .versions
+                .iter()
+                .position(|v| v.replaced() && v.head.as_deref() == Some(oid)),
+        }
+    }
+
     /// The version a commit is in: its listed position, or a replaced
     /// head.
     fn holding(&self, oid: &str, pos: &HashMap<&str, usize>) -> Option<usize> {

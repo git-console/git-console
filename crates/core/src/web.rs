@@ -46,6 +46,14 @@ pub enum Page {
         repo: String,
         number: u64,
     },
+    /// The change from one commit to another (two dots), as GitHub links
+    /// a force push: two versions of a PR (NEX-233). Three dots would
+    /// diff from the merge base and show the base's changes too.
+    Range {
+        repo: String,
+        from: String,
+        to: String,
+    },
 }
 
 /// `owner/name` with only the characters the host allows in them.
@@ -125,6 +133,10 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
             (is_oid(before) && is_oid(after)).then_some(())?;
             Some(format!("{}/compare/{before}...{after}", base(repo)?))
         }
+        Page::Range { repo, from, to } => {
+            (is_oid(from) && is_oid(to)).then_some(())?;
+            Some(format!("{}/compare/{from}..{to}", base(repo)?))
+        }
     }
 }
 
@@ -150,6 +162,12 @@ pub fn label(page: &Page) -> Option<String> {
             checked_repo(repo)?,
             short(before)?,
             short(after)?
+        )),
+        Page::Range { repo, from, to } => Some(format!(
+            "{}@{}..{}",
+            checked_repo(repo)?,
+            short(from)?,
+            short(to)?
         )),
     }
 }
@@ -377,6 +395,11 @@ mod tests {
                 repo: repo(),
                 number: 1,
             },
+            Page::Range {
+                repo: repo(),
+                from: OID.into(),
+                to: OID.into(),
+            },
         ];
         let env = Env {
             gh_browser: Some("log-it".into()),
@@ -386,6 +409,27 @@ mod tests {
             let u = url(page, &gh).unwrap();
             assert!(command(&u, &env, Os::Mac, &|_| true).is_ok(), "{u}");
         }
+    }
+
+    /// NEX-233: two versions compare with two dots, from checked parts.
+    #[test]
+    fn a_range_compares_two_commits_with_two_dots() {
+        let gh = Host::github_com();
+        let range = |from: &str| Page::Range {
+            repo: "cli/cli".into(),
+            from: from.into(),
+            to: OID.into(),
+        };
+        assert_eq!(
+            url(&range(OID), &gh).as_deref(),
+            Some(format!("https://github.com/cli/cli/compare/{OID}..{OID}").as_str())
+        );
+        assert_eq!(
+            label(&range(OID)).as_deref(),
+            Some("cli/cli@38316c1c4f27..38316c1c4f27")
+        );
+        assert_eq!(url(&range("main"), &gh), None);
+        assert_eq!(label(&range("main")), None);
     }
 
     /// NEX-84: labels come from the same checked parts as URLs.

@@ -284,6 +284,30 @@ pub enum Update {
         oid: Option<String>,
         message: String,
     },
+    /// Versions `a` (older) and `b` of PR `id` compared (NEX-233): the
+    /// stored compare (`None`: not stored yet), whether a read of it
+    /// runs, and whether ngt counts its lines now. `slow`: files (by
+    /// place) too slow to count in this run, never stored;
+    /// `budget_reached`: counting stopped at its budget with files left.
+    Compare {
+        id: PrId,
+        a: String,
+        b: String,
+        compare: Option<std::sync::Arc<crate::xray::compare::Compare>>,
+        reading: bool,
+        counting: bool,
+        slow: Vec<usize>,
+        budget_reached: bool,
+    },
+    /// Comparing (`counting` false) or counting lines failed. What is
+    /// stored stays.
+    CompareFailed {
+        id: PrId,
+        a: String,
+        b: String,
+        message: String,
+        counting: bool,
+    },
     /// The viewer's Viewed marks on a PR's files (NEX-156): the stored
     /// ones when the diff opens, then a fresh read.
     Viewed {
@@ -471,6 +495,8 @@ impl Update {
             Self::DiffFailed { .. } => "DiffFailed",
             Self::Xray { .. } => "Xray",
             Self::XrayFailed { .. } => "XrayFailed",
+            Self::Compare { .. } => "Compare",
+            Self::CompareFailed { .. } => "CompareFailed",
             Self::Viewed { .. } => "Viewed",
             Self::ViewedFailed { .. } => "ViewedFailed",
             Self::FilesFailed { .. } => "FilesFailed",
@@ -611,6 +637,21 @@ pub enum Command {
     /// The tree of PR `id` left the screen (NEX-33): a fresh detail no
     /// longer reads its commits again.
     XrayLeft(PrId),
+    /// Compare versions `a` (older) and `b` of PR `id` by their heads
+    /// (NEX-233): send the stored compare, then read it in the user lane
+    /// when it is not stored or `refresh` (`r`) asks; then count its
+    /// lines from blobs in the background lane, when ngt counts them.
+    /// One compare read at a time; a newer one replaces it. Answered
+    /// with `Compare` or `CompareFailed`.
+    Compare {
+        id: PrId,
+        a: String,
+        b: String,
+        refresh: bool,
+    },
+    /// The compare of PR `id` left the screen (NEX-233): its counting
+    /// stops.
+    CompareLeft(PrId),
     /// Prepare re-running the failed jobs of the run this job belongs to
     /// (NEX-31, ADR 0024): read the run and its jobs. Answered with
     /// `RerunPrepared` or `RerunRefused`.
@@ -1259,6 +1300,17 @@ enum Done<P> {
     XrayRead(PrId, PathBuf, Result<()>),
     /// One commit's files read (NEX-33), and the cache it wrote to.
     CommitFilesRead(PrId, String, PathBuf, Result<()>),
+    /// A compare of two versions read (NEX-233): the PR, both heads, and
+    /// the cache it wrote to.
+    Compared(PrId, String, String, PathBuf, Result<()>),
+    /// One step of counting a compare's lines (NEX-233).
+    Counted(
+        PrId,
+        String,
+        String,
+        PathBuf,
+        Result<crate::xray::compare::Counted>,
+    ),
     /// Syntax colour, and the cache of the account it read.
     Coloured(PrId, PathBuf, Result<Coloured>),
     /// A read of Viewed marks, and the cache of the account it wrote to.
@@ -1544,6 +1596,13 @@ struct Session<P> {
     /// The PR whose tree is on screen (NEX-33): a fresh detail with a new
     /// head reads its commits again.
     xray_pr: Option<PrId>,
+    /// The compare on screen (NEX-233): the PR and both heads. Only its
+    /// lines are counted.
+    compare_shown: Option<(PrId, String, String)>,
+    /// Blob text its counting read since it came on screen, and the
+    /// files too slow to count in this run.
+    count_bytes: u64,
+    count_slow: std::collections::BTreeSet<usize>,
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
@@ -3662,6 +3721,276 @@ impl<P: Provider + Send + Sync> Session<P> {
             .await
     }
 
+    /// A compare came on screen (NEX-233): send what is stored, and read
+    /// it when it is not stored or `refresh` asks (`running`: a read of
+    /// it runs already). Returns whether the app is alive, the read, and
+    /// the first step of counting when a stored compare needs one.
+    async fn open_compare<'a>(
+        &mut self,
+        id: PrId,
+        a: String,
+        b: String,
+        refresh: bool,
+        running: bool,
+    ) -> (bool, Option<Pending<'a, P>>, Option<Pending<'a, P>>)
+    where
+        P: 'a,
+    {
+        self.compare_shown = Some((id.clone(), a.clone(), b.clone()));
+        self.count_bytes = 0;
+        self.count_slow.clear();
+        let failed = |message: String| Update::CompareFailed {
+            id: id.clone(),
+            a: a.clone(),
+            b: b.clone(),
+            message,
+            counting: false,
+        };
+        let Some((cache, _)) = self.shown.clone() else {
+            return (self.send(failed("no account yet".into())).await, None, None);
+        };
+        let stored = match cache
+            .version_compare(id.clone(), a.clone(), b.clone())
+            .await
+        {
+            Ok(stored) => stored,
+            Err(e) => {
+                let message = logged("cannot read the stored compare", &e);
+                return (self.send(failed(message)).await, None, None);
+            }
+        };
+        let due = refresh || (stored.is_none() && !running);
+        let read = if due {
+            self.read_compare(id.clone(), a.clone(), b.clone())
+        } else {
+            None
+        };
+        let count = match &stored {
+            Some(c) if read.is_none() && self.counting_wanted(c) => {
+                self.count(id.clone(), a.clone(), b.clone())
+            }
+            _ => None,
+        };
+        let alive = self
+            .send(Update::Compare {
+                id: id.clone(),
+                a: a.clone(),
+                b: b.clone(),
+                compare: stored.map(std::sync::Arc::new),
+                reading: read.is_some() || running,
+                counting: count.is_some(),
+                slow: Vec::new(),
+                budget_reached: false,
+            })
+            .await;
+        if due && read.is_none() {
+            let more = self.send(failed("not connected to the host".into())).await;
+            return (alive && more, None, None);
+        }
+        (alive, read, count)
+    }
+
+    /// A compare's read from the host, in the user lane: the user waits
+    /// for it.
+    fn read_compare<'a>(&self, id: PrId, a: String, b: String) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let (cache, _) = self.shown.clone()?;
+        let provider = self.provider.clone()?;
+        let clock = self.clock;
+        Some(Box::pin(as_user(async move {
+            let result = crate::xray::compare::read(&*provider, &cache, &id, &a, &b, clock)
+                .await
+                .map(|_| ());
+            Done::Compared(id, a, b, cache.path().to_owned(), result)
+        })))
+    }
+
+    /// The compare on screen has files ngt counts, and may count now.
+    fn counting_wanted(&self, c: &crate::xray::compare::Compare) -> bool {
+        self.counting_left(c) && self.count_bytes < crate::xray::compare::COUNT_BUDGET_BYTES
+    }
+
+    /// The compare on screen has files left that ngt counts.
+    fn counting_left(&self, c: &crate::xray::compare::Compare) -> bool {
+        self.provider.is_some()
+            && self.shows_compare(&c.a, &c.b)
+            && !c.to_count_but(&self.count_slow).is_empty()
+    }
+
+    fn shows_compare(&self, a: &str, b: &str) -> bool {
+        self.compare_shown
+            .as_ref()
+            .is_some_and(|(_, sa, sb)| sa == a && sb == b)
+    }
+
+    /// One step of counting a compare's lines, in the background lane.
+    fn count<'a>(&self, id: PrId, a: String, b: String) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let (cache, _) = self.shown.clone()?;
+        let provider = self.provider.clone()?;
+        let skip = self.count_slow.clone();
+        Some(Box::pin(async move {
+            let result =
+                crate::xray::compare::count_step(&*provider, &cache, &id, &a, &b, &skip).await;
+            Done::Counted(id, a, b, cache.path().to_owned(), result)
+        }))
+    }
+
+    /// Send the stored compare of PR `id`, or `failed` when it cannot be
+    /// read. `reading`: a read of it runs still.
+    async fn send_compare(
+        &self,
+        cache: &crate::cache::Cache,
+        id: PrId,
+        a: String,
+        b: String,
+        reading: bool,
+    ) -> (bool, Option<crate::xray::compare::Compare>) {
+        match cache
+            .version_compare(id.clone(), a.clone(), b.clone())
+            .await
+        {
+            Ok(stored) => {
+                let counting = stored.as_ref().is_some_and(|c| self.counting_wanted(c));
+                let budget_reached =
+                    !counting && stored.as_ref().is_some_and(|c| self.counting_left(c));
+                let slow = if self.shows_compare(&a, &b) {
+                    self.count_slow.iter().copied().collect()
+                } else {
+                    Vec::new()
+                };
+                let alive = self
+                    .send(Update::Compare {
+                        id,
+                        a,
+                        b,
+                        compare: stored.clone().map(std::sync::Arc::new),
+                        reading,
+                        counting,
+                        slow,
+                        budget_reached,
+                    })
+                    .await;
+                (alive, stored.filter(|_| counting))
+            }
+            Err(e) => {
+                let alive = self
+                    .send(Update::CompareFailed {
+                        id,
+                        a,
+                        b,
+                        message: logged("cannot read the stored compare", &e),
+                        counting: false,
+                    })
+                    .await;
+                (alive, None)
+            }
+        }
+    }
+
+    /// A compare's read ended (NEX-233): send what is stored now, or why
+    /// the read failed. Returns the first step of counting, when the
+    /// compare is on screen and ngt counts its lines.
+    async fn compare_done<'a>(
+        &mut self,
+        id: PrId,
+        a: String,
+        b: String,
+        cache: PathBuf,
+        result: Result<()>,
+    ) -> (bool, Option<Pending<'a, P>>)
+    where
+        P: 'a,
+    {
+        let Some((shown, _)) = self.shown.clone().filter(|(c, _)| c.path() == cache) else {
+            return (true, None); // for an account no longer on screen
+        };
+        if let Err(e) = result {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "comparing two versions failed: {}",
+                e.log_text()
+            );
+            let alive = self
+                .send(Update::CompareFailed {
+                    id,
+                    a,
+                    b,
+                    message: e.to_string(),
+                    counting: false,
+                })
+                .await;
+            return (alive, None);
+        }
+        // A new read starts a new run of counting, for the compare on
+        // screen only.
+        if self.shows_compare(&a, &b) {
+            self.count_bytes = 0;
+            self.count_slow.clear();
+        }
+        let (alive, counting) = self
+            .send_compare(&shown, id.clone(), a.clone(), b.clone(), false)
+            .await;
+        let count = counting.and_then(|_| self.count(id, a, b));
+        (alive, count)
+    }
+
+    /// A step of counting ended (NEX-233): send the counts, and return
+    /// the next step while files are left, the compare is on screen and
+    /// the budget holds. `reading`: a read of the same compare runs.
+    async fn counted<'a>(
+        &mut self,
+        id: PrId,
+        a: String,
+        b: String,
+        cache: PathBuf,
+        result: Result<crate::xray::compare::Counted>,
+        reading: bool,
+    ) -> (bool, Option<Pending<'a, P>>)
+    where
+        P: 'a,
+    {
+        let Some((shown, _)) = self.shown.clone().filter(|(c, _)| c.path() == cache) else {
+            return (true, None);
+        };
+        match result {
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "counting a compare's lines failed: {}",
+                    e.log_text()
+                );
+                let alive = self
+                    .send(Update::CompareFailed {
+                        id,
+                        a,
+                        b,
+                        message: e.to_string(),
+                        counting: true,
+                    })
+                    .await;
+                (alive, None)
+            }
+            Ok(step) => {
+                if self.shows_compare(&a, &b) {
+                    self.count_bytes = self.count_bytes.saturating_add(step.bytes);
+                    self.count_slow.extend(step.slow.iter().copied());
+                }
+                let (alive, counting) = self
+                    .send_compare(&shown, id.clone(), a.clone(), b.clone(), reading)
+                    .await;
+                let next = counting
+                    .filter(|_| step.more)
+                    .and_then(|_| self.count(id, a, b));
+                (alive, next)
+            }
+        }
+    }
+
     /// Colour files of the stored diff (NEX-72) as one job. `user`: the
     /// files are on screen, and this is the turn the user asked with
     /// (NEX-154, NEX-169); `None`: they are read ahead, in the background
@@ -4447,6 +4776,9 @@ pub async fn run<P, C, F>(
         diff_turn: 0,
         diff_pr: None,
         xray_pr: None,
+        compare_shown: None,
+        count_bytes: 0,
+        count_slow: std::collections::BTreeSet::new(),
         merge_unknown: 0,
         prefetch_wanted: Vec::new(),
         prefetch_next_ms: None,
@@ -4504,6 +4836,11 @@ pub async fn run<P, C, F>(
     let mut files_queue: std::collections::VecDeque<(PrId, String)> =
         std::collections::VecDeque::new();
     let mut files_for: Option<(PrId, String)> = None;
+    // NEX-233: one compare read at a time, a newer one replaces it, and
+    // one step of counting the compare on screen.
+    let mut compare_pending: Option<Pending<'_, P>> = None;
+    let mut compare_for: Option<(PrId, String, String)> = None;
+    let mut count_pending: Option<Pending<'_, P>> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
     let mut context_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
@@ -4730,6 +5067,8 @@ pub async fn run<P, C, F>(
                     ahead_queue.clear();
                     files_queue.clear();
                     s.xray_pr = None;
+                    s.compare_shown = None;
+                    count_pending = None;
                     s.open_pr = None;
                     s.detail_next_ms = None;
                     s.detail_user = None;
@@ -4928,6 +5267,25 @@ pub async fn run<P, C, F>(
                     start_colours!();
                     true
                 }
+                Some(Command::Compare { id, a, b, refresh }) => {
+                    let key = (id.clone(), a.clone(), b.clone());
+                    let running = compare_for.as_ref() == Some(&key);
+                    let (alive, read, count) = s.open_compare(id, a, b, refresh, running).await;
+                    if read.is_some() {
+                        compare_pending = read;
+                        compare_for = Some(key);
+                    }
+                    // Another compare's counting waits for nobody now.
+                    count_pending = count;
+                    alive && s.activity(None).await
+                }
+                Some(Command::CompareLeft(id)) => {
+                    if s.compare_shown.as_ref().is_some_and(|(shown, ..)| *shown == id) {
+                        s.compare_shown = None;
+                        count_pending = None;
+                    }
+                    true
+                }
                 Some(Command::XrayLeft(id)) => {
                     if s.xray_pr.as_ref() == Some(&id) {
                         s.xray_pr = None;
@@ -5017,6 +5375,8 @@ pub async fn run<P, C, F>(
                     | Done::DiffAhead(..)
                     | Done::XrayRead(..)
                     | Done::CommitFilesRead(..)
+                    | Done::Compared(..)
+                    | Done::Counted(..)
                     | Done::Coloured(..)
                     | Done::ViewedRead(..)
                     | Done::FilesRead(..)
@@ -5154,6 +5514,31 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::XrayRead(id, cache, result) => s.xray_done(id, None, cache, result, false).await,
                     _ => unreachable!("only commit lists run here"),
+                }
+            },
+            done = async { compare_pending.as_mut().expect("guarded").await }, if compare_pending.is_some() => {
+                compare_pending = None;
+                compare_for = None;
+                match done {
+                    Done::Compared(id, a, b, cache, result) => {
+                        let (alive, count) = s.compare_done(id, a, b, cache, result).await;
+                        if count.is_some() {
+                            count_pending = count;
+                        }
+                        alive
+                    }
+                    _ => unreachable!("only compares run here"),
+                }
+            },
+            done = async { count_pending.as_mut().expect("guarded").await }, if count_pending.is_some() => {
+                match done {
+                    Done::Counted(id, a, b, cache, result) => {
+                        let reading = compare_for.as_ref() == Some(&(id.clone(), a.clone(), b.clone()));
+                        let (alive, next) = s.counted(id, a, b, cache, result, reading).await;
+                        count_pending = next;
+                        alive
+                    }
+                    _ => unreachable!("only counting runs here"),
                 }
             },
             done = async { files_pending.as_mut().expect("guarded").await }, if files_pending.is_some() => {

@@ -4783,4 +4783,527 @@ mod xray {
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    // NEX-233: two versions compared, from real answers on ratatui#1997
+    // and cli/cli#14781.
+    const V2: &str = "9428c2a438aad89269e7be3b8d254f57aca92dad";
+    const V3: &str = "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d";
+    const GROUP: &str = "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d";
+    const BASE: &str = "2b0a044cedfc3f58c99ef8ac21f83d20432c2144";
+    const MB_OLD: &str = "98f85b86502fca754ec25698298684e9acbda746";
+    const MB_NEW: &str = "a89d3d62ffc3d38e6967a3b1a7a2ac975338c48c";
+
+    fn ask(a: &str, b: &str) -> ngt_core::xray::compare::Ask {
+        ngt_core::xray::compare::Ask {
+            pr_node_id: PR_NODE.into(),
+            repo_db_id: 600_886_023,
+            a: a.into(),
+            b: b.into(),
+        }
+    }
+
+    fn compare_path(from: &str, to: &str) -> String {
+        format!("/repositories/600886023/compare/{from}...{to}")
+    }
+
+    /// Page 2 of `from...to`: the real answer with its merge base and
+    /// status set (and the merge base's tree, for the two real ones).
+    async fn mount_relation(server: &MockServer, from: &str, to: &str, base: &str, status: &str) {
+        let mut answer = fixture(if base == MB_NEW {
+            "compare_page2_ratatui_group.json"
+        } else {
+            "compare_page2_ratatui_v3.json"
+        });
+        answer["merge_base_commit"]["sha"] = json!(base);
+        answer["status"] = json!(status);
+        Mock::given(method("GET"))
+            .and(path(compare_path(from, to)))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(server)
+            .await;
+    }
+
+    async fn mount_start(server: &MockServer, name: &str, a: &str) {
+        Mock::given(method("POST"))
+            .and(body_string_contains("object(oid: $a)"))
+            .and(body_partial_json(json!({ "variables": { "a": a } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(fixture(name)))
+            .mount(server)
+            .await;
+    }
+
+    /// Each recorded tree answer, matched by its first tree variable.
+    async fn mount_answers(server: &MockServer, name: &str) {
+        for x in fixture(name).as_array().unwrap() {
+            let key = if x["query"] == "trees" { "a0" } else { "t0" };
+            Mock::given(method("POST"))
+                .and(body_partial_json(
+                    json!({ "variables": { key: x["variables"][key].clone() } }),
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(x["answer"].clone()))
+                .mount(server)
+                .await;
+        }
+    }
+
+    /// v2 → v3 of ratatui#1997: one merge base, history rewritten (an
+    /// amend). The trees name the one file; ngt counts its lines from the
+    /// two blobs and gets git's `--numstat` (17 added, 8 removed).
+    #[tokio::test]
+    async fn a_rewritten_version_is_walked_and_counted_from_its_blobs() {
+        use ngt_core::xray::compare::{How, Lines};
+        let (dir, cache, id, _) = stored_tree("compare-rewritten").await;
+        let (server, gh) = setup().await;
+        mount_start(&server, "compare_start_ratatui_v2_v3.json", V2).await;
+        mount_relation(&server, BASE, V2, MB_OLD, "diverged").await;
+        mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
+        Mock::given(method("GET"))
+            .and(path(compare_path(V2, V3)))
+            .and(query_param("page", "2"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(fixture("compare_page2_ratatui_v2_v3.json")),
+            )
+            .mount(&server)
+            .await;
+        mount_answers(&server, "compare_answers_ratatui_v2_v3.json").await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("isTruncated"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(fixture("compare_blobs_ratatui_block.json")),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert!(
+            ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
+                .await
+                .unwrap()
+        );
+        let c = cache
+            .version_compare(id.clone(), V2.into(), V3.into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.how, How::Rewritten);
+        assert_eq!(
+            (c.a_base.as_deref(), c.b_base.as_deref()),
+            (Some(MB_OLD), Some(MB_OLD))
+        );
+        assert!(c.complete);
+        let paths: Vec<&str> = c.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["ratatui-widgets/src/block.rs"]);
+        assert_eq!(c.files[0].lines, Lines::NotCounted);
+        assert_eq!(c.to_count(), [0]);
+        let step =
+            ngt_core::xray::compare::count_step(&gh, &cache, &id, V2, V3, &Default::default())
+                .await
+                .unwrap();
+        assert!(!step.more);
+        assert!(step.bytes > 100_000, "{step:?}");
+        let c = cache
+            .version_compare(id.clone(), V2.into(), V3.into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            c.files[0].lines,
+            Lines::Counted {
+                additions: 17,
+                deletions: 8
+            }
+        );
+        assert_eq!(
+            c.totals(),
+            Some(ngt_core::xray::compare::Totals {
+                additions: 17,
+                deletions: 8,
+                not_counted: 0
+            })
+        );
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v3 → the group after it: the group merged the base, so the merge
+    /// bases differ. The four trees are walked together: 42 paths are
+    /// the base's own (each head holds what its merge base holds; 20 of
+    /// them whole directories, 19 folded unread); the 6 left are the PR's,
+    /// with no line counts. No path is looked up one by one (review of
+    /// #277: 82 paths and 2 lookup queries before).
+    #[tokio::test]
+    async fn a_new_base_folds_the_bases_own_files() {
+        use ngt_core::xray::compare::{How, Lines};
+        let (server, gh) = setup().await;
+        mount_start(&server, "compare_start_ratatui_v3_group.json", V3).await;
+        mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
+        mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
+        mount_answers(&server, "compare_answers_ratatui_v3_group.json").await;
+        let c = gh.compare_versions(&ask(V3, GROUP), 9).await.unwrap();
+        assert_eq!(c.how, How::NewBase);
+        assert_eq!(c.fetched_at_ms, 9);
+        assert_eq!(c.files.len(), 48);
+        assert!(c.complete);
+        assert_eq!(c.base_files().count(), 42);
+        let folded = c.base_files().filter(|&i| c.files[i].dir).count();
+        // 19 changed directories folded unread, and one the base added.
+        assert_eq!(folded, 20, "whole directories of the base");
+        assert!(c.pr_files().all(|i| !c.files[i].dir));
+        let mut pr: Vec<&str> = c.pr_files().map(|i| c.files[i].path.as_str()).collect();
+        pr.sort_unstable();
+        assert_eq!(
+            pr,
+            [
+                "examples/apps/demo2/src/tabs/about.rs",
+                "examples/apps/demo2/src/tabs/recipe.rs",
+                "examples/apps/demo2/src/tabs/traceroute.rs",
+                "examples/apps/demo2/src/tabs/weather.rs",
+                "examples/apps/popup/src/main.rs",
+                "ratatui-widgets/src/block.rs",
+            ]
+        );
+        assert!(c.files.iter().all(|f| f.lines == Lines::NotCounted));
+        assert!(c.files.iter().all(|f| f.from_base.is_some()));
+        let asked = server.received_requests().await.unwrap();
+        let lookups = asked
+            .iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("expression"))
+            .count();
+        assert_eq!(lookups, 0, "no path lookups");
+        assert!(c.to_count().is_empty() && c.totals().is_none());
+        let sorted = c.files.windows(2).all(|w| w[0].path <= w[1].path);
+        assert!(sorted, "by path");
+    }
+
+    /// cli/cli#14781 v1 → v2: one merge base and v2 descends from v1, so
+    /// GitHub's compare lists the files with its counts.
+    #[tokio::test]
+    async fn a_push_lists_githubs_files_and_counts() {
+        use ngt_core::xray::compare::{How, Lines};
+        let (a, b) = (
+            "2fc237757b18c4ad69e8068693614feceaf2cd58",
+            "2e734c0e0a194e9b323e1b2aea98aea16b0f49d7",
+        );
+        let base = "a81663f7d80d620b092dab3056778a79ff3e279c";
+        let mb = "ed40e856ffecd31286733876c613a2d3745e12bd";
+        let (server, gh) = setup().await;
+        let mut start = fixture("compare_start_ratatui_v2_v3.json");
+        start["data"]["node"]["baseRefOid"] = json!(base);
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(start))
+            .mount(&server)
+            .await;
+        let rel = |from: &str, to: &str| format!("/repositories/212613049/compare/{from}...{to}");
+        for (from, to, status) in [
+            (base, a, "diverged"),
+            (base, b, "diverged"),
+            (a, b, "ahead"),
+        ] {
+            let mut answer = fixture("compare_page2_ratatui_v3.json");
+            answer["merge_base_commit"]["sha"] = json!(if from == a { a } else { mb });
+            answer["status"] = json!(status);
+            Mock::given(method("GET"))
+                .and(path(rel(from, to)))
+                .and(query_param("page", "2"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path(rel(a, b)))
+            .and(query_param("per_page", "1"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("compare_files_cli_14781.json")),
+            )
+            .mount(&server)
+            .await;
+        let mut ask = ask(a, b);
+        ask.repo_db_id = 212_613_049;
+        let c = gh.compare_versions(&ask, 9).await.unwrap();
+        assert_eq!(c.how, How::Pushed);
+        assert_eq!(c.files.len(), 9);
+        assert!(c.complete);
+        let first = &c.files[0];
+        assert_eq!(first.path, "docs/api-and-hosts.md");
+        assert_eq!(
+            first.lines,
+            Lines::Counted {
+                additions: 1,
+                deletions: 1
+            }
+        );
+        let added = c
+            .files
+            .iter()
+            .find(|f| f.path == "internal/atomicfile/atomicfile.go")
+            .unwrap();
+        assert_eq!(added.status, ngt_core::diff::FileStatus::Added);
+        assert!(added.a_blob.is_none() && added.b_blob.is_some());
+        assert!(c.totals().is_some());
+    }
+
+    /// A submodule the PR removed reads like an absent path at its merge
+    /// base only through a path lookup; the tree says `commit`. It is not
+    /// known, never folded; so is a path that is a file at a head and a
+    /// directory at its merge base. A path the base alone changed folds
+    /// (review of #277). The trees are made up, in GitHub's shape.
+    #[tokio::test]
+    async fn submodules_and_kind_changes_are_never_folded() {
+        use ngt_core::xray::compare::How;
+        let (server, gh) = setup().await;
+        let t = |c: char| c.to_string().repeat(40);
+        let e = |name: &str, kind: &str, oid: char| json!({ "name": name, "type": kind, "oid": t(oid) });
+        let mut start = fixture("compare_start_ratatui_v3_group.json");
+        start["data"]["node"]["repository"]["a"]["tree"]["oid"] = json!(t('a'));
+        start["data"]["node"]["repository"]["b"]["tree"]["oid"] = json!(t('b'));
+        Mock::given(method("POST"))
+            .and(body_string_contains("object(oid: $a)"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(start))
+            .mount(&server)
+            .await;
+        for (base, tree) in [(MB_OLD, 'c'), (MB_NEW, 'd')] {
+            let mut answer = fixture("compare_page2_ratatui_v3.json");
+            answer["merge_base_commit"]["sha"] = json!(base);
+            answer["merge_base_commit"]["commit"]["tree"]["sha"] = json!(t(tree));
+            let to = if base == MB_OLD { V3 } else { GROUP };
+            Mock::given(method("GET"))
+                .and(path(compare_path(BASE, to)))
+                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+                .mount(&server)
+                .await;
+        }
+        // a, b: the heads; c, d: their merge bases.
+        let trees = json!({ "data": { "node": {
+            "t0": { "entries": [ e("sub", "commit", '1'), e("doc", "blob", '2'), e("base.rs", "blob", '3') ] },
+            "t1": { "entries": [ e("doc", "blob", '4'), e("base.rs", "blob", '5') ] },
+            "t2": { "entries": [ e("sub", "commit", '1'), e("doc", "tree", '6'), e("base.rs", "blob", '3') ] },
+            "t3": { "entries": [ e("doc", "blob", '4'), e("base.rs", "blob", '5') ] }
+        } } });
+        Mock::given(method("POST"))
+            .and(body_string_contains("entries"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(trees))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let c = gh.compare_versions(&ask(V3, GROUP), 9).await.unwrap();
+        assert_eq!(c.how, How::NewBase);
+        let got: Vec<(&str, Option<bool>)> = c
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.from_base))
+            .collect();
+        assert_eq!(got, [("base.rs", Some(true)), ("doc", None), ("sub", None)]);
+    }
+
+    /// GitHub's compare gives a binary 0 added, 0 removed and no patch
+    /// (microsoft/vscode d412f89, PNGs): that is no count from GitHub,
+    /// never "+0 −0". A rename with no change has no patch either, and
+    /// keeps its 0/0 (review of #277).
+    #[tokio::test]
+    async fn a_binary_in_a_push_has_no_count_from_github() {
+        use ngt_core::xray::compare::{How, Lines};
+        let (server, gh) = setup().await;
+        mount_start(&server, "compare_start_ratatui_v2_v3.json", V2).await;
+        mount_relation(&server, BASE, V2, MB_OLD, "diverged").await;
+        mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
+        mount_relation(&server, V2, V3, V2, "ahead").await;
+        let mut files = fixture("compare_files_vscode_binary.json");
+        // The third file, renamed with no change, as GitHub lists one.
+        let third = &mut files["files"][2];
+        third["previous_filename"] = json!("extensions/html-language-features/icons/old.png");
+        third["status"] = json!("renamed");
+        Mock::given(method("GET"))
+            .and(path(compare_path(V2, V3)))
+            .and(query_param("per_page", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(files))
+            .mount(&server)
+            .await;
+        let c = gh.compare_versions(&ask(V2, V3), 9).await.unwrap();
+        assert_eq!(c.how, How::Pushed);
+        let lines: Vec<Lines> = c.files.iter().map(|f| f.lines).collect();
+        assert_eq!(
+            lines,
+            [
+                Lines::NotGiven,
+                Lines::NotGiven,
+                Lines::Counted {
+                    additions: 0,
+                    deletions: 0
+                }
+            ]
+        );
+        let totals = c.totals().unwrap();
+        assert_eq!(totals.not_counted, 2, "said, never summed as 0");
+    }
+
+    /// A head in the base (a merged PR) is its own merge base: the base
+    /// is not known, nothing folds. A page 2 without a merge base falls
+    /// back to page 1. A list of 300 files may be cut.
+    #[tokio::test]
+    async fn a_base_not_known_folds_nothing_and_page_one_is_the_fallback() {
+        use ngt_core::xray::compare::How;
+        let (server, gh) = setup().await;
+        mount_start(&server, "compare_start_ratatui_v2_v3.json", V2).await;
+        // v3's merge base is v3 itself.
+        mount_relation(&server, BASE, V3, V3, "behind").await;
+        // v2's page 2 lacks the merge base; page 1 has it.
+        let mut no_base = fixture("compare_page2_ratatui_v3.json");
+        no_base.as_object_mut().unwrap().remove("merge_base_commit");
+        Mock::given(method("GET"))
+            .and(path(compare_path(BASE, V2)))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(no_base))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(compare_path(BASE, V2)))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("compare_page2_ratatui_v3.json")),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        mount_answers(&server, "compare_answers_ratatui_v2_v3.json").await;
+        let c = gh.compare_versions(&ask(V2, V3), 9).await.unwrap();
+        assert_eq!(c.how, How::BaseNotKnown);
+        assert_eq!((c.a_base.as_deref(), c.b_base), (Some(MB_OLD), None));
+        assert_eq!(c.files.len(), 1);
+        assert!(
+            c.files.iter().all(|f| f.from_base.is_none()),
+            "nothing folds"
+        );
+
+        // GitHub lists at most 300 files: a list that reaches it is cut.
+        let (server, gh) = setup().await;
+        mount_start(&server, "compare_start_ratatui_v2_v3.json", V2).await;
+        mount_relation(&server, BASE, V2, MB_OLD, "diverged").await;
+        mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
+        mount_relation(&server, V2, V3, V2, "ahead").await;
+        let mut files = fixture("compare_files_cli_14781.json");
+        let one = files["files"][0].clone();
+        files["files"] = Value::Array(vec![one; 300]);
+        Mock::given(method("GET"))
+            .and(path(compare_path(V2, V3)))
+            .and(query_param("per_page", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(files))
+            .mount(&server)
+            .await;
+        let c = gh.compare_versions(&ask(V2, V3), 9).await.unwrap();
+        assert_eq!(c.how, How::Pushed);
+        assert!(!c.complete, "the cap proves nothing");
+    }
+
+    /// A head GitHub no longer has stops the compare as not found. Each
+    /// failure (403, 429, a timeout, malformed JSON, a failed later step)
+    /// stores nothing: a stored compare stays as it was.
+    #[tokio::test]
+    async fn failed_compares_store_nothing() {
+        let (dir, cache, id, _) = stored_tree("compare-failures").await;
+        let (server, gh) = setup().await;
+        let mut gone = fixture("compare_start_ratatui_v2_v3.json");
+        gone["data"]["node"]["repository"]["b"] = Value::Null;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(gone))
+            .mount(&server)
+            .await;
+        let e = ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), ErrorCode::NotFound, "{e}");
+        assert!(e.to_string().contains("collected"), "{e}");
+        assert_eq!(
+            cache
+                .version_compare(id.clone(), V2.into(), V3.into())
+                .await
+                .unwrap(),
+            None
+        );
+        // A stored compare (v3 → the group), then failing reads of it.
+        let (server, gh) = setup().await;
+        mount_start(&server, "compare_start_ratatui_v3_group.json", V3).await;
+        mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
+        mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
+        mount_answers(&server, "compare_answers_ratatui_v3_group.json").await;
+        assert!(
+            ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 1_000)
+                .await
+                .unwrap()
+        );
+        drop(server);
+        let stored = || cache.version_compare(id.clone(), V3.into(), GROUP.into());
+        let before = stored().await.unwrap().unwrap();
+        let fast_timeout = Pacing {
+            request_timeout: Duration::from_millis(150),
+            ..fast()
+        };
+        let slow = ResponseTemplate::new(200)
+            .set_body_json(json!({}))
+            .set_delay(Duration::from_secs(1));
+        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Pacing)> = vec![
+            (
+                "403",
+                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                ErrorCode::Host,
+                fast(),
+            ),
+            (
+                "429",
+                ResponseTemplate::new(429).set_body_string("slow down"),
+                ErrorCode::RateLimited,
+                fast(),
+            ),
+            ("timeout", slow, ErrorCode::Network, fast_timeout),
+            (
+                "malformed",
+                ResponseTemplate::new(200).set_body_string("{\"data\": {\"node\": "),
+                ErrorCode::Host,
+                fast(),
+            ),
+        ];
+        for (name, answer, code, pacing) in cases {
+            let server = MockServer::start().await;
+            Mock::given(wiremock::matchers::any())
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+            let gh = client(&server, pacing);
+            let e = ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 2_000)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code(), code, "{name}: {e}");
+            assert_eq!(stored().await.unwrap().unwrap(), before, "{name}");
+        }
+        // Every step but the walk's last query answered: a half compare.
+        let server = MockServer::start().await;
+        mount_start(&server, "compare_start_ratatui_v3_group.json", V3).await;
+        mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
+        mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
+        let answers = fixture("compare_answers_ratatui_v3_group.json");
+        let answers = answers.as_array().unwrap();
+        for x in &answers[..answers.len() - 1] {
+            Mock::given(method("POST"))
+                .and(body_partial_json(
+                    json!({ "variables": { "t0": x["variables"]["t0"].clone() } }),
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(x["answer"].clone()))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("POST"))
+            .and(body_string_contains("entries"))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&server)
+            .await;
+        let gh = client(&server, fast());
+        let e = ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 3_000)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Host, "{e}");
+        assert_eq!(stored().await.unwrap().unwrap(), before, "partial");
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

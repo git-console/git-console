@@ -56,3 +56,24 @@ view now only swaps the rows in (microseconds).
   (168 ms without the bound).
 - Changed words are reversed in the line's own red or green, not in the
   syntax colour of the token (ADR 0022 note).
+
+## Note, 2026-10-25 (NEX-233): line counts between two versions
+
+Founder decision (2026-10-24): line counts and line diffs between two
+blobs use `similar`; no new crate.
+
+- Compare two versions of a PR (part 2): when the history was rewritten
+  (an amend or a squash) on one merge base, GitHub has no counts, so
+  core counts each file's lines from its two blobs with
+  `capture_diff_slices_deadline` (Myers) over lines with their newline,
+  as git counts them. It runs on the blocking pool, in the session's
+  background lane, five files (one blob query) a step.
+- A pair that takes longer than 1 s is "too slow to count": a diff cut
+  by its deadline is not the smallest, and its counts would be wrong.
+  The time depends on the machine's load, so this is not stored: the
+  next open counts the pair again (review of #277).
+- Measured (release, Apple silicon, 2026-10-25): ratatui's `block.rs`
+  (82 KB each side) took 69 µs and gave git's `--numstat` (+17 −8). A
+  580 KB file with one line in ten changed took 39 ms; with every line
+  changed it reached the 1 s deadline ("too slow to count").
+- The line diff between versions (part 3) uses the same crate.

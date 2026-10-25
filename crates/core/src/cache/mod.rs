@@ -738,6 +738,48 @@ impl Cache {
             .await
     }
 
+    /// Store a compare of two versions of a PR (NEX-233). See
+    /// [`write::record_version_compare`].
+    pub async fn record_version_compare(
+        &self,
+        id: PrId,
+        compare: crate::xray::compare::Compare,
+    ) -> Result<bool> {
+        let host = self.account.host.clone();
+        self.call(move |conn| write::record_version_compare(conn, &host, &id, &compare))
+            .await
+    }
+
+    /// Store line counts of a stored compare's files (NEX-233). See
+    /// [`write::record_compare_counts`].
+    pub async fn record_compare_counts(
+        &self,
+        id: PrId,
+        a: String,
+        b: String,
+        files: Vec<(
+            usize,
+            crate::xray::compare::CompareFile,
+            crate::xray::compare::Lines,
+        )>,
+    ) -> Result<()> {
+        let host = self.account.host.clone();
+        self.call(move |conn| write::record_compare_counts(conn, &host, &id, &a, &b, &files))
+            .await
+    }
+
+    /// A stored compare of two versions of a PR (NEX-233), by their heads.
+    pub async fn version_compare(
+        &self,
+        id: PrId,
+        a: String,
+        b: String,
+    ) -> Result<Option<crate::xray::compare::Compare>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::version_compare(conn, &host, &id, &a, &b))
+            .await
+    }
+
     /// A PR's stored commit list and its commits' files (NEX-33).
     pub async fn xray(&self, id: PrId) -> Result<crate::xray::Stored> {
         let host = self.account.host.clone();

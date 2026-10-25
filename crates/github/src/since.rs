@@ -200,7 +200,19 @@ pub async fn since_review(
     }
     let reviewed_tree = repo.reviewed.and_then(|c| c.tree).map(|t| t.oid);
     let (mut files, files_complete) = match &reviewed_tree {
-        Some(a) => walk(client, &repo.id, a, &head_tree).await?,
+        Some(a) => {
+            let (changes, complete) = walk(client, &repo.id, a, &head_tree).await?;
+            let files = changes
+                .into_iter()
+                .map(|c| FileChange {
+                    path: c.path,
+                    kind: c.kind,
+                    dir: c.dir,
+                    in_pr: None,
+                })
+                .collect();
+            (files, complete)
+        }
         None => (Vec::new(), false),
     };
     mark_in_pr(&mut files, node.files.ok_or_else(|| bad("file list"))?);
@@ -245,8 +257,34 @@ fn mark_in_pr(files: &mut [FileChange], pr: PrFiles) {
 /// Pairs of trees still to compare: the directory and both tree IDs.
 type Frontier = Vec<(String, String, String)>;
 
+/// An object in a tree: its ID and git type (`blob`, `tree`, `commit`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Object {
+    pub oid: String,
+    pub kind: String,
+}
+
+/// One path that differs between two trees, with the object on each
+/// side (NEX-233 needs both).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TreeChange {
+    pub path: String,
+    pub kind: FileChangeKind,
+    /// A whole directory added or removed.
+    pub dir: bool,
+    pub a: Option<Object>,
+    pub b: Option<Object>,
+}
+
 /// Compare two trees, reading only the directories whose IDs differ.
-async fn walk(client: &Client, repo_id: &str, a: &str, b: &str) -> Result<(Vec<FileChange>, bool)> {
+/// At most `MAX_FILES` changes; `false`: the walk stopped before the
+/// end.
+pub(crate) async fn walk(
+    client: &Client,
+    repo_id: &str,
+    a: &str,
+    b: &str,
+) -> Result<(Vec<TreeChange>, bool)> {
     let mut files = Vec::new();
     let mut frontier: Frontier = if a == b {
         Vec::new()
@@ -332,7 +370,7 @@ fn diff(
     dir: &str,
     left: Vec<Entry>,
     right: Vec<Entry>,
-    files: &mut Vec<FileChange>,
+    files: &mut Vec<TreeChange>,
     frontier: &mut Frontier,
 ) {
     let path = |name: &str| {
@@ -351,11 +389,16 @@ fn diff(
         let name = e.name.clone();
         both.entry(name).or_default().1 = Some(e);
     }
-    let change = |name: &str, e: &Entry, kind| FileChange {
+    let object = |e: &Entry| Object {
+        oid: e.oid.clone(),
+        kind: e.kind.clone(),
+    };
+    let change = |name: &str, a: Option<&Entry>, b: Option<&Entry>, kind| TreeChange {
         path: path(name),
         kind,
-        dir: e.kind == "tree",
-        in_pr: None,
+        dir: a.or(b).is_some_and(|e| e.kind == "tree"),
+        a: a.map(object),
+        b: b.map(object),
     };
     for (name, pair) in both {
         match pair {
@@ -364,14 +407,14 @@ fn diff(
                 frontier.push((path(&name), a.oid, b.oid));
             }
             (Some(a), Some(b)) if a.kind == b.kind => {
-                files.push(change(&name, &a, FileChangeKind::Modified));
+                files.push(change(&name, Some(&a), Some(&b), FileChangeKind::Modified));
             }
             (Some(a), Some(b)) => {
-                files.push(change(&name, &a, FileChangeKind::Removed));
-                files.push(change(&name, &b, FileChangeKind::Added));
+                files.push(change(&name, Some(&a), None, FileChangeKind::Removed));
+                files.push(change(&name, None, Some(&b), FileChangeKind::Added));
             }
-            (Some(a), None) => files.push(change(&name, &a, FileChangeKind::Removed)),
-            (None, Some(b)) => files.push(change(&name, &b, FileChangeKind::Added)),
+            (Some(a), None) => files.push(change(&name, Some(&a), None, FileChangeKind::Removed)),
+            (None, Some(b)) => files.push(change(&name, None, Some(&b), FileChangeKind::Added)),
             (None, None) => {}
         }
     }

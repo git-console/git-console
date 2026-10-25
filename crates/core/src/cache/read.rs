@@ -4335,3 +4335,109 @@ pub(super) fn overlap_map(
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(crate::overlap::map(inputs, now_ms, problems))
 }
+
+/// A stored compare of two versions of PR `id` (NEX-233), by their
+/// heads; `None`: not compared yet.
+pub(super) fn version_compare(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+    a: &str,
+    b: &str,
+) -> Result<Option<crate::xray::compare::Compare>> {
+    use crate::xray::compare::{Compare, CompareFile, How, Lines};
+    if &id.host != host {
+        return Ok(None);
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let head = tx
+        .query_row(
+            "SELECT c.pr_pk, c.base_oid, c.a_base, c.b_base, c.how, c.complete, c.fetched_at_ms
+             FROM version_compares c JOIN pull_requests p ON p.pk = c.pr_pk
+             WHERE p.repo_db_id = ?1 AND p.number = ?2 AND c.a_oid = ?3 AND c.b_oid = ?4",
+            params![
+                to_i64(id.repo_db_id, "repo ID")?,
+                to_i64(id.number, "PR number")?,
+                a,
+                b
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, bool>(5)?,
+                    r.get::<_, i64>(6)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read a compare", e))?;
+    let Some((pk, base_oid, a_base, b_base, how, complete, fetched_at_ms)) = head else {
+        tx.commit().map_err(|e| Error::cache("end read", e))?;
+        return Ok(None);
+    };
+    let how = How::parse(&how).ok_or_else(|| corrupt("compare kind", &how))?;
+    let count = |v: Option<i64>| {
+        v.map(|v| u64::try_from(v).map_err(|_| corrupt("line count", &v.to_string())))
+            .transpose()
+    };
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT path, previous_path, status, is_dir, a_blob, b_blob, additions, deletions,
+                    no_count, from_base
+             FROM version_compare_files
+             WHERE pr_pk = ?1 AND a_oid = ?2 AND b_oid = ?3 ORDER BY position",
+        )
+        .map_err(|e| Error::cache("prepare a compare's files", e))?;
+    let rows = stmt
+        .query_map(params![pk, a, b], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, bool>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+                r.get::<_, Option<i64>>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, Option<bool>>(9)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read a compare's files", e))?;
+    let mut files = Vec::new();
+    for row in rows {
+        let (path, previous_path, status, dir, a_blob, b_blob, adds, dels, no_count, from_base) =
+            row.map_err(|e| Error::cache("read a compared file", e))?;
+        let lines = Lines::from_columns(count(adds)?, count(dels)?, no_count.as_deref())
+            .ok_or_else(|| corrupt("line counts", no_count.as_deref().unwrap_or("")))?;
+        files.push(CompareFile {
+            path,
+            previous_path,
+            status: crate::diff::FileStatus::parse(&status),
+            dir,
+            a_blob,
+            b_blob,
+            lines,
+            from_base,
+        });
+    }
+    drop(stmt);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Some(Compare {
+        a: a.to_owned(),
+        b: b.to_owned(),
+        base_oid,
+        a_base,
+        b_base,
+        how,
+        files,
+        complete,
+        fetched_at_ms,
+    }))
+}

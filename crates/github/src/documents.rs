@@ -82,6 +82,8 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "diff_head", crate::files::HEAD.into()),
         (All, "since_start", crate::since::START.into()),
         (All, "since_trees", crate::since::trees_query(2)),
+        (All, "compare_start", crate::compare::START.into()),
+        (All, "compare_trees", crate::compare::trees_query(2)),
         (All, "landed_history", crate::landed::HISTORY.into()),
         (
             All,
@@ -181,6 +183,8 @@ mod tests {
         ("files.rs", "HEAD", "diff_head"),
         ("since.rs", "START", "since_start"),
         ("since.rs", "&query", "since_trees"),
+        ("compare.rs", "START", "compare_start"),
+        ("compare.rs", "&trees_query(oids.len())", "compare_trees"),
         ("landed.rs", "HISTORY", "landed_history"),
         ("landed.rs", "HISTORY_FROM", "landed_history_from"),
         ("landed.rs", "MERGED_SEARCH", "landed_merged_search"),

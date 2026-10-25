@@ -1,0 +1,753 @@
+//! Two versions of a PR compared (NEX-233, part 2): `c` on a version in
+//! the tree picks the other one, and this view lists the files that
+//! differ between their heads, with line counts and open threads.
+//!
+//! Files only a new base changed are counted in one folded row. After a
+//! rebase (the merge bases differ) the files show without line counts:
+//! never numbers that mix the PR's work with the base's. When ngt counts
+//! the lines itself (a rewritten history), the rows say "counting" until
+//! the session's background steps arrive. The line diff of a file comes
+//! in part 3: Enter says so.
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crossterm::event::KeyCode;
+use ngt_core::cache::{PrSummary, ThreadRecord};
+use ngt_core::session::{Command, Update};
+use ngt_core::web::Page;
+use ngt_core::xray::Stored;
+use ngt_core::xray::compare::{Compare, How, Lines, PathThreads, threads_by_path};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::status::{Fresh, Message, count as plural};
+use super::text::{clean, fit, fit_middle, width, wrap_line};
+use super::{Component, Ctx};
+use crate::action::Action;
+use crate::event::AppEvent;
+use crate::keys::{Entry, HELP_ONLY, Key};
+
+pub const NAME: &str = "Versions compared";
+
+const KEYS: &[Entry] = &[
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
+        label: "move",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "unfold, or the file's line diff",
+        priority: 2,
+    },
+    Entry {
+        keys: &[
+            Key::char('l'),
+            Key::plain(KeyCode::Right),
+            Key::char('h'),
+            Key::plain(KeyCode::Left),
+        ],
+        hint: "l/h",
+        label: "unfold/fold the base's files",
+        priority: 2,
+    },
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "first/last",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('r')],
+        hint: "r",
+        label: "sync",
+        priority: 3,
+    },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 4,
+    },
+    crate::keys::COPY,
+];
+
+const MOVE: usize = 0;
+const ENTER: usize = 1;
+const FOLD: usize = 2;
+const ENDS: usize = 3;
+const READ: usize = 4;
+const BROWSE: usize = 5;
+
+/// One row of the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    /// A file the PR changed, by place in the compare's files.
+    File(usize),
+    /// The folded files only the new base changed.
+    Base,
+    /// One of them, unfolded.
+    BaseFile(usize),
+}
+
+/// One side of the compare: a version's head and its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Side {
+    pub head: String,
+    /// `v3`, `after v3`, or the commits it holds.
+    pub label: String,
+    /// Its place in the versions.
+    pub version: usize,
+}
+
+/// The PR's threads as the opener has them: from its detail.
+#[derive(Debug, Clone, Default)]
+pub struct Threads {
+    pub threads: Vec<ThreadRecord>,
+    pub commits_of: BTreeMap<String, Option<String>>,
+    /// The detail's read time; `None`: not read.
+    pub at_ms: Option<i64>,
+}
+
+pub struct CompareView {
+    pr: PrSummary,
+    /// The older version and the newer one.
+    a: Side,
+    b: Side,
+    threads: Vec<ThreadRecord>,
+    thread_commits: BTreeMap<String, Option<String>>,
+    detail_at_ms: Option<i64>,
+    /// The tree's stored list and versions, to place threads.
+    stored: Option<Arc<Stored>>,
+    by_path: BTreeMap<String, PathThreads>,
+    compare: Option<Arc<Compare>>,
+    reading: bool,
+    counting: bool,
+    /// Files too slow to count in this run, by place.
+    slow: std::collections::BTreeSet<usize>,
+    /// Counting stopped at its budget with files left.
+    budget_reached: bool,
+    error: Option<String>,
+    count_error: Option<String>,
+    base_open: bool,
+    rows: Vec<Row>,
+    sel: usize,
+    top: Cell<usize>,
+    message: Option<Message>,
+}
+
+impl CompareView {
+    /// `a` the older version, `b` the newer; the threads and versions
+    /// from the tree that opened it.
+    pub fn new(
+        pr: PrSummary,
+        a: Side,
+        b: Side,
+        threads: Threads,
+        stored: Option<Arc<Stored>>,
+    ) -> Self {
+        let mut v = Self {
+            pr,
+            a,
+            b,
+            threads: threads.threads,
+            thread_commits: threads.commits_of,
+            detail_at_ms: threads.at_ms,
+            stored,
+            by_path: BTreeMap::new(),
+            compare: None,
+            reading: true,
+            counting: false,
+            slow: std::collections::BTreeSet::new(),
+            budget_reached: false,
+            error: None,
+            count_error: None,
+            base_open: false,
+            rows: Vec::new(),
+            sel: 0,
+            top: Cell::new(0),
+            message: None,
+        };
+        v.place_threads();
+        v
+    }
+
+    fn take_detail(&mut self, d: &ngt_core::cache::PrDetailView) {
+        self.threads = d.threads.clone();
+        self.thread_commits = d.thread_commits.clone();
+        self.detail_at_ms = Some(d.fetched_at_ms);
+    }
+
+    /// The open threads on each path, and those written between the two
+    /// versions.
+    fn place_threads(&mut self) {
+        let placed = self.stored.as_ref().and_then(|s| {
+            let versions = s.versions.as_ref()?;
+            let list = s.commits.as_ref()?;
+            Some(threads_by_path(
+                &self.threads,
+                &self.thread_commits,
+                versions,
+                list,
+                self.a.version,
+                self.b.version,
+            ))
+        });
+        self.by_path = placed.unwrap_or_else(|| {
+            // No versions to place them: only the open count is known.
+            let mut out: BTreeMap<String, PathThreads> = BTreeMap::new();
+            for t in self.threads.iter().filter(|t| ngt_core::xray::is_open(t)) {
+                out.entry(t.path.clone()).or_default().open += 1;
+            }
+            out
+        });
+    }
+
+    fn lay_out(&mut self) {
+        let before = self.rows.get(self.sel).copied();
+        let mut rows = Vec::new();
+        if let Some(c) = &self.compare {
+            rows.extend(c.pr_files().map(Row::File));
+            let base: Vec<usize> = c.base_files().collect();
+            if !base.is_empty() {
+                rows.push(Row::Base);
+                if self.base_open {
+                    rows.extend(base.into_iter().map(Row::BaseFile));
+                }
+            }
+        }
+        self.rows = rows;
+        if let Some(i) = before.and_then(|r| self.rows.iter().position(|x| *x == r)) {
+            self.sel = i;
+        }
+        self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+    }
+
+    fn fold_base(&mut self, open: bool) {
+        self.base_open = open;
+        self.lay_out();
+        if !open && let Some(i) = self.rows.iter().position(|r| *r == Row::Base) {
+            self.sel = i;
+        }
+    }
+
+    /// `v3..v5`: the change from one version to the other, as git
+    /// writes a range.
+    fn range_label(&self) -> String {
+        format!("{}..{}", self.a.label, self.b.label)
+    }
+
+    /// The versions between: `v4` for the next one, `v4 to v5` for more.
+    fn between_label(&self) -> String {
+        let versions = self
+            .stored
+            .as_ref()
+            .and_then(|s| s.versions.as_ref())
+            .map_or(&[][..], |v| &v.versions[..]);
+        let name = |i: usize| match versions.get(i) {
+            Some(v) => match (v.number, v.after) {
+                (Some(n), _) => format!("v{n}"),
+                (None, Some(a)) => format!("after v{a}"),
+                (None, None) => "the first commits".to_owned(),
+            },
+            None => "?".to_owned(),
+        };
+        let first = self.a.version + 1;
+        if first >= self.b.version {
+            name(self.b.version)
+        } else {
+            format!("{} to {}", name(first), name(self.b.version))
+        }
+    }
+
+    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let mut first = format!(" {} · {}", self.pr.pr_ref, self.range_label());
+        if let Some(c) = &self.compare {
+            first.push_str(match c.how {
+                How::Pushed | How::Rewritten => " · same base",
+                How::NewBase => " · new base",
+                How::BaseNotKnown => " · base not known",
+            });
+        }
+        let mut out = vec![Line::from(vec![
+            Span::styled(first, t.title),
+            Span::styled(format!("  {}", clean(&self.pr.title)), Style::default()),
+        ])];
+        match &self.compare {
+            None if self.reading => out.push(Line::styled(
+                format!(
+                    " comparing {} and {}{}",
+                    self.a.label, self.b.label, t.icons.ellipsis
+                ),
+                t.dim,
+            )),
+            None => {}
+            Some(c) => out.push(self.summary(c, ctx)),
+        }
+        for (e, what) in [
+            (&self.error, "comparing failed"),
+            (&self.count_error, "counting lines failed"),
+        ] {
+            if let Some(e) = e {
+                out.push(Line::styled(
+                    format!(" {} {what}: {} · r tries again", t.icons.bad, clean(e)),
+                    t.alert,
+                ));
+            }
+        }
+        out
+    }
+
+    /// What the compare holds, in one line.
+    fn summary(&self, c: &Compare, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let files = c.pr_files().count() as u64;
+        let mut parts: Vec<Span<'static>> = vec![Span::styled(
+            format!(" {}", plural(files, "file", "files")),
+            t.dim,
+        )];
+        let sep = || Span::styled(" · ", t.dim);
+        match c.how {
+            How::Pushed | How::Rewritten if self.counting && c.totals().is_none() => {
+                parts.push(sep());
+                parts.push(Span::styled(
+                    format!("counting lines{}", t.icons.ellipsis),
+                    t.dim,
+                ));
+            }
+            How::Pushed | How::Rewritten => {
+                // What is counted, and how many paths are not: never a
+                // sum that leaves files out silently.
+                let (mut add, mut del, mut left) = (0u64, 0u64, 0u64);
+                for i in c.pr_files() {
+                    match c.files[i].lines {
+                        Lines::Counted {
+                            additions,
+                            deletions,
+                        } => {
+                            add += additions;
+                            del += deletions;
+                        }
+                        _ => left += 1,
+                    }
+                }
+                parts.push(sep());
+                parts.push(Span::styled(
+                    format!("+{add} {}{del}", t.icons.minus),
+                    t.dim,
+                ));
+                if c.how == How::Rewritten {
+                    parts.push(Span::styled(" (counted by ngt)", t.dim));
+                }
+                if left > 0 {
+                    parts.push(sep());
+                    let why = if self.budget_reached {
+                        ": budget reached; reopen to continue"
+                    } else {
+                        ""
+                    };
+                    parts.push(Span::styled(format!("{left} not counted{why}"), t.warn));
+                }
+            }
+            How::NewBase => {
+                parts.push(sep());
+                parts.push(Span::styled(
+                    "base moved: line counts are not shown yet",
+                    t.warn,
+                ));
+            }
+            How::BaseNotKnown => {
+                parts.push(sep());
+                parts.push(Span::styled(
+                    "a head is in the base: no line counts, nothing folded",
+                    t.warn,
+                ));
+            }
+        }
+        if !c.complete {
+            parts.push(sep());
+            parts.push(Span::styled(
+                format!("first {} paths; more not listed", c.files.len()),
+                t.warn,
+            ));
+        }
+        Line::from(parts)
+    }
+
+    /// `◉ 2 open, 1 on v4`, for a path with open threads.
+    fn threads_tail(&self, path: &str, ctx: &Ctx<'_>) -> (String, Style) {
+        let t = ctx.theme;
+        match self.by_path.get(path) {
+            Some(p) if p.open > 0 => {
+                let mut text = format!("{} {} open", t.icons.pending, p.open);
+                if p.between > 0 {
+                    text.push_str(&format!(", {} on {}", p.between, self.between_label()));
+                }
+                (text, t.pending)
+            }
+            _ => (String::new(), t.dim),
+        }
+    }
+
+    /// A file's line counts, or why there are none.
+    fn lines_span(&self, c: &Compare, i: usize, ctx: &Ctx<'_>) -> Span<'static> {
+        let t = ctx.theme;
+        let f = &c.files[i];
+        if f.dir {
+            return Span::styled("directory", t.dim);
+        }
+        if !c.how.same_base() {
+            return match (c.how, f.from_base) {
+                (How::NewBase, None) => Span::styled("base not checked", t.warn),
+                _ => Span::raw(""),
+            };
+        }
+        match f.lines {
+            Lines::Counted {
+                additions,
+                deletions,
+            } => Span::styled(format!("+{additions} {}{deletions}", t.icons.minus), t.dim),
+            Lines::NotCounted if self.slow.contains(&i) => {
+                Span::styled("too slow to count", t.warn)
+            }
+            Lines::NotCounted if self.counting => {
+                Span::styled(format!("counting{}", t.icons.ellipsis), t.dim)
+            }
+            Lines::NotCounted if self.budget_reached => {
+                Span::styled("not counted: budget reached", t.warn)
+            }
+            Lines::NotCounted => Span::styled("not counted", t.warn),
+            Lines::Binary => Span::styled("binary", t.dim),
+            Lines::TooLarge => Span::styled("too large to count", t.dim),
+            Lines::NotText => Span::styled("not text", t.dim),
+            Lines::NotGiven => Span::styled("no count from GitHub", t.dim),
+        }
+    }
+
+    fn line(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let Some(c) = &self.compare else {
+            return Line::default();
+        };
+        match row {
+            Row::Base => {
+                let n = c.base_files().count() as u64;
+                // A directory the base alone changed folds unread.
+                let dirs = c.base_files().any(|i| c.files[i].dir);
+                let what = if dirs {
+                    plural(n, "path", "paths")
+                } else {
+                    plural(n, "file", "files")
+                };
+                let (mark, key) = if self.base_open {
+                    (t.icons.unfolded, "h folds")
+                } else {
+                    (t.icons.folded, "l unfolds")
+                };
+                let text = format!(" {mark} {what} changed only by the new base · {key}");
+                Line::styled(fit(&text, cols, t.icons.ellipsis), t.dim)
+            }
+            Row::File(i) | Row::BaseFile(i) => {
+                let f = &c.files[i];
+                let base = matches!(row, Row::BaseFile(_));
+                let lines = if base {
+                    Span::raw("")
+                } else {
+                    self.lines_span(c, i, ctx)
+                };
+                let tail = self.threads_tail(&f.path, ctx);
+                let pad = if base { "   " } else { " " };
+                let letter = f.status.letter();
+                let mut path = clean(&f.path);
+                if let Some(old) = &f.previous_path {
+                    path = format!("{} {} {path}", clean(old), t.icons.crumb);
+                }
+                if f.dir {
+                    path.push('/');
+                }
+                // Room for the path: the row less its marks, counts and
+                // threads, with a gap before each.
+                let lines_w = width(&lines.content);
+                let tail_w = width(&tail.0);
+                let fixed = pad.len() + 2 + if lines_w > 0 { lines_w + 2 } else { 0 };
+                let room = cols.saturating_sub(fixed + if tail_w > 0 { tail_w + 2 } else { 0 });
+                let path = fit_middle(&path, room.max(8), t.icons.ellipsis);
+                let style = if base { t.dim } else { Style::default() };
+                let mut lead = vec![
+                    Span::styled(format!("{pad}{letter} "), t.dim),
+                    Span::styled(path, style),
+                ];
+                if lines_w > 0 {
+                    lead.push(Span::raw("  "));
+                    lead.push(lines);
+                }
+                with_tail(lead, tail, cols, ctx)
+            }
+        }
+    }
+
+    /// The page `o` opens: the change between the two heads (two dots).
+    fn page(&self) -> Page {
+        Page::Range {
+            repo: self.pr.pr_ref.full_name.clone(),
+            from: self.a.head.clone(),
+            to: self.b.head.clone(),
+        }
+    }
+
+    fn is_mine(&self, id: &ngt_proto::PrId, a: &str, b: &str) -> bool {
+        *id == self.pr.id && a == self.a.head && b == self.b.head
+    }
+}
+
+/// `lead` then `tail` at the right end of `cols`.
+fn with_tail(
+    lead: Vec<Span<'static>>,
+    tail: (String, Style),
+    cols: usize,
+    ctx: &Ctx<'_>,
+) -> Line<'static> {
+    let tail_w = width(&tail.0);
+    let room = cols.saturating_sub(tail_w + if tail_w > 0 { 2 } else { 0 });
+    let mut used = 0;
+    let mut spans = Vec::new();
+    for s in lead {
+        let w = width(&s.content);
+        if used + w <= room {
+            used += w;
+            spans.push(s);
+        } else {
+            let left = room - used;
+            if left > 0 {
+                spans.push(Span::styled(
+                    fit(&s.content, left, ctx.theme.icons.ellipsis),
+                    s.style,
+                ));
+                used = room;
+            }
+            break;
+        }
+    }
+    if tail_w > 0 && cols > tail_w {
+        spans.push(Span::raw(" ".repeat(cols - used - tail_w)));
+        spans.push(Span::styled(tail.0, tail.1));
+    }
+    Line::from(spans)
+}
+
+impl Component for CompareView {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn crumb(&self) -> Option<String> {
+        Some(self.range_label())
+    }
+
+    fn shows_its_ref(&self) -> bool {
+        true
+    }
+
+    fn chosen_pr(&self) -> Option<&PrSummary> {
+        Some(&self.pr)
+    }
+
+    fn reopen(&self) -> Option<Command> {
+        Some(Command::Compare {
+            id: self.pr.id.clone(),
+            a: self.a.head.clone(),
+            b: self.b.head.clone(),
+            refresh: false,
+        })
+    }
+
+    fn on_leave(&self) -> Option<Command> {
+        Some(Command::CompareLeft(self.pr.id.clone()))
+    }
+
+    fn keymap(&self) -> &'static [Entry] {
+        KEYS
+    }
+
+    fn available(&self, index: usize) -> bool {
+        match index {
+            MOVE | ENDS | ENTER => !self.rows.is_empty(),
+            FOLD => self.rows.contains(&Row::Base),
+            _ => true,
+        }
+    }
+
+    fn take_message(&mut self) -> Option<Message> {
+        self.message.take()
+    }
+
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        // A compare of two commits never changes: the age shown is the
+        // threads'.
+        Fresh {
+            at_ms: self.compare.as_ref().and(self.detail_at_ms),
+            reading: self.reading || self.counting,
+            connecting: false,
+            failed: (self.error.is_some() || self.count_error.is_some())
+                .then_some(super::status::READ_FAILED),
+            stale_after_ms: super::pr_list::STALE_AFTER_MS,
+            ended_ms: None,
+            no_age: self.detail_at_ms.is_none().then_some("threads not read"),
+            no_age_short: self.detail_at_ms.is_none().then_some("threads not read"),
+        }
+        .line(ctx)
+    }
+
+    fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
+        let last = self.rows.len().saturating_sub(1);
+        match (index, key.code) {
+            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
+            (MOVE, _) => self.sel = (self.sel + 1).min(last),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
+            (ENDS, _) => self.sel = last,
+            (ENTER, _) => match self.rows.get(self.sel) {
+                Some(Row::Base) => self.fold_base(!self.base_open),
+                Some(Row::File(_) | Row::BaseFile(_)) => {
+                    self.message = Some(Message::info("the line diff between versions comes next"));
+                }
+                None => {}
+            },
+            (FOLD, KeyCode::Char('l') | KeyCode::Right) => self.fold_base(true),
+            (FOLD, _) => self.fold_base(false),
+            (READ, _) => {
+                self.reading = true;
+                self.error = None;
+                self.count_error = None;
+                return Action::Send(Command::Compare {
+                    id: self.pr.id.clone(),
+                    a: self.a.head.clone(),
+                    b: self.b.head.clone(),
+                    refresh: true,
+                });
+            }
+            (BROWSE, _) => return Action::Send(Command::Browse(self.page())),
+            _ => return Action::None,
+        }
+        Action::Consumed
+    }
+
+    fn update(&mut self, event: &AppEvent) {
+        match event {
+            Update::Compare {
+                id,
+                a,
+                b,
+                compare,
+                reading,
+                counting,
+                slow,
+                budget_reached,
+            } if self.is_mine(id, a, b) => {
+                self.reading = *reading;
+                self.counting = *counting;
+                self.slow = slow.iter().copied().collect();
+                self.budget_reached = *budget_reached;
+                if !*reading && compare.is_some() {
+                    self.error = None;
+                }
+                if *counting {
+                    self.count_error = None;
+                }
+                if compare.is_some() {
+                    self.compare.clone_from(compare);
+                }
+                self.lay_out();
+            }
+            Update::CompareFailed {
+                id,
+                a,
+                b,
+                message,
+                counting,
+            } if self.is_mine(id, a, b) => {
+                if *counting {
+                    self.counting = false;
+                    self.count_error = Some(message.clone());
+                } else {
+                    self.reading = false;
+                    self.error = Some(message.clone());
+                }
+            }
+            Update::Pr(pr) if pr.summary.id == self.pr.id => {
+                self.pr = pr.summary.clone();
+                if let Some(d) = &pr.detail {
+                    self.take_detail(d);
+                    self.place_threads();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        let cols = usize::from(area.width.max(1));
+        let head: Vec<Line<'static>> = self
+            .header(ctx)
+            .iter()
+            .flat_map(|l| wrap_line(l, cols))
+            .collect();
+        let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
+        let [top, body] =
+            Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
+        frame.render_widget(Paragraph::new(head), top);
+        let height = usize::from(body.height);
+        if height == 0 {
+            return;
+        }
+        let t = ctx.theme;
+        if self.rows.is_empty() {
+            if self.compare.is_some() {
+                let text = format!(
+                    " no file differs between {} and {}",
+                    self.a.label, self.b.label
+                );
+                frame.render_widget(Paragraph::new(Line::styled(text, t.dim)), body);
+            }
+            return;
+        }
+        let sel = self.sel.min(self.rows.len() - 1);
+        let mut top_row = self.top.get().min(self.rows.len() - 1);
+        if sel < top_row {
+            top_row = sel;
+        } else if sel >= top_row + height {
+            top_row = sel + 1 - height;
+        }
+        self.top.set(top_row);
+        let end = (top_row + height).min(self.rows.len());
+        let lines: Vec<Line<'static>> = (top_row..end)
+            .map(|i| {
+                let line = self.line(self.rows[i], cols, ctx);
+                if i == sel {
+                    line.style(t.selected)
+                } else {
+                    line
+                }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), body);
+        ctx.select_row(body, sel - top_row);
+    }
+}

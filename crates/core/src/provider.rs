@@ -282,6 +282,15 @@ pub trait Provider {
         started_ms: i64,
     ) -> impl Future<Output = Result<crate::xray::CommitList>> + Send;
 
+    /// Compare two versions of a PR (NEX-233): the paths that differ
+    /// between their heads, how they relate, and line counts where the
+    /// host gives them. `started_ms` is when the read started.
+    fn compare_versions(
+        &self,
+        ask: &crate::xray::compare::Ask,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::xray::compare::Compare>> + Send;
+
     /// The files one commit of a repo changes (NEX-33), up to the host's
     /// cap (`xray::MAX_COMMIT_FILES`). `started_ms` is when the read
     /// started.
@@ -561,6 +570,14 @@ impl<P: Provider> Provider for Guarded<P> {
         started_ms: i64,
     ) -> impl Future<Output = Result<crate::xray::CommitList>> + Send {
         self.inner.pr_commits(node_id, started_ms)
+    }
+
+    fn compare_versions(
+        &self,
+        ask: &crate::xray::compare::Ask,
+        started_ms: i64,
+    ) -> impl Future<Output = Result<crate::xray::compare::Compare>> + Send {
+        self.inner.compare_versions(ask, started_ms)
     }
 
     fn commit_files(

@@ -1217,6 +1217,24 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   detail's read time: positions shift under one head after a retarget.
 - `serde_json::Value`'s `Display` ignores width and alignment:
   `format!("{:>3}", v["n"])` does not pad. Take the number out first.
+- A REST compare's page 2 (`compare/{a}...{b}?per_page=1&page=2`)
+  holds `status`, `ahead_by`, `behind_by` and `merge_base_commit` but no
+  `files` (only page 1 has them: up to 300 files, 2.7 MB on big repos),
+  also when page 2 has no commit. Undocumented: a fixture and the weekly
+  contract guard it, and ngt falls back to page 1 (NEX-233). A head that
+  is its own merge base is in the base (a merged PR): its base is not
+  known. github.com's web compare takes two dots (`compare/a..b`), as
+  its own force-push links do. The merge base's tree is in the answer
+  (`merge_base_commit.commit.tree.sha`). To tell a new base's files from
+  a PR's, walk the four trees (each head and its merge base) together:
+  a directory where each head holds its merge base's tree is the base's
+  alone and needs no read. On ratatui#1997 that gave the PR's 6 files
+  and 42 base paths (19 whole directories) with no path lookups. A
+  submodule reads as `null` from `object(expression:)`, as an absent
+  path does: read tree entries (`type: commit`) instead (#277 review).
+- GitHub's compare and commit files give a binary 0 added, 0 removed
+  and no `patch` (microsoft/vscode d412f89). That is no count, not "no
+  change"; a rename with no change has no patch and 0/0 too.
 - The CLI's `FakeGitHub` (`crates/ngt/tests/cli.rs`) tells requests
   apart by their query and variables; a new query with an `id`
   variable is answered as the write context until it gets its own kind.
