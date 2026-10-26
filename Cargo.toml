@@ -18,8 +18,10 @@ license = "UNLICENSED"   # Licence is an open decision. See docs/handoff-brief.m
 repository = "https://github.com/torbenlabs97/next-gen-tui"
 publish = false
 
-# Dependencies are added here by the PR that first uses them, copied exactly
-# from the approved list in docs/adr/0011-binary-grammar-and-foundations.md.
+# Dependencies are added here by the PR that first uses them, with the
+# features of the approved list in docs/adr/0011-binary-grammar-and-foundations.md.
+# A version names the major only (the minor for 0.x); Cargo.lock holds the
+# exact version. A patch floor needs a comment that says why (ADR 0011).
 # cargo-shear fails CI on any unused entry.
 [workspace.dependencies]
 ngt-core = { path = "crates/core" }
@@ -29,48 +31,48 @@ ngt-cli = { path = "crates/cli" }
 ngt-tui = { path = "crates/tui" }
 ngt-mcp = { path = "crates/mcp" }
 
-clap = { version = "4.6.7", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
-shlex = "2.0.1"
-serde = { version = "1.0", features = ["derive"] }
-toml = { version = "1.1.6", default-features = false, features = ["std", "serde", "parse"] }
-serde_ignored = "0.1.14"
-thiserror = "2.0.21"
-serde_json = "1.0"
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+shlex = "2"
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
+serde_ignored = "0.1"
+thiserror = "2"
+serde_json = "1"
 # Never `preserve_order`: it would turn it on in serde_json and change the key order of every agent record (ADR 0025).
-schemars = { version = "1.2.2", default-features = false, features = ["derive", "std"] }
-rusqlite = { version = "0.40.2", features = ["bundled"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "json", "system-proxy"] }
+schemars = { version = "1", default-features = false, features = ["derive", "std"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "json", "system-proxy"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }  # >= 0.23.46: RUSTSEC-2026-0285, -0346 to -0349
-secrecy = "0.10.3"
-tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal"] }
-tracing = { version = "0.1.44", default-features = false, features = ["std"] }
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "registry"] }  # >= 0.3.20: RUSTSEC-2025-0055
+secrecy = "0.10"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.20", default-features = false, features = ["std", "fmt", "registry"] }  # >= 0.3.20: RUSTSEC-2025-0055
 
 # UI (ADR 0001). ratatui without its default widget and macro extras.
-ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
-crossterm = { version = "0.29.0", features = ["event-stream"] }
-futures-core = { version = "0.3.31", default-features = false, features = ["std"] }  # ADR 0012
-tui-input = { version = "0.15.4", default-features = false }  # ADR 0018: editing core only
-jiff = "0.2.37"  # ADR 0020: local times in views
-similar = { version = "2.7.0", default-features = false }  # ADR 0021: word-level diff
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+futures-core = { version = "0.3", default-features = false, features = ["std"] }  # ADR 0012
+tui-input = { version = "0.15", default-features = false }  # ADR 0018: editing core only
+jiff = "0.2"  # ADR 0020: local times in views
+similar = { version = "2", default-features = false }  # ADR 0021: word-level diff
 # ADR 0022: diff syntax colour. Pure Rust regex (no C); two-face adds bat's syntaxes.
-syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
-two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"] }
+syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 # ADR 0027: PR descriptions. No default features: no HTML writer, no getopts.
-pulldown-cmark = { version = "0.13.4", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false }
 # ADR 0028: `ngt mcp`. The server over stdio only; no macros, no HTTP.
-rmcp = { version = "3.7.0", default-features = false, features = ["server", "transport-io"] }
+rmcp = { version = "3", default-features = false, features = ["server", "transport-io"] }
 
 # Tests only
-insta = { version = "1.48.0", features = ["json"] }
-wiremock = "0.6.5"
+insta = { version = "1", features = ["json"] }
+wiremock = "0.6"
 # Speed gates and terminal tests (ADR 0014).
-gungraun = "0.20.0"
+gungraun = "0.20"
 # Crates add the features they use: `process` in the TUI (ADR 0016),
 # `pty` and `termios` in tests (ADR 0014).
-rustix = { version = "1.1.5", default-features = false, features = ["std"] }
-vt100 = "0.16.2"
-proptest = { version = "1.11.0", default-features = false, features = ["std"] }  # ADR 0023
+rustix = { version = "1", default-features = false, features = ["std"] }
+vt100 = "0.16"
+proptest = { version = "1", default-features = false, features = ["std"] }  # ADR 0023
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

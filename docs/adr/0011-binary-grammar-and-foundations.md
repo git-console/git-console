@@ -3,6 +3,7 @@
 Date: 2026-09-24
 Status: Accepted 2026-09-24. One binary by the founder (NEX-16); dependencies
 after vetting (`docs/research/engineering/13-dependency-vetting.md`).
+Amended 2026-10-26: versions name the major only, see the note at the end.
 
 ## Context
 The skeleton has two binaries (`ngt`, `ngt-cli`). The brief wants one command
@@ -47,7 +48,8 @@ Not used, and banned in `deny.toml`: anyhow, tracing-appender,
 rusqlite_migration, color-eyre, human-panic. Advisory floors: anyhow (unused),
 tracing-subscriber ≥ 0.3.20, rustls ≥ 0.23.45.
 
-Approved entries for `[workspace.dependencies]` (copy exactly when first used):
+Approved entries for `[workspace.dependencies]` (copy exactly when first used;
+since 2026-10-26 the version names the major only, see the note at the end):
 
 ```toml
 # UI (ADR 0001)
@@ -103,3 +105,17 @@ Details: `docs/research/engineering/11-binary-grammar-config-errors-logging.md`,
 - The brief's exit code list and DB access line change when accepted.
 - Measured: 193 crates (213 with dev), clean release build about 40 s,
   dominated by the bundled SQLite build script.
+
+## Amended 2026-10-26: versions name the major only
+A version in `[workspace.dependencies]` names the major version only, or the
+minor for a 0.x crate: `tokio = "1"`, `rusqlite = "0.40"`. Cargo reads
+`"0.40.2"` as `>=0.40.2, <0.41`. A patch number was never a pin, only a
+floor that nothing checked. Dependabot moves versions inside that range in
+`Cargo.lock` only, so the floors went stale: jiff said 0.2.37 and shipped
+0.2.38. `Cargo.lock` holds the exact versions. CI builds with `--locked`, and
+dist builds from the lockfile.
+
+A patch floor stays only with a comment that says why: an advisory (rustls
+≥ 0.23.46, tracing-subscriber ≥ 0.3.20) or an API that a point release added.
+The versions in the approved lists of the ADRs are the versions that were
+vetted. Copy their features; write the version in the form above.

@@ -140,6 +140,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - Do not add a dependency without an ADR. Approved crates, versions and features
   are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022, 0023, 0025, 0027, 0028); add an entry to `[workspace.dependencies]`
   only in the PR that first uses it. cargo-shear fails on unused entries.
+  A version names the major only, or the minor for 0.x (`tokio = "1"`,
+  `rusqlite = "0.40"`); `Cargo.lock` holds the exact version. A patch
+  floor needs a comment with its reason, such as an advisory (ADR 0011).
 - Docs are part of the product. When behaviour, contracts, setup or scope change,
   update the canonical doc in the same change. One canonical doc per topic; merge
   or remove duplicates. If implementation supersedes a plan, update the plan or
