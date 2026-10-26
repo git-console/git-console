@@ -1359,6 +1359,7 @@ Local git operations (use lazygit/gitui), deployment control, AI review quality,
 terminal image protocols in v1, any paid tier for the TUI.
 
 ## Contribution policy
-Disclose AI assistance in the PR description and with an `Assisted-by:` trailer.
+Disclose AI assistance in the PR description and with a `Co-authored-by:`
+trailer for the AI tool (founder decision 2026-10-26, NEX-226).
 Every line in a PR must be explainable by its author. PRs not tied to an
 accepted issue are closed by default.

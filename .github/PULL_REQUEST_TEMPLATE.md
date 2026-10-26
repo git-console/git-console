@@ -13,4 +13,4 @@ NEX-
 - [ ] No secrets, no untrusted host text executed, no I/O on the render path
 
 ## AI assistance
-State what AI tools were used, or "none". Commits carry an `Assisted-by:` trailer.
+State what AI tools were used, or "none". Commits carry a `Co-authored-by:` trailer for the AI tool.

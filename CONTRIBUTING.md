@@ -20,8 +20,9 @@ place when it opens.
 7. Open a PR. Fill in the template.
 
 ## AI assistance policy
-- Disclose AI assistance in the PR description and add an `Assisted-by:` trailer
-  to commits, for example `Assisted-by: Claude Code`.
+- Disclose AI assistance in the PR description and add a `Co-authored-by:`
+  trailer for the AI tool to each commit it helped with, for example
+  `Co-authored-by: Claude <noreply@anthropic.com>`.
 - You must be able to explain every line in your PR.
 - Fully AI-generated PRs not tied to an accepted issue are closed without review.
 - Repeat low-quality submissions are blocked.
