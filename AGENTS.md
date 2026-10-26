@@ -107,6 +107,11 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   notice a changed `clippy.toml`: touch a source file before rerunning clippy.
   `#[tokio::test]` expands to `block_on`, so a TUI test module needs
   `#[allow(clippy::disallowed_methods)]`.
+- `print!`, `println!`, `eprint!`, `eprintln!` and `dbg!` fail clippy
+  outside tests (workspace lints). Tests may print (`allow-print-in-tests`),
+  but a helper in `tests/` that is not a `#[test]` needs an allow. Clippy
+  reads only the nearest `clippy.toml`: an option for every crate goes into
+  the root file and into `crates/tui/clippy.toml`.
 - The TUI draws only through `terminal::draw_synced`, which wraps each frame in
   synchronized output markers. ratatui does not send them.
 - New CLI command: golden JSON test, exit codes documented, readable `--help`.

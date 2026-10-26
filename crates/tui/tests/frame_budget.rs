@@ -6,6 +6,9 @@
 //! Release builds only: unoptimized ratatui is about 13x slower. CI runs it
 //! with `cargo test --release`.
 
+// The budget helpers print the times they measure, also when a test passes.
+#![allow(clippy::print_stderr)]
+
 #[path = "support/doctor.rs"]
 mod doctor_fixture;
 #[path = "support/queue.rs"]

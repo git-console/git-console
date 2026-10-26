@@ -17,3 +17,6 @@ disallowed-methods = [
     { path = "std::sync::Mutex::lock", reason = "waiting on a lock can stall a frame; post an event instead" },
     { path = "crossterm::terminal::supports_keyboard_enhancement", reason = "waits 2 s when the terminal does not answer; use terminal::send_probe and read_probe (NEX-78)" },
 ]
+
+# Tests may print, as in the root clippy.toml.
+allow-print-in-tests = true

@@ -1,0 +1,4 @@
+# Tests may print timings and notes; other code may not (the print lints in
+# Cargo.toml). Clippy reads the nearest clippy.toml only, so
+# crates/tui/clippy.toml repeats this line.
+allow-print-in-tests = true
