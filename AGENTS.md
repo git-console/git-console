@@ -114,6 +114,25 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   the root file and into `crates/tui/clippy.toml`.
 - The TUI draws only through `terminal::draw_synced`, which wraps each frame in
   synchronized output markers. ratatui does not send them.
+- New popup or menu: it opens on the row it last had chosen (NEX-246).
+  Keep a `popup::Memory` in the view that owns it (`Memories` when its
+  rows depend on a scope: a PR, a kind of view), `keep` the row's key
+  and place at every close (Esc too: `Step::Closed` carries the row)
+  and open with `find`. Key by what the row is (a path, a node ID, a
+  value), never its place; `find` falls back to the place, clamped.
+  Typed text never comes back. A popup whose rows write or copy (the
+  `a` thread menu, the reviewer picker, the copy menu, the `c` version
+  picker) is safer: it keeps a memory per target (thread, PR), opens
+  with `find_key` only and else on its first row (or its documented
+  default), never on a row in the gone one's place: after a resolve,
+  unresolve sits where resolve was, and `a` Enter `y` undid it in
+  review. The copy menu keeps only a real copy (Enter), not Esc. The
+  app owns the help's and the copy menu's memory (per kind of view),
+  the reviewer picker's (per PR) and the diff file picker's (per PR,
+  the newest `PRS_KEPT`, shared with each diff through
+  `Component::share_file_picks`); an account switch clears them. Not
+  used: `s` opens on the order on screen; completion popups follow the
+  typed text; the file tree has no cursor (it marks the file in view).
 - New CLI command: golden JSON test, exit codes documented, readable `--help`.
 - End-to-end tests run the real binary (`CARGO_BIN_EXE_ngt`) with a cleared
   environment and temporary `NGT_*_DIR`s; see `crates/ngt/tests/cli.rs`.

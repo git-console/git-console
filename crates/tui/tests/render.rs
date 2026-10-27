@@ -9822,6 +9822,433 @@ mod navigation {
     }
 }
 
+/// NEX-246: a picker or menu opened again starts on the row it last had
+/// chosen, found by its key; when that item is gone, on the nearest row.
+/// The typed text does not come back.
+mod reopen {
+    use super::*;
+    use ngt_core::diff::rows::DiffRows;
+    use ngt_core::review::{Reviewer, WriteKind};
+
+    /// The text of each run of reverse-video cells: the chosen rows.
+    fn chosen(h: &Harness) -> Vec<String> {
+        let (w, rows) = (120u16, 40u16);
+        let drawn = h.drawn(w, rows);
+        let buf = drawn.buffer();
+        let mut runs = Vec::new();
+        for y in 0..rows {
+            let mut run = String::new();
+            for x in 0..w {
+                let cell = &buf[(x, y)];
+                if cell.modifier.contains(ratatui::style::Modifier::REVERSED) {
+                    run.push_str(cell.symbol());
+                } else if !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
+            }
+            if !run.is_empty() {
+                runs.push(run);
+            }
+        }
+        runs
+    }
+
+    fn is_chosen(h: &Harness, text: &str) -> bool {
+        chosen(h).iter().any(|r| r.contains(text))
+    }
+
+    /// A chosen row that says only `word`: a menu's row, not a longer
+    /// line that holds the word.
+    fn chosen_row(h: &Harness, word: &str) -> bool {
+        chosen(h).iter().any(|r| r.trim() == word)
+    }
+
+    /// The diff of the list's PR number `row` (from 0), with `files`.
+    fn diff_of_row(h: &mut Harness, row: usize, files: Vec<ngt_core::diff::FileDiff>) {
+        let _ = commands_of(h);
+        h.press(KeyCode::Char('d'));
+        let id = commands_of(h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("d asks for the diff");
+        assert_eq!(id, queue()[row].id);
+        answer_diff(h, id, files);
+    }
+
+    fn answer_diff(h: &mut Harness, id: PrId, files: Vec<ngt_core::diff::FileDiff>) {
+        let mut diff = diff_view::sample();
+        diff.files_total = files.len() as u64;
+        diff.files = files;
+        h.app.update(&Update::Diff {
+            id,
+            diff: std::sync::Arc::new(DiffRows::new(diff)),
+            current: true,
+        });
+    }
+
+    /// The founder's case: `f`, down to a file, close; `f` again starts
+    /// on that file, also in the diff of the same PR opened again. The
+    /// diff of another PR starts on its first file.
+    #[test]
+    fn the_file_picker_reopens_on_its_file() {
+        let files = diff_view::sample().files;
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        diff_of_row(&mut h, 0, files.clone());
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "src/session.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "fixtures/big.json"), "{:?}", chosen(&h));
+        // A typed choice: the file comes back, its text does not.
+        type_text(&mut h, "lock");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('f'));
+        let screen = h.screen(120, 40);
+        assert!(screen.contains("src/session.rs"), "unfiltered: {screen}");
+        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+
+        // Leave the diff, and open the same PR's diff again.
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), 1);
+        diff_of_row(&mut h, 0, files.clone());
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+
+        // A new push removed the file: the nearest row, the last now.
+        let mut fewer = files.clone();
+        fewer.retain(|f| f.path != "src/lock.rs");
+        answer_diff(&mut h, queue()[0].id.clone(), fewer);
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "assets/logo.png"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+
+        // Another PR's diff starts at the top.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('j'));
+        diff_of_row(&mut h, 1, files);
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "src/session.rs"), "{:?}", chosen(&h));
+    }
+
+    /// The founder's flows from the PR view: Enter on a file in the
+    /// picker (the diff jumps there), `f` again; then Esc to the PR view,
+    /// `d` for the same diff, `f`: the picker opens on that file.
+    #[test]
+    fn the_file_picker_reopens_from_the_pr_view() {
+        let mut h = diff_view::diff_open(IconSet::Unicode);
+        h.press(KeyCode::Char('f'));
+        for _ in 0..4 {
+            h.press(KeyCode::Down);
+        }
+        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Enter);
+        assert!(!h.screen(120, 40).contains("type to filter"), "closed");
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "Pull request");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('d'));
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("d asks for the diff");
+        answer_diff(&mut h, id, diff_view::sample().files);
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+    }
+
+    /// The PR with its head at the diff's, its first thread changed.
+    fn pr(change: impl Fn(&mut ThreadRecord)) -> PrView {
+        let mut v = with_detail(MIN);
+        v.summary.details.as_mut().unwrap().head_sha = Some(diff_view::sample().head_oid);
+        change(&mut v.detail.as_mut().unwrap().threads[0]);
+        v
+    }
+
+    /// The diff's `a` menu opens on the write it last had chosen on the
+    /// thread. When the thread no longer offers it, on reply: never the
+    /// write in its place (unresolve after a resolve).
+    #[test]
+    fn the_thread_menu_reopens_on_its_write() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(pr(|_| {}))));
+        diff_of_row(&mut h, 0, diff_view::sample().files);
+        let _ = h.screen(80, 24);
+        h.press(KeyCode::Char('a'));
+        assert!(chosen_row(&h, "reply"), "{:?}", chosen(&h));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('a'));
+        assert!(chosen_row(&h, "resolve"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        // Resolved on GitHub: unresolve is in resolve's place, but the
+        // menu opens on reply.
+        h.app.update(&Update::Pr(Box::new(pr(|th| {
+            th.is_resolved = true;
+            th.viewer_can_resolve = Some(false);
+            th.viewer_can_unresolve = Some(true);
+        }))));
+        h.press(KeyCode::Char('a'));
+        assert!(chosen_row(&h, "reply"), "{:?}", chosen(&h));
+    }
+
+    /// The list's `f` opens on the facet it last had chosen; the typed
+    /// text does not come back; a facet gone after a sync gives the
+    /// nearest row.
+    #[test]
+    fn facets_reopen_on_their_word() {
+        let mut h = facets("");
+        let first = chosen(&h);
+        for _ in 0..3 {
+            h.press(KeyCode::Down);
+        }
+        let moved = chosen(&h);
+        assert_ne!(moved, first);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('f'));
+        assert_eq!(chosen(&h), moved);
+        h.press(KeyCode::Esc);
+
+        let mut h = facets("dependencies");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('f'));
+        let screen = h.screen(120, 40);
+        assert!(screen.contains("org  7"), "unfiltered: {screen}");
+        assert!(is_chosen(&h, "dependencies  1"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+
+        // The last facet chosen; a sync leaves fewer: the last again.
+        let one = || {
+            let mut view = normal();
+            view.prs.truncate(1);
+            view
+        };
+        let mut h = facets("");
+        for _ in 0..40 {
+            h.press(KeyCode::Down);
+        }
+        h.press(KeyCode::Esc);
+        h.app.update(&Update::Section(one()));
+        h.press(KeyCode::Char('f'));
+        let mut last = Harness::new(IconSet::Unicode).with(one());
+        last.press(KeyCode::Char('f'));
+        for _ in 0..40 {
+            last.press(KeyCode::Down);
+        }
+        assert_eq!(chosen(&h), chosen(&last));
+    }
+
+    /// The PR view's outline opens on the thread it last had chosen.
+    #[test]
+    fn the_outline_reopens_on_its_thread() {
+        let mut h = opened_with(readable_pr::rich());
+        h.press(KeyCode::Char('t'));
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('t'));
+        assert!(is_chosen(&h, "src/lock.rs:2 · jdoe"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        // The thread is gone: the row in its place.
+        let mut fewer = readable_pr::rich();
+        fewer
+            .detail
+            .as_mut()
+            .unwrap()
+            .threads
+            .retain(|th| th.node_id != "T_4");
+        h.app.update(&Update::Pr(Box::new(fewer)));
+        h.press(KeyCode::Char('t'));
+        assert!(is_chosen(&h, "src/client.rs:12"), "{:?}", chosen(&h));
+        // A typed choice: the thread comes back, the text does not.
+        type_text(&mut h, "old");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('t'));
+        assert!(h.screen(120, 40).contains("src/session.rs:84"));
+        assert!(is_chosen(&h, "src/old.rs:7"), "{:?}", chosen(&h));
+    }
+
+    /// `c` in `:xray pr` opens on the version it last had chosen from
+    /// the same version; from another version, where it always did (the
+    /// version before), even when the kept one is offered there.
+    #[test]
+    fn the_version_picker_reopens_on_its_version() {
+        let mut h = xray_view::compare::picker(IconSet::Unicode);
+        assert!(is_chosen(&h, "v2 "), "{:?}", chosen(&h));
+        h.press(KeyCode::Char('k'));
+        assert!(is_chosen(&h, "v1 "), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('c'));
+        assert!(is_chosen(&h, "v1 "), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+
+        // From v1: the group after v2 chosen, closed.
+        let mut h = xray_view::versioned_tree(IconSet::Unicode);
+        h.press(KeyCode::Char('g'));
+        h.press(KeyCode::Char('c'));
+        assert!(is_chosen(&h, "v2 "), "{:?}", chosen(&h));
+        h.press(KeyCode::Char('j'));
+        assert!(is_chosen(&h, "after v2"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        // From v2: the group is offered too, but v1 (before) is chosen.
+        let mut steps = 0;
+        while !chosen(&h).iter().any(|r| r.contains("v2 ")) {
+            h.press(KeyCode::Char('j'));
+            steps += 1;
+            assert!(steps < 10, "no v2 row: {}", h.screen(120, 40));
+        }
+        h.press(KeyCode::Char('c'));
+        assert!(is_chosen(&h, "v1 "), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        // From v1 again: its own choice.
+        h.press(KeyCode::Char('g'));
+        h.press(KeyCode::Char('c'));
+        assert!(is_chosen(&h, "after v2"), "{:?}", chosen(&h));
+    }
+
+    /// The help opens on the key it last had chosen in this kind of
+    /// view, without the typed text; in another kind, on its first row.
+    #[test]
+    fn the_help_reopens_on_its_key() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('?'));
+        let first = chosen(&h);
+        for _ in 0..3 {
+            h.press(KeyCode::Down);
+        }
+        let moved = chosen(&h);
+        assert_ne!(moved, first);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('?'));
+        assert_eq!(chosen(&h), moved);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "sync");
+        assert!(is_chosen(&h, "r          sync"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('?'));
+        assert!(is_chosen(&h, "r          sync"), "{:?}", chosen(&h));
+        assert!(h.screen(120, 40).contains("first/last"), "unfiltered");
+        h.press(KeyCode::Esc);
+        // The PR view: its own first row.
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('?'));
+        let mut fresh = Harness::new(IconSet::Unicode).with(normal());
+        fresh.press(KeyCode::Enter);
+        fresh.press(KeyCode::Char('?'));
+        assert_eq!(chosen(&h), chosen(&fresh));
+    }
+
+    /// `y` opens on what it last copied in this kind of view: a look
+    /// closed with Esc is not kept. In another kind, on the URL.
+    #[test]
+    fn the_copy_menu_reopens_on_its_row() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('y'));
+        assert!(is_chosen(&h, "URL "), "{:?}", chosen(&h));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('y'));
+        assert!(is_chosen(&h, "URL "), "Esc keeps nothing: {:?}", chosen(&h));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert!(is_chosen(&h, "ref "), "{:?}", chosen(&h));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        let copied: Vec<_> = commands_of(&mut h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Copy { what, .. } => Some(what),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(copied, [ngt_core::session::CopyWhat::Label]);
+        h.press(KeyCode::Char('y'));
+        assert!(is_chosen(&h, "ref "), "{:?}", chosen(&h));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('y'));
+        assert!(is_chosen(&h, "ref "), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('y'));
+        assert!(is_chosen(&h, "URL "), "{:?}", chosen(&h));
+    }
+
+    /// `R` opens on the reviewer last chosen for this PR; one no longer
+    /// offered gives the first row, never another person in its place.
+    #[test]
+    fn the_reviewer_picker_reopens_on_its_reviewer() {
+        let r = |login: &str| Reviewer {
+            login: login.into(),
+            id: format!("U_{login}"),
+        };
+        let mut h = writes::loaded();
+        h.press(KeyCode::Char('R'));
+        writes::prepared(
+            &mut h,
+            writes::context(vec![r("lena"), r("jdoe"), r("max")]),
+        );
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('R'));
+        assert_eq!(
+            writes::prepared(
+                &mut h,
+                writes::context(vec![r("max"), r("lena"), r("jdoe")])
+            ),
+            WriteKind::RequestReview
+        );
+        assert!(chosen_row(&h, "jdoe (reviewed)"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('R'));
+        writes::prepared(&mut h, writes::context(vec![r("lena"), r("max")]));
+        assert!(chosen_row(&h, "lena (reviewed)"), "{:?}", chosen(&h));
+    }
+
+    /// Another account forgets what the old one's popups chose: the
+    /// same PR's diff starts its picker on the first file.
+    #[test]
+    fn another_account_forgets_the_file_picker() {
+        let files = diff_view::sample().files;
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        diff_of_row(&mut h, 0, files.clone());
+        h.press(KeyCode::Char('f'));
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        diff_of_row(&mut h, 0, files.clone());
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "fixtures/big.json"), "{:?}", chosen(&h));
+        h.press(KeyCode::Esc);
+        for label in ["other@github.com", "torben@github.com"] {
+            h.app.update(&Update::Account {
+                label: label.into(),
+                previous: None,
+            });
+        }
+        assert_eq!(h.app.depth(), 1);
+        h.app.update(&Update::Section(normal()));
+        diff_of_row(&mut h, 0, files);
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "src/session.rs"), "{:?}", chosen(&h));
+    }
+}
+
 /// NEX-158: `y` opens a menu of what to copy, the URL first; `Y` copies
 /// the ref at once.
 mod copy_menu {
@@ -9872,6 +10299,8 @@ mod copy_menu {
 
     /// Enter copies the chosen row: the URL first, so `y` Enter does what
     /// `y` did before. Each row says what it copies; Esc copies nothing.
+    /// Opened again, it starts on the row last chosen (NEX-246): each
+    /// row below is counted from a new menu.
     #[test]
     fn enter_copies_the_chosen_row() {
         let mut h = open(IconSet::Unicode);
@@ -9898,7 +10327,8 @@ mod copy_menu {
                 CopyWhat::Title("Fix token refresh race in session middleware".into()),
             ),
         ] {
-            h.press(KeyCode::Char('y'));
+            let mut h = open(IconSet::Unicode);
+            let _ = commands_of(&mut h);
             for _ in 0..downs {
                 h.press(KeyCode::Char('j'));
             }
@@ -12155,7 +12585,7 @@ mod xray_view {
         s
     }
 
-    fn versioned_tree(icons: IconSet) -> Harness {
+    pub(super) fn versioned_tree(icons: IconSet) -> Harness {
         let mut h = tree(icons);
         let id = with_detail(MIN).summary.id;
         h.app.update(&Update::Xray {

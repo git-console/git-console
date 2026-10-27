@@ -27,6 +27,7 @@
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -46,7 +47,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-use super::popup::{Choice, Filter, Look, Step, centred};
+use super::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred};
 use super::status::{Fresh, Message};
 use super::text::{clean, fit, fit_middle, visible, width, wrap};
 use super::{Component, Ctx};
@@ -349,6 +350,20 @@ const SPLIT_FROM: usize = 160;
 /// 45,000 rows of it help no reader, and `w` cuts it so h/l scroll it.
 const WRAP_ROWS: usize = 100;
 
+/// The `f` picker's last file (by path) for each of the newest
+/// `PRS_KEPT` PRs (NEX-246). The app owns it and shares it with
+/// each diff it opens: the diff of the same PR, opened again in the same
+/// run, starts its picker on that file.
+pub type FilePicks = Rc<RefCell<Memories<PrId, String>>>;
+
+/// A new [`FilePicks`].
+pub fn file_picks() -> FilePicks {
+    Rc::new(RefCell::new(Memories::new(PRS_KEPT)))
+}
+
+/// Threads whose `a` menu choice the diff keeps (NEX-246).
+const THREADS_KEPT: usize = 200;
+
 /// The `a` menu on a review thread (NEX-231): the writes the thread
 /// takes. Resolve or unresolve is in it only when GitHub allows it
 /// (`review::thread_refusal`).
@@ -470,7 +485,10 @@ pub struct DiffView {
     page: Cell<usize>,
     /// The `f` file picker: a filter over the files.
     picker: Option<Filter>,
-    /// The file tree is open (`t`, NEX-156).
+    /// The file the picker last had chosen, per PR (NEX-246).
+    picks: FilePicks,
+    /// The file tree is open (`t`, NEX-156). It has no chosen row of its
+    /// own: it marks the file in view.
     tree: bool,
     /// GitHub's Viewed marks, as the session last sent them (NEX-156).
     viewed: Option<Arc<ViewedFiles>>,
@@ -513,6 +531,9 @@ pub struct DiffView {
     node_id: Option<String>,
     /// The `a` menu, while it is open.
     menu: Option<ThreadMenu>,
+    /// The write the `a` menu last had chosen, per thread node ID
+    /// (NEX-246). Never carried to another thread.
+    menu_memory: Memories<String, WriteKind>,
 }
 
 impl DiffView {
@@ -545,6 +566,7 @@ impl DiffView {
             left: 0,
             page: Cell::new(20),
             picker: None,
+            picks: file_picks(),
             tree: false,
             viewed: None,
             file_viewed: Vec::new(),
@@ -565,6 +587,7 @@ impl DiffView {
             syntax: Cell::new(false),
             node_id: None,
             menu: None,
+            menu_memory: Memories::new(THREADS_KEPT),
         }
     }
 
@@ -1346,10 +1369,18 @@ impl DiffView {
         };
         let th = &self.list[k];
         self.chosen = Some(th.node_id.clone());
+        let items = thread_writes(th);
+        // The write last chosen on this thread, if it still takes it;
+        // else reply. Never a write in its place (NEX-246): after a
+        // resolve, unresolve sits where resolve was.
+        let at = self
+            .menu_memory
+            .find_key(&th.node_id, items.iter().copied())
+            .unwrap_or(0);
         self.menu = Some(ThreadMenu {
             thread: th.node_id.clone(),
-            items: thread_writes(th),
-            choice: Choice::default(),
+            items,
+            choice: Choice::at(at),
         });
     }
 
@@ -1361,6 +1392,12 @@ impl DiffView {
         };
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let n = menu.items.len();
+        let closes = matches!(key.code, KeyCode::Enter | KeyCode::Esc)
+            || (matches!(key.code, KeyCode::Char('q')) && !ctrl)
+            || (matches!(key.code, KeyCode::Char('c')) && ctrl);
+        if closes && let Some(i) = menu.choice.of(n) {
+            self.menu_memory.keep(menu.thread.clone(), menu.items[i], i);
+        }
         match key.code {
             KeyCode::Down | KeyCode::Char('j') if !ctrl => menu.choice.down(n),
             KeyCode::Up | KeyCode::Char('k') if !ctrl => menu.choice.up(),
@@ -1539,13 +1576,32 @@ impl DiffView {
             .collect()
     }
 
+    /// `f`: the picker opens on the file it last had chosen in this PR
+    /// (NEX-246), else on the first.
+    fn open_picker(&mut self) {
+        let at = self
+            .picks
+            .borrow()
+            .find(&self.pr.id, self.files().iter().map(|f| f.path.as_str()))
+            .unwrap_or(0);
+        self.picker = Some(Filter::at(Choice::at(at)));
+    }
+
     fn picker_key(&mut self, key: KeyEvent) -> Action {
         let Some(mut p) = self.picker.take() else {
             return Action::None;
         };
-        match p.key(key, |q| self.picked(q).len()) {
+        let step = p.key(key, |q| self.picked(q).len());
+        // Closed either way: keep the file it was on for the next `f`.
+        if let Step::Closed(row) | Step::Chosen(row) = step
+            && let Some(i) = row.and_then(|r| self.picked(p.query()).get(r).copied())
+        {
+            let path = self.files()[i].path.clone();
+            self.picks.borrow_mut().keep(self.pr.id.clone(), path, i);
+        }
+        match step {
             Step::Open => self.picker = Some(p),
-            Step::Closed => {}
+            Step::Closed(_) => {}
             Step::Chosen(row) => {
                 if let Some(at) = row
                     .and_then(|r| self.picked(p.query()).get(r).copied())
@@ -2702,6 +2758,10 @@ impl Component for DiffView {
         NAME
     }
 
+    fn share_file_picks(&mut self, picks: &FilePicks) {
+        self.picks = Rc::clone(picks);
+    }
+
     /// Colour still queued for this diff waits for nobody (NEX-169).
     fn on_leave(&self) -> Option<Command> {
         Some(Command::DiffLeft(self.id().clone()))
@@ -2847,9 +2907,7 @@ impl Component for DiffView {
             (HUNK, _) => self.jump_hunk(true),
             (FILE, KeyCode::Char('{')) => self.jump_file(false),
             (FILE, _) => self.jump_file(true),
-            (PICK, _) => {
-                self.picker = Some(Filter::default());
-            }
+            (PICK, _) => self.open_picker(),
             (TREE, _) => self.tree = !self.tree,
             (UNVIEWED, _) => self.next_unviewed(),
             (FOLD, _) => self.toggle_generated(),
@@ -4008,6 +4066,48 @@ mod tests {
         v.set_colours("1.rs", &[None, None]);
         v.came_back();
         assert_eq!(asked(&mut v), (names(&["0.rs"]), names(&["2.rs"])));
+    }
+
+    /// NEX-246: the `a` menu keeps its write per thread, by key only. A
+    /// resolve chosen on one thread never preselects resolve on another;
+    /// a thread that no longer offers it opens on reply.
+    #[test]
+    fn the_thread_menu_keeps_its_write_per_thread() {
+        let thread = |id: &str, path: &str| ThreadRecord {
+            node_id: id.into(),
+            path: path.into(),
+            line: Some(1),
+            original_line: None,
+            start_line: None,
+            diff_side: Some("RIGHT".into()),
+            is_resolved: false,
+            is_outdated: false,
+            comments: vec![],
+            comments_total: 0,
+            viewer_can_resolve: Some(true),
+            viewer_can_unresolve: Some(false),
+        };
+        let mut v = DiffView::new(pr(), &[thread("A", "a.rs"), thread("B", "c.rs")])
+            .with_node_id(Some("PR_1".into()));
+        v.set_diff(view().diff.unwrap(), true);
+        let open_on = |v: &mut DiffView, id: &str| {
+            v.chosen = Some(id.into());
+            v.open_menu();
+            let menu = v.menu.as_ref().expect("the menu opens");
+            assert_eq!(menu.thread, id);
+            menu.items[menu.choice.get()]
+        };
+        assert_eq!(open_on(&mut v, "A"), WriteKind::Reply);
+        press(&mut v, KeyCode::Char('j'));
+        press(&mut v, KeyCode::Esc);
+        assert_eq!(open_on(&mut v, "B"), WriteKind::Reply, "another thread");
+        press(&mut v, KeyCode::Esc);
+        assert_eq!(open_on(&mut v, "A"), WriteKind::Resolve);
+        press(&mut v, KeyCode::Esc);
+        v.list[0].is_resolved = true;
+        v.list[0].viewer_can_resolve = Some(false);
+        v.list[0].viewer_can_unresolve = Some(true);
+        assert_eq!(open_on(&mut v, "A"), WriteKind::Reply, "never unresolve");
     }
 
     /// NEX-156: a folder counts the threads of all its files.

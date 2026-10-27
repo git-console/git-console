@@ -17,6 +17,12 @@ same change as a key.
   release, and its old use prints a deprecation hint.
 - Every write asks first: the dialog shows what goes to GitHub, and only
   `y` sends it (ADR 0019).
+- A picker or menu opened again starts on the row you last chose: the
+  same file, value, thread, version or action, not the same place. In a
+  list you move through, a row that is gone gives the row in its place.
+  A menu that writes or copies opens on its first row instead, and the
+  `a` menu keeps a choice per thread. Typed filter text does not come
+  back. `s` opens on the order on screen (NEX-246).
 - `r` has one word per meaning (NEX-231):
   - "sync": `r` reads from GitHub.
   - "read again": `r` reads the cache only. No request goes to GitHub.

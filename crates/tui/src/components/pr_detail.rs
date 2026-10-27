@@ -19,7 +19,7 @@ use ratatui::widgets::Paragraph;
 
 use super::checks;
 use super::landed::{ci_label, release_label};
-use super::popup::{Filter, Look, Step};
+use super::popup::{Choice, Filter, Look, Memory, Step};
 use super::status::Fresh;
 use super::text::{clean, wrap_line};
 use super::{Component, Ctx};
@@ -275,6 +275,8 @@ pub struct PrDetailView {
     full: bool,
     /// `t`: the thread outline, a filter over the threads.
     outline: Option<Filter>,
+    /// The thread the outline last had chosen, by node ID (NEX-246).
+    outline_memory: Memory<String>,
     /// The open PRs on its base that change the same files (NEX-173).
     overlap: Option<ngt_core::overlap::ForPr>,
     /// Why the last read of its file list failed (NEX-173).
@@ -374,6 +376,7 @@ impl PrDetailView {
             doc: None,
             full: false,
             outline: None,
+            outline_memory: Memory::default(),
             overlap: None,
             files_error: None,
         }
@@ -1447,9 +1450,17 @@ impl PrDetailView {
         let Some(mut o) = self.outline.take() else {
             return Action::None;
         };
-        match o.key(key, |q| self.outlined(q).len()) {
+        let step = o.key(key, |q| self.outlined(q).len());
+        if let Step::Closed(row) | Step::Chosen(row) = step
+            && let Some(i) = row.and_then(|r| self.outlined(o.query()).get(r).copied())
+            && let Some(th) = self.threads().get(i)
+        {
+            let id = th.node_id.clone();
+            self.outline_memory.keep(id, i);
+        }
+        match step {
             Step::Open => self.outline = Some(o),
-            Step::Closed => {}
+            Step::Closed(_) => {}
             Step::Chosen(row) => {
                 if let Some(i) = row.and_then(|r| self.outlined(o.query()).get(r).copied()) {
                     self.thread = i;
@@ -2025,7 +2036,14 @@ impl Component for PrDetailView {
                 self.picked = true;
                 self.follow.set(true);
             }
-            OUTLINE => self.outline = Some(Filter::default()),
+            OUTLINE => {
+                // The thread it last had chosen (NEX-246).
+                let at = self
+                    .outline_memory
+                    .find(self.threads().iter().map(|th| th.node_id.as_str()))
+                    .unwrap_or(0);
+                self.outline = Some(Filter::at(Choice::at(at)));
+            }
             GOTO => return self.diff_at_thread(),
             FULL => {
                 // Each thread keeps its rows for both states.

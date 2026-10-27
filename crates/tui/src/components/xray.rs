@@ -32,7 +32,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::popup::{Choice, centred, skip_to};
+use super::popup::{Choice, Memories, centred, skip_to};
 use super::status::{Fresh, Message, count as plural};
 use super::text::{clean, fit, fit_middle, visible, width, wrap_line};
 use super::{Component, Ctx};
@@ -183,8 +183,14 @@ pub struct XrayView {
     sel: usize,
     top: Cell<usize>,
     picker: Option<Picker>,
+    /// The version `c` last had chosen, by head, per version it was
+    /// pressed on (NEX-246).
+    picks: Memories<String, String>,
     message: Option<Message>,
 }
+
+/// Versions whose `c` choice the view keeps: more than PRs have.
+const PICKS_KEPT: usize = 100;
 
 /// A version's name: `v3`, `after v3`, or the commits it holds.
 pub fn version_label(v: &Version) -> String {
@@ -226,6 +232,7 @@ impl XrayView {
             sel: 0,
             top: Cell::new(0),
             picker: None,
+            picks: Memories::new(PICKS_KEPT),
             message: None,
         };
         if let Some(d) = detail {
@@ -637,7 +644,8 @@ impl XrayView {
             .collect()
     }
 
-    /// `c` on a version: the picker opens on my reviewed version when it
+    /// `c` on a version: the picker opens on the version it last had
+    /// chosen from this one (NEX-246); else on my reviewed version when it
     /// is older, else on the version before (the one after for the
     /// first).
     fn open_picker(&mut self) {
@@ -660,17 +668,22 @@ impl XrayView {
             Some(m) if m < from && choices.contains(&m) => Some(m),
             _ => choices.iter().rev().find(|&&c| c < from).copied(),
         };
-        let at = want
-            .and_then(|w| choices.iter().position(|&c| c == w))
+        let versions = self.versions();
+        // The kept version only, never another in its place: else the
+        // documented default.
+        let kept = self.picks.find_key(
+            &self.version_key(from),
+            choices
+                .iter()
+                .map(|&c| versions[c].head.as_deref().unwrap_or_default()),
+        );
+        let at = kept
+            .or_else(|| want.and_then(|w| choices.iter().position(|&c| c == w)))
             .unwrap_or(0);
-        let mut choice = Choice::default();
-        for _ in 0..at {
-            choice.down(choices.len());
-        }
         self.picker = Some(Picker {
             from,
             choices,
-            choice,
+            choice: Choice::at(at),
         });
     }
 
@@ -681,6 +694,18 @@ impl XrayView {
             return Action::None;
         };
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let closes = matches!(key.code, KeyCode::Enter | KeyCode::Esc)
+            || (matches!(key.code, KeyCode::Char('q')) && !ctrl);
+        if closes
+            && let Some(i) = p.choice.of(p.choices.len())
+            && let Some(head) = self
+                .versions()
+                .get(p.choices[i])
+                .and_then(|v| v.head.clone())
+        {
+            let scope = self.version_key(p.from);
+            self.picks.keep(scope, head, i);
+        }
         match key.code {
             KeyCode::Down | KeyCode::Char('j') if !ctrl => p.choice.down(p.choices.len()),
             KeyCode::Up | KeyCode::Char('k') if !ctrl => p.choice.up(),

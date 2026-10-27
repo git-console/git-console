@@ -2,6 +2,14 @@
 //! help (`?`) and the diff's file picker (`f`) a line that filters it.
 //! The reviewer picker uses the chosen row only. One type keeps the keys,
 //! the clamp and the scroll the same in each.
+//!
+//! A popup opened again starts on the row it last had chosen (NEX-246):
+//! its owner keeps a [`Memory`] (or [`Memories`], per scope) and opens
+//! with [`Memory::find`]. The row is found by its key (a path, a value,
+//! an action), never by its place: the list can change between openings.
+//! The typed text does not come back. A popup whose rows write or copy
+//! opens with [`Memory::find_key`] only: a row in the gone one's place
+//! is another action, and Enter must never run it unasked.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
@@ -18,6 +26,11 @@ use crate::theme::Theme;
 pub struct Choice(usize);
 
 impl Choice {
+    /// Row `row`; a list with fewer rows clamps it.
+    pub fn at(row: usize) -> Self {
+        Self(row)
+    }
+
     pub fn get(self) -> usize {
         self.0
     }
@@ -41,6 +54,111 @@ impl Choice {
     }
 }
 
+/// Where a popup was when it closed (NEX-246): the key of its chosen
+/// row, and the row's place in its whole list for when the key is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Memory<K>(Option<(K, usize)>);
+
+impl<K> Default for Memory<K> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<K> Memory<K> {
+    /// The popup closed on row `row` of its whole list (not filtered),
+    /// whose key is `key`.
+    pub fn keep(&mut self, key: K, row: usize) {
+        self.0 = Some((key, row));
+    }
+
+    /// The row to open on, in a list whose rows have `keys`, in order:
+    /// the row with the kept key; when it is gone, the kept place (the
+    /// last row, if the list is now shorter). `None` when nothing is kept
+    /// or the list is empty: the owner opens where it always did.
+    pub fn find<Q>(&self, keys: impl IntoIterator<Item = Q>) -> Option<usize>
+    where
+        K: PartialEq<Q>,
+    {
+        let (key, row) = self.0.as_ref()?;
+        let mut rows = 0;
+        for (i, q) in keys.into_iter().enumerate() {
+            if *key == q {
+                return Some(i);
+            }
+            rows = i + 1;
+        }
+        (rows > 0).then(|| (*row).min(rows - 1))
+    }
+
+    /// The row with the kept key, or `None`: never another row in its
+    /// place. For popups whose rows write or copy.
+    pub fn find_key<Q>(&self, keys: impl IntoIterator<Item = Q>) -> Option<usize>
+    where
+        K: PartialEq<Q>,
+    {
+        let (key, _) = self.0.as_ref()?;
+        keys.into_iter().position(|q| *key == q)
+    }
+}
+
+/// A [`Memory`] per scope (a PR, a kind of view), for the newest `cap`
+/// scopes: a popup whose rows depend on what it opens over.
+#[derive(Debug, Clone)]
+pub struct Memories<S, K> {
+    cap: usize,
+    /// The oldest first.
+    list: Vec<(S, Memory<K>)>,
+}
+
+impl<S: PartialEq, K> Memories<S, K> {
+    pub fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            list: Vec::new(),
+        }
+    }
+
+    /// [`Memory::keep`] for `scope`; it becomes the newest.
+    pub fn keep(&mut self, scope: S, key: K, row: usize) {
+        self.list.retain(|(s, _)| *s != scope);
+        let mut memory = Memory::default();
+        memory.keep(key, row);
+        self.list.push((scope, memory));
+        if self.list.len() > self.cap {
+            self.list.remove(0);
+        }
+    }
+
+    /// [`Memory::find`] for `scope`; `None` for a scope with no memory.
+    pub fn find<Q>(&self, scope: &S, keys: impl IntoIterator<Item = Q>) -> Option<usize>
+    where
+        K: PartialEq<Q>,
+    {
+        self.get(scope)?.find(keys)
+    }
+
+    /// [`Memory::find_key`] for `scope`.
+    pub fn find_key<Q>(&self, scope: &S, keys: impl IntoIterator<Item = Q>) -> Option<usize>
+    where
+        K: PartialEq<Q>,
+    {
+        self.get(scope)?.find_key(keys)
+    }
+
+    fn get(&self, scope: &S) -> Option<&Memory<K>> {
+        self.list.iter().find(|(s, _)| s == scope).map(|(_, m)| m)
+    }
+
+    pub fn clear(&mut self) {
+        self.list.clear();
+    }
+}
+
+/// PRs whose popups the app keeps a memory for (NEX-246): the diff's
+/// file picker and the reviewer picker.
+pub const PRS_KEPT: usize = 50;
+
 /// Lines to skip so that `line` shows in `height` rows.
 pub fn skip_to(line: usize, height: usize) -> usize {
     line.saturating_sub(height.saturating_sub(1))
@@ -61,8 +179,9 @@ pub fn centred(area: Rect, width: u16, height: u16) -> Rect {
 pub enum Step {
     /// It stays open.
     Open,
-    /// Esc: it closes, nothing chosen.
-    Closed,
+    /// Esc: it closes on this row, but does nothing with it. The owner
+    /// keeps the row for the next opening (NEX-246).
+    Closed(Option<usize>),
     /// Enter: it closes on this row, or on none when nothing matches.
     Chosen(Option<usize>),
 }
@@ -89,6 +208,14 @@ pub struct Filter {
 }
 
 impl Filter {
+    /// Open on `choice`, with no text typed (NEX-246).
+    pub fn at(choice: Choice) -> Self {
+        Self {
+            input: LineInput::default(),
+            choice,
+        }
+    }
+
     pub fn query(&self) -> &str {
         self.input.value()
     }
@@ -109,7 +236,7 @@ impl Filter {
     pub fn key(&mut self, key: KeyEvent, rows: impl Fn(&str) -> usize) -> Step {
         match self.input.handle_key(key) {
             Outcome::Changed => self.choice = Choice::default(),
-            Outcome::Cancel => return Step::Closed,
+            Outcome::Cancel => return Step::Closed(self.choice.of(rows(self.query()))),
             Outcome::Submit => return Step::Chosen(self.choice.of(rows(self.query()))),
             Outcome::Other => match key.code {
                 KeyCode::Down => self.choice.down(rows(self.query())),
@@ -175,5 +302,40 @@ impl Filter {
             })
             .collect();
         frame.render_widget(Paragraph::new(shown), list);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NEX-246: the kept key's row wherever it is now; when it is gone,
+    /// the kept place, clamped; nothing for an empty list or no memory.
+    #[test]
+    fn a_memory_finds_its_row_by_key_then_by_place() {
+        let mut m = Memory::<String>::default();
+        assert_eq!(m.find(["a", "b"]), None, "nothing kept");
+        m.keep("c".into(), 2);
+        assert_eq!(m.find(["c", "a", "b"]), Some(0), "moved up");
+        assert_eq!(m.find(["a", "b", "x", "y"]), Some(2), "gone: its place");
+        assert_eq!(m.find(["a"]), Some(0), "gone: the last row");
+        assert_eq!(m.find(Vec::<&str>::new()), None, "empty");
+        // A write or a copy: its key only, never a row in its place.
+        assert_eq!(m.find_key(["a", "c"]), Some(1));
+        assert_eq!(m.find_key(["a", "b", "x"]), None, "gone");
+    }
+
+    /// Each scope keeps its own; the oldest goes past the cap.
+    #[test]
+    fn memories_keep_the_newest_scopes() {
+        let mut m = Memories::<u8, &str>::new(2);
+        m.keep(1, "a", 0);
+        m.keep(2, "b", 1);
+        assert_eq!(m.find(&1, ["x", "a"]), Some(1));
+        assert_eq!(m.find(&3, ["a"]), None, "no memory for the scope");
+        m.keep(1, "x", 0);
+        m.keep(3, "c", 0);
+        assert_eq!(m.find(&2, ["b"]), None, "the oldest went");
+        assert_eq!(m.find(&1, ["a", "x"]), Some(1), "kept again: newest");
     }
 }

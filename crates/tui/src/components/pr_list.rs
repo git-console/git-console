@@ -23,7 +23,7 @@ use std::cell::Cell;
 
 use super::filter_line::{self, FilterLine};
 use super::list_view::{ListCursor, Viewport};
-use super::popup::{Choice, Filter as PopupFilter, Look, Step, centred, skip_to};
+use super::popup::{Choice, Filter as PopupFilter, Look, Memory, Step, centred, skip_to};
 use super::status::{Fresh, Message};
 use super::text::{clean, fit, fit_middle, right, width};
 use super::{Component, Ctx};
@@ -229,6 +229,9 @@ pub struct PrListView {
     order: Order,
     prefs: Prefs,
     popup: Option<Popup>,
+    /// The facet `f` last had chosen, by its word (NEX-246). `s` opens
+    /// on the order on screen instead (NEX-159).
+    facet_memory: Memory<String>,
     /// Drafts that pass the `/` filter but the switch hides.
     drafts_hidden: usize,
     /// The time of the last frame: `ci:` filters on the CI shown then
@@ -269,6 +272,7 @@ impl PrListView {
             order: Order::default(),
             prefs: Prefs::default(),
             popup: None,
+            facet_memory: Memory::default(),
             drafts_hidden: 0,
             now_ms: Cell::new(0),
             syncing: false,
@@ -424,9 +428,20 @@ impl PrListView {
         };
         match popup {
             Popup::Facets(facets, mut p) => {
-                match p.key(key, |q| Self::facet_rows(&facets, q).len()) {
+                let step = p.key(key, |q| Self::facet_rows(&facets, q).len());
+                if let Step::Closed(row) | Step::Chosen(row) = step
+                    && let Some((field, value, _)) =
+                        row.and_then(|r| Self::facet_rows(&facets, p.query()).get(r).copied())
+                {
+                    let word = facet_word(field, value);
+                    let at = Self::facet_words(&facets)
+                        .position(|w| w == word)
+                        .unwrap_or_default();
+                    self.facet_memory.keep(word, at);
+                }
+                match step {
                     Step::Open => self.popup = Some(Popup::Facets(facets, p)),
-                    Step::Closed => {}
+                    Step::Closed(_) => {}
                     Step::Chosen(row) => {
                         let rows = Self::facet_rows(&facets, p.query());
                         if let Some((field, value, _)) = row.and_then(|r| rows.get(r)) {
@@ -492,9 +507,22 @@ impl PrListView {
     }
 
     /// `f`: count the facets of the rows shown now. Once, from memory:
-    /// never a cache read on a key.
+    /// never a cache read on a key. It opens on the facet it last had
+    /// chosen (NEX-246).
     fn open_facets(&mut self) {
-        self.popup = Some(Popup::Facets(self.facets(), PopupFilter::default()));
+        let facets = self.facets();
+        let at = self
+            .facet_memory
+            .find(Self::facet_words(&facets))
+            .unwrap_or(0);
+        self.popup = Some(Popup::Facets(facets, PopupFilter::at(Choice::at(at))));
+    }
+
+    /// The filter word of each facet row, none filtered out.
+    fn facet_words(facets: &Facets) -> impl Iterator<Item = String> + '_ {
+        Self::facet_rows(facets, "")
+            .into_iter()
+            .map(|(field, value, _)| facet_word(field, value))
     }
 
     /// The facets of the rows shown.
@@ -626,6 +654,7 @@ impl PrListView {
             self.order = Order::default();
             self.prefs = Prefs::default();
             self.popup = None;
+            self.facet_memory = Memory::default();
             self.drafts_hidden = 0;
             self.blocked = None;
             self.syncing = false;

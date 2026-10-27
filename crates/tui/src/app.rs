@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 use crate::action::Action;
 use crate::components::command_bar::{BarEvent, CommandBar};
-use crate::components::popup::{Choice, Filter, Look, Step, centred, skip_to};
+use crate::components::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
 use crate::components::status::{MESSAGE_MS, Message, Tone};
@@ -209,13 +209,19 @@ fn draft_key(w: &Write) -> DraftKey {
 }
 
 /// The `y` menu (NEX-158): what to copy of the item `o` opens. The URL
-/// comes first, so `y` then Enter copies it, as `y` alone did before.
+/// comes first, so a first `y` then Enter copies it, as `y` alone did
+/// before. Then it opens on the row last copied in that kind of view
+/// (NEX-246).
 struct CopyMenu {
     page: ngt_core::web::Page,
     /// What each row copies, its name, and the text it copies.
     items: Vec<(CopyWhat, &'static str, String)>,
     choice: Choice,
 }
+
+/// Kinds of view whose help and copy menu rows the app keeps (NEX-246):
+/// more than there are.
+const VIEW_KINDS_KEPT: usize = 32;
 
 /// The copy menu's title: its keys (NEX-73).
 const COPY_TITLE: &str = "copy · j/k move · enter copies · esc/q close";
@@ -293,6 +299,14 @@ pub struct App {
     help: Option<Filter>,
     /// The `y` menu, while it is open.
     copy: Option<CopyMenu>,
+    /// The row each popup the app owns last had chosen (NEX-246): the
+    /// help's and the copy menu's per kind of view (their rows are the
+    /// same in each view of a kind), the reviewer per PR. The diff's
+    /// file picker per PR, shared with each diff.
+    help_memory: Memories<&'static str, Row>,
+    copy_memory: Memories<&'static str, &'static str>,
+    reviewer_memory: Memories<PrId, String>,
+    file_picks: crate::components::diff::FilePicks,
     bar: Option<CommandBar>,
     /// Every section, in the session's order.
     sections: Vec<Section>,
@@ -431,6 +445,10 @@ impl App {
             active_sent_ms: None,
             help: None,
             copy: None,
+            help_memory: Memories::new(VIEW_KINDS_KEPT),
+            copy_memory: Memories::new(VIEW_KINDS_KEPT),
+            reviewer_memory: Memories::new(PRS_KEPT),
+            file_picks: crate::components::diff::file_picks(),
             bar: None,
             sections,
             section_titles,
@@ -818,7 +836,14 @@ impl App {
             self.edit = Some(self.drafts.get(&draft_key(&w)).cloned().unwrap_or_default());
             self.flow = Some(Flow::Editing(w));
         } else if w.kind == WriteKind::RequestReview {
-            self.flow = Some(Flow::Picking(w, Choice::default()));
+            // The reviewer last chosen for this PR (NEX-246), by node ID;
+            // one no longer offered gives the first row, never another
+            // person in its place.
+            let at = self
+                .reviewer_memory
+                .find_key(&w.target.pr, w.context.askable().map(|r| r.id.as_str()))
+                .unwrap_or(0);
+            self.flow = Some(Flow::Picking(w, Choice::at(at)));
         } else {
             self.flow = Some(Flow::Confirming(w));
         }
@@ -854,6 +879,13 @@ impl App {
             },
             Some(Flow::Picking(mut w, mut choice)) => {
                 let n = w.context.askable().count();
+                if matches!(key.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q'))
+                    && let Some(i) = choice.of(n)
+                    && let Some(r) = w.context.askable().nth(i)
+                {
+                    self.reviewer_memory
+                        .keep(w.target.pr.clone(), r.id.clone(), i);
+                }
                 match key.code {
                     KeyCode::Down | KeyCode::Char('j') => {
                         choice.down(n);
@@ -1430,10 +1462,16 @@ impl App {
                 Some((what, name, text))
             })
             .collect();
+        // The row last copied in this kind of view (NEX-246); one not
+        // offered here gives the URL, never another row in its place.
+        let at = self
+            .copy_memory
+            .find_key(&self.top().name(), items.iter().map(|(_, name, _)| *name))
+            .unwrap_or(0);
         (!items.is_empty()).then(|| CopyMenu {
             page,
             items,
-            choice: Choice::default(),
+            choice: Choice::at(at),
         })
     }
 
@@ -1446,6 +1484,13 @@ impl App {
             .modifiers
             .contains(crossterm::event::KeyModifiers::CONTROL);
         let n = menu.items.len();
+        // Only a copy is kept: Esc after a look changes nothing.
+        if key.code == KeyCode::Enter
+            && let Some(i) = menu.choice.of(n)
+        {
+            let scope = self.top().name();
+            self.copy_memory.keep(scope, menu.items[i].1, i);
+        }
         match key.code {
             KeyCode::Down | KeyCode::Char('j') if !ctrl => menu.choice.down(n),
             KeyCode::Up | KeyCode::Char('k') if !ctrl => menu.choice.up(),
@@ -1515,7 +1560,12 @@ impl App {
             ACTIVITY => self.activity_view(activity_filter()),
             LANDED => self.landed_view(landed_filter()),
             HELP => {
-                self.help = Some(Filter::default());
+                // The row last chosen in this kind of view (NEX-246).
+                let at = self
+                    .help_memory
+                    .find(&self.top().name(), self.help_rows(""))
+                    .unwrap_or(0);
+                self.help = Some(Filter::at(Choice::at(at)));
                 Action::Consumed
             }
             COMMAND => {
@@ -1567,9 +1617,17 @@ impl App {
         let Some(mut help) = self.help.take() else {
             return;
         };
-        match help.key(key, |q| self.help_rows(q).len()) {
+        let step = help.key(key, |q| self.help_rows(q).len());
+        if let Step::Closed(row) | Step::Chosen(row) = step
+            && let Some(chosen) = row.and_then(|r| self.help_rows(help.query()).get(r).copied())
+            && let Some(at) = self.help_rows("").iter().position(|r| *r == chosen)
+        {
+            let scope = self.top().name();
+            self.help_memory.keep(scope, chosen, at);
+        }
+        match step {
             Step::Open => self.help = Some(help),
-            Step::Closed => {}
+            Step::Closed(_) => {}
             Step::Chosen(row) => {
                 let rows = self.help_rows(help.query());
                 let action = match row.and_then(|r| rows.get(r)) {
@@ -1630,6 +1688,7 @@ impl App {
                 if let Some(prefs) = &self.prefs {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
+                view.share_file_picks(&self.file_picks);
                 self.stack.push(view);
             }
             Action::Back => {
@@ -1716,6 +1775,7 @@ impl App {
                 if let Some(prefs) = &self.prefs {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
+                view.share_file_picks(&self.file_picks);
                 self.stack.push(Box::new(view));
             }
             Action::Send(Command::PrepareRerun { pr, job_id }) => {
@@ -1942,6 +2002,11 @@ impl App {
                 self.bar = None;
                 self.help = None;
                 self.copy = None;
+                // What their popups last chose (NEX-246).
+                self.help_memory.clear();
+                self.copy_memory.clear();
+                self.reviewer_memory.clear();
+                self.file_picks.borrow_mut().clear();
                 // What the old account's views asked for.
                 self.kept.borrow_mut().clear();
                 self.unsent.set(false);

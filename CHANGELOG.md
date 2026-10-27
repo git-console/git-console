@@ -250,6 +250,17 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- Pickers and menus open again on the row you last chose (NEX-246): the
+  diff's `f` file picker (also in the same PR's diff opened again in the
+  same run), the list's `f` facets, the PR view's `t` outline, the
+  diff's `a` thread menu (per thread), the x-ray's `c` version picker
+  (from the same version), the `?` help and the `y` copy menu (per kind
+  of view; only what you copied) and the reviewer picker (per PR). The
+  row is found by what it is, never by its place. In the file picker,
+  facets, outline and help a row that is gone gives the row in its
+  place; a menu that writes or copies then opens on its first row (or
+  its usual default), so Enter never runs another action. Typed filter
+  text does not come back. `s` still opens on the order on screen.
 - `r` says "sync" when it reads from GitHub and "read again" when it
   reads the cache only (NEX-231): the job log's `r` now says "sync",
   the `:ci` board's says "read again".
