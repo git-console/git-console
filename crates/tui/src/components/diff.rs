@@ -30,6 +30,12 @@
 //! is not the PR's: it has no writes, no Viewed marks and no threads
 //! (they belong to the PR's diff), and `r` and `o` act on the two
 //! versions.
+//!
+//! NEX-247: after a rebase that view shows the PR's own change at each
+//! version as a patch of patches (`xray::interdiff`), as `git range-diff`
+//! does: each line's mark says whether the newer change keeps it (blank),
+//! adds it (`+`) or drops it (`-`), in reverse video; its text starts with
+//! its patch's own mark, in that mark's colour.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -38,7 +44,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, ThreadRecord};
-use ngt_core::diff::rows::{DiffRows, Layout as Rows, Row, TreeNode};
+use ngt_core::diff::rows::{DiffRows, Inner, Layout as Rows, Row, TreeNode};
 use ngt_core::diff::{
     FileDiff, FileStatus, FileText, LineKind, Span as HunkSpan, Viewed, ViewedFiles,
 };
@@ -46,6 +52,8 @@ use ngt_core::review::{self, WriteKind};
 use ngt_core::session::{Command, Update};
 use ngt_core::syntax::{LineColours, paint};
 use ngt_core::web::Page;
+use ngt_core::xray::compare::Size;
+use ngt_core::xray::version_diff::Kind;
 use ngt_proto::PrId;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -335,6 +343,8 @@ struct Drawn<'a> {
     thread: bool,
     /// The host's line holds hidden characters (NEX-242).
     hidden_chars: bool,
+    /// A line of a patch of patches (NEX-247): what it is in its patch.
+    inner: Option<Inner>,
 }
 
 /// How the diff lays out its lines (NEX-177): `s` cycles.
@@ -465,6 +475,8 @@ pub struct DiffView {
     versions: Option<Versions>,
     /// A versions diff's newer text came but did not match its diff.
     text_misfit: bool,
+    /// What a versions diff compares, once it came (NEX-247).
+    compared: Option<Kind>,
     /// The diff and its rows, built by core (NEX-109).
     diff: Option<Arc<DiffRows>>,
     /// The diff is for the PR's latest known head.
@@ -573,6 +585,7 @@ impl DiffView {
             pr,
             versions: None,
             text_misfit: false,
+            compared: None,
             diff: None,
             current: false,
             error: None,
@@ -1589,7 +1602,10 @@ impl DiffView {
                 path,
                 diff,
             } if self.is_mine(id, a, b, path) => {
+                self.compared = Some(diff.kind);
                 self.set_diff(Arc::clone(&diff.rows), true);
+                // After `set_diff`, which starts a diff's colour afresh.
+                self.colour_error.clone_from(&diff.colour_error);
                 self.take_text(path, diff.text.as_ref());
             }
             // Its colours come after its rows: the lines never wait.
@@ -1899,7 +1915,9 @@ impl DiffView {
     }
 
     /// A versions diff's header (NEX-233): the PR, the two versions, the
-    /// file's counts when it has lines, and the heads.
+    /// file's counts when it has lines, and the heads. After a rebase
+    /// (NEX-247): the size of the PR's own change at each version, and
+    /// what the outer marks say.
     fn versions_header(&self, v: &Versions, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let range = self.range_label().unwrap_or_default();
@@ -1907,8 +1925,35 @@ impl DiffView {
             format!(" {} · {range} ", self.pr.pr_ref),
             t.title,
         )];
-        match self.diff.as_ref().and_then(|d| d.files().first()) {
-            Some(f) => {
+        let short = |o: &str| o.chars().take(7).collect::<String>();
+        match (
+            self.diff.as_ref().and_then(|d| d.files().first()),
+            self.compared,
+        ) {
+            (Some(_), Some(Kind::Changes { own })) => {
+                if let Some(o) = own {
+                    spans.push(Span::raw("· own change "));
+                    spans.push(Span::styled(format!("+{}", o.now.additions), t.added));
+                    spans.push(Span::raw(" "));
+                    spans.push(Span::styled(
+                        format!("{}{}", t.icons.minus, o.now.deletions),
+                        t.removed,
+                    ));
+                    spans.push(Span::raw(format!(" {} ", was(o.was, t.icons.minus))));
+                }
+                // The marks' legend only over lines (review of #294): a
+                // note's facts come first.
+                let lines = self
+                    .diff
+                    .as_ref()
+                    .is_some_and(|d| d.rows.iter().any(|r| matches!(r, Row::Line(_))));
+                let legend = if lines { "· + new, - dropped " } else { "" };
+                spans.push(Span::styled(
+                    format!("{legend}· {}..{} · base moved", short(&v.a), short(&v.b)),
+                    t.dim,
+                ));
+            }
+            (Some(f), _) => {
                 if f.patch.is_some() {
                     spans.push(Span::raw("· "));
                     spans.push(Span::styled(format!("+{}", f.additions), t.added));
@@ -1919,20 +1964,19 @@ impl DiffView {
                     ));
                     spans.push(Span::raw(" "));
                 }
-                let short = |o: &str| o.chars().take(7).collect::<String>();
                 spans.push(Span::styled(
                     format!("· {}..{} · same base", short(&v.a), short(&v.b)),
                     t.dim,
                 ));
             }
-            None if self.error.is_none() => spans.push(Span::styled(
+            (None, _) if self.error.is_none() => spans.push(Span::styled(
                 super::status::reading(
                     &format!("the lines of {}", clean(&v.path)),
                     t.icons.ellipsis,
                 ),
                 t.dim,
             )),
-            None => {}
+            (None, _) => {}
         }
         if let Some(e) = &self.error {
             spans.push(Span::styled(
@@ -2051,6 +2095,7 @@ impl DiffView {
                 new: l.new,
                 thread: self.threads.contains(&at),
                 hidden_chars: l.hidden_chars > 0,
+                inner: l.inner,
             },
             _ => Drawn {
                 at: At::Row(at),
@@ -2062,6 +2107,7 @@ impl DiffView {
                 new: None,
                 thread: false,
                 hidden_chars: false,
+                inner: None,
             },
         }
     }
@@ -2087,6 +2133,7 @@ impl DiffView {
             new: Some(n),
             thread: false,
             hidden_chars: text.hidden_chars.get(at).is_some_and(|n| *n > 0),
+            inner: None,
         })
     }
 
@@ -2107,14 +2154,15 @@ impl DiffView {
         let num = |n: Option<u32>| n.map_or(String::new(), |n| n.to_string());
         let room = cols.saturating_sub(text_indent(num_w));
         let mut spans = if piece == 0 {
-            vec![
+            let mut lead = vec![
                 gutter(Some(l), t),
                 Span::styled(
                     format!("{:>num_w$} {:>num_w$} ", num(l.old), num(l.new)),
                     numbers,
                 ),
-                Span::styled(format!("{mark} "), style),
-            ]
+            ];
+            lead.extend(sign(l, mark, style));
+            lead
         } else {
             vec![
                 Span::raw(" ".repeat(1 + 2 * num_w + 2)),
@@ -2200,13 +2248,12 @@ impl DiffView {
         let (mark, style, numbers) = line_style(l.kind, t);
         let n = if new_side { l.new } else { l.old };
         let mut spans = if piece == 0 {
-            vec![
-                Span::styled(
-                    format!("{:>num_w$} ", n.map_or(String::new(), |n| n.to_string())),
-                    numbers,
-                ),
-                Span::styled(format!("{mark} "), style),
-            ]
+            let mut lead = vec![Span::styled(
+                format!("{:>num_w$} ", n.map_or(String::new(), |n| n.to_string())),
+                numbers,
+            )];
+            lead.extend(sign(l, mark, style));
+            lead
         } else {
             vec![
                 Span::raw(" ".repeat(num_w + 1)),
@@ -2236,7 +2283,12 @@ impl DiffView {
         starts: Option<&[(usize, usize)]>,
     ) -> Vec<Span<'static>> {
         let t = ctx.theme;
-        let (_, style, _) = line_style(l.kind, t);
+        // A patch of patches' line (NEX-247): its code in the colour of
+        // its patch's own mark, which starts it.
+        let style = match l.inner {
+            Some(inner) => inner_style(inner, t),
+            None => line_style(l.kind, t).1,
+        };
         let text = l.text;
         // The last row of a line that goes on past `WRAP_ROWS` ends in the
         // cut mark.
@@ -2309,6 +2361,9 @@ impl DiffView {
             while changes.next_if(|r| r.end <= i).is_some() {}
             let changed = changes.peek().is_some_and(|r| r.contains(&i));
             let colour = match colours.as_mut() {
+                // The patch's own mark keeps its colour under syntax
+                // colour.
+                Some(_) if i == 0 && l.inner.is_some() => style,
                 None => style,
                 Some(p) => {
                     while p.next_if(|(_, b, _)| *b <= i).is_some() {}
@@ -2489,11 +2544,17 @@ impl DiffView {
             _ => clean(&f.path),
         };
         // A versions diff with no lines has no counts (NEX-233): a binary
-        // or too large file is not "+0 −0".
-        let counts = if self.versions.is_some() && f.patch.is_none() {
-            String::new()
-        } else {
-            format!("  +{} {}{}", f.additions, t.icons.minus, f.deletions)
+        // or too large file is not "+0 −0". After a rebase: the PR's own
+        // change at each version, when it could be read (NEX-247).
+        let counts = match self.compared {
+            Some(Kind::Changes { own: Some(o) }) => format!(
+                "  {} {}",
+                size(o.now, t.icons.minus),
+                was(o.was, t.icons.minus)
+            ),
+            Some(Kind::Changes { own: None }) => String::new(),
+            _ if self.versions.is_some() && f.patch.is_none() => String::new(),
+            _ => format!("  +{} {}{}", f.additions, t.icons.minus, f.deletions),
         };
         // NEX-242: as GitHub's banner for hidden or bidirectional text.
         let hidden = match hidden {
@@ -2836,6 +2897,16 @@ fn text_indent(num_w: usize) -> usize {
     1 + 2 * num_w + 2 + 2
 }
 
+/// `+15 −4`: a change's size.
+pub(crate) fn size(s: Size, minus: &str) -> String {
+    format!("+{} {minus}{}", s.additions, s.deletions)
+}
+
+/// `(was +12 −3)`: the PR's own change at the older version (NEX-247).
+pub(crate) fn was(s: Size, minus: &str) -> String {
+    format!("(was {})", size(s, minus))
+}
+
 /// The cell before a line's numbers: hidden characters (NEX-242), else a
 /// review thread, else blank. Hidden characters win: nothing else on the
 /// line says they are there, and a thread has its own row under it.
@@ -2844,6 +2915,33 @@ fn gutter(l: Option<&Drawn<'_>>, t: &crate::theme::Theme) -> Span<'static> {
         Some(l) if l.hidden_chars => Span::styled(t.icons.hidden, t.notable),
         Some(l) if l.thread => Span::styled(t.icons.pending, t.pending),
         _ => Span::raw(" "),
+    }
+}
+
+/// A line's sign and the space after it, in its line's colour. On a
+/// patch of patches' line (NEX-247) a changed sign is in reverse video, so
+/// it never reads as the patch's own `+` or `-` that starts the text (as
+/// `git range-diff`'s dual colour).
+fn sign(l: &Drawn<'_>, mark: &str, style: Style) -> Vec<Span<'static>> {
+    match (l.inner, l.kind) {
+        (Some(_), LineKind::Added | LineKind::Removed) => vec![
+            Span::styled(mark.to_owned(), style.add_modifier(Modifier::REVERSED)),
+            Span::styled(" ", style),
+        ],
+        _ => vec![Span::styled(format!("{mark} "), style)],
+    }
+}
+
+/// The colour of a patch of patches' line (NEX-247), by what it is in its
+/// patch: added and removed lines in the diff's colours, a hunk's start
+/// in the hunk colour.
+fn inner_style(inner: Inner, t: &crate::theme::Theme) -> Style {
+    match inner {
+        Inner::Added => t.added,
+        Inner::Removed => t.removed,
+        Inner::Context => Style::new(),
+        Inner::NoNewline => t.dim,
+        Inner::Hunk => t.hunk,
     }
 }
 

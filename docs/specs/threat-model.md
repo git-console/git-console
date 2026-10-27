@@ -207,6 +207,14 @@ Controls:
   (`crates/github/src/blobs.rs`). The plain push's patch comes from the
   compare part 2 reads, by numeric repo ID and checked oids. The view
   offers no write: it is not the PR's diff.
+  After a rebase (NEX-247) the compare and the line diff read GitHub's
+  compare of each version's merge base and its head: REST paths built
+  from the repo's numeric ID and two checked oids. Its paths, section
+  texts and patches are host text: cleaned when drawn, stored only as
+  paths and counts. For colour the line diff reads the file at both
+  merge bases by the same expression with a checked merge-base oid; the
+  path stays in a variable. A patch line starts with its patch's mark,
+  which ngt writes; the rest is the host's line, cleaned when drawn.
 
 Limits: `clean` keeps look-alike letters; they cannot start an escape
 sequence. A copied title is still host text. Hidden characters in host
@@ -430,7 +438,9 @@ Controls:
   up a pair after 1 s of diffing (`crates/core/src/xray/compare.rs`).
   A line diff between two versions reads two blobs of at most about
   512 KB and gives up after 3 s of diffing
-  (`crates/core/src/xray/version_diff.rs`).
+  (`crates/core/src/xray/version_diff.rs`); after a rebase two compare
+  pages (at most 300 files each, GitHub's cap) and four blobs for
+  colour, with the same limits (`crates/core/src/xray/interdiff.rs`).
 - Job logs: only the last 4 MiB, by `Range` (`LOG_WINDOW`). `ci
   failures`, `pr threads`, `pr show` and `agent-context` print 32 KB by
   default (`crates/core/src/failures.rs:17`, `threads.rs:14`); a section

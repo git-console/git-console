@@ -92,3 +92,28 @@ blobs use `similar`; no new crate.
   two 512 KB files with one line in ten changed, 29 ms to rows; their
   syntax colour 3.5 s more, painted off the UI loop and sent after the
   rows.
+
+## Note, 2026-10-27 (NEX-247): a patch of patches after a rebase
+
+Founder decision (2026-10-27): after a rebase the versions diff shows the
+PR's own change at each version as a patch of patches, like `git
+range-diff`; no new crate.
+
+- Each version's change is GitHub's patch of its merge base and its head
+  (review of #294: GitHub's counts and renames, never a blob diff of a
+  path that may be missing). The two patches are diffed with
+  `capture_diff_slices_deadline` and git's compaction, over their lines
+  as text with their mark (`+`, `-`, ` `). A hunk's start compares as
+  `@@` and GitHub's section text, without its numbers: a new base moves
+  them, and `git range-diff` drops them too. Three lines of context
+  around each place where the two patches differ; the rest fold.
+- That diff has the 3 s deadline; past it the file is "too slow to
+  diff".
+- The compare's counts after a new base are GitHub's counts of each
+  patch, so they equal the patch of patches' own and never hold the
+  base's lines.
+- Checked against `git range-diff` 2.50 on cli/cli#14768 (four real
+  blobs): the same lines, marks and function names, without git's file
+  names. Measured (release, Apple silicon, 2026-10-27): the patches of
+  four 512 KB texts with one line in ten changed, 36 ms to rows; their
+  syntax colour 3.1 s more, off the UI loop.

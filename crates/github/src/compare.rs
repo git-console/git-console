@@ -19,7 +19,10 @@
 //!    heads differ and a head differs from its merge base. A directory
 //!    where each head holds what its merge base holds is the base's
 //!    alone: it folds as one row, unread. So the base's files never push
-//!    the PR's past the cap, and no path is looked up one by one.
+//!    the PR's past the cap, and no path is looked up one by one. Then
+//!    page 1 of `compare/{merge_base}...{head}` for each version lists its
+//!    own change with GitHub's counts and renames (NEX-247, `own_change`),
+//!    and `xray::compare::own_files` joins the three.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -165,7 +168,12 @@ async fn relation(client: &Client, repo_db_id: u64, from: &str, to: &str) -> Res
     })
 }
 
-pub async fn compare_versions(client: &Client, ask: &Ask, started_ms: i64) -> Result<Compare> {
+pub async fn compare_versions(
+    client: &Client,
+    memo: &OwnMemo,
+    ask: &Ask,
+    started_ms: i64,
+) -> Result<Compare> {
     let (a, b) = (ask.a.as_str(), ask.b.as_str());
     if !is_oid(a) || !is_oid(b) || a == b {
         return Err(Error::Internal("a compare needs two object IDs".into()));
@@ -213,8 +221,11 @@ pub async fn compare_versions(client: &Client, ask: &Ask, started_ms: i64) -> Re
         (Some(_), Some(_)) => How::NewBase,
         _ => How::BaseNotKnown,
     };
-    let (mut files, complete) = match how {
-        How::Pushed => pushed_files(client, ask.repo_db_id, a, b).await?,
+    let (mut files, complete, own_complete) = match how {
+        How::Pushed => {
+            let (files, complete) = pushed_files(client, ask.repo_db_id, a, b).await?;
+            (files, complete, None)
+        }
         How::NewBase => {
             let tree = |r: &Option<Relation>| r.as_ref().and_then(|r| r.tree.clone());
             let (Some(ma), Some(mb)) = (tree(&a_rel), tree(&b_rel)) else {
@@ -227,13 +238,22 @@ pub async fn compare_versions(client: &Client, ask: &Ask, started_ms: i64) -> Re
                 ma: Some(ma),
                 mb: Some(mb),
             };
-            walk_bases(client, &repo.id, root).await?
+            let (walked, walk_complete) = walk_bases(client, &repo.id, root).await?;
+            // Each version's own change, against its own merge base.
+            let (Some(base_a), Some(base_b)) = (&a_base, &b_base) else {
+                return Err(bad(client, "merge base"));
+            };
+            let own_a = memo.read(client, ask.repo_db_id, base_a, a).await?;
+            let own_b = memo.read(client, ask.repo_db_id, base_b, b).await?;
+            let (files, complete, own_complete) =
+                ngt_core::xray::compare::own_files(walked, walk_complete, &own_a, &own_b);
+            (files, complete, Some(own_complete))
         }
         How::Rewritten | How::BaseNotKnown => {
             let (mut changes, complete) = walk(client, &repo.id, &a_tree, &b_tree).await?;
             // The walk stops after the directory that reached the cap.
             changes.truncate(MAX_FILES);
-            (changes.into_iter().map(file_of).collect(), complete)
+            (changes.into_iter().map(file_of).collect(), complete, None)
         }
     };
     files.sort_by(|x: &CompareFile, y| x.path.cmp(&y.path));
@@ -247,6 +267,7 @@ pub async fn compare_versions(client: &Client, ask: &Ask, started_ms: i64) -> Re
         files,
         complete,
         fetched_at_ms: started_ms,
+        own_complete,
     })
 }
 
@@ -318,9 +339,86 @@ pub async fn pushed_patch(
         }))
 }
 
+/// Own changes read in this session, by repo, merge base and head: two
+/// commits never change, so Enter on a file reads none again (review of
+/// #294: a page can be 2.7 MB). Only answers that came whole are kept, at
+/// most `OwnMemo::KEPT`, the oldest dropped first.
+#[derive(Debug, Default)]
+pub struct OwnMemo(std::sync::Mutex<std::collections::VecDeque<(OwnKey, OwnRead)>>);
+
+/// A repo by numeric ID, a merge base and a head.
+type OwnKey = (u64, String, String);
+type OwnRead = std::sync::Arc<ngt_core::xray::compare::OwnChange>;
+
+impl OwnMemo {
+    pub const KEPT: usize = 6;
+
+    /// The own change of `base...head`, from memory or from GitHub.
+    pub async fn read(
+        &self,
+        client: &Client,
+        repo_db_id: u64,
+        base: &str,
+        head: &str,
+    ) -> Result<std::sync::Arc<ngt_core::xray::compare::OwnChange>> {
+        let key = (repo_db_id, base.to_owned(), head.to_owned());
+        let kept = |m: &Self| {
+            m.0.lock()
+                .ok()
+                .and_then(|q| q.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()))
+        };
+        if let Some(v) = kept(self) {
+            return Ok(v);
+        }
+        let read = std::sync::Arc::new(own_change(client, repo_db_id, base, head).await?);
+        if let Ok(mut q) = self.0.lock()
+            && !q.iter().any(|(k, _)| *k == key)
+        {
+            if q.len() == Self::KEPT {
+                q.pop_front();
+            }
+            q.push_back((key, read.clone()));
+        }
+        Ok(read)
+    }
+}
+
+/// A version's own change (NEX-247): page 1 of GitHub's compare of its
+/// merge base and its head, with GitHub's counts, renames and patches
+/// (up to 300 files; then the list may be cut).
+pub async fn own_change(
+    client: &Client,
+    repo_db_id: u64,
+    base: &str,
+    head: &str,
+) -> Result<ngt_core::xray::compare::OwnChange> {
+    if !is_oid(base) || !is_oid(head) || base == head {
+        return Err(Error::Internal("a compare needs two object IDs".into()));
+    }
+    let (c, _) = client
+        .rest_get::<RestCompare>(&format!(
+            "/repositories/{repo_db_id}/compare/{base}...{head}?per_page=1"
+        ))
+        .await?;
+    let listed = c.files.ok_or_else(|| bad(client, "file list"))?;
+    let complete = listed.len() < MAX_FILES;
+    let files = listed
+        .into_iter()
+        .map(|f| ngt_core::xray::compare::OwnFile {
+            lines: pushed_lines(&f),
+            blob: f.sha.map(|s| s.to_ascii_lowercase()).filter(|s| is_oid(s)),
+            status: FileStatus::parse(&f.status),
+            path: f.filename,
+            previous_path: f.previous_filename,
+            patch: f.patch,
+        })
+        .collect();
+    Ok(ngt_core::xray::compare::OwnChange { files, complete })
+}
+
 /// GitHub's counts of a file, when it gave them.
 fn pushed_lines(f: &RestFile) -> Lines {
-    if counted(f.patch.is_some(), &f.status, f.additions, f.deletions) {
+    if counted(f.patch.is_some(), f.additions, f.deletions) {
         Lines::Counted {
             additions: f.additions,
             deletions: f.deletions,
@@ -333,10 +431,12 @@ fn pushed_lines(f: &RestFile) -> Lines {
 /// Whether GitHub counted a file's lines in a REST compare or commit. A
 /// binary, and a diff too large to show, come with no patch and 0 added,
 /// 0 removed (live on microsoft/vscode d412f89: PNGs): that is no count,
-/// never "no change". A rename or a copy with no change has no patch and
-/// 0/0 too, and that is a count.
-pub(crate) fn counted(has_patch: bool, status: &str, additions: u64, deletions: u64) -> bool {
-    has_patch || additions > 0 || deletions > 0 || matches!(status, "renamed" | "copied")
+/// never "no change". A rename or a copy with no patch and 0/0 is no
+/// count either (review of #294): a renamed binary that changed reads so
+/// too (yarnpkg/berry 3ad9e35, `.yarn/cache` zips), and these answers
+/// give no old blob to tell it from a rename with no change.
+pub(crate) fn counted(has_patch: bool, additions: u64, deletions: u64) -> bool {
+    has_patch || additions > 0 || deletions > 0
 }
 
 /// A walked change as a compared file. Only git's own object types are

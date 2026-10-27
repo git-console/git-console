@@ -4426,7 +4426,7 @@ mod diff_view {
 
     /// The screen with reverse-video cells in brackets: text snapshots
     /// cannot show styles otherwise.
-    fn marked(h: &Harness, w: u16, rows: u16) -> String {
+    pub(super) fn marked(h: &Harness, w: u16, rows: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(w, rows)).unwrap();
         terminal.draw(|f| h.app.render(f)).unwrap();
         let buf = terminal.backend().buffer();
@@ -13208,19 +13208,34 @@ mod xray_view {
                 ],
                 complete: true,
                 fetched_at_ms: NOW - MIN,
+                own_complete: None,
             }
         }
 
         /// The same versions after a merge of the base: three of the
-        /// base's own files fold; one path could not be checked.
+        /// base's own files fold; one path could not be checked. The PR's
+        /// file shows the size of the PR's own change at each version
+        /// (NEX-247).
         fn new_base() -> Compare {
+            use ngt_core::xray::compare::{Own, Size};
             let mut c = same_base();
             c.how = How::NewBase;
             c.b_base = Some(oid('9'));
+            c.own_complete = Some(true);
+            let own = Lines::Own(Own {
+                now: Size {
+                    additions: 5,
+                    deletions: 2,
+                },
+                was: Size {
+                    additions: 2,
+                    deletions: 1,
+                },
+            });
             c.files = vec![
                 file("Cargo.lock", "modified", Lines::NotCounted, Some(true)),
                 file("src/client.rs", "modified", Lines::NotCounted, Some(true)),
-                file("src/session.rs", "modified", Lines::NotCounted, Some(false)),
+                file("src/session.rs", "modified", own, Some(false)),
                 file("src/tls.rs", "added", Lines::NotCounted, Some(true)),
                 file("vendor/zlib", "modified", Lines::NotCounted, None),
             ];
@@ -13539,25 +13554,31 @@ mod xray_view {
             assert!(row_of(&screen, "assets/logo.png").contains("not UTF-8 text"));
         }
 
-        /// After a new base: no line counts at all, the base's own files
-        /// in one folded row that `l` unfolds and `h` folds; a path that
-        /// could not be checked stays with the PR's files.
+        /// After a new base: never counts between the two heads. The
+        /// PR's file shows the size of the PR's own change at each version
+        /// (NEX-247), the path that could not be checked says so and stays
+        /// with the PR's files, and the base's own files fold in one row
+        /// that `l` unfolds and `h` folds, with no counts.
         #[test]
-        fn a_new_base_folds_its_files_and_shows_no_counts() {
+        fn a_new_base_folds_its_files_and_shows_the_prs_own_change() {
             let mut h = shown(IconSet::Unicode, new_base(), false);
             let screen = h.screen(120, 24);
             assert!(
-                screen.contains("base moved: line counts are not shown yet"),
+                row_of(&screen, "src/session.rs").contains("+5 −2 (was +2 −1)"),
+                "{screen}"
+            );
+            assert!(
+                screen.contains(
+                    "+5 −2 (was +2 −1) the PR's own change to 1 of 2 files · 1 not counted"
+                ),
                 "{screen}"
             );
             assert!(screen.contains("3 files changed only by the new base · l unfolds"));
             assert!(!screen.contains("Cargo.lock"), "{screen}");
-            assert!(screen.contains("base not checked"), "{screen}");
-            let body: Vec<&str> = screen.lines().skip(1).collect();
-            assert!(!body.iter().any(|l| l.contains('+')), "no counts: {screen}");
+            assert!(row_of(&screen, "vendor/zlib").contains("base not checked"));
             h.press(KeyCode::Char('l'));
             let screen = h.screen(120, 24);
-            assert!(screen.contains("Cargo.lock"), "{screen}");
+            assert!(!row_of(&screen, "Cargo.lock").contains('+'), "{screen}");
             assert!(screen.contains("h folds"), "{screen}");
             h.press(KeyCode::Char('G'));
             h.press(KeyCode::Char('h'));
@@ -13849,14 +13870,27 @@ mod xray_view {
                     .iter()
                     .any(|c| matches!(c, Command::DiffLeft(_)))
             );
-            // After a rebase: no line diff, and why.
+            // After a rebase (NEX-247): a path whose base was not checked,
+            // and a file only the new base changed, say why there is no
+            // line diff and ask for none.
             let mut h = shown(IconSet::Unicode, new_base(), false);
             let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('j'));
             h.press(KeyCode::Enter);
             assert_eq!(h.app.view_name(), "Versions compared");
             let screen = h.screen(120, 24);
             assert!(
-                screen.contains("base moved: the line diff is not shown yet"),
+                screen.contains("base not checked for this path"),
+                "{screen}"
+            );
+            h.press(KeyCode::Char('l'));
+            h.press(KeyCode::Char('j'));
+            h.press(KeyCode::Char('j'));
+            h.press(KeyCode::Enter);
+            assert_eq!(h.app.view_name(), "Versions compared");
+            let screen = h.screen(120, 24);
+            assert!(
+                screen.contains("only the new base changed this file"),
                 "{screen}"
             );
             assert!(
@@ -13864,6 +13898,385 @@ mod xray_view {
                     .iter()
                     .any(|c| matches!(c, Command::VersionDiff { .. }))
             );
+        }
+
+        /// Review of #294: a file whose heads are the same but whose own
+        /// change differs is the PR's ('='), with both sizes; a list
+        /// GitHub cut gives no total and says which files it may leave
+        /// out; a note-only patch of patches drops the marks' legend.
+        #[test]
+        fn own_change_rows_say_what_they_hold() {
+            use ngt_core::xray::compare::{Own, Size};
+            let mut c = new_base();
+            let mut same_head = file(
+                "src/upstreamed.rs",
+                "unchanged",
+                Lines::Own(Own {
+                    now: Size {
+                        additions: 1,
+                        deletions: 0,
+                    },
+                    was: Size {
+                        additions: 9,
+                        deletions: 2,
+                    },
+                }),
+                Some(false),
+            );
+            same_head.a_blob = same_head.b_blob.clone();
+            c.files.push(same_head);
+            c.files.sort_by(|x, y| x.path.cmp(&y.path));
+            let screen = shown(IconSet::Unicode, c.clone(), false).screen(120, 24);
+            assert!(
+                row_of(&screen, "src/upstreamed.rs")
+                    .contains("= src/upstreamed.rs  +1 −0 (was +9 −2)"),
+                "{screen}"
+            );
+            assert!(
+                screen.contains("the PR's own change to 2 of 3 files"),
+                "{screen}"
+            );
+            // GitHub's lists could not tell (no patches): counts, and that.
+            let mut unknown = c.clone();
+            unknown.files[2].from_base = None;
+            let screen = shown(IconSet::Unicode, unknown, false).screen(140, 24);
+            assert!(
+                row_of(&screen, "src/session.rs")
+                    .contains("+5 −2 (was +2 −1) · not known if it changed: no patch from GitHub"),
+                "{screen}"
+            );
+            // Stored before ngt read the own changes: no total.
+            let mut unread = c.clone();
+            unread.own_complete = None;
+            let screen = shown(IconSet::Unicode, unread, false).screen(140, 24);
+            assert!(
+                screen.contains("no total: the PR's own change was not read"),
+                "{screen}"
+            );
+            let mut cut = c;
+            cut.complete = false;
+            cut.own_complete = Some(false);
+            cut.files[2].lines = Lines::NotCounted;
+            let screen = shown(IconSet::Unicode, cut, false).screen(140, 24);
+            assert!(
+                screen
+                    .contains("no total: GitHub lists at most 300 files of a version's own change"),
+                "{screen}"
+            );
+            assert!(!screen.contains("own change to"), "{screen}");
+            assert!(
+                row_of(&screen, "src/session.rs").contains("not counted: GitHub's list was cut")
+            );
+            // A version GitHub sends no patch for: the note, no legend.
+            use ngt_core::xray::interdiff::{Patch, build};
+            let f = file("src/session.rs", "modified", Lines::NotCounted, Some(false));
+            let one = Patch::Hunks(
+                ngt_core::xray::version_diff::hunks(
+                    "a\n",
+                    "b\n",
+                    std::time::Duration::from_secs(5),
+                )
+                .unwrap()
+                .hunks,
+            );
+            let (diff, _) = build(
+                &f,
+                &oid('a'),
+                &oid('c'),
+                (&Patch::NotSent, None),
+                (&one, None),
+                [None, None, None, None],
+                NOW - MIN,
+                std::time::Duration::from_secs(5),
+            );
+            let mut h = shown(IconSet::Unicode, new_base(), false);
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::VersionDiff {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+                diff: std::sync::Arc::new(diff),
+            });
+            let screen = h.screen(160, 24);
+            assert!(
+                screen.contains("GitHub sends no patch of this file at the older version"),
+                "{screen}"
+            );
+            assert!(screen.contains("aaaaaaa..ccccccc · base moved"), "{screen}");
+            assert!(!screen.contains("+ new, - dropped"), "{screen}");
+        }
+
+        /// NEX-247: session.rs after a rebase, built as the session
+        /// builds it from its four texts. v2 added a `retries` field; the
+        /// base then added an import (every line moved) and reworded a
+        /// comment next to the PR's lines; v3 made the field a `u8` and
+        /// added a method.
+        fn changes_of() -> (
+            ngt_core::xray::version_diff::VersionDiff,
+            Option<ngt_core::xray::version_diff::ColourJob>,
+        ) {
+            let a_base = "use std::time::Duration;\n\n/// How long a session waits.\npub const WAIT: Duration = Duration::from_secs(10);\n\npub struct Session {\n    id: u64,\n    name: String,\n    started_ms: i64,\n}\n\nimpl Session {\n    pub fn new(id: u64, name: String) -> Self {\n        Self { id, name, started_ms: 0 }\n    }\n}\n";
+            let a = a_base
+                .replace(
+                    "    started_ms: i64,\n",
+                    "    started_ms: i64,\n    retries: u32,\n",
+                )
+                .replace("started_ms: 0 }", "started_ms: 0, retries: 0 }");
+            let b_base = format!(
+                "use std::fmt;\n{}",
+                a_base.replace(
+                    "/// How long a session waits.",
+                    "/// How long a session waits, at most."
+                )
+            );
+            let b = b_base
+                .replace("    started_ms: i64,\n", "    started_ms: i64,\n    retries: u8,\n")
+                .replace("started_ms: 0 }", "started_ms: 0, retries: 0 }")
+                .replace(
+                    "        Self { id, name, started_ms: 0, retries: 0 }\n    }\n",
+                    "        Self { id, name, started_ms: 0, retries: 0 }\n    }\n\n    pub fn retry(&mut self) {\n        self.retries += 1;\n    }\n",
+                );
+            let f = file("src/session.rs", "modified", Lines::NotCounted, Some(false));
+            // Each version's own change, as GitHub's compare sends it.
+            let own = |old: &str, new: &str| {
+                let h = ngt_core::xray::version_diff::hunks(
+                    old,
+                    new,
+                    std::time::Duration::from_secs(30),
+                )
+                .unwrap();
+                let size = ngt_core::xray::compare::Size {
+                    additions: h.additions,
+                    deletions: h.deletions,
+                };
+                (ngt_core::xray::interdiff::Patch::Hunks(h.hunks), Some(size))
+            };
+            let (pa, sa) = own(a_base, &a);
+            let (pb, sb) = own(&b_base, &b);
+            ngt_core::xray::interdiff::build(
+                &f,
+                &oid('a'),
+                &oid('c'),
+                (&pa, sa),
+                (&pb, sb),
+                [
+                    Some(a_base.to_owned()),
+                    Some(a.clone()),
+                    Some(b_base.clone()),
+                    Some(b.clone()),
+                ],
+                NOW - MIN,
+                std::time::Duration::from_secs(30),
+            )
+        }
+
+        /// Enter on session.rs in the new-base compare, and its answer and
+        /// colours.
+        fn changes_shown(icons: IconSet) -> Harness {
+            let (diff, job) = changes_of();
+            let mut h = shown(icons, new_base(), false);
+            h.press(KeyCode::Enter);
+            assert_eq!(h.app.view_name(), "Diff");
+            h.app.update(&Update::VersionDiff {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+                diff: std::sync::Arc::new(diff),
+            });
+            if let Some(job) = job {
+                h.app.update(&Update::VersionColours {
+                    id: with_detail(MIN).summary.id,
+                    a: oid('a'),
+                    b: oid('c'),
+                    path: "src/session.rs".into(),
+                    colours: std::sync::Arc::new(job.run()),
+                });
+            }
+            h
+        }
+
+        #[test]
+        fn changes_diff_80x24() {
+            insta::assert_snapshot!(changes_shown(IconSet::Unicode).screen(80, 24));
+        }
+
+        #[test]
+        fn changes_diff_200x50() {
+            insta::assert_snapshot!(changes_shown(IconSet::Unicode).screen(200, 50));
+        }
+
+        #[test]
+        fn changes_diff_ascii_80x24() {
+            insta::assert_snapshot!(changes_shown(IconSet::Ascii).screen(80, 24));
+        }
+
+        /// The patch of patches in colour, the view pushed as the compare
+        /// pushes it: each line's code in the colour of its patch's own
+        /// mark (then syntax colour), the changed outer marks in their
+        /// line's colour. `palette`: the colour-blind one turns green
+        /// into blue.
+        fn changes_painted(palette: Palette) -> String {
+            use ngt_tui::components::diff::{DiffView, Versions};
+            let (diff, job) = changes_of();
+            let mut h =
+                Harness::themed(Theme::new(IconSet::Unicode, true).palette(palette)).with(normal());
+            let pr = with_detail(MIN);
+            h.app
+                .handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+                    pr.summary.clone(),
+                    Versions {
+                        a: oid('a'),
+                        a_label: "v2".into(),
+                        b: oid('c'),
+                        b_label: "v3".into(),
+                        path: "src/session.rs".into(),
+                    },
+                ))));
+            h.app.update(&Update::VersionDiff {
+                id: pr.summary.id.clone(),
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+                diff: std::sync::Arc::new(diff),
+            });
+            h.app.update(&Update::VersionColours {
+                id: pr.summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+                colours: std::sync::Arc::new(job.expect("lines to colour").run()),
+            });
+            super::super::diff_view::painted(&h, 100, 24)
+        }
+
+        /// Review of #294: reading the file for colour failed (a rate
+        /// limit): the lines show plain, and the header says why.
+        #[test]
+        fn a_failed_colour_read_says_why() {
+            use ngt_tui::components::diff::{DiffView, Versions};
+            let (mut diff, _) = changes_of();
+            diff.colour_error = Some("rate limited by GitHub".into());
+            let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+            let pr = with_detail(MIN);
+            h.app
+                .handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+                    pr.summary.clone(),
+                    Versions {
+                        a: oid('a'),
+                        a_label: "v2".into(),
+                        b: oid('c'),
+                        b_label: "v3".into(),
+                        path: "src/session.rs".into(),
+                    },
+                ))));
+            h.app.update(&Update::VersionDiff {
+                id: pr.summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+                diff: std::sync::Arc::new(diff),
+            });
+            let screen = h.screen(220, 24);
+            assert!(
+                screen.contains("no syntax colour: rate limited by GitHub"),
+                "{screen}"
+            );
+            assert!(screen.contains("+    retries: u8,"), "{screen}");
+        }
+
+        #[test]
+        fn changes_diff_painted() {
+            insta::assert_snapshot!(changes_painted(Palette::Default));
+        }
+
+        #[test]
+        fn changes_diff_painted_colorblind() {
+            insta::assert_snapshot!(changes_painted(Palette::Colorblind));
+        }
+
+        /// NEX-247: Enter on the PR's file after a rebase asks for its
+        /// line diff; the view says what its marks mean and shows the
+        /// size of the PR's own change at each version. It offers no
+        /// writes, and no lines around its hunks.
+        #[test]
+        fn the_changes_diff_says_what_it_shows() {
+            let mut h = shown(IconSet::Unicode, new_base(), false);
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Enter);
+            assert!(commands_of(&mut h).contains(&Command::VersionDiff {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+            }));
+            let mut h = changes_shown(IconSet::Unicode);
+            h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+            let screen = h.screen(150, 30);
+            assert!(screen.contains("own change +6 −1 (was +2 −1)"), "{screen}");
+            assert!(screen.contains("+ new, - dropped"), "{screen}");
+            assert!(screen.contains("base moved"), "{screen}");
+            assert!(!screen.contains("same base"), "{screen}");
+            assert!(row_of(&screen, "src/session.rs").contains("+6 −1 (was +2 −1)"));
+            // v2's field is dropped, v3's is new, each with its line in
+            // its own version (the base's import moved v3's by one).
+            assert!(row_of(&screen, "retries: u32,").contains(" 10    - +    retries: u32,"));
+            assert!(row_of(&screen, "retries: u8,").contains("    11 + +    retries: u8,"));
+            // The changed outer marks in reverse video, and the words that
+            // changed between v2's line and v3's; the patch's own marks
+            // and the kept lines are not.
+            let marks = super::super::diff_view::marked(&h, 150, 30);
+            assert!(marks.contains("[-] +    retries: [u32],"), "{marks}");
+            assert!(marks.contains("[+] +    retries: [u8],"), "{marks}");
+            assert!(
+                marks.contains("   -        Self { id, name, started_ms: 0 }"),
+                "{marks}"
+            );
+            let _ = commands_of(&mut h);
+            for key in ['v', 'c', 'a', 'u'] {
+                h.press(KeyCode::Char(key));
+            }
+            assert!(
+                !commands_of(&mut h)
+                    .iter()
+                    .any(|c| matches!(c, Command::Prepare { .. }))
+            );
+            // Its hunk rows are not the file's: no lines around them to
+            // show (`e`, `E` are not offered), and no writes even with the
+            // PR's host ID.
+            use ngt_tui::components::Component;
+            use ngt_tui::components::diff::{DiffView, Versions};
+            let pr = with_detail(MIN);
+            let mut view = DiffView::versions(
+                pr.summary.clone(),
+                Versions {
+                    a: oid('a'),
+                    a_label: "v2".into(),
+                    b: oid('c'),
+                    b_label: "v3".into(),
+                    path: "src/session.rs".into(),
+                },
+            )
+            .with_node_id(Some(pr.node_id.clone()));
+            view.update(&Update::VersionDiff {
+                id: pr.summary.id.clone(),
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+                diff: std::sync::Arc::new(changes_of().0),
+            });
+            let keys = view.keymap();
+            for label in [
+                "20 more lines around a hunk",
+                "whole file or hunks only",
+                "approve",
+                "comment",
+                "reply or resolve a thread",
+            ] {
+                let i = keys.iter().position(|e| e.label == label).unwrap();
+                assert!(!view.available(i), "{label} is offered");
+            }
         }
 
         /// Identical trees: the view says no file differs.

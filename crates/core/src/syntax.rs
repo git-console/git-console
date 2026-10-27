@@ -149,9 +149,19 @@ pub fn colour_file(
 /// language is not known or a line cannot be coloured (one too long, or
 /// one after it), so the file keeps one look (NEX-155).
 pub fn colour_text(path: &str, lines: &[&str]) -> Option<Vec<LineColours>> {
+    colour_text_upto(path, lines, lines.len())
+}
+
+/// The colours of the first `upto` lines of a whole file (NEX-247: a
+/// patch of patches needs a text only as far as its lines reach). `None`
+/// as for `colour_text`, or when the file has fewer lines.
+pub fn colour_text_upto(path: &str, lines: &[&str], upto: usize) -> Option<Vec<LineColours>> {
     let syntax = language(path, lines.first().copied())?;
-    let colours = colour_lines(syntax, lines, lines.len());
-    (colours.len() == lines.len() && colours.iter().all(Option::is_some)).then_some(colours)
+    if upto > lines.len() {
+        return None;
+    }
+    let colours = colour_lines(syntax, lines, upto);
+    (colours.len() == upto && colours.iter().all(Option::is_some)).then_some(colours)
 }
 
 /// Syntax colour runs of `raw` moved onto the chars of `text`, the line as

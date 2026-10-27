@@ -25,11 +25,19 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 46 and 45, as a cache from an older release holds them.
-/// Step 46 (NEX-244): commit files with counts always (0 for none), and
-/// compared files without `not_utf8`. Step 45 (NEX-237): `author_is_bot`
-/// flags and `bot` in stored reviews and comments.
+/// Undoes steps 47, 46 and 45, as a cache from an older release holds
+/// them. Step 47 (NEX-247): no counts of the PR's own change. Step 46
+/// (NEX-244): commit files with counts always (0 for none), and compared
+/// files without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
+/// `bot` in stored reviews and comments.
 const UNDO_46: &str = "
+DROP TRIGGER version_compare_files_fit_insert;
+DROP TRIGGER version_compare_files_fit_update;
+ALTER TABLE version_compares DROP COLUMN own_complete;
+ALTER TABLE version_compare_files DROP COLUMN was_deletions;
+ALTER TABLE version_compare_files DROP COLUMN was_additions;
+ALTER TABLE version_compare_files DROP COLUMN own_deletions;
+ALTER TABLE version_compare_files DROP COLUMN own_additions;
 CREATE TABLE commit_files_old (
   repo_db_id    INTEGER NOT NULL,
   oid           TEXT NOT NULL,
@@ -8206,11 +8214,11 @@ mod xray {
     }
 
     /// NEX-244: a cache from before step 46 stored a binary file's
-    /// missing count as 0/0. The upgrade makes a 0/0 row that is not a
-    /// rename "no count", as the same answer read now would; a rename
-    /// with no change and real counts stay. The schema refuses half a
-    /// count and a rename with none. Stored compared files and their
-    /// triggers stay.
+    /// missing count as 0/0. The upgrade makes a 0/0 row "no count", as
+    /// the same answer read now would: since step 47 (review of #294) a
+    /// rename with no patch and 0/0 too, as a renamed binary that changed
+    /// reads the same. Real counts stay. The schema refuses half a count.
+    /// Stored compared files and their triggers stay.
     #[tokio::test]
     async fn stored_zero_counts_become_unknown_on_upgrade() {
         use crate::xray::LineCounts;
@@ -8255,10 +8263,32 @@ mod xray {
             ],
             complete: true,
             fetched_at_ms: 1_000,
+            own_complete: None,
         };
         assert!(
             cache
                 .record_version_compare(id(1, 1), compared.clone())
+                .await
+                .unwrap()
+        );
+        // A push's compare with a rename GitHub sent as 0/0 (review of
+        // #294): no count after the upgrade.
+        let mut pushed = compared.clone();
+        pushed.how = crate::xray::compare::How::Pushed;
+        pushed.b = oid('c');
+        let mut moved_file = file(
+            "moved.zip",
+            crate::xray::compare::Lines::Counted {
+                additions: 0,
+                deletions: 0,
+            },
+        );
+        moved_file.status = crate::diff::FileStatus::Renamed;
+        moved_file.previous_path = Some("old.zip".into());
+        pushed.files = vec![moved_file];
+        assert!(
+            cache
+                .record_version_compare(id(1, 1), pushed)
                 .await
                 .unwrap()
         );
@@ -8291,7 +8321,7 @@ mod xray {
             lines,
             [
                 ("logo.png", None),
-                ("moved.rs", counts(0, 0)),
+                ("moved.rs", None),
                 ("lib.rs", counts(3, 2)),
             ]
         );
@@ -8303,6 +8333,12 @@ mod xray {
             Some(compared),
             "compared files stay"
         );
+        let pushed = cache
+            .version_compare(id(1, 1), oid('a'), oid('c'))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pushed.files[0].lines, crate::xray::compare::Lines::NotGiven);
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
@@ -8315,12 +8351,14 @@ mod xray {
             )
             .unwrap();
         assert_eq!(triggers, 2, "the compare triggers are made again");
-        for sql in [
-            "UPDATE commit_files SET additions = NULL WHERE path = 'lib.rs'",
-            "UPDATE commit_files SET additions = NULL, deletions = NULL WHERE path = 'moved.rs'",
-        ] {
-            assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
-        }
+        assert!(
+            conn.execute(
+                "UPDATE commit_files SET additions = NULL WHERE path = 'lib.rs'",
+                []
+            )
+            .is_err(),
+            "half a count"
+        );
     }
 
     /// The daily prune drops a commit's files, and their paths leave the
@@ -8747,7 +8785,21 @@ mod xray {
 
     mod compare {
         use super::*;
-        use crate::xray::compare::{Compare, CompareFile, How, Lines};
+        use crate::xray::compare::{Compare, CompareFile, How, Lines, Own, Size};
+
+        /// The PR's own change after a new base (NEX-247).
+        fn own(now: (u64, u64), was: (u64, u64)) -> Lines {
+            Lines::Own(Own {
+                now: Size {
+                    additions: now.0,
+                    deletions: now.1,
+                },
+                was: Size {
+                    additions: was.0,
+                    deletions: was.1,
+                },
+            })
+        }
 
         fn o(c: char) -> String {
             c.to_string().repeat(40)
@@ -8782,6 +8834,7 @@ mod xray {
                 files,
                 complete: true,
                 fetched_at_ms: at,
+                own_complete: (how == How::NewBase).then_some(true),
             }
         }
 
@@ -8957,7 +9010,28 @@ mod xray {
             );
             assert!(cache.record_version_compare(id(1, 1), moved).await.unwrap());
             let f = &got().await.unwrap().unwrap().files[0];
-            assert_eq!(f.lines, Lines::NotCounted, "no counts after a new base");
+            assert_eq!(
+                f.lines,
+                Lines::NotCounted,
+                "counts between the heads never become a new base's"
+            );
+            // NEX-247: the PR's own change comes with the read (GitHub's
+            // counts) and is stored whole with it.
+            let mut own_read = compare(
+                How::NewBase,
+                4_000,
+                vec![
+                    file("a.rs", own((2, 1), (3, 0)), Some(false)),
+                    file("b.png", Lines::NotGiven, Some(false)),
+                    file("c.rs", Lines::NotCounted, Some(true)),
+                ],
+            );
+            own_read.complete = false;
+            cache
+                .record_version_compare(id(1, 1), own_read.clone())
+                .await
+                .unwrap();
+            assert_eq!(got().await.unwrap(), Some(own_read));
         }
 
         /// The schema refuses compare rows the code must never write.
@@ -9012,8 +9086,54 @@ mod xray {
                 "UPDATE version_compare_files SET from_base = 1 WHERE path = 'a.rs'".to_owned(),
                 "UPDATE version_compare_files SET a_blob = 'HEAD'".to_owned(),
                 "UPDATE version_compare_files SET path = ''".to_owned(),
+                // Whether both own lists are whole: only for a new base.
+                "UPDATE version_compares SET own_complete = 1 WHERE how = 'pushed'".to_owned(),
+                format!("UPDATE version_compares SET own_complete = 2 WHERE {new_base}"),
+                // NEX-247: the PR's own change only on a file the PR
+                // changed after a new base, all four counts or none, never
+                // with counts between the heads; no word for the base's
+                // own file.
+                "UPDATE version_compare_files SET own_additions = 1, own_deletions = 1,
+                   was_additions = 1, was_deletions = 1 WHERE path = 'a.rs'"
+                    .to_owned(),
+                "UPDATE version_compare_files SET additions = NULL, deletions = NULL,
+                   own_additions = 1, own_deletions = 1, was_additions = 1, was_deletions = 1
+                 WHERE path = 'a.rs'"
+                    .to_owned(),
+                format!(
+                    "UPDATE version_compare_files SET own_additions = 1, own_deletions = 1,
+                       was_additions = 1, was_deletions = 1 WHERE {new_base}"
+                ),
+                format!("UPDATE version_compare_files SET no_count = 'binary' WHERE {new_base}"),
+                format!(
+                    "UPDATE version_compare_files SET from_base = 0, own_additions = 1,
+                       own_deletions = 1, was_additions = 1 WHERE {new_base}"
+                ),
+                format!(
+                    "UPDATE version_compare_files SET from_base = 0, own_additions = 1,
+                       own_deletions = 1, was_additions = 1, was_deletions = -1 WHERE {new_base}"
+                ),
+                format!(
+                    "UPDATE version_compare_files SET from_base = 0, own_additions = 1,
+                       own_deletions = 1, was_additions = 1, was_deletions = 1, additions = 1,
+                       deletions = 1 WHERE {new_base}"
+                ),
             ] {
                 assert!(conn.execute_batch(&bad).is_err(), "{bad}");
+            }
+            // The rows the code writes after a new base.
+            for good in [
+                format!(
+                    "UPDATE version_compare_files SET from_base = 0, own_additions = 1,
+                       own_deletions = 0, was_additions = 2, was_deletions = 3 WHERE {new_base}"
+                ),
+                format!(
+                    "UPDATE version_compare_files SET own_additions = NULL, own_deletions = NULL,
+                       was_additions = NULL, was_deletions = NULL, no_count = 'not_utf8'
+                     WHERE {new_base}"
+                ),
+            ] {
+                conn.execute_batch(&good).unwrap();
             }
         }
     }

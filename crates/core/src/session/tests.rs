@@ -484,6 +484,16 @@ impl Provider for Fake {
         next.unwrap_or_else(|| Err(Error::Internal("no pushed_patch answer".into())))
     }
 
+    async fn own_change(
+        &self,
+        _repo_db_id: u64,
+        _base: &str,
+        _head: &str,
+    ) -> Result<std::sync::Arc<crate::xray::compare::OwnChange>> {
+        self.0.request("own_change").await;
+        Err(Error::Internal("no own_change answer".into()))
+    }
+
     async fn run_of_job(&self, _full_name: &str, _job_id: u64) -> Result<crate::rerun::RunInfo> {
         let next = self.0.run_infos.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no run answer".into())))
@@ -11735,6 +11745,7 @@ mod compare {
                 .collect(),
             complete: true,
             fetched_at_ms: clock(),
+            own_complete: None,
         }
     }
 
@@ -11816,7 +11827,8 @@ mod compare {
             Some(crate::xray::compare::Totals {
                 additions: 7,
                 deletions: 0,
-                not_counted: 0
+                not_counted: 0,
+                was: None,
             })
         );
         let ask = state.compare_calls.lock().unwrap()[0].clone();

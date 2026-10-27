@@ -1265,6 +1265,122 @@ BEGIN
   SELECT RAISE(ABORT, 'a compared file does not fit its compare');
 END;
 "#,
+    // Step 47 (NEX-247): after a new base, the size of the PR's own change
+    // to a file at each version, each head against its merge base, as
+    // GitHub's compare of the two counts it: `own_additions`,
+    // `own_deletions` at the newer version, `was_additions`,
+    // `was_deletions` at the older one; all four or none. Only for a file
+    // the PR changed (`from_base` 0) of a new_base compare, never with the
+    // counts between the heads (`additions`), and never for a directory.
+    // Such a file GitHub gives no count for says why in `no_count`
+    // ('not_given'). The triggers are made again to say so.
+    // `own_complete`: GitHub listed each version's whole own change (0: a
+    // list stopped at 300 files); only for new_base, NULL when not read.
+    // Review of #294: a rename or a copy GitHub sends with no patch and
+    // 0/0 has no count (a renamed binary that changed reads so too:
+    // yarnpkg/berry 3ad9e35); `commit_files` is built again without the
+    // check that a rename always has a count, and stored 0/0 renames and
+    // copies (commit files, and compared files of a push) become no count.
+    r#"
+ALTER TABLE version_compares ADD COLUMN own_complete INTEGER
+  CHECK (own_complete IS NULL OR (own_complete IN (0, 1) AND how = 'new_base'));
+
+CREATE TABLE commit_files_new (
+  repo_db_id    INTEGER NOT NULL,
+  oid           TEXT NOT NULL,
+  position      INTEGER NOT NULL CHECK (position >= 0),
+  path          TEXT NOT NULL CHECK (path <> ''),
+  previous_path TEXT CHECK (previous_path <> ''),
+  status        TEXT NOT NULL CHECK (status <> ''),
+  additions     INTEGER CHECK (additions >= 0),
+  deletions     INTEGER CHECK (deletions >= 0),
+  CHECK ((additions IS NULL) = (deletions IS NULL)),
+  PRIMARY KEY (repo_db_id, oid, position),
+  FOREIGN KEY (repo_db_id, oid) REFERENCES commit_file_lists (repo_db_id, oid) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+INSERT INTO commit_files_new
+  SELECT repo_db_id, oid, position, path, previous_path, status,
+         CASE WHEN additions = 0 AND deletions = 0 AND status IN ('renamed', 'copied') THEN NULL
+              ELSE additions END,
+         CASE WHEN additions = 0 AND deletions = 0 AND status IN ('renamed', 'copied') THEN NULL
+              ELSE deletions END
+  FROM commit_files;
+DROP TABLE commit_files;
+ALTER TABLE commit_files_new RENAME TO commit_files;
+
+UPDATE version_compare_files SET additions = NULL, deletions = NULL, no_count = 'not_given'
+  WHERE additions = 0 AND deletions = 0 AND status IN ('renamed', 'copied');
+
+ALTER TABLE version_compare_files ADD COLUMN own_additions INTEGER
+  CHECK (own_additions IS NULL
+         OR (own_additions >= 0 AND additions IS NULL AND no_count IS NULL AND is_dir = 0));
+ALTER TABLE version_compare_files ADD COLUMN own_deletions INTEGER
+  CHECK ((own_deletions IS NULL) = (own_additions IS NULL)
+         AND (own_deletions IS NULL OR own_deletions >= 0));
+ALTER TABLE version_compare_files ADD COLUMN was_additions INTEGER
+  CHECK ((was_additions IS NULL) = (own_additions IS NULL)
+         AND (was_additions IS NULL OR was_additions >= 0));
+ALTER TABLE version_compare_files ADD COLUMN was_deletions INTEGER
+  CHECK ((was_deletions IS NULL) = (own_additions IS NULL)
+         AND (was_deletions IS NULL OR was_deletions >= 0));
+
+DROP TRIGGER version_compare_files_fit_insert;
+DROP TRIGGER version_compare_files_fit_update;
+
+-- Counts between the heads only for one merge base; the PR's own change
+-- only for a file the PR changed after a new base; why a file has no
+-- count for either of them; the base's own files only for a new base.
+CREATE TRIGGER version_compare_files_fit_insert
+BEFORE INSERT ON version_compare_files
+WHEN (NEW.additions IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          NOT IN ('pushed', 'rewritten'))
+  OR ((NEW.own_additions IS NOT NULL OR NEW.no_count IS NOT NULL)
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          NOT IN ('pushed', 'rewritten', 'new_base'))
+  OR ((NEW.own_additions IS NOT NULL OR NEW.no_count IS NOT NULL)
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid) = 'new_base'
+      AND NEW.from_base IS NOT 0)
+  OR (NEW.own_additions IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid) <> 'new_base')
+  OR (NEW.from_base IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          <> 'new_base')
+BEGIN
+  SELECT RAISE(ABORT, 'a compared file does not fit its compare');
+END;
+
+CREATE TRIGGER version_compare_files_fit_update
+BEFORE UPDATE OF additions, deletions, no_count, from_base, own_additions, own_deletions,
+                 was_additions, was_deletions ON version_compare_files
+WHEN (NEW.additions IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          NOT IN ('pushed', 'rewritten'))
+  OR ((NEW.own_additions IS NOT NULL OR NEW.no_count IS NOT NULL)
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          NOT IN ('pushed', 'rewritten', 'new_base'))
+  OR ((NEW.own_additions IS NOT NULL OR NEW.no_count IS NOT NULL)
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid) = 'new_base'
+      AND NEW.from_base IS NOT 0)
+  OR (NEW.own_additions IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid) <> 'new_base')
+  OR (NEW.from_base IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          <> 'new_base')
+BEGIN
+  SELECT RAISE(ABORT, 'a compared file does not fit its compare');
+END;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

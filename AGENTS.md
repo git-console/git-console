@@ -1328,6 +1328,27 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - `pr list` and `pr show` run in the shell now (NEX-236). A test that
   needs a command that is not implemented uses `ngt ci <PR>` (the
   checks view, TUI only).
+- A patch of patches (NEX-247, `xray::interdiff`) diffs GitHub's two
+  own patches (`compare/{merge_base}...{head}` per version), as lines
+  with their mark. Hunk starts compare as `@@` and section, without
+  numbers (`git range-diff` drops them too). A context line the base
+  changed shows as dropped and new; counts are GitHub's. Never count a
+  change from blobs read by path at a merge base: `blobs_at` answers
+  Missing also for a shape it does not know, and a rename has no blob at
+  the new path there (review of #294). A file both heads hold the same
+  can still have a different own change (part of the PR went into the
+  new base): list paths from the own lists, not only the tree walk.
+  Pair the two lists by rename too (`compare::own_pairs`).
+- GitHub's REST compare and commit answers can count a file and send no
+  patch (TypeScript 2407979: +6645 −3113): that is no line view, never
+  "no change". A rename or a copy with no patch and 0/0 is no count: a
+  renamed binary that changed reads the same (yarnpkg/berry 3ad9e35),
+  and the answer gives no old blob to tell.
+- `e` and `E` in the diff are offered only when it has gaps: a view
+  whose hunk rows do not parse as `@@ -a,b +c,d @@` has none.
+- `Harness::new` in `render.rs` draws without colour: a `painted`
+  snapshot needs `Harness::themed(Theme::new(.., true))`, and a view the
+  compare opens can be pushed with `Action::Push` to get one.
 - The CLI's `FakeGitHub` (`crates/ngt/tests/cli.rs`) tells requests
   apart by their query and variables; a new query with an `id`
   variable is answered as the write context until it gets its own kind.

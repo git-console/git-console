@@ -411,6 +411,16 @@ pub trait Provider {
         path: &str,
     ) -> impl Future<Output = Result<Option<crate::xray::version_diff::FilePatch>>> + Send;
 
+    /// A version's own change (NEX-247): the files the host lists between
+    /// a merge base `base` and a head `head` of a repo (by numeric ID),
+    /// with its counts, renames and patches.
+    fn own_change(
+        &self,
+        repo_db_id: u64,
+        base: &str,
+        head: &str,
+    ) -> impl Future<Output = Result<std::sync::Arc<crate::xray::compare::OwnChange>>> + Send;
+
     /// How many days the host keeps a repo's CI history (NEX-75). `None`:
     /// the token may not read it (a public repo you do not belong to
     /// answers 403).
@@ -721,6 +731,15 @@ impl<P: Provider> Provider for Guarded<P> {
         path: &str,
     ) -> impl Future<Output = Result<Option<crate::xray::version_diff::FilePatch>>> + Send {
         self.inner.pushed_patch(repo_db_id, a, b, path)
+    }
+
+    fn own_change(
+        &self,
+        repo_db_id: u64,
+        base: &str,
+        head: &str,
+    ) -> impl Future<Output = Result<std::sync::Arc<crate::xray::compare::OwnChange>>> + Send {
+        self.inner.own_change(repo_db_id, base, head)
     }
 
     fn ci_retention(&self, full_name: &str) -> impl Future<Output = Result<Option<u32>>> + Send {

@@ -1,0 +1,39 @@
+---
+source: crates/tui/tests/render.rs
+expression: "changes_painted(Palette::Default)"
+---
+ ngt   <j/k> scroll  <:> command  <esc> back  <?> help +10  <q> quit                  synced 1m ago
+ org/api-gateway#4812 · v2..v3 · own change +6 −1 (was +2 −1) · + new, - dropped · aaaaaaa..ccccccc
+............................................gg.rr
+─ M src/session.rs  +6 −1 (was +2 −1) · file 1/1 ───────────────────────────────────────────────────
+ @@ 0 lines kept in both changes @@
+ccccccccccccccccccccccccccccccccccc
+  7  8        id: u64,
+..................mmm
+  8  9        name: String,
+  9 10        started_ms: i64,
+..........................mmm
+ 10    - +    retries: u32,
+.rrrrrrrrg.............ggg
+    11 + +    retries: u8,
+.ggggggggg.............gg
+ 11 12    }
+ 12 13
+ 13 14    impl Session {
+..........mmmm.yyyyyyy
+ 14 15        pub fn new(id: u64, name: String) -> Self {
+..............mmm.mm.bbb.....mmm...................mmmm
+ 14 15   -        Self { id, name, started_ms: 0 }
+.........r........mmmm.........................y
+ 15 16   +        Self { id, name, started_ms: 0, retries: 0 }
+.........g........mmmm.........................y...........y
+    17 + +    }
+.ggggggggg
+    18 + +
+.ggggggggg
+    19 + +    pub fn retry(&mut self) {
+.ggggggggg....mmm.mm.bbbbb.mmmm
+    20 + +        self.retries += 1;
+.ggggggggg.....................mm.y
+ 16 21        }
+ 17 22    }

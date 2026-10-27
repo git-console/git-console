@@ -2,11 +2,12 @@
 //! part 3): Enter on a file in the compare view.
 //!
 //! Founder decisions (2026-10-24): "files first, lines next"; line
-//! counts and line diffs between blobs use `similar` (ADR 0021). Only
-//! versions that share a merge base get a line diff: there every
+//! counts and line diffs between blobs use `similar` (ADR 0021). Versions
+//! that share a merge base get a line diff of the file: there every
 //! changed line is the PR's work. After a rebase the diff of the two
-//! heads mixes the new base's changes into the PR's, so ngt shows none
-//! yet ("base moved"), as the compare shows no counts there.
+//! heads mixes the new base's changes into the PR's, so ngt shows the
+//! PR's own change at each version instead, as a patch of patches
+//! (NEX-247, `xray::interdiff`).
 //!
 //! How, by kind of compare:
 //! - A plain push: GitHub's compare patch of the file, with GitHub's
@@ -32,7 +33,7 @@
 use std::time::{Duration, Instant};
 
 use crate::diff::rows::{DiffRows, Row};
-use crate::diff::{Blob, FileDiff, FileStatus, FileText, PrDiff};
+use crate::diff::{Blob, DiffLine, FileDiff, FileStatus, FileText, Hunk, LineKind, PrDiff};
 use crate::syntax::LineColours;
 use crate::xray::compare::{Compare, CompareFile, How, is_oid};
 use crate::{Error, Result};
@@ -129,6 +130,43 @@ pub struct Unified {
 /// newlines, so a missing last newline is a change, as git counts it.
 /// `None` when the diff takes longer than `deadline`.
 pub fn unified(old: &str, new: &str, deadline: Duration) -> Option<Unified> {
+    let h = hunks(old, new, deadline)?;
+    let mut patch = String::new();
+    for hunk in &h.hunks {
+        if !patch.is_empty() {
+            patch.push('\n');
+        }
+        patch.push_str(&hunk.header);
+        for l in &hunk.lines {
+            patch.push('\n');
+            match l.kind {
+                LineKind::Context => patch.push(' '),
+                LineKind::Added => patch.push('+'),
+                LineKind::Removed => patch.push('-'),
+                LineKind::NoNewline => {}
+            }
+            patch.push_str(&l.text);
+        }
+    }
+    Some(Unified {
+        patch,
+        additions: h.additions,
+        deletions: h.deletions,
+    })
+}
+
+/// A file's hunks, as `parse_patch` reads them, and their counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hunks {
+    pub hunks: Vec<Hunk>,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+/// The hunks of the diff from `old` to `new` (see `unified`), with the
+/// numbers of their lines. `None` when the diff takes longer than
+/// `deadline`.
+pub fn hunks(old: &str, new: &str, deadline: Duration) -> Option<Hunks> {
     use similar::{Algorithm, DiffOp, capture_diff_slices_deadline, group_diff_ops};
     let a: Vec<&str> = old.split_inclusive('\n').collect();
     let b: Vec<&str> = new.split_inclusive('\n').collect();
@@ -138,22 +176,33 @@ pub fn unified(old: &str, new: &str, deadline: Duration) -> Option<Unified> {
         return None;
     }
     let ops = compact(&a, &b, &ops);
-    let mut out = Unified {
-        patch: String::new(),
+    let mut out = Hunks {
+        hunks: Vec::new(),
         additions: 0,
         deletions: 0,
     };
-    let push = |patch: &mut String, mark: char, line: &str| {
-        if !patch.is_empty() {
-            patch.push('\n');
-        }
-        patch.push(mark);
-        match line.strip_suffix('\n') {
-            Some(text) => patch.push_str(text),
-            None => {
-                patch.push_str(line);
-                patch.push_str("\n\\ No newline at end of file");
-            }
+    // A line without its newline, numbered from 1 on each side it is
+    // on, and git's note when it had no newline.
+    let number = |i: Option<usize>| i.and_then(|i| u32::try_from(i + 1).ok());
+    let push = |lines: &mut Vec<DiffLine>,
+                kind: LineKind,
+                (old, new): (Option<usize>, Option<usize>),
+                line: &str| {
+        let (old, new) = (number(old), number(new));
+        let text = line.strip_suffix('\n');
+        lines.push(DiffLine {
+            kind,
+            old,
+            new,
+            text: text.unwrap_or(line).to_owned(),
+        });
+        if text.is_none() {
+            lines.push(DiffLine {
+                kind: LineKind::NoNewline,
+                old: None,
+                new: None,
+                text: "\\ No newline at end of file".to_owned(),
+            });
         }
     };
     for group in group_diff_ops(ops, CONTEXT) {
@@ -167,31 +216,35 @@ pub fn unified(old: &str, new: &str, deadline: Duration) -> Option<Unified> {
             range(old_range.start, old_range.len()),
             range(new_range.start, new_range.len())
         );
-        if !out.patch.is_empty() {
-            out.patch.push('\n');
-        }
-        out.patch.push_str(&header);
+        let mut lines = Vec::new();
         for op in group {
             match op {
-                DiffOp::Equal { old_index, len, .. } => {
-                    for line in &a[old_index..old_index + len] {
-                        push(&mut out.patch, ' ', line);
+                DiffOp::Equal {
+                    old_index,
+                    new_index,
+                    len,
+                } => {
+                    for k in 0..len {
+                        let at = (Some(old_index + k), Some(new_index + k));
+                        push(&mut lines, LineKind::Context, at, a[old_index + k]);
                     }
                 }
                 DiffOp::Delete {
                     old_index, old_len, ..
                 } => {
                     out.deletions += old_len as u64;
-                    for line in &a[old_index..old_index + old_len] {
-                        push(&mut out.patch, '-', line);
+                    for (k, line) in a[old_index..old_index + old_len].iter().enumerate() {
+                        let at = (Some(old_index + k), None);
+                        push(&mut lines, LineKind::Removed, at, line);
                     }
                 }
                 DiffOp::Insert {
                     new_index, new_len, ..
                 } => {
                     out.additions += new_len as u64;
-                    for line in &b[new_index..new_index + new_len] {
-                        push(&mut out.patch, '+', line);
+                    for (k, line) in b[new_index..new_index + new_len].iter().enumerate() {
+                        let at = (None, Some(new_index + k));
+                        push(&mut lines, LineKind::Added, at, line);
                     }
                 }
                 DiffOp::Replace {
@@ -202,15 +255,18 @@ pub fn unified(old: &str, new: &str, deadline: Duration) -> Option<Unified> {
                 } => {
                     out.deletions += old_len as u64;
                     out.additions += new_len as u64;
-                    for line in &a[old_index..old_index + old_len] {
-                        push(&mut out.patch, '-', line);
+                    for (k, line) in a[old_index..old_index + old_len].iter().enumerate() {
+                        let at = (Some(old_index + k), None);
+                        push(&mut lines, LineKind::Removed, at, line);
                     }
-                    for line in &b[new_index..new_index + new_len] {
-                        push(&mut out.patch, '+', line);
+                    for (k, line) in b[new_index..new_index + new_len].iter().enumerate() {
+                        let at = (None, Some(new_index + k));
+                        push(&mut lines, LineKind::Added, at, line);
                     }
                 }
             }
         }
+        out.hunks.push(Hunk { header, lines });
     }
     Some(out)
 }
@@ -221,7 +277,11 @@ pub fn unified(old: &str, new: &str, deadline: Duration) -> Option<Unified> {
 /// does (git's `xdiff/xdiffi.c`, with its default indent heuristic), so
 /// the hunks a reviewer knows from GitHub come out the same. Moving a run
 /// never changes the counts.
-fn compact<'x>(a: &[&'x str], b: &[&'x str], ops: &[similar::DiffOp]) -> Vec<similar::DiffOp> {
+pub(crate) fn compact<'x>(
+    a: &[&'x str],
+    b: &[&'x str],
+    ops: &[similar::DiffOp],
+) -> Vec<similar::DiffOp> {
     use similar::DiffOp;
     let mut old = Changes::new(a);
     let mut new = Changes::new(b);
@@ -623,6 +683,24 @@ pub struct VersionDiff {
     pub rows: std::sync::Arc<DiffRows>,
     /// The file at the newer version; `None` when it has no text there.
     pub text: Option<std::sync::Arc<FileText>>,
+    pub kind: Kind,
+    /// Why the lines stay plain: reading the text for syntax colour
+    /// failed (NEX-247, review of #294). The lines are shown all the same.
+    pub colour_error: Option<String>,
+}
+
+/// What a version diff compares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// The file at the two heads: the versions share a merge base.
+    Files,
+    /// After a new base (NEX-247): the PR's own change to the file at
+    /// each version, as a patch of patches (`xray::interdiff`). `own`:
+    /// the size of each change; `None` when the file has no text to
+    /// count.
+    Changes {
+        own: Option<crate::xray::compare::Own>,
+    },
 }
 
 /// The syntax colour of a version diff, found after its rows.
@@ -636,31 +714,126 @@ pub struct Colours {
     pub text: Option<std::sync::Arc<FileText>>,
 }
 
-/// What colouring a version diff needs: its rows, its hunks and the
-/// newer text.
+/// What colouring a version diff needs: its rows, and its hunks and the
+/// newer text, or the texts a patch of patches comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColourJob {
     rows: std::sync::Arc<DiffRows>,
     path: String,
-    patch: String,
-    new: Option<String>,
+    what: Colour,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Colour {
+    Hunks {
+        patch: String,
+        new: Option<String>,
+    },
+    /// A patch of patches (NEX-247): the file at the four commits, and
+    /// for each line row its text and line there.
+    Changes {
+        texts: [Option<String>; 4],
+        from: Vec<(usize, usize, u32)>,
+    },
 }
 
 impl ColourJob {
+    /// A patch of patches' job (NEX-247): `texts` the file at the older
+    /// merge base, the older head, the newer merge base and the newer
+    /// head; `from` each line row (by index) with its text (by place in
+    /// `texts`) and its line number there.
+    pub(crate) fn changes(
+        rows: std::sync::Arc<DiffRows>,
+        path: &str,
+        texts: [Option<String>; 4],
+        from: Vec<(usize, usize, u32)>,
+    ) -> Self {
+        Self {
+            rows,
+            path: path.to_owned(),
+            what: Colour::Changes { texts, from },
+        }
+    }
+
     /// Colour the hunk lines and the newer text, and paint them onto the
     /// rows. Slow (syntect): never on the UI loop.
     pub fn run(self) -> Colours {
-        let hunks = crate::diff::parse_patch(&self.patch).unwrap_or_default();
-        let painted = crate::syntax::colour_file(&self.path, &hunks, self.new.as_deref())
+        let (patch, new) = match self.what {
+            Colour::Hunks { patch, new } => (patch, new),
+            Colour::Changes { texts, from } => {
+                return Colours {
+                    painted: paint_changes(&self.rows, &self.path, &texts, &from),
+                    text: None,
+                };
+            }
+        };
+        let hunks = crate::diff::parse_patch(&patch).unwrap_or_default();
+        let painted = crate::syntax::colour_file(&self.path, &hunks, new.as_deref())
             .ok()
             .flatten()
             .and_then(|colours| paint_rows(&self.rows, &colours));
-        let text = self.new.as_deref().and_then(|new| {
+        let text = new.as_deref().and_then(|new| {
             let t = FileText::new(&self.path, new, true);
             t.paint.is_some().then(|| std::sync::Arc::new(t))
         });
         Colours { painted, text }
     }
+}
+
+/// The colours of a patch of patches (NEX-247): each line row takes the
+/// colour of its line in the text it comes from, coloured from the
+/// file's first line; its first char (the patch's own mark) takes none.
+/// `None` when the language is not known or a line cannot take its
+/// colour: one file never mixes two looks (NEX-155).
+fn paint_changes(
+    rows: &DiffRows,
+    path: &str,
+    texts: &[Option<String>; 4],
+    from: &[(usize, usize, u32)],
+) -> Option<Vec<(usize, crate::diff::Paint)>> {
+    let mut coloured: [Option<Vec<LineColours>>; 4] = Default::default();
+    let mut lines_of: [Vec<&str>; 4] = Default::default();
+    for (k, text) in texts.iter().enumerate() {
+        let Some(upto) = from
+            .iter()
+            .filter(|(_, t, _)| *t == k)
+            .map(|(_, _, n)| *n as usize)
+            .max()
+        else {
+            continue;
+        };
+        let lines: Vec<&str> = text
+            .as_deref()?
+            .split_inclusive('\n')
+            .map(|l| l.strip_suffix('\n').unwrap_or(l))
+            .collect();
+        coloured[k] = Some(crate::syntax::colour_text_upto(path, &lines, upto)?);
+        lines_of[k] = lines;
+    }
+    let mut out = Vec::with_capacity(from.len());
+    for &(at, k, n) in from {
+        let Row::Line(l) = rows.rows.get(at)? else {
+            return None;
+        };
+        let i = (n as usize).checked_sub(1)?;
+        // The text read must hold the patch's line there; else its colour
+        // would be another line's.
+        if lines_of[k].get(i).copied() != l.raw.get(1..) {
+            return None;
+        }
+        let runs = coloured[k].as_ref()?.get(i)?.as_ref()?;
+        // Runs count chars; the mark is the first one.
+        let shifted: Vec<crate::syntax::Run> = runs
+            .iter()
+            .map(|r| crate::syntax::Run {
+                start: r.start + 1,
+                end: r.end + 1,
+                colour: r.colour,
+            })
+            .collect();
+        out.push((at, crate::syntax::paint(&l.raw, &l.text, &shifted)?));
+    }
+    Some(out)
 }
 
 /// The colours of the hunk lines (in order) painted onto the line rows;
@@ -740,6 +913,8 @@ pub fn build(
             VersionDiff {
                 rows: std::sync::Arc::new(rows),
                 text: None,
+                kind: Kind::Files,
+                colour_error: None,
             },
             None,
         )
@@ -789,10 +964,20 @@ pub fn build(
     let job = ColourJob {
         rows: rows.clone(),
         path: f.path.clone(),
-        patch: u.patch,
-        new: has_new.then_some(new_text),
+        what: Colour::Hunks {
+            patch: u.patch,
+            new: has_new.then_some(new_text),
+        },
     };
-    (VersionDiff { rows, text: shown }, Some(job))
+    (
+        VersionDiff {
+            rows,
+            text: shown,
+            kind: Kind::Files,
+            colour_error: None,
+        },
+        Some(job),
+    )
 }
 
 /// The line diff of `path` between versions `a` (older) and `b` of PR
@@ -818,11 +1003,6 @@ pub async fn read<P: crate::provider::Provider>(
         .ok_or_else(|| Error::NotFound {
             what: "the compare of the two versions in the cache".into(),
         })?;
-    if !compare.how.same_base() {
-        return Err(Error::Usage(
-            "base moved: the line diff between these versions is not shown yet".into(),
-        ));
-    }
     let f = compare
         .files
         .iter()
@@ -833,6 +1013,19 @@ pub async fn read<P: crate::provider::Provider>(
         .clone();
     if f.dir {
         return Err(Error::Usage("a whole directory has no line diff".into()));
+    }
+    match compare.how {
+        How::Pushed | How::Rewritten => {}
+        // After a rebase: the PR's own change at each version (NEX-247).
+        How::NewBase => {
+            return crate::xray::interdiff::read(provider, cache, id, &compare, f, clock).await;
+        }
+        How::BaseNotKnown => {
+            return Err(Error::Usage(
+                "base not known (a head is in the base): no line diff between these versions"
+                    .into(),
+            ));
+        }
     }
     let (old, new) = sides(&f, compare.how, a, b);
     let started = clock();

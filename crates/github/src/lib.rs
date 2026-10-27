@@ -81,6 +81,8 @@ pub struct GitHub {
     queries: &'static Queries,
     /// The host has no `ISSUE_ADVANCED` search (NEX-76), learned once.
     basic_search: std::sync::atomic::AtomicBool,
+    /// Each version's own change read in this session (NEX-247).
+    own: compare::OwnMemo,
 }
 
 impl GitHub {
@@ -89,6 +91,7 @@ impl GitHub {
             queries: Queries::of(client.host()),
             client,
             basic_search: std::sync::atomic::AtomicBool::new(false),
+            own: compare::OwnMemo::default(),
         }
     }
 
@@ -283,7 +286,7 @@ impl Provider for GitHub {
         ask: &ngt_core::xray::compare::Ask,
         started_ms: i64,
     ) -> Result<ngt_core::xray::compare::Compare> {
-        compare::compare_versions(&self.client, ask, started_ms).await
+        compare::compare_versions(&self.client, &self.own, ask, started_ms).await
     }
 
     async fn commit_files(
@@ -413,6 +416,15 @@ impl Provider for GitHub {
         path: &str,
     ) -> Result<Option<ngt_core::xray::version_diff::FilePatch>> {
         compare::pushed_patch(&self.client, repo_db_id, a, b, path).await
+    }
+
+    async fn own_change(
+        &self,
+        repo_db_id: u64,
+        base: &str,
+        head: &str,
+    ) -> Result<std::sync::Arc<ngt_core::xray::compare::OwnChange>> {
+        self.own.read(&self.client, repo_db_id, base, head).await
     }
 
     async fn run_of_job(&self, full_name: &str, job_id: u64) -> Result<ngt_core::rerun::RunInfo> {

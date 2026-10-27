@@ -7,6 +7,26 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR's own change across a rebase (NEX-247). After a force push that
+  moved the base, "Versions compared" shows for each file the PR changed
+  the size of the PR's own change at each version, never counts that mix
+  in the base's lines: `+1 −1 (was +3 −3)`, each version's head against
+  its own merge base, as GitHub's compare of the two counts it (renames
+  included). A file both heads hold the same is listed too when the PR's
+  own change to it differs (`=`); the header says how many files its
+  sums hold, and gives no total when GitHub cut a list at 300 files.
+  Enter opens that file's patch of patches of GitHub's two patches, as
+  `git range-diff` shows it: each line kept in both changes, new in the
+  newer change (`+`) or dropped from the older one (`-`), with its
+  patch's own mark first. Lines show at once, their syntax colour after.
+  A file only the new base changed, or a path whose base was not
+  checked, says why there is no line diff. Renames pair across the
+  versions. A file GitHub sends no patch for keeps GitHub's counts and
+  says so; without patches, a change it cannot compare reads "not
+  known". Each version's own change is read once a session. A rename or
+  a copy GitHub sends with no patch and 0/0 now has no count (commit
+  files and pushes too): a renamed binary that changed reads the same.
+  The cache gets schema step 47.
 - The line diff of a file between two versions of a PR (NEX-233, part 3
   of 3): Enter on a file in "Versions compared" opens it in the diff
   view (`diff v2..v3`), when both versions share a merge base. After a
@@ -16,9 +36,8 @@ tool copies the matching section into the GitHub release notes.
   The lines show at once, their syntax colour after. A binary, too
   large, too slow, not UTF-8 or submodule file says so. The view has no
   threads, no Viewed marks and
-  no writes; `o` opens GitHub's compare. After a rebase Enter says
-  "base moved: the line diff is not shown yet". The CLI has no compare
-  yet.
+  no writes; `o` opens GitHub's compare. After a rebase it shows the
+  PR's own change (NEX-247, above). The CLI has no compare yet.
 - Who acted, from GitHub's own account types (NEX-237). Each PR, review
   and comment author is a user or a bot as GitHub types the account,
   never from the login; `unknown` when GitHub gives no type. Approvals
@@ -62,9 +81,9 @@ tool copies the matching section into the GitHub release notes.
   push the counts are GitHub's ("no count from GitHub" for a binary);
   after an amend or a squash ngt counts them from the two blobs in the
   background. The header says how many paths have no count. After a
-  rebase or a merge of the base the files show without counts ("base
-  moved: line counts are not shown yet"), and the files only the new
-  base changed fold into one row (`l` unfolds). `o` opens GitHub's
+  rebase or a merge of the base the files show no counts between the
+  two heads (NEX-247 counts the PR's own change, above), and the files
+  only the new base changed fold into one row (`l` unfolds). `o` opens GitHub's
   two-dot compare. A compare is stored (cache schema step 44). The CLI
   has no compare yet.
 - The diff says where code hides characters (NEX-242), as GitHub's
@@ -912,8 +931,9 @@ tool copies the matching section into the GitHub release notes.
   from its old head to its new one (`compare/a..b`). Three dots diffed
   from the merge base: after a force push they showed the base's work
   as the push's. A binary file in the x-ray tree's commit files says
-  "no count from GitHub", never "+0 −0"; a rename or a copy with no
-  change keeps its 0/0, and stored rows upgrade the same way.
+  "no count from GitHub", never "+0 −0", and stored rows upgrade the
+  same way (since NEX-247 also a rename or a copy GitHub sends no patch
+  for: a renamed binary that changed reads the same).
   "Versions compared" says "not UTF-8 text" for a file in another
   encoding: GitHub sends its text changed, so its lines were counted
   wrong.

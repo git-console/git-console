@@ -48,6 +48,24 @@ pub struct LineRow {
     /// Hidden characters in `raw` (NEX-242, `text::hidden_chars`): text a
     /// person cannot see, bidi controls, odd spaces.
     pub hidden_chars: usize,
+    /// A line of a patch of patches (NEX-247): what the line is inside its
+    /// patch. `kind` then says what happened to it between the two
+    /// patches, and `text` starts with the patch's own mark. `None`: a
+    /// line of a file's diff.
+    pub inner: Option<Inner>,
+}
+
+/// What a line of a patch of patches is inside its patch (NEX-247), as
+/// `git range-diff` shows it in its inner column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inner {
+    Context,
+    Added,
+    Removed,
+    /// `\ No newline at end of file`.
+    NoNewline,
+    /// Where a hunk of the patch starts.
+    Hunk,
 }
 
 /// The rows one way of showing the diff draws, in order (NEX-156).
@@ -122,6 +140,21 @@ impl DiffRows {
     /// Slow for a big diff (about 20 ms for 20,000 lines): never on the UI
     /// loop.
     pub fn new(diff: PrDiff) -> Self {
+        let files = diff
+            .files
+            .iter()
+            .map(|f| {
+                let mut rows = Vec::new();
+                push_file(&mut rows, f);
+                rows
+            })
+            .collect();
+        Self::with_rows(diff, files)
+    }
+
+    /// The diff with each file's rows given (`files`, by file index): what
+    /// comes under its header. A patch of patches (NEX-247) builds its own.
+    pub fn with_rows(diff: PrDiff, files: Vec<Vec<Row>>) -> Self {
         let generated: Vec<bool> = diff.files.iter().map(|f| generated(&f.path)).collect();
         let mut rows = Vec::new();
         let mut shown = Vec::new();
@@ -132,11 +165,12 @@ impl DiffRows {
         }
         let mut file_rows = Vec::with_capacity(diff.files.len());
         let mut hidden_chars = Vec::with_capacity(diff.files.len());
-        for (i, f) in diff.files.iter().enumerate() {
+        let mut files = files.into_iter();
+        for (i, is_generated) in generated.iter().enumerate() {
             file_rows.push(rows.len());
             rows.push(Row::File(i));
             shown.push(In::Both);
-            let content = if generated[i] {
+            let content = if *is_generated {
                 rows.push(Row::Folded);
                 shown.push(In::Folded);
                 In::Open
@@ -144,7 +178,7 @@ impl DiffRows {
                 In::Both
             };
             let first = rows.len();
-            push_file(&mut rows, f);
+            rows.extend(files.next().unwrap_or_default());
             hidden_chars.push(
                 rows[first..]
                     .iter()
@@ -231,6 +265,7 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
                         text,
                         changed,
                         raw: l.text,
+                        inner: None,
                     }));
                 }
             }

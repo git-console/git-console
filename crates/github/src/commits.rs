@@ -468,8 +468,7 @@ pub async fn commit_files(
             message: "the commit answer has no file list".into(),
         })?;
         files.extend(batch.into_iter().map(|f| {
-            let counted =
-                crate::compare::counted(f.patch.is_some(), &f.status, f.additions, f.deletions);
+            let counted = crate::compare::counted(f.patch.is_some(), f.additions, f.deletions);
             CommitFile {
                 lines: counted.then_some(LineCounts {
                     additions: f.additions,

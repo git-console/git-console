@@ -346,8 +346,20 @@ ALTER TABLE pull_requests ADD COLUMN bot_changes_requested INTEGER;  -- of `chan
 -- CONSTRAINT work only on named constraints); CHECKs and the two compare
 -- triggers as in `schema.rs`.
 -- commit_files: additions and deletions NULL (both or neither): GitHub
--- gave no count. A rename or a copy always has a count.
+-- gave no count. Step 47: a rename or a copy may have none too.
 -- version_compare_files: no_count may also be 'not_utf8'.
+
+-- Schema step 47 (NEX-247): the PR's own change after a new base. All
+-- four or none; CHECKs and the two remade compare triggers as in
+-- `schema.rs`. `version_compares.own_complete`: both own lists whole
+-- (new_base only). `commit_files` is built again without the rule that
+-- a rename or a copy always has a count; stored 0/0 renames and copies
+-- (commit files, compared files of a push) become no count.
+ALTER TABLE version_compares ADD COLUMN own_complete INTEGER;        -- 0, 1; NULL: not read
+ALTER TABLE version_compare_files ADD COLUMN own_additions INTEGER;  -- newer head vs its merge base
+ALTER TABLE version_compare_files ADD COLUMN own_deletions INTEGER;
+ALTER TABLE version_compare_files ADD COLUMN was_additions INTEGER;  -- older head vs its merge base
+ALTER TABLE version_compare_files ADD COLUMN was_deletions INTEGER;
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -418,6 +430,11 @@ approvals and change requests by bots (`bot_approvals`,
 Schema step 46 (NEX-244) lets a commit's file have no line counts
 (`commit_files.additions` and `deletions` NULL) and a compared file be
 `not_utf8`; rule 46 says how they are written and read.
+
+Schema step 47 (NEX-247) stores, after a new base, the size of the PR's
+own change to each file it changed at each version (`own_additions`,
+`own_deletions`, `was_additions`, `was_deletions`); rule 47 says how
+they are written and read.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
@@ -1243,8 +1260,9 @@ only when the stored field of its own direction is 0.
     - `how` says how the files were read: `pushed` (one merge base, the
       newer head descends from the older): GitHub's compare of the two
       heads, with its counts, at most 300 files; a file GitHub gave no
-      patch and 0/0 (a binary, a diff too large to show) is `not_given`,
-      never 0/0; a rename or a copy with no change keeps 0/0. `rewritten` (one
+      patch and 0/0 (a binary, a diff too large to show, and since step
+      47 a rename or a copy with no patch) is `not_given`, never 0/0.
+      `rewritten` (one
       merge base, an amend or a squash) and `base_not_known`: the two
       trees walked, at most 300 paths (`complete` 0 past that).
       `new_base`: the four trees (each head and its merge base, whose
@@ -1255,8 +1273,9 @@ only when the stored field of its own direction is 0.
       one row (`is_dir` 1), not read. A submodule, or a path whose kind
       differs between a head and its merge base or between the heads,
       stays NULL (not known, never folded). At most 300 of the PR's paths
-      and 300 of the base's. Line counts only for one merge base;
-      `from_base` only for `new_base` (the triggers refuse other rows).
+      and 300 of the base's. Line counts only for one merge base (after
+      a new base, the PR's own change: rule 47); `from_base` only for
+      `new_base` (the triggers refuse other rows).
     - Counts of a rewritten history come later, from the blobs, counted
       with `similar` (ADR 0021). A count fills only a file not counted
       yet whose path and objects are still the ones counted. A compare
@@ -1267,14 +1286,44 @@ only when the stored field of its own direction is 0.
       512 KB. No blob text is stored. Each blob is read with its size
       (`byteSize`): text whose length is not that size is `not_utf8`
       (rule 46).
+47. The PR's own change after a new base (schema step 47, NEX-247;
+    founder decision 2026-10-27).
+    - Only for a file the PR changed (`from_base` 0) of a `new_base`
+      compare: `own_additions` and `own_deletions` are the newer head
+      against its merge base, `was_additions` and `was_deletions` the
+      older head against its own; all four or none. Never with the
+      counts between the heads (`additions`), never on a directory, never
+      on a file only the base changed or one not checked. A file GitHub
+      gives no count for (no patch and 0/0) is `no_count` `not_given`.
+      The schema and the triggers refuse other rows.
+    - Written with the compare, in its one transaction: GitHub's compare
+      of each version's merge base and its head (page 1, renames
+      included) lists each version's own change with its counts.
+      Entries pair by path or rename (b's `new.rs` from `old.rs` with a's
+      `old.rs`; `old.rs` renamed differently in each); a pair across two
+      paths keeps the older path in `previous_path`. A path is the PR's
+      when the two own changes to it differ, also when both heads hold
+      the same file (status `unchanged`, only after a whole walk; else
+      "not known"). When no patch tells (a binary, a diff too large) and
+      the blobs differ, `from_base` is NULL (not known), with GitHub's
+      counts. A walked path both versions change the same way is the
+      base's (`from_base` 1). A list of 300 files may be cut:
+      `own_complete` 0, the compare is not `complete`, a path the list
+      may leave out has no count, and no total is shown. No blob is read
+      for a count.
+    - The patch of patches the line diff shows (`xray::interdiff`) is not
+      stored; it diffs GitHub's two patches, and its sizes are these
+      counts.
 46. Honest counts (schema step 46, NEX-244).
     - A commit's file (`commit_files`) with no patch and 0 added, 0
       removed in GitHub's answer has no count: `additions` and
       `deletions` NULL. GitHub gives a binary, and a diff too large to
       show, that way (microsoft/vscode d412f89: 27 PNGs); it is never
-      "no change". A rename or a copy with no change has no patch and 0/0
-      too, and keeps its count (the schema refuses either with none). Only
-      whether the answer had a patch is read; its text is not kept.
+      "no change". Only whether the answer had a patch is read; its text
+      is not kept. (Step 46 kept 0/0 for a rename or a copy with no
+      patch; step 47 makes it no count: a renamed binary that changed
+      reads the same, and the answer gives no old blob to tell them
+      apart.)
     - The step builds `commit_files` again. Stored rows kept no word of
       the patch, so a 0/0 row that is neither a rename nor a copy becomes
       NULL, as the same answer read now would; other rows keep their

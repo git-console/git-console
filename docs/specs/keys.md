@@ -111,10 +111,12 @@ The x-ray's `c` picker takes `j` `k` to move, Enter to compare and
 `esc` or `q` to close (NEX-233).
 
 In "Versions compared", Enter on a file opens its line diff between the
-two versions, when they share a merge base (NEX-233). That diff takes
-the diff's keys, but offers no writes (`v`, `c`, `a`) and no Viewed
-marks (`u`); `r` reads it again and `o` opens GitHub's compare of the
-two versions.
+two versions (NEX-233); after a rebase, the PR's own change at each
+version as a patch of patches (NEX-247). That diff takes the diff's
+keys, but offers no writes (`v`, `c`, `a`) and no Viewed marks (`u`);
+`r` reads it again and `o` opens GitHub's compare of the two versions.
+A patch of patches has no lines around its hunks to show (`e`, `E` are
+not offered).
 
 In the diff, `v` and `c` work as in the PR view. The `a` menu takes
 `j` `k` to move, Enter to choose and `esc` or `q` to close. It offers

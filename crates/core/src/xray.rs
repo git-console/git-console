@@ -19,6 +19,7 @@ use crate::cache::ThreadRecord;
 use crate::{Error, Result};
 
 pub mod compare;
+pub mod interdiff;
 pub mod version_diff;
 pub mod versions;
 
@@ -89,7 +90,8 @@ pub struct CommitFile {
     pub status: crate::diff::FileStatus,
     /// `None`: GitHub gave no count (NEX-244). A binary, and a diff too
     /// large to show, come with no patch and 0 added, 0 removed: that is
-    /// not "no change". A rename or a copy with no change keeps its 0/0.
+    /// not "no change". So is a rename or a copy with no patch and 0/0: a
+    /// renamed binary that changed reads the same (review of #294).
     pub lines: Option<LineCounts>,
 }
 

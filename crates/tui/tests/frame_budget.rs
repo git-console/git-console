@@ -1201,6 +1201,167 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
     }
 }
 
+/// NEX-247: a patch of patches after a rebase, of the patches of four
+/// 512 KB texts (its colour from those texts): the PR changes every 10th
+/// line, the newer version writes every 20th
+/// of those differently, and the new base added a line at the top (every
+/// number moves). And one of a 4 MiB minified line. Built as the session
+/// builds it, off the UI loop; the arrival, the colours and each key fit
+/// one frame.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::FileStatus;
+    use ngt_core::session::Update;
+    use ngt_core::xray::compare::Size;
+    use ngt_core::xray::compare::{CompareFile, Lines};
+    use ngt_core::xray::interdiff::{Patch, build};
+    use ngt_core::xray::version_diff::hunks;
+    use ngt_tui::components::diff::{DiffView, Versions};
+    let line = |n: usize, v: &str| format!("    let value_{n} = compute(input, {n}){v}; // code\n");
+    let (mut a_base, mut a, mut b) = (String::new(), String::new(), String::from("// new\n"));
+    let mut n = 0;
+    while a_base.len() < 512 * 1024 - 100 {
+        a_base.push_str(&line(n, ""));
+        let changed = match n % 20 {
+            0 => (" + 1", " + 2"),
+            10 => (" + 1", " + 1"),
+            _ => ("", ""),
+        };
+        a.push_str(&line(n, changed.0));
+        b.push_str(&line(n, changed.1));
+        n += 1;
+    }
+    let b_base = format!("// new\n{a_base}");
+    let long = format!("✓{}", "x".repeat(4 * 1024 * 1024));
+    let cases = [
+        (
+            "patch of patches, 512 KB files",
+            "src/big.rs",
+            [a_base, a, b_base, b],
+        ),
+        (
+            "patch of patches, 4 MiB line",
+            "dist/bundle.js",
+            [
+                format!("{long}\n"),
+                format!("{long}y\n"),
+                format!("// new\n{long}\n"),
+                format!("// new\n{long}z\n"),
+            ],
+        ),
+    ];
+    for (what, path, texts) in cases {
+        let f = CompareFile {
+            path: path.into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            dir: false,
+            a_blob: Some("1".repeat(40)),
+            b_blob: Some("2".repeat(40)),
+            lines: Lines::NotCounted,
+            from_base: Some(false),
+        };
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        // Each version's own change, as GitHub's compare sends it.
+        let own = |old: &str, new: &str| {
+            let h = hunks(old, new, Duration::from_secs(30)).unwrap();
+            let size = Size {
+                additions: h.additions,
+                deletions: h.deletions,
+            };
+            (Patch::Hunks(h.hunks), Some(size))
+        };
+        let (pa, sa) = own(&texts[0], &texts[1]);
+        let (pb, sb) = own(&texts[2], &texts[3]);
+        let start = Instant::now();
+        let (diff, job) = build(
+            &f,
+            &a,
+            &b,
+            (&pa, sa),
+            (&pb, sb),
+            texts.map(Some),
+            0,
+            Duration::from_secs(30),
+        );
+        eprintln!(
+            "{what}: {} rows, built by the worker in {:?}",
+            diff.rows.rows.len(),
+            start.elapsed()
+        );
+        assert!(diff.rows.rows.len() > 3, "{what}: lines to show");
+        let (mut app, mut term) = queue::app_with_full_list();
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+            queue::pr(0),
+            Versions {
+                a: a.clone(),
+                a_label: "v2".into(),
+                b: b.clone(),
+                b_label: "v3".into(),
+                path: path.into(),
+            },
+        ))));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let start = Instant::now();
+        app.update(&Update::VersionDiff {
+            id: queue::pr(0).id,
+            a: a.clone(),
+            b: b.clone(),
+            path: path.into(),
+            diff: std::sync::Arc::new(diff),
+        });
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let arrival = start.elapsed();
+        eprintln!("{what}: arrival {arrival:?}");
+        assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+        let start = Instant::now();
+        let colours = job.unwrap().run();
+        eprintln!("{what}: coloured by the worker in {:?}", start.elapsed());
+        // The Rust file takes colour; the 4 MiB line stays plain.
+        assert_eq!(colours.painted.is_some(), path.ends_with(".rs"), "{what}");
+        let start = Instant::now();
+        app.update(&Update::VersionColours {
+            id: queue::pr(0).id,
+            a: a.clone(),
+            b: b.clone(),
+            path: path.into(),
+            colours: std::sync::Arc::new(colours),
+        });
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let arrival = start.elapsed();
+        eprintln!("{what}: colours arrival {arrival:?}");
+        assert!(arrival < BUDGET, "colours arrival {arrival:?} ≥ {BUDGET:?}");
+        let key = |c| KeyEvent::from(KeyCode::Char(c));
+        let keys = [
+            key('j'),
+            key(']'),
+            KeyEvent::from(KeyCode::PageDown),
+            key('l'),
+            key('G'),
+            key('g'),
+            key('w'),
+            key('s'),
+        ];
+        let times = (0..300)
+            .map(|i| {
+                let start = Instant::now();
+                app.handle_key(keys[i % keys.len()]);
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                start.elapsed()
+            })
+            .collect();
+        within_budget(what, times);
+        let mut check =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        let screen = check.backend().to_string();
+        assert!(screen.contains("base moved"), "{screen}");
+    }
+}
+
 /// NEX-146: the `f` file picker at GitHub's limit of 3,000 files. Each
 /// typed char, Backspace and Down fit one frame; only the rows that show
 /// are built.
@@ -2477,6 +2638,17 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
     }
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     assert_eq!(app.view_name(), ngt_tui::components::compare::NAME);
+    // The PR's files with the size of the PR's own change (NEX-247).
+    let own = Lines::Own(ngt_core::xray::compare::Own {
+        now: ngt_core::xray::compare::Size {
+            additions: 12,
+            deletions: 3,
+        },
+        was: ngt_core::xray::compare::Size {
+            additions: 10,
+            deletions: 2,
+        },
+    });
     let file = |path: String, from_base: bool| CompareFile {
         path,
         previous_path: None,
@@ -2484,7 +2656,7 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
         dir: false,
         a_blob: Some(oid(1)),
         b_blob: Some(oid(2)),
-        lines: Lines::NotCounted,
+        lines: if from_base { Lines::NotCounted } else { own },
         from_base: Some(from_base),
     };
     let mut files: Vec<CompareFile> = (0..300)
@@ -2502,6 +2674,7 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
         files,
         complete: true,
         fetched_at_ms: queue::NOW,
+        own_complete: Some(true),
     };
     let shown = Update::Compare {
         id: id.clone(),
@@ -2525,7 +2698,10 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
         check.backend().to_string()
     };
     let top = screen(&app);
-    assert!(top.contains("300 files · base moved"), "{top}");
+    assert!(
+        top.contains("300 files · +3600 −900 (was +3000 −600) the PR's own change"),
+        "{top}"
+    );
     app.handle_key(KeyEvent::from(KeyCode::Char('G')));
     let end = screen(&app);
     assert!(end.contains("vendor/upstream/lib_99/mod.rs"), "{end}");

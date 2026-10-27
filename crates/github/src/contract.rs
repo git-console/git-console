@@ -405,6 +405,65 @@ fn cases() -> Vec<Case> {
                 "/repositories/212613049/compare/2fc237757b18c4ad69e8068693614feceaf2cd58...2e734c0e0a194e9b323e1b2aea98aea16b0f49d7?per_page=1",
             ),
         },
+        // NEX-247: each version's own change after a new base (page 1
+        // of its merge base against its head). cli/cli and rust-lang/rust
+        // answers are cut to a few files; ratatui's are whole.
+        Case {
+            fixtures: &["compare_own_ratatui_v3.json"],
+            replay: Replay::Rest(
+                "/repositories/600886023/compare/98f85b86502fca754ec25698298684e9acbda746...de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["compare_own_ratatui_group.json"],
+            replay: Replay::Rest(
+                "/repositories/600886023/compare/a89d3d62ffc3d38e6967a3b1a7a2ac975338c48c...1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["compare_own_cli_14768_v1.json"],
+            replay: Replay::Rest(
+                "/repositories/212613049/compare/2761962e6aefc7436f2cf947958bead70e60cb87...04b392947395d0fc415e8fc028b358707f4df18c?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["compare_own_cli_14768_v2.json"],
+            replay: Replay::Rest(
+                "/repositories/212613049/compare/b593e2156abaf47e9d52e7f64566e0bffe051f1a...831b9343fa77c2f11f521a49fd01da2d2d007b8e?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["compare_own_rust_161457_a068654.json"],
+            replay: Replay::Rest(
+                "/repositories/724712/compare/3cabe36ceb022e2f56d4d330b1e2886f31117f18...a0686548786c8ac731844dfa86833dd653b14394?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["compare_own_rust_161457_c51c5c0.json"],
+            replay: Replay::Rest(
+                "/repositories/724712/compare/824336ad4127ce295849937a24c08a4aeff6ada7...c51c5c0c18644d72d5501daf13f794aacb46074b?per_page=1",
+            ),
+        },
+        // Review of #294: a file GitHub counts but sends no patch for
+        // (too large), and binaries renamed and changed (no patch, 0/0).
+        Case {
+            fixtures: &["compare_own_ts_2407979.json"],
+            replay: Replay::Rest(
+                "/repositories/20929025/compare/70c5fcaaa26043672ef0b3d6fe79d57405f92197...2407979f6a2f18c9a99dc71eacb1a1f3864cc9a4?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["compare_own_berry_3ad9e35.json"],
+            replay: Replay::Rest(
+                "/repositories/148228732/compare/0474e54de1aa29640d9c260a8e3a5b437626030e...3ad9e35026e514632a5ff8551d8308852094befd?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["commit_files_berry_3ad9e35.json"],
+            replay: Replay::Rest(
+                "/repos/yarnpkg/berry/commits/3ad9e35026e514632a5ff8551d8308852094befd?page=1",
+            ),
+        },
         Case {
             fixtures: &["compare_files_vscode_binary.json"],
             replay: Replay::Rest(
@@ -463,6 +522,20 @@ fn cases() -> Vec<Case> {
                 json!({ "owner": "ratatui", "name": "ratatui",
                         "e0": "499ba0b5a86918d54696fac10d334393db4480a7",
                         "e1": "a6cc9e1ba749ef22b78da7707c33e534c470b34e" }),
+            ),
+        },
+        // NEX-247: a file across a force push that moved the base
+        // (cli/cli#14768 v1 → v2): both heads by oid, both merge bases by
+        // path, in the order counting and the patch of patches ask.
+        Case {
+            fixtures: &["blobs_at_cli_client_test_rebase.json"],
+            replay: Replay::Graphql(
+                crate::blobs::at_query(4),
+                json!({ "owner": "cli", "name": "cli",
+                        "e0": "2358f1e616c3dcf7b616ff110ea9646b1a7e8b43",
+                        "e1": "0f3a6c9525f4d80d7bed7ce4cbd2c98f6d941dd8",
+                        "e2": "2761962e6aefc7436f2cf947958bead70e60cb87^{tree}:internal/attachments/client_test.go",
+                        "e3": "b593e2156abaf47e9d52e7f64566e0bffe051f1a^{tree}:internal/attachments/client_test.go" }),
             ),
         },
         // A Latin-1 file (GitHub sends changed text: 15 bytes, 24 of

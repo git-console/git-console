@@ -3,15 +3,17 @@
 //! differ between their heads, with line counts and open threads.
 //!
 //! Files only a new base changed are counted in one folded row. After a
-//! rebase (the merge bases differ) the files show without line counts:
-//! never numbers that mix the PR's work with the base's. When ngt counts
-//! the lines itself (a rewritten history), the rows say "counting" until
-//! the session's background steps arrive.
+//! rebase (the merge bases differ) counts between the two heads would mix
+//! the PR's work with the base's: never shown. Each file the PR changed
+//! shows the size of the PR's own change instead (NEX-247): `+15 −4 (was
+//! +12 −3)`, the newer version's change against its merge base, then the
+//! older one's. When ngt counts the lines itself (a rewritten history, a
+//! new base), the rows say "counting" until the session's background
+//! steps arrive.
 //!
 //! Part 3: Enter on a file opens its line diff between the two versions
-//! (`DiffView::versions`) when they share a merge base. After a rebase
-//! that diff would mix the new base's changes into the PR's, so Enter
-//! says the line diff is not shown yet, as the counts are not.
+//! (`DiffView::versions`). After a rebase that view shows the PR's own
+//! change at each version as a patch of patches (NEX-247).
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -22,7 +24,7 @@ use ngt_core::cache::{PrSummary, ThreadRecord};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_core::xray::Stored;
-use ngt_core::xray::compare::{Compare, How, Lines, PathThreads, threads_by_path};
+use ngt_core::xray::compare::{Compare, How, Lines, PathThreads, Size, threads_by_path};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -337,29 +339,63 @@ impl CompareView {
                     t.dim,
                 ));
             }
-            How::Pushed | How::Rewritten => {
+            // A list GitHub cut, or none read: no total that could leave
+            // files out.
+            How::NewBase if c.own_complete != Some(true) => {
+                parts.push(sep());
+                parts.push(Span::styled(
+                    if c.own_complete == Some(false) {
+                        "no total: GitHub lists at most 300 files of a version's own change"
+                    } else {
+                        "no total: the PR's own change was not read; r compares again"
+                    },
+                    t.warn,
+                ));
+            }
+            How::Pushed | How::Rewritten | How::NewBase => {
                 // What is counted, and how many paths are not: never a
-                // sum that leaves files out silently.
-                let (mut add, mut del, mut left) = (0u64, 0u64, 0u64);
+                // sum that leaves files out silently. After a new base:
+                // the PR's own change at each version (NEX-247).
+                let (mut now, mut was, mut left) = (Size::default(), Size::default(), 0u64);
                 for i in c.pr_files() {
                     match c.files[i].lines {
                         Lines::Counted {
                             additions,
                             deletions,
-                        } => {
-                            add += additions;
-                            del += deletions;
+                        } if c.how.same_base() => {
+                            now.additions += additions;
+                            now.deletions += deletions;
+                        }
+                        Lines::Own(o) if c.how == How::NewBase => {
+                            now.additions += o.now.additions;
+                            now.deletions += o.now.deletions;
+                            was.additions += o.was.additions;
+                            was.deletions += o.was.deletions;
                         }
                         _ => left += 1,
                     }
                 }
                 parts.push(sep());
-                parts.push(Span::styled(
-                    format!("+{add} {}{del}", t.icons.minus),
-                    t.dim,
-                ));
-                if c.how == How::Rewritten {
-                    parts.push(Span::styled(" (counted by ngt)", t.dim));
+                parts.push(Span::styled(super::diff::size(now, t.icons.minus), t.dim));
+                match c.how {
+                    How::Rewritten => parts.push(Span::styled(" (counted by ngt)", t.dim)),
+                    // Says how many files the sums hold (review of #294).
+                    How::NewBase => {
+                        let counted = files - left;
+                        let of = if left > 0 {
+                            format!("{counted} of {files} files")
+                        } else {
+                            plural(files, "file", "files")
+                        };
+                        parts.push(Span::styled(
+                            format!(
+                                " {} the PR's own change to {of}",
+                                super::diff::was(was, t.icons.minus)
+                            ),
+                            t.dim,
+                        ));
+                    }
+                    _ => {}
                 }
                 if left > 0 {
                     parts.push(sep());
@@ -370,13 +406,6 @@ impl CompareView {
                     };
                     parts.push(Span::styled(format!("{left} not counted{why}"), t.warn));
                 }
-            }
-            How::NewBase => {
-                parts.push(sep());
-                parts.push(Span::styled(
-                    "base moved: line counts are not shown yet",
-                    t.warn,
-                ));
             }
             How::BaseNotKnown => {
                 parts.push(sep());
@@ -418,17 +447,47 @@ impl CompareView {
         if f.dir {
             return Span::styled("directory", t.dim);
         }
-        if !c.how.same_base() {
-            return match (c.how, f.from_base) {
-                (How::NewBase, None) => Span::styled("base not checked", t.warn),
-                _ => Span::raw(""),
-            };
+        match (c.how, f.from_base, f.lines) {
+            (How::BaseNotKnown, ..) => return Span::raw(""),
+            (How::NewBase, None, Lines::NotCounted) => {
+                return Span::styled("base not checked", t.warn);
+            }
+            // GitHub's lists cannot tell whether the change differs (no
+            // patches): its counts, and that (review of #294).
+            (How::NewBase, None, _) => {
+                let counts = match f.lines {
+                    Lines::Own(o) => format!(
+                        "{} {} · ",
+                        super::diff::size(o.now, t.icons.minus),
+                        super::diff::was(o.was, t.icons.minus)
+                    ),
+                    _ => String::new(),
+                };
+                return Span::styled(
+                    format!("{counts}not known if it changed: no patch from GitHub"),
+                    t.warn,
+                );
+            }
+            _ => {}
         }
         match f.lines {
             Lines::Counted {
                 additions,
                 deletions,
             } => Span::styled(format!("+{additions} {}{deletions}", t.icons.minus), t.dim),
+            // After a new base (NEX-247): the PR's own change now, then
+            // at the older version.
+            Lines::Own(o) => Span::styled(
+                format!(
+                    "{} {}",
+                    super::diff::size(o.now, t.icons.minus),
+                    super::diff::was(o.was, t.icons.minus)
+                ),
+                t.dim,
+            ),
+            Lines::NotCounted if c.how == How::NewBase && c.own_complete == Some(false) => {
+                Span::styled("not counted: GitHub's list was cut", t.warn)
+            }
             Lines::NotCounted if self.slow.contains(&i) => {
                 Span::styled("too slow to count", t.warn)
             }
@@ -509,18 +568,24 @@ impl CompareView {
         }
     }
 
-    /// Enter on file `i`: its line diff between the two versions, when
-    /// they share a merge base. Else why there is none.
+    /// Enter on file `i`: its line diff between the two versions; after
+    /// a new base, the PR's own change at each version (NEX-247). Else why
+    /// there is none.
     fn open_lines(&mut self, i: usize) -> Action {
         let Some(c) = &self.compare else {
             return Action::Consumed;
         };
         let f = &c.files[i];
-        let why = match c.how {
+        let why = match (c.how, f.from_base) {
             _ if f.dir => Some("a whole directory: open its files on GitHub (o)"),
-            How::NewBase => Some("base moved: the line diff is not shown yet"),
-            How::BaseNotKnown => Some("base not known: the line diff is not shown"),
-            How::Pushed | How::Rewritten => None,
+            (How::NewBase, Some(true)) => Some(
+                "only the new base changed this file: the PR's own change to it is the same in both versions",
+            ),
+            (How::NewBase, None) if f.lines == Lines::NotCounted => {
+                Some("base not checked for this path: no line diff")
+            }
+            (How::BaseNotKnown, _) => Some("base not known: the line diff is not shown"),
+            (How::Pushed | How::Rewritten | How::NewBase, _) => None,
         };
         if let Some(why) = why {
             self.message = Some(Message::info(why));

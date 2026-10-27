@@ -4450,7 +4450,8 @@ pub(super) fn version_compare(
         .map_err(|e| Error::cache("begin read", e))?;
     let head = tx
         .query_row(
-            "SELECT c.pr_pk, c.base_oid, c.a_base, c.b_base, c.how, c.complete, c.fetched_at_ms
+            "SELECT c.pr_pk, c.base_oid, c.a_base, c.b_base, c.how, c.complete, c.fetched_at_ms,
+                    c.own_complete
              FROM version_compares c JOIN pull_requests p ON p.pk = c.pr_pk
              WHERE p.repo_db_id = ?1 AND p.number = ?2 AND c.a_oid = ?3 AND c.b_oid = ?4",
             params![
@@ -4468,12 +4469,14 @@ pub(super) fn version_compare(
                     r.get::<_, String>(4)?,
                     r.get::<_, bool>(5)?,
                     r.get::<_, i64>(6)?,
+                    r.get::<_, Option<bool>>(7)?,
                 ))
             },
         )
         .optional()
         .map_err(|e| Error::cache("read a compare", e))?;
-    let Some((pk, base_oid, a_base, b_base, how, complete, fetched_at_ms)) = head else {
+    let Some((pk, base_oid, a_base, b_base, how, complete, fetched_at_ms, own_complete)) = head
+    else {
         tx.commit().map_err(|e| Error::cache("end read", e))?;
         return Ok(None);
     };
@@ -4485,7 +4488,8 @@ pub(super) fn version_compare(
     let mut stmt = tx
         .prepare_cached(
             "SELECT path, previous_path, status, is_dir, a_blob, b_blob, additions, deletions,
-                    no_count, from_base
+                    no_count, from_base, own_additions, own_deletions, was_additions,
+                    was_deletions
              FROM version_compare_files
              WHERE pr_pk = ?1 AND a_oid = ?2 AND b_oid = ?3 ORDER BY position",
         )
@@ -4503,14 +4507,51 @@ pub(super) fn version_compare(
                 r.get::<_, Option<i64>>(7)?,
                 r.get::<_, Option<String>>(8)?,
                 r.get::<_, Option<bool>>(9)?,
+                [
+                    r.get::<_, Option<i64>>(10)?,
+                    r.get::<_, Option<i64>>(11)?,
+                    r.get::<_, Option<i64>>(12)?,
+                    r.get::<_, Option<i64>>(13)?,
+                ],
             ))
         })
         .map_err(|e| Error::cache("read a compare's files", e))?;
     let mut files = Vec::new();
     for row in rows {
-        let (path, previous_path, status, dir, a_blob, b_blob, adds, dels, no_count, from_base) =
-            row.map_err(|e| Error::cache("read a compared file", e))?;
-        let lines = Lines::from_columns(count(adds)?, count(dels)?, no_count.as_deref())
+        let (
+            path,
+            previous_path,
+            status,
+            dir,
+            a_blob,
+            b_blob,
+            adds,
+            dels,
+            no_count,
+            from_base,
+            own,
+        ) = row.map_err(|e| Error::cache("read a compared file", e))?;
+        // After a new base: the PR's own change at each version (NEX-247).
+        let own = match own.map(count) {
+            [
+                Ok(Some(add)),
+                Ok(Some(del)),
+                Ok(Some(was_add)),
+                Ok(Some(was_del)),
+            ] => Some(crate::xray::compare::Own {
+                now: crate::xray::compare::Size {
+                    additions: add,
+                    deletions: del,
+                },
+                was: crate::xray::compare::Size {
+                    additions: was_add,
+                    deletions: was_del,
+                },
+            }),
+            [Ok(None), Ok(None), Ok(None), Ok(None)] => None,
+            _ => return Err(corrupt("own change counts", &format!("{own:?}"))),
+        };
+        let lines = Lines::from_columns(count(adds)?, count(dels)?, no_count.as_deref(), own)
             .ok_or_else(|| corrupt("line counts", no_count.as_deref().unwrap_or("")))?;
         files.push(CompareFile {
             path,
@@ -4535,5 +4576,6 @@ pub(super) fn version_compare(
         files,
         complete,
         fetched_at_ms,
+        own_complete,
     }))
 }

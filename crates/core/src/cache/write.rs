@@ -2214,8 +2214,8 @@ pub(super) fn record_version_compare(
     .map_err(|e| Error::cache("replace a compare", e))?;
     tx.execute(
         "INSERT INTO version_compares (pr_pk, a_oid, b_oid, base_oid, a_base, b_base, how,
-                                       complete, fetched_at_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                       complete, fetched_at_ms, own_complete)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             pk,
             c.a,
@@ -2225,7 +2225,8 @@ pub(super) fn record_version_compare(
             c.b_base,
             c.how.as_str(),
             c.complete,
-            c.fetched_at_ms
+            c.fetched_at_ms,
+            c.own_complete
         ],
     )
     .map_err(|e| Error::cache("store a compare", e))?;
@@ -2234,12 +2235,15 @@ pub(super) fn record_version_compare(
             .prepare_cached(
                 "INSERT INTO version_compare_files (pr_pk, a_oid, b_oid, position, path,
                    previous_path, status, is_dir, a_blob, b_blob, additions, deletions,
-                   no_count, from_base)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                   no_count, from_base, own_additions, own_deletions, was_additions,
+                   was_deletions)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                         ?17, ?18)",
             )
             .map_err(|e| Error::cache("prepare a compare's files", e))?;
         for (i, f) in c.files.iter().enumerate() {
             let (mut additions, mut deletions) = counts(f.lines)?;
+            let own = own_counts(f.lines)?;
             let mut no_count = f.lines.no_count().map(str::to_owned);
             if f.lines == crate::xray::compare::Lines::NotCounted && !f.dir {
                 let key = (f.path.clone(), f.a_blob.clone(), f.b_blob.clone());
@@ -2263,6 +2267,10 @@ pub(super) fn record_version_compare(
                     deletions,
                     no_count,
                     f.from_base,
+                    own[0],
+                    own[1],
+                    own[2],
+                    own[3],
                 ])
                 .map_err(|e| Error::cache("store a compared file", e))?;
         }
@@ -2283,6 +2291,21 @@ fn counts(l: crate::xray::compare::Lines) -> Result<(Option<i64>, Option<i64>)> 
             Some(to_i64(deletions, "deletions")?),
         ),
         _ => (None, None),
+    })
+}
+
+/// After a new base, the PR's own change as the four own columns
+/// (NEX-247): `own_additions`, `own_deletions`, `was_additions`,
+/// `was_deletions`. It comes with the compare's read (GitHub's counts).
+fn own_counts(l: crate::xray::compare::Lines) -> Result<[Option<i64>; 4]> {
+    Ok(match l {
+        crate::xray::compare::Lines::Own(o) => [
+            Some(to_i64(o.now.additions, "additions")?),
+            Some(to_i64(o.now.deletions, "deletions")?),
+            Some(to_i64(o.was.additions, "additions")?),
+            Some(to_i64(o.was.deletions, "deletions")?),
+        ],
+        _ => [None; 4],
     })
 }
 

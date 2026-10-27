@@ -5,9 +5,12 @@
 //! the view lists the files that changed between the two, with their
 //! line counts and open threads. Files only a new base changed are
 //! counted and folded, and the view says so. After a rebase (the merge
-//! bases differ) the files show without line counts ("base moved"):
-//! never numbers that mix the PR's work with the base's. A compare of
-//! two commits never changes, so it is stored.
+//! bases differ) the counts between the two heads would mix the PR's work
+//! with the base's: never shown. NEX-247 (founder, 2026-10-27): there
+//! each file the PR changed shows the size of the PR's own change at each
+//! version (each head against its merge base, `Lines::Own`), as GitHub's
+//! compare of each merge base and its head counts it. A compare of two
+//! commits never changes, so it is stored.
 //!
 //! How each case is read (`How`):
 //! - `Pushed`: one merge base, and the newer head descends from the
@@ -23,6 +26,12 @@
 //!   each head holds what its merge base holds there, and a directory
 //!   where that holds folds unread. A submodule, or a path whose kind
 //!   changed (a file became a directory), is "not known", never folded.
+//!   Then GitHub's compare of each version's merge base and its head
+//!   lists each version's own change (two requests, renames included,
+//!   at most 300 files each). A path is the PR's when the two own
+//!   changes to it differ, also when both heads hold the same file there
+//!   (part of the PR went into the new base); its counts are GitHub's
+//!   (`own_files`). A cut list leaves the compare incomplete: no total.
 //! - `BaseNotKnown`: a head is in the base (a merged PR), so its merge
 //!   base says nothing. The files come from the two trees; nothing is
 //!   folded and nothing counted.
@@ -92,6 +101,23 @@ impl How {
     }
 }
 
+/// Lines a change adds and removes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Size {
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+/// The PR's own change to one file at each version (NEX-247): each head
+/// against its merge base. Never a line of the base's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Own {
+    /// At the newer version: `merge_base_b → b`.
+    pub now: Size,
+    /// At the older version: `merge_base_a → a`.
+    pub was: Size,
+}
+
 /// A file's line counts between the two versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lines {
@@ -101,6 +127,9 @@ pub enum Lines {
         additions: u64,
         deletions: u64,
     },
+    /// After a new base (NEX-247): the size of the PR's own change at
+    /// each version, not a count between the two heads.
+    Own(Own),
     Binary,
     /// Larger than GitHub sends as text, or too slow to diff.
     TooLarge,
@@ -124,16 +153,22 @@ impl Lines {
             Self::NotText => Some("not_text"),
             Self::NotGiven => Some("not_given"),
             Self::NotUtf8 => Some("not_utf8"),
-            Self::NotCounted | Self::Counted { .. } => None,
+            Self::NotCounted | Self::Counted { .. } | Self::Own(_) => None,
         }
     }
 
-    /// From the stored columns. `None`: a stored word ngt does not know.
+    /// From the stored columns. `None`: a stored word ngt does not know,
+    /// or columns that do not fit together.
     pub fn from_columns(
         additions: Option<u64>,
         deletions: Option<u64>,
         no_count: Option<&str>,
+        own: Option<Own>,
     ) -> Option<Self> {
+        if let Some(own) = own {
+            return (additions.is_none() && deletions.is_none() && no_count.is_none())
+                .then_some(Self::Own(own));
+        }
         Some(match (additions, deletions, no_count) {
             (Some(additions), Some(deletions), None) => Self::Counted {
                 additions,
@@ -190,6 +225,10 @@ pub struct Compare {
     /// Every path that differs is listed: `false` when GitHub or the
     /// tree walk stopped at `MAX_FILES`.
     pub complete: bool,
+    /// After a new base (NEX-247): GitHub listed each version's whole own
+    /// change (`false`: a list stopped at `MAX_FILES`). `None` for one
+    /// merge base, and for a compare stored before ngt read them.
+    pub own_complete: Option<bool>,
     pub fetched_at_ms: i64,
 }
 
@@ -206,45 +245,67 @@ impl Compare {
     }
 
     /// The files ngt counts itself: a rewritten history's files that are
-    /// not counted yet.
+    /// not counted yet. After a new base GitHub counts the PR's own change
+    /// (NEX-247).
     pub fn to_count(&self) -> Vec<usize> {
         self.to_count_but(&BTreeSet::new())
     }
 
     /// As `to_count`, without the files in `skip` (too slow this run).
     pub fn to_count_but(&self, skip: &BTreeSet<usize>) -> Vec<usize> {
-        if self.how != How::Rewritten {
-            return Vec::new();
-        }
         (0..self.files.len())
-            .filter(|&i| {
-                !self.files[i].dir && self.files[i].lines == Lines::NotCounted && !skip.contains(&i)
-            })
+            .filter(|&i| self.counts_itself(i) && !skip.contains(&i))
+            .filter(|&i| self.files[i].lines == Lines::NotCounted)
             .collect()
+    }
+
+    /// ngt counts file `i` itself: a rewritten history's file that is not
+    /// a directory.
+    fn counts_itself(&self, i: usize) -> bool {
+        self.how == How::Rewritten && !self.files[i].dir
     }
 
     /// The sum of the counts over the PR's files, and how many paths
     /// have no count (a directory, a binary, a large file, no count from
-    /// GitHub), when every file ngt counts is counted. `None` before that,
-    /// and after a new base.
+    /// GitHub, a base not checked), when every file ngt counts is
+    /// counted. After a new base the sums are of the PR's own change
+    /// (NEX-247), with its size at the older version in `was`. `None`
+    /// before that, when a head is in the base, and after a new base when
+    /// a list was cut (GitHub lists at most 300 files of a change) or not
+    /// read.
     pub fn totals(&self) -> Option<Totals> {
-        if !self.how.same_base() {
+        if self.how == How::BaseNotKnown
+            || (self.how == How::NewBase && self.own_complete != Some(true))
+        {
             return None;
         }
         let mut t = Totals::default();
+        let mut was = Size::default();
         for i in self.pr_files() {
             match self.files[i].lines {
                 Lines::Counted {
                     additions,
                     deletions,
-                } => {
+                } if self.how.same_base() => {
                     t.additions += additions;
                     t.deletions += deletions;
                 }
-                Lines::NotCounted if !self.files[i].dir => return None,
+                Lines::Own(own) if self.how == How::NewBase => {
+                    t.additions += own.now.additions;
+                    t.deletions += own.now.deletions;
+                    was.additions += own.was.additions;
+                    was.deletions += own.was.deletions;
+                }
+                // Still to count (GitHub counts every file of a push).
+                Lines::NotCounted
+                    if self.counts_itself(i) || (self.how == How::Pushed && !self.files[i].dir) =>
+                {
+                    return None;
+                }
                 _ => t.not_counted += 1,
             }
         }
+        t.was = (self.how == How::NewBase).then_some(was);
         Some(t)
     }
 }
@@ -252,10 +313,276 @@ impl Compare {
 /// What the PR's files add up to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Totals {
+    /// After a new base: of the PR's own change at the newer version.
     pub additions: u64,
     pub deletions: u64,
     /// Paths with no count.
     pub not_counted: usize,
+    /// After a new base (NEX-247): the PR's own change at the older
+    /// version. `None` for one merge base.
+    pub was: Option<Size>,
+}
+
+/// One file of a version's own change (NEX-247), as GitHub's compare of
+/// the version's merge base and its head lists it. Host text: `path`,
+/// `previous_path`, `patch`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnFile {
+    pub path: String,
+    /// The path at the merge base, when GitHub found a rename or a copy.
+    pub previous_path: Option<String>,
+    pub status: FileStatus,
+    /// The blob at the head; for a removed file, the blob at the merge
+    /// base (GitHub's `sha`). `None`: not given.
+    pub blob: Option<String>,
+    /// `Counted`, or `NotGiven` (no patch and 0/0: a binary, or a diff too
+    /// large to show).
+    pub lines: Lines,
+    /// GitHub's patch; `None`: none sent.
+    pub patch: Option<String>,
+}
+
+/// A version's own change: its head against its merge base (NEX-247).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnChange {
+    /// By path, as GitHub lists them.
+    pub files: Vec<OwnFile>,
+    /// GitHub listed every file: fewer than `MAX_FILES`.
+    pub complete: bool,
+}
+
+impl OwnChange {
+    pub fn file(&self, path: &str) -> Option<&OwnFile> {
+        self.files.iter().find(|f| f.path == path)
+    }
+}
+
+/// A patch as two changes compare it: its `@@` lines without their
+/// numbers (a new base moves them), the rest as GitHub sent it.
+fn without_numbers(patch: &str) -> String {
+    patch
+        .split('\n')
+        .map(
+            |l| match l.strip_prefix("@@ ").and_then(|r| r.split_once(" @@")) {
+                Some((_, section)) => format!("@@{section}"),
+                None => l.to_owned(),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// How two versions' own changes to one file compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Likeness {
+    Same,
+    Differ,
+    /// GitHub sent no patch to compare (a binary, a diff too large to
+    /// show), and the blobs do not tell: not known (review of #294).
+    NotKnown,
+}
+
+/// How version a's own change `x` and version b's `y` to one file
+/// compare: the kind of change, the paths, GitHub's counts, then the
+/// patches without their numbers. Without a patch on a side, only the
+/// same blob says "same".
+pub fn likeness(x: Option<&OwnFile>, y: Option<&OwnFile>) -> Likeness {
+    let (x, y) = match (x, y) {
+        (None, None) => return Likeness::Same,
+        (Some(x), Some(y)) => (x, y),
+        _ => return Likeness::Differ,
+    };
+    if x.status != y.status
+        || x.path != y.path
+        || x.previous_path != y.previous_path
+        || x.lines != y.lines
+    {
+        return Likeness::Differ;
+    }
+    match (&x.patch, &y.patch) {
+        (Some(p), Some(q)) if without_numbers(p) == without_numbers(q) => Likeness::Same,
+        (Some(_), Some(_)) => Likeness::Differ,
+        _ if x.blob.is_some() && x.blob == y.blob => Likeness::Same,
+        _ => Likeness::NotKnown,
+    }
+}
+
+/// Version b's entry for the file version a lists as `e`, or the other
+/// way: the same path, or a rename on either side (b's `new.rs` from
+/// `old.rs` pairs with a's `old.rs`; `old.rs` renamed to `x` in a and to
+/// `y` in b pair too).
+fn partner<'x>(list: &'x OwnChange, e: &OwnFile) -> Option<&'x OwnFile> {
+    let renamed_from = |p: &str| {
+        list.files
+            .iter()
+            .find(|f| f.previous_path.as_deref() == Some(p))
+    };
+    list.file(&e.path)
+        .or_else(|| {
+            let old = e.previous_path.as_deref()?;
+            list.file(old).or_else(|| renamed_from(old))
+        })
+        .or_else(|| renamed_from(&e.path))
+}
+
+/// Each version's own change to one file, paired (NEX-247): by the newer
+/// version's path when it lists the file, else the older's. A pair across
+/// two paths is a file the PR moved between the versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnPair<'x> {
+    pub path: String,
+    pub a: Option<&'x OwnFile>,
+    pub b: Option<&'x OwnFile>,
+}
+
+/// Both lists' entries, paired by path and by rename (review of #294: a
+/// path one version renames is never "not changed" in that version).
+pub fn own_pairs<'x>(a: &'x OwnChange, b: &'x OwnChange) -> Vec<OwnPair<'x>> {
+    let mut out: Vec<OwnPair<'x>> = Vec::new();
+    let mut used_a: BTreeSet<&str> = BTreeSet::new();
+    for eb in &b.files {
+        let ea = partner(a, eb).filter(|ea| !used_a.contains(ea.path.as_str()));
+        if let Some(ea) = ea {
+            used_a.insert(ea.path.as_str());
+        }
+        out.push(OwnPair {
+            path: eb.path.clone(),
+            a: ea,
+            b: Some(eb),
+        });
+    }
+    for ea in a
+        .files
+        .iter()
+        .filter(|ea| !used_a.contains(ea.path.as_str()))
+    {
+        out.push(OwnPair {
+            path: ea.path.clone(),
+            a: Some(ea),
+            b: None,
+        });
+    }
+    out
+}
+
+/// After a new base (NEX-247): the compare's paths from the four trees'
+/// walk (`walked`, `walk_complete`) and each version's own change (`a`,
+/// `b`, GitHub's lists). A path is the PR's when the two own changes to
+/// it differ, also when the heads hold the same file there (part of the
+/// PR went into the new base); its lines are the size of each change, as
+/// GitHub counts it. When GitHub's lists cannot tell (no patches), it is
+/// listed as not known. A walked path the PR changed the same way in both
+/// versions is the base's: only the base made the heads differ there. A
+/// path whose base was not checked stays so. A path a whole list leaves
+/// out is not changed by that version; with a cut list it has no count.
+/// Returns the files, whether every path is listed, and whether both
+/// lists are whole.
+pub fn own_files(
+    walked: Vec<CompareFile>,
+    walk_complete: bool,
+    a: &OwnChange,
+    b: &OwnChange,
+) -> (Vec<CompareFile>, bool, bool) {
+    let lists_complete = a.complete && b.complete;
+    let size = |f: Option<&OwnFile>, complete: bool| -> Option<Option<Size>> {
+        match f {
+            Some(f) => match f.lines {
+                Lines::Counted {
+                    additions,
+                    deletions,
+                } => Some(Some(Size {
+                    additions,
+                    deletions,
+                })),
+                _ => Some(None),
+            },
+            // Not in a whole list: that version does not change it.
+            None if complete => Some(Some(Size::default())),
+            None => None,
+        }
+    };
+    let mut out: Vec<CompareFile> = Vec::new();
+    let mut pr = 0usize;
+    for pair in own_pairs(a, b) {
+        let (fa, fb) = (pair.a, pair.b);
+        let like = likeness(fa, fb);
+        if like == Likeness::Same {
+            continue;
+        }
+        let lines = match (size(fa, a.complete), size(fb, b.complete)) {
+            (Some(Some(was)), Some(Some(now))) => Lines::Own(Own { now, was }),
+            (Some(None), _) | (_, Some(None)) => Lines::NotGiven,
+            _ => Lines::NotCounted,
+        };
+        let walk = walked.iter().find(|w| w.path == pair.path && !w.dir);
+        let head = |f: Option<&OwnFile>| {
+            f.filter(|f| f.status != FileStatus::Removed)
+                .and_then(|f| f.blob.clone())
+        };
+        let (a_blob, b_blob, status) = match walk {
+            Some(w) => (w.a_blob.clone(), w.b_blob.clone(), w.status.clone()),
+            // Not walked: with a whole walk the heads hold the same file
+            // there; after a walk that stopped, not known.
+            None => {
+                let blob = head(fb).or_else(|| head(fa));
+                let status = if walk_complete {
+                    FileStatus::Unchanged
+                } else {
+                    FileStatus::Other("not known".into())
+                };
+                (blob.clone(), blob, status)
+            }
+        };
+        // Moved between the versions: the older version's path.
+        let moved = fa.filter(|fa| fb.is_some_and(|fb| fb.path != fa.path));
+        pr += 1;
+        out.push(CompareFile {
+            path: pair.path,
+            previous_path: match moved {
+                Some(fa) => Some(fa.path.clone()),
+                None => fb.or(fa).and_then(|f| f.previous_path.clone()),
+            },
+            status,
+            dir: false,
+            a_blob,
+            b_blob,
+            lines,
+            from_base: (like == Likeness::Differ).then_some(false),
+        });
+    }
+    let pairs = own_pairs(a, b);
+    for w in walked {
+        if out.iter().any(|f| f.path == w.path && !w.dir) {
+            continue;
+        }
+        let mut w = w;
+        if w.from_base == Some(false) && !w.dir {
+            let pair = pairs.iter().find(|p| p.path == w.path);
+            if lists_complete && pair.is_some() {
+                // The same change in both versions: only the base moved it.
+                w.from_base = Some(true);
+            } else {
+                // In neither whole list, or a list was cut: not known.
+                pr += 1;
+            }
+        }
+        out.push(w);
+    }
+    out.sort_by(|x, y| x.path.cmp(&y.path));
+    // Keep the first `MAX_FILES` of the PR's files.
+    let mut kept = 0;
+    out.retain(|f| {
+        if f.from_base == Some(true) {
+            return true;
+        }
+        kept += 1;
+        kept <= MAX_FILES
+    });
+    (
+        out,
+        walk_complete && lists_complete && pr <= MAX_FILES,
+        lists_complete,
+    )
 }
 
 /// Lines added and removed from `old` to `new`, as git counts them: a
@@ -572,6 +899,7 @@ mod tests {
             files,
             complete: true,
             fetched_at_ms: 1,
+            own_complete: (how == How::NewBase).then_some(true),
         }
     }
 
@@ -601,7 +929,8 @@ mod tests {
             Some(Totals {
                 additions: 6,
                 deletions: 2,
-                not_counted: 1
+                not_counted: 1,
+                was: None,
             })
         );
         let pushed = compare(How::Pushed, vec![file("b.rs", Lines::NotCounted, None)]);
@@ -614,14 +943,259 @@ mod tests {
                 file("c.rs", Lines::NotCounted, None),
             ],
         );
+        // NEX-247: after a new base GitHub counts the PR's own change; a
+        // file it gave no count for is said, never summed.
         assert!(moved.to_count().is_empty());
-        assert_eq!(moved.totals(), None, "no numbers after a new base");
+        assert_eq!(
+            moved.totals().map(|t| t.not_counted),
+            Some(2),
+            "a.rs has no count, c.rs could not be checked"
+        );
+        let mut own = moved.clone();
+        own.files[0].lines = Lines::Own(Own {
+            now: Size {
+                additions: 5,
+                deletions: 2,
+            },
+            was: Size {
+                additions: 4,
+                deletions: 0,
+            },
+        });
+        assert_eq!(
+            own.totals(),
+            Some(Totals {
+                additions: 5,
+                deletions: 2,
+                not_counted: 1,
+                was: Some(Size {
+                    additions: 4,
+                    deletions: 0
+                }),
+            }),
+            "c.rs could not be checked: said, never counted"
+        );
+        // A list GitHub cut at 300 files, or none read: no total.
+        for whole in [Some(false), None] {
+            let mut cut = own.clone();
+            cut.own_complete = whole;
+            assert_eq!(cut.totals(), None, "{whole:?}");
+        }
+        // The walk stopped, but both lists are whole: the PR's files are
+        // all there, so the total stands.
+        let mut walk_cut = own.clone();
+        walk_cut.complete = false;
+        assert!(walk_cut.totals().is_some());
+        let mut merged = moved.clone();
+        merged.how = How::BaseNotKnown;
+        assert!(merged.to_count().is_empty());
+        assert_eq!(
+            merged.totals(),
+            None,
+            "no numbers when a head is in the base"
+        );
         assert_eq!(
             moved.pr_files().collect::<Vec<_>>(),
             [0, 2],
             "not known stays"
         );
         assert_eq!(moved.base_files().collect::<Vec<_>>(), [1]);
+    }
+
+    fn own(path: &str, patch: &str, add: u64, del: u64) -> OwnFile {
+        OwnFile {
+            path: path.into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            blob: Some("3".repeat(40)),
+            lines: Lines::Counted {
+                additions: add,
+                deletions: del,
+            },
+            patch: Some(patch.into()),
+        }
+    }
+
+    /// NEX-247 review: the PR's files after a new base come from each
+    /// version's own change. A file whose heads are the same but whose
+    /// own change differs is the PR's ('='); the same change with other
+    /// numbers is not; a walked file changed the same way is the base's; a
+    /// cut list counts nothing it may leave out and makes the compare
+    /// incomplete.
+    #[test]
+    fn the_prs_files_come_from_each_versions_own_change() {
+        let walked = vec![
+            file("moved.rs", Lines::NotCounted, Some(false)),
+            file("same.rs", Lines::NotCounted, Some(false)),
+            file("vendor", Lines::NotCounted, Some(true)),
+        ];
+        let a = OwnChange {
+            files: vec![
+                own("moved.rs", "@@ -1 +1 @@ fn x\n-a\n+b", 1, 1),
+                own("same.rs", "@@ -5 +5 @@\n-a\n+b", 1, 1),
+                own("upstreamed.rs", "@@ -1,2 +1,3 @@\n x\n+y\n+z", 2, 0),
+            ],
+            complete: true,
+        };
+        let b = OwnChange {
+            files: vec![
+                own("moved.rs", "@@ -1 +1 @@ fn x\n-a\n+c", 1, 1),
+                own("same.rs", "@@ -9 +9 @@\n-a\n+b", 1, 1),
+                own("upstreamed.rs", "@@ -1,2 +1,2 @@\n x\n+z", 1, 0),
+            ],
+            complete: true,
+        };
+        let (files, complete, whole) = own_files(walked.clone(), true, &a, &b);
+        assert!(whole);
+        assert!(complete);
+        let row = |p: &str| files.iter().find(|f| f.path == p).unwrap();
+        let mine = |now: (u64, u64), was: (u64, u64)| {
+            Lines::Own(Own {
+                now: Size {
+                    additions: now.0,
+                    deletions: now.1,
+                },
+                was: Size {
+                    additions: was.0,
+                    deletions: was.1,
+                },
+            })
+        };
+        assert_eq!(row("moved.rs").lines, mine((1, 1), (1, 1)));
+        assert_eq!(row("moved.rs").from_base, Some(false));
+        assert_eq!(
+            row("same.rs").from_base,
+            Some(true),
+            "only the base moved it"
+        );
+        let up = row("upstreamed.rs");
+        assert_eq!((up.status.letter(), up.from_base), ('=', Some(false)));
+        assert_eq!(up.lines, mine((1, 0), (2, 0)));
+        assert_eq!(row("vendor").from_base, Some(true));
+        // A file only one version changes: the other's change is empty.
+        let mut only_b = b.clone();
+        only_b.files.push(own("new.rs", "@@ -0,0 +1 @@\n+n", 1, 0));
+        let (files, ..) = own_files(walked.clone(), true, &a, &only_b);
+        let n = files.iter().find(|f| f.path == "new.rs").unwrap();
+        assert_eq!(n.lines, mine((1, 0), (0, 0)));
+        // GitHub gave no count (a binary): said, never summed.
+        let mut binary = only_b.clone();
+        binary.files.last_mut().unwrap().lines = Lines::NotGiven;
+        let (files, ..) = own_files(walked.clone(), true, &a, &binary);
+        assert_eq!(
+            files.iter().find(|f| f.path == "new.rs").unwrap().lines,
+            Lines::NotGiven
+        );
+        // A cut list: a file it may leave out has no count, and the
+        // compare is not complete.
+        let mut cut = a.clone();
+        cut.complete = false;
+        let (files, complete, whole) = own_files(walked, true, &cut, &only_b);
+        assert!(!complete && !whole);
+        assert_eq!(
+            files.iter().find(|f| f.path == "new.rs").unwrap().lines,
+            Lines::NotCounted
+        );
+        assert_eq!(
+            files
+                .iter()
+                .find(|f| f.path == "same.rs")
+                .unwrap()
+                .from_base,
+            Some(false),
+            "not known with a cut list: stays the PR's"
+        );
+    }
+
+    fn renamed(path: &str, from: &str, patch: Option<&str>, add: u64, del: u64) -> OwnFile {
+        OwnFile {
+            previous_path: Some(from.into()),
+            status: FileStatus::Renamed,
+            patch: patch.map(String::from),
+            ..own(path, "", add, del)
+        }
+    }
+
+    /// Review of #294: renames pair across the versions. Version a
+    /// changes `old.rs`, version b renames it to `new.rs` and changes it:
+    /// one row, `old.rs › new.rs`, never `old.rs` as "+0 −0" in b. A file
+    /// renamed to `x.rs` in a and to `y.rs` in b pairs too, as moved.
+    #[test]
+    fn renames_pair_across_the_versions() {
+        let mine = |now: (u64, u64), was: (u64, u64)| {
+            Lines::Own(Own {
+                now: Size {
+                    additions: now.0,
+                    deletions: now.1,
+                },
+                was: Size {
+                    additions: was.0,
+                    deletions: was.1,
+                },
+            })
+        };
+        let a = OwnChange {
+            files: vec![own("old.rs", "@@ -1 +1 @@\n-a\n+b", 1, 1)],
+            complete: true,
+        };
+        let b = OwnChange {
+            files: vec![renamed(
+                "new.rs",
+                "old.rs",
+                Some("@@ -1 +1 @@\n-a\n+c"),
+                1,
+                1,
+            )],
+            complete: true,
+        };
+        let (files, ..) = own_files(Vec::new(), true, &a, &b);
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0].path, "new.rs");
+        assert_eq!(files[0].previous_path.as_deref(), Some("old.rs"));
+        assert_eq!(files[0].lines, mine((1, 1), (1, 1)));
+        let a = OwnChange {
+            files: vec![renamed("x.rs", "old.rs", Some("@@ -1 +1 @@\n-a\n+b"), 1, 1)],
+            complete: true,
+        };
+        let b = OwnChange {
+            files: vec![renamed("y.rs", "old.rs", Some("@@ -1 +1 @@\n-a\n+b"), 1, 1)],
+            complete: true,
+        };
+        let (files, ..) = own_files(Vec::new(), true, &a, &b);
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0].path, "y.rs");
+        assert_eq!(files[0].previous_path.as_deref(), Some("x.rs"), "moved");
+        assert_eq!(files[0].lines, mine((1, 1), (1, 1)));
+        let pairs = own_pairs(&a, &b);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].a.map(|f| f.path.as_str()), Some("x.rs"));
+    }
+
+    /// Review of #294: without patches GitHub's lists cannot tell whether
+    /// two changes differ; other blobs make it not known, never the PR's.
+    /// The same blob makes it the same. `=` (both heads hold the same
+    /// file) only after a whole walk.
+    #[test]
+    fn without_patches_a_change_is_not_known() {
+        let big = |blob: char| OwnFile {
+            patch: None,
+            blob: Some(blob.to_string().repeat(40)),
+            ..own("dom.d.ts", "", 6645, 3113)
+        };
+        let one = |f: OwnFile| OwnChange {
+            files: vec![f],
+            complete: true,
+        };
+        assert_eq!(likeness(Some(&big('1')), Some(&big('1'))), Likeness::Same);
+        assert_eq!(
+            likeness(Some(&big('1')), Some(&big('2'))),
+            Likeness::NotKnown
+        );
+        let (files, ..) = own_files(Vec::new(), true, &one(big('1')), &one(big('2')));
+        assert_eq!(files[0].from_base, None, "not known");
+        assert_eq!(files[0].status, FileStatus::Unchanged);
+        let (files, ..) = own_files(Vec::new(), false, &one(big('1')), &one(big('2')));
+        assert_eq!(files[0].status.letter(), '?', "the walk stopped: not known");
     }
 
     #[test]
@@ -645,10 +1219,30 @@ mod tests {
                 } => (Some(additions), Some(deletions)),
                 _ => (None, None),
             };
-            assert_eq!(Lines::from_columns(a, d, l.no_count()), Some(l));
+            assert_eq!(Lines::from_columns(a, d, l.no_count(), None), Some(l));
         }
-        assert_eq!(Lines::from_columns(Some(1), None, None), None);
-        assert_eq!(Lines::from_columns(None, None, Some("huge")), None);
+        assert_eq!(Lines::from_columns(Some(1), None, None, None), None);
+        assert_eq!(Lines::from_columns(None, None, Some("huge"), None), None);
+        // NEX-247: the PR's own change after a new base, alone.
+        let own = Own {
+            now: Size {
+                additions: 1,
+                deletions: 1,
+            },
+            was: Size {
+                additions: 3,
+                deletions: 3,
+            },
+        };
+        assert_eq!(
+            Lines::from_columns(None, None, None, Some(own)),
+            Some(Lines::Own(own))
+        );
+        assert_eq!(Lines::from_columns(Some(1), Some(1), None, Some(own)), None);
+        assert_eq!(
+            Lines::from_columns(None, None, Some("binary"), Some(own)),
+            None
+        );
         for h in [How::Pushed, How::Rewritten, How::NewBase, How::BaseNotKnown] {
             assert_eq!(How::parse(h.as_str()), Some(h));
         }

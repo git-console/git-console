@@ -4635,9 +4635,10 @@ mod xray {
 
     /// NEX-244: GitHub gives a binary file no patch and 0 added, 0
     /// removed (microsoft/vscode d412f89: PNGs). That is no count, never
-    /// "+0 −0", and it stays so in the cache. A rename or a copy with no
-    /// change has no patch and 0/0 too, and keeps its count; so does a
-    /// file with a patch.
+    /// "+0 −0", and it stays so in the cache. Review of #294: so is a
+    /// rename or a copy with no patch and 0/0, as a renamed binary that
+    /// changed reads the same (yarnpkg/berry 3ad9e35); a file with a patch
+    /// keeps its count.
     #[tokio::test]
     async fn a_binary_commit_file_has_no_count() {
         use ngt_core::xray::LineCounts;
@@ -4670,7 +4671,28 @@ mod xray {
             deletions: 0,
         });
         let lines: Vec<_> = files.files.iter().map(|f| f.lines).collect();
-        assert_eq!(lines, [None, zero, zero, zero]);
+        assert_eq!(lines, [None, None, zero, None]);
+        // berry's renamed zips, as GitHub lists them.
+        const BERRY: &str = "3ad9e35026e514632a5ff8551d8308852094befd";
+        let (berry_server, berry_gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/yarnpkg/berry/commits/{BERRY}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(fixture("commit_files_berry_3ad9e35.json")),
+            )
+            .mount(&berry_server)
+            .await;
+        let zips = berry_gh
+            .commit_files("yarnpkg/berry", BERRY, 7)
+            .await
+            .unwrap();
+        assert_eq!(zips.files.len(), 3);
+        assert!(
+            zips.files
+                .iter()
+                .all(|f| f.lines.is_none() && f.previous_path.is_some())
+        );
 
         // Stored and read again: still no count.
         let dir = std::env::temp_dir().join(format!("ngt-binary-files-{}", std::process::id()));
@@ -5013,7 +5035,8 @@ mod xray {
             Some(ngt_core::xray::compare::Totals {
                 additions: 17,
                 deletions: 8,
-                not_counted: 0
+                not_counted: 0,
+                was: None,
             })
         );
         drop(cache);
@@ -5097,6 +5120,7 @@ mod xray {
             files: vec![f],
             complete: true,
             fetched_at_ms: clock(),
+            own_complete: (how == ngt_core::xray::compare::How::NewBase).then_some(true),
         }
     }
 
@@ -5483,42 +5507,564 @@ mod xray {
                 "{name}"
             );
         }
-        // After a rebase: no line diff yet, and no request.
+        // NEX-247: after a rebase a file only the new base changed, and a
+        // path whose base was not checked, say why with no request; so
+        // does a head in the base.
         let mut moved = stored.clone();
         moved.how = How::NewBase;
         moved.b_base = Some(MB_NEW.into());
-        moved.files[0].from_base = Some(false);
-        moved.fetched_at_ms += 1;
-        cache
-            .record_version_compare(id.clone(), moved)
-            .await
-            .unwrap();
-        let server = MockServer::start().await;
-        Mock::given(wiremock::matchers::any())
-            .respond_with(ResponseTemplate::new(500))
-            .expect(0)
-            .mount(&server)
-            .await;
-        let e = read(client(&server, fast())).await;
-        assert!(e.to_string().contains("base moved"), "{e}");
+        let mut merged = stored.clone();
+        merged.how = How::BaseNotKnown;
+        merged.b_base = None;
+        for (k, (mut c, from_base, said)) in [
+            (
+                moved.clone(),
+                Some(true),
+                "only the new base changed this file",
+            ),
+            (moved, None, "base not checked"),
+            (merged, None, "base not known"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            c.files[0].from_base = from_base.filter(|_| c.how == How::NewBase);
+            c.fetched_at_ms += 1 + k as i64;
+            cache.record_version_compare(id.clone(), c).await.unwrap();
+            let server = MockServer::start().await;
+            Mock::given(wiremock::matchers::any())
+                .respond_with(ResponseTemplate::new(500))
+                .expect(0)
+                .mount(&server)
+                .await;
+            let e = read(client(&server, fast())).await;
+            assert!(e.to_string().contains(said), "{e}");
+        }
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // NEX-247: cli/cli#14768, a force push that moved the base
+    // (04b3929 → 831b934). internal/attachments/client_test.go: v1's
+    // change has two hunks (+3 −3); the new base took the first, so v2's
+    // change is the second alone (+1 −1).
+    const CLI_V1: &str = "04b392947395d0fc415e8fc028b358707f4df18c";
+    const CLI_V2: &str = "831b9343fa77c2f11f521a49fd01da2d2d007b8e";
+    const CLI_MB_V1: &str = "2761962e6aefc7436f2cf947958bead70e60cb87";
+    const CLI_MB_V2: &str = "b593e2156abaf47e9d52e7f64566e0bffe051f1a";
+    const CLI_TEST_GO: &str = "internal/attachments/client_test.go";
+    const CLI_TEST_V1: &str = "2358f1e616c3dcf7b616ff110ea9646b1a7e8b43";
+    const CLI_TEST_V2: &str = "0f3a6c9525f4d80d7bed7ce4cbd2c98f6d941dd8";
+
+    /// The compare of cli/cli#14768 v1 → v2 as part 2 stores it, with the
+    /// one file. The PR stored for it is ratatui#1997's (`stored_tree`);
+    /// only the host's answers matter.
+    fn cli_rebased() -> ngt_core::xray::compare::Compare {
+        use ngt_core::xray::compare::{How, Lines, Own, Size};
+        let mut f = compared(
+            CLI_TEST_GO,
+            Some(CLI_TEST_V1),
+            Some(CLI_TEST_V2),
+            Lines::Own(Own {
+                now: Size {
+                    additions: 1,
+                    deletions: 1,
+                },
+                was: Size {
+                    additions: 3,
+                    deletions: 3,
+                },
+            }),
+        );
+        f.from_base = Some(false);
+        let mut c = one_file(How::NewBase, CLI_V1, CLI_V2, f);
+        c.a_base = Some(CLI_MB_V1.into());
+        c.b_base = Some(CLI_MB_V2.into());
+        c
+    }
+
+    /// Each version's own change of cli/cli#14768 (real answers, cut to
+    /// six files), as the stored PR's repo answers it.
+    async fn mount_cli_own(server: &MockServer) {
+        for (base, head, name) in [
+            (CLI_MB_V1, CLI_V1, "compare_own_cli_14768_v1.json"),
+            (CLI_MB_V2, CLI_V2, "compare_own_cli_14768_v2.json"),
+        ] {
+            mount_own(server, base, head, name).await;
+        }
+    }
+
+    /// The one blob query the line diff sends for colour: both heads by
+    /// oid, both merge bases by path.
+    async fn mount_cli_blobs(server: &MockServer, answer: Value) {
+        Mock::given(method("POST"))
+            .and(body_string_contains("byteSize"))
+            .and(body_partial_json(json!({ "variables": {
+                "e0": CLI_TEST_V1,
+                "e1": CLI_TEST_V2,
+                "e2": format!("{CLI_MB_V1}^{{tree}}:{CLI_TEST_GO}"),
+                "e3": format!("{CLI_MB_V2}^{{tree}}:{CLI_TEST_GO}"),
+            } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    /// Review of #294: the PR's files after a rebase are those whose own
+    /// change differs between the versions, from GitHub's own lists. On
+    /// cli/cli#14768 the new base took most of v1: api/http_client.go is
+    /// the same file at both heads (the walk never lists it), but v1's own
+    /// change to it was +89 −24 and v2's is +85 −27, so it is the PR's
+    /// ('='). The Makefile change is the same in both: not listed. A file
+    /// only one version changes has an empty change in the other. Counts
+    /// are GitHub's, never a blob's.
+    #[tokio::test]
+    async fn the_prs_files_after_a_rebase_come_from_each_versions_own_change() {
+        use ngt_core::xray::compare::{Lines, Own, Size, own_files};
+        let (server, gh) = setup().await;
+        mount_cli_own(&server).await;
+        let own_a = gh.own_change(600_886_023, CLI_MB_V1, CLI_V1).await.unwrap();
+        let own_b = gh.own_change(600_886_023, CLI_MB_V2, CLI_V2).await.unwrap();
+        assert!(own_a.complete && own_b.complete);
+        // The walk lists the paths whose heads differ.
+        let walked: Vec<_> = [
+            "go.mod",
+            CLI_TEST_GO,
+            "internal/config/migrate_test.go",
+            "pkg/cmd/status/status.go",
+        ]
+        .iter()
+        .map(|p| {
+            let mut f = compared(p, Some(CLI_TEST_V1), Some(CLI_TEST_V2), Lines::NotCounted);
+            f.from_base = Some(false);
+            f
+        })
+        .collect();
+        let (files, complete, whole) = own_files(walked, true, &own_a, &own_b);
+        assert!(complete && whole);
+        let lines = |p: &str| {
+            files
+                .iter()
+                .find(|f| f.path == p)
+                .map(|f| (f.status.letter(), f.lines))
+        };
+        let own = |now: (u64, u64), was: (u64, u64)| {
+            Lines::Own(Own {
+                now: Size {
+                    additions: now.0,
+                    deletions: now.1,
+                },
+                was: Size {
+                    additions: was.0,
+                    deletions: was.1,
+                },
+            })
+        };
+        assert_eq!(
+            lines("api/http_client.go"),
+            Some(('=', own((85, 27), (89, 24))))
+        );
+        assert_eq!(lines("go.mod"), Some(('M', own((1, 1), (12, 12)))));
+        assert_eq!(lines(CLI_TEST_GO), Some(('M', own((1, 1), (3, 3)))));
+        assert_eq!(
+            lines("internal/config/migrate_test.go"),
+            Some(('M', own((0, 0), (6, 6))))
+        );
+        assert_eq!(
+            lines("pkg/cmd/status/status.go"),
+            Some(('M', own((2, 1), (0, 0))))
+        );
+        assert_eq!(lines("Makefile"), None, "the same change in both versions");
+        assert_eq!(files.len(), 5);
+        // A list GitHub cut at 300 files: no total.
+        let mut cut = (*own_a).clone();
+        cut.complete = false;
+        let (_, complete, whole) = own_files(Vec::new(), true, &cut, &own_b);
+        assert!(!complete && !whole);
+    }
+
+    /// Review of #294: a rename the PR makes in both versions counts as
+    /// GitHub counts it, never as a whole new file. rust-lang/rust#161457
+    /// a068654 → c51c5c0 (the bases differ): the PR renames
+    /// `…-2.stderr` to `…-2.old.stderr` in both; the older version only
+    /// renames it (no patch, 0/0: no count, as a changed binary reads the
+    /// same), the newer also changes one line (+1 −1).
+    #[tokio::test]
+    async fn a_rename_counts_as_github_counts_it() {
+        use ngt_core::xray::compare::{Lines, own_files};
+        let (base_a, a) = (
+            "3cabe36ceb022e2f56d4d330b1e2886f31117f18",
+            "a0686548786c8ac731844dfa86833dd653b14394",
+        );
+        let (base_b, b) = (
+            "824336ad4127ce295849937a24c08a4aeff6ada7",
+            "c51c5c0c18644d72d5501daf13f794aacb46074b",
+        );
+        let renamed =
+            "tests/ui/borrowck/alias-liveness/tait-hidden-erased-unsoundness-2.old.stderr";
+        let (server, gh) = setup().await;
+        mount_own(&server, base_a, a, "compare_own_rust_161457_a068654.json").await;
+        mount_own(&server, base_b, b, "compare_own_rust_161457_c51c5c0.json").await;
+        let own_a = gh.own_change(600_886_023, base_a, a).await.unwrap();
+        let own_b = gh.own_change(600_886_023, base_b, b).await.unwrap();
+        // The heads hold other blobs at the new path, so the walk lists it.
+        let mut walked = compared(
+            renamed,
+            Some("ce797ccf40c9093435556ab441ac40fdf35361bd"),
+            Some("c28da2ab0e8e31c309fa928d4b4d8abeaefb72ef"),
+            Lines::NotCounted,
+        );
+        walked.from_base = Some(false);
+        let (files, ..) = own_files(vec![walked], true, &own_a, &own_b);
+        let f = files.iter().find(|f| f.path == renamed).unwrap();
+        assert_eq!(
+            f.previous_path.as_deref(),
+            Some("tests/ui/borrowck/alias-liveness/tait-hidden-erased-unsoundness-2.stderr")
+        );
+        assert_eq!(f.lines, Lines::NotGiven, "no count for the bare rename");
+        assert_eq!(f.from_base, Some(false), "the patches differ");
+        assert_eq!(files.len(), 1, "the other file's change is the same");
+        // Its line view: the older version sends no patch, so none.
+        let older = own_a.file(renamed).unwrap();
+        assert_eq!(
+            ngt_core::xray::interdiff::patch_of(&own_a, Some(older), "older")
+                .unwrap()
+                .0,
+            ngt_core::xray::interdiff::Patch::NotSent
+        );
+    }
+
+    /// Review of #294: GitHub counts a file too large to show but sends
+    /// no patch (microsoft/TypeScript 2407979: dom.generated.d.ts +6645
+    /// −3113, mappedTypeRecursiveInference.types +20 −20). Both versions
+    /// with the same blob: the same change, not listed. Another blob (the
+    /// real answer with one value changed): not known, listed with its
+    /// counts, never the PR's for sure and never "no change".
+    #[tokio::test]
+    async fn a_file_with_counts_and_no_patch_is_not_known() {
+        use ngt_core::xray::compare::{Lines, Own, Size, own_files};
+        let (server, gh) = setup().await;
+        let (base_a, a) = ("1".repeat(40), "2".repeat(40));
+        let (base_b, b) = ("3".repeat(40), "4".repeat(40));
+        mount_own(&server, &base_a, &a, "compare_own_ts_2407979.json").await;
+        let mut other = fixture("compare_own_ts_2407979.json");
+        other["files"][0]["sha"] = json!("5".repeat(40));
+        Mock::given(method("GET"))
+            .and(path(compare_path(&base_b, &b)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(other))
+            .mount(&server)
+            .await;
+        let own_a = gh.own_change(600_886_023, &base_a, &a).await.unwrap();
+        let own_b = gh.own_change(600_886_023, &base_b, &b).await.unwrap();
+        let dom = "src/lib/dom.generated.d.ts";
+        assert_eq!(
+            own_a.file(dom).unwrap().lines,
+            Lines::Counted {
+                additions: 6645,
+                deletions: 3113
+            }
+        );
+        assert!(own_a.file(dom).unwrap().patch.is_none());
+        let (same, ..) = own_files(Vec::new(), true, &own_a, &own_a);
+        assert!(same.is_empty(), "the same blobs: the same change");
+        let (files, ..) = own_files(Vec::new(), true, &own_a, &own_b);
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0].path, dom);
+        assert_eq!(files[0].from_base, None, "not known");
+        let big = Size {
+            additions: 6645,
+            deletions: 3113,
+        };
+        assert_eq!(files[0].lines, Lines::Own(Own { now: big, was: big }));
+        // Its line view says GitHub sends no patch and keeps the counts.
+        let (p, size, _) =
+            ngt_core::xray::interdiff::patch_of(&own_b, own_b.file(dom), "newer").unwrap();
+        assert_eq!(
+            (p, size),
+            (ngt_core::xray::interdiff::Patch::NotSent, Some(big))
+        );
+    }
+
+    /// Review of #294: a binary renamed and changed between package
+    /// versions (yarnpkg/berry 3ad9e35, `.yarn/cache` zips) comes with no
+    /// patch and 0/0, like a bare rename: no count, never "+0 −0".
+    #[tokio::test]
+    async fn a_renamed_binary_has_no_count() {
+        use ngt_core::xray::compare::Lines;
+        let (server, gh) = setup().await;
+        let (base, head) = ("1".repeat(40), "2".repeat(40));
+        mount_own(&server, &base, &head, "compare_own_berry_3ad9e35.json").await;
+        let own = gh.own_change(600_886_023, &base, &head).await.unwrap();
+        let zips: Vec<_> = own
+            .files
+            .iter()
+            .filter(|f| f.path.ends_with(".zip"))
+            .collect();
+        assert_eq!(zips.len(), 3);
+        assert!(
+            zips.iter()
+                .all(|f| f.lines == Lines::NotGiven && f.previous_path.is_some())
+        );
+        let pnp = own.file(".pnp.cjs").unwrap();
+        assert_eq!(
+            pnp.lines,
+            Lines::Counted {
+                additions: 122,
+                deletions: 144
+            }
+        );
+    }
+
+    /// Enter on cli/cli#14768's client_test.go: the patch of patches of
+    /// GitHub's two own patches, line for line what `git range-diff`
+    /// prints for the two versions (built from the four real blobs in a
+    /// scratch repo; GitHub's section text is git's function name): v1's
+    /// first hunk dropped, the second kept. Its counts are GitHub's, the
+    /// compare's; its colour comes from the four blobs. Nothing is stored.
+    #[tokio::test]
+    async fn a_rebased_file_shows_the_prs_own_change_as_a_patch_of_patches() {
+        use ngt_core::xray::version_diff::Kind;
+        let (dir, cache, id, _) = stored_tree("compare-interdiff").await;
+        cache
+            .record_version_compare(id.clone(), cli_rebased())
+            .await
+            .unwrap();
+        let (server, gh) = setup().await;
+        mount_cli_own(&server).await;
+        mount_cli_blobs(&server, fixture("blobs_at_cli_client_test_rebase.json")).await;
+        let before = cache
+            .version_compare(id.clone(), CLI_V1.into(), CLI_V2.into())
+            .await
+            .unwrap();
+        let (d, job) = ngt_core::xray::version_diff::read(
+            Some(&gh),
+            &cache,
+            &id,
+            CLI_V1,
+            CLI_V2,
+            CLI_TEST_GO,
+            clock,
+        )
+        .await
+        .unwrap();
+        let Kind::Changes { own: Some(own) } = d.kind else {
+            panic!("{:?}", d.kind)
+        };
+        assert_eq!((own.now.additions, own.now.deletions), (1, 1));
+        assert_eq!((own.was.additions, own.was.deletions), (3, 3));
+        // `git range-diff base_a..a base_b..b` of the four blobs (2.50),
+        // kept as a fixture: its file's lines, without the four-space
+        // indent and the file name in its hunk starts. ngt's text adds
+        // one hunk row first.
+        let git: Vec<String> = fixture_text("range_diff_cli_client_test.txt")
+            .lines()
+            .skip_while(|l| !l.contains("## internal/attachments/client_test.go ##"))
+            .skip(1)
+            .map(|l| {
+                l.strip_prefix("    ")
+                    .unwrap()
+                    .replace(&format!("@@ {CLI_TEST_GO}: "), "@@ ")
+            })
+            .collect();
+        assert_eq!(git.len(), 14);
+        assert_eq!(
+            d.rows.diff.files[0].patch.as_deref(),
+            Some(format!("@@ 0 lines kept in both changes @@\n{}", git.join("\n")).as_str())
+        );
+        assert!(job.unwrap().run().painted.is_some(), "Go takes colour");
+        assert_eq!(
+            cache
+                .version_compare(id.clone(), CLI_V1.into(), CLI_V2.into())
+                .await
+                .unwrap(),
+            before,
+            "nothing stored"
+        );
+        // Review of #294: each version's own change is kept for the
+        // session: asked again, it costs no request (each mock expects
+        // one).
+        for (base, head) in [(CLI_MB_V1, CLI_V1), (CLI_MB_V2, CLI_V2)] {
+            let again = gh.own_change(600_886_023, base, head).await.unwrap();
+            assert!(again.file(CLI_TEST_GO).is_some());
+        }
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Failure paths after a rebase: 403, 429, a timeout and malformed
+    /// JSON from GitHub's own-change compares each fail the line diff with
+    /// their code, and the stored compare stays as it was. A blob GitHub
+    /// answers `null` for (at a merge base, or a head) is not known: the
+    /// lines stay as GitHub's patches say, only plain (review of #294:
+    /// never "the PR added the whole file").
+    #[tokio::test]
+    async fn a_failed_patch_of_patches_says_why_and_stores_nothing() {
+        let (dir, cache, id, _) = stored_tree("interdiff-fails").await;
+        cache
+            .record_version_compare(id.clone(), cli_rebased())
+            .await
+            .unwrap();
+        let stored = cache
+            .version_compare(id.clone(), CLI_V1.into(), CLI_V2.into())
+            .await
+            .unwrap();
+        let fast_timeout = Pacing {
+            request_timeout: Duration::from_millis(150),
+            ..fast()
+        };
+        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Pacing)> = vec![
+            (
+                "403",
+                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                ErrorCode::Host,
+                fast(),
+            ),
+            (
+                "429",
+                ResponseTemplate::new(429).set_body_string("slow down"),
+                ErrorCode::RateLimited,
+                fast(),
+            ),
+            (
+                "timeout",
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({}))
+                    .set_delay(Duration::from_secs(1)),
+                ErrorCode::Network,
+                fast_timeout,
+            ),
+            (
+                "malformed",
+                ResponseTemplate::new(200).set_body_string("{\"files\": ["),
+                ErrorCode::Host,
+                fast(),
+            ),
+        ];
+        let read = |gh: GitHub| {
+            let (cache, id) = (cache.clone(), id.clone());
+            async move {
+                ngt_core::xray::version_diff::read(
+                    Some(&gh),
+                    &cache,
+                    &id,
+                    CLI_V1,
+                    CLI_V2,
+                    CLI_TEST_GO,
+                    clock,
+                )
+                .await
+            }
+        };
+        for (name, answer, code, pacing) in cases {
+            let server = MockServer::start().await;
+            Mock::given(wiremock::matchers::any())
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+            let e = read(client(&server, pacing)).await.unwrap_err();
+            assert_eq!(e.code(), code, "{name}: {e}");
+            assert_eq!(
+                cache
+                    .version_compare(id.clone(), CLI_V1.into(), CLI_V2.into())
+                    .await
+                    .unwrap(),
+                stored,
+                "{name}"
+            );
+        }
+        // Both merge bases' blobs answered `null`, and no submodule in
+        // their directories: the lines are GitHub's, unchanged, without
+        // colour.
+        let mut gone = fixture("blobs_at_cli_client_test_rebase.json");
+        gone["data"]["repository"]["b2"] = Value::Null;
+        gone["data"]["repository"]["b3"] = Value::Null;
+        let server = MockServer::start().await;
+        mount_cli_own(&server).await;
+        mount_cli_blobs(&server, gone).await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("entries"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "data": { "repository": { "t0": { "entries": [] }, "t1": { "entries": [] } } } }),
+            ))
+            .mount(&server)
+            .await;
+        let (d, job) = read(client(&server, fast())).await.unwrap();
+        let ngt_core::xray::version_diff::Kind::Changes { own: Some(own) } = d.kind else {
+            panic!("{:?}", d.kind)
+        };
+        assert_eq!(
+            (own.was.additions, own.now.additions),
+            (3, 1),
+            "GitHub's counts"
+        );
+        assert!(
+            d.rows.diff.files[0]
+                .patch
+                .as_deref()
+                .is_some_and(|p| p.contains("-+func (c staticTokenConfig) ActiveTokenWithRefresh"))
+        );
+        assert_eq!(job.unwrap().run().painted, None, "plain, never guessed");
+        // Review of #294: reading the blobs for colour is rate-limited:
+        // the lines show all the same, plain, and say why.
+        let server = MockServer::start().await;
+        mount_cli_own(&server).await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("byteSize"))
+            .respond_with(ResponseTemplate::new(429).set_body_string("slow down"))
+            .mount(&server)
+            .await;
+        let (d, job) = read(client(&server, fast())).await.unwrap();
+        assert!(
+            d.colour_error
+                .as_deref()
+                .is_some_and(|e| e.contains("rate")),
+            "{:?}",
+            d.colour_error
+        );
+        assert!(
+            d.rows.diff.files[0]
+                .patch
+                .as_deref()
+                .is_some_and(|p| p.contains("-+func (c staticTokenConfig) ActiveTokenWithRefresh"))
+        );
+        assert_eq!(job.unwrap().run().painted, None);
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each version's own change: page 1 of GitHub's compare of its merge
+    /// base and its head (NEX-247).
+    async fn mount_own(server: &MockServer, base: &str, head: &str, name: &str) {
+        Mock::given(method("GET"))
+            .and(path(compare_path(base, head)))
+            .and(query_param("per_page", "1"))
+            .and(wiremock::matchers::query_param_is_missing("page"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(fixture(name)))
+            .expect(1)
+            .mount(server)
+            .await;
     }
 
     /// v3 → the group after it: the group merged the base, so the merge
     /// bases differ. The four trees are walked together: 42 paths are
     /// the base's own (each head holds what its merge base holds; 20 of
-    /// them whole directories, 19 folded unread); the 6 left are the PR's,
-    /// with no line counts. No path is looked up one by one (review of
-    /// #277: 82 paths and 2 lookup queries before).
+    /// them whole directories, 19 folded unread); the 6 left are the PR's.
+    /// No path is looked up one by one (review of #277: 82 paths and 2
+    /// lookup queries before). NEX-247: each version's own change comes
+    /// from GitHub's compare of its merge base and its head (one request
+    /// each), with GitHub's counts: v3 changed only block.rs (+34), the
+    /// group block.rs (+104 −1) and five demo files.
     #[tokio::test]
     async fn a_new_base_folds_the_bases_own_files() {
-        use ngt_core::xray::compare::{How, Lines};
+        use ngt_core::xray::compare::{How, Lines, Own, Size};
         let (server, gh) = setup().await;
         mount_start(&server, "compare_start_ratatui_v3_group.json", V3).await;
         mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
         mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
         mount_answers(&server, "compare_answers_ratatui_v3_group.json").await;
+        mount_own(&server, MB_OLD, V3, "compare_own_ratatui_v3.json").await;
+        mount_own(&server, MB_NEW, GROUP, "compare_own_ratatui_group.json").await;
         let c = gh.compare_versions(&ask(V3, GROUP), 9).await.unwrap();
         assert_eq!(c.how, How::NewBase);
         assert_eq!(c.fetched_at_ms, 9);
@@ -5542,15 +6088,46 @@ mod xray {
                 "ratatui-widgets/src/block.rs",
             ]
         );
-        assert!(c.files.iter().all(|f| f.lines == Lines::NotCounted));
+        let size = |additions, deletions| Size {
+            additions,
+            deletions,
+        };
+        let block = c.files.iter().find(|f| f.path == BLOCK).unwrap();
+        assert_eq!(
+            block.lines,
+            Lines::Own(Own {
+                now: size(104, 1),
+                was: size(34, 0)
+            })
+        );
+        let popup = c
+            .files
+            .iter()
+            .find(|f| f.path == "examples/apps/popup/src/main.rs")
+            .unwrap();
+        assert_eq!(
+            popup.lines,
+            Lines::Own(Own {
+                now: size(2, 4),
+                was: size(0, 0)
+            }),
+            "v3 did not change it"
+        );
+        assert!(
+            c.base_files()
+                .all(|i| c.files[i].lines == Lines::NotCounted)
+        );
         assert!(c.files.iter().all(|f| f.from_base.is_some()));
+        let totals = c.totals().unwrap();
+        assert_eq!((totals.additions, totals.deletions), (125, 17));
+        assert_eq!(totals.was, Some(size(34, 0)));
         let asked = server.received_requests().await.unwrap();
         let lookups = asked
             .iter()
             .filter(|r| String::from_utf8_lossy(&r.body).contains("expression"))
             .count();
         assert_eq!(lookups, 0, "no path lookups");
-        assert!(c.to_count().is_empty() && c.totals().is_none());
+        assert!(c.to_count().is_empty(), "GitHub counted them");
         let sorted = c.files.windows(2).all(|w| w[0].path <= w[1].path);
         assert!(sorted, "by path");
     }
@@ -5665,6 +6242,18 @@ mod xray {
             .expect(1)
             .mount(&server)
             .await;
+        // Neither version's own change lists a path (GitHub's shape, its
+        // files cleared): the walk's answers stand.
+        let mut none = fixture("compare_own_ratatui_v3.json");
+        none["files"] = json!([]);
+        for (base, head) in [(MB_OLD, V3), (MB_NEW, GROUP)] {
+            Mock::given(method("GET"))
+                .and(path(compare_path(base, head)))
+                .and(wiremock::matchers::query_param_is_missing("page"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(none.clone()))
+                .mount(&server)
+                .await;
+        }
         let c = gh.compare_versions(&ask(V3, GROUP), 9).await.unwrap();
         assert_eq!(c.how, How::NewBase);
         let got: Vec<(&str, Option<bool>)> = c
@@ -5677,8 +6266,8 @@ mod xray {
 
     /// GitHub's compare gives a binary 0 added, 0 removed and no patch
     /// (microsoft/vscode d412f89, PNGs): that is no count from GitHub,
-    /// never "+0 −0". A rename with no change has no patch either, and
-    /// keeps its 0/0 (review of #277).
+    /// never "+0 −0". A rename with no patch and 0/0 is no count either
+    /// (review of #294: a changed binary renamed reads the same).
     #[tokio::test]
     async fn a_binary_in_a_push_has_no_count_from_github() {
         use ngt_core::xray::compare::{How, Lines};
@@ -5688,7 +6277,7 @@ mod xray {
         mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
         mount_relation(&server, V2, V3, V2, "ahead").await;
         let mut files = fixture("compare_files_vscode_binary.json");
-        // The third file, renamed with no change, as GitHub lists one.
+        // The third file, renamed with no patch, as GitHub lists one.
         let third = &mut files["files"][2];
         third["previous_filename"] = json!("extensions/html-language-features/icons/old.png");
         third["status"] = json!("renamed");
@@ -5701,19 +6290,9 @@ mod xray {
         let c = gh.compare_versions(&ask(V2, V3), 9).await.unwrap();
         assert_eq!(c.how, How::Pushed);
         let lines: Vec<Lines> = c.files.iter().map(|f| f.lines).collect();
-        assert_eq!(
-            lines,
-            [
-                Lines::NotGiven,
-                Lines::NotGiven,
-                Lines::Counted {
-                    additions: 0,
-                    deletions: 0
-                }
-            ]
-        );
+        assert_eq!(lines, [Lines::NotGiven, Lines::NotGiven, Lines::NotGiven]);
         let totals = c.totals().unwrap();
-        assert_eq!(totals.not_counted, 2, "said, never summed as 0");
+        assert_eq!(totals.not_counted, 3, "said, never summed as 0");
     }
 
     /// A head in the base (a merged PR) is its own merge base: the base
@@ -5805,10 +6384,49 @@ mod xray {
         mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
         mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
         mount_answers(&server, "compare_answers_ratatui_v3_group.json").await;
+        mount_own(&server, MB_OLD, V3, "compare_own_ratatui_v3.json").await;
+        mount_own(&server, MB_NEW, GROUP, "compare_own_ratatui_group.json").await;
         assert!(
             ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 1_000)
                 .await
                 .unwrap()
+        );
+        drop(server);
+        // NEX-247: every other step answers, but the newer version's own
+        // change is rate-limited: nothing is stored, no count guessed.
+        let (server, gh) = setup().await;
+        Mock::given(method("GET"))
+            .and(path(compare_path(MB_NEW, GROUP)))
+            .and(wiremock::matchers::query_param_is_missing("page"))
+            .respond_with(ResponseTemplate::new(429).set_body_string("slow down"))
+            .mount(&server)
+            .await;
+        mount_start(&server, "compare_start_ratatui_v3_group.json", V3).await;
+        mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
+        mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
+        mount_answers(&server, "compare_answers_ratatui_v3_group.json").await;
+        Mock::given(method("GET"))
+            .and(path(compare_path(MB_OLD, V3)))
+            .and(wiremock::matchers::query_param_is_missing("page"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("compare_own_ratatui_v3.json")),
+            )
+            .mount(&server)
+            .await;
+        let before_limit = cache
+            .version_compare(id.clone(), V3.into(), GROUP.into())
+            .await
+            .unwrap();
+        let e = ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 1_500)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), ErrorCode::RateLimited, "{e}");
+        assert_eq!(
+            cache
+                .version_compare(id.clone(), V3.into(), GROUP.into())
+                .await
+                .unwrap(),
+            before_limit
         );
         drop(server);
         let stored = || cache.version_compare(id.clone(), V3.into(), GROUP.into());
