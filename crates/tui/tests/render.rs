@@ -441,7 +441,7 @@ fn list_marks_data_stale_after_two_missed_polls() {
     let fresh = Harness::new(IconSet::Unicode)
         .with(SectionView {
             key: ngt_core::session::Section::review_queue().key,
-            sync: Some(synced(2 * MIN, None)),
+            sync: Some(synced(MIN, None)),
             prs: queue(),
         })
         .screen(80, 6);
@@ -449,7 +449,7 @@ fn list_marks_data_stale_after_two_missed_polls() {
     let old = Harness::new(IconSet::Unicode)
         .with(SectionView {
             key: ngt_core::session::Section::review_queue().key,
-            sync: Some(synced(2 * MIN + 1_000, None)),
+            sync: Some(synced(MIN + 1_000, None)),
             prs: queue(),
         })
         .screen(80, 6);
@@ -458,7 +458,7 @@ fn list_marks_data_stale_after_two_missed_polls() {
         old.lines()
             .next()
             .unwrap_or_default()
-            .contains("STALE · 2m ago"),
+            .contains("STALE · 1m ago"),
         "{old}"
     );
     // Fresh data, but the last attempt failed: red in the header, and why
@@ -5562,6 +5562,28 @@ mod activity_view {
     }
 
     #[test]
+    fn new_activity_rows_keep_the_selected_event() {
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let _ = commands_of(&mut h);
+        let mut f = feed();
+        f.rows.insert(
+            0,
+            row(10, "cli/cli", "push", "refs/heads/trunk", "BagToad", MIN),
+        );
+        h.app.update(&Update::Activity(Box::new(f)));
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h).iter().any(|c| matches!(c,
+                Command::Find(ngt_core::grammar::PrTarget::Ref { full_name, number: 4812, .. })
+                    if full_name == "org/api-gateway"
+            )),
+            "the selected force push stays selected"
+        );
+    }
+
+    #[test]
     fn activity_80x24() {
         insta::assert_snapshot!(opened(IconSet::Unicode).screen(80, 24));
     }
@@ -8722,6 +8744,13 @@ mod search_view {
         h.app.update(&Update::Section(normal()));
         assert_eq!(searches(&mut h), [(2, "token refresh".to_owned())]);
     }
+
+    #[test]
+    fn new_events_search_again_without_a_section_sync() {
+        let mut h = shown(IconSet::Unicode);
+        h.app.update(&Update::EventsChanged);
+        assert_eq!(searches(&mut h), [(2, "token refresh".to_owned())]);
+    }
 }
 
 /// NEX-64: `:next`, what waits on me, others first.
@@ -11270,6 +11299,7 @@ mod status_row {
             let mut h = activity_view::opened(IconSet::Unicode);
             let mut f = activity_view::feed();
             f.failing = 0;
+            f.synced_at_ms = Some(NOW - MIN);
             if !synced {
                 f.synced_at_ms = None;
             }
@@ -11292,7 +11322,7 @@ mod status_row {
             (
                 "activity",
                 vec![
-                    (activity(true, false), "synced 2m ago"),
+                    (activity(true, false), "synced 1m ago"),
                     (activity(false, false), "not all synced"),
                     (activity(false, true), "updating · not all synced"),
                 ],

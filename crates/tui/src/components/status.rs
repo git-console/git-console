@@ -204,10 +204,10 @@ pub fn fit_line(line: Line<'static>, room: usize, ellipsis: &str) -> Line<'stati
 }
 
 /// A feed (activity, landed) is stale after two missed world syncs: they
-/// run every 5 minutes while the user is here (`events::interval`).
+/// run every 30 seconds while the user is here (`events::interval`).
 pub fn feeds_stale_after_ms() -> i64 {
     let every = ngt_core::events::interval(ngt_core::session::schedule::Presence::Here)
-        .unwrap_or(std::time::Duration::from_secs(5 * 60));
+        .unwrap_or(ngt_core::session::schedule::FOCUSED);
     2 * i64::try_from(every.as_millis()).unwrap_or(i64::MAX / 2)
 }
 

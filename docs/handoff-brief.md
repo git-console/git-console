@@ -40,7 +40,7 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Multi-host as core wedge vs later delighter | Open | Design for it, ship GitHub only | Validate demand before investing in a second provider |
 | Config format | Default until changed | TOML | YAML acceptable if it eases k9s-style skins |
 | Telemetry | Default until changed | None by default, opt-in only | No-telemetry is a selling point in this category |
-| Polling vs webhooks | Decided 2026-09-24 | Adaptive polling per data kind; ETags where the endpoint sends them | ADR 0007. Search has no ETag; CI does not change `updated_at`. Webhooks need a public endpoint
+| Polling vs webhooks | Decided 2026-09-24 | 30 s while focused, also without keys; slower while unfocused; ETags where available | ADR 0007. Search has no ETag; CI does not change `updated_at`. Webhooks need a public endpoint
 | Provider extensibility | Default until changed | Built-in GitHub, others as stdio provider processes (NDJSON-RPC) | rootle's pattern; no Lua or WASM plugins in v1 |
 | Writes | Decided 2026-10-24 | Read-only by default; writes need a plan and `--confirm`; in agent mode the CLI also needs `NGT_ALLOW_WRITES=1` or `[safety] agent_writes = true` (founder, 2026-10-24, NEX-230); MCP needs `--allow-writes` | Bulk writes always show a dry-run first. A person in a terminal is not asked; read-only mode wins over all |
 | Who acted (NEX-80) | Decided 2026-10-24 | Host facts only: author kind user/bot/unknown from the host's own type; bot approvals counted apart from people's; no agent detection, no trailer badges | founder |

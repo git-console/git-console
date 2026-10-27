@@ -163,9 +163,17 @@ repos = ["cli/cli", "org/service"]
 |---|---|
 | `repos` | More repos, as `owner/name`. Anything else is a config error. |
 
-Events are read every 5 minutes while you use ngt, every 15 while you are
-away, and not at all after 30 minutes idle. An unchanged feed costs no
-rate limit. Events are kept for 90 days.
+Events are checked every 30 seconds while the terminal is focused, also
+without keys. Without focus events, ngt assumes it is focused. An
+unfocused terminal checks every 15 minutes and stops after 30 minutes
+without activity. Returning brings old data forward at once. The PR list
+and open PR detail also target 30 seconds while focused. A host delay, a
+long sync or a rate limit can make an update take longer.
+
+The newest events show as soon as their page is stored; the rest of a
+sync can continue. The sync timestamp and ETag move only after the whole
+read succeeds. An unchanged conditional REST read costs no primary rate
+limit. Events are kept for 90 days.
 
 The same sync reads what landed on each repo's default branch (`:landed`,
 NEX-50): 1 GraphQL point per 100 commits of history when new landings
@@ -231,7 +239,7 @@ on = ["review_requested", "ci_failed_on_mine", "main_red"]
 | `on` | a list of `review_requested`, `ci_failed_on_mine`, `main_red` | all three |
 
 Alerts (NEX-132) tell you that something needs you while you are away:
-the terminal is unfocused, or no key came for 5 minutes. `on = []`
+the terminal is unfocused. `on = []`
 turns them off. A name this ngt does not know is a warning, not an
 error.
 
@@ -260,8 +268,8 @@ on new PRs, and a PR one read left out does not alert again when it is
 back. A search that read every page and missed only the PRs that an
 organization hides (SAML SSO, OAuth-app rules) counts as complete here:
 a PR asked again after it left alerts (NEX-140). `r` in `:next` while such a round runs syncs with details right
-after it, and `:next` reads details when its last full sync is older
-than 5 minutes. `main_red` compares the newest landed commit of each
+after it, and an open `:next` refreshes its searches and details at the focused
+30-second target. Each round keeps the existing cap of 30 PR details. `main_red` compares the newest landed commit of each
 repo over the last 30 days, so a quiet repo's first red alerts too. With `main_red` on, my world keeps syncing at the away pace
 (every 15 minutes). Both go on until no key came for 8 hours; then ngt
 waits for you, as it does without alerts after 30 minutes.

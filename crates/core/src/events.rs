@@ -309,12 +309,12 @@ where
 }
 
 /// How often my world's events are read, by presence (ADR 0015): every
-/// 5 minutes while the user is here, 15 while away, not at all once gone.
+/// 30 seconds while the user is here, 15 minutes while away, not once gone.
 /// A 304 costs no rate limit, so this is cheap when nothing happens.
 pub fn interval(presence: crate::session::schedule::Presence) -> Option<Duration> {
     use crate::session::schedule::Presence;
     match presence {
-        Presence::Here => Some(Duration::from_secs(5 * 60)),
+        Presence::Here => Some(crate::session::schedule::FOCUSED),
         Presence::Away => Some(Duration::from_secs(15 * 60)),
         Presence::Gone => None,
     }
@@ -453,8 +453,8 @@ async fn world<P: crate::provider::Provider>(
         ..WorldSync::default()
     };
     // Something is stored that the feeds were not told yet. They are told
-    // once a repo's events are stored, before its landings (NEX-169), and
-    // before the next repo's read for what the landings stored.
+    // as soon as a repo's events or landings are stored (NEX-169),
+    // before later reads can hold them up.
     let mut untold = false;
     let tell = |untold: &mut bool| {
         if std::mem::take(untold) {
@@ -467,9 +467,9 @@ async fn world<P: crate::provider::Provider>(
         tell(&mut untold);
         let started = clock();
         let first = state.last_success_ms.is_none();
-        // A first sync reads up to ten pages, each behind the sections'
-        // reads: its first page is stored and shown as it comes (NEX-169).
-        let early = std::sync::atomic::AtomicBool::new(first);
+        // Show the newest page as it arrives, also on later syncs. Keep
+        // the watermark and ETag until the whole walk succeeds.
+        let early = std::sync::atomic::AtomicBool::new(true);
         let early_added = std::sync::atomic::AtomicUsize::new(0);
         let got = read_new(repo, &state, started, |after, etag| {
             use std::sync::atomic::Ordering::Relaxed;
@@ -511,6 +511,7 @@ async fn world<P: crate::provider::Provider>(
                 tell(&mut untold);
                 let landed = landed_of(provider, cache, repo, clock, &mut out).await?;
                 untold |= landed > 0;
+                tell(&mut untold);
                 read.push(repo);
             }
             Err(e) => {
@@ -539,11 +540,13 @@ async fn world<P: crate::provider::Provider>(
                 if cache.record_older_events(older, started).await? && left {
                     out.history_left += 1;
                 }
+                progress();
                 landed_of(provider, cache, repo, clock, &mut out).await?;
             }
             Err(e) => events_failed(cache, repo, started, e, &mut out).await?,
         }
         untold = true;
+        tell(&mut untold);
     }
     // How long each repo keeps CI history (NEX-75): once a day per repo,
     // a few repos per run. A failure leaves it for a later run.

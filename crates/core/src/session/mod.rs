@@ -702,7 +702,7 @@ pub enum Command {
     /// `JobLogFailed`; a newer request replaces one still running.
     JobLog { repo: String, job_id: u64 },
     /// `:next` (NEX-64): send the queue as stored; then, when `sync` or a
-    /// built-in search is older than `next::STALE_MS`, sync the searches
+    /// built-in search is due for a focused refresh, sync the searches
     /// and my PRs' details, and send it again. Answered with `Next`.
     Next { sync: bool },
     /// Snooze a PR in `:next` at `fingerprint` (`next::fingerprint`), or
@@ -1703,6 +1703,8 @@ struct Session<P> {
     next_full_wanted: bool,
     /// When my world's events are due; `None` until connected.
     events_next_ms: Option<i64>,
+    /// Start of this process's last world sync, for a catch-up on return.
+    events_last_ms: Option<i64>,
     /// Why the last event sync stopped or left repos out (NEX-52).
     events_problem: Option<String>,
     /// Another process held the world sync at the last tick (NEX-144).
@@ -1837,7 +1839,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             (a, b) => a.or(b),
         };
         let due = match last {
-            Some(at) => at + ms(schedule::jitter(interval, self.jitter_unit)),
+            // Jitter must not extend the focused refresh past 30 seconds.
+            Some(at) => at + ms(schedule::jitter(interval, self.jitter_unit).min(interval)),
             None => (self.clock)(),
         };
         // Another process holds the current slot.
@@ -2008,6 +2011,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             // The old cache's claim and the old token's rate limit, and
             // an `r` the old account's feed asked for (NEX-172).
             self.events_until = None;
+            self.events_last_ms = None;
             self.events_hold_ms = None;
             self.events_manual = false;
             self.events_manual_ms = None;
@@ -2928,6 +2932,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let (cache, _) = self.shown.clone()?;
         match cache.claim_events(now, now + ms(every), manual).await {
             Ok(true) => {
+                self.events_last_ms = Some(now);
                 self.events_claim = Some((cache.clone(), now + ms(every)));
                 self.events_claim_first = Some(now + ms(every));
             }
@@ -3173,8 +3178,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// Send `:next` as stored now; drop the snoozes of PRs that changed.
-    /// Returns whether a built-in search is stale (never synced, or older
-    /// than `next::STALE_MS`).
+    /// Returns whether the searches or details are due for a focused
+    /// refresh. An open view asks again after each section update.
     async fn send_next(&mut self, syncing: bool, alert: bool) -> bool {
         let Some((cache, _)) = self.shown.clone() else {
             return false;
@@ -3204,13 +3209,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         let stored = stored_next_problems(&inputs.syncs);
         // The alert sync keeps the searches young but reads no details:
         // `:next` is stale too when its last full sync is old (NEX-134).
+        // Use the earliest section poll: jitter can bring its update
+        // at 27 s. A 30 s cutoff would skip that round and wait nearly
+        // a minute, even though the view is asking for current data.
+        let refresh_after = ms(schedule::jitter(schedule::FOCUSED, 0.0));
         let stale = inputs.syncs.iter().any(|(_, s)| {
             s.as_ref()
                 .and_then(|s| s.last_synced_at_ms)
-                .is_none_or(|at| now - at > crate::next::STALE_MS)
-        }) || self
-            .next_full_ms
-            .is_none_or(|at| now - at > crate::next::STALE_MS);
+                .is_none_or(|at| now - at >= refresh_after)
+        }) || self.next_full_ms.is_none_or(|at| now - at >= refresh_after);
         let queue = crate::next::derive(inputs, now);
         let path = self.snooze_file();
         let snoozes = match path.clone() {
@@ -4815,10 +4822,34 @@ impl<P: Provider + Send + Sync> Session<P> {
         if let Some(on) = focused {
             self.focused = Some(on);
         }
-        if focused != Some(false) {
-            self.last_active_ms = (self.clock)();
-        }
+        // Start the away timer on focus loss, even after a long watch.
+        self.last_active_ms = (self.clock)();
         if was != Presence::Here && self.presence() == Presence::Here {
+            // An away poll can have put the next world sync 15 minutes
+            // ahead. Move only our own completed claim; another process's
+            // claim and every rate-limit hold still apply.
+            let now = (self.clock)();
+            let at = self
+                .events_last_ms
+                .map_or(now, |last| last + ms(schedule::FOCUSED))
+                .max(now)
+                .max(self.events_hold_ms.unwrap_or(now));
+            if self.events_claim.is_none()
+                && self.events_next_ms.is_some_and(|next| at < next)
+                && let Some((cache, _)) = &self.shown
+            {
+                if let Some(until) = self.events_until {
+                    match cache.move_events_claim(until, at).await {
+                        Ok(true) => self.events_until = Some(at),
+                        Ok(false) => {}
+                        Err(e) => tracing::warn!(
+                            "cannot move the event claim on return: {}",
+                            e.log_text()
+                        ),
+                    }
+                }
+                self.events_next_ms = Some(at);
+            }
             return self.show_section().await;
         }
         true
@@ -4863,6 +4894,7 @@ pub async fn run<P, C, F>(
         next_full_ms: None,
         next_full_wanted: false,
         events_next_ms: None,
+        events_last_ms: None,
         events_problem: None,
         events_elsewhere: false,
         events_until: None,

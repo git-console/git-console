@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt · ci   <esc> clear filter                                    synced 2m ago "
+" ngt · ci   <esc> clear filter                                   STALE · 2m ago "
 " CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 running, 1        "
 "waiting, 2 unknown · 1 in a merge queue                                         "
 "                                                                                "

@@ -515,7 +515,7 @@ only when the stored field of its own direction is 0.
     only if the old value is in the past, in one statement (`claim_sync`).
     While its sync runs, the holder moves its own claim on 20 s before it
     runs out (`move_sync_claim`, `move_events_claim`: compare-and-set on
-    the value it wrote), so a walk longer than its claim (54 to 60 s for a
+    the value it wrote), so a walk longer than its claim (27 to 30 s for a
     section) is not started again by another process. When the sync ends,
     a renewed claim goes back to its first end, so the next sync is due as
     before (NEX-149).

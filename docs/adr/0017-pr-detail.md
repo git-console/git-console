@@ -24,13 +24,13 @@ counts connection requests (101 here) divided by 100, not nodes.
 - Check status and conclusion are stored verbatim. `core::checks` maps the
   values it knows; a new value shows as "unknown" with its raw text, instead
   of failing the fetch or guessing.
-- Refresh: on open if the stored detail is older than 30 s; every 60 s while
+- Refresh: on open if the stored detail is older than 30 s; every 30 s while
   the PR is on screen and the user is here; paused while away; stopped when
   the view closes. A rate limit shares the section backoff. A PR that is gone
   (`not_found`) is not asked for again.
 
 ## Why
-- One call, about 1 point: 60 points per hour while a PR stays open.
+- One call, about 1 point: 120 points per hour while a PR stays open.
 - Snapshots keep the view consistent: no mix of two moments.
 - Verbatim values follow the data rule: show what the host said, or say we
   do not know.

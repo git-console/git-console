@@ -18,6 +18,11 @@ sets it back to its first end when it ends, so the schedule stays as it
 was. A 705-PR section took 134 s against a claim of 54 to 60 s, so a
 second process walked it again.
 
+Amended 2026-10-27: the founder requested updates within 15 to 30 s and
+continued polling while focused without keys. Sections, open PR detail
+and world feeds now target 30 s; an open `:next` follows the same cadence.
+Feeds show the newest page before the rest of a sync ends. See engineering research 37.
+
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,
 review and merge state), a cap of 10 search requests per minute across
@@ -34,19 +39,22 @@ Research: `docs/research/engineering/07-polling.md` and the NEX-15 comments
 
 ## Decision
 - **One poll per section.** No separate CI or review pollers. A finished CI
-  run shows within 60 s, or at once on `r`.
+  run is checked within 30 s while focused, or at once on `r`. Host
+  indexing, network time, a long sync or a rate limit can delay it.
 - **Presence** (`session::schedule`):
 
   | User | Interval |
   |---|---|
-  | Here | 60 s |
-  | Away: terminal unfocused, or 5 min without a key | 10 min |
-  | Gone: 30 min without a key or focus gain | none |
+  | Here: focused, also without keys | 30 s |
+  | Away: terminal unfocused | 10 min (feeds: 15 min) |
+  | Gone: 30 min unfocused without activity | none |
 
-  Each attempt draws a jitter of ±10 %, once. No focus events at all (tmux
-  sends none by default) counts as focused; the idle timer still applies.
-  Coming back (a key or focus gain) syncs at once if the data is older than
-  60 s.
+  Each section attempt draws jitter once, from 90 to 100 % of the
+  interval, so it never extends the 30 s target. Feeds and PR detail use
+  30 s. No focus events (tmux sends none by default) counts as focused.
+  Watching needs no key presses. Coming back refreshes old data at once,
+  including the feeds: only this process's completed claim can move, and
+  another process's claim and rate limits still apply.
 - **Backoff.** A rate limit waits as long as the host says. Other failures
   wait a random time below 60 s × 2^(n−1), at most 15 min (full jitter). A
   missing or refused token stops automatic tries until `r`, which connects
@@ -55,11 +63,11 @@ Research: `docs/research/engineering/07-polling.md` and the NEX-15 comments
   during a sync add one more sync. `r` in a feed follows the same gap for
   the world sync (NEX-183).
 - **Shared schedule, no lock.** Before an automatic sync a process claims the
-  slot: `next_due_at_ms = now + 54 s`, written only if the old value is in
+  slot: `next_due_at_ms = now + 27 s`, written only if the old value is in
   the past, in one statement. The loser shows the cache as it is now. `r`
   takes the slot anyway. A crashed holder needs no cleanup: the claim runs
   out. Every process also waits for another's stored backoff, and a start
-  within one interval of the last attempt (a quick restart) does not sync.
+  within one focused interval of the last attempt (a quick restart) does not sync.
 - **No waiting on the network in the loop.** Connecting and syncing run while
   the session keeps serving commands: opening a PR never waits for a sync.
 - **One clock per session.** The session takes its clock as a parameter; the
@@ -81,5 +89,5 @@ Research: `docs/research/engineering/07-polling.md` and the NEX-15 comments
 - The status line says when the next try is during a backoff.
 - A process that is gone shows old data until the user is back; it is marked
   stale and syncs at once on return.
-- If 60 s for CI turns out too slow in use, a pending-CI poller can come back
-  as its own decision.
+- True push delivery would need webhook access and a receiving service.
+  A local TUI uses conditional polling and posts stored results at once.

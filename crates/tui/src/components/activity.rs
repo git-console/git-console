@@ -285,6 +285,10 @@ impl ActivityView {
     /// stays on its event.
     fn build(&mut self) {
         let keep = self.chosen().map(|r| r.event.key.clone());
+        self.build_keeping(keep);
+    }
+
+    fn build_keeping(&mut self, keep: Option<String>) {
         let tz = &self.tz;
         let Some(feed) = &self.feed else {
             return;
@@ -684,12 +688,13 @@ impl Component for ActivityView {
             // Only the answer to this view's own request (NEX-149): a late
             // answer for a view that was replaced has another filter.
             Update::Activity(feed) if feed.filter == self.filter => {
+                let keep = self.chosen().map(|r| r.event.key.clone());
                 if self.pinned.is_none() {
                     self.pinned = Some(feed.last_looked.clone());
                 }
                 self.feed = Some((**feed).clone());
                 self.error = None;
-                self.build();
+                self.build_keeping(keep);
             }
             Update::ActivityFailed { filter, message } if *filter == self.filter => {
                 self.error = Some(message.clone());

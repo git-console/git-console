@@ -183,6 +183,10 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   sides.
 
 ## Learned so far
+- A background Activity update must keep the selected event key before
+  replacing the feed: the old row indexes refer to the old feed. Newest
+  event pages can be stored early, but never advance the ETag, watermark
+  or sync age until the whole read succeeds.
 - MCP dependency logs can contain client text even at INFO/WARN (cancellation
   reasons, metadata and request IDs). Keep `rmcp` logs disabled; log only
   validated static tool names in ngt. Test the real binary at INFO and DEBUG.

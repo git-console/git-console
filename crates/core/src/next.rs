@@ -16,7 +16,7 @@ use crate::review::{Opinions, ReviewNow};
 use crate::session::Section;
 use ngt_proto::{CiState, ReviewDecision};
 
-/// A built-in search older than this is synced again when `:next` opens.
+/// Merge facts older than this are marked stale, even outside the TUI.
 pub const STALE_MS: i64 = 5 * 60 * 1000;
 
 /// Most details a `:next` sync reads: my open PRs, 1 point each.

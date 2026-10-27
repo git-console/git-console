@@ -6,12 +6,10 @@ use std::time::Duration;
 use crate::Error;
 
 /// Sync interval while the user is here.
-pub const FOCUSED: Duration = Duration::from_secs(60);
-/// Sync interval while the terminal is unfocused or the user is idle.
+pub const FOCUSED: Duration = Duration::from_secs(30);
+/// Sync interval while the terminal is unfocused.
 pub const AWAY: Duration = Duration::from_secs(10 * 60);
-/// No key for this long counts as away, even with focus.
-pub const IDLE_AWAY: Duration = Duration::from_secs(5 * 60);
-/// No activity for this long stops polling until the user is back.
+/// No activity for this long while unfocused stops polling.
 pub const IDLE_STOP: Duration = Duration::from_secs(30 * 60);
 /// `r` syncs at most this often.
 pub const MANUAL_GAP: Duration = Duration::from_secs(5);
@@ -31,14 +29,15 @@ pub enum Presence {
 
 /// `focused`: the terminal's last focus report; `None` if it never sent
 /// one (tmux does not by default), which counts as focused. `idle`: time
-/// since the last key press or focus gain.
+/// since the last key press or focus change. A focused terminal stays
+/// here without keys: watching updates is use too.
 pub fn presence(focused: Option<bool>, idle: Duration) -> Presence {
-    if idle >= IDLE_STOP {
-        Presence::Gone
-    } else if focused == Some(false) || idle >= IDLE_AWAY {
-        Presence::Away
-    } else {
+    if focused != Some(false) {
         Presence::Here
+    } else if idle >= IDLE_STOP {
+        Presence::Gone
+    } else {
+        Presence::Away
     }
 }
 
@@ -111,16 +110,16 @@ mod tests {
         assert_eq!(presence(Some(false), Duration::ZERO), Presence::Away);
         assert_eq!(
             presence(None, 5 * MIN),
-            Presence::Away,
-            "idle counts even with focus"
+            Presence::Here,
+            "no focus events counts as focused, also without keys"
         );
-        assert_eq!(presence(Some(true), 30 * MIN), Presence::Gone);
+        assert_eq!(presence(Some(true), 60 * MIN), Presence::Here);
         assert_eq!(presence(Some(false), 30 * MIN), Presence::Gone);
     }
 
     #[test]
     fn intervals_per_presence() {
-        assert_eq!(interval(Presence::Here), Some(MIN));
+        assert_eq!(interval(Presence::Here), Some(Duration::from_secs(30)));
         assert_eq!(interval(Presence::Away), Some(10 * MIN));
         assert_eq!(interval(Presence::Gone), None);
     }

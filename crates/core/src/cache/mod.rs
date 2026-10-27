@@ -560,7 +560,7 @@ impl Cache {
             .await
     }
 
-    /// Store the first page of a repo's first sync at once (NEX-169).
+    /// Store the newest page of a repo's sync at once (NEX-169).
     /// See [`write::record_events_early`].
     pub async fn record_events_early(
         &self,

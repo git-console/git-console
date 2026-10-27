@@ -1209,7 +1209,7 @@ async fn fresh_data_waits_for_the_schedule() {
         *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
         let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
-        tokio::time::sleep(30 * SEC).await;
+        tokio::time::sleep(5 * SEC).await;
         assert!(
             state.calls.lock().unwrap().is_empty(),
             "synced fresh data again"
@@ -1217,7 +1217,7 @@ async fn fresh_data_waits_for_the_schedule() {
         run.sync_done().await;
         let gap = state.calls.lock().unwrap()[0] - seeded_at;
         assert!(
-            (54_000..=66_000).contains(&gap),
+            (27_000..=30_000).contains(&gap),
             "first sync {gap} ms after the last"
         );
     })
@@ -2046,9 +2046,9 @@ async fn a_new_account_shows_its_own_cache_before_syncing() {
     .await;
 }
 
-/// ADR 0015 intervals, with no key pressed after the start: 60 s ± 10 %
-/// while the user counts as here (the first 5 minutes), then 10 min while
-/// away, none after 30 min idle, and at once when focus returns.
+/// ADR 0015 intervals, with no key pressed after the start: 27 to 30 s
+/// while focused without keys, then 10 min while unfocused, none after
+/// 30 min away, and at once when focus returns.
 ///
 /// The test waits on the session's own updates, not on its own timers:
 /// paused time jumps to the next timer whenever the runtime is idle, also
@@ -2063,7 +2063,7 @@ async fn the_interval_follows_presence() {
     let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
     let started = clock();
     let mut run = Run::start(None, connect);
-    // Here for 5 minutes, then the first sync while away (13 min or later).
+    // Focused without keys for 12 minutes: watching is use too.
     while clock() - started < ms_of(12 * MIN) {
         run.sync_done().await;
     }
@@ -2071,16 +2071,17 @@ async fn the_interval_follows_presence() {
     let at = |c: i64| c - started;
     for w in calls.windows(2) {
         let gap = w[1] - w[0];
-        if at(w[1]) <= ms_of(5 * MIN) {
-            assert!((54_000..=66_000).contains(&gap), "here: gap {gap} ms");
-        } else {
-            assert!((540_000..=660_000).contains(&gap), "away: gap {gap} ms");
-        }
+        assert!((27_000..=30_000).contains(&gap), "here: gap {gap} ms");
     }
-    assert!(calls.iter().filter(|c| at(**c) <= ms_of(5 * MIN)).count() >= 5);
+    assert!(calls.iter().filter(|c| at(**c) <= ms_of(5 * MIN)).count() >= 10);
+
+    let away_at = clock();
+    run.send(Command::Focus(false)).await;
+    run.sync_done().await;
+    let away_gap = state.calls.lock().unwrap().last().copied().unwrap() - away_at;
     assert!(
-        calls.iter().any(|c| at(*c) > ms_of(5 * MIN)),
-        "no sync while away"
+        (540_000..=600_000).contains(&away_gap),
+        "away: gap {away_gap} ms"
     );
 
     // Gone: nothing after 30 minutes idle.
@@ -2088,7 +2089,7 @@ async fn the_interval_follows_presence() {
     run.drain();
     let last = *state.calls.lock().unwrap().last().unwrap();
     assert!(
-        at(last) < ms_of(31 * MIN),
+        last - away_at < ms_of(31 * MIN),
         "polled while gone, at {} ms",
         at(last)
     );
@@ -2156,8 +2157,8 @@ async fn two_sessions_share_one_schedule() {
         .into_iter()
         .filter(|c| c - started <= 270_000)
         .collect();
-    // Shared: at most one per 54 s, so 6. Each on its own: 10 or more.
-    assert!((4..=6).contains(&all.len()), "{} syncs", all.len());
+    // Shared: at most one per 27 s, so 11. Each on its own: 18 or more.
+    assert!((9..=11).contains(&all.len()), "{} syncs", all.len());
     assert!(!calls(&a).is_empty() || !calls(&b).is_empty());
     // Both show the data, whoever fetched it.
     for run in [&run_a, &run_b] {
@@ -2393,13 +2394,13 @@ async fn a_follower_shows_another_processs_sync() {
     let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
     run.sync_done().await;
 
-    // 30 s later, the user presses `r` in another process, which finds PR 7.
-    tokio::time::sleep(30 * SEC).await;
+    // Before the next poll, another process presses `r` and finds PR 7.
+    tokio::time::sleep(10 * SEC).await;
     let other = Cache::open(&dir.0, &owner()).unwrap();
     let now = clock();
     assert!(
         other
-            .claim_sync(Section::review_queue().key, now, now + 54_000, true)
+            .claim_sync(Section::review_queue().key, now, now + 27_000, true)
             .await
             .unwrap()
     );
@@ -2901,13 +2902,19 @@ async fn an_open_says_its_fetch_runs_before_the_stored_pr() {
 async fn prefetch_keeps_to_its_hourly_budget() {
     fresh_clock();
     let n = PREFETCH_PER_HOUR as u64 + 10;
-    let (run, state, _dir) = prefetch_session("prefetch-budget", n).await;
+    let (mut run, state, _dir) = prefetch_session("prefetch-budget", n).await;
     run.send(Command::Prefetch((1..=n).map(pr_id).collect()))
         .await;
     detail_calls_reach(&state, PREFETCH_PER_HOUR, Duration::from_secs(60)).await;
     // The hour passes with the user here (active every 4 minutes).
     for _ in 0..16 {
-        tokio::time::sleep(4 * MIN).await;
+        // Drain worker updates as the TUI does, also at the faster poll
+        // rate: a full channel would stop the worker and its prefetches.
+        let end = Instant::now() + 4 * MIN;
+        while tokio::time::timeout_at(end, run.updates.recv())
+            .await
+            .is_ok()
+        {}
         run.send(Command::Active).await;
     }
     detail_calls_reach(&state, n as usize, Duration::from_secs(120)).await;
@@ -2927,7 +2934,7 @@ async fn prefetch_keeps_to_its_hourly_budget() {
 }
 
 /// NEX-26: opening a PR shows the cache at once, then fetches the detail;
-/// while it stays open and the user is here, it refreshes every 60 s; after
+/// while it stays open and the user is here, it refreshes every 30 s; after
 /// Close it stops.
 #[tokio::test(start_paused = true)]
 async fn an_open_pr_fetches_and_refreshes_its_detail() {
@@ -2956,7 +2963,7 @@ async fn an_open_pr_fetches_and_refreshes_its_detail() {
     assert!(matches!(refreshed, Update::Pr(_)));
     let calls = state.detail_calls.lock().unwrap().clone();
     let gap = calls[1] - calls[0];
-    assert!((59_000..=61_000).contains(&gap), "refresh after {gap} ms");
+    assert!((29_000..=31_000).contains(&gap), "refresh after {gap} ms");
 
     run.send(Command::Close).await;
     run.send(Command::Active).await;
@@ -2991,11 +2998,11 @@ async fn a_fresh_detail_is_not_fetched_again_at_open() {
     assert_eq!(conclusion(&first).as_deref(), Some("SUCCESS"));
     run.until(|u| conclusion(u).as_deref() == Some("FAILURE"))
         .await;
-    // Stored 10 s before the open: the next fetch is due 60 s after the
-    // store, 50 s after the open. Not at once.
+    // Stored 10 s before the open: the next fetch is due 30 s after the
+    // store, 20 s after the open. Not at once.
     let wait = state.detail_calls.lock().unwrap()[0] - opened_at;
     assert!(
-        (49_000..=51_000).contains(&wait),
+        (19_000..=21_000).contains(&wait),
         "fetched {wait} ms after the open"
     );
 }
@@ -3304,7 +3311,7 @@ async fn a_fresh_section_is_not_synced_on_show() {
     run.send(Command::Show(1)).await;
     run.until(|u| matches!(u, Update::Section(v) if v.key == mine.key))
         .await;
-    tokio::time::sleep(30 * SEC).await;
+    tokio::time::sleep(10 * SEC).await;
     run.drain();
     assert!(
         state.calls.lock().unwrap().is_empty(),
@@ -5589,6 +5596,60 @@ mod events {
         assert_eq!(state.activity_calls.lock().unwrap().len(), 2);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_later_world_sync_shows_new_events_before_its_walk_finishes() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("events-later-page").await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(1)],
+                next: None,
+                etag: Some("old".into()),
+            }));
+        run.world_synced().await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let before = cache.event_state(7).await.unwrap();
+        *state.activity_delay.lock().unwrap() = 2 * SEC;
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![ev(3), ev(2)],
+                next: Some("c1".into()),
+                etag: Some("new".into()),
+            }),
+            Err(Error::Network {
+                host: "github.com".into(),
+                message: "timeout on page 2".into(),
+            }),
+        ]);
+        run.until(|u| matches!(u, Update::Reading(r) if r.feeds))
+            .await;
+        let started = clock();
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        let feed = read_feed(&mut run).await;
+        assert!(
+            clock() - started < 4_000,
+            "new rows show before page 2 ends"
+        );
+        assert_eq!(feed.total, 3);
+        assert_eq!(
+            cache.event_state(7).await.unwrap(),
+            before,
+            "an unfinished sync keeps its watermark and ETag"
+        );
+        run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
+        let failed = read_feed(&mut run).await;
+        assert_eq!(
+            (failed.total, failed.failing),
+            (3, 1),
+            "the failed page keeps known events and shows the failure"
+        );
+        assert_eq!(failed.synced_at_ms, feed.synced_at_ms, "no false freshness");
+    }
+
     /// NEX-48: after connecting, the session reads the events of my
     /// world's repos (here repo 7, from the section) and stores them; the
     /// next read, minutes later, sends the ETag and a 304 changes nothing.
@@ -5604,11 +5665,8 @@ mod events {
             }),
             Ok(ActivityPage::NotModified),
         ]);
-        // Section syncs every minute; stay present meanwhile.
-        for _ in 0..7 {
-            run.send(Command::Active).await;
-            run.sync_done().await;
-        }
+        run.world_synced().await;
+        run.world_synced().await;
         let calls = state.activity_calls.lock().unwrap().clone();
         assert_eq!(
             calls,
@@ -5958,16 +6016,126 @@ mod events {
 
     /// NEX-144 review: the TUI answers every `EventsChanged` with a feed
     /// read. That read is no sign of the user, so a feed left open on a
-    /// quiet world still lets the session go idle and stop polling.
+    /// quiet world still lets an unfocused session stop polling.
     #[tokio::test(start_paused = true)]
-    async fn an_open_feed_does_not_keep_the_session_awake() {
+    async fn an_unfocused_feed_does_not_keep_the_session_awake() {
         fresh_clock();
         let (mut run, state, _dir) = open_session("events-idle").await;
+        run.send(Command::Focus(false)).await;
         let calls = |state: &State| state.activity_calls.lock().unwrap().len();
         answer_feeds(&mut run, Duration::from_secs(3600)).await;
         let after_an_hour = calls(&state);
         answer_feeds(&mut run, Duration::from_secs(2 * 3600)).await;
         assert_eq!(calls(&state), after_an_hour, "polling stopped");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_focused_feed_keeps_checking_without_keys() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-watch").await;
+        run.send(Command::Focus(true)).await;
+        answer_feeds(&mut run, 40 * MIN).await;
+        assert!(
+            state.activity_calls.lock().unwrap().len() >= 79,
+            "watching keeps the 30-second poll beyond the old idle stop"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn focus_changes_keep_the_event_interval_and_rate_limit() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-focus-holds").await;
+        run.world_synced().await;
+        let calls = || state.activity_calls.lock().unwrap().len();
+        let first = calls();
+        for _ in 0..10 {
+            run.send(Command::Focus(false)).await;
+            run.send(Command::Focus(true)).await;
+        }
+        answer_feeds(&mut run, 4 * SEC).await;
+        assert_eq!(calls(), first, "focus changes do not force a fresh poll");
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 3600,
+            }));
+        let waiting = clock();
+        run.world_synced().await;
+        assert!(
+            clock() - waiting <= 30_000,
+            "focus return keeps the cadence"
+        );
+        let limited = calls();
+        run.send(Command::Focus(false)).await;
+        answer_feeds(&mut run, 2 * MIN).await;
+        run.send(Command::Focus(true)).await;
+        answer_feeds(&mut run, MIN).await;
+        assert_eq!(calls(), limited, "returning keeps the host's wait");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn returning_to_the_terminal_refreshes_old_events_at_once() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-return").await;
+        run.send(Command::Focus(false)).await;
+        run.world_synced().await;
+        answer_feeds(&mut run, 2 * MIN).await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(1)],
+                next: None,
+                etag: Some("new".into()),
+            }));
+        let returned = clock();
+        run.send(Command::Focus(true)).await;
+        run.world_synced().await;
+        assert!(clock() - returned < 1_000, "old events sync on return");
+        assert_eq!(read_feed(&mut run).await.total, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_open_activity_feed_gets_new_events_within_thirty_seconds() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-thirty-seconds").await;
+        run.world_synced().await;
+        let first = clock();
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(1)],
+                next: None,
+                etag: Some("new".into()),
+            }));
+        // No key or manual sync: only the view's response to worker updates.
+        loop {
+            let u = run
+                .until(|u| matches!(u, Update::EventsChanged | Update::Activity(_)))
+                .await;
+            match u {
+                Update::EventsChanged => {
+                    run.send(Command::Activity {
+                        filter: all(),
+                        pinned: Some(None),
+                    })
+                    .await
+                }
+                Update::Activity(feed) if feed.total == 1 => break,
+                _ => {}
+            }
+        }
+        assert!(
+            clock() - first <= 30_000,
+            "new events arrived after {} ms",
+            clock() - first
+        );
     }
 
     /// NEX-172: `r` in a feed reads the host now, also within 5 minutes
@@ -6369,7 +6537,7 @@ mod events {
     }
 
     /// NEX-162: a repo that joins my world (here through the section) is
-    /// read at once, not at the next world sync 5 minutes later.
+    /// read at once, before the next scheduled world sync.
     #[tokio::test(start_paused = true)]
     async fn a_repo_that_joins_my_world_syncs_at_once() {
         fresh_clock();
@@ -6388,10 +6556,13 @@ mod events {
             }),
         ]);
         run.send(Command::Active).await;
-        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.world_synced().await;
         assert_eq!(state.activity_calls.lock().unwrap().len(), 1);
-        // The next section sync brings repo 8.
+        // A section sync brings repo 8 before the next world poll. Keep
+        // the fake's per-call answers clear of an unrelated timed poll.
+        run.send(Command::Focus(false)).await;
         *state.fallback.lock().unwrap() = Some(vec![pr(1), pr_in(8, 2)]);
+        run.send(Command::Refresh).await;
         loop {
             run.send(Command::Active).await;
             run.sync_done().await;
@@ -6400,7 +6571,7 @@ mod events {
             }
         }
         let joined = clock();
-        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.world_synced().await;
         let repos: Vec<u64> = state
             .activity_calls
             .lock()
@@ -8863,17 +9034,17 @@ async fn a_rate_limited_waiting_read_holds_the_sections() {
 
 /// NEX-79: GitHub computes the merge state lazily. An open PR whose state
 /// is UNKNOWN is read again after 5 s, at most 3 times in a row; then the
-/// usual minute.
+/// usual 30 seconds.
 #[tokio::test(start_paused = true)]
 async fn an_unknown_merge_state_is_read_again_soon() {
     assert_eq!(
         merge_read_gaps("merge-unknown", PrState::Open).await,
-        [5, 5, 5, 60]
+        [5, 5, 5, 30]
     );
-    // NEX-180: a merged PR says UNKNOWN for good: the usual minute.
+    // NEX-180: a merged PR says UNKNOWN for good: the usual interval.
     assert_eq!(
         merge_read_gaps("merge-unknown-merged", PrState::Merged).await,
-        [60, 60, 60, 60]
+        [30, 30, 30, 30]
     );
 }
 
@@ -8882,6 +9053,9 @@ async fn an_unknown_merge_state_is_read_again_soon() {
 async fn merge_read_gaps(name: &str, pr_state: PrState) -> Vec<i64> {
     fresh_clock();
     let (mut run, state, _dir) = open_session(name).await;
+    let mut listed = pr(1);
+    listed.state = pr_state;
+    *state.fallback.lock().unwrap() = Some(vec![listed]);
     let with_state = |s: &str| {
         let mut d = detail_of(1, "SUCCESS");
         d.pr.details = Some(PrDetails {
@@ -8911,10 +9085,21 @@ async fn merge_read_gaps(name: &str, pr_state: PrState) -> Vec<i64> {
     state.details.lock().unwrap().extend(answers);
     run.send(Command::Open(pr_id(1))).await;
     // Each fetch shows the PR with its detail; the user stays here.
+    let mut fetched_at = None;
     for _ in 0..5 {
         run.send(Command::Active).await;
-        run.until(|u| matches!(u, Update::Pr(p) if p.detail.is_some()))
-            .await;
+        // A section update can also re-send the open PR. Count only a
+        // new detail snapshot, not another delivery of the stored one.
+        let Update::Pr(pr) = run
+            .until(|u| {
+                matches!(u, Update::Pr(p)
+            if p.detail.as_ref().is_some_and(|d| Some(d.fetched_at_ms) != fetched_at))
+            })
+            .await
+        else {
+            unreachable!()
+        };
+        fetched_at = pr.detail.as_ref().map(|d| d.fetched_at_ms);
     }
     let calls = state.detail_calls.lock().unwrap().clone();
     calls.windows(2).map(|w| (w[1] - w[0]) / 1000).collect()
@@ -9773,6 +9958,34 @@ async fn next_syncs_its_searches_when_stale() {
         }
     }
     assert_eq!(seen, [(false, false), (true, false), (false, true)]);
+}
+
+/// A visible :next asks again after each section update. Fresh cache
+/// reads must not keep its host data at the old five-minute cadence.
+#[tokio::test(start_paused = true)]
+async fn a_visible_next_refreshes_at_the_focused_cadence() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("next-live").await;
+    next_after_sync(&mut run).await;
+    let before = state.queries.lock().unwrap().len();
+    let end = Instant::now() + schedule::jitter(schedule::FOCUSED, 0.0);
+    while tokio::time::timeout_at(end, run.updates.recv())
+        .await
+        .is_ok()
+    {}
+    run.send(Command::Next { sync: false }).await;
+    let deadline = Instant::now() + SEC;
+    let mut started = false;
+    while let Ok(Some(update)) = tokio::time::timeout_at(deadline, run.updates.recv()).await {
+        if matches!(update, Update::Next { syncing: true, .. }) {
+            started = true;
+            break;
+        }
+    }
+    assert!(started, ":next must fetch current data, not only reread it");
+    run.until(|u| matches!(u, Update::Next { syncing: false, .. }))
+        .await;
+    assert!(state.queries.lock().unwrap().len() >= before + 3);
 }
 
 /// The `:next` update after a sync: the first one that is not syncing

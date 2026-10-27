@@ -902,6 +902,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Activity, Landed, the PR list, open PR details and `:next` now check for
+  updates every 30 seconds while focused, also without key presses. Old feed data
+  refreshes on return. New Activity events show before the rest of the
+  sync ends, and the cursor stays on the same event when new rows arrive.
+  Failed pages keep known events and the last good sync time. Open cache
+  searches also include commits as event updates arrive.
 - Small truths (NEX-244). `o` on a push in `:activity` opens the change
   from its old head to its new one (`compare/a..b`). Three dots diffed
   from the merge base: after a force push they showed the base's work

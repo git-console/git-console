@@ -447,6 +447,11 @@ impl Component for SearchView {
         self.ask()
     }
 
+    fn on_events_changed(&self) -> Option<Command> {
+        // New landed commits can match before the section sync ends.
+        self.ask()
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

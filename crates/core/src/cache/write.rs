@@ -2452,7 +2452,7 @@ pub(super) fn record_repo_events(
     Ok(added)
 }
 
-/// Store the first page of a repo's first sync as it comes (NEX-169), so
+/// Store the first page of a repo's sync as it comes (NEX-169), so
 /// the feeds show it before the other pages: the events only, in one
 /// transaction, nothing of the sync's state. The whole read is stored by
 /// `record_repo_events` after it; these keys are then known. Returns how
