@@ -201,3 +201,108 @@ fn an_empty_body_has_no_lines() {
     assert_eq!(Doc::parse(""), Doc::default());
     assert_eq!(Doc::parse("  \n\n"), Doc::default());
 }
+
+/// NEX-243: a comment that suggests code with a variation-selector run
+/// (3) and a bidi override (1), and a plain block with a zero-width
+/// space. `clean_code` drops them, so they are counted.
+const SUGGESTS: &str = "Use this:\n\n```suggestion\nlet ok = true;\u{FE01}\u{FE02}\u{FE03}\nlet s = \"\u{202E}eurt\";\n```\n\nAnd:\n\n```rust\nlet a\u{200B} = 1;\nlet b = 2;\n```\nBye \u{200B}.";
+
+/// NEX-243: each code line with hidden characters counts them, and a
+/// line before its block says how many; a suggestion says it is one.
+#[test]
+fn hidden_characters_in_code_blocks_are_counted_on_each_line_and_block() {
+    let doc = Doc::parse(SUGGESTS);
+    let shown: Vec<(Kind, usize, String)> = doc
+        .lines
+        .iter()
+        .filter(|l| l.kind != Kind::Text)
+        .map(|l| {
+            let text: String = l.spans.iter().map(|s| s.text.as_str()).collect();
+            (l.kind, l.hidden, text)
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                Kind::Hidden {
+                    chars: 4,
+                    suggestion: true
+                },
+                0,
+                String::new()
+            ),
+            (Kind::Code, 3, "let ok = true;".into()),
+            (Kind::Code, 1, "let s = \" eurt\";".into()),
+            (
+                Kind::Hidden {
+                    chars: 1,
+                    suggestion: false
+                },
+                0,
+                String::new()
+            ),
+            (Kind::Code, 1, "let a  = 1;".into()),
+            (Kind::Code, 0, "let b = 2;".into()),
+        ]
+    );
+    // Text outside code is not counted (NEX-240 cleans it as before).
+    assert!(
+        doc.lines
+            .iter()
+            .filter(|l| l.kind == Kind::Text)
+            .all(|l| l.hidden == 0)
+    );
+    assert_eq!(
+        hidden_words(4, true),
+        "suggestion holds 4 hidden characters"
+    );
+    assert_eq!(hidden_words(1, false), "1 hidden character");
+}
+
+/// NEX-243: a body shown line by line (a comment) gets the same counts,
+/// by line of the body: the fence opens the block. The same in a list.
+#[test]
+fn hidden_code_names_the_lines_of_a_body() {
+    assert_eq!(
+        hidden_code(SUGGESTS),
+        [
+            HiddenCode {
+                start: 2,
+                lines: vec![(3, 3), (4, 1)],
+                chars: 4,
+                suggestion: true,
+            },
+            HiddenCode {
+                start: 9,
+                lines: vec![(10, 1)],
+                chars: 1,
+                suggestion: false,
+            },
+        ]
+    );
+    let blocks = hidden_code("- item\n\n  ```suggestion\n  x\u{FE00}\u{FE01}\n  ```");
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(
+        (blocks[0].start, blocks[0].on(3), blocks[0].on(2)),
+        (2, 2, 0)
+    );
+    // Hidden characters outside code, or none: no block.
+    assert_eq!(hidden_code("Bye \u{200B}.\n\n```\nplain\n```"), []);
+    assert_eq!(hidden_code("```suggestion\nlet x = 1;\n```"), []);
+}
+
+/// NEX-242's false-alarm rule holds in code blocks: emoji sequences,
+/// joiners in words and one emoji selector are what they look like.
+#[test]
+fn emoji_and_joined_words_in_code_are_not_hidden() {
+    let body = "```suggestion\nlet who = \"👩\u{200D}💻 ❤\u{FE0F} 👋🏽\";\nlet fa = \"می\u{200C}خواهم\";\n```";
+    assert_eq!(hidden_code(body), []);
+    let doc = Doc::parse(body);
+    assert!(doc.lines.iter().all(|l| l.hidden == 0));
+    assert!(
+        !doc.lines
+            .iter()
+            .any(|l| matches!(l.kind, Kind::Hidden { .. }))
+    );
+}

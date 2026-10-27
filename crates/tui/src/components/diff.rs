@@ -401,6 +401,12 @@ enum TextLine {
     Author(usize),
     /// A piece of a comment's text, cleaned.
     Body(String),
+    /// The first piece of a code line that held hidden characters
+    /// (NEX-243): it has the diff's mark.
+    Marked(String),
+    /// Before a code block that holds hidden characters: how many
+    /// (`HiddenCode::words`), and whether it is a suggestion.
+    Note(String, bool),
     /// GitHub hid comment `c` (minimized): why.
     Hidden(usize),
     /// Not every comment was read.
@@ -2441,6 +2447,24 @@ impl DiffView {
                 Style::new().add_modifier(Modifier::BOLD),
             ),
             TextLine::Body(text) => Line::raw(format!("{indent}  {text}")),
+            TextLine::Marked(text) => Line::from(vec![
+                Span::raw(indent),
+                Span::styled(t.icons.hidden, t.notable),
+                Span::raw(format!(" {text}")),
+            ]),
+            TextLine::Note(words, suggestion) => Line::from(vec![
+                Span::raw(indent),
+                Span::styled(t.icons.hidden, t.notable),
+                Span::raw(" "),
+                Span::styled(
+                    words.clone(),
+                    if *suggestion {
+                        t.notable.add_modifier(Modifier::BOLD)
+                    } else {
+                        t.notable
+                    },
+                ),
+            ]),
             TextLine::Hidden(c) => Line::styled(
                 format!("{indent}{} · {}: hidden by GitHub", who(c), age(c)),
                 t.dim,
@@ -2939,13 +2963,27 @@ fn thread_text(th: &ThreadRecord, room: usize) -> Vec<TextLine> {
             continue;
         }
         out.push(TextLine::Author(c));
-        for line in comment.body.trim_end().lines() {
+        // NEX-243: code blocks that hold hidden characters say so.
+        let blocks = ngt_core::markdown::hidden_code(&comment.body);
+        let mut next = 0;
+        for (i, line) in comment.body.trim_end().lines().enumerate() {
+            while let Some(b) = blocks.get(next).filter(|b| b.start <= i) {
+                out.push(TextLine::Note(b.words(), b.suggestion));
+                next += 1;
+            }
             let line = clean(line);
             if line.trim().is_empty() {
                 out.push(TextLine::Body(String::new()));
                 continue;
             }
-            out.extend(wrap(&line, room).into_iter().map(TextLine::Body));
+            let marked = blocks.iter().any(|b| b.on(i) > 0);
+            for (p, piece) in wrap(&line, room).into_iter().enumerate() {
+                out.push(if marked && p == 0 {
+                    TextLine::Marked(piece)
+                } else {
+                    TextLine::Body(piece)
+                });
+            }
         }
     }
     let read = th.comments.len() as u64;

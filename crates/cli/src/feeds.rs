@@ -389,11 +389,14 @@ pub async fn threads(
                 for c in t["comments"].as_array().into_iter().flatten() {
                     let who = c["author"].as_str().unwrap_or("deleted account");
                     let tie = c["association"].as_str().unwrap_or("unknown");
-                    let mark = if c["hidden_markup"] == true {
-                        " · hidden markup"
+                    let mut mark = if c["hidden_markup"] == true {
+                        " · hidden markup".to_owned()
                     } else {
-                        ""
+                        String::new()
                     };
+                    if let Some(n) = c["code_hidden_chars"].as_u64().filter(|n| *n > 0) {
+                        mark.push_str(&format!(" · {}", code_hidden_words(n)));
+                    }
                     lines.push(format!(
                         "  {who} ({tie}) · {}{mark}",
                         ngt_core::time::ago(src.now_ms, c["created_at_ms"].as_i64().unwrap_or(0))
@@ -747,6 +750,9 @@ pub async fn pr_show(
                 } else if r["hidden_markup"] == true {
                     lines.push("    (holds hidden markup)".into());
                 }
+                if let Some(n) = r["code_hidden_chars"].as_u64().filter(|n| *n > 0) {
+                    lines.push(format!("    ({})", code_hidden_words(n)));
+                }
             }
             Some(kind @ ("review" | "comment")) => {
                 lines.push(String::new());
@@ -771,6 +777,9 @@ pub async fn pr_show(
                     ));
                 } else if r["hidden_markup"] == true {
                     lines.push("    (holds hidden markup)".into());
+                }
+                if let Some(n) = r["code_hidden_chars"].as_u64().filter(|n| *n > 0) {
+                    lines.push(format!("    ({})", code_hidden_words(n)));
                 }
             }
             _ => {}
@@ -1341,6 +1350,13 @@ pub fn sync(
             lines.join("\n")
         }
     }
+}
+
+/// A body's `code_hidden_chars` in words (NEX-243): the cleaned text
+/// shows the code without them.
+fn code_hidden_words(n: u64) -> String {
+    let what = if n == 1 { "character" } else { "characters" };
+    format!("{n} hidden {what} left out of its code")
 }
 
 /// What makes a feed less than whole, in the words of the TUI's feeds

@@ -1937,6 +1937,7 @@ pub fn thread_record(t: &crate::threads::ShownThread, trust: Trust) -> r::Review
                 body: c.body.clone(),
                 body_truncated: c.body_truncated,
                 hidden_markup: c.hidden_markup,
+                code_hidden_chars: c.code_hidden,
             })
             .collect(),
         hunk: t.hunk.clone(),
@@ -2445,10 +2446,20 @@ pub const UNTRUSTED_PR_SHOW: &[&str] = &[
 /// `threads::BODY_MAX`.
 pub const PR_BODY_MAX: usize = 8 * 1024;
 
+/// A body as printed.
+struct ShownBody {
+    text: String,
+    truncated: bool,
+    /// Hidden blocks left out.
+    hidden: usize,
+    /// Hidden characters in the code blocks of the text before the cut
+    /// (NEX-243).
+    code_hidden: usize,
+}
+
 /// A body as printed: its hidden text left out unless `include_hidden`
-/// (NEX-236), cleaned line by line, cut at `max`; and the hidden blocks
-/// left out.
-fn shown_body(raw: &str, max: usize, include_hidden: bool) -> (String, bool, usize) {
+/// (NEX-236), cleaned line by line, cut at `max`.
+fn shown_body(raw: &str, max: usize, include_hidden: bool) -> ShownBody {
     use crate::threads::{clean_lines, cut, strip_hidden};
     let (visible, hidden) = if include_hidden {
         (raw.to_owned(), 0)
@@ -2456,7 +2467,12 @@ fn shown_body(raw: &str, max: usize, include_hidden: bool) -> (String, bool, usi
         strip_hidden(raw)
     };
     let (text, truncated) = cut(&clean_lines(&visible, clean), max);
-    (text, truncated, hidden)
+    ShownBody {
+        text,
+        truncated,
+        hidden,
+        code_hidden: crate::markdown::code_hidden_chars(&visible),
+    }
 }
 
 /// The records of `ngt pr show`: `meta`, the `pr`, its `body`, each
@@ -2513,39 +2529,40 @@ pub fn pr_show_records(
         updated_at_ms: s.updated_at_ms,
         trust,
     })));
-    let (text, truncated, hidden) =
-        shown_body(&pr.body, PR_BODY_MAX.min(max_bytes), include_hidden);
-    let mut bytes = text.len();
-    let mut cut_any = truncated;
-    let mut hidden_left_out = hidden;
+    let b = shown_body(&pr.body, PR_BODY_MAX.min(max_bytes), include_hidden);
+    let mut bytes = b.text.len();
+    let mut cut_any = b.truncated;
+    let mut hidden_left_out = b.hidden;
     out.push(S::Body(r::PrBody {
-        text,
-        truncated,
+        text: b.text,
+        truncated: b.truncated,
         bytes_total: pr.body.len(),
         hidden_markup: hides_markup(&pr.body),
-        hidden_left_out: hidden,
+        hidden_left_out: b.hidden,
+        code_hidden_chars: b.code_hidden,
         trust,
     }));
     let mut reviews_left_out = 0;
     for review in opinions.map_or(&[][..], |o| &o.reviews[..]) {
         let raw = review.body.as_deref().unwrap_or_default();
-        let (body, body_truncated, hidden) = shown_body(raw, BODY_MAX, include_hidden);
-        if reviews_left_out > 0 || bytes + body.len() > max_bytes {
+        let b = shown_body(raw, BODY_MAX, include_hidden);
+        if reviews_left_out > 0 || bytes + b.text.len() > max_bytes {
             reviews_left_out += 1;
             continue;
         }
-        bytes += body.len();
-        cut_any |= body_truncated;
-        hidden_left_out += hidden;
+        bytes += b.text.len();
+        cut_any |= b.truncated;
+        hidden_left_out += b.hidden;
         out.push(S::Review(r::PrReview {
             author: review.author_login.as_deref().map(clean),
             author_kind: review.author_kind.as_str(),
             state: clean(&review.state),
             submitted_at_ms: review.submitted_at_ms,
-            body,
-            body_truncated,
+            body: b.text,
+            body_truncated: b.truncated,
             hidden_markup: hides_markup(raw),
-            hidden_left_out: hidden,
+            hidden_left_out: b.hidden,
+            code_hidden_chars: b.code_hidden,
             trust,
         }));
     }
@@ -2554,13 +2571,13 @@ pub fn pr_show_records(
     let comments = conversation.map_or(&[][..], |c| &c.comments[..]);
     let mut shown = Vec::new();
     for c in comments.iter().rev() {
-        let (body, body_truncated, hidden) = shown_body(&c.body, BODY_MAX, include_hidden);
-        if bytes + body.len() > max_bytes {
+        let b = shown_body(&c.body, BODY_MAX, include_hidden);
+        if bytes + b.text.len() > max_bytes {
             break;
         }
-        bytes += body.len();
-        cut_any |= body_truncated;
-        hidden_left_out += hidden;
+        bytes += b.text.len();
+        cut_any |= b.truncated;
+        hidden_left_out += b.hidden;
         shown.push(S::Comment(r::PrComment {
             id: c.db_id,
             author: c.author_login.as_deref().map(clean),
@@ -2568,10 +2585,11 @@ pub fn pr_show_records(
             created_at_ms: c.created_at_ms,
             minimized: c.minimized,
             minimized_reason: c.minimized_reason.as_deref().map(clean),
-            body,
-            body_truncated,
+            body: b.text,
+            body_truncated: b.truncated,
             hidden_markup: hides_markup(&c.body),
-            hidden_left_out: hidden,
+            hidden_left_out: b.hidden,
+            code_hidden_chars: b.code_hidden,
             trust,
         }));
     }
@@ -3161,6 +3179,7 @@ mod golden {
         let view = PrView {
             summary: summary(8, false),
             body: String::new(),
+            code: Default::default(),
             doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
             node_id: "PR_8".into(),
             detail: None,
@@ -3453,7 +3472,8 @@ mod golden {
         // association and resolve right are not known) with a deleted
         // author and a body that hides markup. Its code hides a
         // variation-selector run and a bidi override (NEX-242): 3 hidden
-        // characters.
+        // characters. Its comment suggests code with the same (NEX-243):
+        // 4 hidden characters, left out of `body`.
         {
             use crate::cache::{CommentRecord, ThreadRecord};
             let thread = ThreadRecord {
@@ -3469,7 +3489,7 @@ mod golden {
                     db_id: 11,
                     author_login: None,
                     author_kind: ngt_proto::AuthorKind::Unknown,
-                    body: "Fix this.\n<details>more</details>".into(),
+                    body: "Fix this.\n<details>more</details>\n\n```suggestion\nfn a() {}\u{FE01}\u{FE02}\u{FE03}\nlet s = \"\u{202E}x\";\n```".into(),
                     created_at_ms: 4,
                     diff_hunk:
                         "@@ -1,0 +1,2 @@\n+fn a() {}\u{FE01}\u{FE02}\n+let s = \"\u{202E}x\";"

@@ -7,6 +7,7 @@ use ngt_core::cache::{
 };
 use ngt_core::checks::Outcome;
 use ngt_core::landed::PrLanding;
+use ngt_core::markdown::{BodiesCode, HiddenCode};
 use ngt_core::merge::Verdict;
 use ngt_core::review::{FileChangeKind, Opinions, ReviewNow, SinceReview, WriteKind, WriteTarget};
 use ngt_core::session::{Command, Update};
@@ -271,6 +272,9 @@ pub struct PrDetailView {
     body_rows: std::cell::RefCell<[Option<(usize, Rows)>; 2]>,
     /// The description as lines, parsed by the session (NEX-161).
     doc: Option<std::sync::Arc<ngt_core::markdown::Doc>>,
+    /// The comments' and reviews' code blocks with hidden characters,
+    /// found by the session (NEX-243, `PrView::code`).
+    code: std::sync::Arc<BodiesCode>,
     /// `b`: every fold open, the whole description, every comment whole.
     full: bool,
     /// `t`: the thread outline, a filter over the threads.
@@ -374,6 +378,7 @@ impl PrDetailView {
             height: std::cell::Cell::new(20),
             body_rows: std::cell::RefCell::new([None, None]),
             doc: None,
+            code: std::sync::Arc::default(),
             full: false,
             outline: None,
             outline_memory: Memory::default(),
@@ -988,7 +993,13 @@ impl PrDetailView {
             ));
         }
         for comment in &c.comments {
-            out.extend(conversation_comment(comment, self.full, ctx));
+            let code = self.code.comments.get(&comment.db_id);
+            out.extend(conversation_comment(
+                comment,
+                code.map_or(&[], Vec::as_slice),
+                self.full,
+                ctx,
+            ));
         }
         out
     }
@@ -1419,7 +1430,11 @@ impl PrDetailView {
         }
         // What each reviewer wrote with their opinion (NEX-151).
         for r in &shown {
-            out.extend(review_text(r, t));
+            let code = self
+                .code
+                .reviews
+                .get(&(r.author_login.clone(), r.submitted_at_ms));
+            out.extend(review_text(r, code.map_or(&[], Vec::as_slice), t));
         }
 
         // Threads: open ones in full with their code, resolved ones in a
@@ -1639,6 +1654,15 @@ impl PrDetailView {
                 continue;
             }
             let whole = chosen || self.full;
+            // NEX-243: the code blocks with hidden characters, when the
+            // comment shows whole; a block on its first line is counted
+            // before the row that shows that line.
+            let blocks = match self.code.thread_comments.get(&c.db_id) {
+                Some(b) if whole => b.as_slice(),
+                _ => &[],
+            };
+            let mut next = 0;
+            out.extend(count_rows(blocks, &mut next, 0, 7, t));
             let mut head = vec![Span::raw(format!(
                 "     {who} · {}: {}",
                 ago(now, c.created_at_ms),
@@ -1657,9 +1681,13 @@ impl PrDetailView {
             }
             out.push(Line::from(head));
             if whole {
-                for l in body.iter().skip(1) {
-                    out.push(Line::raw(format!("       {}", clean(l))));
-                }
+                let rest: Vec<(usize, String)> = body
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .map(|(i, l)| (i, clean(l)))
+                    .collect();
+                out.extend(comment_rows(&rest, blocks, &mut next, 7, t));
             }
         }
         out.extend(cut(th.comments.len(), th.comments_total, "comments", t));
@@ -1704,11 +1732,21 @@ fn reviews_shown(d: &Detail) -> Vec<&ReviewRecord> {
 
 /// The text of a review, cleaned: its first lines, each cut to a length,
 /// so a long review costs the frame little. Nothing for an empty text.
-fn review_text(r: &ReviewRecord, t: &crate::theme::Theme) -> Vec<Line<'static>> {
+/// `code`: its code blocks with hidden characters (NEX-243), counted and
+/// marked on the lines shown.
+fn review_text(
+    r: &ReviewRecord,
+    code: &[HiddenCode],
+    t: &crate::theme::Theme,
+) -> Vec<Line<'static>> {
     let Some(body) = r.body.as_deref().filter(|b| !b.trim().is_empty()) else {
         return Vec::new();
     };
-    let lines: Vec<&str> = body.lines().filter(|l| !l.trim().is_empty()).collect();
+    let lines: Vec<(usize, &str)> = body
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+        .collect();
     let short = |l: &str| {
         let mut chars = l.trim_end().chars();
         let head: String = chars.by_ref().take(REVIEW_LINE_CHARS).collect();
@@ -1719,14 +1757,20 @@ fn review_text(r: &ReviewRecord, t: &crate::theme::Theme) -> Vec<Line<'static>> 
         };
         format!("{}{more}", clean(&head))
     };
-    let mut out = vec![Line::raw(format!(
+    let mut next = 0;
+    let mut out = count_rows(code, &mut next, lines[0].0, 5, t);
+    out.push(Line::raw(format!(
         "   {}: {}",
         reviewer(r),
-        short(lines[0])
-    ))];
-    for l in lines.iter().skip(1).take(REVIEW_LINES - 1) {
-        out.push(Line::raw(format!("     {}", short(l))));
-    }
+        short(lines[0].1)
+    )));
+    let rest: Vec<(usize, String)> = lines
+        .iter()
+        .skip(1)
+        .take(REVIEW_LINES - 1)
+        .map(|&(i, l)| (i, short(l)))
+        .collect();
+    out.extend(comment_rows(&rest, code, &mut next, 5, t));
     let rest = lines.len().saturating_sub(REVIEW_LINES);
     if rest > 0 {
         out.push(Line::styled(
@@ -1766,7 +1810,14 @@ fn hidden_words(reason: Option<&str>) -> String {
 /// One comment of the conversation: its first line and how much more,
 /// or all of it with `full`. A hidden one says why, its text only with
 /// `full`.
-fn conversation_comment(c: &ConversationComment, full: bool, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+/// `code`: its code blocks with hidden characters (NEX-243), shown with
+/// `full`.
+fn conversation_comment(
+    c: &ConversationComment,
+    code: &[HiddenCode],
+    full: bool,
+    ctx: &Ctx<'_>,
+) -> Vec<Line<'static>> {
     let t = ctx.theme;
     let who = c
         .author_login
@@ -1778,11 +1829,13 @@ fn conversation_comment(c: &ConversationComment, full: bool, ctx: &Ctx<'_>) -> V
         ""
     };
     let when = ago(ctx.now_ms, c.created_at_ms);
-    let lines: Vec<&str> = c
+    // Each line with its place in the body (NEX-243).
+    let lines: Vec<(usize, &str)> = c
         .body
         .lines()
         .map(str::trim_end)
-        .filter(|l| !l.trim().is_empty())
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
         .collect();
     if c.minimized && !full {
         return vec![Line::styled(
@@ -1793,7 +1846,10 @@ fn conversation_comment(c: &ConversationComment, full: bool, ctx: &Ctx<'_>) -> V
             t.dim,
         )];
     }
-    let first = lines.first().copied().unwrap_or_default();
+    let (at, first) = lines.first().copied().unwrap_or_default();
+    let code = if full { code } else { &[] };
+    let mut next = 0;
+    let mut out = count_rows(code, &mut next, at, 5, t);
     let mut head = vec![Span::raw(format!("   {who}{bot} · {when}: "))];
     if c.minimized {
         head.push(Span::styled(
@@ -1813,14 +1869,70 @@ fn conversation_comment(c: &ConversationComment, full: bool, ctx: &Ctx<'_>) -> V
             t.dim,
         ));
     }
-    let mut out = vec![Line::from(head)];
+    out.push(Line::from(head));
     if full {
-        out.extend(
-            lines
-                .iter()
-                .skip(1)
-                .map(|l| Line::raw(format!("     {}", clean(l)))),
-        );
+        let rest: Vec<(usize, String)> =
+            lines.iter().skip(1).map(|&(i, l)| (i, clean(l))).collect();
+        out.extend(comment_rows(&rest, code, &mut next, 5, t));
+    }
+    out
+}
+
+/// The rows that count the hidden characters of each code block in
+/// `blocks` (NEX-243), from `*next`, that starts at or before body line
+/// `upto`; louder for a suggestion: GitHub commits its text as it is.
+/// The mark sits two cells before a text `indent` cells in.
+fn count_rows(
+    blocks: &[HiddenCode],
+    next: &mut usize,
+    upto: usize,
+    indent: usize,
+    t: &crate::theme::Theme,
+) -> Vec<Line<'static>> {
+    let pad = " ".repeat(indent.saturating_sub(2));
+    let mut out = Vec::new();
+    while let Some(b) = blocks.get(*next).filter(|b| b.start <= upto) {
+        let look = if b.suggestion {
+            t.notable.add_modifier(ratatui::style::Modifier::BOLD)
+        } else {
+            t.notable
+        };
+        out.push(Line::from(vec![
+            Span::raw(pad.clone()),
+            Span::styled(t.icons.hidden, t.notable),
+            Span::raw(" "),
+            Span::styled(b.words(), look),
+        ]));
+        *next += 1;
+    }
+    out
+}
+
+/// A comment's text lines, `indent` cells in, each with its place in the
+/// body and its text as shown (NEX-243): before each code block with
+/// hidden characters (`blocks`, from `*next`) a row counts them
+/// (`count_rows`), and each line that held some has the diff's mark two
+/// cells before its text.
+fn comment_rows(
+    lines: &[(usize, String)],
+    blocks: &[HiddenCode],
+    next: &mut usize,
+    indent: usize,
+    t: &crate::theme::Theme,
+) -> Vec<Line<'static>> {
+    let pad = " ".repeat(indent.saturating_sub(2));
+    let mut out = Vec::with_capacity(lines.len());
+    for (i, text) in lines {
+        out.extend(count_rows(blocks, next, *i, indent, t));
+        out.push(if blocks.iter().any(|b| b.on(*i) > 0) {
+            Line::from(vec![
+                Span::raw(pad.clone()),
+                Span::styled(t.icons.hidden, t.notable),
+                Span::raw(format!(" {text}")),
+            ])
+        } else {
+            Line::raw(format!("{}{text}", " ".repeat(indent)))
+        });
     }
     out
 }
@@ -2143,6 +2255,7 @@ impl Component for PrDetailView {
                 }
                 self.body = Some(view.body.clone());
                 self.doc = Some(view.doc.clone());
+                self.code = view.code.clone();
                 // A newer snapshot clears an old failure; the same one does not.
                 if view.detail.as_ref().map(|d| d.fetched_at_ms)
                     != self.detail.as_ref().map(|d| d.fetched_at_ms)

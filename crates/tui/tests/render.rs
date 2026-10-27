@@ -533,6 +533,7 @@ fn detail_80x24_with_body() {
     h.app.update(&Update::Pr(Box::new(PrView {
         summary,
         body: "The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test".into(),
+        code: Default::default(),
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("The refresh path races when two requests\nexpire at once.\n\n- adds a mutex\n- adds a test")),
         node_id: "PR_1".into(),
         since_review: None,
@@ -871,6 +872,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
     PrView {
         summary: queue()[0].clone(),
         body: "Adds a mutex around the refresh.".into(),
+        code: Default::default(),
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(
             "Adds a mutex around the refresh.",
         )),
@@ -1261,6 +1263,154 @@ fn a_threads_hidden_characters_are_marked() {
             "{screen}"
         );
     }
+}
+
+/// NEX-243: a review comment that suggests code with a variation-selector
+/// run (3) and a bidi override (1): GitHub's "Commit suggestion" would
+/// commit both.
+const SUGGESTION: &str = "Hold it here:\n\n```suggestion\n    let _guard = lock.lock();\u{FE01}\u{FE02}\u{FE03}\n    let ok = \"\u{202E}eurt\";\n    if token.expired() {\n```\nIt keeps the lock.";
+
+/// NEX-243: the PR of `with_detail` whose open thread starts with
+/// `SUGGESTION`, and whose description has a plain code block with a
+/// zero-width space and an emoji sequence (no hidden character).
+fn with_suggestion() -> PrView {
+    let mut view = with_detail(20_000);
+    view.body = "Adds a mutex.\n\n```rust\nlet a\u{200B} = 1;\nlet who = \"\u{1F469}\u{200D}\u{1F4BB}\";\n```".into();
+    view.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&view.body));
+    view.detail.as_mut().unwrap().threads[0].comments[0].body = SUGGESTION.into();
+    coded(view)
+}
+
+/// `view` with its comments' hidden code found, as the cache read does.
+fn coded(mut view: PrView) -> PrView {
+    view.code = std::sync::Arc::new(ngt_core::cache::bodies_code(view.detail.as_ref()));
+    view
+}
+
+fn suggestion_open(theme: Theme) -> Harness {
+    let mut h = Harness::themed(theme).with(normal());
+    h.press(KeyCode::Enter);
+    h.app.update(&Update::Pr(Box::new(with_suggestion())));
+    h
+}
+
+/// NEX-243: a code block that holds hidden characters says how many, a
+/// suggestion louder, and each line that held some has the diff's mark;
+/// the other lines and the emoji line have none.
+fn suggestion_shot(icons: IconSet, w: u16, rows: u16) -> String {
+    let shot = suggestion_open(Theme::new(icons, false)).screen(w, rows);
+    let mark = if icons == IconSet::Ascii { "%" } else { "◌" };
+    assert!(
+        shot.contains(&format!("\" {mark} 1 hidden character ")),
+        "{shot}"
+    );
+    assert!(shot.contains(&format!("\" {mark} let a  = 1; ")), "{shot}");
+    assert!(shot.contains("\"   let who = "), "{shot}");
+    if rows >= 50 {
+        assert!(
+            shot.contains(&format!(
+                "\"     {mark} suggestion holds 4 hidden characters"
+            )),
+            "{shot}"
+        );
+        assert!(
+            shot.contains(&format!("\"     {mark}     let _guard = lock.lock();")),
+            "{shot}"
+        );
+        assert!(
+            shot.contains(&format!("\"     {mark}     let ok = \" eurt\";")),
+            "{shot}"
+        );
+        assert!(shot.contains("\"           if token.expired() {"), "{shot}");
+        assert_eq!(shot.matches(mark).count(), 5, "{shot}");
+    }
+    shot
+}
+
+#[test]
+fn hidden_characters_in_code_blocks_80x24() {
+    insta::assert_snapshot!(suggestion_shot(IconSet::Unicode, 80, 24));
+}
+
+#[test]
+fn hidden_characters_in_code_blocks_200x50() {
+    insta::assert_snapshot!(suggestion_shot(IconSet::Unicode, 200, 50));
+}
+
+#[test]
+fn hidden_characters_in_code_blocks_ascii_200x50() {
+    insta::assert_snapshot!(suggestion_shot(IconSet::Ascii, 200, 50));
+}
+
+/// NEX-243: the counts and the marks take `notable` (magenta), as in the
+/// diff (NEX-242).
+#[test]
+fn hidden_characters_in_code_blocks_painted() {
+    let h = suggestion_open(Theme::new(IconSet::Unicode, true));
+    insta::assert_snapshot!(diff_view::painted(&h, 100, 50));
+}
+
+/// NEX-243: a conversation comment's code block is marked too, when `b`
+/// shows the comment whole.
+#[test]
+fn a_conversation_comments_hidden_code_is_marked() {
+    let mut view = with_suggestion();
+    view.detail.as_mut().unwrap().conversation = Some(ngt_core::cache::Conversation {
+        comments: vec![ngt_core::cache::ConversationComment {
+            db_id: 40,
+            author_login: Some("mkoenig".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            body: "Try:\n\n```\nrun --fast\u{E0041}\u{E0042}\n```".into(),
+            created_at_ms: NOW - HOUR,
+            minimized: false,
+            minimized_reason: None,
+        }],
+        total: 1,
+    });
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Enter);
+    h.app.update(&Update::Pr(Box::new(coded(view))));
+    h.press(KeyCode::Char('b'));
+    let shot = h.screen(200, 80);
+    assert!(shot.contains("\"   ◌ 2 hidden characters"), "{shot}");
+    assert!(shot.contains("\"   ◌ run --fast"), "{shot}");
+    assert!(shot.contains("\"     ```"), "{shot}");
+}
+
+/// NEX-243 review: a review's text shows its first lines; a code block
+/// in them that holds hidden characters is counted and marked too.
+#[test]
+fn a_reviews_hidden_code_is_marked() {
+    let mut view = with_suggestion();
+    view.detail.as_mut().unwrap().reviews[0].body =
+        Some("Please run:\n\n```\nmake test\u{E0041}\u{E0042}\u{E0043}\nmake lint\n```".into());
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Enter);
+    h.app.update(&Update::Pr(Box::new(coded(view))));
+    let shot = h.screen(200, 50);
+    assert!(shot.contains("\"   ◌ 3 hidden characters "), "{shot}");
+    assert!(shot.contains("\"   ◌ make test "), "{shot}");
+    assert!(shot.contains("\"     make lint "), "{shot}");
+    insta::assert_snapshot!(shot);
+}
+
+/// NEX-243 review: a comment that opens with its suggestion's fence is
+/// counted before the row that shows the fence, as in the diff.
+#[test]
+fn a_suggestion_on_a_comments_first_line_is_counted_before_it() {
+    let mut view = with_suggestion();
+    view.detail.as_mut().unwrap().threads[0].comments[0].body =
+        "```suggestion\nlet ok = true;\u{FE01}\u{FE02}\n```".into();
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Enter);
+    h.app.update(&Update::Pr(Box::new(coded(view))));
+    let shot = h.screen(200, 50);
+    let rows: Vec<&str> = shot.lines().collect();
+    let place = |text: &str| rows.iter().position(|l| l.contains(text));
+    let count = place("◌ suggestion holds 2 hidden characters").expect("counted");
+    let fence = place("lena-s · 1h ago: ```suggestion").expect("the head row");
+    assert_eq!(count + 1, fence, "{shot}");
+    assert!(rows[fence + 1].contains("     ◌ let ok = true;"), "{shot}");
 }
 
 #[test]
@@ -4142,6 +4292,58 @@ mod diff_view {
     #[test]
     fn diff_thread_open_ascii_80x24() {
         insta::assert_snapshot!(thread_open(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-243: the open thread starts with a suggestion that holds
+    /// hidden characters; `n` and Enter unfold it in the diff.
+    fn suggestion_thread_open(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(with_suggestion())));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('d'));
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("d asks for the diff");
+        h.app.update(&Update::Diff {
+            id,
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
+            current: true,
+        });
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    /// NEX-243: the unfolded thread says what the suggestion holds and
+    /// marks its two lines, as the PR view does.
+    #[test]
+    fn diff_thread_suggestion_hidden_80x24() {
+        let screen = suggestion_thread_open(IconSet::Unicode).screen(80, 24);
+        assert!(
+            screen.contains("◌ suggestion holds 4 hidden characters"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("◌     let _guard = lock.lock();"),
+            "{screen}"
+        );
+        assert!(screen.contains("◌     let ok = \" eurt\";"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn diff_thread_suggestion_hidden_ascii() {
+        let screen = suggestion_thread_open(IconSet::Ascii).screen(80, 24);
+        assert!(
+            screen.contains("% suggestion holds 4 hidden characters"),
+            "{screen}"
+        );
+        assert_eq!(screen.matches("%     let ").count(), 2, "{screen}");
     }
 
     /// NEX-205: a fresh detail of the PR (the 60 s refresh) with a new

@@ -354,10 +354,20 @@ fn filter_thread(t: &ShownThread, o: &Options, left: &mut Left) -> ShownThread {
                 let (body, cut) = threads::cut(&threads::clean_lines(&visible, clean), BODY_MAX);
                 c.body = body;
                 c.body_truncated = cut;
+                c.code_hidden = crate::markdown::code_hidden_chars(&visible);
             }
         }
     }
     t
+}
+
+/// " · 2 hidden characters {place}"; nothing for none (NEX-242, NEX-243).
+fn hidden_note(n: usize, place: &str) -> String {
+    match n {
+        0 => String::new(),
+        1 => format!(" · 1 hidden character {place}"),
+        n => format!(" · {n} hidden characters {place}"),
+    }
 }
 
 fn threads_part(i: &Inputs<'_>, o: &Options, text_budget: usize) -> (Part, Left) {
@@ -413,7 +423,7 @@ fn threads_part(i: &Inputs<'_>, o: &Options, text_budget: usize) -> (Part, Left)
                 .map_or("unknown", |v| if v { "yes" } else { "no" }),
         ));
         md.push_str(&format!(
-            "- Comments: {} shown of {}{}{}\n\n",
+            "- Comments: {} shown of {}{}{}{}\n\n",
             t.comments.len(),
             th.comments_total,
             if t.comments_filtered > 0 {
@@ -421,11 +431,11 @@ fn threads_part(i: &Inputs<'_>, o: &Options, text_budget: usize) -> (Part, Left)
             } else {
                 String::new()
             },
-            if t.hunk_hidden > 0 {
-                format!(" · {} hidden characters in the code", t.hunk_hidden)
-            } else {
-                String::new()
-            }
+            hidden_note(t.hunk_hidden, "in the code"),
+            hidden_note(
+                t.comments.iter().map(|c| c.code_hidden).sum(),
+                "in the comments' code"
+            ),
         ));
         let mut text = format!("path: {}\n", clean(&th.path));
         if !t.hunk.is_empty() {
@@ -1327,5 +1337,19 @@ mod tests {
         );
         let once = retry_on_collision("w1".into(), || unreachable!(), |w| (w.to_owned(), false));
         assert_eq!(once, "w1");
+    }
+
+    /// NEX-243 review: one hidden character is said in the singular.
+    #[test]
+    fn one_hidden_character_is_singular() {
+        assert_eq!(hidden_note(0, "in the code"), "");
+        assert_eq!(
+            hidden_note(1, "in the code"),
+            " · 1 hidden character in the code"
+        );
+        assert_eq!(
+            hidden_note(3, "in the comments' code"),
+            " · 3 hidden characters in the comments' code"
+        );
     }
 }

@@ -55,6 +55,9 @@ pub struct ShownComment {
     /// The raw body holds an HTML comment or `<details>`: text a reader of
     /// the page does not see.
     pub hidden_markup: bool,
+    /// Hidden characters in the code blocks of the text `body` is cut
+    /// from (NEX-243, `markdown::code_hidden_chars`).
+    pub code_hidden: usize,
     /// Newer than the cursor.
     pub new: bool,
 }
@@ -287,6 +290,7 @@ pub fn select(
                     body,
                     body_truncated,
                     hidden_markup: hides_markup(&c.body),
+                    code_hidden: crate::markdown::code_hidden_chars(&c.body),
                     new: after.is_none_or(|Cursor(a)| c.db_id > a),
                 }
             })

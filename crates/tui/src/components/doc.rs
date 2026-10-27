@@ -2,9 +2,11 @@
 //! markdown`), styled, folded and wrapped. Text lines wrap under their
 //! lead (list bullets, quote marks); code lines never wrap and end in an
 //! ellipsis when cut. A closed fold shows one line that says what it
-//! hides; `full` opens every fold.
+//! hides; `full` opens every fold. A code line that held hidden
+//! characters has the diff's mark before it, and its block a line that
+//! counts them (NEX-243).
 
-use ngt_core::markdown::{Doc, FoldKind, Kind, Mark};
+use ngt_core::markdown::{Doc, FoldKind, Kind, Mark, hidden_words};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -55,6 +57,7 @@ fn clip(text: &str, room: usize, t: &Theme) -> (String, bool) {
 pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -> Shown {
     let mut out: Vec<Line<'static>> = Vec::new();
     let skip = repeated_label(doc);
+    let mut flagged = false;
     for (i, l) in doc.lines.iter().enumerate().skip(skip) {
         if !full && l.hidden_by.is_some() {
             continue;
@@ -69,18 +72,50 @@ pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -
             Some(m) => Some(m - out.len()),
             None => None,
         };
+        // Code lines after a `Kind::Hidden` line are its block's.
+        flagged &= l.kind == Kind::Code;
         let lead = format!(" {}", l.lead);
         let hang = format!(" {}", l.hang);
         let room = cols.saturating_sub(width(&lead)).max(1);
         let text: Line<'static> = match l.kind {
             Kind::Code => {
                 let raw: String = l.spans.iter().map(|s| s.text.as_str()).collect();
+                let mut spans = vec![Span::raw(lead)];
+                let mut room = room;
+                // A block that holds hidden characters has a gutter: the
+                // diff's mark on each line that held some (NEX-243).
+                if flagged {
+                    spans.push(if l.hidden > 0 {
+                        Span::styled(t.icons.hidden, t.notable)
+                    } else {
+                        Span::raw(" ")
+                    });
+                    spans.push(Span::raw(" "));
+                    room = room.saturating_sub(2).max(1);
+                }
                 let (shown, cut) = clip(&raw, room, t);
-                let mut spans = vec![Span::raw(lead), Span::styled(shown, t.dim)];
+                spans.push(Span::styled(shown, t.dim));
                 if cut {
                     spans.push(Span::styled(t.icons.ellipsis, t.dim));
                 }
                 out.push(Line::from(spans));
+                continue;
+            }
+            Kind::Hidden { chars, suggestion } => {
+                flagged = true;
+                // A suggestion is code GitHub commits as it is: louder.
+                let mut look = t.notable;
+                if suggestion {
+                    look = look.add_modifier(Modifier::BOLD);
+                }
+                let room = room.saturating_sub(2).max(1);
+                let (words, _) = clip(&hidden_words(chars, suggestion), room, t);
+                out.push(Line::from(vec![
+                    Span::raw(lead),
+                    Span::styled(t.icons.hidden, t.notable),
+                    Span::raw(" "),
+                    Span::styled(words, look),
+                ]));
                 continue;
             }
             Kind::Rule => {

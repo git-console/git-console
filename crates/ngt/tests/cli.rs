@@ -2152,6 +2152,96 @@ mod agent {
         );
     }
 
+    /// NEX-243: `pr show` counts the hidden characters its cleaned text
+    /// leaves out of code blocks: the body's plain block (a zero-width
+    /// space), a review's suggestion (a variation-selector run and a bidi
+    /// override) and none in a comment's emoji sequence. A block that
+    /// `--include-hidden` would keep counts only with it.
+    #[test]
+    fn pr_show_counts_hidden_characters_in_code() {
+        let sb = Sandbox::new("agent-pr-show-hidden-code");
+        let store = events(&sb);
+        let mut answer: serde_json::Value = serde_json::from_str(include_str!(
+            "../../github/tests/fixtures/pr_detail_ratatui_1997.json"
+        ))
+        .unwrap();
+        let pr = &mut answer["data"]["repository"]["pullRequest"];
+        pr["body"] = "Run:\n\n```sh\nmake\u{200B} test\n```\n<details>\n\n```\nx\u{FE01}\u{FE02}\n```\n\n</details>".into();
+        pr["latestOpinionatedReviews"]["nodes"][0]["body"] =
+            "```suggestion\nlet ok = true;\u{FE01}\u{FE02}\u{FE03}\nlet s = \"\u{202E}x\";\n```"
+                .into();
+        pr["comments"]["nodes"][0]["body"] =
+            "```\nlet who = \"\u{1F469}\u{200D}\u{1F4BB}\";\n```".into();
+        store.store_detail(&answer.to_string());
+        let run = |extra: &[&str]| {
+            let mut args = vec!["pr", "show", "ratatui/ratatui#1997", "--ndjson"];
+            args.extend_from_slice(extra);
+            records(&sb.run(&args, &[]))
+        };
+        let rows = run(&[]);
+        let of = |kind: &str| -> Vec<u64> {
+            rows.iter()
+                .filter(|r| r["type"] == kind)
+                .map(|r| r["code_hidden_chars"].as_u64().unwrap())
+                .collect()
+        };
+        assert_eq!(of("body"), [1]);
+        assert_eq!(of("review")[0], 4);
+        assert!(of("comment").iter().all(|n| *n == 0), "{:?}", of("comment"));
+        let body = rows.iter().find(|r| r["type"] == "body").unwrap();
+        assert_eq!(
+            body["text"].as_str().unwrap().lines().nth(3),
+            Some("make  test")
+        );
+        let rows = run(&["--include-hidden"]);
+        let body = rows.iter().find(|r| r["type"] == "body").unwrap();
+        assert_eq!(body["code_hidden_chars"], 3);
+    }
+
+    /// NEX-243: `agent-context` counts the hidden characters of the
+    /// thread comment code it prints: a suggestion it shows (a
+    /// variation-selector run, 2), not one in a `<details>` block it
+    /// leaves out (3) unless `--include-hidden` keeps it. Its Markdown
+    /// says the count.
+    #[test]
+    fn agent_context_counts_hidden_code_of_what_it_shows() {
+        let sb = Sandbox::new("agent-context-hidden-code");
+        let store = events(&sb);
+        let mut answer: serde_json::Value = serde_json::from_str(include_str!(
+            "../../github/tests/fixtures/pr_detail_ratatui_1997.json"
+        ))
+        .unwrap();
+        let pr = &mut answer["data"]["repository"]["pullRequest"];
+        let thread = pr["reviewThreads"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|t| t["isResolved"] == false)
+            .unwrap();
+        thread["comments"]["nodes"][0]["body"] = "Take:\n\n```suggestion\nok\u{FE01}\u{FE02}\n```\n<details>\n\n```suggestion\nno\u{FE03}\u{FE04}\u{FE05}\n```\n\n</details>".into();
+        let id = thread["comments"]["nodes"][0]["databaseId"].clone();
+        store.store_detail(&answer.to_string());
+        let count = |extra: &[&str]| {
+            let mut args = vec!["agent-context", "ratatui/ratatui#1997", "--ndjson"];
+            args.extend_from_slice(extra);
+            records(&sb.run(&args, &[]))
+                .iter()
+                .filter(|r| r["type"] == "thread")
+                .flat_map(|r| r["comments"].as_array().unwrap().clone())
+                .find(|c| c["id"] == id)
+                .map(|c| c["code_hidden_chars"].clone())
+                .unwrap()
+        };
+        assert_eq!(count(&[]), 2);
+        assert_eq!(count(&["--include-hidden"]), 5);
+        let out = sb.run(&["agent-context", "ratatui/ratatui#1997"], &[]);
+        let md = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            md.contains(" · 2 hidden characters in the comments' code"),
+            "{md}"
+        );
+    }
+
     /// The commits section of a summary row, and the next commands.
     fn commits_and_next(rows: &[serde_json::Value]) -> (serde_json::Value, Vec<String>) {
         let summary = rows.iter().find(|r| r["type"] == "summary").unwrap();

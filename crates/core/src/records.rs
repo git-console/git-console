@@ -1119,6 +1119,13 @@ pub struct ThreadComment {
     /// The raw body holds an HTML comment or `<details>`: text a reader of
     /// the page does not see. Treat it with extra care.
     pub hidden_markup: bool,
+    /// Hidden characters in its code blocks (```suggestion blocks
+    /// too), which the cleaned text leaves out (NEX-243): counted as in
+    /// `thread.hidden_chars`. Also those of a part the cut drops; not
+    /// those of hidden blocks left out. Not 0: the code holds text a
+    /// reader of the page does not see, and GitHub's "Commit suggestion"
+    /// commits it.
+    pub code_hidden_chars: usize,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -1501,6 +1508,13 @@ pub struct PrBody {
     pub hidden_markup: bool,
     /// Hidden blocks left out of `text`; 0 with `--include-hidden`.
     pub hidden_left_out: usize,
+    /// Hidden characters in its code blocks (```suggestion blocks
+    /// too), which the cleaned text leaves out (NEX-243): counted as in
+    /// `thread.hidden_chars`. Also those of a part the cut drops; not
+    /// those of hidden blocks left out. Not 0: the code holds text a
+    /// reader of the page does not see, and GitHub's "Commit suggestion"
+    /// commits it.
+    pub code_hidden_chars: usize,
     pub trust: Trust,
 }
 
@@ -1519,6 +1533,13 @@ pub struct PrReview {
     pub hidden_markup: bool,
     /// Hidden blocks left out of `body`; 0 with `--include-hidden`.
     pub hidden_left_out: usize,
+    /// Hidden characters in its code blocks (```suggestion blocks
+    /// too), which the cleaned text leaves out (NEX-243): counted as in
+    /// `thread.hidden_chars`. Also those of a part the cut drops; not
+    /// those of hidden blocks left out. Not 0: the code holds text a
+    /// reader of the page does not see, and GitHub's "Commit suggestion"
+    /// commits it.
+    pub code_hidden_chars: usize,
     pub trust: Trust,
 }
 
@@ -1540,6 +1561,13 @@ pub struct PrComment {
     pub hidden_markup: bool,
     /// Hidden blocks left out of `body`; 0 with `--include-hidden`.
     pub hidden_left_out: usize,
+    /// Hidden characters in its code blocks (```suggestion blocks
+    /// too), which the cleaned text leaves out (NEX-243): counted as in
+    /// `thread.hidden_chars`. Also those of a part the cut drops; not
+    /// those of hidden blocks left out. Not 0: the code holds text a
+    /// reader of the page does not see, and GitHub's "Commit suggestion"
+    /// commits it.
+    pub code_hidden_chars: usize,
     pub trust: Trust,
 }
 

@@ -1156,6 +1156,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   changes `PrView::body` must set `doc` too, or the view shows the old
   text. Hidden text (HTML comments, `<details>`) stays in the doc as
   folds; never drop it.
+  A code block with hidden characters (NEX-243) gets a `Kind::Hidden`
+  line before it and a count on each `Kind::Code` line. Comments and
+  reviews shown line by line take their blocks from `PrView::code`
+  (`cache::bodies_code`, built on the cache thread); the PR view builds
+  its review and conversation rows every second, and a no-break space
+  makes `markdown::hidden_code` parse the whole body. A test that
+  changes a comment's body builds `code` again, as with `doc`.
 - GitHub hides ("minimizes") comments often: bots minimize their old
   comments (rust-lang/rust, nodejs/node), maintainers mark spam.
   `minimizedReason` comes in either case (`OUTDATED`, `outdated`,

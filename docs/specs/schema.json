@@ -1697,6 +1697,12 @@
             "body_truncated": {
               "type": "boolean"
             },
+            "code_hidden_chars": {
+              "description": "Hidden characters in its code blocks (```suggestion blocks\ntoo), which the cleaned text leaves out (NEX-243): counted as in\n`thread.hidden_chars`. Also those of a part the cut drops; not\nthose of hidden blocks left out. Not 0: the code holds text a\nreader of the page does not see, and GitHub's \"Commit suggestion\"\ncommits it.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "created_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -1724,7 +1730,8 @@
             "new",
             "body",
             "body_truncated",
-            "hidden_markup"
+            "hidden_markup",
+            "code_hidden_chars"
           ],
           "type": "object"
         },
@@ -4793,6 +4800,12 @@
               "minimum": 0,
               "type": "integer"
             },
+            "code_hidden_chars": {
+              "description": "Hidden characters in its code blocks (```suggestion blocks\ntoo), which the cleaned text leaves out (NEX-243): counted as in\n`thread.hidden_chars`. Also those of a part the cut drops; not\nthose of hidden blocks left out. Not 0: the code holds text a\nreader of the page does not see, and GitHub's \"Commit suggestion\"\ncommits it.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "hidden_left_out": {
               "description": "Hidden blocks left out of `text`; 0 with `--include-hidden`.",
               "format": "uint",
@@ -4820,6 +4833,7 @@
             "bytes_total",
             "hidden_markup",
             "hidden_left_out",
+            "code_hidden_chars",
             "trust"
           ],
           "type": "object"
@@ -4843,6 +4857,12 @@
             },
             "body_truncated": {
               "type": "boolean"
+            },
+            "code_hidden_chars": {
+              "description": "Hidden characters in its code blocks (```suggestion blocks\ntoo), which the cleaned text leaves out (NEX-243): counted as in\n`thread.hidden_chars`. Also those of a part the cut drops; not\nthose of hidden blocks left out. Not 0: the code holds text a\nreader of the page does not see, and GitHub's \"Commit suggestion\"\ncommits it.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             },
             "created_at_ms": {
               "format": "int64",
@@ -4888,6 +4908,7 @@
             "body_truncated",
             "hidden_markup",
             "hidden_left_out",
+            "code_hidden_chars",
             "trust"
           ],
           "type": "object"
@@ -4911,6 +4932,12 @@
             },
             "body_truncated": {
               "type": "boolean"
+            },
+            "code_hidden_chars": {
+              "description": "Hidden characters in its code blocks (```suggestion blocks\ntoo), which the cleaned text leaves out (NEX-243): counted as in\n`thread.hidden_chars`. Also those of a part the cut drops; not\nthose of hidden blocks left out. Not 0: the code holds text a\nreader of the page does not see, and GitHub's \"Commit suggestion\"\ncommits it.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             },
             "hidden_left_out": {
               "description": "Hidden blocks left out of `body`; 0 with `--include-hidden`.",
@@ -4945,6 +4972,7 @@
             "body_truncated",
             "hidden_markup",
             "hidden_left_out",
+            "code_hidden_chars",
             "trust"
           ],
           "type": "object"
@@ -6097,6 +6125,12 @@
             "body_truncated": {
               "type": "boolean"
             },
+            "code_hidden_chars": {
+              "description": "Hidden characters in its code blocks (```suggestion blocks\ntoo), which the cleaned text leaves out (NEX-243): counted as in\n`thread.hidden_chars`. Also those of a part the cut drops; not\nthose of hidden blocks left out. Not 0: the code holds text a\nreader of the page does not see, and GitHub's \"Commit suggestion\"\ncommits it.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "created_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -6124,7 +6158,8 @@
             "new",
             "body",
             "body_truncated",
-            "hidden_markup"
+            "hidden_markup",
+            "code_hidden_chars"
           ],
           "type": "object"
         },

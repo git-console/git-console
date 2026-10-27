@@ -224,6 +224,10 @@ pub struct PrView {
     pub body: String,
     /// `body` as lines for a terminal (NEX-161).
     pub doc: std::sync::Arc<crate::markdown::Doc>,
+    /// The code blocks with hidden characters in the detail's comments
+    /// and reviews (NEX-243, `bodies_code`). Built with `doc`: a test that
+    /// changes a comment's body builds it again.
+    pub code: std::sync::Arc<crate::markdown::BodiesCode>,
     /// The host's node ID, for fetching this PR's detail.
     pub node_id: String,
     /// Checks, reviews and threads from the last detail fetch. `None`: never
@@ -243,6 +247,37 @@ pub struct PrView {
     /// (NEX-173). `None`: the PR is not open, or its files or base are
     /// not known.
     pub overlap: Option<crate::overlap::ForPr>,
+}
+
+/// The code blocks with hidden characters in a detail's comments and
+/// reviews (NEX-243): `PrView::code`.
+pub fn bodies_code(detail: Option<&PrDetailView>) -> crate::markdown::BodiesCode {
+    use crate::markdown::hidden_code;
+    let mut out = crate::markdown::BodiesCode::default();
+    let Some(d) = detail else {
+        return out;
+    };
+    for c in d.threads.iter().flat_map(|t| &t.comments) {
+        let blocks = hidden_code(&c.body);
+        if !blocks.is_empty() {
+            out.thread_comments.insert(c.db_id, blocks);
+        }
+    }
+    for c in d.conversation.iter().flat_map(|c| &c.comments) {
+        let blocks = hidden_code(&c.body);
+        if !blocks.is_empty() {
+            out.comments.insert(c.db_id, blocks);
+        }
+    }
+    let opinions = d.opinions.iter().flat_map(|o| &o.reviews);
+    for r in d.reviews.iter().chain(opinions) {
+        let blocks = hidden_code(r.body.as_deref().unwrap_or_default());
+        if !blocks.is_empty() {
+            out.reviews
+                .insert((r.author_login.clone(), r.submitted_at_ms), blocks);
+        }
+    }
+    out
 }
 
 /// What the last detail fetch stored (NEX-26).
@@ -1141,8 +1176,9 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
             } else {
                 None
             };
-            // Parsed here, off the UI loop (NEX-161).
+            // Parsed here, off the UI loop (NEX-161, NEX-243).
             let doc = std::sync::Arc::new(crate::markdown::Doc::parse(&body));
+            let code = std::sync::Arc::new(bodies_code(detail.as_ref()));
             let files = file_list(conn, pk)?;
             let overlap = match &files {
                 Some(own) if summary.state == PrState::Open => {
@@ -1154,6 +1190,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 summary,
                 body,
                 doc,
+                code,
                 node_id,
                 detail,
                 since_review,

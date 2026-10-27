@@ -6,10 +6,16 @@
 //! comment and a `<details>` block become a fold whose header says what
 //! it holds, and a front-end can show the text in it. The session builds
 //! the lines off the UI loop, with the PR (`cache::PrView::doc`).
+//!
+//! Hidden characters in code blocks (NEX-243) are counted, as in a diff
+//! (`text::hidden_chars`, NEX-242): `clean_code` drops them, so each line
+//! that held some and each block say so. A ```suggestion block says it
+//! louder: GitHub's "Commit suggestion" applies its text as it is, hidden
+//! characters too.
 
-use pulldown_cmark::{BlockQuoteKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-use crate::text::{clean, same_on_every_terminal, shown_code};
+use crate::text::{clean, hidden_chars, same_on_every_terminal, shown_code};
 
 /// How a span of text looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +50,10 @@ pub enum Kind {
     Code,
     /// A thematic break.
     Rule,
+    /// Before a code block that holds hidden characters (NEX-243): how
+    /// many, and whether the block is a ```suggestion. Its spans are
+    /// empty; `hidden_words` says it.
+    Hidden { chars: usize, suggestion: bool },
     /// The header of fold `n` (`Doc::folds`); its spans are empty.
     Fold(usize),
 }
@@ -58,6 +68,9 @@ pub struct Line {
     pub spans: Vec<Span>,
     /// The outermost closed fold this line is in: folded, it does not show.
     pub hidden_by: Option<usize>,
+    /// A code line: the hidden characters `clean_code` took out of it
+    /// (NEX-243). 0 for other lines.
+    pub hidden: usize,
 }
 
 impl Line {
@@ -105,12 +118,8 @@ impl Doc {
     /// Read `body` as GitHub reads a PR description: tables, task lists,
     /// strikethrough and alerts; a line break stays a line break.
     pub fn parse(body: &str) -> Self {
-        let options = Options::ENABLE_TABLES
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_GFM;
         let mut w = Writer::default();
-        for event in Parser::new_ext(body, options) {
+        for event in Parser::new_ext(body, options()) {
             w.event(event);
         }
         w.finish()
@@ -125,6 +134,136 @@ impl Doc {
                 .iter()
                 .any(|l| l.spans.iter().any(|s| s.mark == Mark::Comment))
     }
+}
+
+/// How GitHub reads a body: tables, task lists, strikethrough and
+/// alerts.
+fn options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_GFM
+}
+
+/// A ```suggestion block: GitHub offers to commit its text as it is.
+fn is_suggestion(kind: &CodeBlockKind<'_>) -> bool {
+    matches!(kind, CodeBlockKind::Fenced(info)
+        if info.split_whitespace().next() == Some("suggestion"))
+}
+
+/// What a code block's hidden characters are called on screen (NEX-243):
+/// "3 hidden characters"; a suggestion says that it holds them.
+pub fn hidden_words(chars: usize, suggestion: bool) -> String {
+    let count = if chars == 1 {
+        "1 hidden character".to_owned()
+    } else {
+        format!("{chars} hidden characters")
+    };
+    if suggestion {
+        format!("suggestion holds {count}")
+    } else {
+        count
+    }
+}
+
+/// The hidden characters of one code block in a body (NEX-243).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenCode {
+    /// The block's first line (its opening fence) in the body, from 0, as
+    /// `str::lines` counts them.
+    pub start: usize,
+    /// Each line of the block that holds hidden characters, as `start`
+    /// counts, with how many; in order.
+    pub lines: Vec<(usize, usize)>,
+    pub chars: usize,
+    /// A ```suggestion block.
+    pub suggestion: bool,
+}
+
+impl HiddenCode {
+    pub fn words(&self) -> String {
+        hidden_words(self.chars, self.suggestion)
+    }
+
+    /// The hidden characters of body line `line`, if this block has any
+    /// there.
+    pub fn on(&self, line: usize) -> usize {
+        self.lines
+            .binary_search_by_key(&line, |(l, _)| *l)
+            .map_or(0, |i| self.lines[i].1)
+    }
+}
+
+/// The code blocks of a markdown body (a comment, a review) that hold
+/// hidden characters (NEX-243), read as `Doc::parse` reads a body. For a
+/// body shown line by line: a view marks each line and says each count.
+/// A body without any hidden character is not parsed.
+pub fn hidden_code(body: &str) -> Vec<HiddenCode> {
+    if hidden_chars(body, false) == 0 {
+        return Vec::new();
+    }
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(body.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let line_of = |at: usize| starts.partition_point(|&s| s <= at).saturating_sub(1);
+    let mut out = Vec::new();
+    let mut open: Option<HiddenCode> = None;
+    for (event, range) in Parser::new_ext(body, options()).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                open = Some(HiddenCode {
+                    start: line_of(range.start),
+                    lines: Vec::new(),
+                    chars: 0,
+                    suggestion: is_suggestion(&kind),
+                });
+            }
+            Event::Text(t) => {
+                let Some(block) = open.as_mut() else {
+                    continue;
+                };
+                let first = line_of(range.start);
+                for (k, l) in t.split('\n').enumerate() {
+                    let n = hidden_chars(l, false);
+                    if n == 0 {
+                        continue;
+                    }
+                    block.chars += n;
+                    match block.lines.last_mut() {
+                        Some((at, c)) if *at == first + k => *c += n,
+                        _ => block.lines.push((first + k, n)),
+                    }
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some(block) = open.take().filter(|b| b.chars > 0) {
+                    out.push(block);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The code blocks with hidden characters of a PR's comments and reviews
+/// (NEX-243), found off the UI loop with the PR (`cache::PrView::code`):
+/// a view draws these bodies line by line, and builds some of their rows
+/// every second. Only bodies that have such a block are in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BodiesCode {
+    /// Review thread comments, by `db_id`.
+    pub thread_comments: std::collections::HashMap<u64, Vec<HiddenCode>>,
+    /// Conversation comments, by `db_id`.
+    pub comments: std::collections::HashMap<u64, Vec<HiddenCode>>,
+    /// Reviews, by author and time.
+    pub reviews: std::collections::HashMap<(Option<String>, Option<i64>), Vec<HiddenCode>>,
+}
+
+/// All hidden characters in a body's code blocks (`hidden_code`): what
+/// a record's cleaned text leaves out of its code.
+pub fn code_hidden_chars(body: &str) -> usize {
+    hidden_code(body).iter().map(|b| b.chars).sum()
 }
 
 /// Text as it shows: cleaned, the same width on every terminal.
@@ -154,6 +293,8 @@ struct Writer {
     gap: bool,
     /// The code block being read.
     code: Option<String>,
+    /// It is a ```suggestion block.
+    suggestion: bool,
     /// The image being read: its alt text and address.
     image: Option<(String, String)>,
     /// The `<summary>` being read.
@@ -224,6 +365,7 @@ impl Writer {
                 hang: String::new(),
                 spans: Vec::new(),
                 hidden_by: self.hidden_by(),
+                hidden: 0,
             });
         }
         let (lead, hang) = self.prefix();
@@ -233,6 +375,7 @@ impl Writer {
             hang,
             spans,
             hidden_by: self.hidden_by(),
+            hidden: 0,
         });
     }
 
@@ -348,9 +491,10 @@ impl Writer {
                     self.flush();
                 }
             }
-            Tag::CodeBlock(_) => {
+            Tag::CodeBlock(kind) => {
                 self.flush();
                 self.code = Some(String::new());
+                self.suggestion = is_suggestion(&kind);
             }
             Tag::HtmlBlock => self.flush(),
             Tag::List(first) => {
@@ -417,12 +561,26 @@ impl Writer {
             }
             TagEnd::CodeBlock => {
                 let code = self.code.take().unwrap_or_default();
-                for l in code.strip_suffix('\n').unwrap_or(&code).split('\n') {
+                let lines: Vec<&str> = code
+                    .strip_suffix('\n')
+                    .unwrap_or(&code)
+                    .split('\n')
+                    .collect();
+                let hidden: Vec<usize> = lines.iter().map(|l| hidden_chars(l, false)).collect();
+                let chars: usize = hidden.iter().sum();
+                if chars > 0 {
+                    let suggestion = self.suggestion;
+                    self.push(Kind::Hidden { chars, suggestion }, Vec::new());
+                }
+                for (l, hidden) in lines.into_iter().zip(hidden) {
                     let spans = vec![Span {
                         mark: Mark::Code,
                         text: shown_code(l),
                     }];
                     self.push(Kind::Code, spans);
+                    if let Some(line) = self.doc.lines.last_mut() {
+                        line.hidden = hidden;
+                    }
                 }
                 self.gap = true;
             }

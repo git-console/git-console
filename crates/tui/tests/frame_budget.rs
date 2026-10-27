@@ -1441,6 +1441,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
         ngt_core::cache::PrView {
             summary: queue::pr(0),
             body: body.join("\n"),
+            code: Default::default(),
             doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body.join("\n"))),
             node_id: "PR_0".into(),
             detail: None,
@@ -1564,6 +1565,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     let view = PrView {
         summary: queue::pr(0),
         body: String::new(),
+        code: Default::default(),
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
         node_id: "PR_0".into(),
         since_review: None,
@@ -1973,6 +1975,7 @@ fn job_log_budget(text: String) {
         ngt_core::cache::PrView {
             summary: queue::pr(0),
             body: String::new(),
+            code: Default::default(),
             doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
             node_id: "PR_0".into(),
             since_review: None,
@@ -2616,6 +2619,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
     let mut pr = PrView {
         summary: queue::pr(0),
         body: String::new(),
+        code: Default::default(),
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
         node_id: "PR_0".into(),
         detail: None,

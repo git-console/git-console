@@ -133,6 +133,29 @@ Controls:
   `shown_file_lines_add_to_the_count`, `diff_hidden_characters_80x24`,
   `a_threads_hidden_characters_are_marked`,
   `every_record_shape_is_golden`.
+- Code blocks in markdown bodies (NEX-243): the description, review
+  thread comments and conversation comments. A ```suggestion block is
+  code that GitHub's "Commit suggestion" button commits as it is, so a
+  reviewer who read it in ngt could commit a hidden payload from the
+  browser. The same count marks them: `Doc::parse` (off the UI loop,
+  with `PrView::doc`) puts a `Kind::Hidden` line before such a block
+  and a count on each of its lines. For comments and reviews shown line
+  by line, `markdown::hidden_code` finds the blocks with the same
+  parser, only for a body that holds a hidden character: for the PR
+  view on the cache thread with the PR (`PrView::code`, by comment ID
+  and review), for a thread unfolded in the diff when it unfolds. The
+  PR view marks a review's first lines too. The block says `N hidden characters`, a suggestion
+  `suggestion holds N hidden characters` (bold); each line has the
+  `hidden` mark. Records that print a cleaned body (`pr show` `body`,
+  `review`, `comment`; `pr threads` and `agent-context` thread
+  comments) give `code_hidden_chars`; the `agent-context` Markdown
+  counts them per thread. Tests
+  `hidden_characters_in_code_blocks_are_counted_on_each_line_and_block`,
+  `hidden_code_names_the_lines_of_a_body`,
+  `emoji_and_joined_words_in_code_are_not_hidden`,
+  `hidden_characters_in_code_blocks_200x50`,
+  `diff_thread_suggestion_hidden_80x24`,
+  `pr_show_counts_hidden_characters_in_code`.
 - OSC 8 links: only refs that ngt draws. `web::url`
   (`crates/core/src/web.rs:84`) builds the URL from checked parts: the
   host, `owner/name` (letters, digits, `-_.`), a number, 40 or 64 hex

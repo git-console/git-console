@@ -1433,6 +1433,16 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- Code blocks in PR descriptions and comments say where they hide
+  characters (NEX-243), as the diff does (NEX-242). A block that holds
+  some starts with a row that counts them, and each such line has `◌`
+  (ascii `%`). A ```suggestion block says `suggestion holds 3 hidden
+  characters`: GitHub's "Commit suggestion" commits them as they are.
+  This shows in the PR view (description, thread comments, review
+  text, the conversation with `b`) and in threads unfolded in the diff. `pr show`
+  bodies, reviews and comments and `pr threads` and `agent-context`
+  thread comments add `code_hidden_chars`. Before, cleaning removed
+  them with no mark.
 - Spaces other than U+0020 (no-break, em, ideographic, narrow no-break,
   the line and paragraph separators) show as plain spaces in host text
   (NEX-242). In a review body, comment or reply, ngt makes them plain

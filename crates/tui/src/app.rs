@@ -3436,6 +3436,7 @@ mod tests {
             view.update(&Update::Pr(Box::new(PrView {
                 summary: pr,
                 body: String::new(),
+                code: Default::default(),
                 doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("")),
                 node_id: "PR_1".into(),
                 since_review: None,

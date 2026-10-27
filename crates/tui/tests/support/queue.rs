@@ -162,7 +162,10 @@ pub fn app_with_every_thread() -> (App, Sink) {
 /// The PR view of the first PR with every review at its limit (NEX-151):
 /// 100 reviewers, each with a comment after their approval, and each
 /// approval with GitHub's longest text (65,536 characters) in long lines.
-/// GitHub gives no decision. Its first frame is drawn.
+/// GitHub gives no decision. Each text opens with a code block that hides
+/// characters and has no-break spaces in its prose, and so does each of
+/// the 50 conversation comments (NEX-243): the view must not look for
+/// them on the UI loop. Its first frame is drawn.
 #[allow(dead_code)]
 pub fn app_with_every_review() -> (App, Sink) {
     use crossterm::event::{KeyCode, KeyEvent};
@@ -177,10 +180,32 @@ pub fn app_with_every_review() -> (App, Sink) {
         body,
     };
     let text = |i: u64| {
-        let line = format!("Review {i}: the refresh path needs a lock. ").repeat(200);
-        let mut text: String = std::iter::repeat_n(line, 8).collect::<Vec<_>>().join("\n");
-        text.truncate(65_536);
+        let line = format!("Review {i}: the refresh path needs\u{a0}a lock. ").repeat(200);
+        let mut text = "```\nlet ok = true;\u{FE01}\u{FE02}\n```\n".to_owned();
+        text.push_str(&std::iter::repeat_n(line, 8).collect::<Vec<_>>().join("\n"));
+        let mut end = 65_536;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
         text
+    };
+    let conversation = ngt_core::cache::Conversation {
+        comments: (0..50)
+            .map(|c| ngt_core::cache::ConversationComment {
+                db_id: 2_000 + c,
+                author_login: Some(format!("user{c}")),
+                author_kind: ngt_proto::AuthorKind::User,
+                body: format!(
+                    "Comment {c}:\n```\nrun\u{E0041}\n```\n{}",
+                    "More\u{a0}words here. ".repeat(200)
+                ),
+                created_at_ms: NOW - c as i64 * 60_000,
+                minimized: false,
+                minimized_reason: None,
+            })
+            .collect(),
+        total: 50,
     };
     let mut summary = pr(0);
     let mut row = pr(1).details;
@@ -193,9 +218,10 @@ pub fn app_with_every_review() -> (App, Sink) {
         });
     }
     summary.details = row;
-    app.update(&Update::Pr(Box::new(PrView {
+    let mut view = PrView {
         summary,
         body: "A body.".into(),
+        code: Default::default(),
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("A body.")),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
@@ -221,13 +247,18 @@ pub fn app_with_every_review() -> (App, Sink) {
             thread_commits: Default::default(),
             merge_oid: Some(None),
             checks_at_ms: NOW,
-            conversation: None,
+            conversation: Some(conversation),
         }),
         since_review: None,
         landing: None,
         files: None,
         overlap: None,
-    })));
+    };
+    // Found off the UI loop, as the cache read does.
+    view.code = std::sync::Arc::new(ngt_core::cache::bodies_code(view.detail.as_ref()));
+    app.update(&Update::Pr(Box::new(view)));
+    // `b`: every comment whole, its code blocks counted.
+    app.handle_key(KeyEvent::from(KeyCode::Char('b')));
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
     (app, term)
 }
@@ -321,6 +352,7 @@ fn every_thread(
     app.update(&ngt_core::session::Update::Pr(Box::new(PrView {
         summary: pr(0),
         body: body.into(),
+        code: Default::default(),
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(body)),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
