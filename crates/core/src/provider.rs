@@ -389,8 +389,10 @@ pub trait Provider {
     ) -> impl Future<Output = Result<Vec<(String, Option<crate::diff::Blob>)>>> + Send;
 
     /// Blobs of a repo by oid, or by path at a commit when no oid is
-    /// known, in the order asked (NEX-233: a version's file). Each says
-    /// whether it is text GitHub sent whole, a submodule, or missing.
+    /// known, in the order asked (NEX-233: a version's file; NEX-244: the
+    /// blobs a compare counts, by oid). Each says whether it is text
+    /// GitHub sent whole, changed text (not UTF-8), a submodule, or
+    /// missing.
     fn blobs_at(
         &self,
         full_name: &str,

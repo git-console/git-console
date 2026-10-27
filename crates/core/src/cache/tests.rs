@@ -25,9 +25,80 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 45 (NEX-237), as a cache from an older release holds it:
-/// `author_is_bot` flags and `bot` in stored reviews and comments.
-const UNDO_45: &str = "
+/// Undoes steps 46 and 45, as a cache from an older release holds them.
+/// Step 46 (NEX-244): commit files with counts always (0 for none), and
+/// compared files without `not_utf8`. Step 45 (NEX-237): `author_is_bot`
+/// flags and `bot` in stored reviews and comments.
+const UNDO_46: &str = "
+CREATE TABLE commit_files_old (
+  repo_db_id    INTEGER NOT NULL,
+  oid           TEXT NOT NULL,
+  position      INTEGER NOT NULL CHECK (position >= 0),
+  path          TEXT NOT NULL CHECK (path <> ''),
+  previous_path TEXT CHECK (previous_path <> ''),
+  status        TEXT NOT NULL CHECK (status <> ''),
+  additions     INTEGER NOT NULL CHECK (additions >= 0),
+  deletions     INTEGER NOT NULL CHECK (deletions >= 0),
+  PRIMARY KEY (repo_db_id, oid, position),
+  FOREIGN KEY (repo_db_id, oid) REFERENCES commit_file_lists (repo_db_id, oid) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+INSERT INTO commit_files_old
+  SELECT repo_db_id, oid, position, path, previous_path, status,
+         coalesce(additions, 0), coalesce(deletions, 0)
+  FROM commit_files;
+DROP TABLE commit_files;
+ALTER TABLE commit_files_old RENAME TO commit_files;
+CREATE TABLE version_compare_files_old (
+  pr_pk         INTEGER NOT NULL,
+  a_oid         TEXT NOT NULL,
+  b_oid         TEXT NOT NULL,
+  position      INTEGER NOT NULL CHECK (position >= 0),
+  path          TEXT NOT NULL CHECK (path <> ''),
+  previous_path TEXT CHECK (previous_path <> ''),
+  status        TEXT NOT NULL CHECK (status <> ''),
+  is_dir        INTEGER NOT NULL CHECK (is_dir IN (0, 1)),
+  a_blob        TEXT CHECK (a_blob IS NULL OR (length(a_blob) IN (40, 64) AND a_blob NOT GLOB '*[^0-9a-f]*')),
+  b_blob        TEXT CHECK (b_blob IS NULL OR (length(b_blob) IN (40, 64) AND b_blob NOT GLOB '*[^0-9a-f]*')),
+  additions     INTEGER CHECK (additions >= 0),
+  deletions     INTEGER CHECK (deletions >= 0),
+  no_count      TEXT CHECK (no_count IN ('binary', 'too_large', 'not_text', 'not_given')),
+  from_base     INTEGER CHECK (from_base IN (0, 1)),
+  CHECK ((additions IS NULL) = (deletions IS NULL)),
+  CHECK (no_count IS NULL OR additions IS NULL),
+  CHECK (is_dir = 0 OR (additions IS NULL AND no_count IS NULL)),
+  PRIMARY KEY (pr_pk, a_oid, b_oid, position),
+  FOREIGN KEY (pr_pk, a_oid, b_oid)
+    REFERENCES version_compares (pr_pk, a_oid, b_oid) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+INSERT INTO version_compare_files_old SELECT * FROM version_compare_files;
+DROP TABLE version_compare_files;
+ALTER TABLE version_compare_files_old RENAME TO version_compare_files;
+CREATE TRIGGER version_compare_files_fit_insert
+BEFORE INSERT ON version_compare_files
+WHEN ((NEW.additions IS NOT NULL OR NEW.no_count IS NOT NULL)
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          NOT IN ('pushed', 'rewritten'))
+  OR (NEW.from_base IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          <> 'new_base')
+BEGIN
+  SELECT RAISE(ABORT, 'a compared file does not fit its compare');
+END;
+CREATE TRIGGER version_compare_files_fit_update
+BEFORE UPDATE OF additions, deletions, no_count, from_base ON version_compare_files
+WHEN ((NEW.additions IS NOT NULL OR NEW.no_count IS NOT NULL)
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          NOT IN ('pushed', 'rewritten'))
+  OR (NEW.from_base IS NOT NULL
+      AND (SELECT how FROM version_compares
+           WHERE pr_pk = NEW.pr_pk AND a_oid = NEW.a_oid AND b_oid = NEW.b_oid)
+          <> 'new_base')
+BEGIN
+  SELECT RAISE(ABORT, 'a compared file does not fit its compare');
+END;
 ALTER TABLE pull_requests DROP COLUMN bot_changes_requested;
 ALTER TABLE pull_requests DROP COLUMN bot_approvals;
 ALTER TABLE pull_requests ADD COLUMN author_is_bot INTEGER NOT NULL DEFAULT 0
@@ -2807,7 +2878,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_45).unwrap();
+    conn.execute_batch(UNDO_46).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -2901,9 +2972,9 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 45 to 3, as a cache from an older release would be.
+    // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_45).unwrap();
+    conn.execute_batch(UNDO_46).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3153,7 +3224,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_45).unwrap();
+    conn.execute_batch(UNDO_46).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -8019,8 +8090,10 @@ mod xray {
                     path: (*p).into(),
                     previous_path: None,
                     status: crate::diff::FileStatus::Modified,
-                    additions: 1,
-                    deletions: 0,
+                    lines: Some(crate::xray::LineCounts {
+                        additions: 1,
+                        deletions: 0,
+                    }),
                 })
                 .collect(),
             complete,
@@ -8132,6 +8205,124 @@ mod xray {
         assert!(!stored.files.contains_key(&oid('b')));
     }
 
+    /// NEX-244: a cache from before step 46 stored a binary file's
+    /// missing count as 0/0. The upgrade makes a 0/0 row that is not a
+    /// rename "no count", as the same answer read now would; a rename
+    /// with no change and real counts stay. The schema refuses half a
+    /// count and a rename with none. Stored compared files and their
+    /// triggers stay.
+    #[tokio::test]
+    async fn stored_zero_counts_become_unknown_on_upgrade() {
+        use crate::xray::LineCounts;
+        let (dir, cache) = seeded("xray-files-upgrade").await;
+        cache
+            .record_pr_commits(id(1, 1), list(&['a'], 1, 1))
+            .await
+            .unwrap();
+        let paths = ["logo.png", "moved.rs", "lib.rs"];
+        cache
+            .record_commit_files(1, oid('a'), files(&paths, true))
+            .await
+            .unwrap();
+        // A stored compare: step 46 builds its table again.
+        let file = |path: &str, lines| crate::xray::compare::CompareFile {
+            path: path.into(),
+            previous_path: None,
+            status: crate::diff::FileStatus::Modified,
+            dir: false,
+            a_blob: Some(oid('1')),
+            b_blob: Some(oid('2')),
+            lines,
+            from_base: None,
+        };
+        let compared = crate::xray::compare::Compare {
+            a: oid('a'),
+            b: oid('b'),
+            base_oid: oid('f'),
+            a_base: Some(oid('0')),
+            b_base: Some(oid('0')),
+            how: crate::xray::compare::How::Rewritten,
+            files: vec![
+                file(
+                    "a.rs",
+                    crate::xray::compare::Lines::Counted {
+                        additions: 3,
+                        deletions: 1,
+                    },
+                ),
+                file("b.png", crate::xray::compare::Lines::Binary),
+                file("c.rs", crate::xray::compare::Lines::NotCounted),
+            ],
+            complete: true,
+            fetched_at_ms: 1_000,
+        };
+        assert!(
+            cache
+                .record_version_compare(id(1, 1), compared.clone())
+                .await
+                .unwrap()
+        );
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_46).unwrap();
+        conn.execute_batch(
+            "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
+             UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
+             UPDATE commit_files SET additions = 3, deletions = 2 WHERE path = 'lib.rs';",
+        )
+        .unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let stored = cache.xray(id(1, 1)).await.unwrap();
+        let lines: Vec<_> = stored.files[&oid('a')]
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.lines))
+            .collect();
+        let counts = |additions, deletions| {
+            Some(LineCounts {
+                additions,
+                deletions,
+            })
+        };
+        assert_eq!(
+            lines,
+            [
+                ("logo.png", None),
+                ("moved.rs", counts(0, 0)),
+                ("lib.rs", counts(3, 2)),
+            ]
+        );
+        assert_eq!(
+            cache
+                .version_compare(id(1, 1), oid('a'), oid('b'))
+                .await
+                .unwrap(),
+            Some(compared),
+            "compared files stay"
+        );
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        let triggers: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema
+                 WHERE type = 'trigger' AND tbl_name = 'version_compare_files'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(triggers, 2, "the compare triggers are made again");
+        for sql in [
+            "UPDATE commit_files SET additions = NULL WHERE path = 'lib.rs'",
+            "UPDATE commit_files SET additions = NULL, deletions = NULL WHERE path = 'moved.rs'",
+        ] {
+            assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
+        }
+    }
+
     /// The daily prune drops a commit's files, and their paths leave the
     /// file, once no stored list names the commit; files of a listed
     /// commit stay.
@@ -8232,7 +8423,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_45).unwrap();
+        conn.execute_batch(UNDO_46).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -8453,7 +8644,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_45).unwrap();
+        conn.execute_batch(UNDO_46).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

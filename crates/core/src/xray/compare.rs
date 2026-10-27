@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use crate::cache::ThreadRecord;
 use crate::diff::FileStatus;
 use crate::xray::CommitList;
+use crate::xray::version_diff::{BlobAt, Fetched};
 use crate::xray::versions::Versions;
 use crate::{Error, Result};
 
@@ -109,6 +110,9 @@ pub enum Lines {
     /// GitHub's compare gave no count: no patch and 0/0 (a binary, or a
     /// diff too large to show), which is not "no change".
     NotGiven,
+    /// Text in another encoding: GitHub sends it changed (replacement
+    /// characters), so its lines would be counted wrong (NEX-244).
+    NotUtf8,
 }
 
 impl Lines {
@@ -119,6 +123,7 @@ impl Lines {
             Self::TooLarge => Some("too_large"),
             Self::NotText => Some("not_text"),
             Self::NotGiven => Some("not_given"),
+            Self::NotUtf8 => Some("not_utf8"),
             Self::NotCounted | Self::Counted { .. } => None,
         }
     }
@@ -139,6 +144,7 @@ impl Lines {
             (None, None, Some("too_large")) => Self::TooLarge,
             (None, None, Some("not_text")) => Self::NotText,
             (None, None, Some("not_given")) => Self::NotGiven,
+            (None, None, Some("not_utf8")) => Self::NotUtf8,
             _ => return None,
         })
     }
@@ -336,7 +342,7 @@ pub async fn read<P: crate::provider::Provider>(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Counted {
     /// Blob text read; a blob GitHub cut counts as
-    /// `TRUNCATED_BLOB_BYTES`.
+    /// `TRUNCATED_BLOB_BYTES`, changed text (not UTF-8) its length.
     pub bytes: u64,
     /// Files are left to count.
     pub more: bool,
@@ -346,8 +352,9 @@ pub struct Counted {
 
 /// Count the lines of the next `COUNT_BATCH` files of a stored compare
 /// (a rewritten history) from their blobs, and store the counts. One
-/// query; the diffs run on the blocking pool. Counts only fill files not
-/// counted yet. `skip`: files too slow to count in this run.
+/// query, and one more when a side is no blob (a submodule); the diffs
+/// run on the blocking pool. Counts only fill files not counted yet.
+/// `skip`: files too slow to count in this run.
 pub async fn count_step<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -381,25 +388,42 @@ pub async fn count_step<P: crate::provider::Provider>(
         .ok_or_else(|| Error::NotFound {
             what: "the PR in the cache".into(),
         })?;
-    let mut oids: Vec<String> = Vec::new();
+    // Each side by its oid, with its head and path: GitHub says with
+    // the blob's size whether its text came whole (NEX-244), and the
+    // path names a submodule.
+    let mut at: Vec<BlobAt> = Vec::new();
     for &i in &batch {
         let f = &compare.files[i];
-        for o in [&f.a_blob, &f.b_blob].into_iter().flatten() {
-            if !oids.contains(o) {
-                oids.push(o.clone());
+        let old_path = f.previous_path.as_ref().unwrap_or(&f.path);
+        for (o, commit, path) in [(&f.a_blob, a, old_path), (&f.b_blob, b, &f.path)] {
+            let Some(o) = o else { continue };
+            if !at.iter().any(|x| x.oid.as_ref() == Some(o)) {
+                at.push(BlobAt {
+                    oid: Some(o.clone()),
+                    commit: commit.to_owned(),
+                    path: path.clone(),
+                });
             }
         }
     }
-    let blobs: BTreeMap<String, Option<crate::diff::Blob>> = provider
-        .blobs(&pr.summary.pr_ref.full_name, &oids)
-        .await?
+    let read = provider.blobs_at(&pr.summary.pr_ref.full_name, &at).await?;
+    if read.len() != at.len() {
+        return Err(Error::Internal(
+            "the host answered for other blobs than asked".into(),
+        ));
+    }
+    let blobs: BTreeMap<String, Fetched> = at
         .into_iter()
+        .zip(read)
+        .filter_map(|(x, f)| Some((x.oid?, f)))
         .collect();
     let bytes: u64 = blobs
         .values()
         .map(|b| match b {
-            Some(crate::diff::Blob::Text(t)) => t.len() as u64,
-            Some(crate::diff::Blob::TooLarge) => TRUNCATED_BLOB_BYTES,
+            Fetched::Blob(crate::diff::Blob::Text(t)) => t.len() as u64,
+            Fetched::Blob(crate::diff::Blob::TooLarge) => TRUNCATED_BLOB_BYTES,
+            // Not counted, but GitHub sent the text all the same.
+            Fetched::NotUtf8 { bytes } => *bytes,
             _ => 0,
         })
         .sum();
@@ -438,7 +462,7 @@ pub async fn count_step<P: crate::provider::Provider>(
 /// `deadline` (too slow to count).
 fn lines_of(
     f: &CompareFile,
-    blobs: &BTreeMap<String, Option<crate::diff::Blob>>,
+    blobs: &BTreeMap<String, Fetched>,
     deadline: Duration,
 ) -> Option<Lines> {
     use crate::diff::Blob;
@@ -446,10 +470,12 @@ fn lines_of(
         match o {
             None => Ok(""),
             Some(o) => match blobs.get(o) {
-                Some(Some(Blob::Text(t))) => Ok(t.as_str()),
-                Some(Some(Blob::Binary)) => Err(Lines::Binary),
-                Some(Some(Blob::TooLarge)) => Err(Lines::TooLarge),
-                _ => Err(Lines::NotText),
+                Some(Fetched::Blob(Blob::Text(t))) => Ok(t.as_str()),
+                Some(Fetched::Blob(Blob::Binary)) => Err(Lines::Binary),
+                Some(Fetched::Blob(Blob::TooLarge)) => Err(Lines::TooLarge),
+                Some(Fetched::NotUtf8 { .. }) => Err(Lines::NotUtf8),
+                // A submodule, or a blob the host does not have.
+                Some(Fetched::Submodule | Fetched::Missing) | None => Err(Lines::NotText),
             },
         }
     };
@@ -610,6 +636,7 @@ mod tests {
             Lines::TooLarge,
             Lines::NotText,
             Lines::NotGiven,
+            Lines::NotUtf8,
         ] {
             let (a, d) = match l {
                 Lines::Counted {
@@ -628,13 +655,15 @@ mod tests {
     }
 
     /// A side with no object is empty; a binary or missing blob says why.
+    /// NEX-244: text GitHub sent changed (another encoding) is not
+    /// counted.
     #[test]
     fn a_file_is_counted_from_its_blobs() {
         use crate::diff::Blob;
         let (one, two) = ("1".repeat(40), "2".repeat(40));
         let mut blobs = BTreeMap::new();
-        blobs.insert(one.clone(), Some(Blob::Text("a\n".into())));
-        blobs.insert(two.clone(), Some(Blob::Text("a\nb\n".into())));
+        blobs.insert(one.clone(), Fetched::Blob(Blob::Text("a\n".into())));
+        blobs.insert(two.clone(), Fetched::Blob(Blob::Text("a\nb\n".into())));
         let mut f = file("x", Lines::NotCounted, None);
         assert_eq!(
             lines_of(&f, &blobs, Duration::from_secs(5)),
@@ -651,26 +680,33 @@ mod tests {
                 deletions: 0
             })
         );
-        blobs.insert(two.clone(), Some(Blob::Binary));
+        blobs.insert(two.clone(), Fetched::Blob(Blob::Binary));
         assert_eq!(
             lines_of(&f, &blobs, Duration::from_secs(5)),
             Some(Lines::Binary)
         );
-        blobs.insert(two.clone(), Some(Blob::TooLarge));
+        blobs.insert(two.clone(), Fetched::Blob(Blob::TooLarge));
         assert_eq!(
             lines_of(&f, &blobs, Duration::from_secs(5)),
             Some(Lines::TooLarge)
         );
-        blobs.insert(two.clone(), None);
+        blobs.insert(two.clone(), Fetched::NotUtf8 { bytes: 24 });
         assert_eq!(
             lines_of(&f, &blobs, Duration::from_secs(5)),
-            Some(Lines::NotText)
+            Some(Lines::NotUtf8)
         );
+        for gone in [Fetched::Submodule, Fetched::Missing] {
+            blobs.insert(two.clone(), gone);
+            assert_eq!(
+                lines_of(&f, &blobs, Duration::from_secs(5)),
+                Some(Lines::NotText)
+            );
+        }
         // Too slow: no count at all, never a "too large" one to store
         // (review of #277: the deadline depends on the machine's load).
         let long = |c: char| (0..20_000).map(|i| format!("{c}{i}\n")).collect::<String>();
-        blobs.insert(one, Some(Blob::Text(long('a'))));
-        blobs.insert(two, Some(Blob::Text(long('b'))));
+        blobs.insert(one, Fetched::Blob(Blob::Text(long('a'))));
+        blobs.insert(two, Fetched::Blob(Blob::Text(long('b'))));
         f.a_blob = Some("1".repeat(40));
         assert_eq!(lines_of(&f, &blobs, Duration::ZERO), None);
     }

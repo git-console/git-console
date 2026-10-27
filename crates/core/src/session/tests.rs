@@ -116,7 +116,8 @@ struct State {
     /// Answers for `blobs` (NEX-72), and the oids each call asked for.
     blobs: Mutex<VecDeque<Result<BlobAnswer>>>,
     blob_calls: Mutex<Vec<Vec<String>>>,
-    /// Hold the next `blobs` call until the sender fires or drops.
+    /// Hold the next `blobs` or `blobs_at` call until the sender fires or
+    /// drops.
     blobs_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// `blobs_at` answers and calls (NEX-233).
     blobs_at: Mutex<VecDeque<Result<Vec<crate::xray::version_diff::Fetched>>>>,
@@ -458,6 +459,10 @@ impl Provider for Fake {
     ) -> Result<Vec<crate::xray::version_diff::Fetched>> {
         self.0.request("blobs_at").await;
         self.0.blobs_at_calls.lock().unwrap().push(at.to_vec());
+        let gate = self.0.blobs_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         let next = self.0.blobs_at.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no blobs_at answer".into())))
     }
@@ -10899,8 +10904,10 @@ mod xray {
                 path: path.into(),
                 previous_path: None,
                 status: crate::diff::FileStatus::Added,
-                additions: 1,
-                deletions: 0,
+                lines: Some(crate::xray::LineCounts {
+                    additions: 1,
+                    deletions: 0,
+                }),
             }],
             complete: true,
             fetched_at_ms: clock(),
@@ -11484,6 +11491,7 @@ mod compare {
     use super::*;
     use crate::provider::Lane;
     use crate::xray::compare::{Compare, CompareFile, How, Lines};
+    use crate::xray::version_diff::Fetched;
 
     fn o(c: char) -> String {
         c.to_string().repeat(40)
@@ -11517,21 +11525,15 @@ mod compare {
         }
     }
 
-    /// The text of every blob a counting step asks for: one line at the
-    /// older head, two at the newer.
-    fn texts(c: &Compare) -> Vec<(String, Option<crate::diff::Blob>)> {
+    /// The text of every blob a counting step asks for, in the order it
+    /// asks: one line at the older head, two at the newer.
+    fn texts(c: &Compare) -> Vec<Fetched> {
         c.files
             .iter()
-            .flat_map(|f| {
+            .flat_map(|_| {
                 [
-                    (
-                        f.a_blob.clone().unwrap(),
-                        Some(crate::diff::Blob::Text("x\n".into())),
-                    ),
-                    (
-                        f.b_blob.clone().unwrap(),
-                        Some(crate::diff::Blob::Text("x\ny\n".into())),
-                    ),
+                    Fetched::Blob(crate::diff::Blob::Text("x\n".into())),
+                    Fetched::Blob(crate::diff::Blob::Text("x\ny\n".into())),
                 ]
             })
             .collect()
@@ -11573,7 +11575,7 @@ mod compare {
         state.compares.lock().unwrap().push_back(Ok(c.clone()));
         let all = texts(&c);
         state
-            .blobs
+            .blobs_at
             .lock()
             .unwrap()
             .extend([Ok(all[..10].to_vec()), Ok(all[10..].to_vec())]);
@@ -11589,7 +11591,7 @@ mod compare {
         let done = run.until(|u| shown(u).is_some()).await;
         assert_eq!(shown(&done), Some((Some(0), false, false)));
         assert_eq!(state.lanes_of("compare_versions"), [Lane::User]);
-        assert_eq!(state.lanes_of("blobs"), [Lane::Background; 2]);
+        assert_eq!(state.lanes_of("blobs_at"), [Lane::Background; 2]);
         let cache = Cache::open(&dir.0, &owner()).unwrap();
         let stored = cache
             .version_compare(pr_id(1), o('a'), o('b'))
@@ -11626,14 +11628,14 @@ mod compare {
         let (open, gate) = oneshot::channel();
         *state.blobs_gate.lock().unwrap() = Some(gate);
         state
-            .blobs
+            .blobs_at
             .lock()
             .unwrap()
             .push_back(Ok(texts(&c)[..10].to_vec()));
         run.send(ask()).await;
         let first = run.until(|u| shown(u).is_some()).await;
         assert_eq!(shown(&first), Some((Some(7), false, true)));
-        while state.blob_calls.lock().unwrap().is_empty() {
+        while state.blobs_at_calls.lock().unwrap().is_empty() {
             tokio::task::yield_now().await;
         }
         run.send(Command::CompareLeft(pr_id(1))).await;
@@ -11676,25 +11678,60 @@ mod compare {
             .record_version_compare(pr_id(1), c.clone())
             .await
             .unwrap();
-        let cut: Vec<(String, Option<crate::diff::Blob>)> = texts(&c)
+        let cut: Vec<Fetched> = texts(&c)
             .into_iter()
-            .map(|(o, _)| (o, Some(crate::diff::Blob::TooLarge)))
+            .map(|_| Fetched::Blob(crate::diff::Blob::TooLarge))
             .collect();
         for step in cut.chunks(10).take(4) {
-            state.blobs.lock().unwrap().push_back(Ok(step.to_vec()));
+            state.blobs_at.lock().unwrap().push_back(Ok(step.to_vec()));
         }
         run.send(ask()).await;
         let end = run
             .until(|u| stopped(u).is_some_and(|(_, _, counting)| !counting))
             .await;
         assert_eq!(stopped(&end), Some((Vec::new(), true, false)));
-        assert_eq!(state.blob_calls.lock().unwrap().len(), 4);
+        assert_eq!(state.blobs_at_calls.lock().unwrap().len(), 4);
         let stored = cache
             .version_compare(pr_id(1), o('a'), o('b'))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(stored.to_count().len(), 10, "ten files left");
+    }
+
+    /// Text GitHub sends changed (another encoding, NEX-244 review)
+    /// still came over the wire: it counts its length against the 20 MB
+    /// budget, so 40 such blobs of 512 KB reach it.
+    #[tokio::test(start_paused = true)]
+    async fn not_utf8_blobs_count_against_the_budget() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("compare-budget-not-utf8").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let c = rewritten(30);
+        cache
+            .record_version_compare(pr_id(1), c.clone())
+            .await
+            .unwrap();
+        let changed: Vec<Fetched> = texts(&c)
+            .into_iter()
+            .map(|_| Fetched::NotUtf8 { bytes: 512 * 1024 })
+            .collect();
+        for step in changed.chunks(10).take(4) {
+            state.blobs_at.lock().unwrap().push_back(Ok(step.to_vec()));
+        }
+        run.send(ask()).await;
+        let end = run
+            .until(|u| stopped(u).is_some_and(|(_, _, counting)| !counting))
+            .await;
+        assert_eq!(stopped(&end), Some((Vec::new(), true, false)));
+        assert_eq!(state.blobs_at_calls.lock().unwrap().len(), 4);
+        let stored = cache
+            .version_compare(pr_id(1), o('a'), o('b'))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.to_count().len(), 10, "ten files left");
+        assert_eq!(stored.files[0].lines, Lines::NotUtf8);
     }
 
     /// A pair too slow to count is said for this run and never stored:
@@ -11714,18 +11751,11 @@ mod compare {
                 .map(|i| format!("{ch}{i}\n"))
                 .collect::<String>()
         };
-        let f = &c.files[0];
         let slow = vec![
-            (
-                f.a_blob.clone().unwrap(),
-                Some(crate::diff::Blob::Text(long('a'))),
-            ),
-            (
-                f.b_blob.clone().unwrap(),
-                Some(crate::diff::Blob::Text(long('b'))),
-            ),
+            Fetched::Blob(crate::diff::Blob::Text(long('a'))),
+            Fetched::Blob(crate::diff::Blob::Text(long('b'))),
         ];
-        state.blobs.lock().unwrap().push_back(Ok(slow.clone()));
+        state.blobs_at.lock().unwrap().push_back(Ok(slow.clone()));
         run.send(ask()).await;
         let end = run
             .until(|u| stopped(u).is_some_and(|(_, _, counting)| !counting))
@@ -11738,11 +11768,11 @@ mod compare {
             .unwrap();
         assert_eq!(stored.files[0].lines, Lines::NotCounted, "not stored");
         // Open again: it is counted again.
-        state.blobs.lock().unwrap().push_back(Ok(texts(&c)));
+        state.blobs_at.lock().unwrap().push_back(Ok(texts(&c)));
         run.send(ask()).await;
         run.until(|u| matches!(shown(u), Some((Some(0), false, false))))
             .await;
-        assert_eq!(state.blob_calls.lock().unwrap().len(), 2);
+        assert_eq!(state.blobs_at_calls.lock().unwrap().len(), 2);
     }
 
     /// A version diff's path, and its counts or why it failed.

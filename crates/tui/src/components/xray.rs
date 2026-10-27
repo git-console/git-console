@@ -1239,13 +1239,17 @@ impl XrayView {
                 });
                 let note = match (file, self.files_read(g)) {
                     (Some(f), _) => Span::styled(
-                        format!(
-                            "  {} +{} {}{}",
-                            f.status.letter(),
-                            f.additions,
-                            t.icons.minus,
-                            f.deletions
-                        ),
+                        match f.lines {
+                            Some(l) => format!(
+                                "  {} +{} {}{}",
+                                f.status.letter(),
+                                l.additions,
+                                t.icons.minus,
+                                l.deletions
+                            ),
+                            // A binary, or a diff too large: not "no change".
+                            None => format!("  {} no count from GitHub", f.status.letter()),
+                        },
                         t.dim,
                     ),
                     // A list GitHub cut says nothing about the rest.

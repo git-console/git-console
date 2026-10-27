@@ -352,6 +352,13 @@ fn cases() -> Vec<Case> {
                 "/repos/ratatui/ratatui/commits/d383856fdf7fca8583bfcc551182a88ed8cbfdfa?page=1",
             ),
         },
+        // NEX-244: a commit of binary files: no patch, 0/0 each.
+        Case {
+            fixtures: &["commit_files_vscode_d412f89.json"],
+            replay: Replay::Rest(
+                "/repos/microsoft/vscode/commits/d412f89baf2563df5740a0b979d5775ca03f364a?page=1",
+            ),
+        },
         // NEX-233: two versions compared. Both heads' trees; each head's
         // merge base from the undocumented page 2 of a REST compare (no
         // files); a push's files with GitHub's counts (one with a binary);

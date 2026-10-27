@@ -2115,8 +2115,12 @@ pub(super) fn record_commit_files(
                     f.path,
                     f.previous_path,
                     f.status.as_str(),
-                    to_i64(f.additions, "additions")?,
-                    to_i64(f.deletions, "deletions")?,
+                    f.lines
+                        .map(|l| to_i64(l.additions, "additions"))
+                        .transpose()?,
+                    f.lines
+                        .map(|l| to_i64(l.deletions, "deletions"))
+                        .transpose()?,
                 ])
                 .map_err(|e| Error::cache("store a commit's file", e))?;
         }

@@ -87,6 +87,15 @@ pub struct CommitFile {
     pub path: String,
     pub previous_path: Option<String>,
     pub status: crate::diff::FileStatus,
+    /// `None`: GitHub gave no count (NEX-244). A binary, and a diff too
+    /// large to show, come with no patch and 0 added, 0 removed: that is
+    /// not "no change". A rename or a copy with no change keeps its 0/0.
+    pub lines: Option<LineCounts>,
+}
+
+/// Lines added and removed, as the host counted them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineCounts {
     pub additions: u64,
     pub deletions: u64,
 }
@@ -491,8 +500,10 @@ mod tests {
             path: path.into(),
             previous_path: None,
             status: crate::diff::FileStatus::Modified,
-            additions: 1,
-            deletions: 0,
+            lines: Some(LineCounts {
+                additions: 1,
+                deletions: 0,
+            }),
         }
     }
 

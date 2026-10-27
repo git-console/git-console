@@ -4633,6 +4633,100 @@ mod xray {
         assert!(err.to_string().contains("another commit"), "{err}");
     }
 
+    /// NEX-244: GitHub gives a binary file no patch and 0 added, 0
+    /// removed (microsoft/vscode d412f89: PNGs). That is no count, never
+    /// "+0 −0", and it stays so in the cache. A rename or a copy with no
+    /// change has no patch and 0/0 too, and keeps its count; so does a
+    /// file with a patch.
+    #[tokio::test]
+    async fn a_binary_commit_file_has_no_count() {
+        use ngt_core::xray::LineCounts;
+        const VSCODE: &str = "d412f89baf2563df5740a0b979d5775ca03f364a";
+        let (server, gh) = setup().await;
+        let mut answer = fixture("commit_files_vscode_d412f89.json");
+        // The same answer with a pure rename and a text change in it.
+        let mut renamed = answer["files"][1].clone();
+        renamed["status"] = json!("renamed");
+        renamed["previous_filename"] = json!("extensions/gulp/images/old.png");
+        answer["files"][1] = renamed;
+        answer["files"][2]["patch"] = json!("@@ -1 +1 @@");
+        // A pure copy keeps its 0/0 as a rename does.
+        let mut copied = answer["files"][0].clone();
+        copied["status"] = json!("copied");
+        copied["filename"] = json!("extensions/css-language-features/icons/copy.png");
+        copied["previous_filename"] = json!("extensions/css-language-features/icons/css.png");
+        answer["files"].as_array_mut().unwrap().push(copied);
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/microsoft/vscode/commits/{VSCODE}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let files = gh
+            .commit_files("microsoft/vscode", VSCODE, 7)
+            .await
+            .unwrap();
+        let zero = Some(LineCounts {
+            additions: 0,
+            deletions: 0,
+        });
+        let lines: Vec<_> = files.files.iter().map(|f| f.lines).collect();
+        assert_eq!(lines, [None, zero, zero, zero]);
+
+        // Stored and read again: still no count.
+        let dir = std::env::temp_dir().join(format!("ngt-binary-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: ngt_proto::Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "reader".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("fragment Detail"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("pr_detail_ratatui_1997.json")),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("changedFilesIfAvailable"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("pr_commits_ratatui_1997.json")),
+            )
+            .mount(&server)
+            .await;
+        // The vscode commit's files, as if the PR's commit had them.
+        let mut answer = fixture("commit_files_vscode_d412f89.json");
+        answer["sha"] = json!(COMMIT);
+        Mock::given(method("GET"))
+            .and(path(COMMIT_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let target = ngt_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
+        ngt_core::agent::read_xray(&gh, &cache, &target, clock)
+            .await
+            .unwrap();
+        let id = ngt_core::agent::find_pr(&cache, &target)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            ngt_core::xray::read_files(&gh, &cache, &id, "ratatui/ratatui", COMMIT, clock)
+                .await
+                .unwrap()
+        );
+        let stored = cache.xray(id).await.unwrap();
+        let lines: Vec<_> = stored.files[COMMIT].files.iter().map(|f| f.lines).collect();
+        assert_eq!(lines, [None, None, None]);
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A scratch cache with ratatui#1997, its commits and one commit's
     /// files stored from real answers.
     async fn stored_tree(name: &str) -> (std::path::PathBuf, Cache, ngt_proto::PrId, Stored) {
@@ -4869,10 +4963,9 @@ mod xray {
             .await;
         mount_answers(&server, "compare_answers_ratatui_v2_v3.json").await;
         Mock::given(method("POST"))
-            .and(body_string_contains("isTruncated"))
+            .and(body_string_contains("byteSize"))
             .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(fixture("compare_blobs_ratatui_block.json")),
+                ResponseTemplate::new(200).set_body_json(fixture("blobs_at_ratatui_block.json")),
             )
             .expect(1)
             .mount(&server)
@@ -4923,6 +5016,58 @@ mod xray {
                 not_counted: 0
             })
         );
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// NEX-244: GitHub sends a file in another encoding as changed text
+    /// (git/git `t/t3900/ISO8859-1.txt`: 15 bytes, 24 of text, with
+    /// replacement characters). Counting asks each blob's size and stores
+    /// "not UTF-8 text", never counts of the changed text. The answer is
+    /// ratatui's two blobs with the newer one swapped for the Latin-1
+    /// file's real node.
+    #[tokio::test]
+    async fn a_file_in_another_encoding_is_not_counted() {
+        use ngt_core::xray::compare::{How, Lines};
+        let (dir, cache, id, _) = stored_tree("compare-not-utf8").await;
+        cache
+            .record_version_compare(
+                id.clone(),
+                one_file(
+                    How::Rewritten,
+                    V2,
+                    V3,
+                    compared(BLOCK, Some(BLOCK_V2), Some(BLOCK_V3), Lines::NotCounted),
+                ),
+            )
+            .await
+            .unwrap();
+        let mut answer = fixture("blobs_at_ratatui_block.json");
+        let latin1 =
+            fixture("blobs_at_git_latin1_submodule.json")["data"]["repository"]["b0"].clone();
+        answer["data"]["repository"]["b1"] = latin1;
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("byteSize"))
+            .and(body_partial_json(
+                json!({ "variables": { "e0": BLOCK_V2, "e1": BLOCK_V3 } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let step =
+            ngt_core::xray::compare::count_step(&gh, &cache, &id, V2, V3, &Default::default())
+                .await
+                .unwrap();
+        assert!(!step.more);
+        let c = cache
+            .version_compare(id.clone(), V2.into(), V3.into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.files[0].lines, Lines::NotUtf8);
+        assert_eq!(c.to_count(), Vec::<usize>::new(), "never counted again");
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5242,7 +5387,7 @@ mod xray {
             )
             .await
             .unwrap();
-        assert_eq!(got, [Fetched::NotUtf8, Fetched::Submodule]);
+        assert_eq!(got, [Fetched::NotUtf8 { bytes: 24 }, Fetched::Submodule]);
         // The same answer for a path the root does not name: missing.
         let got = gh
             .blobs_at(
@@ -5251,7 +5396,7 @@ mod xray {
             )
             .await
             .unwrap();
-        assert_eq!(got, [Fetched::NotUtf8, Fetched::Missing]);
+        assert_eq!(got, [Fetched::NotUtf8 { bytes: 24 }, Fetched::Missing]);
     }
 
     /// Failure paths: a blob GitHub does not have (`null`), 403, 429, a

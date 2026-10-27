@@ -62,7 +62,11 @@ pub enum Fetched {
     Blob(Blob),
     /// Text GitHub sent changed: its length is not the blob's size (a
     /// file in another encoding, sent with replacement characters).
-    NotUtf8,
+    /// `bytes`: the length of the text it sent, which a read still pays
+    /// for (NEX-244: compare counting's budget).
+    NotUtf8 {
+        bytes: u64,
+    },
     /// A submodule: a commit of another repository, with no text.
     Submodule,
     /// The host has no such object.
@@ -895,7 +899,7 @@ pub async fn read<P: crate::provider::Provider>(
             .ok_or_else(|| Error::Internal("a blob was not asked for".into()))?;
         match &read[k] {
             Fetched::Blob(b) => Ok(Text::Blob(b.clone())),
-            Fetched::NotUtf8 => Ok(Text::NotUtf8),
+            Fetched::NotUtf8 { .. } => Ok(Text::NotUtf8),
             Fetched::Submodule => Ok(Text::Submodule),
             Fetched::Missing => Err(Error::NotFound {
                 what: format!("the file's text at the {which} version on GitHub"),

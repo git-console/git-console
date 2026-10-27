@@ -443,6 +443,7 @@ impl CompareView {
             Lines::TooLarge => Span::styled("too large to count", t.dim),
             Lines::NotText => Span::styled("not text", t.dim),
             Lines::NotGiven => Span::styled("no count from GitHub", t.dim),
+            Lines::NotUtf8 => Span::styled("not UTF-8 text", t.dim),
         }
     }
 

@@ -318,20 +318,25 @@ pub async fn pushed_patch(
         }))
 }
 
-/// GitHub's counts of a file, when it gave them. A binary, and a diff
-/// too large to show, come with no patch and 0 added, 0 removed (live on
-/// microsoft/vscode d412f89: PNGs): that is no count, never "no change".
-/// A rename with no change has no patch and 0/0 too, and that is a count.
+/// GitHub's counts of a file, when it gave them.
 fn pushed_lines(f: &RestFile) -> Lines {
-    let none = f.patch.is_none() && f.additions == 0 && f.deletions == 0;
-    if none && f.status != "renamed" {
-        Lines::NotGiven
-    } else {
+    if counted(f.patch.is_some(), &f.status, f.additions, f.deletions) {
         Lines::Counted {
             additions: f.additions,
             deletions: f.deletions,
         }
+    } else {
+        Lines::NotGiven
     }
+}
+
+/// Whether GitHub counted a file's lines in a REST compare or commit. A
+/// binary, and a diff too large to show, come with no patch and 0 added,
+/// 0 removed (live on microsoft/vscode d412f89: PNGs): that is no count,
+/// never "no change". A rename or a copy with no change has no patch and
+/// 0/0 too, and that is a count.
+pub(crate) fn counted(has_patch: bool, status: &str, additions: u64, deletions: u64) -> bool {
+    has_patch || additions > 0 || deletions > 0 || matches!(status, "renamed" | "copied")
 }
 
 /// A walked change as a compared file. Only git's own object types are

@@ -258,17 +258,20 @@ impl ActivityView {
     }
 
     /// The page of an event (NEX-70, founder 2026-09-27): what a push
-    /// changed, else the commit it put on the branch.
+    /// changed, else the commit it put on the branch. A push opens the
+    /// change from its old head to its new one (two dots, NEX-244): three
+    /// dots diff from the merge base, and after a force push show the
+    /// base's work as the push's.
     fn page_of(r: &FeedRow) -> Result<Page, &'static str> {
         let e = &r.event;
         let oid = |o: &Option<String>| o.clone().filter(|s| s.bytes().any(|b| b != b'0'));
         let (before, after) = (oid(&e.before_oid), oid(&e.after_oid));
         match (e.kind.as_str(), before, after) {
             ("branch_deletion", ..) => Err("nothing to open: the branch was deleted"),
-            ("push" | "force_push", Some(before), Some(after)) => Ok(Page::Compare {
+            ("push" | "force_push", Some(from), Some(to)) => Ok(Page::Range {
                 repo: r.repo.clone(),
-                before,
-                after,
+                from,
+                to,
             }),
             (_, _, Some(oid)) => Ok(Page::Commit {
                 repo: r.repo.clone(),

@@ -2672,8 +2672,10 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
                             path: format!("src/module_{}/file_{f}.rs", f % 7),
                             previous_path: None,
                             status: ngt_core::diff::FileStatus::Modified,
-                            additions: f,
-                            deletions: 1,
+                            lines: Some(ngt_core::xray::LineCounts {
+                                additions: f,
+                                deletions: 1,
+                            }),
                         })
                         .collect(),
                     complete: true,

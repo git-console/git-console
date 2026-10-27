@@ -35,20 +35,15 @@ pub enum Page {
         number: u64,
         check_run: Option<u64>,
     },
-    /// What a push changed.
-    Compare {
-        repo: String,
-        before: String,
-        after: String,
-    },
     /// A PR's Commits tab (NEX-33): `o` on the tree's PR-level rows.
     PrCommits {
         repo: String,
         number: u64,
     },
     /// The change from one commit to another (two dots), as GitHub links
-    /// a force push: two versions of a PR (NEX-233). Three dots would
-    /// diff from the merge base and show the base's changes too.
+    /// a force push: two versions of a PR (NEX-233), and what a push in
+    /// the activity feed changed (NEX-244). Three dots would diff from
+    /// the merge base and show the base's changes too.
     Range {
         repo: String,
         from: String,
@@ -125,14 +120,6 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
             (*number > 0).then_some(())?;
             Some(format!("{}/pull/{number}/commits", base(repo)?))
         }
-        Page::Compare {
-            repo,
-            before,
-            after,
-        } => {
-            (is_oid(before) && is_oid(after)).then_some(())?;
-            Some(format!("{}/compare/{before}...{after}", base(repo)?))
-        }
         Page::Range { repo, from, to } => {
             (is_oid(from) && is_oid(to)).then_some(())?;
             Some(format!("{}/compare/{from}..{to}", base(repo)?))
@@ -153,16 +140,6 @@ pub fn label(page: &Page) -> Option<String> {
             Some(format!("{}#{number}", checked_repo(repo)?))
         }
         Page::Commit { repo, oid } => Some(format!("{}@{}", checked_repo(repo)?, short(oid)?)),
-        Page::Compare {
-            repo,
-            before,
-            after,
-        } => Some(format!(
-            "{}@{}...{}",
-            checked_repo(repo)?,
-            short(before)?,
-            short(after)?
-        )),
         Page::Range { repo, from, to } => Some(format!(
             "{}@{}..{}",
             checked_repo(repo)?,
@@ -386,11 +363,6 @@ mod tests {
                 repo: repo(),
                 oid: OID.into(),
             },
-            Page::Compare {
-                repo: repo(),
-                before: OID.into(),
-                after: OID.into(),
-            },
             Page::PrCommits {
                 repo: repo(),
                 number: 1,
@@ -448,15 +420,6 @@ mod tests {
         };
         assert_eq!(label(&commit(OID)).as_deref(), Some("cli/cli@38316c1c4f27"));
         assert_eq!(label(&commit("main; rm -rf ~")), None);
-        let push = Page::Compare {
-            repo: "cli/cli".into(),
-            before: OID.into(),
-            after: OID.into(),
-        };
-        assert_eq!(
-            label(&push).as_deref(),
-            Some("cli/cli@38316c1c4f27...38316c1c4f27")
-        );
     }
 
     /// NEX-158: the copy menu's texts. The number, the checkout command
@@ -601,15 +564,15 @@ mod tests {
         let ghe = Host::parse("git.example.com").unwrap();
         assert_eq!(
             url(
-                &Page::Compare {
+                &Page::Range {
                     repo: "o/r".into(),
-                    before: "a".repeat(40),
-                    after: OID.into()
+                    from: "a".repeat(40),
+                    to: OID.into()
                 },
                 &ghe
             ),
             Some(format!(
-                "https://git.example.com/o/r/compare/{}...{OID}",
+                "https://git.example.com/o/r/compare/{}..{OID}",
                 "a".repeat(40)
             ))
         );

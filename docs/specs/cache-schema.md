@@ -274,7 +274,7 @@ CREATE TABLE commit_file_lists (
 CREATE TABLE commit_files (
   repo_db_id INTEGER NOT NULL, oid TEXT NOT NULL, position INTEGER NOT NULL,
   path TEXT NOT NULL, previous_path TEXT, status TEXT NOT NULL,
-  additions INTEGER NOT NULL, deletions INTEGER NOT NULL,
+  additions INTEGER, deletions INTEGER,  -- NOT NULL until step 46; NULL: no count
   PRIMARY KEY (repo_db_id, oid, position),
   FOREIGN KEY (repo_db_id, oid) REFERENCES commit_file_lists (repo_db_id, oid) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
@@ -327,7 +327,8 @@ CREATE TABLE version_compare_files (
   status TEXT NOT NULL, is_dir INTEGER NOT NULL,
   a_blob TEXT, b_blob TEXT,                  -- NULL: absent at that head, or not given
   additions INTEGER, deletions INTEGER,      -- both NULL: not counted
-  no_count TEXT,                             -- binary, too_large, not_text, not_given
+  no_count TEXT,                             -- binary, too_large, not_text, not_given;
+                                             -- step 46: not_utf8
   from_base INTEGER,                         -- 1: only the new base; NULL: not known
   PRIMARY KEY (pr_pk, a_oid, b_oid, position),
   FOREIGN KEY (pr_pk, a_oid, b_oid) REFERENCES version_compares ON DELETE CASCADE
@@ -339,6 +340,14 @@ ALTER TABLE pull_requests ADD COLUMN author_kind TEXT;    -- 'user', 'bot'; NULL
 ALTER TABLE review_comments ADD COLUMN author_kind TEXT;  -- the same
 ALTER TABLE pull_requests ADD COLUMN bot_approvals INTEGER;          -- of `approvals`
 ALTER TABLE pull_requests ADD COLUMN bot_changes_requested INTEGER;  -- of `changes_requested`
+
+-- Schema step 46 (NEX-244): honest counts. Both tables are built again
+-- (SQLite cannot change a column-level CHECK: 3.53's ADD and DROP
+-- CONSTRAINT work only on named constraints); CHECKs and the two compare
+-- triggers as in `schema.rs`.
+-- commit_files: additions and deletions NULL (both or neither): GitHub
+-- gave no count. A rename or a copy always has a count.
+-- version_compare_files: no_count may also be 'not_utf8'.
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -405,6 +414,10 @@ GitHub types the account (`author_kind` in place of `author_is_bot`,
 and `kind` in place of `bot` in stored reviews and comments), and the
 approvals and change requests by bots (`bot_approvals`,
 `bot_changes_requested`); rule 45 says how they are written and read.
+
+Schema step 46 (NEX-244) lets a commit's file have no line counts
+(`commit_files.additions` and `deletions` NULL) and a compared file be
+`not_utf8`; rule 46 says how they are written and read.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
@@ -1141,7 +1154,8 @@ only when the stored field of its own direction is 0.
     - `commit_file_lists` and `commit_files`: one commit's files
       (REST `commits/{sha}`, 300 a page, at most 3,000), by repo and oid,
       read when the user first unfolds the commit. Path, previous path,
-      GitHub's `status` verbatim, `additions`, `deletions`; no patch.
+      GitHub's `status` verbatim, `additions`, `deletions` (NULL: no
+      count, rule 46); no patch.
       `complete` 0: the read reached GitHub's cap, so the list may be
       cut. A commit never changes: a whole stored list stays, and a cut
       one gives way only to one at least as long. Only a commit that a
@@ -1230,7 +1244,7 @@ only when the stored field of its own direction is 0.
       newer head descends from the older): GitHub's compare of the two
       heads, with its counts, at most 300 files; a file GitHub gave no
       patch and 0/0 (a binary, a diff too large to show) is `not_given`,
-      never 0/0; a rename with no change keeps 0/0. `rewritten` (one
+      never 0/0; a rename or a copy with no change keeps 0/0. `rewritten` (one
       merge base, an amend or a squash) and `base_not_known`: the two
       trees walked, at most 300 paths (`complete` 0 past that).
       `new_base`: the four trees (each head and its merge base, whose
@@ -1250,7 +1264,28 @@ only when the stored field of its own direction is 0.
       pair that takes more than 1 s to diff is "too slow to count" for
       that run and is not stored (it depends on the machine's load). A
       run reads at most 20 MB of blob text; a blob GitHub cut counts as
-      512 KB. No blob text is stored.
+      512 KB. No blob text is stored. Each blob is read with its size
+      (`byteSize`): text whose length is not that size is `not_utf8`
+      (rule 46).
+46. Honest counts (schema step 46, NEX-244).
+    - A commit's file (`commit_files`) with no patch and 0 added, 0
+      removed in GitHub's answer has no count: `additions` and
+      `deletions` NULL. GitHub gives a binary, and a diff too large to
+      show, that way (microsoft/vscode d412f89: 27 PNGs); it is never
+      "no change". A rename or a copy with no change has no patch and 0/0
+      too, and keeps its count (the schema refuses either with none). Only
+      whether the answer had a patch is read; its text is not kept.
+    - The step builds `commit_files` again. Stored rows kept no word of
+      the patch, so a 0/0 row that is neither a rename nor a copy becomes
+      NULL, as the same answer read now would; other rows keep their
+      counts.
+    - A compared file of a rewritten history whose blob GitHub sends as
+      changed text (another encoding: git/git `t/t3900/ISO8859-1.txt` is
+      15 bytes, sent as 24 bytes of text with replacement characters) is
+      `no_count` `not_utf8`, never counted; its text still counts its
+      length against the 20 MB budget. CRLF text keeps its size. The
+      step builds `version_compare_files` again with the wider check and
+      makes its two triggers again; stored rows stay as they are.
 45. Who acted (schema step 45, NEX-237; founder decision on NEX-80:
     host facts only). Every query that reads an author asks GitHub's
     `__typename`: the PR, conversation comments, reviews, review

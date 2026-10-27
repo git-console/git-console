@@ -75,9 +75,6 @@ fn blob_of(n: Node) -> Option<Blob> {
     }
 }
 
-/// Blobs per query by expression: a version's file has two sides.
-pub const AT_BATCH: usize = 2;
-
 /// A blob read by expression, with its size in bytes.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -123,18 +120,22 @@ fn fetched_of(n: AtNode) -> Option<Fetched> {
         (Some(false), Some(false), Some(text), Some(size)) if text.len() as u64 == size => {
             Some(Fetched::Blob(Blob::Text(text)))
         }
-        (Some(false), Some(false), Some(_), Some(_)) => Some(Fetched::NotUtf8),
+        (Some(false), Some(false), Some(text), Some(_)) => Some(Fetched::NotUtf8 {
+            bytes: text.len() as u64,
+        }),
         _ => None,
     }
 }
 
 /// The blobs of one repo by oid, or by path at a commit when no oid is
-/// known (NEX-233), in the order asked; GraphQL's `object(expression:)`
-/// reads both (`<oid>`, or `<commit>^{tree}:<path>`). A side GitHub has no blob
-/// for is looked up in its directory at its commit: a submodule is an
-/// entry of type `commit`; else it is missing. The commit is a checked
-/// oid, so an expression never names a branch; the path is host text
-/// and goes only in a variable.
+/// known (NEX-233: a version's file; NEX-244: the blobs a compare
+/// counts), in the order asked, `BATCH` to a query. GraphQL's
+/// `object(expression:)` reads both (`<oid>`, or
+/// `<commit>^{tree}:<path>`). A side GitHub has no blob for is looked
+/// up in its directory at its commit: a submodule is an entry of type
+/// `commit`; else it is missing. The commit is a checked oid, so an
+/// expression never names a branch; the path is host text and goes only
+/// in a variable.
 pub async fn blobs_at(client: &Client, full_name: &str, at: &[BlobAt]) -> Result<Vec<Fetched>> {
     let (owner, name) = checked_name(full_name)?
         .split_once('/')
@@ -153,7 +154,7 @@ pub async fn blobs_at(client: &Client, full_name: &str, at: &[BlobAt]) -> Result
         None => format!("{}^{{tree}}:{}", a.commit, a.path),
     };
     let mut out: Vec<Option<Fetched>> = Vec::with_capacity(at.len());
-    for batch in at.chunks(AT_BATCH) {
+    for batch in at.chunks(BATCH) {
         let mut vars = serde_json::json!({ "owner": owner, "name": name });
         for (i, a) in batch.iter().enumerate() {
             vars[format!("e{i}")] = expression(a).into();
@@ -177,7 +178,7 @@ pub async fn blobs_at(client: &Client, full_name: &str, at: &[BlobAt]) -> Result
     // Sides with no blob: their directory says whether they are a
     // submodule.
     let unknown: Vec<usize> = (0..at.len()).filter(|&i| out[i].is_none()).collect();
-    for batch in unknown.chunks(AT_BATCH) {
+    for batch in unknown.chunks(BATCH) {
         let mut vars = serde_json::json!({ "owner": owner, "name": name });
         for (k, &i) in batch.iter().enumerate() {
             let dir = at[i].path.rsplit_once('/').map_or("", |(d, _)| d);

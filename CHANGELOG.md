@@ -902,6 +902,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Small truths (NEX-244). `o` on a push in `:activity` opens the change
+  from its old head to its new one (`compare/a..b`). Three dots diffed
+  from the merge base: after a force push they showed the base's work
+  as the push's. A binary file in the x-ray tree's commit files says
+  "no count from GitHub", never "+0 −0"; a rename or a copy with no
+  change keeps its 0/0, and stored rows upgrade the same way.
+  "Versions compared" says "not UTF-8 text" for a file in another
+  encoding: GitHub sends its text changed, so its lines were counted
+  wrong.
 - The event store no longer says its history is whole from before the
   90-day retention (NEX-233): the prune moves `complete_since_ms` up to
   the limit with the events it removes.

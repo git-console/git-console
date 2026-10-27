@@ -5470,28 +5470,34 @@ mod activity_view {
 
     /// NEX-70 (founder, 2026-09-27): `o` opens what a push changed, the
     /// commit a merge put there, and nothing for a deleted branch. The
-    /// cursor moves over events only.
+    /// cursor moves over events only. NEX-244: a push opens the change
+    /// from its old head to its new one (two dots). Three dots diff from
+    /// the merge base: after a force push they show the base's work as
+    /// the push's.
     #[test]
     fn o_opens_the_push_or_the_commit() {
-        use ngt_core::web::Page;
-        let hex = |n: u64| format!("{n:x}").repeat(40);
+        let hex = |n: u64| format!("{n:x}").repeat(40)[..40].to_owned();
         let mut h = opened(IconSet::Unicode);
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('o'));
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('o'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('o'));
+        let urls: Vec<String> = browsed(&mut h)
+            .iter()
+            .map(|p| ngt_core::web::url(p, &Host::github_com()).unwrap())
+            .collect();
         assert_eq!(
-            browsed(&mut h),
+            urls,
             [
-                Page::Compare {
-                    repo: "cli/cli".into(),
-                    before: hex(9),
-                    after: hex(10)[..40].to_owned(),
-                },
-                Page::Commit {
-                    repo: "cli/cli".into(),
-                    oid: hex(9),
-                },
+                format!("https://github.com/cli/cli/compare/{}..{}", hex(9), hex(10)),
+                format!("https://github.com/cli/cli/commit/{}", hex(9)),
+                format!(
+                    "https://github.com/org/api-gateway/compare/{}..{}",
+                    hex(7),
+                    hex(8)
+                ),
             ]
         );
         let mut gone = feed();
@@ -12293,8 +12299,10 @@ mod xray_view {
             path: path.into(),
             previous_path: None,
             status: ngt_core::diff::FileStatus::parse(status),
-            additions: adds,
-            deletions: 1,
+            lines: Some(ngt_core::xray::LineCounts {
+                additions: adds,
+                deletions: 1,
+            }),
         };
         Stored {
             commits: Some(CommitList {
@@ -12698,6 +12706,47 @@ mod xray_view {
             .unwrap_or_else(|| panic!("no thread path in\n{screen}"));
         assert!(row.contains("not in the first 1 file "), "{screen}");
         assert!(!screen.contains("not changed in this commit"), "{screen}");
+    }
+
+    /// NEX-244: GitHub gives a binary file no patch and 0/0. Its row says
+    /// there is no count, never "+0 −0"; a rename with no change keeps
+    /// its 0/0.
+    #[test]
+    fn a_file_with_no_count_never_shows_zero() {
+        let mut h = tree(IconSet::Unicode);
+        let mut s = stored();
+        if let Some(f) = s.files.get_mut(&oid('b')) {
+            f.files[0].status = ngt_core::diff::FileStatus::Renamed;
+            f.files[0].lines = Some(ngt_core::xray::LineCounts {
+                additions: 0,
+                deletions: 0,
+            });
+            f.files[1].path = "assets/lock.png".into();
+            f.files[1].lines = None;
+        }
+        h.app.update(&Update::Xray {
+            id: with_detail(MIN).summary.id,
+            stored: std::sync::Arc::new(s),
+            reading: false,
+            files_of: None,
+        });
+        // Commit b, unfolded.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('l'));
+        let screen = h.screen(120, 24);
+        let row = |path: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(path))
+                .unwrap_or_else(|| panic!("no {path} in\n{screen}"))
+                .to_owned()
+        };
+        assert!(
+            row("assets/lock.png").contains("A no count from GitHub"),
+            "{screen}"
+        );
+        assert!(!row("assets/lock.png").contains("+0"), "{screen}");
+        assert!(row("src/session.rs").contains("R +0 −0"), "{screen}");
     }
 
     /// NEX-233: the same PR with versions. A force push replaced 9 (its
@@ -13205,7 +13254,8 @@ mod xray_view {
 
         /// A file too slow to count says so for this run; counting that
         /// stopped at its budget says why and how to go on; a binary in a
-        /// push has no count from GitHub (review of #277).
+        /// push has no count from GitHub (review of #277); a file in
+        /// another encoding is not UTF-8 text (NEX-244).
         #[test]
         fn stopped_counting_and_missing_counts_say_why() {
             let (mut h, _) = opened(IconSet::Unicode);
@@ -13250,6 +13300,11 @@ mod xray_view {
             let screen = shown(IconSet::Unicode, pushed, false).screen(120, 24);
             assert!(row_of(&screen, "assets/logo.png").contains("no count from GitHub"));
             assert!(screen.contains("+11 −10 · 1 not counted"), "{screen}");
+            // NEX-244: text in another encoding is not counted.
+            let mut latin1 = same_base();
+            latin1.files[0].lines = Lines::NotUtf8;
+            let screen = shown(IconSet::Unicode, latin1, false).screen(120, 24);
+            assert!(row_of(&screen, "assets/logo.png").contains("not UTF-8 text"));
         }
 
         /// After a new base: no line counts at all, the base's own files

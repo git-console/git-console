@@ -21,7 +21,7 @@ use ngt_core::diff::FileStatus;
 use ngt_core::xray::versions::{CiState, EventKind, Facts, Review, ReviewState, TimelineEvent};
 use ngt_core::xray::{
     COMMIT_FILE_PAGES, COMMIT_PAGE, Commit, CommitFacts, CommitFile, CommitFiles, CommitList,
-    MAX_COMMIT_FILES, MAX_COMMITS,
+    LineCounts, MAX_COMMIT_FILES, MAX_COMMITS,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
@@ -434,6 +434,8 @@ struct RestFile {
     additions: u64,
     deletions: u64,
     previous_filename: Option<String>,
+    /// Only whether GitHub sent a patch: its text is never kept.
+    patch: Option<serde::de::IgnoredAny>,
 }
 
 /// The files of one commit: every page, up to GitHub's cap. A list that
@@ -465,12 +467,18 @@ pub async fn commit_files(
             host: host.clone(),
             message: "the commit answer has no file list".into(),
         })?;
-        files.extend(batch.into_iter().map(|f| CommitFile {
-            path: f.filename,
-            previous_path: f.previous_filename.filter(|p| !p.is_empty()),
-            status: FileStatus::parse(&f.status),
-            additions: f.additions,
-            deletions: f.deletions,
+        files.extend(batch.into_iter().map(|f| {
+            let counted =
+                crate::compare::counted(f.patch.is_some(), &f.status, f.additions, f.deletions);
+            CommitFile {
+                lines: counted.then_some(LineCounts {
+                    additions: f.additions,
+                    deletions: f.deletions,
+                }),
+                path: f.filename,
+                previous_path: f.previous_filename.filter(|p| !p.is_empty()),
+                status: FileStatus::parse(&f.status),
+            }
         }));
         if !next {
             complete = true;

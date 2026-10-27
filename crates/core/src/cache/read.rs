@@ -3741,7 +3741,7 @@ pub(super) fn retention_due(
 /// A PR's stored commit list and the files read for its commits (NEX-33),
 /// in one read transaction. A PR that is not stored has neither.
 pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::xray::Stored> {
-    use crate::xray::{Commit, CommitFile, CommitFiles, CommitList, Stored};
+    use crate::xray::{Commit, CommitFile, CommitFiles, CommitList, LineCounts, Stored};
     if &id.host != host {
         return Ok(Stored::default());
     }
@@ -3863,20 +3863,27 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
                     r.get::<_, String>(0)?,
                     r.get::<_, Option<String>>(1)?,
                     r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, i64>(4)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
                 ))
             })
             .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
             .map_err(|e| Error::cache("read commit files", e))?;
         let mut list = Vec::with_capacity(rows.len());
         for (path, previous_path, status, adds, dels) in rows {
+            // The schema keeps both counts or neither (NULL: none given).
+            let lines = match (adds, dels) {
+                (Some(a), Some(d)) => Some(LineCounts {
+                    additions: count(a, "additions")?,
+                    deletions: count(d, "deletions")?,
+                }),
+                _ => None,
+            };
             list.push(CommitFile {
                 path,
                 previous_path,
                 status: crate::diff::FileStatus::parse(&status),
-                additions: count(adds, "additions")?,
-                deletions: count(dels, "deletions")?,
+                lines,
             });
         }
         files.insert(
